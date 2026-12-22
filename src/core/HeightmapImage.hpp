@@ -52,7 +52,10 @@ struct Heightmap {
     // How many bytes Load has read from files, ever (for the suites: a file that is refused from its length must cost none).
     static uint64_t BytesRead();
 
-    // A PNG, in memory. On false `error` holds the sentence and `out` is empty.
+    // A PNG, in memory. On false `error` holds the sentence and `out` is empty. Besides the header's size (checked before anything is allocated from it) the PIXEL DATA is
+    // held to what the header describes: its IDAT stream is inflated once into a buffer of the scanlines' size plus a thirty-second (at least 4 KiB), and a stream that
+    // inflates to more is refused ("more than ... its header describes"), as is one that is too short for the picture. A deflate stream expands up to 1,032 to 1, so without
+    // the bound a small file claiming a 2 x 2 picture could make the decoder inflate gigabytes. An iPhone-optimised PNG (a CgBI chunk) is refused.
     static bool DecodePng(const uint8_t* bytes, size_t size, HeightmapImage& out, std::string& error);
 
     // Raw little-endian 16-bit samples of the stated size; the length must be exactly 2 * width * depth.

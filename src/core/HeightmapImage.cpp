@@ -10,6 +10,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include <filesystem>
@@ -109,6 +111,111 @@ bool readWholeFile(const std::string& path, uint64_t maxBytes, const std::functi
 const char* stbReason() {
     const char* reason = stbi_failure_reason();
     return reason != nullptr ? reason : "unknown";
+}
+
+// What a PNG's header says about its pixel data, and where the data is. The chunks are walked the way stb walks them (the signature, then chunks of length, type, data and a
+// checksum nobody here reads, until IEND, whose header is the last thing read), so that the stream measured here is the stream stb is handed.
+struct PngStream {
+    uint32_t width{0};
+    uint32_t height{0};
+    uint8_t bitDepth{0};
+    uint8_t colorType{0};
+    uint8_t interlace{0};
+    std::vector<uint8_t> joined;           // the IDAT chunks as one stream, when there is more than one
+    const uint8_t* data{nullptr};          // the stream: into the file for a single chunk, `joined` otherwise
+    size_t length{0};
+};
+
+uint32_t readBigEndian32(const uint8_t* p) {
+    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) | (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+}
+
+bool walkPng(const uint8_t* bytes, size_t size, PngStream& out, std::string& why) {
+    size_t at = 8;   // past the signature, which the caller has checked
+    bool sawHeader = false;
+    size_t pieces = 0;
+    const uint8_t* firstPiece = nullptr;
+    size_t firstLength = 0;
+    std::vector<std::pair<const uint8_t*, size_t>> all;
+    for (;;) {
+        if (size - at < 8) {
+            why = "the PNG is cut short (its chunks end before IEND)";
+            return false;
+        }
+        const uint64_t length = readBigEndian32(bytes + at);
+        const char* type = reinterpret_cast<const char*>(bytes + at + 4);
+        if (std::memcmp(type, "IEND", 4) == 0) break;
+        if (length > size - at - 8 || size - at - 8 - length < 4) {
+            why = "the PNG is cut short (a chunk runs past the end of the file)";
+            return false;
+        }
+        const uint8_t* body = bytes + at + 8;
+        if (!sawHeader && std::memcmp(type, "IHDR", 4) != 0) {
+            why = "the PNG does not begin with its header chunk";
+            return false;
+        }
+        if (std::memcmp(type, "IHDR", 4) == 0) {
+            if (sawHeader || length != 13) {
+                why = "the PNG's header chunk is not one chunk of 13 bytes";
+                return false;
+            }
+            sawHeader = true;
+            out.width = readBigEndian32(body);
+            out.height = readBigEndian32(body + 4);
+            out.bitDepth = body[8];
+            out.colorType = body[9];
+            out.interlace = body[12];
+        } else if (std::memcmp(type, "CgBI", 4) == 0) {
+            why = "an iPhone-optimised PNG (CgBI) is not a heightmap";
+            return false;
+        } else if (std::memcmp(type, "IDAT", 4) == 0) {
+            all.emplace_back(body, static_cast<size_t>(length));
+            if (pieces++ == 0) {
+                firstPiece = body;
+                firstLength = static_cast<size_t>(length);
+            }
+        }
+        at += 12 + static_cast<size_t>(length);
+    }
+    if (!sawHeader) {
+        why = "the PNG has no header chunk";
+        return false;
+    }
+    if (pieces == 0) {
+        why = "the PNG has no pixel data (no IDAT chunk)";
+        return false;
+    }
+    if (pieces == 1) {
+        out.data = firstPiece;
+        out.length = firstLength;
+    } else {
+        for (const auto& piece : all) out.joined.insert(out.joined.end(), piece.first, piece.first + piece.second);
+        out.data = out.joined.data();
+        out.length = out.joined.size();
+    }
+    return true;
+}
+
+// The bytes of the filtered scanlines a header describes: every row is a filter byte and its pixels packed to a whole byte, and an Adam7 picture is seven smaller ones
+// (a pass starts at (xStart, yStart) of the picture and takes every xStep-th pixel of every yStep-th row, and one with no pixel has no rows at all).
+uint64_t pngScanlineBytes(uint32_t width, uint32_t height, uint8_t bitDepth, uint8_t colorType, bool interlaced) {
+    static const int64_t kComponents[7] = {1, 0, 3, 1, 2, 0, 4};   // by colour type; 1 and 5 are not colour types
+    const int64_t bitsPerPixel = kComponents[colorType % 7] * bitDepth;
+    const auto picture = [bitsPerPixel](int64_t w, int64_t h) -> uint64_t {
+        if (w <= 0 || h <= 0) return 0;
+        return static_cast<uint64_t>(h) * static_cast<uint64_t>(1 + ((w * bitsPerPixel + 7) >> 3));
+    };
+    if (!interlaced) return picture(width, height);
+    static const int64_t kXStart[7] = {0, 4, 0, 2, 0, 1, 0};
+    static const int64_t kYStart[7] = {0, 0, 4, 0, 2, 0, 1};
+    static const int64_t kXStep[7] = {8, 8, 4, 4, 2, 2, 1};
+    static const int64_t kYStep[7] = {8, 8, 8, 4, 4, 2, 2};
+    uint64_t total = 0;
+    for (int pass = 0; pass < 7; ++pass) {
+        total += picture((static_cast<int64_t>(width) - kXStart[pass] + kXStep[pass] - 1) / kXStep[pass],
+                         (static_cast<int64_t>(height) - kYStart[pass] + kYStep[pass] - 1) / kYStep[pass]);
+    }
+    return total;
 }
 
 } // namespace
@@ -224,6 +331,50 @@ bool Heightmap::DecodePng(const uint8_t* bytes, size_t size, HeightmapImage& out
         error = std::string("the picture is ") + (channels == 3 ? "colour (RGB or a palette)" : "colour (RGBA)") +
                 ", and a heightmap is 8 or 16 bits of gray";
         return false;
+    }
+
+    // THE PIXEL DATA, bounded by what the header says it is. The size above is a claim checked before anything is allocated from it, and stb's inflater is then handed
+    // the IDAT chunks with no bound but its own 2 GiB: a deflate stream expands up to 1,032 to 1, so a 2 x 2 picture whose pixel data is a stream of zeros decoded to four
+    // samples AFTER inflating every byte of it (a 300 KB file measured 47.6 MB and a 1.5 MB one 1.5 GB). The scanlines are a number the header decides, so the stream is
+    // inflated once here into a buffer of exactly that size plus a little slack, which stb's own check asks no more of (it refuses less than the picture and ignores more),
+    // and a stream that does not fit is refused without being inflated further. The result is thrown away and stb inflates its own (the price of not owning a PNG decoder:
+    // the 2 x 2 file that was a bomb costs the bound, and a picture that is what its header says costs one extra inflate of itself).
+    {
+        PngStream stream;
+        std::string why;
+        if (!walkPng(bytes, size, stream, why)) {
+            error = "the PNG cannot be decoded: " + why;
+            return false;
+        }
+        if (stream.width != static_cast<uint32_t>(width) || stream.height != static_cast<uint32_t>(height)) {
+            error = "the PNG cannot be decoded: its header chunk and its size disagree";
+            return false;
+        }
+        const uint64_t expected = pngScanlineBytes(stream.width, stream.height, stream.bitDepth, stream.colorType, stream.interlace == 1);
+        // A deflate stream never inflates to more than 1,032 times its own length (a match of 258 bytes costs at least a few bits), so a stream that is too short to hold
+        // the picture is known to be before anything is allocated for it.
+        if (expected > static_cast<uint64_t>(stream.length) * 1040 + 1024) {
+            error = "the PNG cannot be decoded: its pixel data (" + std::to_string(stream.length) + " bytes) cannot hold the picture its header describes (" +
+                    std::to_string(expected) + " bytes of scanlines)";
+            return false;
+        }
+        const uint64_t limit = expected + std::max<uint64_t>(4096, expected / 32);
+        if (limit > static_cast<uint64_t>(INT_MAX)) {
+            error = "the PNG cannot be decoded: its header describes more pixel data than one piece can hold";
+            return false;
+        }
+        std::unique_ptr<char[]> inflated(new char[static_cast<size_t>(limit)]);   // not zeroed: the inflater writes what it reads
+        const int got = stbi_zlib_decode_buffer(inflated.get(), static_cast<int>(limit), reinterpret_cast<const char*>(stream.data), static_cast<int>(stream.length));
+        if (got < 0) {
+            error = std::string("the PNG cannot be decoded: its pixel data is not a deflate stream that fits the picture its header describes (") + std::to_string(expected) +
+                    " bytes of scanlines, and no more than " + std::to_string(limit) + " are read). It inflates to more than that, or it is not valid: " + stbReason();
+            return false;
+        }
+        if (static_cast<uint64_t>(got) < expected) {
+            error = "the PNG cannot be decoded: its pixel data inflates to " + std::to_string(got) + " bytes and the picture its header describes needs " +
+                    std::to_string(expected) + " bytes of scanlines";
+            return false;
+        }
     }
 
     int decodedWidth = 0;

@@ -93,6 +93,83 @@ inline std::vector<uint8_t> makePng(uint32_t width, uint32_t height, uint8_t bit
     return png;
 }
 
+// A zlib stream (one fixed-Huffman block, final) that inflates to exactly `count` zero bytes: a literal zero and then matches of length up to 258 at distance 1 (13 bits
+// each, so about 160 to 1: a dynamic-Huffman encoder reaches deflate's 1,032 to 1, which a test does not need). It is a zip bomb of exactly the size a test asks for. The deflate bits are packed least significant first and a
+// Huffman code is written most significant first (RFC 1951, 3.1.1); the checksum is Adler-32 of zeros (a = 1, b = count mod 65521), which stb does not check.
+inline std::vector<uint8_t> pngZerosZlib(uint64_t count) {
+    std::vector<uint8_t> out{0x78, 0x01};
+    uint32_t bitBuffer = 0;
+    int bitCount = 0;
+    const auto putBits = [&](uint32_t value, int bits) {   // least significant bit first
+        for (int i = 0; i < bits; ++i) {
+            bitBuffer |= ((value >> i) & 1u) << bitCount;
+            if (++bitCount == 8) {
+                out.push_back(static_cast<uint8_t>(bitBuffer));
+                bitBuffer = 0;
+                bitCount = 0;
+            }
+        }
+    };
+    const auto putCode = [&](uint32_t code, int bits) {   // most significant bit first
+        for (int i = bits - 1; i >= 0; --i) putBits((code >> i) & 1u, 1);
+    };
+    const auto putLiteralLength = [&](uint32_t symbol) {   // the fixed literal/length alphabet
+        if (symbol <= 143) putCode(0x30u + symbol, 8);
+        else if (symbol <= 255) putCode(0x190u + (symbol - 144), 9);
+        else if (symbol <= 279) putCode(symbol - 256, 7);
+        else putCode(0xC0u + (symbol - 280), 8);
+    };
+    static const uint16_t kBase[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+    static const uint8_t kExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+    putBits(1, 1);   // the final block
+    putBits(1, 2);   // fixed Huffman codes
+    uint64_t remaining = count;
+    if (remaining > 0) {
+        putLiteralLength(0);
+        --remaining;
+    }
+    while (remaining > 0) {
+        if (remaining < 3) {
+            putLiteralLength(0);
+            --remaining;
+            continue;
+        }
+        const uint32_t length = static_cast<uint32_t>(std::min<uint64_t>(258, remaining));
+        int index = 28;
+        while (kBase[index] > length) --index;
+        putLiteralLength(257u + static_cast<uint32_t>(index));
+        putBits(length - kBase[index], kExtra[index]);
+        putCode(0, 5);   // distance 1
+        remaining -= length;
+    }
+    putLiteralLength(256);
+    if (bitCount > 0) out.push_back(static_cast<uint8_t>(bitBuffer));
+    pngPut32(out, (static_cast<uint32_t>(count % 65521u) << 16) | 1u);
+    return out;
+}
+
+// A PNG whose pixel data is the given zlib stream as it is, cut into `idatChunks` IDAT chunks, with the stated interlace method.
+inline std::vector<uint8_t> makePngFromZlib(uint32_t width, uint32_t height, uint8_t bitDepth, uint8_t colorType, uint8_t interlace, const std::vector<uint8_t>& zlib,
+                                            size_t idatChunks = 1) {
+    std::vector<uint8_t> png{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    std::vector<uint8_t> ihdr;
+    pngPut32(ihdr, width);
+    pngPut32(ihdr, height);
+    ihdr.push_back(bitDepth);
+    ihdr.push_back(colorType);
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    ihdr.push_back(interlace);
+    pngAddChunk(png, "IHDR", ihdr);
+    const size_t each = (zlib.size() + idatChunks - 1) / idatChunks;
+    for (size_t at = 0; at < zlib.size(); at += each) {
+        const size_t part = std::min(each, zlib.size() - at);
+        pngAddChunk(png, "IDAT", std::vector<uint8_t>(zlib.begin() + static_cast<std::ptrdiff_t>(at), zlib.begin() + static_cast<std::ptrdiff_t>(at + part)));
+    }
+    pngAddChunk(png, "IEND", {});
+    return png;
+}
+
 // The same file with its header claiming another size (the checksum rewritten), so a test can show that a size is refused from the header
 // alone, before anything is allocated from it: the pixel data stays as it was.
 inline std::vector<uint8_t> claimSize(std::vector<uint8_t> png, uint32_t width, uint32_t height) {

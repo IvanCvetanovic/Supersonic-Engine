@@ -501,6 +501,106 @@ void testTheSizeIsRefusedFromTheHeaderBeforeAnythingIsAllocated() {
     CHECK_MSG(!Heightmap::DecodePng(tooSmall.data(), tooSmall.size(), image, error) && contains(error, "at least 2 x 2"), "a width of 1 is no terrain: " + error);
 }
 
+// The pixel data of a PNG is held to what its header describes (the review pass). The header's size was always checked, and stb's inflater was then handed the IDAT chunks
+// with no bound but its own 2 GiB: a 2 x 2 picture whose pixel data was a stream of zeros (a deflate stream expands 1,032 to 1) was decoded to a 4-pixel picture after
+// inflating all of it, the 300 KB file in /tmp measured 47.6 MB and a 1.5 MB one 1.5 GB. The scanlines of a picture are a number the header decides, and the decoder reads
+// them from a stream that is allowed no more than a few bytes over it.
+struct PngCase {
+    uint32_t width, depth;
+    uint8_t bitDepth, colorType, interlace;
+    uint64_t scanlineBytes;   // the filtered scanlines, filter bytes included: written out by listing the pixels of each Adam7 pass, not by the engine's formula
+    const char* what;
+};
+
+void testThePixelDataOfAPngIsHeldToWhatItsHeaderDescribes() {
+    const PngCase cases[] = {{7, 5, 8, 0, 0, 40, "8-bit gray"},
+                             {33, 17, 16, 0, 0, 1139, "16-bit gray"},
+                             {5, 3, 1, 0, 0, 6, "1-bit gray, rows of a byte"},
+                             {9, 6, 2, 0, 0, 24, "2-bit gray"},
+                             {10, 7, 4, 0, 0, 42, "4-bit gray"},
+                             {3, 2, 8, 4, 0, 14, "gray with alpha"},
+                             {300, 300, 8, 0, 0, 90300, "300 x 300"},
+                             {1024, 1024, 8, 0, 0, 1049600, "1024 x 1024, where the slack is a thirty-second and not 4 KiB"},
+                             {8, 8, 8, 0, 1, 79, "Adam7, 8 x 8"},
+                             {17, 11, 8, 0, 1, 209, "Adam7, 17 x 11"},
+                             {9, 5, 16, 0, 1, 101, "Adam7, 16-bit"},
+                             {2, 2, 8, 0, 1, 7, "Adam7, the smallest"},
+                             {13, 9, 16, 4, 1, 487, "Adam7, 16-bit with alpha"},
+                             {16, 16, 4, 0, 1, 158, "Adam7, 4-bit"}};
+    HeightmapImage image;
+    std::string error;
+    for (const PngCase& c : cases) {
+        const uint64_t slack = std::max<uint64_t>(4096, c.scanlineBytes / 32);
+        const auto png = [&](uint64_t inflated) {
+            return heightmapfiles::makePngFromZlib(c.width, c.depth, c.bitDepth, c.colorType, c.interlace, heightmapfiles::pngZerosZlib(inflated));
+        };
+        const std::string label = c.what;
+        std::vector<uint8_t> exact = png(c.scanlineBytes);
+        CHECK_MSG(Heightmap::DecodePng(exact.data(), exact.size(), image, error) && image.width == c.width && image.depth == c.depth, label + ", exactly the scanlines the header describes: " + error);
+        std::vector<uint8_t> oneShort = png(c.scanlineBytes - 1);
+        CHECK_MSG(!Heightmap::DecodePng(oneShort.data(), oneShort.size(), image, error) && !image.valid(), label + ", a byte short is refused: " + error);
+        std::vector<uint8_t> atSlack = png(c.scanlineBytes + slack);
+        CHECK_MSG(Heightmap::DecodePng(atSlack.data(), atSlack.size(), image, error), label + ", " + std::to_string(slack) + " bytes over (the slack) is read, as stb does: " + error);
+        std::vector<uint8_t> overSlack = png(c.scanlineBytes + slack + 1);
+        CHECK_MSG(!Heightmap::DecodePng(overSlack.data(), overSlack.size(), image, error) && !image.valid() && contains(error, "more than") && contains(error, "header"),
+                  label + ", one byte past the slack is refused, with the header named: " + error);
+    }
+}
+
+void testAnInflateBombIsRefusedWithoutBeingInflated() {
+    HeightmapImage image;
+    std::string error;
+    // A 2 x 2 picture whose pixel data inflates to 60 MB of zeros, in a file of about 378 KB (a better encoder than the test's makes it a 58 KB one). It used to decode (to
+    // four zero samples), after inflating all of it.
+    const std::vector<uint8_t> bomb = heightmapfiles::makePngFromZlib(2, 2, 8, 0, 0, heightmapfiles::pngZerosZlib(60ull * 1000 * 1000));
+    CHECK_MSG(bomb.size() < 400000, "the bomb is a small file: " + std::to_string(bomb.size()));
+    CHECK_MSG(!Heightmap::DecodePng(bomb.data(), bomb.size(), image, error) && !image.valid() && image.samples.empty(), "refused, with nothing kept: " + error);
+    CHECK_MSG(contains(error, "more than") && contains(error, "header") && contains(error, "pixel data"), "with a sentence that says what is wrong with it: " + error);
+
+    // The same stream cut into many IDAT chunks is the same bomb (the chunks are one stream).
+    const std::vector<uint8_t> split = heightmapfiles::makePngFromZlib(2, 2, 8, 0, 0, heightmapfiles::pngZerosZlib(60ull * 1000 * 1000), 7);
+    CHECK_MSG(!Heightmap::DecodePng(split.data(), split.size(), image, error) && contains(error, "more than"), "in seven IDAT chunks: " + error);
+
+    // And the bomb that a picture of the biggest size the engine reads would allow: it is not one, the stream is as long as the picture is.
+    const std::vector<uint8_t> honest = heightmapfiles::makePngFromZlib(1025, 1025, 16, 0, 0, heightmapfiles::pngZerosZlib(1025ull * (1 + 2050)), 3);
+    CHECK_MSG(Heightmap::DecodePng(honest.data(), honest.size(), image, error) && image.width == 1025u && image.samples.size() == 1025u * 1025u, "a 1025 x 1025 picture of zeros in three chunks reads: " + error);
+
+    // A header that claims a great deal and a file that holds none of it is refused from the sizes, without allocating the claim.
+    const std::vector<uint8_t> promise = heightmapfiles::makePngFromZlib(8192, 8192, 16, 0, 0, heightmapfiles::pngZerosZlib(1000));
+    CHECK_MSG(!Heightmap::DecodePng(promise.data(), promise.size(), image, error) && contains(error, "cannot hold") && contains(error, "header"), "8192 x 8192 claimed, 1000 bytes of pixels: " + error);
+}
+
+void testThePngChunksAreWalkedTheWayTheDecoderWalksThem() {
+    HeightmapImage image;
+    std::string error;
+    const std::vector<uint16_t> samples = {7, 700, 7000, 65535, 0, 70};
+    const std::vector<uint8_t> plain = heightmapfiles::grayPng(3, 2, 16, samples);
+
+    // Chunks the decoder skips (ancillary ones, before the pixels and between them) are skipped here too.
+    std::vector<uint8_t> noisy(plain.begin(), plain.begin() + 33);   // signature (8) and the whole of IHDR (25)
+    heightmapfiles::pngAddChunk(noisy, "tEXt", {'a', 0, 'b'});
+    heightmapfiles::pngAddChunk(noisy, "gAMA", {0, 0, 0, 1});
+    noisy.insert(noisy.end(), plain.begin() + 33, plain.end());
+    CHECK_MSG(Heightmap::DecodePng(noisy.data(), noisy.size(), image, error) && image.samples == samples, "ancillary chunks before the pixels: " + error);
+
+    // Anything after IEND is not read.
+    std::vector<uint8_t> trailing = plain;
+    trailing.insert(trailing.end(), {'g', 'a', 'r', 'b', 'a', 'g', 'e'});
+    CHECK_MSG(Heightmap::DecodePng(trailing.data(), trailing.size(), image, error) && image.samples == samples, "bytes after IEND: " + error);
+
+    // The decoder reads IEND's header and stops: a file that ends there (no checksum) is read.
+    const std::vector<uint8_t> noCrc(plain.begin(), plain.end() - 4);
+    CHECK_MSG(Heightmap::DecodePng(noCrc.data(), noCrc.size(), image, error) && image.samples == samples, "a file that ends inside IEND's checksum: " + error);
+
+    // A file with no pixel data, and one whose first chunk is not IHDR, are refused with a sentence.
+    std::vector<uint8_t> noPixels(plain.begin(), plain.begin() + 33);
+    heightmapfiles::pngAddChunk(noPixels, "IEND", {});
+    CHECK_MSG(!Heightmap::DecodePng(noPixels.data(), noPixels.size(), image, error) && contains(error, "PNG") && !image.valid(), "no IDAT: " + error);
+    std::vector<uint8_t> headerless{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    heightmapfiles::pngAddChunk(headerless, "IEND", {});
+    CHECK_MSG(!Heightmap::DecodePng(headerless.data(), headerless.size(), image, error) && contains(error, "PNG"), "no IHDR: " + error);
+}
+
 // --- loading by path ----------------------------------------------------------------------------------------------
 
 void testLoadReadsAFileByItsExtensionAndSaysWhyWhenItCannot() {
@@ -2177,6 +2277,9 @@ void runTests() {
     testColourIsRefusedWithASentenceThatSaysSo();
     testWhatIsNotAPngIsRefusedAndLeavesNothing();
     testTheSizeIsRefusedFromTheHeaderBeforeAnythingIsAllocated();
+    testThePixelDataOfAPngIsHeldToWhatItsHeaderDescribes();
+    testAnInflateBombIsRefusedWithoutBeingInflated();
+    testThePngChunksAreWalkedTheWayTheDecoderWalksThem();
     testLoadReadsAFileByItsExtensionAndSaysWhyWhenItCannot();
     testTheConversionIsPinnedBitForBit();
     testToHeightsIsTheConversionOfEverySample();
