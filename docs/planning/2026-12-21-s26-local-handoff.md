@@ -133,6 +133,103 @@ git grep -n "logic_error" -- "*.cpp" "*.hpp"
 Run in each game's repository. Expect no second host built in one process and no catch of `std::logic_error` that depends on the old refusal. Then build each game against this engine (the pin move is the
 game's own change, on its own branch) and run its suites; expect nothing to move, because nothing a game calls changed. Record which suites moved, if any.
 
+## Round 2 (steps 3 and 4: the bad link, the clock and the lockstep session), 22 December 2026
+
+Added below round 1's checklist; nothing above this line was edited. Same rules, same branch (`wave5/c`, from `5aacf2c` for round 2: round 1 and its review pass), and the same promise: no socket, no thread and no clock of the machine's own. The
+session reads a `NetTimeSource`, and every test hands it a `VirtualTime`; the first wall-clock source is round 3's, in the one file allowed to read a clock.
+
+| Commit | What |
+|---|---|
+| `4517262` | the card's round 2 |
+| `9b418f3` | step 3: `LinkSimulator`, the presets and their pinned hashes, `link_model.py` (the Python model that gives the same seven hashes), the new suite `test_netlink` |
+| `9b9e31c` | step 4: `NetClock`, `SyncPacket`, `LockstepSession` and the proof that a run never advances without every player's input; `test_netwire`'s floor 361028 to 361044 |
+| `46d0d59` | the cases the mutation pass and the sweep asked for (`test_netlink` 3785 to 4818 checks) |
+| `3f840f9` | the mutation pass (88 mutants) and the statement sweep (418 statements): [the round 2 README](2026-12-21-s26-mutants/README-round2.md) |
+| the closing commit that carries this block | the card's As built, UPGRADING's entry, README, ARCHITECTURE, the tracker row, the reference measurement file and this block |
+
+### What round 2 is, in the terms a game sees
+
+[UPGRADING.md](../../UPGRADING.md) has one more S26 entry ("S26, round 2"). In short: **additive** (four new modules in `core/net`, one new suite, `test_netwire`'s floor); nothing calls them, the tick is the same twenty steps, and **no pinned value moved**. The new pins
+are the seven presets' delivered-stream hashes and the sync packet's golden bytes. The script ABI stays 14.16 and no game suite is affected.
+
+### What the cloud checked, and how far that goes
+
+GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb, as root; Clang 18.1.3 for the touched suites. The logs are on the cloud box in `/home/user/w5-evidence/S26/r2/` and are not in git.
+
+| Gate | What it showed |
+|---|---|
+| A WERROR build of every target, GCC 13.3, Release | exit 0, no warning (112 steps after the new files) |
+| `ctest --test-dir build-check/release` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_DISPLAY=1` under `xvfb-run -a` | 103 entries, 0 failed: `test_json`, `test_inputmap`, `test_savegame` (no locale with a comma) and `test_hotreload` (as root) Skipped |
+| `tools/check.sh docs` | exit 0 |
+| `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` | exit 0: fifteen pin sets reproduce as recorded, every corrupted-checkpoint control fails at its tick, the stall, hold and seed probes hold |
+| the corpus compare against the Wave 1 base | `trace`, `recording.replay` and `exit` identical on 29 of 29 lines (70 files), and this build's two runs byte for byte equal |
+| `tools/check.sh headless`, and `tools/check.sh options` | both exit 0 (the four legs, the two-process leg over 264 polls with no stray file, the link check with every control held; the options-off tree) |
+| Clang 18.1.3, `SUPERSONIC_WERROR=ON`, every target of its tree | builds with no warning; `test_netlink` 4818 and `test_netwire` 361044 checks, no failure, GCC's counts exactly, and the 34 `[netlink]` measurement lines byte for byte GCC's |
+| the mutation pass and the statement sweep | [README-round2.md](2026-12-21-s26-mutants/README-round2.md): 88 mutants, 85 killed and 3 argued equivalent; 418 statements, 320 killed, 86 that do not build, 12 argued |
+
+### What the cloud could not test
+
+| What | Why not | Step |
+|---|---|---|
+| **MSVC** (Debug with the CRT's asserts and the checked STL, and Release) over `test_netlink` | Nothing was built with MSVC here. `LockstepSession` indexes a ring by `tick % 256` and a deque by a tick difference, the decoders read a caller's bytes by a pointer and a size, and `LinkSimulator` keeps a sorted container: a checked build aborts on a mis-index that a Release build reads as garbage | L5 |
+| **The seven preset hashes and the proof's measurements on a second compiler, a second CPU architecture and a second standard library** (MSVC, arm64, libc++) | They are integers by design (SplitMix64, `%`, no `std::uniform_*`, no float in the link), and equal on GCC and Clang and to a Python model written apart. The pacer in the proof does use one float, `TickPacer`'s accumulator, which a compiler that fuses multiply-add (arm64 GCC by default) could round differently | L6 |
+| **The two games** | Not on the cloud box; neither includes `core/net/` (read, not run) | L7 |
+| **ASan, UBSan, TSan over the new code** | The orchestrator's gate (disk); the new code is single-threaded, has no signed overflow (the clock's sums are of numbers under 2^60) and no shift by 64 | the orchestrator's `tools/check.sh asan` |
+| **A real socket, a wall clock and real loss** | Round 3 | none yet |
+
+### The expectations for round 2, written down first
+
+| What | Expected | Why |
+|---|---|---|
+| ctest on MSVC, Debug and Release | 103 entries pass; the Skips as named above (and `test_hotreload` RUNS for a user who cannot write into the plugin folder) | one suite more than round 1's 102 |
+| `test_netlink` last line | `test_netlink: 4818 checks, 0 failures`, in Debug and in Release | nothing in it depends on the machine: a virtual clock, its own generator, integers |
+| `test_netwire` last line | `test_netwire: 361044 checks, 0 failures` | its no-clock scan reads the eight new files |
+| the seven preset hashes (`testEachPresetsDeliveredStreamIsPinned`) | pass: `e1dab7c44bb690aa`, `e95d8492cf244ae3`, `a0b21035a5b6107f`, `15fc9d1ad03fd18b`, `2eed02b6960e1fe1`, `55fb3c8add308448`, `1a9a2ee7425b5f04` | integer arithmetic; equal on GCC, Clang and the Python model |
+| the 34 `[netlink]` lines | byte for byte [the reference file](2026-12-21-s26-netlink-lines.txt) | the same inputs and the same arithmetic; the stall figures and the dropped seconds are the proof's measurements |
+| every replay pin and the corpus | what they were | the tick, the hash and the replay format are untouched |
+
+### L5: `test_netlink` on MSVC, Debug and Release (the build of L1 does it; this says what to read)
+
+```
+cmake --build build --config Debug --target test_netlink test_netwire
+cmake --build build --config Release --target test_netlink test_netwire
+build\Debug\tests\test_netlink.exe
+build\Debug\tests\test_netwire.exe
+build\Release\tests\test_netlink.exe
+build\Release\tests\test_netwire.exe
+```
+
+Git Bash is the same with forward slashes. Expect `test_netlink: 4818 checks, 0 failures` and `test_netwire: 361044 checks, 0 failures` in each. The Debug run takes longer than the 0.2 seconds of the cloud's Release (the proof runs
+every preset to 600 ticks and the sweeps over seeds are loops of thousands of datagrams); the suite has a 300 second timeout under ctest. **A failure here is a finding:** read the file and line. In Debug an abort with "vector subscript out of range" or
+"deque iterator" names a mis-index in `LockstepSession`'s rings or `LinkSimulator`'s held list that Release hides. A single `testEachPresetsDeliveredStreamIsPinned` failure with every other case green means the generator or an integer conversion
+differs on that machine: stop and report which preset, and never move a value.
+
+### L6: The measurements on a second architecture, compiler and standard library (any arm64 machine, once; MSVC counts as a second compiler)
+
+```
+build/tests/test_netlink | grep '^\[netlink\]' | tr -d '\r' | diff - docs/planning/2026-12-21-s26-netlink-lines.txt && echo SAME
+```
+
+PowerShell:
+
+```
+build\Release\tests\test_netlink.exe | Select-String -Pattern '^\[netlink\]' | ForEach-Object { $_.Line } | Set-Content -Encoding ascii netlink-lines-mine.txt
+git diff --no-index --ignore-cr-at-eol --stat docs/planning/2026-12-21-s26-netlink-lines.txt netlink-lines-mine.txt
+```
+
+Expect `SAME` (Git Bash) or no output (PowerShell). The seven hashes already passed in L5 if their case did; this file is the stronger comparison: it holds every player's stalled frames, their longest stall, the frames a provider refused, the ticks written off and what
+the link dropped, duplicated and reordered, for every preset, for machines at other rates and clocks apart, for three players and for the two controls. A line that differs while every case passed is a MEASUREMENT difference, and the cause is one of two, which the
+line names: (1) the link's counts (`link dropped`, `duplicated`, `reordered`) differ: the generator or an integer conversion is not the same there, which is also a finding for the seven hashes; (2) only the pacer's figures (`dropped N s`, `up to N ticks a frame`, a stalled-frame count at
+a boundary) differ with the link's counts equal: `TickPacer`'s one float, which a compiler that fuses multiply-add can round differently. Neither is a value to move; paste both lines.
+
+### L7: The two games (read)
+
+```
+git grep -n "NetClock\|LinkSimulator\|LockstepSession\|SyncPacket\|LinkProfile" -- "*.cpp" "*.hpp"
+```
+
+Run in each game's repository. Expect nothing: round 2 adds names under `Supersonic::Net` only, and a game with a class of the same name in that namespace is the only way it could notice. Nothing needs building.
+
 ## Outcome
 
 (empty: filled in by whoever runs this)
