@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..4ff68c4 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -188,7 +188,7 @@ bool LinkSimulator::Send(const Address& to, const uint8_t* data, size_t size) {
+ 
+     if (chanceOf(drawDuplicate, m_profile.duplicatePpm)) {
+         ++m_link.duplicated;
+-        hold(saturatingAdd(leaves, saturatingAdd(m_profile.latencyMicros, upTo(drawCopyJitter, m_profile.jitterMicros))), to, data, size);
++        hold(saturatingAdd(leaves, saturatingAdd(m_profile.latencyMicros, upTo(drawJitter, m_profile.jitterMicros))), to, data, size);
+     }
+     Pump();
+     return true;

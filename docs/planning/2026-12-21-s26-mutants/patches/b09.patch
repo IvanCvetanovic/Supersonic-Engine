@@ -1,0 +1,12 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..15ae2f4 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -73,7 +73,6 @@ bool EncodeSyncPacket(const SyncPacket& packet, uint32_t protocolId, std::vector
+ }
+ 
+ DecodeStatus DecodeSyncPacket(const uint8_t* data, size_t size, uint32_t protocolId, SyncPacket& out) {
+-    out = SyncPacket{};
+     if (size > Transport::kMaxDatagramBytes) return DecodeStatus::TooLong;
+     if (size < kMinBodyBytes + kSealBytes) return DecodeStatus::TooShort;
+     if (data == nullptr) return DecodeStatus::TooShort;

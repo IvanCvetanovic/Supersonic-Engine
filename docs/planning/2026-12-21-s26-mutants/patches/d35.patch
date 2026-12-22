@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..b9d761f 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -135,7 +135,7 @@ void LockstepSession::receiveAll(uint64_t now) {
+             continue;
+         }
+         // A sealed packet of another kind is the sync packet's to read; anything else that does not decode is not a packet of this game.
+-        if (status == DecodeStatus::BadKind) {
++        if (false) {
+             SyncPacket sync;
+             if (DecodeSyncPacket(datagram.bytes.data(), datagram.bytes.size(), m_config.protocolId, sync) == DecodeStatus::Ok) {
+                 handleSync(datagram.from, sync, now);

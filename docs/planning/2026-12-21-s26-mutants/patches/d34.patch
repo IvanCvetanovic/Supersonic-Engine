@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..81e62f3 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -142,7 +142,6 @@ void LockstepSession::receiveAll(uint64_t now) {
+                 continue;
+             }
+         }
+-        ++m_counters.refusedMalformed;
+     }
+ }
+ 

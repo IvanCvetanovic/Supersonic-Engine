@@ -1,0 +1,12 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..05b6dac 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -97,7 +97,6 @@ uint64_t NetClock::LocalFromRemote(uint64_t remote) const {
+ void NetClock::Reset() {
+     m_ring = {};
+     m_next = 0;
+-    m_count = 0;
+ }
+ 
+ uint32_t SuggestInputDelay(uint64_t rttMicros, uint64_t jitterMicros, uint64_t tickMicros) {

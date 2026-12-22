@@ -1,0 +1,12 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..8f0978a 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -21,7 +21,6 @@ constexpr uint64_t kFlagEcho = 1;
+ bool EncodeSyncBody(const SyncPacket& packet, std::vector<uint8_t>& out) {
+     out.clear();
+     if (packet.slot >= kMaxSlots) return false;
+-    if (!packet.hasEcho && (packet.echoSentAt != 0 || packet.echoRecvAt != 0)) return false;
+ 
+     BitWriter w(kMaxBodyBytes);
+     w.WriteBits(kProtocolVersion, 4);

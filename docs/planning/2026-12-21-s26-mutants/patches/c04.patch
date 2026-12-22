@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..30faafc 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -58,7 +58,7 @@ size_t NetClock::best() const {
+     size_t chosen = oldest;
+     for (size_t i = 0; i < m_count; ++i) {
+         const size_t index = (oldest + i) % kWindow;
+-        if (m_ring[index].rtt <= m_ring[chosen].rtt) chosen = index;
++        if (m_ring[index].rtt < m_ring[chosen].rtt) chosen = index;
+     }
+     return chosen;
+ }

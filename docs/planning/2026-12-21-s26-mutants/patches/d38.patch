@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..4e44d17 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -150,6 +150,7 @@ bool LockstepSession::bindSlot(const Address& from, uint8_t slot, uint64_t now)
+     // The slot is the sender's own word and the seal a checksum: a packet is from the player it names only if it came from the address that player was given.
+     if (slot >= m_config.playerCount || slot == m_config.localSlot || from != m_config.peers[slot]) {
+         ++m_counters.refusedSource;
++        if (slot < m_peers.size()) m_peers[slot].lastHeard = now;
+         return false;
+     }
+     m_peers[slot].lastHeard = now;

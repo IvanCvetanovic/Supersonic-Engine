@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..72e3079 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -183,6 +183,7 @@ void LockstepSession::handleInput(const Address& from, const InputPacket& packet
+                 ++m_counters.ticksDuplicate;
+                 peer.dupSeen = true;
+             } else {
++                c.payload = packet.payloads[k];
+                 ++m_counters.ticksConflict;
+             }
+             continue;

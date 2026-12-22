@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..368b5bc 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -251,7 +251,7 @@ void LockstepSession::compose() {
+     // THE RULE: a tick is composed only when EVERY player's payload for it is held, in tick order, and never with a payload that is not theirs.
+     while (Complete(m_floor)) {
+         std::vector<std::vector<uint8_t>> payloads(players);
+-        for (uint8_t slot = 0; slot < players; ++slot) payloads[slot] = slot == m_config.localSlot ? localPayload(m_floor) : cell(slot, m_floor).payload;
++        for (uint8_t slot = 0; slot < players; ++slot) payloads[slot] = localPayload(m_floor);
+         Input::TickInput input = m_compose ? m_compose(m_floor, payloads) : Input::TickInput{};
+         if (!m_sink.Push(m_floor, std::move(input))) {
+             ++m_counters.composeRefused;

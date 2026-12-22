@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..1053771 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -367,7 +367,6 @@ void LockstepSession::updateReport(uint64_t runTick, uint64_t now) {
+     r.tick = m_floor;
+     if (stalled) {
+         if (!m_wasStalled) {
+-            ++r.episodes;
+             m_episodeStart = now;
+             r.frames = 0;
+         }

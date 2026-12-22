@@ -1,0 +1,12 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..a1d7394 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -47,7 +47,6 @@ bool NetClock::AddSample(const ClockSample& sample) {
+     entry.offset = (forward + back) / 2;
+     m_ring[m_next] = entry;
+     m_next = (m_next + 1) % kWindow;
+-    if (m_count < kWindow) ++m_count;
+     ++m_accepted;
+     return true;
+ }

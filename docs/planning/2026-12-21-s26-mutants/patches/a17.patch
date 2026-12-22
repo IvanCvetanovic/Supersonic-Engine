@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..d4234f3 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -148,8 +148,6 @@ bool LinkSimulator::Send(const Address& to, const uint8_t* data, size_t size) {
+             m_inBurst = true;
+             ++m_link.burstsEntered;
+         }
+-    } else if (chanceOf(drawChain, m_profile.burstExitPpm)) {
+-        m_inBurst = false;
+     }
+ 
+     if (m_profile.mtuBytes != 0 && size > m_profile.mtuBytes) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Statement-deletion sweep: delete one statement (one line) at a time from the pure functions of round 1, build, run.
 
-usage: sweep.py <file> [<file> ...]
+usage: sweep.py <file>[:first:last] [<file> ...]
 Writes /home/user/w5-evidence/S26/mut/sweep.jsonl, one line per statement: killed / alive / does-not-build.
 """
 import json
@@ -11,10 +11,12 @@ import subprocess
 import sys
 
 WT = "/tmp/w5-mut-s26"
-OUT = "/home/user/w5-evidence/S26/mut"
+OUT = os.environ.get("S26_MUT_OUT", "/home/user/w5-evidence/S26/mut")
 BUILD = os.path.join(WT, "build")
-NET = ["test_netwire"]
-CORE = ["test_replay", "test_simdriver"]
+# Round 2 (steps 3 and 4): S26_SWEEP_SUITES=test_netlink S26_MUT_OUT=/home/user/w5-evidence/S26/mut2 sweep.py src/core/net/NetClock.cpp ...
+_ROUND2 = os.environ.get("S26_SWEEP_SUITES")
+NET = _ROUND2.split(",") if _ROUND2 else ["test_netwire"]
+CORE = [] if _ROUND2 else ["test_replay", "test_simdriver"]
 
 STMT = re.compile(r"^\s+(?!//)(?!\*)(?!case |default:|else\b|\}|\{)[^\s].*;\s*(//.*)?$")
 SKIP = re.compile(r"^\s*(?:return\b.*;|break;|continue;|\}\s*while|static_assert|using |constexpr |const |namespace)")

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..4e478d9 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -19,7 +19,7 @@ bool chanceOf(uint64_t draw, uint32_t ppm) {
+ }
+ 
+ uint64_t upTo(uint64_t draw, uint64_t max) {
+-    return max == kMax64 ? draw : draw % (max + 1);
++    return max == kMax64 ? draw : draw % (max + 2);
+ }
+ 
+ } // namespace

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..ec1f0bc 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -352,7 +352,7 @@ void LockstepSession::sendAll(uint64_t now) {
+         // THE ACK AND THE CLOCK. When an ack has advanced or the peer repeated what I hold (at most once an ack interval), and at least every sync interval.
+         const bool ackWanted = m_nextNeeded[slot] != peer.lastAckSent || peer.dupSeen;
+         const uint64_t quiet = since(now, peer.lastSync);
+-        if (!peer.syncSent || quiet >= m_config.syncMicros || (ackWanted && quiet >= m_config.ackMicros)) sendSync(slot, now);
++        if (!peer.syncSent || (ackWanted && quiet >= m_config.ackMicros)) sendSync(slot, now);
+     }
+ }
+ 

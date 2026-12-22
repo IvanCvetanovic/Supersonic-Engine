@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..1117d7b 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -198,7 +198,7 @@ void LinkSimulator::hold(uint64_t release, const Address& to, const uint8_t* dat
+     Held held;
+     held.to = to;
+     held.bytes.assign(data, data + size);
+-    m_held.emplace(std::make_pair(release, m_sendNumber++), std::move(held));
++    m_held.emplace(std::make_pair(release, uint64_t(0)), std::move(held));
+ }
+ 
+ void LinkSimulator::Pump() {

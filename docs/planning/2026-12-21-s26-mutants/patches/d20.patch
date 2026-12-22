@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..1a85519 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -327,7 +327,7 @@ void LockstepSession::sendAll(uint64_t now) {
+             std::vector<uint8_t> bytes;
+             if (window(first, last, true, bytes)) {
+                 const bool fresh = !peer.inputSent || newest != peer.newestSent;
+-                const bool due = peer.inputSent && since(now, peer.lastInputSent) >= m_config.resendMicros;
++                const bool due = false;
+                 if (fresh || due) {
+                     sendBytes(slot, bytes);
+                     ++m_counters.inputPacketsSent;

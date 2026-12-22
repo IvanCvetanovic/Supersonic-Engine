@@ -1,0 +1,13 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..7213902 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -80,7 +80,7 @@ DecodeStatus DecodeSyncPacket(const uint8_t* data, size_t size, uint32_t protoco
+     const size_t bodySize = size - kSealBytes;
+     uint32_t stored = 0;
+     for (unsigned i = 0; i < kSealBytes; ++i) stored |= static_cast<uint32_t>(data[bodySize + i]) << (8 * i);
+-    if (Crc32(data, bodySize, protocolId) != stored) return DecodeStatus::BadChecksum;
++    if (Crc32(data, bodySize, 0) != stored) return DecodeStatus::BadChecksum;
+     return DecodeSyncBody(data, bodySize, out);
+ }
+ 

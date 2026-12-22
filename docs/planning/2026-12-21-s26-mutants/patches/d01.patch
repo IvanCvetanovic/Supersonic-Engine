@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..81f3141 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -88,7 +88,7 @@ bool LockstepSession::Complete(uint64_t tick) const {
+     if (!Valid()) return false;
+     if (tick < m_floor) return true;
+     if (tick - m_floor >= kRingTicks) return false;
+-    for (uint8_t slot = 0; slot < m_config.playerCount; ++slot)
++    for (uint8_t slot = 0; slot + 1 < m_config.playerCount; ++slot)
+         if (!holds(slot, tick)) return false;
+     return true;
+ }

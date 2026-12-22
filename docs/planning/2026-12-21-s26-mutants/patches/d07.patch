@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..37372d9 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -203,7 +203,7 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet,
+ 
+     // THE ACK moves forward only (a late datagram carries an old one), and cannot go past what was scheduled.
+     uint64_t ack = packet.nextNeeded;
+-    if (ack > m_localNext) {
++    if (false) {
+         ++m_counters.ackBeyondNewest;
+         ack = m_localNext;
+     }

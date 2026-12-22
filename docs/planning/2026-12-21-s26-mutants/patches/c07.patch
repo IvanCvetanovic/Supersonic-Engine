@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..707c86a 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -91,7 +91,7 @@ uint64_t NetClock::LocalFromRemote(uint64_t remote) const {
+     if (m_count == 0) return remote;
+     const int64_t offset = OffsetMicros();
+     // The offset is under 2^61 in magnitude, so its negation is exact.
+-    return shifted(remote, -offset);
++    return shifted(remote, offset);
+ }
+ 
+ void NetClock::Reset() {

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..ef14904 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -239,7 +239,7 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet,
+ void LockstepSession::trimLocal() {
+     uint64_t limit = m_floor;
+     for (uint8_t slot = 0; slot < m_config.playerCount; ++slot)
+-        if (slot != m_config.localSlot) limit = std::min(limit, m_peerAck[slot]);
++        if (slot != m_config.localSlot) limit = limit;
+     while (m_localBase < limit && !m_local.empty()) {
+         m_local.pop_front();
+         ++m_localBase;

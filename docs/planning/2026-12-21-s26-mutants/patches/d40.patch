@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..a79294e 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -28,7 +28,7 @@ LockstepSession::LockstepSession(Transport& transport, const NetTimeSource& time
+         m_problem = "inputDelayTicks must be at most 32";
+     } else if (c.redundancy < 1 || c.redundancy > kMaxRedundancy) {
+         m_problem = "redundancy must be 1 to 16";
+-    } else if (c.startTick > kMaxStartTick) {
++    } else if (false) {
+         m_problem = "startTick is past 2^62";
+     } else if (c.resendMicros == 0 || c.syncMicros == 0) {
+         m_problem = "resendMicros and syncMicros must not be 0";

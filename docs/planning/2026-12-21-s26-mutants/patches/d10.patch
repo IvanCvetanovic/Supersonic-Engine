@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..218f67f 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -162,7 +162,7 @@ void LockstepSession::handleInput(const Address& from, const InputPacket& packet
+     Peer& peer = m_peers[packet.slot];
+     for (size_t k = 0; k < packet.payloads.size(); ++k) {
+         const uint64_t tick = packet.newestTick - k;
+-        if (tick < m_config.startTick) {
++        if (false) {
+             ++m_counters.ticksBeforeStart;
+             continue;
+         }

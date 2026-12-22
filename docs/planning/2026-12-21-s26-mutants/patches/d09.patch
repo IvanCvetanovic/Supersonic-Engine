@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..c2d5e64 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -166,7 +166,7 @@ void LockstepSession::handleInput(const Address& from, const InputPacket& packet
+             ++m_counters.ticksBeforeStart;
+             continue;
+         }
+-        if (tick < m_floor) {
++        if (tick <= m_floor) {
+             // Repeating what has been composed: the sender did not get my ack.
+             ++m_counters.ticksStale;
+             peer.dupSeen = true;

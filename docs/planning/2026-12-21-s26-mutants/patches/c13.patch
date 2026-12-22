@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..e0fed4a 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -29,7 +29,7 @@ uint64_t shifted(uint64_t time, int64_t offset) {
+ 
+ bool NetClock::AddSample(const ClockSample& sample) {
+     const bool inRange = sample.t0 <= kMaxMicros && sample.t1 <= kMaxMicros && sample.t2 <= kMaxMicros && sample.t3 <= kMaxMicros;
+-    if (!inRange || sample.t3 < sample.t0 || sample.t2 < sample.t1) {
++    if (!inRange || sample.t3 < sample.t0) {
+         ++m_refused;
+         return false;
+     }

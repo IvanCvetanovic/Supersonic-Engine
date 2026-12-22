@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..162b0ec 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -174,7 +174,7 @@ bool LinkSimulator::Send(const Address& to, const uint8_t* data, size_t size) {
+             ++m_link.droppedBandwidth;
+             return true;
+         }
+-        const uint64_t occupies = (uint64_t(size) * 1000000ull + m_profile.bytesPerSecond - 1) / m_profile.bytesPerSecond;
++        const uint64_t occupies = (uint64_t(size) * 1000000ull) / m_profile.bytesPerSecond;
+         m_busyUntil = saturatingAdd(start, occupies);
+         leaves = m_busyUntil;
+     }

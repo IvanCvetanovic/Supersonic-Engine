@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..4723e26 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -105,7 +105,7 @@ uint32_t SuggestInputDelay(uint64_t rttMicros, uint64_t jitterMicros, uint64_t t
+     // The trip, the jitter, and one tick for the frame a datagram can wait in the inbox: a packet that arrives just after a frame's receive is looked at the frame after.
+     const uint64_t wanted = saturatingAdd(saturatingAdd(rttMicros / 2, jitterMicros), tickMicros);
+     const uint64_t ticks = wanted / tickMicros + (wanted % tickMicros != 0 ? 1 : 0);
+-    return static_cast<uint32_t>(std::clamp<uint64_t>(ticks, 1, kMaxInputDelayTicks));
++    return static_cast<uint32_t>(std::clamp<uint64_t>(ticks, 0, kMaxInputDelayTicks));
+ }
+ 
+ StartPlan PlanStart(uint64_t hostNowMicros, uint64_t hostRunTick, uint64_t slowestRttMicros, uint64_t jitterMicros, uint64_t marginMicros) {

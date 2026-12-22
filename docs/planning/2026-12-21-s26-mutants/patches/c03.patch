@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..45d2394 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -35,7 +35,7 @@ bool NetClock::AddSample(const ClockSample& sample) {
+     }
+     const uint64_t trip = sample.t3 - sample.t0;
+     const uint64_t held = sample.t2 - sample.t1;
+-    if (held > trip) {
++    if (false) {
+         ++m_refused;
+         return false;
+     }

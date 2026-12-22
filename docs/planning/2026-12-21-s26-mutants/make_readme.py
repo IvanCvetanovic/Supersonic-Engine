@@ -88,6 +88,8 @@ lines = []
 w = lines.append
 w("# S26 round 1: the mutation pass and the statement sweep (and the review pass after it)")
 w("")
+w("Round 2 (steps 3 and 4: the link simulator, the clock, the sync packet and the lockstep session) is in [README-round2.md](README-round2.md): 88 mutants and a 418-statement sweep.")
+w("")
 w("Wave 5, lane C, 21 December 2026, on the tip of `wave5/c` after `41652fc` (the guard) with the tests of the closing commit. Every mutant below is ONE textual change to ONE file of a scratch worktree")
 w("(`git worktree add --detach /tmp/w5-mut-s26`, a Release tree with the editor off), built, and run against the three suites that can see the file: `test_netwire` for `core/net`, `test_replay` and `test_simdriver`")
 w("for the provider, the session and the host's bindings rule. The suite runs from the repository root with its address space capped (4 GiB), its CPU time capped (60 s) and its output written to a file with a size limit,")

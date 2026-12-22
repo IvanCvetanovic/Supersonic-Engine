@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..b5bf377 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -322,7 +322,7 @@ void LockstepSession::sendAll(uint64_t now) {
+         const uint64_t needed = m_peerAck[slot];
+         if (needed < m_localNext) {
+             const uint64_t newest = m_localNext - 1;
+-            uint64_t first = std::max(needed, newest + 1 > redundancy ? newest + 1 - redundancy : uint64_t(0));
++            uint64_t first = std::max(needed, newest > redundancy ? newest - redundancy : uint64_t(0));
+             uint64_t last = newest;
+             std::vector<uint8_t> bytes;
+             if (window(first, last, true, bytes)) {

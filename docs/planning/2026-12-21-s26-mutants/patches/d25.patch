@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..3919811 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -217,7 +217,7 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet,
+         ClockSample sample;
+         sample.t0 = packet.echoSentAt;
+         sample.t1 = packet.echoRecvAt;
+-        sample.t2 = packet.sentAt;
++        sample.t2 = packet.echoRecvAt;
+         sample.t3 = now;
+         if (m_clocks[packet.slot].AddSample(sample)) {
+             peer.haveSample = true;

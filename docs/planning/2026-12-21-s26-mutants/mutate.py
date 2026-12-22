@@ -4,8 +4,10 @@
 For each mutant: apply one textual replacement to a file of the scratch worktree, build the named suites, run them from the
 worktree root, write `git diff` as a patch, restore the file. A mutant that does not build is "does not build" and counts for nothing.
 
-usage: mutate.py <ids-or-all> [--results FILE]
+usage: mutate.py <ids-or-all>
+Round 2 (steps 3 and 4) uses the same harness: S26_MUTANTS=mutants2 S26_MUT_OUT=/home/user/w5-evidence/S26/mut2 mutate.py all
 """
+import importlib
 import json
 import os
 import re
@@ -13,14 +15,16 @@ import subprocess
 import sys
 
 WT = "/tmp/w5-mut-s26"
-OUT = "/home/user/w5-evidence/S26/mut"
+OUT = os.environ.get("S26_MUT_OUT", "/home/user/w5-evidence/S26/mut")
 PATCHES = os.path.join(OUT, "patches")
 BUILD = os.path.join(WT, "build")
 
 NET = ["test_netwire"]
 CORE = ["test_replay", "test_simdriver"]
 
-from mutants import MUTANTS  # noqa: E402
+_MODULE = importlib.import_module(os.environ.get("S26_MUTANTS", "mutants"))
+MUTANTS = _MODULE.MUTANTS
+SUITES = getattr(_MODULE, "SUITES", None)
 
 
 def sh(cmd, **kw):
@@ -53,16 +57,24 @@ def main():
         path = os.path.join(WT, m["file"])
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        old = m["old"]
-        if text.count(old) != 1:
-            rec = {"id": m["id"], "verdict": "BAD-MUTANT", "why": "old text occurs %d times" % text.count(old)}
+        # one replacement, or `edits`: several, each of which must occur exactly once (a mutant that deletes two statements that guard each other)
+        edits = m.get("edits") or [(m["old"], m["new"])]
+        mutated = text
+        bad = None
+        for old, new in edits:
+            if mutated.count(old) != 1:
+                bad = "old text occurs %d times" % mutated.count(old)
+                break
+            mutated = mutated.replace(old, new)
+        if bad:
+            rec = {"id": m["id"], "verdict": "BAD-MUTANT", "why": bad}
             print(json.dumps(rec))
             with open(results_path, "a") as f:
                 f.write(json.dumps(rec) + "\n")
             continue
         with open(path, "w", encoding="utf-8") as f:
-            f.write(text.replace(old, m["new"]))
-        suites = m.get("suites", NET if m["file"].startswith("src/core/net/") else CORE)
+            f.write(mutated)
+        suites = m.get("suites", SUITES or (NET if m["file"].startswith("src/core/net/") else CORE))
         try:
             b = sh("ninja -C build -j2 " + " ".join(suites) + " 2>&1 | tail -30")
             built = "FAILED" not in b.stdout and "error:" not in b.stdout
@@ -90,7 +102,7 @@ def main():
         with open(results_path, "a") as f:
             f.write(json.dumps(rec) + "\n")
     # leave the tree built clean so the next run starts from the unmutated objects
-    sh("ninja -C build -j2 " + " ".join(sorted(set(NET + CORE))) + " 2>&1 | tail -3")
+    sh("ninja -C build -j2 " + " ".join(sorted(set(SUITES or (NET + CORE)))) + " 2>&1 | tail -3")
 
 
 if __name__ == "__main__":

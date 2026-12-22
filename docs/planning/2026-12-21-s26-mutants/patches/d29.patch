@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..b04217e 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -58,7 +58,7 @@ LockstepSession::LockstepSession(Transport& transport, const NetTimeSource& time
+     m_localBase = c.startTick;
+     m_localNext = c.startTick;
+     // The ticks before the first real input are neutral, which is an empty payload, and are sent like any other.
+-    for (uint32_t i = 0; i < c.inputDelayTicks; ++i) {
++    for (uint32_t i = 0; i <= c.inputDelayTicks; ++i) {
+         m_local.emplace_back();
+         ++m_localNext;
+     }

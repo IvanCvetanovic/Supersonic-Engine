@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..841761c 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -308,7 +308,6 @@ void LockstepSession::sendSync(uint8_t slot, uint64_t now) {
+     peer.syncSent = true;
+     peer.lastSync = now;
+     peer.lastAckSent = packet.nextNeeded;
+-    peer.dupSeen = false;
+ }
+ 
+ void LockstepSession::sendAll(uint64_t now) {
