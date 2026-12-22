@@ -8346,6 +8346,114 @@ void testARefusedTickHasSpentTheFramesLatchesBody() {
 
 void testARefusedTickHasSpentTheFramesLatches() { guardedCase("testARefusedTickHasSpentTheFramesLatches", testARefusedTickHasSpentTheFramesLatchesBody); }
 
+// WHAT A STALL HISTORY CAN AND CANNOT CHANGE (S26 round 2, review pass: the lockstep session decides WHEN a tick runs, and this is the real driver's answer to whether that is ALL it decides).
+// A queue is filled by a schedule of arrivals, and the host's frames are of other lengths, so that the same ticks are run with refused ticks, frames of no tick and frames of a burst of them; the
+// trail of one hash a tick is then held against the host's own with every tick queued before the first frame and frames of one tick each. The proof of test_netlink folds a synthetic world, which cannot
+// see what a real world does, so this is the only place the claim "the wall clock never reaches what a tick computes" is held against the real driver.
+struct StallRun {
+    std::vector<uint64_t> trail;
+    uint64_t finalHash{0};
+    uint64_t frames{0};
+    uint64_t refusedFrames{0};   // frames in which the queue was asked for a tick it did not hold
+};
+
+// `seed` 0: every tick queued first, a frame of one tick each. Another seed: per frame one of six lengths (a sixtieth, a thirtieth, a hundred-and-forty-fourth, a hundredth, a twentieth) and 0, 1 or 4 more
+// ticks queued, so a frame often finds nothing and then runs the pacer's catch-up. Whatever is left when the frame budget is spent is queued at once.
+StallRun runStalled(const GameManifest& manifest, const char* scene, int ticks, uint64_t seed, const char* interpolate) {
+    restHeadlessProcess();
+    StallRun run;
+    SimulationHost host(headlessOptions(scene, ticks), &manifest);
+    auto queue = std::make_unique<QueuedInputProvider>();
+    QueuedInputProvider* const raw = queue.get();
+    CHECK_MSG(host.Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+    if (interpolate != nullptr) host.PushLayer(std::make_unique<Trace::InterpolateExtra>(interpolate));
+    auto trail = std::make_shared<std::vector<uint64_t>>();
+    host.PushLayer(std::make_unique<PeerMover>("Textured Cube", trail));
+    int queued = 0;
+    bool everyPushTaken = true;
+    const auto queueMore = [&](int n) {
+        for (; n > 0 && queued < ticks; --n, ++queued) {
+            Input::TickInput input;
+            input.axes.emplace_back("MoveX", peerInput(0, static_cast<uint64_t>(queued)));
+            if (!raw->Push(static_cast<uint64_t>(queued), std::move(input))) everyPushTaken = false;
+        }
+    };
+    if (seed == 0) {
+        queueMore(ticks);
+        for (int frame = 0; frame < ticks; ++frame) host.RunFrame(host.Step());
+        run.frames = static_cast<uint64_t>(ticks);
+    } else {
+        uint64_t state = seed * 0x9E3779B97F4A7C15ull | 1ull;
+        const auto draw = [&] { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state; };
+        const float lengths[6] = {1.0f / 60.0f, 1.0f / 30.0f, 1.0f / 144.0f, 1.0f / 100.0f, 1.0f / 20.0f, 1.0f / 60.0f};
+        const int arrivals[6] = {0, 0, 0, 1, 1, 4};   // fewer ticks arrive than the frames can run, in a trickle and a burst: the queue is empty at the top of many frames
+        const int budget = ticks * 6;
+        int frames = 0;
+        while (host.Tick() < static_cast<uint64_t>(ticks) && frames < budget) {
+            queueMore(arrivals[draw() % 6]);
+            const uint64_t missedBefore = raw->Missed();
+            host.RunFrame(lengths[draw() % 6]);
+            if (raw->Missed() > missedBefore) ++run.refusedFrames;
+            ++frames;
+        }
+        queueMore(ticks);
+        while (host.Tick() < static_cast<uint64_t>(ticks) && frames < budget * 4) {
+            host.RunFrame(host.Step());
+            ++frames;
+        }
+        run.frames = static_cast<uint64_t>(frames);
+    }
+    CHECK_MSG(everyPushTaken && host.Tick() == static_cast<uint64_t>(ticks) && raw->Handed() == static_cast<uint64_t>(ticks), "every tick was queued, run once and handed once");
+    run.trail = *trail;
+    run.finalHash = host.Hash();
+    restHeadlessProcess();
+    return run;
+}
+
+void testAStallHistoryChangesWhenATickRunsAndNotWhatItComputesBody() {
+    constexpr int kTicks = 120;
+    const GameManifest manifest = editorManifest();
+    const uint64_t seeds[] = {1, 2, 3, 4, 5, 6};
+
+    // MainScene, the world every pin is over: refused ticks, frames of other lengths and bursts leave the hash of EVERY tick, and the world's last hash, the solo run's.
+    const StallRun solo = runStalled(manifest, kMainScene, kTicks, 0, nullptr);
+    CHECK_MSG(solo.trail.size() == static_cast<size_t>(kTicks), "a trail has a hash for every tick");
+    for (const uint64_t seed : seeds) {
+        const StallRun run = runStalled(manifest, kMainScene, kTicks, seed, nullptr);
+        CHECK_MSG(run.refusedFrames > 0, "seed " + std::to_string(seed) + ": the queue really did refuse a tick (a stall happened)");
+        CHECK_MSG(run.frames != solo.frames, "and the frames were not the solo run's");
+        CHECK_MSG(run.trail == solo.trail, "seed " + std::to_string(seed) + ": MainScene's hash at every tick is the unstalled run's");
+        CHECK_MSG(run.finalHash == solo.finalHash, "seed " + std::to_string(seed) + ": and so is the world after the last frame");
+    }
+
+    // H3, MEASURED (the card's limit, held and not repaired): with the entities interpolated the hash taken INSIDE each tick is still the same, and the hash taken after the last FRAME is of the
+    // drawn pose, which is the last frame's alpha. A desync check of a lockstep run compares checkpoints taken inside the tick, never the host's hash after RunFrame.
+    const StallRun soloDrawn = runStalled(manifest, kMainScene, kTicks, 0, "*");
+    bool afterTheLastFrameDiffers = false;
+    for (const uint64_t seed : seeds) {
+        const StallRun run = runStalled(manifest, kMainScene, kTicks, seed, "*");
+        CHECK_MSG(run.trail == soloDrawn.trail, "seed " + std::to_string(seed) + ": interpolated, the hash inside every tick is still the unstalled run's");
+        if (run.finalHash != soloDrawn.finalHash) afterTheLastFrameDiffers = true;
+    }
+    CHECK_MSG(afterTheLastFrameDiffers, "H3: the hash after the last frame of an interpolated world depends on the frames that led to it (if this fails, H3 was repaired: lift the paragraph in LockstepSession.hpp)");
+
+    // H1, MEASURED: a collider under a parent that moves reads the parent's world matrix as the last FRAME left it, so the same ticks in other frames are another world. This is the control of the
+    // comparison above: it can fail, and on this scene it does. A lockstep game is not safe over such a world until H1 is repaired (HU17).
+    const StallRun soloParented = runStalled(manifest, kParented, kTicks, 0, nullptr);
+    int parentedDiffers = 0;
+    for (const uint64_t seed : seeds) {
+        const StallRun run = runStalled(manifest, kParented, kTicks, seed, nullptr);
+        if (run.trail != soloParented.trail) ++parentedDiffers;
+    }
+    CHECK_MSG(parentedDiffers > 0, "H1: a parented collider's world is not the same one at another frame cadence (if this fails, H1 was repaired: lift the paragraph in LockstepSession.hpp)");
+    std::printf("[stall] H1 driver_parented: %d of %zu stall histories gave another trail than the unstalled run; MainScene gave none; H3: final hash differs %s\n", parentedDiffers, sizeof(seeds) / sizeof(seeds[0]),
+                afterTheLastFrameDiffers ? "yes" : "no");
+}
+
+void testAStallHistoryChangesWhenATickRunsAndNotWhatItComputes() {
+    guardedCase("testAStallHistoryChangesWhenATickRunsAndNotWhatItComputes", testAStallHistoryChangesWhenATickRunsAndNotWhatItComputesBody);
+}
+
 void testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody() {
     // THE LIMIT OF OPTION B, measured. ScriptRegistry is process-global like Input, and HotReloadEngine::unload (run by the destructor of the host that loaded the plugin, in
     // place) unregisters EVERY plugin script. Two hosts of a world whose scripts come from the plugin run side by side (both alive, each trail the solo one). The host built
@@ -9691,6 +9799,7 @@ static void runTests() {
     testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwo();
     testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt();
     testARefusedTickHasSpentTheFramesLatches();
+    testAStallHistoryChangesWhenATickRunsAndNotWhatItComputes();   // S26 round 2 review: H1 and H3 against the real driver
     testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt();
     testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld();
     testHeadlessExceptionsAreExitTwo();
@@ -9771,4 +9880,6 @@ static void runTests() {
 // the case that measures what a refused tick has spent, and the case that measures that a pressed key reaches no host's tick: 4111 with no plugin beside the binary and 4146 where there is one
 // (measured both ways, by copying the binary to a folder of its own), and the floor is the first. The mutation pass's leg of the plugin's ownership case (a host built after the loader is gone
 // loads the plugin again) needs the plugin, so it is three more checks where there is one: 4149, and 4111 without.
-TEST_MAIN("test_simdriver", 4111)
+// S26 round 2's review pass: the case that runs a real host through six stall histories (refused ticks, frames of other lengths, bursts) against the unstalled run: MainScene's hash at every tick equal, H3 and H1
+// measured as the limits they are (75 checks, none needing the plugin): 4186 with no plugin beside the binary and 4224 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 4186)

@@ -29,6 +29,16 @@ namespace Supersonic::Net {
 // The wall clock may decide WHEN a tick runs (the session reads its NetTimeSource at Pump, for stamps, resend and ack intervals, stall durations and silence) and none of it reaches what a tick
 // computes: a datagram's arrival time reaches the simulation only as which tick is complete.
 //
+// WHAT THE RULE DOES NOT COVER (round 2's review pass; measured against the real driver by test_simdriver's stall-history case, held and not repaired). The session makes a tick's INPUT a function of the
+// tick. It cannot make the WORLD a function of the ticks alone, because the engine's frame still reaches a tick or a checkpoint in three ways, and a lockstep game has to know them:
+//   - H1 (HU17): a collider under a PARENT that moves reads the parent's cached world matrix as the last FRAME left it, so the same ticks run in other frames (a refused tick, a burst of catch-up ticks,
+//     a machine at another frame rate) are another world. On tests/smoke/driver_parented.scene every stall history tried gave another hash at some tick; MainScene's hash at every tick was the unstalled
+//     run's for all of them. A world with such a collider is NOT lockstep-safe until H1 is repaired, which is a Behaviour change that re-pins the corpus's K9 to K12 and so is not this item's.
+//   - H3 (HU17): the hash of the world AFTER a frame (SimulationHost::Hash, a run's final checkpoint) reads the DRAWN pose of an interpolated entity, which is the last frame's alpha. Two peers whose
+//     hashes agree at every tick can differ after their last frame: compare checkpoints taken INSIDE a tick (a layer's OnFixedUpdate, the recording's checkpoint lines), never a hash after RunFrame.
+//   - A tick the provider REFUSES has already spent its frame's latches (core/TickInputProvider.hpp): the game reads the local player's LEVELS (Input::IsDown, GetAxis) for the tick it pushes,
+//     never the latched edges of a tick that may be refused.
+//
 // THE FRAME. The game calls Pump(runTick) at the top of the frame (receive, compose, send) and again after the frame's ticks (so what those ticks pushed goes out in the same frame); Pump is
 // idempotent, because every send is gated by new data or an interval. Between them, for every tick it is about to run, the game calls PushLocal with the bytes of the local player's input
 // for that tick, which are scheduled `inputDelayTicks` ahead. The game samples the local player from LEVEL reads (Input::IsDown, GetAxis) before the tick, never from the latched edges of a
