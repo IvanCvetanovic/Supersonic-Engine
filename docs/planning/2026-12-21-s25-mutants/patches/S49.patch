@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -217,8 +217,6 @@
+             // nothing refreshes the bounds while the id is invalid.
+             entry.meshID = kNoMesh;
+             const RenderableComponent blank;
+-            renderable.localBoundsMin = blank.localBoundsMin;
+-            renderable.localBoundsMax = blank.localBoundsMax;
+         } else if (existing == kNoMesh) {
+             entry.meshID = meshes.Upload(meshKey, data);
+         } else {

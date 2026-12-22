@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -164,7 +164,7 @@
+         }
+     }
+     for (auto it = m_images.begin(); it != m_images.end();) {
+-        if (it->first.path == path) {
++        if (false) {
+             it = m_images.erase(it);
+             ++dropped;
+         } else {

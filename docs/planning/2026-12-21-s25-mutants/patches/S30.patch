@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -69,7 +69,7 @@
+             const uint32_t bottomLeft = (z + 1) * width + x;
+             const uint32_t bottomRight = (z + 1) * width + (x + 1);
+             // GenerateTerrainMesh's winding, so a heightmap terrain faces the way the procedural one does.
+-            out.indices[at++] = topLeft;
++            (void)topLeft; ++at;
+             out.indices[at++] = bottomLeft;
+             out.indices[at++] = topRight;
+             out.indices[at++] = topRight;

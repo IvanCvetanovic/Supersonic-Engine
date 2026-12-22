@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -204,7 +204,7 @@
+     const int64_t bitsPerPixel = kComponents[colorType % 7] * bitDepth;
+     const auto picture = [bitsPerPixel](int64_t w, int64_t h) -> uint64_t {
+         if (w <= 0 || h <= 0) return 0;
+-        return static_cast<uint64_t>(h) * static_cast<uint64_t>(1 + ((w * bitsPerPixel + 7) >> 3));
++        return static_cast<uint64_t>(h) * static_cast<uint64_t>(1 + ((w * bitsPerPixel) >> 3));
+     };
+     if (!interlaced) return picture(width, height);
+     static const int64_t kXStart[7] = {0, 4, 0, 2, 0, 1, 0};

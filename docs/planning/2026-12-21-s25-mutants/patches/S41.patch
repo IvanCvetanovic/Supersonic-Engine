@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -135,7 +135,6 @@
+         if (Owns(&registry.get<MeshComponent>(entity))) { any = true; break; }
+     }
+     if (!any && (state == nullptr || state->entries.empty())) return;
+-    if (state == nullptr) state = &registry.ctx().template emplace<HeightmapMeshState>();
+ 
+     const HeightmapMeshSettings* settings = registry.ctx().template find<HeightmapMeshSettings>();
+     const uint32_t maxVertices = settings != nullptr ? settings->maxVertices : kMaxVertices;

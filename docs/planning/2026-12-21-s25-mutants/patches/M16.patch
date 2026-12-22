@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -41,7 +41,7 @@
+         return false;
+     }
+     if (width > TerrainGenerator::kMaxHeightfieldSide || depth > TerrainGenerator::kMaxHeightfieldSide ||
+-        width * depth > TerrainGenerator::kMaxHeightfieldCells) {
++        width * depth >= TerrainGenerator::kMaxHeightfieldCells) {
+         error = "a heightmap of " + std::to_string(width) + " x " + std::to_string(depth) + " is larger than the " +
+                 std::to_string(TerrainGenerator::kMaxHeightfieldSide) + " a side (" + std::to_string(TerrainGenerator::kMaxHeightfieldCells) +
+                 " cells) a terrain is built from";

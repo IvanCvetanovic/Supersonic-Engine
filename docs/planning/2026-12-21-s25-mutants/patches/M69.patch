@@ -1,0 +1,10 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -128,7 +128,6 @@
+             const auto picture = m_images.find(ImageKeyView{collider.sourcePath, shape.width, shape.depth});
+             if (picture != m_images.end()) picture->second.lastUsed = m_generation;
+         }
+-        existing->second.lastUsed = m_generation;
+         // An entry that failed to build is left INVALID rather than removed, so
+         // a collider with a bad width costs one rejected build instead of one
+         // per fixed step forever.

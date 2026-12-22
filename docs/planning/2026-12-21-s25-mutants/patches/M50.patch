@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -156,7 +156,7 @@
+ size_t HeightfieldCache::Invalidate(const std::string& path) {
+     size_t dropped = 0;
+     for (auto it = m_fields.begin(); it != m_fields.end();) {
+-        if (it->first.source == path) {
++        if (false) {
+             it = m_fields.erase(it);
+             ++dropped;
+         } else {

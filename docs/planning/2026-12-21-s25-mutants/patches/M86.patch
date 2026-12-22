@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -186,7 +186,7 @@
+         why = "the PNG has no pixel data (no IDAT chunk)";
+         return false;
+     }
+-    if (pieces == 1) {
++    if (true) {
+         out.data = firstPiece;
+         out.length = firstLength;
+     } else {

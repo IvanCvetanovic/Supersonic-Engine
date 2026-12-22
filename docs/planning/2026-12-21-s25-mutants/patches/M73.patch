@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -207,7 +207,7 @@
+         MeshData data;
+         BakeReport report;
+         // Read, not Get: this runs on every frame the editor draws, where nothing Trims the cache, and a Height Scale that is being dragged is a new grid every frame.
+-        const Heightfield* field = HeightfieldCache::For(registry).Read(*collider);
++        const Heightfield* field = HeightfieldCache::For(registry).Get(*collider);
+         const bool baked = field != nullptr && Bake(*field, data, maxVertices, &report);
+         if (!baked) {
+             if (field != nullptr && !report.why.empty()) {

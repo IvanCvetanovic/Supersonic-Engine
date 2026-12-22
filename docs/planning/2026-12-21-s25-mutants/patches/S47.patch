@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -178,7 +178,6 @@
+             if (!entry.said) {
+                 SUPERSONIC_LOG_ERROR("HeightmapTerrain") << "Entity " << static_cast<uint32_t>(entt::to_entity(entity))
+                     << " has the Heightmap mesh and no HeightfieldCollider to read its heights from; it draws nothing." << std::endl;
+-                entry.said = true;
+             }
+             renderable.meshID = kNoMesh;
+             continue;

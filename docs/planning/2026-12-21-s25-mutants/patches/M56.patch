@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -187,7 +187,7 @@
+     // needs more than the budget every step would otherwise build every grid again every step (see the declaration). A slider writes a new scale every frame it moves, so
+     // what a step asked for is one new grid and the budget does what it is for, which is to let the old values go. (The bytes are the other bound: thirty-one grids of a
+     // 2049 x 2049 map are half a gigabyte.)
+-    if (m_fields.size() >= kMaxFields || FieldBytes() > kMaxFieldBytes) {
++    if (m_fields.size() >= kMaxFields) {
+         for (auto it = m_fields.begin(); it != m_fields.end();) {
+             if (it->second.lastUsed + 1 < m_generation) it = m_fields.erase(it);
+             else ++it;

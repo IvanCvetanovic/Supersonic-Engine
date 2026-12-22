@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -219,7 +219,7 @@
+             const RenderableComponent blank;
+             renderable.localBoundsMin = blank.localBoundsMin;
+             renderable.localBoundsMax = blank.localBoundsMax;
+-        } else if (existing == kNoMesh) {
++        } else if (true) {
+             entry.meshID = meshes.Upload(meshKey, data);
+         } else {
+             meshes.Replace(existing, data);

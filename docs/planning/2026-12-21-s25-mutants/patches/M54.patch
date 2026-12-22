@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -212,7 +212,7 @@
+     // See the declaration: the one const_cast, for a cache that is not state.
+     HeightfieldCache& cache = HeightfieldCache::For(const_cast<entt::registry&>(registry));
+     const Image& source = cache.imageOf(collider.sourcePath, shape.width, shape.depth);
+-    if (source.image.valid()) {
++    if (true) {
+         digest.ok = true;
+         digest.contentHash = source.image.contentHash;
+         digest.width = source.image.width;

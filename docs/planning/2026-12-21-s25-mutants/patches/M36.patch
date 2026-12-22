@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -149,7 +149,7 @@
+         adoption.inferred = true;
+         adoption.note = "Width and Depth are set to " + std::to_string(side) + " x " + std::to_string(side) + ", from the file's length (2 x " + std::to_string(side) + " x " +
+                         std::to_string(side) + " bytes). Change them if the file is not that square.";
+-    } else if (fileBytes != 0) {
++    } else if (fileBytes == 0) {
+         adoption.note = "The file is " + std::to_string(fileBytes) + " bytes, which is not 2 x N x N for a square N: set Width and Depth to its size (it is read at 2 x Width x Depth bytes, and refused otherwise).";
+     } else {
+         adoption.note = "The file's length could not be read, so its size is not known: set Width and Depth to it (it is read at 2 x Width x Depth bytes, and refused otherwise).";

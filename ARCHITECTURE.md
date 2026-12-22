@@ -2433,6 +2433,60 @@ box, which is not a detail: the bounds of a landscape are the sky above it, so a
 bounding-box answer is a character reporting that it is standing on the ground
 while it falls past a mountain.
 
+**A heightmap is another way to make the same grid (S25).** `HeightfieldColliderComponent::sourcePath`, empty by default, names a file
+(`core/HeightmapImage.hpp`: a 16-bit or 8-bit grayscale PNG read by the engine's own `stb_image`, or a raw little-endian 16-bit file read at
+the collider's `Width` and `Depth`, which its length must equal exactly), and `HeightfieldCache::Get` builds the grid from the file's heights
+instead of from `SampleHeight`. `PhysicsSystem` is not told: it asks the cache for a `Heightfield` as it always did, so every contact, ray and
+cast reads the one array. A file is decoded once, lazily, at the first step that asks for it (the hull cache's rule, so a scene load is not
+where a 2049 x 2049 picture is read), kept as a picture under its path (and a raw file's size) and as a grid under the scale and thickness
+built from it (so a slider over the height scale re-multiplies and never decodes again); a file that cannot be read is cached as the failure and
+said once with its name; `Invalidate(path)`, called by the asset watcher's reload dispatch (`AssetReload::Targets::InvalidateHeightmap`), forgets
+a picture and every grid built from it. `Trim`, at the top of the solver's step, lets the grids the step before did not ask for go once there are 32 of them or more than 128 MiB of heights (the ones it
+asked for stay however far over that leaves the cache: the budget is a ceiling for what nobody uses, not a limit on a working set, which a scene over it pays for in
+memory and not in a rebuild of every grid on every step), and the pictures past 8 (the ones the step before did not ask for first). The editor's own readers, the
+mesh sync and the inspector's summary, run on every frame in edit mode, where nothing Trims: they use `Read`, which hands back a grid the cache holds and otherwise
+makes one into a scratch grid and keeps nothing, and the summary reads the picture and never a grid, so dragging a Height Scale slider for a minute leaves the
+cache as it found it. A Height Scale or Thickness that is not a number is refused before any read and said once, with the file's name.
+A file is held to what it says before it is trusted: a raw file's length is compared with 2 x Width x Depth from its size, and a file of the wrong length is
+refused without one byte of it read (a 200 MB file named `.r16` costs no memory); a PNG's pixel data is walked by chunk, its scanline bytes computed from
+its header (the depth, the colour type, Adam7 or not), and inflated ONCE into a buffer of that size plus a slack of 4 KiB or 1/32 (whichever is larger),
+so a stream that inflates to more than its header describes is refused at that bound and not at the 8192 x 8192 caps, and a stream too short for its
+header is refused saying how many bytes the header needs; the picture is then decoded by `stb_image` as before, which is one more inflate of a
+legitimate file and the whole price of the bound. It is not small for a picture that really is compressed: the 1025 x 1025 PNG `tools/make_heightmap.py` writes is stored blocks and costs 0.15 ms
+(`Load` of it 6.5 ms, of the raw file 5.2 ms), but the same pixels deflated at zlib level 6 cost 18.7 ms at 1025 x 1025 and 73.6 ms at 2049 x 2049 (a `Load` of 154 ms in all), measured on the cloud
+box with another job running. Reading the pixels once, by unfiltering the engine's own inflate, would remove the second inflate and is not done; V5 of the S25 hand-off has a laptop measure it. An iPhone-optimised PNG (a `CgBI`
+chunk) is refused by that name.
+A conversion from a sample to a height is ONE expression, `Heightmap::HeightOf`, in double and rounded once, so white is exactly the height scale
+in an 8-bit and a 16-bit file alike and the bits are the same on every platform (`tools/terrain_ref.py` transcribes it and the suite pins it).
+
+**In the hash.** `StateHash::Compute` folds, for an entity whose heightfield collider names a source, a domain word, whether the file decoded and
+the content hash of what it decoded to (FNV-1a 64 over the size, the white and every sample, computed once at the decode: never the path and never
+whether a picture happens to be resident). It is folded in the main hash and not behind an opt-in contributor, because an opt-in term would not catch
+a changed file in a game that never registered it; a world with no source anywhere folds nothing more, so no recorded value of an existing scene moves.
+A recording made over one heightmap therefore diverges at tick 0 when replayed over another, over none, or over a file of another size, and not at
+the first contact that happens to disagree. What it does not hold: a file edited between a recording and its replay is a different world and says so;
+a file edited while the engine runs is read again by the watcher's invalidation at the next step. The watcher is on in a packaged game too (`GameManifest::assetWatching`
+defaults to true, a `Standard` row of `AssetRefs`), so a game whose files can change under it reads the new grid at whatever frame the watcher noticed the edit, which a
+recording does not hold: a replay that crosses an edit diverges at the next checkpoint (the hull cache has the same property). A game that ships its files read-only
+sets `assetWatching = false` in its main, and then a file is read once.
+
+**The mesh is baked from the collider's grid.** `HeightmapTerrainSystem` (`core/HeightmapTerrainSystem.hpp`) draws an entity whose
+`MeshComponent::primitiveType` is `Heightmap` and which has the collider: `Bake` turns the `Heightfield` into a `MeshData` vertex for vertex
+(`Heightfield::VertexAt`, the triangles of `GenerateTerrainMesh`, normals from the central difference of the neighbouring heights, one-sided on an
+edge, a texture coordinate over the whole map, white), so the surface drawn and the surface stood on are one array and not two descriptions that
+could drift apart. `Sync<Meshes>` follows the tilemap's: one mesh per entity under `heightmap:<index>`, a change key (the file's content hash or the
+procedural size, the height scale, the size a raw file is read at, the vertex cap) that decides whether to bake again, `Find`, `Upload` or `Replace`
+behind the same id, the invalid mesh id for a terrain that bakes to nothing (no collider, a file that cannot be read, a grid over the cap), the
+renderable's mesh id written every frame, switched-off entities skipped, and an entity that stops being a terrain handed back to the resolve loop.
+`RenderSystem::SyncResources` calls it after the tilemaps and before the mesh generation is sampled, and its resolve loop has one more
+"owned above" branch decided by the same pure `Owns`, because `MeshRegistry::Acquire` has never heard of the primitive and would answer the cube.
+One mesh holds at most 1,050,625 vertices (1025 x 1025; a mesh is one draw and its indices are 32 bits): a larger grid is refused with a sentence
+and `HeightmapMeshSettings::maxVertices`, a struct a game puts in the registry's context, raises it on purpose. Chunking, levels of detail, splat
+layers, sculpting and holes are not built. **The scale is the one thing the mesh and the solver do not share:** `PhysicsSystem` reads the LARGEST axis
+of the entity's scale for the whole terrain while the mesh draws all three, so a non-uniform scale is a terrain you see and a terrain you collide
+with that disagree; it is warned (the inspector, and the log once per entity: `NonUniformScaleWarning`), documented, and not fixed here (the gather is
+`PhysicsSystem.cpp`'s and that file is not touched by this card).
+
 **Segments.** Two of the three things the segment arithmetic has to get right
 fail silently. Parallel segments give a zero denominator in the closed-form
 solve, and dividing by it is the NaN that makes two parallel capsules lying
@@ -3332,10 +3386,11 @@ at 500 m (where one float step is 6e-5 m and an absolute 1e-4 would stop converg
 the documented limit of the supported world: a game with a larger one recentres. Only `+ - * /`,
 `sqrt`, `fabs`, `min` and `max`, no contraction, no libm: the same bits on every machine **for the cast's own
 arithmetic**. The one transcendental near it is not the cast's: a terrain collider's grid is built by
-`TerrainGenerator::SampleHeight`, whose heights are the C library's `sin` and `cos`, so a cast over a GENERATED grid
-carries that library's last place in its fraction, point and normal, and two machines with another libm (MSVC's
-against glibc's) can differ there by a few ulps. A grid whose heights are given (a heightmap) agrees everywhere,
-and so does every cast against a box, a sphere, a capsule or a hull (the placement is `DetMath`'s pinned trig).
+`TerrainGenerator::SampleHeight`, whose heights were the C library's `sin` and `cos` until S25 step 1 and are now
+`DetMath`'s, so a cast over a GENERATED grid no longer carries a library's last place in its fraction, point and normal
+(before, two machines with another libm, MSVC's against glibc's, could differ there by a few ulps). A grid whose heights
+are given (a heightmap) agrees everywhere too, and so does every cast against a box, a sphere, a capsule or a hull (the
+placement is `DetMath`'s pinned trig).
 
 | Cast shape | Target | Oracle | Gap |
 |---|---|---|---|

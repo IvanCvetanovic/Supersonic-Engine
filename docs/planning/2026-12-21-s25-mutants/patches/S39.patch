@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -108,7 +108,7 @@
+         mix(&ok, 1);
+         mix(&digest.contentHash, sizeof(digest.contentHash));
+     }
+-    return hash == 0 ? 1 : hash;
++    return hash;
+ }
+ 
+ std::string HeightmapTerrainSystem::MeshKey(entt::entity entity) {

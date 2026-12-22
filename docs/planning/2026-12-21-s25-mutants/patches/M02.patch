@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -231,7 +231,7 @@
+     const std::string_view ext = path.substr(dot);
+     const auto is = [&ext](std::string_view lower) {
+         return ext.size() == lower.size() &&
+-               std::equal(ext.begin(), ext.end(), lower.begin(), [](char a, char b) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a))) == b; });
++               std::equal(ext.begin(), ext.end(), lower.begin(), [](char a, char b) { return a == b; });
+     };
+     if (is(".png")) return Format::Png;
+     if (is(".r16") || is(".raw")) return Format::Raw16;

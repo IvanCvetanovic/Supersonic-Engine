@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1605,7 +1605,6 @@
+         terrain.collidesWith = asU32(
+             node["HeightfieldCollider"]["CollidesWith"].AsNumber(CollisionLayer::kAll));
+         // S25: absent in every file written before it, which is the empty path, which is the procedural terrain.
+-        terrain.sourcePath = readAssetRef(node["HeightfieldCollider"], "Source");
+     }
+ 
+     if (node.Has("AudioListener")) {

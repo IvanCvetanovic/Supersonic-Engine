@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -178,8 +178,6 @@
+         return summary;
+     }
+     summary.state = SourceSummary::State::Decoded;
+-    summary.width = digest.width;
+-    summary.depth = digest.depth;
+     summary.contentHash = digest.contentHash;
+     return summary;
+ }

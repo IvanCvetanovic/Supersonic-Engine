@@ -1,0 +1,10 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -653,7 +653,6 @@
+             // S25: a heightmap file the surface is read from. An asset reference like the hull's, so it carries its identity beside its path (a picture has one;
+             // a raw file has none and is followed by its path). Width and Depth stay: a raw file has no header and they are its size.
+             out << indent << "\"HeightfieldCollider\": {\n";
+-            writeAssetRef(out, indent, "Source", terrain->sourcePath, ",\n");
+             out << indent << "  \"Width\": " << terrain->width << ",\n"
+                 << indent << "  \"Depth\": " << terrain->depth << ",\n"
+                 << indent << "  \"HeightScale\": " << terrain->heightScale << ",\n"

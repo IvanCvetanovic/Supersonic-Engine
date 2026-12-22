@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -272,7 +272,6 @@
+         return false;
+     }
+     heights.resize(image.samples.size());
+-    for (size_t i = 0; i < image.samples.size(); ++i) heights[i] = HeightOf(image.samples[i], image.maxSample, heightScale);
+     return true;
+ }
+ 

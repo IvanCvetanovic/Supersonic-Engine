@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -328,7 +328,7 @@
+         return false;
+     }
+     if (!sizeIsAcceptable(static_cast<uint64_t>(std::max(width, 0)), static_cast<uint64_t>(std::max(height, 0)), error)) return false;
+-    if (channels != 1 && channels != 2) {
++    if (channels > 4) {
+         error = std::string("the picture is ") + (channels == 3 ? "colour (RGB or a palette)" : "colour (RGBA)") +
+                 ", and a heightmap is 8 or 16 bits of gray";
+         return false;

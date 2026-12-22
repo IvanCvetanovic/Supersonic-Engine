@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -153,7 +153,7 @@
+             continue;
+         }
+         if (valid) {
+-            if (auto* renderable = registry.try_get<RenderableComponent>(entity); renderable != nullptr && renderable->meshID == it->second.meshID) {
++            if (auto* renderable = registry.try_get<RenderableComponent>(entity); renderable != nullptr) {
+                 renderable->meshID = kNoMesh;
+                 renderable->resourceSignature = 0;
+             }

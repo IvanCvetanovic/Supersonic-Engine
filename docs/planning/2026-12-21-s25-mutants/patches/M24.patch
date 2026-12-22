@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -46,7 +46,7 @@
+ 
+             // The slope along each axis over the span the neighbours cover (one cell on an edge, two inside), and the normal that slope gives:
+             // (-dh/dx, 1, -dh/dz), a cell being one local unit.
+-            const float dx = (heightAt(x1, z) - heightAt(x0, z)) / static_cast<float>(x1 - x0);
++            const float dx = (heightAt(x1, z) - heightAt(x0, z)) / 2.0f;
+             const float dz = (heightAt(x, z1) - heightAt(x, z0)) / static_cast<float>(z1 - z0);
+ 
+             Vertex vertex{};

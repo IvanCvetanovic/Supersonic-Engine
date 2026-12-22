@@ -6,6 +6,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/HeightfieldCache.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RandomService.hpp"
@@ -98,6 +99,7 @@ constexpr uint64_t kTweenDomain = 0x545745454e494e47ull;       // "TWEENING": th
 constexpr uint64_t kCameraRigDomain = 0x43414d52494721ull;     // "CAMRIG!": a 2D camera rig's state (S16)
 constexpr uint64_t kSceneMemberDomain = 0x53434d454d424552ull; // "SCMEMBER": the additive scene an entity belongs to (X4, core/SceneMembership.hpp)
 constexpr uint64_t kLoadedScenesDomain = 0x4c4f414445445343ull; // "LOADEDSC": the additive scenes that are loaded (X4)
+constexpr uint64_t kHeightmapDomain = 0x4845494748544d50ull;    // "HEIGHTMP": the heightmap file a terrain collider is read from (S25)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -259,6 +261,9 @@ uint64_t Compute(const entt::registry& registry) {
     // X4: read once, like the two above. A world that never loaded an additive scene (and whose game never put a SceneMember on anything by hand) has no such storage and hashes as it did.
     const auto* memberStorage = registry.storage<SceneMember>();
     const bool anyMember = memberStorage != nullptr && !memberStorage->empty();
+    // S25: read once as well. A world with no heightfield collider, which is every world that has no terrain, never looks for a source.
+    const auto* terrainStorage = registry.storage<HeightfieldColliderComponent>();
+    const bool anyTerrain = terrainStorage != nullptr && !terrainStorage->empty();
 
     for (auto entity : registry.view<entt::entity>()) {
         // Seeded with the entity, so a value found on a different entity is a
@@ -534,6 +539,21 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mix(hash, &kSceneMemberDomain, sizeof(kSceneMemberDomain));
             const uint32_t scene = registry.get<SceneMember>(entity).id;
             hash = mix(hash, &scene, sizeof(scene));
+        }
+
+        // THE HEIGHTMAP FILE A TERRAIN IS READ FROM (HeightfieldColliderComponent::sourcePath, core/HeightfieldCache.hpp, card S25), folded ONLY for an entity whose collider names one, so
+        // the procedural terrain and every world without a terrain hash as they always did. What is folded is the CONTENT of the file the solver collides (the decoded picture's
+        // hash, its size and white included) and whether it could be read: not the path, which is authored, and not whether a decode happens to be resident, which is a cache's. A
+        // run that recorded against one file and a replay that finds another, or none, diverges at the first checkpoint, which is before the first step reads a surface. The authored
+        // numbers (scale, thickness, layers) stay unhashed, as every collider's do. The digest decodes on demand through the registry's cache, so the same file hashes alike cold and warm.
+        if (anyTerrain) {
+            if (const auto* terrain = registry.try_get<const HeightfieldColliderComponent>(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
+                const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, *terrain);
+                hash = mix(hash, &kHeightmapDomain, sizeof(kHeightmapDomain));
+                const unsigned char status = digest.ok ? 1u : 0u;
+                hash = mix(hash, &status, 1);
+                hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));
+            }
         }
 
         // Addition, so the order entities are visited in cannot change the

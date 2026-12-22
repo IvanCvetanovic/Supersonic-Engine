@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -116,7 +116,7 @@
+ }
+ 
+ std::string HeightmapTerrainSystem::NonUniformScaleWarning(const glm::vec3& scale) {
+-    const float x = std::abs(scale.x), y = std::abs(scale.y), z = std::abs(scale.z);
++    const float x = scale.x, y = scale.y, z = scale.z;
+     const float largest = std::max({x, y, z});
+     const float smallest = std::min({x, y, z});
+     if (!(largest > 0.0f) || !std::isfinite(largest) || !std::isfinite(smallest)) return {};

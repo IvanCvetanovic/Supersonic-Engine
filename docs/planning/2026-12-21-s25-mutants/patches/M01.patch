@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -234,7 +234,7 @@
+                std::equal(ext.begin(), ext.end(), lower.begin(), [](char a, char b) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a))) == b; });
+     };
+     if (is(".png")) return Format::Png;
+-    if (is(".r16") || is(".raw")) return Format::Raw16;
++    if (is(".r16")) return Format::Raw16;
+     return Format::Unknown;
+ }
+ 

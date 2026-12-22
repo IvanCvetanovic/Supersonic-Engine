@@ -1897,6 +1897,18 @@ struct HeightfieldColliderComponent {
     // being shot up through the whole hill.
     float thickness{4.0f};
 
+    // A heightmap FILE the surface is read from (S25): a 16-bit or 8-bit grayscale `.png`, or a raw little-endian 16-bit `.r16` / `.raw`. Empty (the default) is
+    // the procedural terrain above, exactly as before, and a collider with no source is written, hashed and gathered as it always was.
+    //
+    // With one, the grid is the file's: a PNG says its own size and `width` and `depth` are ignored for it; a raw file has no header, so `width` and `depth` are
+    // its size and its length must be exactly 2 x width x depth (anything else is a refused file, said once in the log, and a terrain with no surface). White is
+    // `heightScale` and black is 0, for 8-bit and 16-bit alike (core/HeightmapImage.hpp). The file is read lazily, by HeightfieldCache, in the first step or hash
+    // that asks, and again after the asset watcher says it changed. The state hash folds the file's content hash for an entity that has a source and for none else.
+    //
+    // The solver reads the LARGEST axis of the entity's scale for a heightfield and the mesh (the `Heightmap` primitive) draws all three: a non-uniform scale makes
+    // them disagree, and the inspector says so. Keep the scale uniform.
+    std::string sourcePath;
+
     // No `center` offset, unlike the other three colliders. A heightfield's
     // position is the entity's transform and nothing else: the grid is centred
     // the way the mesh is, and an offset here would put the collider somewhere

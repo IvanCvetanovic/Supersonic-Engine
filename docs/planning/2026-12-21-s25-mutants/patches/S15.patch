@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -302,7 +302,6 @@
+     for (size_t i = 0; i < out.samples.size(); ++i) {
+         out.samples[i] = static_cast<uint16_t>(bytes[2 * i] | (bytes[2 * i + 1] << 8));
+     }
+-    out.contentHash = ContentHash(out);
+     return true;
+ }
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -150,7 +150,7 @@
+             return false;
+         }
+         const uint8_t* body = bytes + at + 8;
+-        if (std::memcmp(type, "CgBI", 4) == 0) {   // the one chunk stb accepts before IHDR: an iPhone's, whose pixels are not in the order a decoder expects
++        if (false) {   // the one chunk stb accepts before IHDR: an iPhone's, whose pixels are not in the order a decoder expects
+             why = "an iPhone-optimised PNG (CgBI) is not a heightmap";
+             return false;
+         }

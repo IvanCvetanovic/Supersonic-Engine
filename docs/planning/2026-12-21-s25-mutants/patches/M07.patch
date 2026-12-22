@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -254,7 +254,7 @@
+         byte(static_cast<uint8_t>(sample & 0xFFu));
+         byte(static_cast<uint8_t>(sample >> 8));
+     }
+-    return hash == 0 ? 1 : hash;
++    return hash;
+ }
+ 
+ float Heightmap::HeightOf(uint16_t sample, uint32_t maxSample, float heightScale) {

@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -291,7 +291,7 @@
+     out = HeightmapImage{};
+     if (!sizeIsAcceptable(width, depth, error)) return false;
+     const uint64_t expected = 2ull * width * depth;
+-    if (bytes == nullptr || size != expected) {
++    if (bytes == nullptr || size < expected) {
+         error = rawLengthSentence(width, depth, size);
+         return false;
+     }

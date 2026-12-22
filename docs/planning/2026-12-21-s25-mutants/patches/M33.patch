@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -112,7 +112,7 @@
+ }
+ 
+ std::string HeightmapTerrainSystem::MeshKey(entt::entity entity) {
+-    return "heightmap:" + std::to_string(static_cast<uint32_t>(entt::to_entity(entity)));
++    (void)entity; return "heightmap:";
+ }
+ 
+ std::string HeightmapTerrainSystem::NonUniformScaleWarning(const glm::vec3& scale) {

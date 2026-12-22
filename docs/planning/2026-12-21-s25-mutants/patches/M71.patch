@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -150,7 +150,7 @@
+     // Nothing is stamped: a reader does not keep a grid alive, and it is the solver's asking that does.
+     if (existing != m_fields.end()) return existing->second.grid.valid() ? &existing->second.grid : nullptr;
+ 
+-    return buildInto(collider, shape.sourced, shape.width, shape.depth, m_scratch) ? &m_scratch : nullptr;
++    return Get(collider);
+ }
+ 
+ size_t HeightfieldCache::Invalidate(const std::string& path) {

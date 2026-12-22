@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -371,7 +371,7 @@
+                     " bytes of scanlines, and no more than " + std::to_string(limit) + " are read). It inflates to more than that, or it is not valid: " + stbReason();
+             return false;
+         }
+-        if (static_cast<uint64_t>(got) < expected) {
++        if (false) {
+             error = "the PNG cannot be decoded: its pixel data inflates to " + std::to_string(got) + " bytes and the picture its header describes needs " +
+                     std::to_string(expected) + " bytes of scanlines";
+             return false;

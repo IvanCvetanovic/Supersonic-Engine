@@ -1,0 +1,11 @@
+--- a/src/core/TerrainGenerator.cpp
++++ b/src/core/TerrainGenerator.cpp
+@@ -105,7 +105,7 @@
+     // tools/terrain_ref.py transcribes the whole expression and
+     // test_heightfield pins its bits. The mesh's normals below keep std::sin
+     // and std::cos: they are drawn and never simulated or hashed.
+-    return (DetMath::sin(x * 0.2f) + DetMath::cos(z * 0.2f)) * heightScale;
++    return (DetMath::sin(x * 0.2f) + DetMath::cos(z * 0.2f)) * heightScale * 1.0000001f;
+ }
+ 
+ bool TerrainGenerator::GenerateHeightfield(uint32_t width, uint32_t height, float heightScale,

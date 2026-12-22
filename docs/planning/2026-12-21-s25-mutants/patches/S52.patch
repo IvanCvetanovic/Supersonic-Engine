@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -61,7 +61,7 @@
+ bool HeightfieldCache::CheckNumbers(const HeightfieldColliderComponent& collider) {
+     const bool scaleOk = std::isfinite(collider.heightScale);
+     const bool thicknessOk = std::isfinite(collider.thickness);
+-    if (scaleOk && thicknessOk) {
++    if (true) {
+         // A collider that is fine again may be broken again later, and say so again then.
+         if (!m_saidNotFinite.empty()) m_saidNotFinite.erase(collider.sourcePath);
+         return true;

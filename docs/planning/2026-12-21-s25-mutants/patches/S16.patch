@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -55,7 +55,6 @@
+ std::string rawLengthSentence(uint32_t width, uint32_t depth, uint64_t size) {
+     std::string error = "a raw heightmap of " + std::to_string(width) + " x " + std::to_string(depth) + " 16-bit samples is " + std::to_string(2ull * width * depth) +
+                         " bytes and this file is " + std::to_string(size);
+-    if (const uint32_t side = Heightmap::InferSquareSide(size); side != 0) error += " (it would be " + std::to_string(side) + " x " + std::to_string(side) + ")";
+     return error;
+ }
+ 

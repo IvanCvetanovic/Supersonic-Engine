@@ -1,5 +1,6 @@
 #include "core/TerrainGenerator.hpp"
 #include "core/Log.hpp"
+#include "core/DetMath.hpp"
 #include "core/Heightfield.hpp"
 #include "core/JobSystem.hpp"
 
@@ -95,7 +96,16 @@ float TerrainGenerator::SampleHeight(float x, float z, float heightScale) {
     // produces the vertices it always did and the heightfield below produces
     // exactly those, rather than a second surface that agrees to five decimal
     // places and diverges the first time anyone tunes the frequency.
-    return (std::sin(x * 0.2f) + std::cos(z * 0.2f)) * heightScale;
+    //
+    // DetMath's sine and cosine and not libm's (S25 step 1): these heights are
+    // what the collider is built from, so a body rests on them and the bodies'
+    // bits are in the state hash, and the C runtime is entitled to its own last
+    // bit (DetMath.hpp). The sum and the product are float operations on exact
+    // operands, rounded once each, the same on every conforming platform;
+    // tools/terrain_ref.py transcribes the whole expression and
+    // test_heightfield pins its bits. The mesh's normals below keep std::sin
+    // and std::cos: they are drawn and never simulated or hashed.
+    return (DetMath::sin(x * 0.2f) + DetMath::cos(z * 0.2f)) * heightScale;
 }
 
 bool TerrainGenerator::GenerateHeightfield(uint32_t width, uint32_t height, float heightScale,

@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -184,7 +184,7 @@
+             continue;
+         }
+ 
+-        if (firstSight) {
++        if (!firstSight) {
+             if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+                 const std::string warning = NonUniformScaleWarning(transform->scale);
+                 if (!warning.empty()) {

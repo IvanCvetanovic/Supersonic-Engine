@@ -1,0 +1,10 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -552,7 +552,6 @@
+                 hash = mix(hash, &kHeightmapDomain, sizeof(kHeightmapDomain));
+                 const unsigned char status = digest.ok ? 1u : 0u;
+                 hash = mix(hash, &status, 1);
+-                hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));
+             }
+         }
+ 

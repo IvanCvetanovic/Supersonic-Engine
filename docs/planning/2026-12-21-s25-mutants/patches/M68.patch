@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -189,7 +189,7 @@
+     // 2049 x 2049 map are half a gigabyte.)
+     if (m_fields.size() >= kMaxFields || FieldBytes() > kMaxFieldBytes) {
+         for (auto it = m_fields.begin(); it != m_fields.end();) {
+-            if (it->second.lastUsed + 1 < m_generation) it = m_fields.erase(it);
++            if (it->second.lastUsed < m_generation) it = m_fields.erase(it);
+             else ++it;
+         }
+     }

@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -15,7 +15,6 @@
+ }
+ 
+ bool HeightmapTerrainSystem::Bake(const Heightfield& field, MeshData& out, uint32_t maxVertices, BakeReport* report) {
+-    out.clear();
+     if (report != nullptr) *report = BakeReport{};
+     if (!field.valid()) return false;
+ 

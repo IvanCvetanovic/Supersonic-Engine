@@ -1,0 +1,10 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -54,7 +54,6 @@
+             SUPERSONIC_LOG_ERROR("HeightfieldCache") << "No heightfield from " << error;
+         }
+     }
+-    found->second.lastUsed = m_generation;
+     return found->second;
+ }
+ 

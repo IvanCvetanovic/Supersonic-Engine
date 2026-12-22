@@ -30,6 +30,7 @@ Outcome Dispatch(const std::string& path, Targets& targets) {
     outcome.reloaded |= targets.ReloadAnimation(path);
     outcome.reloaded |= targets.ReloadAudio(path);
     outcome.reloaded |= targets.InvalidateHull(path);
+    outcome.reloaded |= targets.InvalidateHeightmap(path);
     targets.ClearPrefabCache();
     return outcome;
 }

@@ -35,3 +35,6 @@ cache/
 # Byte-compiled Python (tools/fixtures.py is run, and sometimes compiled by a syntax check).
 __pycache__/
 *.pyc
+
+# Heightmaps tools/make_heightmap.py writes for the laptops (S25): 1025 and 2049 squares, megabytes each.
+/heightmap_out/

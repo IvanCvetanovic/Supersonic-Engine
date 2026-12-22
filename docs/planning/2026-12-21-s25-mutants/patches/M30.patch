@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -106,7 +106,6 @@
+         const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, collider);
+         const unsigned char ok = digest.ok ? 1 : 0;
+         mix(&ok, 1);
+-        mix(&digest.contentHash, sizeof(digest.contentHash));
+     }
+     return hash == 0 ? 1 : hash;
+ }

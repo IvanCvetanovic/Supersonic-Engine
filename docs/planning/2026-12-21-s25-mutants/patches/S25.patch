@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -36,7 +36,6 @@
+     const std::vector<float>& heights = field.heights();
+     const auto heightAt = [&](uint32_t x, uint32_t z) { return heights[static_cast<size_t>(z) * width + x]; };
+ 
+-    out.vertices.resize(static_cast<size_t>(vertexCount));
+     for (uint32_t z = 0; z < depth; ++z) {
+         const uint32_t z0 = z > 0 ? z - 1 : 0;
+         const uint32_t z1 = z + 1 < depth ? z + 1 : depth - 1;

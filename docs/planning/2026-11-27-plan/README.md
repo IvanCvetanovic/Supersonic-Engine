@@ -52,7 +52,7 @@ Each card was written from the engine code by one agent and attacked by a second
 | [S31](items-wave-4.md) | Asset hot reload | Wave 4 | 2-4 | additive | E0 |
 | [S23](items-wave-4.md) | Editor placement tools (snapping, pivots, navigation) | Wave 4 | 4-7.5 | no | none |
 | [S24](items-wave-5.md) | Navigation (A*, path smoothing) | Wave 5 | 1.5-3 | additive | none |
-| [S25](items-wave-5.md) | Terrain (heightmap asset) | Wave 5 | 3-5.5 | additive | none |
+| [S25](cards/S25.md) | Terrain (heightmap asset) | Wave 5 | 3-5.5 | additive | none |
 | [S26](items-wave-5.md) | Networking (network time, input buffering, transport, bad-link simulation) | Wave 5 | 8-13 | additive | E0, S7, S8, S12, HU17 |
 | [S29](items-lane-t.md) | Console, logging, assertions | Lane T (any time) | 2.7-4.9 | additive | E0, S4 |
 | [S30](items-lane-t.md) | Hot reload of gameplay code | Lane T (any time) | 3.6-5.7 | yes | E0, S4 |
