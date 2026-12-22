@@ -2,10 +2,13 @@
 // channel, the reliable ordered channel, and the handshake that delivers the agreed start.
 //
 // WHAT A TEST OF A SOCKET MAY AND MAY NOT BE.
-//  - It binds 127.0.0.1 and port 0 (the system's choice) and nothing else, ever: no case of this suite makes a socket another machine can reach, so none can raise a firewall's prompt.
+//  - It binds 127.0.0.1 and port 0 (the system's choice) and nothing else, with one exception: a case that asks for an address that is NOT the machine's (TEST-NET-1) and expects the system to refuse it,
+//    which a system that binds any address (Linux with net.ipv4.ip_nonlocal_bind=1) answers by closing it and ending that case Skipped by its own line. No case makes a socket another machine can reach,
+//    so none can raise a firewall's prompt.
 //  - EVERY WAIT HAS A BOUND, and a failure names the bound and what was waited for. No assertion is about how long something took (a shared box is slow for reasons that are not the code's);
 //    a lower bound on a sleep is the one duration that is held, because a sleep that returns early is a defect, and an upper bound never is.
-//  - A case that cannot get a socket (no network namespace, no permission) ends Skipped by its own `NOT CHECKED` line and the suite exits 77: a socket that was never opened is not a pass.
+//  - A case that cannot get a socket (no network namespace, no permission) or whose socket cannot carry a datagram to itself (a loopback interface that is down, which binds and then fails every send)
+//    ends Skipped by its own `NOT CHECKED` line and the suite exits 77: a socket that was never opened, or never carried anything, is not a pass.
 //    SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 makes every socket case say that, so the skip path and the smaller check count (the suite's floor is measured in both) are themselves tested.
 //  - The pure cases (the codecs, the channel and the handshake on a virtual clock) need no socket and run everywhere; they are the ones that can fail for a reason in the code.
 
@@ -78,10 +81,18 @@ struct WatchDog {
     }
 };
 
+// Empty when a datagram sent to 127.0.0.1 from one socket arrives at another within a second, or why it does not: bind() succeeds on a machine whose loopback interface is down (a fresh network namespace)
+// and every send then fails with "Network is unreachable", so that a socket was opened proves nothing about a path. Asked once; the answer is the same for every case.
+const std::string& loopbackProbe();
+
 // A socket on 127.0.0.1 and a port of the system's choosing, or the case's own NOT CHECKED line and a null.
 std::unique_ptr<UdpTransport> openOrSkip(const char* what) {
     if (const char* skip = std::getenv("SUPERSONIC_NETSOCK_SKIP_SOCKETS"); skip != nullptr && skip[0] == '1') {
         ::test::notChecked(std::string(what) + ": SUPERSONIC_NETSOCK_SKIP_SOCKETS=1");
+        return nullptr;
+    }
+    if (const std::string& why = loopbackProbe(); !why.empty()) {
+        ::test::notChecked(std::string(what) + ": " + why);
         return nullptr;
     }
     std::string error;
@@ -100,6 +111,21 @@ bool receiveWithin(Transport& transport, Datagram& out, uint64_t limitMicros = 3
         SleepMicros(300);
     }
     return false;
+}
+
+const std::string& loopbackProbe() {
+    static const std::string verdict = [] {
+        std::string error;
+        auto a = UdpTransport::Open(kLoopbackHost, 0, &error);
+        auto b = a ? UdpTransport::Open(kLoopbackHost, 0, &error) : nullptr;
+        if (!a || !b) return "no UDP socket on 127.0.0.1 here (" + error + ")";
+        const uint8_t byte = 0x5A;
+        a->Send(b->LocalAddress(), &byte, 1);
+        Datagram d;
+        if (!receiveWithin(*b, d, 1000000) || d.bytes.size() != 1) return "a datagram sent to 127.0.0.1 did not arrive within 1 s (loopback down or filtered): '" + a->LastError() + "'";
+        return std::string();
+    }();
+    return verdict;
 }
 
 // A datagram of any size, from a raw socket of the test's own, because UdpTransport will not send an empty one or one over the limit and the receive side is held against both.
@@ -361,13 +387,18 @@ void testAPortInUseAndAnAddressThatIsNotThisMachinesAreRefusedWithASentence() {
     auto clash = UdpTransport::Open(kLoopbackHost, a->LocalAddress().port, &error);
     CHECK_MSG(clash == nullptr, "a second socket on the same address and port is refused");
     CHECK_MSG(!error.empty(), "and says why in a sentence");
-    // 192.0.2.1 is TEST-NET-1 (RFC 5737): never assigned to a machine, so no socket can bind it.
+    // 192.0.2.1 is TEST-NET-1 (RFC 5737): never assigned to a machine, so a system refuses to bind it, unless it binds ANY address (Linux with net.ipv4.ip_nonlocal_bind=1, as a load balancer's host has
+    // it): there the refusal cannot be had, and what is not checked is said so by this case's own line, below, and not failed.
     error.clear();
     auto foreign = UdpTransport::Open(0xC0000201u, 0, &error);
-    CHECK_MSG(foreign == nullptr, "an address that is not this machine's is refused");
-    CHECK_MSG(!error.empty(), "with a sentence");
-    // A null error pointer is allowed.
-    CHECK(UdpTransport::Open(0xC0000201u, 0, nullptr) == nullptr);
+    if (foreign != nullptr) {
+        foreign.reset();
+        ::test::notChecked("an address that is not this machine's: this system binds addresses that are not its own");
+    } else {
+        CHECK_MSG(!error.empty() && error.find("could not bind") != std::string::npos, "an address that is not this machine's is refused with a sentence: '" + error + "'");
+        // A null error pointer is allowed.
+        CHECK(UdpTransport::Open(0xC0000201u, 0, nullptr) == nullptr);
+    }
     // And the first socket is unharmed.
     auto b = openOrSkip("its neighbour");
     if (!b) return;
@@ -375,6 +406,29 @@ void testAPortInUseAndAnAddressThatIsNotThisMachinesAreRefusedWithASentence() {
     CHECK(b->Send(a->LocalAddress(), data.data(), data.size()));
     Datagram out;
     CHECK(receiveWithin(*a, out) && out.bytes == data);
+}
+
+// The review of round 3 found that nothing noticed an Open that kept its socket when it failed: the descriptor a failed bind leaves is the lowest free one no longer, which a descriptor-numbered system
+// shows without /proc. (Windows hands out SOCKET values that say nothing of this, so the case is the POSIX builds'; the handoff says so for MSVC.)
+void testAnOpenThatFailsLeavesNoSocketBehind() {
+#if !defined(_WIN32)
+    WatchDog guard(60);
+    auto a = openOrSkip("an open that fails");
+    if (!a) return;
+    auto lowestFree = [] {
+        const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd >= 0) ::close(fd);
+        return fd;
+    };
+    const int before = lowestFree();
+    CHECK_MSG(before >= 0, "a descriptor is to be had");
+    for (int i = 0; i < 20; ++i) {
+        std::string error;
+        CHECK_MSG(UdpTransport::Open(kLoopbackHost, a->LocalAddress().port, &error) == nullptr, "the port is in use: " + error);
+    }
+    const int after = lowestFree();
+    CHECK_MSG(after == before, "twenty refused opens left the lowest free descriptor where it was (" + std::to_string(before) + "): " + std::to_string(after));
+#endif
 }
 
 void testAPortIsFreeAgainWhenItsSocketIsGone() {
@@ -2456,13 +2510,15 @@ void runTests() {
     testASendToAPortNobodyHoldsIsNotAnErrorOfTheTransport();
     testASendTheSystemFailsIsCountedAndItsSentenceKept();
     testAPortInUseAndAnAddressThatIsNotThisMachinesAreRefusedWithASentence();
+    testAnOpenThatFailsLeavesNoSocketBehind();
     testAPortIsFreeAgainWhenItsSocketIsGone();
     testAHundredDatagramsAllArriveOnceAndNothingIsInvented();
 }
 
 } // namespace
 
-// S26, round 3, step 5: 566,623 checks with a socket on 127.0.0.1 and 566,106 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
-// with no socket must still run every check it can), GCC 13.3 Release. (1,677 and 1,162 after the clock, the address text and the sockets, 563,365 and 562,850 after the reliable packet, channel and
-// demux, whose every-prefix and every-bit loops are most of the count; the handshake and the cases the two mutation runs and the sweep asked for are the rest.)
-TEST_MAIN("test_netsock", 566106)
+// S26, round 3, step 5 and its review pass: 566,748 checks with a socket on 127.0.0.1, 566,747 on a system that binds addresses that are not its own (that one sub-case is NOT CHECKED), and 566,211 where
+// every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it, and so does a network namespace whose loopback is down): the smallest is the floor, since a box with no socket must
+// still run every check it can. GCC 13.3 Release, measured in all three. (1,677 and 1,162 after the clock, the address text and the sockets, 563,365 and 562,850 after the reliable packet, channel and
+// demux, whose every-prefix and every-bit loops are most of the count; the handshake and the cases the mutation runs, the sweep and the review asked for are the rest.)
+TEST_MAIN("test_netsock", 566211)
