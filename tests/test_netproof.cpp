@@ -215,6 +215,7 @@ struct ClusterResult {
     std::vector<StallReport> stalls;
     std::vector<LockstepCounters> counters;
     std::vector<uint64_t> framesRun;
+    std::vector<LinkCounters> links;            // per machine, what its LinkSimulator did (empty where the machine has none)
     uint64_t endedAtMicros{0};
 };
 
@@ -368,6 +369,7 @@ ClusterResult runCluster(const ClusterSetup& setup) {
         r.stalls.push_back(m->session->Report());
         r.counters.push_back(m->session->Counters());
         r.framesRun.push_back(m->framesRun);
+        r.links.push_back(m->link->Link());
     }
     return r;
 }
@@ -406,6 +408,28 @@ void checkRun(const std::string& what, const ClusterSetup& setup, const ClusterR
     }
 }
 
+// THE REVIEW OF ROUND 3 found that nothing said the link was there: a cluster whose demuxes were handed the raw endpoints instead of the simulators ran the same proof green over every preset, because a
+// perfect network gives the same hashes. A run "over this preset" must have been carried by the link (every machine's datagrams were offered to its simulator and released by it), and over a preset that
+// loses, duplicates, reorders, queues or cuts datagrams it must have done some of that. Latency and jitter are not counted by the simulator, so a preset that only delays is held to the first half.
+void checkTheLinkCarriedTheRunAndDamagedWhatThePresetDamages(const std::string& what, const std::string& preset, const ClusterResult& r, size_t machines) {
+    LinkProfile profile;
+    if (!LinkProfile::Named(preset, profile)) return;
+    CHECK_MSG(r.links.size() == machines, what + ": every machine has a link whose counters were read: " + std::to_string(r.links.size()));
+    uint64_t damaged = 0, offered = 0, released = 0;
+    for (size_t m = 0; m < r.links.size(); ++m) {
+        const LinkCounters& l = r.links[m];
+        offered += l.offered;
+        released += l.released;
+        CHECK_MSG(l.offered > 0 && l.released > 0, what + ": machine " + std::to_string(m) + "'s datagrams went through its LinkSimulator (offered " + std::to_string(l.offered) + ", released " + std::to_string(l.released) + ")");
+        damaged += l.droppedMtu + l.droppedBurst + l.droppedLoss + l.droppedBandwidth + l.duplicated + l.reordered;
+    }
+    std::printf("[netproof-link] %s offered=%llu released=%llu damaged=%llu\n", what.c_str(), static_cast<unsigned long long>(offered), static_cast<unsigned long long>(released),
+                static_cast<unsigned long long>(damaged));
+    const bool damages = profile.lossPpm != 0 || profile.burstEnterPpm != 0 || profile.duplicatePpm != 0 || profile.reorderPpm != 0 || profile.bytesPerSecond != 0 || profile.mtuBytes != 0;
+    if (damages) CHECK_MSG(damaged > 0, what + ": the preset damages datagrams and the link damaged " + std::to_string(damaged) + " of them");
+    else CHECK_MSG(damaged == 0, what + ": the preset damages nothing and the link damaged " + std::to_string(damaged));
+}
+
 void testRealHostsOverEveryPresetRunTheSameWorldTickForTick() {
     for (const std::string& preset : LinkProfile::PresetNames()) {
         ClusterSetup setup;
@@ -415,6 +439,7 @@ void testRealHostsOverEveryPresetRunTheSameWorldTickForTick() {
         const ClusterResult r = runCluster(setup);
         const NetPeer::Trail oracle = r.handshakeDone ? oracleTrail(oracleOf(setup, r)) : NetPeer::Trail{};
         checkRun(preset + " (2 players)", setup, r, oracle);
+        if (r.finished) checkTheLinkCarriedTheRunAndDamagedWhatThePresetDamages(preset + " (2 players)", preset, r, 2);
         if (r.finished) {
             std::printf("[netproof] preset=%s players=2 ticks=%llu start=%llu frames=%llu/%llu stalledFrames=%llu/%llu digest=%s\n", preset.c_str(), static_cast<unsigned long long>(setup.ticks),
                         static_cast<unsigned long long>(r.start), static_cast<unsigned long long>(r.framesRun[0]), static_cast<unsigned long long>(r.framesRun[1]),
@@ -454,6 +479,7 @@ void testThreePlayersOnABadLinkRunTheSameWorldAndSoDoMachinesAtOtherRatesWithClo
         setup.clockOffsets = {0, kSixHours, 2 * kSixHours};
         const Proof p = prove(setup);
         checkRun("wifi, 3 players at 30, 60 and 100 frames a second", setup, p.run, p.oracle);
+        if (p.run.finished) checkTheLinkCarriedTheRunAndDamagedWhatThePresetDamages("wifi, 3 players", "wifi", p.run, 3);
         if (p.run.finished) {
             CHECK_MSG(p.run.handshakeDone && p.run.trails.size() == 3, "three peers");
             std::vector<uint8_t> slots = p.run.slotOf;
@@ -522,9 +548,7 @@ void testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersH
             // The pristine oracle is what peer 0 ran, the damaged one is what peer 1 ran.
             OracleSetup pristine = oracleOf(setup, p.run);
             const NetPeer::Trail clean = oracleTrail(pristine);
-            const uint64_t zeroVsClean = firstDifference(p.run.trails[0], clean, 0, setup.ticks);
             // Peer 0 is NOT damaged, and peer 1 is not the clean world: this is where the equality of checkRun is told to fail.
-            CHECK_MSG(firstDifference(p.run.trails[0], clean, 0, 0) == kNoDifference, "(a trail over no ticks has no difference)");
             bool peer0IsClean = true;
             for (size_t i = 0; i < setup.ticks; ++i) peer0IsClean = peer0IsClean && p.run.trails[0][i] == clean[static_cast<size_t>(p.run.start) + i];
             CHECK_MSG(peer0IsClean, what + ": peer 0 ran the pristine inputs (its hash at every tick is the lone host's)");
@@ -535,7 +559,8 @@ void testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersH
             CHECK_MSG(first == 60, what + ": the first mismatch between the peers is tick 60: " + std::to_string(first));
             CHECK_MSG(firstDifference(p.run.trails[0], p.run.trails[1], 0, 60) == kNoDifference, what + ": the ticks before it are equal");
             CHECK_MSG(p.run.trails[0][60].second != p.run.trails[1][60].second, what + ": and the hash at 60 differs");
-            (void)zeroVsClean;
+            // The damaged peer's trail against the PRISTINE lone host (the start is tick 0 here, so the indices are ticks): it parts company at 60 and not before.
+            CHECK_MSG(firstDifference(p.run.trails[1], clean, 0, setup.ticks) == 60, what + ": peer 1's world is the pristine one until tick 60 and not after");
         }
     }
 }
@@ -721,6 +746,7 @@ ClusterResult runUdpCluster(const std::string& preset, uint64_t ticks, bool* ran
         r.trails.push_back(*m->trail);
         r.stalls.push_back(m->session->Report());
         r.counters.push_back(m->session->Counters());
+        if (m->link) r.links.push_back(m->link->Link());
     }
     r.endedAtMicros = elapsed();
     return r;
@@ -738,6 +764,7 @@ void testTheSamePeersOverRealUdpInOneProcessRunTheSameWorldAsTheLoneHost() {
         NetPeer::Trail oracle;
         if (r.handshakeDone) oracle = oracleTrail(oracleOf(setup, r));
         checkRun(std::string("real UDP on 127.0.0.1, ") + preset, setup, r, oracle);
+        if (r.finished && std::string(preset) != "perfect") checkTheLinkCarriedTheRunAndDamagedWhatThePresetDamages(std::string("real UDP on 127.0.0.1, ") + preset, preset, r, 2);
         if (r.finished) std::printf("[netproof] udp preset=%s players=2 ticks=%llu start=%llu digest=%s\n", preset, static_cast<unsigned long long>(ticks), static_cast<unsigned long long>(r.start),
                                     hex16(digest(r.trails[0], 0, ticks)).c_str());
     }
@@ -755,6 +782,7 @@ void runTests() {
 
 } // namespace
 
-// S26, round 3, step 6: 15,431 checks, GCC 13.3 Release (Clang 18.1.3 the same), with the sample plugin beside the binary and without it (the suite does not read it), and 15,098 where the real-UDP leg says NOT CHECKED
-// (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it): the smaller is the floor. Measured with the validation layers absent, as the suite has no device.
-TEST_MAIN("test_netproof", 15098)
+// S26, round 3, step 6, and its review pass (which added the checks that the link carried and damaged each run, and a first difference against the pristine oracle): 15,468 checks, GCC 13.3 Release, with
+// the sample plugin beside the binary and without it (the suite does not read it), and 15,131 where the real-UDP leg says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it): the smaller is the
+// floor. (Clang 18.1.3 measured the earlier 15,431 and 15,098 the same.) Measured with the validation layers absent, as the suite has no device.
+TEST_MAIN("test_netproof", 15131)
