@@ -345,6 +345,25 @@ int main(int argc, char** argv) {
         std::printf("[NetPeer] NOT CHECKED: no UDP socket on %s here (%s). This is not a pass.\n", FormatAddress(bind).c_str(), error.c_str());
         return 77;
     }
+    // Opening a socket proves nothing about a path: bind() succeeds on a machine whose loopback interface is down (a fresh network namespace) and then every send fails with "Network is unreachable", which
+    // would end this program in a handshake that cannot succeed and an exit status of 2, a failure, where the honest answer is that the run could not be made. A datagram to the socket's own address
+    // (only where that is the loopback: another bind address is the owner's own and is not probed) must come back within a second, or this is a NOT CHECKED, exit 77, like a socket that cannot be opened.
+    if (bind.host == kLoopbackHost) {
+        const uint8_t probe = 0x5A;
+        s.udp->Send(s.udp->LocalAddress(), &probe, 1);
+        Datagram echoed;
+        const uint64_t probeBegan = s.clock->NowMicros();
+        bool back = false;
+        while (!back && s.clock->NowMicros() - probeBegan < 1000000) {
+            back = s.udp->Receive(echoed);
+            if (!back) SleepMicros(300);
+        }
+        if (!back) {
+            std::printf("[NetPeer] NOT CHECKED: a datagram sent to the socket's own address on %s did not come back within a second (the loopback interface is down, or a firewall drops it: '%s'). This is not a pass.\n",
+                        FormatAddress(s.udp->LocalAddress()).c_str(), s.udp->LastError().c_str());
+            return 77;
+        }
+    }
     s.wire = s.udp.get();
     const std::string preset = envText("SUPERSONIC_NET_LINK");
     if (!preset.empty() && preset != "perfect") {
