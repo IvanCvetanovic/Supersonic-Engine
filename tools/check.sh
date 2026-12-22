@@ -65,10 +65,11 @@
 #                                 recorded ones (tools/verify-bench-checksums.sh, with controls that must fail); needs no display. Timings are never read. One build tree
 #                                 (the speed step's, with the benchmarks on)
 #   tools/check.sh net            the network layer through REAL PROCESSES over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh over tests/net_peer_host.cpp): two processes
-#                                 of RunHeadless with a socket, a wall clock, the handshake and a lockstep session run MainScene and print the hash of every tick, which must be the same; again
-#                                 with a lossy LinkSimulator over each socket; three players; and the negative control (one input flipped in one process, the first difference required at that
-#                                 tick), with the judge's own controls first and a handshake that cannot succeed ending in an error. Needs no display and no GPU; NOT CHECKED (77) where no UDP socket
-#                                 can be opened, and a FAILURE under SUPERSONIC_REQUIRE_NET=1. Uses the Release tree of `build`
+#                                 of RunHeadless with a socket, a wall clock, the handshake and a lockstep session run MainScene and print the hash of every tick, which must be the same AND the
+#                                 pinned oracle's (the plain pair); again with a lossy LinkSimulator over each socket, shown to have been in the path and to have damaged datagrams; three players;
+#                                 and the negative control (one input flipped in one process, the first difference required at that tick), with the judge's own controls first and a handshake
+#                                 that cannot succeed ending in an error. Needs no display and no GPU; NOT CHECKED (77) where no UDP socket can be opened or carry a datagram (any pair, not only the
+#                                 first), and a FAILURE under SUPERSONIC_REQUIRE_NET=1. Uses the Release tree of `build`
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -1431,7 +1432,7 @@ check_corpus() {
 
 # net (S26, round 3): two processes over real UDP on 127.0.0.1 agree on every tick. See tools/verify-net-udp.sh for what is held and what controls it runs first.
 check_net() {
-    step "net: two processes of net_peer_host over real UDP agree on the hash of every tick (plain, lossy, three players, and the control that must differ at its tick)"
+    step "net: two processes of net_peer_host over real UDP agree on the hash of every tick (plain, which is also the lone host's trail, lossy behind a link that damaged datagrams, three players, and the control that must differ at its tick)"
     # The Release tree of `build` and `replay`: net_peer_host is built with the suites, and the sample plugin is copied beside it (the host loads it in place, as a game's would).
     configure_and_build "$BUILD_ROOT/release" "net_peer_host" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
