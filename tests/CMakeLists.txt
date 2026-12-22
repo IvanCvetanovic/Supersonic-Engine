@@ -52,6 +52,10 @@ set_tests_properties(test_netlink PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC
 # SKIP_RETURN_CODE 77: a machine that cannot open a UDP socket (no network namespace, no permission) ends the suite Skipped by the line of each socket case, never as a pass. Every wait in it is bounded.
 add_engine_test(test_netsock)
 set_tests_properties(test_netsock PROPERTIES SKIP_RETURN_CODE 77)
+# The network's end-to-end proof (S26, round 3, step 6): real SimulationHosts of MainScene fed by the lockstep session over bad links, whose hash at every tick must be each other's and a lone host's, a
+# negative control, and the same peers over real UDP on 127.0.0.1 (Skipped by its own line where no socket can be had). Needs the repository root (the scene) and links no Vulkan loader.
+add_engine_test(test_netproof)
+set_tests_properties(test_netproof PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_engine_test(test_contacts)
 add_engine_test(test_sat)
 add_engine_test(test_raycast)
@@ -525,7 +529,7 @@ endif()
 # GCC (Ubuntu's passes --as-needed): the same tree linked by Clang 18 made all three NEED libvulkan.so.1 and libasound.so.2 (they undefine no vk or snd_ symbol, so the loader
 # was only asked for), and the link check failed on them. test_simdriver is the suite that links the driver and the host.
 if (UNIX AND NOT APPLE)
-    foreach (_headlessProgram IN ITEMS test_simdriver sim_trace_headless headless_probe_host)
+    foreach (_headlessProgram IN ITEMS test_simdriver sim_trace_headless headless_probe_host test_netproof)
         target_link_options(${_headlessProgram} PRIVATE -Wl,--as-needed)
     endforeach()
 endif()
