@@ -132,7 +132,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-101 suites. Rather than repeat the list here - the copy that used to
+103 suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -607,6 +607,7 @@ tools/check.sh validation     # the same, and a rendered scene, with the validat
 tools/check.sh fixtures       # the nine fixture scenes and the two reference scenes, twice each, against this GPU's md5s
 tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
 tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers) equal to the recorded ones, with controls that must fail; no display needed
+tools/check.sh net            # two and three PROCESSES of tests/net_peer_host over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh): the hash of every tick of MainScene equal, plain and behind a wifi LinkSimulator, and the negative control that must differ at its tick; no display and no GPU; NOT CHECKED (77) with no UDP socket, a failure under SUPERSONIC_REQUIRE_NET=1
 tools/install-hooks.sh        # run docs + shaders before every push (tools/git-hooks/pre-push)
 ```
 
@@ -760,6 +761,16 @@ trigger) was a test that compared the new code with itself. The step needs no di
 output and a crash must each FAIL) because a gate that cannot fail is the failure this repository has shipped before. GCC 13.3 and Clang 18.1.3 print the same four
 values since the review pass (`queries` was `8e644dd8cb1f3060` under Clang: the bench's own scene took three random numbers in one argument list, which the two
 compilers evaluate in opposite orders, so they built two worlds); MSVC has not run it, and a difference there is a finding to read, not a value to move.
+
+
+#### `net`: two processes over real UDP, the hash of every tick equal (S26, round 3)
+
+```bash
+tools/check.sh net                                                              # builds net_peer_host in the Release tree and runs the script below
+tools/verify-net-udp.sh --exe build-check/release/tests/net_peer_host [--frames 300]   # the script alone, from the repository root
+```
+
+`tests/net_peer_host.cpp` is `RunHeadless` (what `SupersonicHeadless` is a `main` of) with the layers a lockstep game's own `main` would push (`tests/NetPeer.hpp` is the glue a game copies), a `UdpTransport` on `127.0.0.1` and port 0, a `WallClockTime`, the handshake and a `LockstepSession`; it is configured by environment variables (`SUPERSONIC_NET_ROLE=host|join`, `_PEER`, `_PORT_FILE`, `_PLAYERS`, `_LINK`, `_CORRUPT`, `_PROTOCOL`, `_WORLD`, `_TIMEOUT_MS`: the header of the file says each), prints one `[NetTick] <tick> <hash>` line for every tick and the engine's own `[Headless]` result line, and exits 77 where no UDP socket can be opened. The script starts two processes, then two behind a `wifi` `LinkSimulator` over each real socket, then three, and requires every process to exit 0 with a `result=ok` line, each to have printed at least frames - 20 ticks, the ticks they both printed to have the SAME hash, tick for tick, and the world after the last frame (the result line's hash) to be the same. THE NEGATIVE CONTROL flips one input in one process (`SUPERSONIC_NET_CORRUPT=0:150`) and requires the first difference to be exactly tick 150. The judge's own controls run FIRST and must each fail their check (agreeing logs of ten ticks, a difference at tick 7, an exit status of 1, no result line, empty logs, a control that agrees where it must differ and one that differs a tick late, and a good pair that must pass), and so do the programs' (a joiner with another protocol id, one offering another world and one told a port nobody holds each end in exit 2 with the handshake's sentence and no tick). It binds `127.0.0.1` and a port of the system's choosing only, needs no display, runs under `timeout`, and takes about sixteen seconds on this box with the tree built. NOT CHECKED (exit 77) where no socket can be had; `SUPERSONIC_REQUIRE_NET=1` makes that a failure of the step. The two real defects it found in its own first runs (a push that must be retried after every pump, a pump after the host was gone) are written in the card's As built and held by `test_netproof`.
 
 #### `validation`: the layers on, proven loaded, and a control that must fail
 

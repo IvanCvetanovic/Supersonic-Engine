@@ -267,6 +267,119 @@ cmake --build build --config Debug --target test_simdriver
 - **What the cloud ran for the review pass** (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under Xvfb; logs in `/home/user/w5-evidence/S26/r2review/`): a build of every target (no warning); the whole `ctest` with `SUPERSONIC_REQUIRE_DEVICE=1` and `SUPERSONIC_REQUIRE_DISPLAY=1` (103 entries, none failed; `test_json`, `test_inputmap`, `test_savegame` and `test_hotreload` Skipped for the reasons above); `tools/check.sh docs`; Clang 18.1.3 with `SUPERSONIC_WERROR=ON`, every target (120 steps, no warning), `test_netlink` 4913, `test_netwire` 361044 and `test_simdriver` 4224 with GCC's counts, and the 48 `[netlink]` lines and the `[stall]` line equal to GCC's. **Not re-run, because the pass changed nothing they read** (the only file under `src/` whose behaviour changed is `core/net/LockstepSession.cpp`, five lines, which nothing in the tick calls; no CMake file, tool or script moved): `tools/check.sh replay`, `headless`, `options`, `frames`, `speed`, `bench`, `fixtures`, the corpus compare, and the physics_bench checksums. The closing commit's results for those stand, and no pinned value moved. ASan and TSan are the orchestrator's.
 - **Still the owner's, unchanged:** MSVC (L5 and now L8), a second architecture (L6, with the 48 lines), the two games (L7).
 
+## Round 3 (steps 5 and 6: real UDP, the wall clock, a reliable channel, a handshake and the end-to-end proof), 22 December 2026
+
+Added below round 2's checklist; nothing above this line was edited. Same rules, same branch (`wave5/c`, from `cec0b3d` for round 3: rounds 1 and 2 and their review passes). **Round 3 opens the first socket the engine has and reads
+the first clock of its own**, so unlike rounds 1 and 2 this one has things only a Windows machine, a second architecture and the owner's phone can show. Nothing in it needs a GPU, a window, a pad or an audio device.
+
+| Commit | What |
+|---|---|
+| `1841048` | the card's round 3 |
+| `8e2663a` | step 5: `WallClockTime`, `SocketRuntime` and `UdpTransport`, the address text, the `ws2_32` link, the no-clock scan made per file; the new suite `test_netsock` |
+| `6a1c325`, `1d96bf6` | step 5: `ReliablePacket`, `ReliableChannel`, `TransportDemux`; the handshake (`HandshakeHost`, `HandshakeClient`) |
+| `6aa0bc6` | step 6: `tests/NetPeer.hpp` (the reference glue) and the new suite `test_netproof` |
+| `ccda10d`, `6e0fc18` | step 6: `tests/net_peer_host.cpp`, `tools/verify-net-udp.sh` and the `check.sh` step `net`, with the two defects the real processes found; `LockstepSession.hpp` says what they taught |
+| the commits after them | the mutation pass (62 mutants and a sweep of the new pure code), the cases it asked for, the documents, and this block |
+
+### What round 3 is, in the terms a game sees
+
+[UPGRADING.md](../../UPGRADING.md) has one more S26 entry ("S26, round 3"). In short: **additive** (new files in `core/net`, two new suites, a test-support program and a `check.sh` step); nothing calls it, the tick is the same twenty steps and **no pinned value moved**. **One new Windows
+link: `ws2_32` on `SupersonicCore`**, which is why a Windows build is the first thing to run. No Android permission is added (a game that opens a socket adds `INTERNET` itself), the script ABI stays 14.16, and neither game includes `core/net/`.
+
+### What the cloud checked, and how far that goes
+
+GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, as root, loopback sockets in a container; Clang 18.1.3 for the touched suites. The logs are on the cloud box in `/home/user/w5-evidence/S26/r3/` and are not in git.
+
+| Gate | What it showed |
+|---|---|
+| `test_netsock` | 566488 checks with a socket on `127.0.0.1`, 565971 with `SUPERSONIC_NETSOCK_SKIP_SOCKETS=1` (every socket case says NOT CHECKED and the suite exits 77): the smaller is the floor |
+| `test_netproof` | 11925 checks, 11592 with the real-UDP leg skipped; the same without the sample plugin beside the binary |
+| `test_netwire` | 361079 (its scan is per file and reads twenty-seven files of `src/core/net`) |
+| `tools/check.sh net` | 16 seconds: two processes, two behind a `wifi` `LinkSimulator`, three, the negative control (first difference exactly tick 150), and the controls of the judge and of the handshake; run three times in a row clean, after the two defects it found were fixed |
+| the rest | see the tracker row and the card's As built |
+
+### What the cloud could not do
+
+| What | Why not | Step |
+|---|---|---|
+| **MSVC and Winsock** (any configuration) | Nothing was built with MSVC here. `UdpTransport.cpp` has a Windows half that has never been compiled: `WSAStartup`, `ioctlsocket(FIONBIO)`, `WSAIoctl(SIO_UDP_CONNRESET)`, `closesocket`, `WSAGetLastError`, and the `SOCKET` handle held in an `int64_t` | L9 |
+| **The tool script under Git Bash and PowerShell** | `tools/verify-net-udp.sh` uses `timeout`, background jobs and `wait`; there is no PowerShell version | L10 |
+| **A second architecture, and a second machine** | Everything the proof pins is x64 under GCC and Clang; the world's hash has never been computed on arm64, MSVC or Apple. A lockstep game between machines of different arithmetic is NOT promised | L11 |
+| **Android** | The engine adds no `INTERNET` permission; whether a game's socket opens on a phone, and whether a replay recorded on x64 reproduces on it, is the owner's | L12 |
+| **A real network** | Everything here is loopback: no NAT, no firewall rule other than the one Windows may raise, no packet that crossed a router | L11 |
+| **The two games** | Not on the cloud box (read, not run) | L13 |
+| **ASan, UBSan, TSan** | The orchestrator's (disk). There is no thread in the new code, so TSan has nothing new to say | the orchestrator's `tools/check.sh asan` |
+
+### The expectations for round 3, written down first
+
+| What | Expected | Why |
+|---|---|---|
+| ctest on MSVC, Debug and Release | 103 entries pass; `test_netsock` and `test_netproof` PASS (a machine that cannot open a UDP socket on `127.0.0.1` ends them Skipped, each by its own line) | two suites more than round 2's 101 (the count is the final engine's: recounted at integration) |
+| `test_netsock`, `test_netproof`, `test_netwire` last lines | `566488`, `11925` and `361079` checks, `0 failures` | no case depends on the machine but the sockets and the wall clock, and those are bounded and never assert a duration |
+| the oracle's pin | `9081c46be205e070` (`[netproof] oracle players=2 delay=2 ticks=300 digest=...`) | MainScene's hash trail fed the proof's inputs: x64 GCC and Clang only |
+| every replay pin and the corpus | what they were | the tick, the hash and the replay format are untouched |
+
+### L9: Build and every suite on MSVC, Debug and Release (the `ws2_32` link, Winsock)
+
+```
+cmake -B build -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON
+cmake --build build --config Debug --target test_netsock test_netproof test_netwire net_peer_host
+cmake --build build --config Release --target test_netsock test_netproof test_netwire net_peer_host
+build\Debug\tests\test_netsock.exe
+build\Debug\tests\test_netproof.exe
+build\Release\tests\test_netsock.exe
+build\Release\tests\test_netproof.exe
+```
+
+Git Bash is the same with forward slashes; run from the repository root (`test_netproof` reads `assets/scenes/MainScene.scene`). **Expect** zero warnings (`/W4 /WX`), `test_netsock: 566488 checks, 0 failures`, `test_netproof: 11925 checks, 0 failures`. **What a failure means:** a link error naming
+`WSAStartup` or `closesocket` is the `ws2_32` line of the root `CMakeLists.txt` not reaching the target; a `NOT CHECKED` line for a socket case means Windows would not open a UDP socket on `127.0.0.1` (a security product): say which, and note that a skipped case is not a pass.
+Read three things the cloud could not: (1) `testASendToAPortNobodyHoldsIsNotAnErrorOfTheTransport` must PASS with `errors == 0` (a send to a closed port makes Windows fail the NEXT receive with `WSAECONNRESET` unless `SIO_UDP_CONNRESET` is switched off, which `UdpTransport::Open`
+does: if this case fails on Windows, that call is the suspect); (2) `testASendTheSystemFailsIsCountedAndItsSentenceKept` either passes (Windows refuses a send to port 0 with `WSAEADDRNOTAVAIL`) or says NOT CHECKED; (3) whether **Windows Defender Firewall raises a prompt**
+at any point of a loopback run (it should not: every bind is `127.0.0.1`). Record it either way.
+
+### L10: Two processes over real UDP on Windows, under Git Bash (the script is bash)
+
+```
+bash tools/verify-net-udp.sh --exe build/Release/tests/net_peer_host.exe
+```
+
+**Expect** the seven `ok` lines the cloud printed (`plain`, `lossy`, `three`, `control` with `first=150`, `other-protocol`, `other-world`, `nobody`) and the closing sentence, exit 0, in under a minute. A line that differs: `plain`'s `common=` is the number of ticks both printed (about 300); **`first=` in `plain`, `lossy` or `three` must be `none`: any other
+value is the finding of this whole round (two peers computed different worlds on that tick), and the tick is named; keep both logs** (`VERIFY_NET_KEEP=1` keeps the scratch folder). `NOT CHECKED` with exit 77 means no UDP socket could be opened by the host. Git Bash's `timeout` and `wait` are the GNU ones;
+if the script cannot start a process, say what it said. There is no PowerShell version.
+
+### L11: A second architecture and a second machine (any arm64 machine, once; then, if the owner wants, a PC and that machine against each other)
+
+First, alone, on the arm64 machine (any OS):
+
+```
+build/tests/test_netproof | grep '^\[netproof\]' | grep -v ' udp ' | tr -d '\r' | diff - docs/planning/2026-12-22-s26-netproof-lines.txt && echo SAME
+```
+
+**Expect** `SAME`, and the suite's own pin (`9081c46be205e070`) to pass. The `[netproof] udp` lines are wall-clock dependent (the delay the handshake measures) and are left out of the reference. A different digest with every case green is a **hash difference between x64 and this machine for the same world and the same inputs**:
+that is the thing the item says is unmeasured, and the first tick that differs is the finding (run `net_peer_host` below to find it). Never a value to move.
+
+Then, to find the tick: one process on each machine over the owner's LAN (the engine's tests never bind a non-loopback address; this one does, because the owner asked for it, and the firewall may ask): on the PC `SUPERSONIC_NET_BIND=<the PC's LAN address> SUPERSONIC_NET_ROLE=host SUPERSONIC_NET_PORT=40000 net_peer_host --scene assets/scenes/MainScene.scene --frames 300 > pc.log`,
+on the other machine `SUPERSONIC_NET_BIND=<its address> SUPERSONIC_NET_ROLE=join SUPERSONIC_NET_PEER=<the PC's address>:40000 net_peer_host --scene assets/scenes/MainScene.scene --frames 300 > other.log`, then
+`grep '^\[NetTick\]' pc.log > a; grep '^\[NetTick\]' other.log > b; diff a b | head`. **Expect** no difference (300 ticks) and both `[Headless] ... result=ok` lines with the same `hash=`. The first line of `diff` is the first tick whose world differs.
+
+### L12: Android (the owner's phone)
+
+The engine adds no `INTERNET` permission, so a game that opens a socket on a phone adds it to its own manifest (Magic Portals' packager refuses any permission today and would have to change; nothing in this repository does it). What can be checked without a socket is the item's other half: a replay recorded on x64 and replayed on
+the phone, which settles arm64 for the single-player tick: record with `SupersonicHeadless --scene assets/scenes/MainScene.scene --frames 180 --record session.replay` on x64 and replay it on the phone's build with `--replay session.replay`; **expect** `Replay reproduced 180 of 180 recorded tick(s)`, and the four checkpoints of the pin
+(`0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0`). A mismatch is a finding about arm64 that decides whether lockstep between a PC and a phone can ever be promised.
+
+### L13: The two games (read)
+
+```
+git grep -n "UdpTransport\|ReliableChannel\|HandshakeHost\|HandshakeClient\|WallClockTime\|TransportDemux\|SocketRuntime" -- "*.cpp" "*.hpp"
+```
+
+Run in each game's repository. Expect nothing. Then build each game against this engine on Windows (the pin move is the game's own change) and expect it to LINK: `ws2_32` is a system library that every Windows has, so the only way it fails is a toolchain without the Windows SDK. Run their suites; expect nothing to move.
+
+### Round 3, review and fix pass
+
+(empty until the review pass of round 3 is done)
+
 ## Outcome
 
 (empty: filled in by whoever runs this)

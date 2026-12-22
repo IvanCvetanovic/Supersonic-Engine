@@ -1241,9 +1241,10 @@ void testTheWireCodeHasNoClockNoThreadAndNoSocket() {
     }
     CHECK_MSG(listed, "src/core/net was not found: this suite runs from the repository root");
     // The wire's own files, so a scan of an empty folder cannot pass: BitStream, Transport, LoopbackTransport, TickCommand, LinkSimulator, NetClock, SyncPacket and LockstepSession, with their sources
-    // (Transport.hpp has none): eight headers and seven sources, FIFTEEN; round 3 adds WallTime and UdpTransport (a header and a source each: nineteen). The scan's check count is the floor below; this says how many files it must have seen, so that a scan that stopped reading
-    // most of the folder (the extension test, the directory walk) cannot pass on the few files it still reads. A later round that adds a file raises it.
-    CHECK_MSG(files >= 19, "the scan read " + std::to_string(files) + " files of src/core/net, fewer than the nineteen it holds");
+    // (Transport.hpp has none): eight headers and seven sources, FIFTEEN; round 3 adds WallTime, UdpTransport, TransportDemux, ReliablePacket, ReliableChannel and Handshake (a header and a source each:
+    // TWENTY-SEVEN). The scan's check count is the floor below; this says how many files it must have seen, so that a scan that stopped reading most of the folder (the extension test, the directory
+    // walk) cannot pass on the few files it still reads. A later round that adds a file raises it.
+    CHECK_MSG(files >= 27, "the scan read " + std::to_string(files) + " files of src/core/net, fewer than the twenty-seven it holds");
 }
 
 void runTests() {
@@ -1298,4 +1299,6 @@ void runTests() {
 // what comes BEFORE them (a size and a seal: a version this build does not know that is sealed another way is BadChecksum): three more, 361,028 (GCC 13.3 Release; Clang 18.1.3 measured the same).
 // S26, round 2, step 4: the no-clock scan reads every file under src/core/net, and steps 3 and 4 added eight (LinkSimulator, SyncPacket, NetClock and LockstepSession, a header and a source each): 361,044
 // (GCC 13.3 Release and Clang 18.1.3 measured the same).
-TEST_MAIN("test_netwire", 361044)
+// S26, round 3, steps 5 and 6: the scan is per file (the clock only in WallTime, the socket only in the two UdpTransport files, no thread anywhere), its planted cases are eleven more, and it reads the twelve new
+// files (27 in all): 361,079 (GCC 13.3 Release).
+TEST_MAIN("test_netwire", 361079)

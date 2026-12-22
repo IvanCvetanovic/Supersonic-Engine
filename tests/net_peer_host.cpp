@@ -7,6 +7,9 @@
 //   SUPERSONIC_NET_PLAYERS=2            a host's player count (2 to 3: three entities of MainScene have a player)
 //   SUPERSONIC_NET_PEER=127.0.0.1:PORT  a joiner's: where the host is
 //   SUPERSONIC_NET_PORT=0               the port to bind (0: the system's choice)
+//   SUPERSONIC_NET_BIND=127.0.0.1       the address to bind, a.b.c.d. THE DEFAULT IS THE LOOPBACK AND NOTHING IN THE REPOSITORY EVER SETS IT: it is for the owner's own two machines (a PC and an arm64
+//                                       laptop on one LAN, to see whether the two compute the same hash at every tick; the handoff's L11). Binding another address may raise the operating system's
+//                                       firewall prompt (recalled, not checked), and the joiner then names the host's LAN address in SUPERSONIC_NET_PEER
 //   SUPERSONIC_NET_PORT_FILE=<path>     a host writes "127.0.0.1:PORT" here once it is bound (written whole, then renamed), so a script knows where to send the joiner
 //   SUPERSONIC_NET_LINK=<preset>        wraps the socket in a LinkSimulator of that preset on the wall clock (loss, jitter, reordering over a REAL socket)
 //   SUPERSONIC_NET_CORRUPT=<slot>:<tick> this process composes player <slot>'s byte at <tick> flipped (the negative control)
@@ -280,9 +283,18 @@ int main(int argc, char** argv) {
     }
 
     std::string error;
-    s.udp = UdpTransport::Open(kLoopbackHost, static_cast<uint16_t>(envNumber("SUPERSONIC_NET_PORT", 0)), &error);
+    Address bind{kLoopbackHost, static_cast<uint16_t>(envNumber("SUPERSONIC_NET_PORT", 0))};
+    if (const std::string text = envText("SUPERSONIC_NET_BIND"); !text.empty()) {
+        Address parsed;
+        if (!ParseAddress(text + ":0", parsed)) {
+            std::fprintf(stderr, "[NetPeer] SUPERSONIC_NET_BIND is not a.b.c.d: '%s'\n", text.c_str());
+            return 2;
+        }
+        bind.host = parsed.host;
+    }
+    s.udp = UdpTransport::Open(bind.host, bind.port, &error);
     if (!s.udp) {
-        std::printf("[NetPeer] NOT CHECKED: no UDP socket on 127.0.0.1 here (%s). This is not a pass.\n", error.c_str());
+        std::printf("[NetPeer] NOT CHECKED: no UDP socket on %s here (%s). This is not a pass.\n", FormatAddress(bind).c_str(), error.c_str());
         return 77;
     }
     s.wire = s.udp.get();
