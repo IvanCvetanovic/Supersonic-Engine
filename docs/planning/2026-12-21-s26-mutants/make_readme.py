@@ -20,11 +20,11 @@ for l in open(os.path.join(EV, "results.jsonl")):
 
 import subprocess
 
-# The review pass re-ran these on the tests of commit 48453cc (before the two checks that its mutation pass asked for); w02, w17 and w21 to w23 were run on the tests as they are now.
+# The review pass re-ran these on the tests of commit 48453cc (before the two checks that its mutation pass asked for); w02, w17 and w21 to w24 were run on the tests as they are now.
 # A line number in a result means a line of the file the run saw, so each is resolved against that file; every mutant NOT re-run keeps the cell round 1 wrote, because round 1's lines are
 # round 1's files' (resolving them against today's files named the wrong test for a dozen of them).
-RERUN = {"p%02d" % i for i in range(11, 23)} | {"s%02d" % i for i in range(1, 7)} | {"w%02d" % i for i in range(1, 24)}
-RERUN_ON_CURRENT = {"w02", "w17", "w21", "w22", "w23"}
+RERUN = {"p%02d" % i for i in range(11, 23)} | {"s%02d" % i for i in range(1, 7)} | {"w%02d" % i for i in range(1, 25)}
+RERUN_ON_CURRENT = {"w02", "w17", "w21", "w22", "w23", "w24"}
 OLD_REV = "48453cc"
 
 
@@ -100,14 +100,15 @@ w("")
 counts = {"KILLED": 0, "ALIVE": 0, "DOES-NOT-BUILD": 0}
 for m in MUTANTS:
     counts[results[m["id"]]["verdict"]] = counts.get(results[m["id"]]["verdict"], 0) + 1
-w("## The review pass of round 1 (same day, `w01` to `w23`)")
+w("## The review pass of round 1 (same day, `w01` to `w24`)")
 w("")
-w("Two reviewers found real defects in round 1 and the fix pass changed code: `HotReloadEngine::unload()` (it unregisters the plugin's scripts only for a module that engine opened), the `SimulationHost` constructor (a peer loads no plugin of its own when scripts are registered), `QueuedInputProvider` (bounded by a WINDOW that follows the run, not by a count), `RecordingSession::SetUp` (refuses to record or replay over a provider that was handed in), and the two decoders (a null buffer that claims bytes is `TooShort`). Every one of those statements is mutated here, on a scratch worktree of the commit that carries the fixes and their tests (`w01` to `w23`), and the mutants of the provider and the session (`p11` to `p22`, `s01` to `s06`) were run again on the new code: `p12` to `p15` and `p19` were written for the count-bounded queue and are rewritten for the window (their patches are the new ones).")
+w("Two reviewers found real defects in round 1 and the fix pass changed code: `HotReloadEngine::unload()` (it unregisters the plugin's scripts only for a module that engine opened), the `SimulationHost` constructor (a peer loads no plugin of its own when scripts are registered), `QueuedInputProvider` (bounded by a WINDOW that follows the run, not by a count), `RecordingSession::SetUp` (refuses to record or replay over a provider that was handed in), and the two decoders (a null buffer that claims bytes is `TooShort`). Every one of those statements is mutated here, on a scratch worktree of the commit that carries the fixes and their tests (`w01` to `w24`), and the mutants of the provider and the session (`p11` to `p22`, `s01` to `s06`) were run again on the new code: `p12` to `p15` and `p19` were written for the count-bounded queue and are rewritten for the window (their patches are the new ones).")
 w("")
 w("The first run of the w-series left TWO findings and one equivalent, and they were answered before the final run:")
 w("")
 w("- `w02` (the window's start could move back: `m_floor = floor` for the max) was ALIVE. A run never asks for an earlier tick, but the class does not rely on it. One check was added to the queue's follow-the-run block: an ask for tick 2 after tick 7 was handed reopens nothing. Now killed by test_replay.")
 w("- `w17` (only the host that sets the bindings up loads the plugin: the `PluginScriptCount() == 0` half of the constructor's condition removed) was killed by the constructor's SOURCE TEXT alone, and by nothing that runs. A leg was added to the plugin's ownership case: with the loader gone and a peer alive, a host built next loads the plugin again and runs the solo world. Now killed by the leg as well.")
+w("- `w24` (the datagram decoder reads the body before it checks the seal, so a version this build does not know that is sealed another way reads BadVersion and not BadChecksum) was written for the one check the card's own review asked for: the README and the case's name said a version and a kind are named \"before anything else\", which is not the order (size, then seal, then version, then kind). It was run BY HAND, the mutated object linked ahead of the suite's own archive, outside a worktree, and is killed by the 248 single-bit flips that already pinned the order and by the new check.")
 w("- `p20` (the floor overflows at the last tick) is now equivalent, with its reason in the table: it was killed in the first pass by a case that has since been rewritten, and the window's own first statement makes the saturation redundant.")
 w("")
 w("`w12` is killed by a segmentation fault (a null buffer read, with no assertion line before it): that is the defect the finding named, shown by the crash it caused, and the kill is a poor message. `w20` plants a `<chrono>` include in `TickInputProvider.cpp` and is killed by the no-clock scan that now reads that file.")
@@ -206,6 +207,6 @@ w("- The wire's own statements are held by `test_netwire` alone, and nothing out
 w("- The mutants were run with GCC 13.3 in Release. A mutant that is undefined behaviour (`n14`, a reader with no bound) was killed by an assertion or an abort here, and might be silent under another compiler: the suite's own bounds cases are what hold that, not this table.")
 w("- `SimulationHost.cpp`'s mutex is held by nothing (above).")
 w("- Not mutated: the rest of the constructor of `SimulationHost` (its statements were moved by HU17 C6 and are held by source-text cases that this round did not touch; the plugin line is `w16` to `w18`) and of `HotReloadEngine` (the module load, the copies, the watcher; its `unload` is `w15`).")
-w("- The statement sweep above ran on the commit before the review pass: the line numbers are that commit's. The statements the pass added or changed (`Push`, `BeginTick`, `AdvanceFloor`, `SetUp`'s refusal, the two null guards, `unload`'s guard, the constructor's plugin line) are covered by `w01` to `w23`, which delete or alter each of them.")
+w("- The statement sweep above ran on the commit before the review pass: the line numbers are that commit's. The statements the pass added or changed (`Push`, `BeginTick`, `AdvanceFloor`, `SetUp`'s refusal, the two null guards, `unload`'s guard, the constructor's plugin line) are covered by `w01` to `w24`, which delete or alter each of them.")
 open(os.path.join(OUT, "README.md"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 print("written", len(lines), "lines")

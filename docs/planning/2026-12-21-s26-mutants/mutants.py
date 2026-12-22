@@ -108,6 +108,9 @@ MUTANTS = [
          old="    FeedTick(registry, found->second);\n", new=""),
     dict(id="w23", name="SetUp logs that it was handed a provider and goes on (the return false deleted)", file=RS,
          old="cannot also record or replay: the two make their own.\" << std::endl;\n        return false;\n", new="cannot also record or replay: the two make their own.\" << std::endl;\n"),
+    dict(id="w24", name="the datagram decoder reads the body before the seal (a version this build does not know that is sealed another way reads BadVersion)", file=TC,
+         old="    if (Crc32(data, bodySize, protocolId) != stored) return DecodeStatus::BadChecksum;\n    return DecodeInputBody(data, bodySize, out);",
+         new="    const DecodeStatus early = DecodeInputBody(data, bodySize, out);\n    if (early == DecodeStatus::BadVersion || early == DecodeStatus::BadKind) return early;\n    if (Crc32(data, bodySize, protocolId) != stored) return DecodeStatus::BadChecksum;\n    return DecodeInputBody(data, bodySize, out);"),
     # ---- the session ---------------------------------------------------------------------------------------------------------------------------------------------------
     dict(id="s01", name="the session never asks its provider", file=RS,
          old="    return m_input->BeginTick(registry, tick);", new="    (void)registry;\n    return true;"),

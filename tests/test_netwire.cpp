@@ -731,7 +731,7 @@ void testAnotherGamesDatagramIsRefusedWhole() {
     CHECK(Bytes(sealed7.begin(), sealed7.begin() + std::ptrdiff_t(body.size())) == body);
 }
 
-void testAVersionAndAKindThisBuildDoesNotKnowAreNamedBeforeAnythingElse() {
+void testAVersionAndAKindThisBuildDoesNotKnowAreNamedBeforeTheBodyIsRead() {
     InputPacket probe;
     const Bytes good = fromHex("11230502aabb000101");
     auto status = [&](const Bytes& body) {
@@ -749,6 +749,13 @@ void testAVersionAndAKindThisBuildDoesNotKnowAreNamedBeforeAnythingElse() {
     CHECK(status(k0) == DecodeStatus::BadKind);
     Bytes both = good; both[0] = 0x22;
     CHECK(status(both) == DecodeStatus::BadVersion);   // the version is read first: a kind means nothing in a version one does not know
+
+    // WHAT COMES BEFORE THEM (S26 review: the case's old name said "before anything else", and the README with it): a datagram's size and its seal are judged first, so a packet of a version
+    // this build does not know that is sealed another way reads BadChecksum and not BadVersion. A body with no seal has nothing before its version.
+    const Bytes otherSeal = SealBody(v2, kDefaultProtocolId + 1);
+    CHECK(DecodeInputPacket(otherSeal.data(), otherSeal.size(), kDefaultProtocolId, probe) == DecodeStatus::BadChecksum);
+    CHECK(DecodeInputBody(v2.data(), v2.size(), probe) == DecodeStatus::BadVersion);
+    CHECK(DecodeInputBody(k2.data(), k2.size(), probe) == DecodeStatus::BadKind);
 }
 
 void testWhatIsNotTheOneEncodingIsMalformed() {
@@ -1225,7 +1232,7 @@ void runTests() {
     testEveryFlippedBitOfADatagramIsRefused();
     testABodyAloneIsRefusedOrReadAsOneEncodingOfAnotherPacket();
     testAnotherGamesDatagramIsRefusedWhole();
-    testAVersionAndAKindThisBuildDoesNotKnowAreNamedBeforeAnythingElse();
+    testAVersionAndAKindThisBuildDoesNotKnowAreNamedBeforeTheBodyIsRead();
     testWhatIsNotTheOneEncodingIsMalformed();
     testSizesAreBoundedBothWays();
     testADecodeThatRefusesLeavesNothingBehind();
@@ -1252,5 +1259,6 @@ void runTests() {
 // bits, port 0, a failed stream that stays failed, a null buffer, a varint that never ends, an inverted range, and a refused decode that leaves nothing behind). Nothing in the suite depends
 // on the machine or the configuration: the cases that vary are driven by the suite's own generator.
 // S26's review pass: a null buffer that claims bytes is TooShort from both decoders (four checks, and two that a claim over a datagram is still TooLong), and an `out` that held a packet
-// is empty after it: 361,020, measured the same way. And the no-clock scan reads the provider's two files too, with one more planted token: 361,025.
-TEST_MAIN("test_netwire", 361025)
+// is empty after it: 361,020, measured the same way. And the no-clock scan reads the provider's two files too, with one more planted token: 361,025. The version and kind case now also pins
+// what comes BEFORE them (a size and a seal: a version this build does not know that is sealed another way is BadChecksum): three more, 361,028 (GCC 13.3 Release; Clang 18.1.3 measured the same).
+TEST_MAIN("test_netwire", 361028)
