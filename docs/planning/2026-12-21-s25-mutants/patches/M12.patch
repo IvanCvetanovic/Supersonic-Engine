@@ -1,11 +1,11 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -165,7 +165,7 @@
+@@ -291,7 +291,7 @@
      out = HeightmapImage{};
      if (!sizeIsAcceptable(width, depth, error)) return false;
      const uint64_t expected = 2ull * width * depth;
 -    if (bytes == nullptr || size != expected) {
 +    if (bytes == nullptr || size < expected) {
-         error = "a raw heightmap of " + std::to_string(width) + " x " + std::to_string(depth) + " 16-bit samples is " + std::to_string(expected) +
-                 " bytes and this file is " + std::to_string(size);
-         // The usual mistake is a square file given the wrong side: say what side it would be.
+         error = rawLengthSentence(width, depth, size);
+         return false;
+     }

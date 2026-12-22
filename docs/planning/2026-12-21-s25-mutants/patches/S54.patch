@@ -1,10 +1,10 @@
 --- a/src/core/HeightfieldCache.cpp
 +++ b/src/core/HeightfieldCache.cpp
-@@ -98,7 +98,6 @@
-         !field.Build(source.image.width, source.image.depth, collider.thickness, std::move(heights))) {
-         // Not a cached picture's fault and not a file's: a thickness or a scale Build refuses. The key holds the failure, which is said once like the file's.
+@@ -101,7 +101,6 @@
+         // Not a cached picture's fault and not a file's: a thickness or a scale Build refuses (CheckNumbers has already turned away the two that are not numbers, so this is
+         // a surface Build itself will not take). The key holds the failure, which is said once like the file's.
          SUPERSONIC_LOG_ERROR("HeightfieldCache") << "No heightfield from " << collider.sourcePath << ": " << (error.empty() ? "the grid was refused" : error);
 -        field = Heightfield{};
-         return nullptr;
+         return false;
      }
-     return &field;
+     ++m_fieldBuilds;

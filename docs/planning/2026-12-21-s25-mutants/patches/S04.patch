@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -119,7 +119,7 @@
+@@ -245,7 +245,7 @@
          hash *= 1099511628211ull;
      };
      const auto word = [&byte](uint32_t value) {

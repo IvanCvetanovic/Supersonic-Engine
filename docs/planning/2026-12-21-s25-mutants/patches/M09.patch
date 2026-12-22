@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -132,7 +132,7 @@
+@@ -258,7 +258,7 @@
  }
  
  float Heightmap::HeightOf(uint16_t sample, uint32_t maxSample, float heightScale) {

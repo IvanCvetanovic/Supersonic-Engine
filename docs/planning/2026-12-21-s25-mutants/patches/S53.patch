@@ -1,10 +1,13 @@
 --- a/src/core/HeightfieldCache.cpp
 +++ b/src/core/HeightfieldCache.cpp
-@@ -91,7 +91,6 @@
+@@ -90,10 +90,6 @@
      }
  
-     const Image& source = imageOf(collider.sourcePath, shape.width, shape.depth);
--    if (!source.image.valid()) return nullptr;
+     const Image& source = imageOf(collider.sourcePath, rawWidth, rawDepth);
+-    if (!source.image.valid()) {
+-        field = Heightfield{};
+-        return false;
+-    }
      std::vector<float> heights;
      std::string error;
      if (!Heightmap::ToHeights(source.image, collider.heightScale, heights, error) ||

@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -174,7 +174,6 @@
+@@ -297,7 +297,6 @@
      }
      out.width = width;
      out.depth = depth;

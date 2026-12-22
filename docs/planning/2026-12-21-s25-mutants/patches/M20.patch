@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -68,10 +68,6 @@
+@@ -84,10 +84,6 @@
      const std::streamoff size = file.tellg();
      if (size < 0) {
          error = "cannot read the file's size";

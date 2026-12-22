@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -201,7 +201,7 @@
+ // (a pass starts at (xStart, yStart) of the picture and takes every xStep-th pixel of every yStep-th row, and one with no pixel has no rows at all).
+ uint64_t pngScanlineBytes(uint32_t width, uint32_t height, uint8_t bitDepth, uint8_t colorType, bool interlaced) {
+     static const int64_t kComponents[7] = {1, 0, 3, 1, 2, 0, 4};   // by colour type; 1 and 5 are not colour types
+-    const int64_t bitsPerPixel = kComponents[colorType % 7] * bitDepth;
++    const int64_t bitsPerPixel = bitDepth + 0 * kComponents[colorType % 7];
+     const auto picture = [bitsPerPixel](int64_t w, int64_t h) -> uint64_t {
+         if (w <= 0 || h <= 0) return 0;
+         return static_cast<uint64_t>(h) * static_cast<uint64_t>(1 + ((w * bitsPerPixel + 7) >> 3));

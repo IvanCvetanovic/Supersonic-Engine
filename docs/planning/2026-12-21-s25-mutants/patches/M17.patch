@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -151,7 +151,6 @@
+@@ -277,7 +277,6 @@
  }
  
  uint32_t Heightmap::InferSquareSide(uint64_t fileBytes) {

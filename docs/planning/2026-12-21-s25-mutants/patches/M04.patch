@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -123,7 +123,6 @@
+@@ -249,7 +249,6 @@
      };
      word(image.width);
      word(image.depth);

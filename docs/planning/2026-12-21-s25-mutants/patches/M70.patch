@@ -1,0 +1,10 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -136,7 +136,6 @@
+     }
+ 
+     Field& entry = m_fields[Key{collider.sourcePath, view.width, view.depth, view.heightScale, view.thickness}];
+-    entry.lastUsed = m_generation;
+     return buildInto(collider, shape.sourced, shape.width, shape.depth, entry.grid) ? &entry.grid : nullptr;
+ }
+ 

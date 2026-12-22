@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -121,7 +121,6 @@
+@@ -247,7 +247,6 @@
      const auto word = [&byte](uint32_t value) {
          for (int i = 0; i < 4; ++i) byte(static_cast<uint8_t>(value >> (8 * i)));
      };

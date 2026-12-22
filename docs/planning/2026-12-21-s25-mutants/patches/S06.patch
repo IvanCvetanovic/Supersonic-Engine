@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -125,7 +125,6 @@
+@@ -251,7 +251,6 @@
      word(image.depth);
      word(image.maxSample);
      for (const uint16_t sample : image.samples) {

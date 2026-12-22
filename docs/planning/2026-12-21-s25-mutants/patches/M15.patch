@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -222,7 +222,7 @@
+@@ -389,7 +389,7 @@
              error = std::string("the PNG cannot be decoded: ") + stbReason();
              return false;
          }

@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -262,7 +262,7 @@
+@@ -440,7 +440,7 @@
          error = path + ": " + why;
          return false;
      }

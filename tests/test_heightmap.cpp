@@ -538,7 +538,8 @@ void testThePixelDataOfAPngIsHeldToWhatItsHeaderDescribes() {
         std::vector<uint8_t> exact = png(c.scanlineBytes);
         CHECK_MSG(Heightmap::DecodePng(exact.data(), exact.size(), image, error) && image.width == c.width && image.depth == c.depth, label + ", exactly the scanlines the header describes: " + error);
         std::vector<uint8_t> oneShort = png(c.scanlineBytes - 1);
-        CHECK_MSG(!Heightmap::DecodePng(oneShort.data(), oneShort.size(), image, error) && !image.valid(), label + ", a byte short is refused: " + error);
+        CHECK_MSG(!Heightmap::DecodePng(oneShort.data(), oneShort.size(), image, error) && !image.valid() && contains(error, ("needs " + std::to_string(c.scanlineBytes) + " bytes").c_str()),
+                  label + ", a byte short is refused, with the number of bytes the header describes: " + error);
         std::vector<uint8_t> atSlack = png(c.scanlineBytes + slack);
         CHECK_MSG(Heightmap::DecodePng(atSlack.data(), atSlack.size(), image, error), label + ", " + std::to_string(slack) + " bytes over (the slack) is read, as stb does: " + error);
         std::vector<uint8_t> overSlack = png(c.scanlineBytes + slack + 1);
@@ -2340,9 +2341,12 @@ void runTests() {
 
 } // namespace
 
-// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 640 checks (428 after step 3, 531 with step 4's fourteen cases and 535 with the fifteenth,
+// The floor is the count measured (GCC 13.3, Release, 22 December 2026): 1107 checks (428 after step 3, 531 with step 4's fourteen cases and 535 with the fifteenth,
 // the last terrain to leave the world, which the real renderer's test found missing; step 5 adds the editor's decisions, 35, and a headless frame of the real
-// inspector, 9, which is 579; the mutation pass adds 61 for what its mutants and its statement sweep found nothing in the suite to catch). Nothing in the suite is conditional on a device, a locale, a
-// display or the compiler, so the count is the same in every configuration; one that runs fewer has lost a case. The cases write their files under the
+// inspector, 9, which is 579; the mutation pass adds 61 for what its mutants and its statement sweep found nothing in the suite to catch, which is 640; the review pass adds
+// 467: the NaN sentence 15, the cache's reads and its budget by recency 367, the raw file's length refused before it is read 16, the PNG's pixel data held to its header
+// 67 and the CgBI rule 2, and one check of the mutation pass of the review made stronger without adding one). Nothing in the suite is conditional on a device, a locale, a
+// display or the compiler, so the count is the same in every configuration (the one thing that could differ is the 200 MB sparse file of the raw-length case: a file
+// system that cannot make one fails that check, it does not skip it); one that runs fewer has lost a case. The cases write their files under the
 // system's temporary folder (the 2049 x 2049 one, an 8 MB file, and needs about 134 MB of memory to hold seven grids).
-TEST_MAIN("test_heightmap", 640)
+TEST_MAIN("test_heightmap", 1107)

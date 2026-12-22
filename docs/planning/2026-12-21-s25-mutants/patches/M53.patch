@@ -1,6 +1,6 @@
 --- a/src/core/HeightfieldCache.cpp
 +++ b/src/core/HeightfieldCache.cpp
-@@ -155,7 +155,6 @@
+@@ -208,7 +208,6 @@
      SourceDigest digest;
      const SourceShape shape = shapeOf(collider);
      if (!shape.sourced) return digest;

@@ -1,6 +1,6 @@
 --- a/src/core/HeightfieldCache.cpp
 +++ b/src/core/HeightfieldCache.cpp
-@@ -115,7 +115,7 @@
+@@ -164,7 +164,7 @@
          }
      }
      for (auto it = m_images.begin(); it != m_images.end();) {

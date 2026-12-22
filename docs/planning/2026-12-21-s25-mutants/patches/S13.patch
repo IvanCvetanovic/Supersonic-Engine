@@ -1,7 +1,7 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -172,8 +172,6 @@
-         if (const uint32_t side = InferSquareSide(size); side != 0) error += " (it would be " + std::to_string(side) + " x " + std::to_string(side) + ")";
+@@ -295,8 +295,6 @@
+         error = rawLengthSentence(width, depth, size);
          return false;
      }
 -    out.width = width;

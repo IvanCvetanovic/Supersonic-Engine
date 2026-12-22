@@ -1,11 +1,11 @@
 --- a/src/core/HeightfieldCache.cpp
 +++ b/src/core/HeightfieldCache.cpp
-@@ -139,7 +139,7 @@
-     // simplest rule that cannot grow without bound is the right one. (The bytes
-     // are the other bound: thirty-one grids of a 2049 x 2049 map are half a
-     // gigabyte.)
--    if (m_fields.size() >= kMaxFields || FieldBytes() > kMaxFieldBytes) m_fields.clear();
-+    if (m_fields.size() >= kMaxFields) m_fields.clear();
- 
-     // The pictures are what costs: a decode is a file read and a PNG inflate, and a grid is a multiply. Past the cap only the ones the last step asked for stay,
-     // so a scene that really uses more than kMaxImages files does not re-read them all every step, and one that stopped using a file lets it go.
+@@ -187,7 +187,7 @@
+     // needs more than the budget every step would otherwise build every grid again every step (see the declaration). A slider writes a new scale every frame it moves, so
+     // what a step asked for is one new grid and the budget does what it is for, which is to let the old values go. (The bytes are the other bound: thirty-one grids of a
+     // 2049 x 2049 map are half a gigabyte.)
+-    if (m_fields.size() >= kMaxFields || FieldBytes() > kMaxFieldBytes) {
++    if (m_fields.size() >= kMaxFields) {
+         for (auto it = m_fields.begin(); it != m_fields.end();) {
+             if (it->second.lastUsed + 1 < m_generation) it = m_fields.erase(it);
+             else ++it;

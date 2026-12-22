@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -215,8 +215,6 @@
+     if (source.image.valid()) {
+         digest.ok = true;
+         digest.contentHash = source.image.contentHash;
+-        digest.width = source.image.width;
+-        digest.depth = source.image.depth;
+     }
+     return digest;
+ }

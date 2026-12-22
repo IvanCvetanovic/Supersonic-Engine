@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapTerrainSystem.hpp
 +++ b/src/core/HeightmapTerrainSystem.hpp
-@@ -218,7 +218,7 @@
+@@ -219,7 +219,7 @@
              const RenderableComponent blank;
              renderable.localBoundsMin = blank.localBoundsMin;
              renderable.localBoundsMax = blank.localBoundsMax;

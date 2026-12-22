@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -113,7 +113,7 @@
+@@ -239,7 +239,7 @@
  }
  
  uint64_t Heightmap::ContentHash(const HeightmapImage& image) {

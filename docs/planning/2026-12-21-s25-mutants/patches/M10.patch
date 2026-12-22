@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -141,10 +141,6 @@
+@@ -267,10 +267,6 @@
          error = "the heightmap holds no samples";
          return false;
      }

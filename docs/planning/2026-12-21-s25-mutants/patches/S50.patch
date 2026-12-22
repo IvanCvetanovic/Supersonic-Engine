@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapTerrainSystem.hpp
 +++ b/src/core/HeightmapTerrainSystem.hpp
-@@ -226,7 +226,6 @@
+@@ -227,7 +227,6 @@
          }
  
          renderable.meshID = entry.meshID;

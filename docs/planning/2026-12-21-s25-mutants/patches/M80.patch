@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -359,7 +359,7 @@
+                     std::to_string(expected) + " bytes of scanlines)";
+             return false;
+         }
+-        const uint64_t limit = expected + std::max<uint64_t>(4096, expected / 32);
++        const uint64_t limit = expected + std::max<uint64_t>(4096, expected * 4);
+         if (limit > static_cast<uint64_t>(INT_MAX)) {
+             error = "the PNG cannot be decoded: its header describes more pixel data than one piece can hold";
+             return false;

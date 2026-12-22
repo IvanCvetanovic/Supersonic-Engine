@@ -1,0 +1,10 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -104,7 +104,6 @@
+         field = Heightfield{};
+         return false;
+     }
+-    ++m_fieldBuilds;
+     return true;
+ }
+ 

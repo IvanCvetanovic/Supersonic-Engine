@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -68,7 +68,7 @@
+     }
+     if (collider.sourcePath.empty()) return false;
+     uint8_t& said = m_saidNotFinite[collider.sourcePath];
+-    if (!scaleOk && (said & 1u) == 0) {
++    if (!scaleOk) {
+         said |= 1u;
+         SUPERSONIC_LOG_ERROR("HeightfieldCache") << "No heightfield from " << collider.sourcePath << ": the Height Scale is not a finite number";
+     }

@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -116,7 +116,6 @@
+@@ -242,7 +242,6 @@
      uint64_t hash = 14695981039346656037ull;
      const auto byte = [&hash](uint8_t b) {
          hash ^= b;

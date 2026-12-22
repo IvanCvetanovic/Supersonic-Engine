@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -35,7 +35,7 @@
+@@ -41,7 +41,7 @@
          return false;
      }
      if (width > TerrainGenerator::kMaxHeightfieldSide || depth > TerrainGenerator::kMaxHeightfieldSide ||

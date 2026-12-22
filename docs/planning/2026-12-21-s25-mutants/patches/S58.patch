@@ -1,10 +1,10 @@
 --- a/src/core/HeightmapTerrainSystem.cpp
 +++ b/src/core/HeightmapTerrainSystem.cpp
-@@ -173,7 +173,6 @@
+@@ -180,7 +180,6 @@
      summary.state = SourceSummary::State::Decoded;
-     summary.width = field->width();
-     summary.depth = field->depth();
--    summary.contentHash = HeightfieldCache::DigestOf(registry, collider).contentHash;
+     summary.width = digest.width;
+     summary.depth = digest.depth;
+-    summary.contentHash = digest.contentHash;
      return summary;
  }
  

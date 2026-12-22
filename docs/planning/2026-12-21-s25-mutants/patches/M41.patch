@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapTerrainSystem.hpp
 +++ b/src/core/HeightmapTerrainSystem.hpp
-@@ -214,7 +214,6 @@
+@@ -215,7 +215,6 @@
              }
              // (A grid that is not there is the cache's to say, once, with the file's name.) Back to what a fresh renderable holds, as the tilemap does:
              // nothing refreshes the bounds while the id is invalid.

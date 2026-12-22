@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -155,7 +155,6 @@
+@@ -281,7 +281,6 @@
      const uint64_t samples = fileBytes / 2;
      if (samples < 4 || samples > TerrainGenerator::kMaxHeightfieldCells) return 0;
      uint64_t side = static_cast<uint64_t>(std::sqrt(static_cast<double>(samples)));

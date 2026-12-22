@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -146,7 +146,6 @@
+@@ -272,7 +272,6 @@
          return false;
      }
      heights.resize(image.samples.size());

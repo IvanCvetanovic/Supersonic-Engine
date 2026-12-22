@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -144,7 +144,6 @@
+         }
+         const uint64_t length = readBigEndian32(bytes + at);
+         const char* type = reinterpret_cast<const char*>(bytes + at + 4);
+-        if (std::memcmp(type, "IEND", 4) == 0) break;
+         if (length > size - at - 8 || size - at - 8 - length < 4) {
+             why = "the PNG is cut short (a chunk runs past the end of the file)";
+             return false;

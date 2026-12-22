@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -142,8 +142,6 @@
+ 
+ const Heightfield* HeightfieldCache::Read(const HeightfieldColliderComponent& collider) {
+     const SourceShape shape = shapeOf(collider);
+-    if (!CheckNumbers(collider)) return nullptr;
+-
+     const KeyView view{collider.sourcePath, shape.sourced ? shape.width : collider.width, shape.sourced ? shape.depth : collider.depth, collider.heightScale,
+                        collider.thickness};
+     const auto existing = m_fields.find(view);

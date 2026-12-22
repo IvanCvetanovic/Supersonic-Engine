@@ -1,6 +1,6 @@
 --- a/src/core/HeightmapImage.cpp
 +++ b/src/core/HeightmapImage.cpp
-@@ -128,7 +128,7 @@
+@@ -254,7 +254,7 @@
          byte(static_cast<uint8_t>(sample & 0xFFu));
          byte(static_cast<uint8_t>(sample >> 8));
      }

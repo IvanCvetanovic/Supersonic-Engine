@@ -1,10 +1,10 @@
 --- a/src/core/HeightfieldCache.cpp
 +++ b/src/core/HeightfieldCache.cpp
-@@ -132,7 +132,6 @@
+@@ -181,7 +181,6 @@
  }
  
  void HeightfieldCache::Trim() {
 -    ++m_generation;
  
-     // Everything, rather than one entry at a time. These are cheap to rebuild
-     // and there is no sensible recency order among four terrains, so the
+     // Over either bound, the grids nobody asked for in the step before go, and the ones it asked for stay however far over the bound that leaves the cache: a scene that
+     // needs more than the budget every step would otherwise build every grid again every step (see the declaration). A slider writes a new scale every frame it moves, so
