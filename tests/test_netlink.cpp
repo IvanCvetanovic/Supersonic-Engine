@@ -481,6 +481,28 @@ void testReorderingDelaysTheChosenAndLetsTheRestOvertake() {
     CHECK_MSG(chosen.link.Link().reordered == 500 && unmoved == inOrderSized(500), "every datagram was chosen for a delay of nothing: counted, and at its latency");
 }
 
+void testASendPumpsOnlyForADatagramItHoldsAndNotForOneItDrops() {
+    // The cadence the header states (LinkSimulator.hpp, "WHEN A DATAGRAM ARRIVES"): a Send that HOLDS a datagram hands the due ones to the inner transport, and a Send that DROPS one does not, so what a
+    // link delivers when nobody pumps it from outside is the same whatever it lost. A datagram of 50 bytes over a link of 1,000 us latency and an MTU of 100; nothing pumps the link from outside here.
+    LinkProfile profile;
+    profile.latencyMicros = 1000;
+    profile.mtuBytes = 100;
+    Rig rig(profile, 1);
+    CHECK(rig.send(0, 50));
+    CHECK_MSG(rig.link.InFlight() == 1 && rig.link.Link().released == 0, "held for a thousand microseconds");
+    rig.time.Advance(1500);
+    CHECK(rig.send(1, 200));
+    CHECK_MSG(rig.link.Link().droppedMtu == 1 && rig.link.Link().released == 0 && rig.link.InFlight() == 1,
+              "a datagram over the MTU is dropped, and the one that was due at 1,000 us is still held at 1,500 us: the dropped Send did not pump");
+    std::vector<Arrival> got;
+    rig.collect(got);
+    CHECK_MSG(got.empty(), "and the receiver has nothing");
+    CHECK(rig.send(2, 50));
+    CHECK_MSG(rig.link.Link().released == 1 && rig.link.InFlight() == 1, "the next Send that holds a datagram releases the due one (datagram 0) and keeps its own (due at 2,500 us)");
+    rig.collect(got);
+    CHECK_MSG(got.size() == 1 && got[0].id == 0 && got[0].at == 1500, "datagram 0 reaches the receiver at 1,500 us, the first moment a Send that held something looked at the link");
+}
+
 void testTheBandwidthCapSpacesDatagramsAndDropsATail() {
     // 10,000 bytes a second and 100-byte datagrams: each occupies the link for 10 ms. Twenty sent at once leave at 10, 20, 30 ... ms.
     {
@@ -2833,6 +2855,7 @@ void runTests() {
     testDuplicatesAreCopiesWithTheirOwnJitter();
     testAnInboxIsHandedTheBytesOfTheOriginalForACopy();
     testReorderingDelaysTheChosenAndLetsTheRestOvertake();
+    testASendPumpsOnlyForADatagramItHoldsAndNotForOneItDrops();
     testTheBandwidthCapSpacesDatagramsAndDropsATail();
     testTheMtuDropsWhatIsTooBigAndSendStillSaysTrue();
     testWhatCannotBeSentIsRefusedAndTakesNothingFromTheGenerator();
@@ -2905,6 +2928,8 @@ void runTests() {
 
 } // namespace
 
-// S26, round 2, steps 3 and 4: 4,818 checks (GCC 13.3 and Clang 18.1.3, Release, both measured; step 3 alone was 273). Nothing in the suite depends on the machine or the configuration: every case runs on a
-// VirtualTime and the suite's own generator, and the proof runs are integers and the pacer's one float, which the two compilers agree on (the `[netlink]` lines of the two are byte for byte equal).
-TEST_MAIN("test_netlink", 4905)
+// S26, round 2, steps 3 and 4: 4,913 checks (GCC 13.3 and Clang 18.1.3, Release; step 3 alone was 273, 3,785 after step 4, 4,818 after the mutation pass and 4,913 after the review pass, which added 95: the proof's other cadence and its start
+// past the provider's window, the echo's stamp bound, the doubled sync, the sync interval's edge, the MTU, the reorder counter and the Send that drops). Nothing in the suite depends on the machine or the
+// configuration (no device, plugin, locale, display or layers: it is the same count in every one): every case runs on a VirtualTime and the suite's own generator, and the proof runs are integers and the
+// pacer's one float, which the two compilers agree on (the `[netlink]` lines of the two are byte for byte equal).
+TEST_MAIN("test_netlink", 4913)
