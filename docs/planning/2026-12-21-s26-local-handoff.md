@@ -292,8 +292,8 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, as root, loopback 
 
 | Gate | What it showed |
 |---|---|
-| `test_netsock` | 566488 checks with a socket on `127.0.0.1`, 565971 with `SUPERSONIC_NETSOCK_SKIP_SOCKETS=1` (every socket case says NOT CHECKED and the suite exits 77): the smaller is the floor |
-| `test_netproof` | 11925 checks, 11592 with the real-UDP leg skipped; the same without the sample plugin beside the binary |
+| `test_netsock` | 566623 checks with a socket on `127.0.0.1`, 566106 with `SUPERSONIC_NETSOCK_SKIP_SOCKETS=1` (every socket case says NOT CHECKED and the suite exits 77): the smaller is the floor |
+| `test_netproof` | 15431 checks, 15098 with the real-UDP leg skipped; the same without the sample plugin beside the binary |
 | `test_netwire` | 361079 (its scan is per file and reads twenty-seven files of `src/core/net`) |
 | `tools/check.sh net` | 16 seconds: two processes, two behind a `wifi` `LinkSimulator`, three, the negative control (first difference exactly tick 150), and the controls of the judge and of the handshake; run three times in a row clean, after the two defects it found were fixed |
 | the rest | see the tracker row and the card's As built |
@@ -315,7 +315,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, as root, loopback 
 | What | Expected | Why |
 |---|---|---|
 | ctest on MSVC, Debug and Release | 103 entries pass; `test_netsock` and `test_netproof` PASS (a machine that cannot open a UDP socket on `127.0.0.1` ends them Skipped, each by its own line) | two suites more than round 2's 101 (the count is the final engine's: recounted at integration) |
-| `test_netsock`, `test_netproof`, `test_netwire` last lines | `566488`, `11925` and `361079` checks, `0 failures` | no case depends on the machine but the sockets and the wall clock, and those are bounded and never assert a duration |
+| `test_netsock`, `test_netproof`, `test_netwire` last lines | `566623`, `15431` and `361079` checks, `0 failures` | no case depends on the machine but the sockets and the wall clock, and those are bounded and never assert a duration |
 | the oracle's pin | `9081c46be205e070` (`[netproof] oracle players=2 delay=2 ticks=300 digest=...`) | MainScene's hash trail fed the proof's inputs: x64 GCC and Clang only |
 | every replay pin and the corpus | what they were | the tick, the hash and the replay format are untouched |
 
@@ -331,7 +331,7 @@ build\Release\tests\test_netsock.exe
 build\Release\tests\test_netproof.exe
 ```
 
-Git Bash is the same with forward slashes; run from the repository root (`test_netproof` reads `assets/scenes/MainScene.scene`). **Expect** zero warnings (`/W4 /WX`), `test_netsock: 566488 checks, 0 failures`, `test_netproof: 11925 checks, 0 failures`. **What a failure means:** a link error naming
+Git Bash is the same with forward slashes; run from the repository root (`test_netproof` reads `assets/scenes/MainScene.scene`). **Expect** zero warnings (`/W4 /WX`), `test_netsock: 566623 checks, 0 failures`, `test_netproof: 15431 checks, 0 failures`. **What a failure means:** a link error naming
 `WSAStartup` or `closesocket` is the `ws2_32` line of the root `CMakeLists.txt` not reaching the target; a `NOT CHECKED` line for a socket case means Windows would not open a UDP socket on `127.0.0.1` (a security product): say which, and note that a skipped case is not a pass.
 Read three things the cloud could not: (1) `testASendToAPortNobodyHoldsIsNotAnErrorOfTheTransport` must PASS with `errors == 0` (a send to a closed port makes Windows fail the NEXT receive with `WSAECONNRESET` unless `SIO_UDP_CONNRESET` is switched off, which `UdpTransport::Open`
 does: if this case fails on Windows, that call is the suspect); (2) `testASendTheSystemFailsIsCountedAndItsSentenceKept` either passes (Windows refuses a send to port 0 with `WSAEADDRNOTAVAIL`) or says NOT CHECKED; (3) whether **Windows Defender Firewall raises a prompt**

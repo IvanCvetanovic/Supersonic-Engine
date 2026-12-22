@@ -40,7 +40,7 @@ public:
 private:
     class View final : public Transport {
     public:
-        View(TransportDemux& owner, bool game) : m_owner(owner), m_game(game) {}
+        explicit View(TransportDemux& owner) : m_owner(owner) {}
         Address LocalAddress() const override;
         bool Send(const Address& to, const uint8_t* data, size_t size) override;
         bool Receive(Datagram& out) override;
@@ -49,7 +49,6 @@ private:
     private:
         friend class TransportDemux;
         TransportDemux& m_owner;
-        bool m_game;
         std::deque<Datagram> m_queue;
         TransportCounters m_counters;
     };

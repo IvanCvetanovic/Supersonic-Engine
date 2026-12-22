@@ -755,6 +755,6 @@ void runTests() {
 
 } // namespace
 
-// S26, round 3, step 6: 11,925 checks, GCC 13.3 Release, with the sample plugin beside the binary and without it (the suite does not read it), and 11,592 where the real-UDP leg says NOT CHECKED
+// S26, round 3, step 6: 15,431 checks, GCC 13.3 Release (Clang 18.1.3 the same), with the sample plugin beside the binary and without it (the suite does not read it), and 15,098 where the real-UDP leg says NOT CHECKED
 // (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it): the smaller is the floor. Measured with the validation layers absent, as the suite has no device.
-TEST_MAIN("test_netproof", 11592)
+TEST_MAIN("test_netproof", 15098)

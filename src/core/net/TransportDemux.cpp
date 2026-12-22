@@ -4,7 +4,7 @@
 
 namespace Supersonic::Net {
 
-TransportDemux::TransportDemux(Transport& inner) : m_inner(inner), m_game(*this, true), m_control(*this, false) {}
+TransportDemux::TransportDemux(Transport& inner) : m_inner(inner), m_game(*this), m_control(*this) {}
 
 Address TransportDemux::View::LocalAddress() const {
     return m_owner.m_inner.LocalAddress();
