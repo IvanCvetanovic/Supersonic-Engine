@@ -193,6 +193,13 @@ link_run_problems() {
     printf '%s' "$problems"
 }
 
+# delay_problems <ticks> <logs>: the logs that do not say the process ran at the input delay it was told (a variable that did nothing would agree with the delay a loopback measures, which is 2).
+delay_problems() {
+    local want="$1" log
+    shift
+    for log in "$@"; do grep -q "^\\[NetPeer\\] role=.* inputDelay=$want " "$log" || printf '%s did not run at the input delay of %s it was told; ' "$(basename "$log")" "$want"; done
+}
+
 link_control() {   # link_control <name> <expect problem|none> <preset wanted> <log text>
     printf '%s\n' "$4" > "$WORK/link.log"
     local out; out="$(link_problems "$WORK/link.log" "$3")"
@@ -220,6 +227,10 @@ for t in 0 5; do printf '%s\n%s\n' "$WIFI_LINE" "$(done_line 500 "$t")" > "$WORK
 [ -n "$(link_run_problems wifi "$WORK/wifi0.log" "$WORK/wifi0.log")" ] || broken "a pair over wifi whose link damaged nothing was accepted"
 [ -z "$(link_run_problems wifi "$WORK/wifi0.log" "$WORK/wifi5.log")" ] || broken "a pair over wifi whose link damaged some was refused: $(link_run_problems wifi "$WORK/wifi0.log" "$WORK/wifi5.log")"
 [ -n "$(link_run_problems none "$WORK/wifi5.log")" ] || broken "a link line in a pair that was to have none was accepted"
+printf '[NetPeer] role=host slot=0 players=2 start=0 rtt=90us jitter=3us inputDelay=3 local=127.0.0.1:1\n' > "$WORK/delay3.log"
+[ -n "$(delay_problems 2 "$WORK/delay3.log")" ] || broken "a process that ran at a delay of 3 was accepted for a delay of 2"
+[ -z "$(delay_problems 3 "$WORK/delay3.log")" ] || broken "a process that ran at a delay of 3 was refused for a delay of 3"
+[ -n "$(delay_problems 3 "$WORK/delay3.log" "$WORK/wifi5.log")" ] || broken "a log with no role line was accepted for a delay"
 
 # The oracle's judge: a log of ticks whose hashes are not the oracle's, one with a gap and one that is short must each be refused.
 fake_log "$WORK/oracle.log" 300 0 no; ticks_of "$WORK/oracle.log" > "$WORK/oracle.ticks"
@@ -267,10 +278,10 @@ wait_port() {
 
 NOT_CHECKED=0
 NOT_RUN=""
-# pair <name> <host env> <join env> <want> <players> <link: none|wifi> <oracle: yes|no>: one run of a host and (players - 1) joiners; judges each joiner's log against the host's, the logs against the link
-# the pair was given (and, over a link, that it damaged something) and, when asked, the host's trail against the oracle's
+# pair <name> <host env> <join env> <want> <players> <link: none|wifi> <oracle: yes|no> <delay>: one run of a host and (players - 1) joiners; judges each joiner's log against the host's, the logs against
+# the link the pair was given (and, over a link, that it damaged something), when asked the host's trail against the oracle's, and, when a delay is given, that every process says it ran at it
 pair() {
-    local name="$1" henv="$2" jenv="$3" want="$4" players="${5:-2}" link="${6:-none}" oracle="${7:-no}" hpid jpids=() j codes=() problems="" hc
+    local name="$1" henv="$2" jenv="$3" want="$4" players="${5:-2}" link="${6:-none}" oracle="${7:-no}" delay="${8:-}" hpid jpids=() j codes=() problems="" hc
     local port="$WORK/$name.port"
     rm -f "$port" "$WORK/$name-host.code"
     start "$name-host" "SUPERSONIC_NET_ROLE=host SUPERSONIC_NET_PLAYERS=$players SUPERSONIC_NET_PORT_FILE=$port $henv" "${PEER_ARGS[@]}"; hpid=$START_PID
@@ -300,18 +311,17 @@ pair() {
     if [ "$oracle" = yes ]; then
         out="$(oracle_problems "$WORK/$name-host.log.ticks")"
         [ -z "$out" ] || problems="${problems}against the oracle: $out; "
-        # Both were told an input delay of 2, and each says it ran at it (the oracle's trail is the trail of that delay).
-        for log in "${logs[@]}"; do grep -q '^\[NetPeer\] role=.* inputDelay=2 ' "$log" || problems="${problems}$(basename "$log") did not run at the input delay of 2 it was told; "; done
     fi
+    [ -z "$delay" ] || problems="$problems$(delay_problems "$delay" "${logs[@]}")"
     if [ -n "$problems" ]; then fail "($name) $problems"; return 0; fi
     local summary; summary="$(compare_ticks "$WORK/$name-host.log.ticks" "$WORK/$name-join1.log.ticks")"
     echo "ok   ($name) $players processes: $summary, exit 0, result hash $(result_hash "$WORK/$name-host.log")$([ "$link" != none ] && echo ", over $link: $(damage_total "${logs[@]}") datagrams damaged")$([ "$oracle" = yes ] && echo ", the oracle's trail")"
 }
 
-pair "plain" "SUPERSONIC_NET_DELAY=2" "SUPERSONIC_NET_DELAY=2" equal 2 none yes
+pair "plain" "SUPERSONIC_NET_DELAY=2" "SUPERSONIC_NET_DELAY=2" equal 2 none yes 2
 [ "$NOT_CHECKED" -eq 1 ] && { echo "tools/verify-net-udp.sh: NOT CHECKED, nothing ran: $NOT_RUN" >&2; exit 77; }
 pair "lossy" "SUPERSONIC_NET_LINK=wifi" "SUPERSONIC_NET_LINK=wifi" equal 2 wifi no
-pair "three" "" "" equal 3 none no
+pair "three" "SUPERSONIC_NET_DELAY=3" "SUPERSONIC_NET_DELAY=3" equal 3 none no 3
 pair "control" "" "SUPERSONIC_NET_CORRUPT=0:150" firstdiff:150 2 none no
 
 # ---- Controls of the programs: a handshake that cannot succeed ends in an error, quickly, and runs no tick.
