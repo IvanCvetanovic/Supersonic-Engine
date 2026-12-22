@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -347,6 +348,60 @@ void testARawFileOfTheWrongSizeIsRefusedWithTheNumbers() {
     CHECK_MSG(!Heightmap::DecodeRaw16(small.data(), small.size(), 40000, 2, image, error) && contains(error, "larger than"), "40000 a side is past the limit: " + error);
     CHECK_MSG(!Heightmap::DecodeRaw16(small.data(), small.size(), 16384, 16384, image, error) && contains(error, "larger than"), "so is a map of 2^28 cells: " + error);
     CHECK_MSG(Heightmap::DecodeRaw16(small.data(), small.size(), 2, 2, image, error) && image.valid(), "and 2 x 2 is the smallest that is read");
+}
+
+// A raw file's length is the whole of its format, so Load asks it of the file's SIZE and reads nothing for a file that cannot be one (the review pass: it used to read the
+// whole file, up to 256 MiB, into a buffer and only then compare its length with 2 x Width x Depth, so a 200 MB file given to an 8 x 8 collider cost 134 ms and 204 MB of
+// memory to say "16 bytes expected", in the editor on every distinct Width and Depth an author dragged through).
+void testARawFileOfTheWrongLengthIsRefusedBeforeItIsRead() {
+    const fs::path folder = scratchFolder("rawlength");
+    const fs::path huge = folder / "huge.r16";
+    {
+        std::ofstream make(huge, std::ios::binary);
+        make.put('\0');
+    }
+    std::error_code sparse;
+    fs::resize_file(huge, 200ull * 1000 * 1000, sparse);
+    CHECK_MSG(!sparse, "a sparse file of 200 MB (no disk is written)");
+    if (sparse) return;
+
+    HeightmapImage image;
+    std::string error;
+    const uint64_t before = Heightmap::BytesRead();
+    CHECK_MSG(!Heightmap::Load(huge.generic_string(), 8, 8, image, error) && !image.valid(), "an 8 x 8 terrain over a 200 MB file is refused");
+    CHECK_MSG(contains(error, "128 bytes") && contains(error, "200000000"), "with the sentence DecodeRaw16 gives, the numbers in it: " + error);
+    CHECK_MSG(Heightmap::BytesRead() == before, "and not one byte of the file was read to say it: " + std::to_string(Heightmap::BytesRead() - before));
+
+    // The usual mistake keeps its hint, from the size alone.
+    const fs::path square = folder / "square.r16";
+    CHECK(heightmapfiles::writeBytes(square, std::vector<uint8_t>(2 * 513 * 513, 0)));
+    const uint64_t beforeSquare = Heightmap::BytesRead();
+    CHECK_MSG(!Heightmap::Load(square.generic_string(), 512, 512, image, error) && contains(error, "524288") && contains(error, "(it would be 513 x 513)"), "a square given the wrong side says the side: " + error);
+    CHECK_MSG(Heightmap::BytesRead() == beforeSquare, "also unread");
+
+    // The size is a claim of the collider too, held to the caps before anything is sized from it, and before the file is opened for it.
+    const uint64_t beforeClaim = Heightmap::BytesRead();
+    CHECK_MSG(!Heightmap::Load(square.generic_string(), 40000, 2, image, error) && contains(error, "larger than"), "a width past the limit is the cap's sentence: " + error);
+    CHECK_MSG(!Heightmap::Load(square.generic_string(), 1, 4, image, error) && contains(error, "at least 2 x 2"), "a width of 1 is no terrain: " + error);
+    CHECK_MSG(Heightmap::BytesRead() == beforeClaim, "neither read anything");
+    CHECK_MSG(!Heightmap::Load((folder / "not_there.r16").generic_string(), 0, 0, image, error) && contains(error, "cannot open"), "a file that is not there is still that, whatever the size asked: " + error);
+
+    // The file that IS the right length is read, all of it, once.
+    const fs::path good = folder / "good.r16";
+    CHECK(heightmapfiles::writeBytes(good, heightmapfiles::rawBytes16(std::vector<uint16_t>(9 * 6, 321))));
+    const uint64_t beforeGood = Heightmap::BytesRead();
+    CHECK_MSG(Heightmap::Load(good.generic_string(), 9, 6, image, error) && image.valid(), error);
+    CHECK_MSG(Heightmap::BytesRead() - beforeGood == 108u, "and read whole: its 108 bytes");
+
+    // A PNG's length says nothing about its size, so it is still read.
+    const fs::path png = folder / "p.png";
+    const std::vector<uint8_t> pngBytes = heightmapfiles::grayPng(3, 2, 16, std::vector<uint16_t>{1, 2, 3, 4, 5, 6});
+    CHECK(heightmapfiles::writeBytes(png, pngBytes));
+    const uint64_t beforePng = Heightmap::BytesRead();
+    CHECK_MSG(Heightmap::Load(png.generic_string(), 99, 99, image, error) && Heightmap::BytesRead() - beforePng == pngBytes.size(), "a PNG is read whole");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
 }
 
 // --- PNG ----------------------------------------------------------------------------------------------------------
@@ -2115,6 +2170,7 @@ void runTests() {
     testItFacesTheWayTheGridDoes();
     testARawFileIsLittleEndianRowMajorAndFromRowZero();
     testARawFileOfTheWrongSizeIsRefusedWithTheNumbers();
+    testARawFileOfTheWrongLengthIsRefusedBeforeItIsRead();
     testASixteenBitPngKeepsEveryBit();
     testAnEightBitPngStaysEightBit();
     testAGrayPictureWithAnAlphaChannelIsReadAsGray();

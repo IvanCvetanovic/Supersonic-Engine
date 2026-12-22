@@ -49,6 +49,9 @@ struct Heightmap {
     // The largest file read (a 8192 x 8192 16-bit raw file is 128 MiB, and a PNG of it is never larger).
     static constexpr uint64_t kMaxFileBytes = 256ull * 1024 * 1024;
 
+    // How many bytes Load has read from files, ever (for the suites: a file that is refused from its length must cost none).
+    static uint64_t BytesRead();
+
     // A PNG, in memory. On false `error` holds the sentence and `out` is empty.
     static bool DecodePng(const uint8_t* bytes, size_t size, HeightmapImage& out, std::string& error);
 
