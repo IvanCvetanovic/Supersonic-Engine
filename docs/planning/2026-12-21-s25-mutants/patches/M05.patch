@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -126,7 +126,6 @@
+     word(image.maxSample);
+     for (const uint16_t sample : image.samples) {
+         byte(static_cast<uint8_t>(sample & 0xFFu));
+-        byte(static_cast<uint8_t>(sample >> 8));
+     }
+     return hash == 0 ? 1 : hash;
+ }

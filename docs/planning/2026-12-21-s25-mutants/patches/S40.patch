@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -119,7 +119,6 @@
+     const float x = std::abs(scale.x), y = std::abs(scale.y), z = std::abs(scale.z);
+     const float largest = std::max({x, y, z});
+     const float smallest = std::min({x, y, z});
+-    if (!(largest > 0.0f) || !std::isfinite(largest) || !std::isfinite(smallest)) return {};
+     if ((largest - smallest) <= largest * 1e-3f) return {};
+     std::ostringstream text;
+     text << "the scale (" << scale.x << ", " << scale.y << ", " << scale.z << ") is not the same on every axis. The terrain is drawn with all three, but the solver collides with the largest ("

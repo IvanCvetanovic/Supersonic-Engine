@@ -1,0 +1,10 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -47,7 +47,6 @@
+         // One decode per file, and a failure is an entry too: it is said once, here, and held, so a collider on a missing file costs one open() and one line
+         // of the log and not one of each per fixed step.
+         found = m_images.emplace(ImageKey{std::string(path), rawWidth, rawDepth}, Image{}).first;
+-        ++m_imageDecodes;
+         std::string error;
+         if (!Heightmap::Load(found->first.path, rawWidth, rawDepth, found->second.image, error)) {
+             found->second.image = HeightmapImage{};

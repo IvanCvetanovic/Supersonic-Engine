@@ -1,0 +1,10 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -155,7 +155,6 @@
+     SourceDigest digest;
+     const SourceShape shape = shapeOf(collider);
+     if (!shape.sourced) return digest;
+-    digest.sourced = true;
+     // See the declaration: the one const_cast, for a cache that is not state.
+     HeightfieldCache& cache = HeightfieldCache::For(const_cast<entt::registry&>(registry));
+     const Image& source = cache.imageOf(collider.sourcePath, shape.width, shape.depth);

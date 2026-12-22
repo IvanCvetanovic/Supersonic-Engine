@@ -1,0 +1,13 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -141,10 +141,6 @@
+         error = "the heightmap holds no samples";
+         return false;
+     }
+-    if (!std::isfinite(heightScale)) {
+-        error = "the height scale is not a finite number";
+-        return false;
+-    }
+     heights.resize(image.samples.size());
+     for (size_t i = 0; i < image.samples.size(); ++i) heights[i] = HeightOf(image.samples[i], image.maxSample, heightScale);
+     return true;

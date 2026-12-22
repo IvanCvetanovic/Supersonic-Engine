@@ -1,0 +1,13 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -68,10 +68,6 @@
+     const std::streamoff size = file.tellg();
+     if (size < 0) {
+         error = "cannot read the file's size";
+-        return false;
+-    }
+-    if (size == 0) {
+-        error = "the file is empty";
+         return false;
+     }
+     if (static_cast<uint64_t>(size) > maxBytes) {

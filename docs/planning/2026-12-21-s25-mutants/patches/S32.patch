@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -81,7 +81,6 @@
+     out.computeTangents();
+     out.computeBounds();
+     if (report != nullptr) {
+-        report->vertices = static_cast<uint32_t>(vertexCount);
+         report->triangles = static_cast<uint32_t>(out.indices.size() / 3);
+     }
+     return true;

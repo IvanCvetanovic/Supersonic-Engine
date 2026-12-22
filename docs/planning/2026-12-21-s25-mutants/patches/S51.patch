@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -225,7 +225,6 @@
+             entry.meshID = existing;
+         }
+ 
+-        renderable.meshID = entry.meshID;
+         entry.key = key;
+         entry.said = false;
+     }

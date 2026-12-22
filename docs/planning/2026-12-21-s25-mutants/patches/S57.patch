@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -146,7 +146,6 @@
+     if (const uint32_t side = Heightmap::InferSquareSide(fileBytes); side != 0) {
+         collider.width = side;
+         collider.depth = side;
+-        adoption.inferred = true;
+         adoption.note = "Width and Depth are set to " + std::to_string(side) + " x " + std::to_string(side) + ", from the file's length (2 x " + std::to_string(side) + " x " +
+                         std::to_string(side) + " bytes). Change them if the file is not that square.";
+     } else if (fileBytes != 0) {

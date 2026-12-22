@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -120,7 +120,7 @@
+     const float largest = std::max({x, y, z});
+     const float smallest = std::min({x, y, z});
+     if (!(largest > 0.0f) || !std::isfinite(largest) || !std::isfinite(smallest)) return {};
+-    if ((largest - smallest) <= largest * 1e-3f) return {};
++    if ((largest - smallest) <= largest * 1e-1f) return {};
+     std::ostringstream text;
+     text << "the scale (" << scale.x << ", " << scale.y << ", " << scale.z << ") is not the same on every axis. The terrain is drawn with all three, but the solver collides with the largest ("
+          << largest << ") on all of them, so what you see and what bodies rest on will not agree. Scale a heightmap terrain by the same amount on every axis.";

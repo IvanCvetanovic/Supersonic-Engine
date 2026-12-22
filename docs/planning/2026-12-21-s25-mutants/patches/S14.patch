@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -174,7 +174,6 @@
+     }
+     out.width = width;
+     out.depth = depth;
+-    out.maxSample = 65535;
+     out.samples.resize(static_cast<size_t>(width) * depth);
+     for (size_t i = 0; i < out.samples.size(); ++i) {
+         out.samples[i] = static_cast<uint16_t>(bytes[2 * i] | (bytes[2 * i + 1] << 8));

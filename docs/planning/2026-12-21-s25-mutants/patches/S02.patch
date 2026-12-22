@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -115,7 +115,7 @@
+ uint64_t Heightmap::ContentHash(const HeightmapImage& image) {
+     uint64_t hash = 14695981039346656037ull;
+     const auto byte = [&hash](uint8_t b) {
+-        hash ^= b;
++        (void)b;
+         hash *= 1099511628211ull;
+     };
+     const auto word = [&byte](uint32_t value) {

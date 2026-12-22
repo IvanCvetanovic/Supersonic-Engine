@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -54,7 +54,6 @@
+             vertex.normal = glm::normalize(glm::vec3(-dx, 1.0f, -dz));
+             vertex.color = glm::vec3(1.0f);
+             vertex.texCoord = glm::vec2(static_cast<float>(x) / static_cast<float>(width - 1), static_cast<float>(z) / static_cast<float>(depth - 1));
+-            out.vertices[static_cast<size_t>(z) * width + x] = vertex;
+         }
+     }
+ 

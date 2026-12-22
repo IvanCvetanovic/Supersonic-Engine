@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -139,7 +139,7 @@
+ 
+     const HeightmapMeshSettings* settings = registry.ctx().template find<HeightmapMeshSettings>();
+     const uint32_t maxVertices = settings != nullptr ? settings->maxVertices : kMaxVertices;
+-    const bool anyInactive = Activation::Any(registry);
++    const bool anyInactive = false;
+ 
+     // Entities that stopped being heightmap terrains (destroyed, the primitive changed, the MeshComponent removed) forget what they were baked from; the mesh
+     // stays in its slot. One that still lives and still holds the terrain's mesh is handed back to the resolve loop (the nine-slice's removal does the same): the

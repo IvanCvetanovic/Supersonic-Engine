@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -547,7 +547,7 @@
+         // run that recorded against one file and a replay that finds another, or none, diverges at the first checkpoint, which is before the first step reads a surface. The authored
+         // numbers (scale, thickness, layers) stay unhashed, as every collider's do. The digest decodes on demand through the registry's cache, so the same file hashes alike cold and warm.
+         if (anyTerrain) {
+-            if (const auto* terrain = registry.try_get<const HeightfieldColliderComponent>(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
++            if (const auto* terrain = registry.try_get<const HeightfieldColliderComponent>(entity); terrain != nullptr) {
+                 const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, *terrain);
+                 hash = mix(hash, &kHeightmapDomain, sizeof(kHeightmapDomain));
+                 const unsigned char status = digest.ok ? 1u : 0u;

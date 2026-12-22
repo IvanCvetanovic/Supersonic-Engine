@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -166,7 +166,7 @@
+     for (auto entity : registry.view<MeshComponent, RenderableComponent>()) {
+         auto& mesh = registry.get<MeshComponent>(entity);
+         if (!Owns(&mesh)) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        if (anyInactive && false) continue;
+         auto& renderable = registry.get<RenderableComponent>(entity);
+ 
+         const bool firstSight = state->entries.find(entity) == state->entries.end();

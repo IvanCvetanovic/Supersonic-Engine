@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -550,8 +550,6 @@
+             if (const auto* terrain = registry.try_get<const HeightfieldColliderComponent>(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
+                 const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, *terrain);
+                 hash = mix(hash, &kHeightmapDomain, sizeof(kHeightmapDomain));
+-                const unsigned char status = digest.ok ? 1u : 0u;
+-                hash = mix(hash, &status, 1);
+                 hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));
+             }
+         }

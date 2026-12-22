@@ -1,0 +1,12 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -132,7 +132,8 @@
+ }
+ 
+ float Heightmap::HeightOf(uint16_t sample, uint32_t maxSample, float heightScale) {
+-    return static_cast<float>(static_cast<double>(sample) * static_cast<double>(heightScale) / static_cast<double>(maxSample));
++    (void)sample; (void)maxSample; (void)heightScale;
++    return 0.0f;
+ }
+ 
+ bool Heightmap::ToHeights(const HeightmapImage& image, float heightScale, std::vector<float>& heights, std::string& error) {

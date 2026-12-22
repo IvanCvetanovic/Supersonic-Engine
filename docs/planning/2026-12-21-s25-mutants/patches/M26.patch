@@ -1,0 +1,12 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -72,8 +72,8 @@
+             out.indices[at++] = topLeft;
+             out.indices[at++] = bottomLeft;
+             out.indices[at++] = topRight;
++            out.indices[at++] = bottomLeft;
+             out.indices[at++] = topRight;
+-            out.indices[at++] = bottomLeft;
+             out.indices[at++] = bottomRight;
+         }
+     }

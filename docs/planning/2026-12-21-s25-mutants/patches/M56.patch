@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -139,7 +139,7 @@
+     // simplest rule that cannot grow without bound is the right one. (The bytes
+     // are the other bound: thirty-one grids of a 2049 x 2049 map are half a
+     // gigabyte.)
+-    if (m_fields.size() >= kMaxFields || FieldBytes() > kMaxFieldBytes) m_fields.clear();
++    if (m_fields.size() >= kMaxFields) m_fields.clear();
+ 
+     // The pictures are what costs: a decode is a file read and a PNG inflate, and a grid is a multiply. Past the cap only the ones the last step asked for stay,
+     // so a scene that really uses more than kMaxImages files does not re-read them all every step, and one that stopped using a file lets it go.

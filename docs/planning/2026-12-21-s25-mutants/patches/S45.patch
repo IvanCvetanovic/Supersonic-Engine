@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -158,7 +158,7 @@
+                 renderable->resourceSignature = 0;
+             }
+         }
+-        it = state->entries.erase(it);
++        ++it;
+     }
+     // The last terrain to leave was handed back above like any other; with none left there is nothing more to do.
+     if (!any) return;

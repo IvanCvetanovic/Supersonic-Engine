@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -161,7 +161,6 @@
+         it = state->entries.erase(it);
+     }
+     // The last terrain to leave was handed back above like any other; with none left there is nothing more to do.
+-    if (!any) return;
+ 
+     for (auto entity : registry.view<MeshComponent, RenderableComponent>()) {
+         auto& mesh = registry.get<MeshComponent>(entity);

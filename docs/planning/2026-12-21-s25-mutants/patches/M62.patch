@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -655,7 +655,7 @@
+             out << indent << "\"HeightfieldCollider\": {\n";
+             writeAssetRef(out, indent, "Source", terrain->sourcePath, ",\n");
+             out << indent << "  \"Width\": " << terrain->width << ",\n"
+-                << indent << "  \"Depth\": " << terrain->depth << ",\n"
++                << indent << "  \"Depth\": " << 64 << ",\n"
+                 << indent << "  \"HeightScale\": " << terrain->heightScale << ",\n"
+                 << indent << "  \"Thickness\": " << terrain->thickness << ",\n"
+                 << indent << "  \"IsTrigger\": " << (terrain->isTrigger ? "true" : "false") << ",\n"

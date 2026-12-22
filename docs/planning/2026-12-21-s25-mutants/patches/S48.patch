@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -221,7 +221,6 @@
+         } else if (existing == kNoMesh) {
+             entry.meshID = meshes.Upload(meshKey, data);
+         } else {
+-            meshes.Replace(existing, data);
+             entry.meshID = existing;
+         }
+ 

@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -116,7 +116,6 @@
+     uint64_t hash = 14695981039346656037ull;
+     const auto byte = [&hash](uint8_t b) {
+         hash ^= b;
+-        hash *= 1099511628211ull;
+     };
+     const auto word = [&byte](uint32_t value) {
+         for (int i = 0; i < 4; ++i) byte(static_cast<uint8_t>(value >> (8 * i)));

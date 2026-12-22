@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -97,7 +97,6 @@
+     // What the grid's size comes from: the collider's numbers for the procedural field and a raw file, the picture's own for a PNG (the digest holds it, and
+     // the collider's, which a PNG ignores, must not rebake a mesh that did not change: the cache keys the grid the same way).
+     if (collider.sourcePath.empty() || Heightmap::FormatOfPath(collider.sourcePath) == Heightmap::Format::Raw16) {
+-        mix(&collider.width, sizeof(collider.width));
+         mix(&collider.depth, sizeof(collider.depth));
+     }
+     mix(&collider.heightScale, sizeof(collider.heightScale));

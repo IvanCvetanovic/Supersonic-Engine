@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -169,7 +169,6 @@
+         error = "a raw heightmap of " + std::to_string(width) + " x " + std::to_string(depth) + " 16-bit samples is " + std::to_string(expected) +
+                 " bytes and this file is " + std::to_string(size);
+         // The usual mistake is a square file given the wrong side: say what side it would be.
+-        if (const uint32_t side = InferSquareSide(size); side != 0) error += " (it would be " + std::to_string(side) + " x " + std::to_string(side) + ")";
+         return false;
+     }
+     out.width = width;

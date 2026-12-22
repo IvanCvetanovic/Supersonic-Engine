@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -136,7 +136,6 @@
+ }
+ 
+ bool Heightmap::ToHeights(const HeightmapImage& image, float heightScale, std::vector<float>& heights, std::string& error) {
+-    heights.clear();
+     if (!image.valid()) {
+         error = "the heightmap holds no samples";
+         return false;

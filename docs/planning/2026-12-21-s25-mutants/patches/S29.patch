@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -60,7 +60,6 @@
+ 
+     const uint32_t quadsX = width - 1;
+     const uint32_t quadsZ = depth - 1;
+-    out.indices.resize(static_cast<size_t>(quadsX) * quadsZ * 6);
+     size_t at = 0;
+     for (uint32_t z = 0; z < quadsZ; ++z) {
+         for (uint32_t x = 0; x < quadsX; ++x) {

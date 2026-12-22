@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -172,8 +172,6 @@
+         if (const uint32_t side = InferSquareSide(size); side != 0) error += " (it would be " + std::to_string(side) + " x " + std::to_string(side) + ")";
+         return false;
+     }
+-    out.width = width;
+-    out.depth = depth;
+     out.maxSample = 65535;
+     out.samples.resize(static_cast<size_t>(width) * depth);
+     for (size_t i = 0; i < out.samples.size(); ++i) {

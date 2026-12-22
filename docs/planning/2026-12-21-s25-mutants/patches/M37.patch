@@ -1,0 +1,13 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -135,8 +135,9 @@
+                         ": a heightmap is a .png (16-bit or 8-bit grayscale) or a raw little-endian 16-bit file (.r16 or .raw).";
+         return adoption;
+     }
++    collider.sourcePath = path;
+     adoption.accepted = true;
+-    collider.sourcePath = path;
++    if (format == Heightmap::Format::Png) { collider.width = 2; }
+ 
+     if (format == Heightmap::Format::Png) {
+         adoption.note = "A PNG says its own size, so Width and Depth are not used for it.";

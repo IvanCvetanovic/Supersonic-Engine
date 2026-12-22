@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -101,7 +101,7 @@
+     const size_t dot = path.find_last_of('.');
+     if (dot == std::string_view::npos) return Format::Unknown;
+     const size_t slash = path.find_last_of("/\\");
+-    if (slash != std::string_view::npos && dot < slash) return Format::Unknown;
++    (void)slash;
+     const std::string_view ext = path.substr(dot);
+     const auto is = [&ext](std::string_view lower) {
+         return ext.size() == lower.size() &&

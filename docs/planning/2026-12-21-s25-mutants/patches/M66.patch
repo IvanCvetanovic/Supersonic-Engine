@@ -1,0 +1,11 @@
+--- a/src/core/Heightfield.cpp
++++ b/src/core/Heightfield.cpp
+@@ -145,7 +145,7 @@
+     // would walk past a cell that has one, and the state hash of a body that met it would not equal itself. The terrain's own
+     // expression is finite for a finite scale; a heightmap or a script can hand this any float (S25).
+     for (const float height : heights) {
+-        if (!std::isfinite(height)) return false;
++        if (!std::isfinite(height) && false) return false;
+     }
+ 
+     m_width = width;

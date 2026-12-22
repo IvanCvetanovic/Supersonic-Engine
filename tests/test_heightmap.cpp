@@ -472,7 +472,7 @@ void testLoadReadsAFileByItsExtensionAndSaysWhyWhenItCannot() {
     CHECK_MSG(!raw.valid(), "and leaves nothing behind");
     CHECK_MSG(!Heightmap::Load((folder / "m.jpg").string(), 0, 0, png, error) && contains(error, "not a heightmap file"), "a JPEG by its extension: " + error);
     CHECK_MSG(!Heightmap::Load((folder / "nothing.png").string(), 0, 0, png, error) && contains(error, "cannot open"), "a missing file: " + error);
-    CHECK_MSG(!Heightmap::Load((folder / "empty.png").string(), 0, 0, png, error) && contains(error, "empty"), "an empty file: " + error);
+    CHECK_MSG(!Heightmap::Load((folder / "empty.png").string(), 0, 0, png, error) && contains(error, "the file is empty"), "an empty file says so, in the sentence and not in a decoder's (the name of this one contains the word): " + error);
     CHECK_MSG(!Heightmap::Load((folder / "m.png").string(), 0, 0, png, error, 50) && contains(error, "past the 50"), "a file past the size limit is refused from its length: " + error);
     CHECK_MSG(Heightmap::Load((folder / "m.r16").string(), 3, 2, raw, error, 12), "and one exactly at it is read");
 
@@ -1279,6 +1279,8 @@ void testTheScaleWarningIsPureAndSaysWhatTheSolverDoes() {
     CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(4.0f, 4.0f, 4.0f)).empty(), "and so is any uniform scale");
     CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(2.0f, 2.0f, 2.0001f)).empty(), "to a part in a thousand");
     CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(-3.0f, 3.0f, 3.0f)).empty(), "a mirror is not a different scale");
+    CHECK_MSG(!HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(1.0f, 1.0f, 1.05f)).empty(), "five percent on one axis is a different scale (the tolerance is a part in a thousand, not a tenth)");
+    CHECK_MSG(!HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(2.0f, 2.0f, 2.01f)).empty(), "and so is half a percent");
     const std::string warning = HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(1.0f, 2.0f, 8.0f));
     CHECK_MSG(contains(warning, "(1, 2, 8)") && contains(warning, "largest (8)") && contains(warning, "every axis"), "a scale that differs names itself and the axis the solver uses: " + warning);
     CHECK_MSG(HeightmapTerrainSystem::NonUniformScaleWarning(glm::vec3(0.0f)).empty(), "a zero scale has no largest axis to say");
@@ -1310,6 +1312,12 @@ void testTheChangeKeyIsWhatTheMeshDependsOn() {
     other.depth = 2;
     CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) != base, "so is the size a raw file is read at");
     other = collider;
+    other.width = 6;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) != base, "the width of it alone");
+    other = collider;
+    other.depth = 2;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) != base, "and the depth of it alone");
+    other = collider;
     other.sourcePath = writeRaw(folder, "k2.r16", 4, 3, [](uint32_t x, uint32_t) { return x * 1000; });
     CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, other, cap) != base, "so is another file, even with the same numbers in it");
     CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, collider, cap - 1) != base, "and the cap");
@@ -1334,7 +1342,10 @@ void testTheChangeKeyIsWhatTheMeshDependsOn() {
     HeightfieldColliderComponent hills;
     const uint64_t hillsKey = HeightmapTerrainSystem::ChangeKey(registry, hills, cap);
     hills.width = 65;
-    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, hills, cap) != hillsKey, "the procedural field's key follows its size");
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, hills, cap) != hillsKey, "the procedural field's key follows its width");
+    hills.width = HeightfieldColliderComponent{}.width;
+    hills.depth = 65;
+    CHECK_MSG(HeightmapTerrainSystem::ChangeKey(registry, hills, cap) != hillsKey, "and its depth (a raw file's depth is held by the digest as well: the file stops decoding)");
 
     std::error_code ignored;
     fs::remove_all(folder, ignored);
@@ -1761,6 +1772,160 @@ void testTheInspectorsSourceRowDrawsWhatEachStateNeedsAndAFrameChangesNothing() 
     fs::remove_all(folder, ignored);
 }
 
+// ---- What the mutation pass found nothing in the suite to say (docs/planning/2026-12-21-s25-mutants/README.md) ----------------------------------------------------
+
+// M33: every terrain has a mesh of its own. The scale-warning case uploads two terrains of one picture, which a shared key would turn into an upload and a replace of the
+// first one's mesh: the same number of calls, and two entities drawing one mesh.
+void testTwoTerrainsHaveTwoMeshesAndAnEditToOneReplacesOnlyItsOwn() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    const entt::entity first = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0, 2.0f));
+    const entt::entity second = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0, 5.0f));
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(HeightmapTerrainSystem::MeshKey(first) != HeightmapTerrainSystem::MeshKey(second), "two entities, two keys");
+    CHECK_MSG(meshes.calls.size() == size_t{2} && meshes.call(0).rfind("upload ", 0) == 0 && meshes.call(1).rfind("upload ", 0) == 0,
+              "two uploads (a shared key would make the second a replace of the first's mesh): " + meshes.call(0) + " / " + meshes.call(1));
+    const uint32_t firstId = registry.get<RenderableComponent>(first).meshID;
+    const uint32_t secondId = registry.get<RenderableComponent>(second).meshID;
+    CHECK_MSG(firstId != secondId && firstId != kNoMeshId && secondId != kNoMeshId, "and two ids");
+    registry.get<HeightfieldColliderComponent>(second).heightScale = 6.0f;
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{3} && meshes.call(2).rfind("replace " + std::to_string(secondId) + " ", 0) == 0, "an edit to the second replaces the second's mesh: " + meshes.call(2));
+    CHECK_MSG(registry.get<RenderableComponent>(first).meshID == firstId, "and the first keeps its own");
+}
+
+// M41: a terrain that drew and is then refused (here, a cap lowered under it) stops drawing the mesh it had: the id is the invalid one, not the last good one.
+void testATerrainThatDrewAndIsThenRefusedDrawsNothingAtAll() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    const entt::entity entity = makeHeightmapEntity(registry, sourcedCollider(kRamp16Png, 0, 0));
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_EQ(registry.get<RenderableComponent>(entity).meshID, 7u);
+    registry.get<RenderableComponent>(entity).localBoundsMin = glm::vec3(-3.0f);
+    registry.get<RenderableComponent>(entity).localBoundsMax = glm::vec3(3.0f);
+
+    registry.ctx().emplace<HeightmapMeshSettings>().maxVertices = 10;
+    Log::Clear();
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(registry.get<RenderableComponent>(entity).meshID == kNoMeshId, "a refused terrain draws nothing: the mesh it had before is not handed to the draw loop again");
+    const RenderableComponent blank;
+    CHECK_MSG(registry.get<RenderableComponent>(entity).localBoundsMin == blank.localBoundsMin, "and its bounds are a fresh renderable's");
+    CHECK_MSG(meshes.calls.size() == size_t{1}, "nothing was uploaded or replaced for it (the old mesh stays in its slot, which the registry never recycles)");
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightmapTerrain", "8 x 6") == 1, "and the refusal is said");
+
+    registry.ctx().get<HeightmapMeshSettings>().maxVertices = 48;
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{2} && meshes.call(1).rfind("replace 7 ", 0) == 0 && registry.get<RenderableComponent>(entity).meshID == 7u,
+              "and allowed again it is drawn again, in the slot it had: " + meshes.call(1));
+}
+
+// M44: "a terrain with nothing to read" is said once per time it happens, not once ever: a collider that came and went says it again.
+void testAMissingColliderIsSaidAgainWhenItGoesMissingAgain() {
+    entt::registry registry;
+    FakeMeshes meshes;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshComponent>(entity).primitiveType = "Heightmap";
+    registry.emplace<RenderableComponent>(entity);
+
+    Log::Clear();
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightmapTerrain", "no HeightfieldCollider") == 1, "said once");
+    registry.emplace<HeightfieldColliderComponent>(entity, sourcedCollider(kRamp16Png, 0, 0));
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.size() == size_t{1} && registry.get<RenderableComponent>(entity).meshID == 7u, "the collider arrives and the terrain is drawn");
+    registry.remove<HeightfieldColliderComponent>(entity);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    HeightmapTerrainSystem::Sync(registry, meshes);
+    CHECK_MSG(loggedCount(Log::Level::Error, "HeightmapTerrain", "no HeightfieldCollider") == 2, "and when it goes again that is said, once more and only once more");
+    CHECK_MSG(registry.get<RenderableComponent>(entity).meshID == kNoMeshId, "with nothing drawn");
+}
+
+// M53 and M54: what the state hash and the key read of a collider's source, asked directly. The two flags are not redundant to a caller, and a file that did not
+// decode must not read as one that did with a content hash of zero.
+void testTheDigestSaysWhetherAFileIsNamedAndWhetherItDecoded() {
+    const fs::path folder = scratchFolder("digest");
+    const std::string good = writeRaw(folder, "good.r16", 4, 4, [](uint32_t x, uint32_t z) { return x * 900 + z * 31; });
+    entt::registry registry;
+
+    HeightfieldColliderComponent procedural;
+    const HeightfieldCache::SourceDigest none = HeightfieldCache::DigestOf(registry, procedural);
+    CHECK_MSG(!none.sourced && !none.ok && none.contentHash == 0, "no source: nothing named, nothing decoded, no hash");
+
+    const HeightfieldCache::SourceDigest decoded = HeightfieldCache::DigestOf(registry, sourcedCollider(good, 4, 4));
+    HeightmapImage image;
+    std::string error;
+    CHECK_MSG(Heightmap::Load(good, 4, 4, image, error), error);
+    CHECK_MSG(decoded.sourced && decoded.ok && decoded.contentHash == image.contentHash && decoded.contentHash != 0, "a file that decoded: named, ok, and its content hash");
+
+    const HeightfieldCache::SourceDigest missing = HeightfieldCache::DigestOf(registry, sourcedCollider((folder / "gone.r16").generic_string(), 4, 4));
+    CHECK_MSG(missing.sourced && !missing.ok && missing.contentHash == 0, "a file that did not: named, not ok, and no hash");
+    const HeightfieldCache::SourceDigest wrongSize = HeightfieldCache::DigestOf(registry, sourcedCollider(good, 5, 5));
+    CHECK_MSG(wrongSize.sourced && !wrongSize.ok && wrongSize.contentHash == 0, "and a raw file read at the wrong size is the same failure");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+// M55: the cap on pictures is "more than eight", so exactly eight are kept however long they have gone unasked.
+void testExactlyTheCapOfPicturesIsKeptWhateverTheirAge() {
+    const fs::path folder = scratchFolder("trimcap");
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    cache.Trim();
+    for (size_t i = 0; i < HeightfieldCache::kMaxImages; ++i) {
+        const std::string path = writeRaw(folder, ("c" + std::to_string(i) + ".r16").c_str(), 3, 3, [i](uint32_t x, uint32_t z) { return x * 10 + z + static_cast<uint32_t>(i); });
+        CHECK(cache.Get(sourcedCollider(path, 3, 3)) != nullptr);
+    }
+    CHECK_EQ(cache.ImageCount(), HeightfieldCache::kMaxImages);
+    for (int i = 0; i < 4; ++i) cache.Trim();
+    CHECK_MSG(cache.ImageCount() == HeightfieldCache::kMaxImages, "eight pictures are the cap and not over it: none goes, however many steps asked for none of them");
+
+    const std::string ninth = writeRaw(folder, "ninth.r16", 3, 3, [](uint32_t x, uint32_t z) { return x * 10 + z + 77; });
+    CHECK(cache.Get(sourcedCollider(ninth, 3, 3)) != nullptr);
+    cache.Trim();
+    cache.Trim();
+    CHECK_MSG(cache.ImageCount() == 1, "a ninth is over it, and then only the last step's stay");
+
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+}
+
+// S11 and S31 of the statement sweep. A decoder that fails leaves nothing behind in the picture it was handed, even one that held a good picture; and the baked mesh has
+// tangents that follow its texture coordinates (a normal-mapped material on a terrain reads them).
+void testAFailedDecodeEmptiesThePictureItWasHandedWhateverItHeld() {
+    const std::vector<uint16_t> samples = {5, 500, 50000, 65535, 0, 7};
+    const std::vector<uint8_t> raw = heightmapfiles::rawBytes16(samples);
+    HeightmapImage image;
+    std::string error;
+    CHECK_MSG(Heightmap::DecodeRaw16(raw.data(), raw.size(), 3, 2, image, error), error);
+    CHECK(image.valid());
+    CHECK_MSG(!Heightmap::DecodeRaw16(raw.data(), raw.size(), 4, 2, image, error), "the same bytes at another size are refused");
+    CHECK_MSG(!image.valid() && image.samples.empty() && image.contentHash == 0, "and the picture that held the good decode is empty, not left as it was");
+
+    CHECK_MSG(Heightmap::DecodeRaw16(raw.data(), raw.size(), 3, 2, image, error), error);
+    CHECK_MSG(!Heightmap::DecodeRaw16(raw.data(), raw.size(), 1, 6, image, error) && !image.valid(), "a width under two is refused by the size check, and empties it too");
+
+    const std::vector<uint8_t> png = heightmapfiles::grayPng(3, 2, 16, samples);
+    CHECK_MSG(Heightmap::DecodePng(png.data(), png.size(), image, error), error);
+    CHECK(image.valid());
+    const std::vector<uint8_t> notPng = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    CHECK_MSG(!Heightmap::DecodePng(notPng.data(), notPng.size(), image, error) && !image.valid() && image.samples.empty(), "a refused PNG empties the picture it was handed");
+}
+
+void testTheBakedTangentsFollowTheTextureCoordinates() {
+    // A ramp that rises 2 per cell along x: u runs along x, so the tangent is the direction of the slope, (1, 2, 0) normalised, and it is perpendicular to the normal.
+    const Heightfield field = makeField(4, 3, 2.0f, 0.0f);
+    MeshData mesh;
+    CHECK(HeightmapTerrainSystem::Bake(field, mesh));
+    if (mesh.vertices.size() != 12u) return;
+    const Vertex& middle = mesh.vertices[5];
+    const glm::vec3 tangent(middle.tangent);
+    CHECK_MSG(nearVec(tangent, glm::normalize(glm::vec3(1.0f, 2.0f, 0.0f)), 1e-4f), "the tangent runs up the slope along u, not the default (1, 0, 0)");
+    CHECK_MSG(std::abs(glm::dot(tangent, middle.normal)) < 1e-4f, "and is perpendicular to the normal");
+    CHECK_MSG(std::abs(std::abs(middle.tangent.w) - 1.0f) < 1e-6f, "with a handedness of one or the other sign");
+}
+
 void runTests() {
     testTheExtensionDecidesTheFormat();
     testTheCommittedFixturesDecodeToTheirFormulas();
@@ -1807,13 +1972,21 @@ void runTests() {
     testADroppedFileIsAdoptedByItsExtensionAndARawOnesSizeIsInferred();
     testTheInspectorsSummaryReadsThroughTheSharedCache();
     testTheInspectorsSourceRowDrawsWhatEachStateNeedsAndAFrameChangesNothing();
+    // The mutation pass's survivors.
+    testTwoTerrainsHaveTwoMeshesAndAnEditToOneReplacesOnlyItsOwn();
+    testATerrainThatDrewAndIsThenRefusedDrawsNothingAtAll();
+    testAMissingColliderIsSaidAgainWhenItGoesMissingAgain();
+    testTheDigestSaysWhetherAFileIsNamedAndWhetherItDecoded();
+    testExactlyTheCapOfPicturesIsKeptWhateverTheirAge();
+    testAFailedDecodeEmptiesThePictureItWasHandedWhateverItHeld();
+    testTheBakedTangentsFollowTheTextureCoordinates();
 }
 
 } // namespace
 
-// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 579 checks (428 after step 3, 531 with step 4's fourteen cases and 535 with the fifteenth,
+// The floor is the count measured (GCC 13.3, Release, 21 December 2026): 640 checks (428 after step 3, 531 with step 4's fourteen cases and 535 with the fifteenth,
 // the last terrain to leave the world, which the real renderer's test found missing; step 5 adds the editor's decisions, 35, and a headless frame of the real
-// inspector, 9). Nothing in the suite is conditional on a device, a locale, a
+// inspector, 9, which is 579; the mutation pass adds 61 for what its mutants and its statement sweep found nothing in the suite to catch). Nothing in the suite is conditional on a device, a locale, a
 // display or the compiler, so the count is the same in every configuration; one that runs fewer has lost a case. The cases write their files under the
 // system's temporary folder (the 2049 x 2049 one, an 8 MB file, and needs about 134 MB of memory to hold seven grids).
-TEST_MAIN("test_heightmap", 579)
+TEST_MAIN("test_heightmap", 640)

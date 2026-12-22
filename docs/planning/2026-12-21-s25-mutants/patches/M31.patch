@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -100,7 +100,6 @@
+         mix(&collider.width, sizeof(collider.width));
+         mix(&collider.depth, sizeof(collider.depth));
+     }
+-    mix(&collider.heightScale, sizeof(collider.heightScale));
+     mix(&maxVertices, sizeof(maxVertices));
+     if (!collider.sourcePath.empty()) {
+         const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, collider);

@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.hpp
++++ b/src/core/HeightmapTerrainSystem.hpp
+@@ -197,7 +197,6 @@
+         if (key == entry.key) {
+             // Written every frame, not only when it changes: the renderable is what the draw loop reads, and it can be removed and added again with the
+             // key unchanged.
+-            renderable.meshID = entry.meshID;
+             continue;
+         }
+ 

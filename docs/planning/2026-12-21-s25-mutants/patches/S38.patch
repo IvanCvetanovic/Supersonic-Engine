@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -104,8 +104,6 @@
+     mix(&maxVertices, sizeof(maxVertices));
+     if (!collider.sourcePath.empty()) {
+         const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, collider);
+-        const unsigned char ok = digest.ok ? 1 : 0;
+-        mix(&ok, 1);
+         mix(&digest.contentHash, sizeof(digest.contentHash));
+     }
+     return hash == 0 ? 1 : hash;

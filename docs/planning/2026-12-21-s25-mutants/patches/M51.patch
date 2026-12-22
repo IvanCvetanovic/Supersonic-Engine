@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -68,7 +68,7 @@
+     if (!std::isfinite(collider.heightScale) || !std::isfinite(collider.thickness)) return nullptr;
+ 
+     // The grid's own size is the collider's, unless a picture says its own: a PNG's key carries none, so 64 x 64 and 128 x 128 on one PNG are one grid.
+-    const KeyView view{collider.sourcePath, shape.sourced ? shape.width : collider.width, shape.sourced ? shape.depth : collider.depth, collider.heightScale,
++    const KeyView view{collider.sourcePath, collider.width, collider.depth, collider.heightScale,
+                        collider.thickness};
+     const auto existing = m_fields.find(view);
+     if (existing != m_fields.end()) {

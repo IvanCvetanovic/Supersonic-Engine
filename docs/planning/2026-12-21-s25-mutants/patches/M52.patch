@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -31,7 +31,7 @@
+ SourceShape shapeOf(const HeightfieldColliderComponent& collider) {
+     SourceShape shape;
+     shape.sourced = !collider.sourcePath.empty();
+-    if (shape.sourced && Heightmap::FormatOfPath(collider.sourcePath) == Heightmap::Format::Raw16) {
++    if (shape.sourced) {
+         shape.width = collider.width;
+         shape.depth = collider.depth;
+     }

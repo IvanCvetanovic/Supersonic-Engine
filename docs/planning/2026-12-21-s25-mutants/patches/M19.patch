@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -74,7 +74,7 @@
+         error = "the file is empty";
+         return false;
+     }
+-    if (static_cast<uint64_t>(size) > maxBytes) {
++    if (static_cast<uint64_t>(size) >= maxBytes) {
+         error = "the file is " + std::to_string(static_cast<uint64_t>(size)) + " bytes, past the " + std::to_string(maxBytes) +
+                 " a heightmap is read from";
+         return false;

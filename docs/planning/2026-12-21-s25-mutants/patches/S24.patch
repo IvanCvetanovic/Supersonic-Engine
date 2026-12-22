@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapTerrainSystem.cpp
++++ b/src/core/HeightmapTerrainSystem.cpp
+@@ -28,7 +28,6 @@
+             std::ostringstream why;
+             why << "a heightmap terrain of " << width << " x " << depth << " (" << vertexCount << " vertices) is larger than the " << maxVertices
+                 << " vertices one mesh may have (1025 x 1025 is 1,050,625); it is not drawn. Use a smaller map, or raise HeightmapMeshSettings::maxVertices on purpose.";
+-            report->why = why.str();
+         }
+         return false;
+     }

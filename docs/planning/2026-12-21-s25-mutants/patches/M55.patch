@@ -1,0 +1,11 @@
+--- a/src/core/HeightfieldCache.cpp
++++ b/src/core/HeightfieldCache.cpp
+@@ -143,7 +143,7 @@
+ 
+     // The pictures are what costs: a decode is a file read and a PNG inflate, and a grid is a multiply. Past the cap only the ones the last step asked for stay,
+     // so a scene that really uses more than kMaxImages files does not re-read them all every step, and one that stopped using a file lets it go.
+-    if (m_images.size() > kMaxImages) {
++    if (m_images.size() >= kMaxImages) {
+         for (auto it = m_images.begin(); it != m_images.end();) {
+             if (it->second.lastUsed + 1 < m_generation) it = m_images.erase(it);
+             else ++it;

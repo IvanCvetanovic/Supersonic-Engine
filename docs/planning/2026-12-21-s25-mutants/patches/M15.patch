@@ -1,0 +1,11 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -222,7 +222,7 @@
+             error = std::string("the PNG cannot be decoded: ") + stbReason();
+             return false;
+         }
+-        if (decodedWidth != width || decodedHeight != height) {
++        if (false) {
+             error = "the PNG decoded to another size than its header claims";
+             return false;
+         }

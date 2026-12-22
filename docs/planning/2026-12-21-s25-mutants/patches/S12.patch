@@ -1,0 +1,10 @@
+--- a/src/core/HeightmapImage.cpp
++++ b/src/core/HeightmapImage.cpp
+@@ -163,7 +163,6 @@
+ 
+ bool Heightmap::DecodeRaw16(const uint8_t* bytes, size_t size, uint32_t width, uint32_t depth, HeightmapImage& out, std::string& error) {
+     out = HeightmapImage{};
+-    if (!sizeIsAcceptable(width, depth, error)) return false;
+     const uint64_t expected = 2ull * width * depth;
+     if (bytes == nullptr || size != expected) {
+         error = "a raw heightmap of " + std::to_string(width) + " x " + std::to_string(depth) + " 16-bit samples is " + std::to_string(expected) +
