@@ -97,27 +97,77 @@ for m in MUTANTS:
             shutil.copy(p, os.path.join(OUT, "patches", f"{i}.patch"))
             break
 
-sweep = load(os.path.join(EV, "mut4s/sweep.jsonl"))
+final = {}
+for base in ("mut4s", "mut4s2", "mut4s3"):   # the first sweep, the alive statements again after the cases it asked for, and the last four
+    for r in load(os.path.join(EV, base, "sweep.jsonl")):
+        final[(r["file"], r["line"])] = dict(r, run=base)
+
+ALIVE_WHY = {
+    ("ReliableChannel.cpp", 106): "redundant: both callers initialise `count` to 0 before the call",
+    ("ReliableChannel.cpp", 107): "a guard no caller can trip: `Pump` calls `sendFrom` only with `m_sentUpTo < m_nextSeq` (and not below the base: `onAck` keeps it up) or with the base of a non-empty queue",
+    ("ReliableChannel.cpp", 142): "the timeout check that follows sets nothing new for a dead channel and returns: the same observable behaviour",
+    ("ReliableChannel.cpp", 157): "redundant for a resend interval above 0: the unsent loop has just set the last send to now, so the resend branch is not due, and the ack was cleared the line before",
+    ("ReliableChannel.cpp", 168): "redundant for a resend interval above 0 for the same reason",
+    ("Handshake.cpp", 67): "the last case of a switch: the break is the end of it",
+    ("Handshake.cpp", 69): "unreachable: a handshake message is under 100 bytes and the writer's cap is 255",
+    ("Handshake.cpp", 76): "redundant: BitReader treats a null buffer as empty, and a message over 255 bytes cannot be one encoding (bytes are left over)",
+    ("Handshake.cpp", 123): "the last case of a switch",
+    ("Handshake.cpp", 241): "the last case of a switch",
+    ("Handshake.cpp", 276): "redundant with the member's own initialiser",
+    ("Handshake.cpp", 277): "redundant: the slot's default is 0",
+    ("Handshake.cpp", 286): "redundant: the offset's default is 0",
+    ("Handshake.cpp", 306): "a state that is not Running has nothing left to decide: the checks after it only move a Running handshake",
+    ("Handshake.cpp", 312): "the loop ends with the state Failed either way",
+    ("Handshake.cpp", 364): "redundant: a repeat of the Pong is also refused by `m_reported` and by the t0 that no longer matches the ping that is out",
+    ("Handshake.cpp", 406): "the end of a case",
+    ("Handshake.cpp", 414): "a Failed joiner that is stepped again sends only acknowledgments and decides nothing",
+    ("Handshake.cpp", 420): "redundant: a message's default type is Hello",
+    ("Handshake.cpp", 429): "a state that is not Running has nothing left to decide",
+    ("UdpTransport.cpp", 93): "inside `#if defined(_WIN32)`: not compiled here (L9)",
+    ("UdpTransport.cpp", 103): "`SocketRuntime` cannot fail where there is nothing to start (every platform but Windows)",
+    ("UdpTransport.cpp", 106): "`socket()` fails only without permission or descriptors, which no case can make this box do; the `bind` failures beside it (an address in use, an address that is not this machine's) are held",
+    ("UdpTransport.cpp", 114): "inside `#if defined(_WIN32)`: not compiled here (L9)",
+    ("UdpTransport.cpp", 115): "inside `#if defined(_WIN32)`: not compiled here (L9)",
+    ("UdpTransport.cpp", 116): "inside `#if defined(_WIN32)`: not compiled here (L9)",
+    ("UdpTransport.cpp", 117): "inside `#if defined(_WIN32)`: not compiled here (L9)",
+    ("UdpTransport.cpp", 166): "inside `#if defined(_WIN32)`: not compiled here (L9)",
+    ("UdpTransport.cpp", 139): "a closed transport: the transport is closed only by its destructor, so no call can reach it",
+    ("UdpTransport.cpp", 140): "the same",
+    ("UdpTransport.cpp", 143): "Linux accepts an address family of 0 on a UDP `sendto`; Windows does not (L9)",
+    ("UdpTransport.cpp", 144): "every send in the suite is to 127.0.0.1 and an address of 0.0.0.0 reaches this machine too: the destination HOST is held by L11 (two machines)",
+    ("UdpTransport.cpp", 160): "a closed transport (see 139)",
+    ("UdpTransport.cpp", 176): "the Windows-only branch of a datagram larger than the buffer (`WSAEMSGSIZE`): POSIX truncates silently and the buffer is one byte over the limit",
+    ("UdpTransport.cpp", 177): "the same",
+    ("UdpTransport.cpp", 179): "an operating-system error that is not 'nothing there' or a reset, which no test can make the system produce",
+    ("UdpTransport.cpp", 180): "the same",
+    ("UdpTransport.cpp", 181): "the same",
+}
 sc = {}
-for r in sweep:
-    f = os.path.basename(r["file"])
+alive = []
+for (f, line), r in sorted(final.items()):
+    base = os.path.basename(f)
     v = r["verdict"].split(":")[0]
-    sc.setdefault(f, {}).setdefault(v, 0)
-    sc[f][v] += 1
+    sc.setdefault(base, {}).setdefault(v, 0)
+    sc[base][v] += 1
+    if v == "alive":
+        alive.append((base, line, r["text"], ALIVE_WHY.get((base, line))))
 
 with open(os.path.join(OUT, "README-round3.md"), "w", encoding="utf-8") as f:
     f.write("# S26 round 3: the mutants of the UDP transport, the wall clock, the reliable packet and channel, the demultiplexer, the handshake and the proof's glue\n\n")
     f.write("Wave 5, lane C, 22 December 2026. The harness is `mutate.py` (`S26_MUTANTS=mutants4`), the list is `mutants4.py`, each mutant is ONE textual change to ONE file of a scratch worktree (`git worktree add --detach /tmp/w5-mut-s26`,\n")
     f.write("a Release tree with the editor, the plugin and the headless program off) and `patches/u01.patch` to `patches/u87.patch` are the mutants as `git diff`. `make_readme_round3.py` writes this file from the run's results.\n\n")
-    f.write(f"The first run was against the tests of `{FIRST_COMMIT}`; the mutants that did not build (a warning that is an error under `SUPERSONIC_WERROR`, so the first text had to be written so that it still builds) or that lived were run again after\nthe cases they asked for were added (`{SECOND_COMMIT[:7]}`).\n\n")
+    f.write(f"The first run was against the tests of `{FIRST_COMMIT}`; the mutants that did not build (a warning that is an error under `SUPERSONIC_WERROR`, so the first text had to be written so that it still builds) or that lived were run again after\nthe cases they asked for were added (`{SECOND_COMMIT[:7]}`). The statement sweep ran against the same tests (`4758df1`) and its alive statements again after the cases it asked for (`01490a5`, then `ce39abb` for the last four).\n\n")
     f.write("| Id | File | What it breaks | Caught by |\n|---|---|---|---|\n")
     for i, fn, name, verdict in rows:
         f.write(f"| {i} | `{fn}` | {name} | {verdict} |\n")
     f.write(f"\n{len(rows)} mutants: {counts['killed']} killed, {counts['alive-argued']} alive and argued equivalent, {counts['alive']} alive without an argument, {counts['no-build']} that do not build.\n\n")
     f.write("## The statement sweep of the new code\n\n")
-    f.write("`sweep.py` deletes one statement at a time from a file (`S26_SWEEP_SUITES=test_netsock`), rebuilds and runs the suite: killed, alive, or does not build (a deleted declaration or a now-unused value is a compile error under `-Werror`).\n\n")
+    f.write("`sweep.py` deletes one statement at a time from a file (`S26_SWEEP_SUITES=test_netsock`), rebuilds and runs the suite: killed, alive, or does not build (a deleted declaration or a now-unused value is a compile error under `-Werror`). The first sweep read every statement of `ReliablePacket.cpp`, `ReliableChannel.cpp`, `Handshake.cpp`, `TransportDemux.cpp` and the second half of `UdpTransport.cpp` (504 statements); the alive ones got the cases the commit before the last two names, and were swept again (a later sweep replaces an earlier verdict for the same statement).\n\n")
     f.write("| File | killed | alive | does not build |\n|---|---|---|---|\n")
     for fn, c in sorted(sc.items()):
         f.write(f"| `{fn}` | {c.get('killed', 0)} | {c.get('alive', 0)} | {c.get('does-not-build', 0)} |\n")
-    f.write("\nThe alive statements and what became of each are in the card's As built.\n")
-print(counts, len(rows))
+    f.write("\n### What is still alive, and why it may be\n\n| File | Line | Statement | Why |\n|---|---|---|---|\n")
+    for base, line, text, why in alive:
+        f.write(f"| `{base}` | {line} | `{text[:90].replace('|', '/')}` | {why or 'NO ARGUMENT WRITTEN: a finding'} |\n")
+    f.write("\nThe `UdpTransport.cpp` statements under `#if defined(_WIN32)` (WSACleanup, WSAIoctl and the Windows error mapping) are not compiled on this box, so no sweep of them is possible here: they are L9's.\n")
+print(counts, len(rows), len(alive), "alive statements,", sum(1 for a in alive if not a[3]), "without an argument")

@@ -1,0 +1,15 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..81f84f5 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -37,10 +37,6 @@ bool ReliableChannel::Receive(std::vector<uint8_t>& message) {
+ 
+ bool ReliableChannel::Accept(const Datagram& datagram) {
+     if (m_dead) return false;
+-    if (datagram.from != m_config.peer) {
+-        ++m_counters.refusedSource;
+-        return false;
+-    }
+     ReliablePacket packet;
+     if (DecodeReliablePacket(datagram.bytes.data(), datagram.bytes.size(), m_config.protocolId, packet) != DecodeStatus::Ok) {
+         ++m_counters.refusedMalformed;

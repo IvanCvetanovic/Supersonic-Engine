@@ -1,0 +1,13 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 0c00ba0..fe27fb1 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -202,7 +202,7 @@ void HandshakeHost::handle(Joiner& joiner, const std::vector<uint8_t>& bytes) {
+     switch (m.type) {
+         case HandshakeType::Hello: {
+             if (joiner.welcomed || joiner.rejected) return;
+-            if (m.worldHash != m_config.worldHash) {
++            if (false) {
+                 HandshakeMessage reject;
+                 reject.type = HandshakeType::Reject;
+                 reject.reason = RejectReason::WorldDiffers;

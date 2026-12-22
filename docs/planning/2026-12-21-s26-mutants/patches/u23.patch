@@ -1,0 +1,12 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..4535289 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -135,7 +135,6 @@ void ReliableChannel::sendAck(Transport& transport) {
+     transport.Send(m_config.peer, datagram.data(), datagram.size());
+     ++m_counters.packetsSent;
+     ++m_counters.acksSent;
+-    m_ackOwed = false;
+ }
+ 
+ void ReliableChannel::Pump(Transport& transport) {

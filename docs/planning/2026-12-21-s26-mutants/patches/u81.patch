@@ -1,0 +1,13 @@
+diff --git a/tests/NetPeer.hpp b/tests/NetPeer.hpp
+index 7bbd346..1e794a8 100644
+--- a/tests/NetPeer.hpp
++++ b/tests/NetPeer.hpp
+@@ -55,7 +55,7 @@ inline Supersonic::Input::TickInput Compose(uint64_t, const std::vector<std::vec
+     Supersonic::Input::TickInput input;
+ #ifndef NETPEER_STUB
+     for (size_t slot = 0; slot < payloads.size(); ++slot) {
+-        const float value = payloads[slot].empty() ? 0.0f : static_cast<float>(static_cast<int8_t>(payloads[slot][0])) / 64.0f;
++        const float value = payloads[slot].empty() ? 0.0f : static_cast<float>(static_cast<int8_t>(payloads[slot][0])) / 32.0f;
+         input.axes.emplace_back("P" + std::to_string(slot), value);
+     }
+ #else

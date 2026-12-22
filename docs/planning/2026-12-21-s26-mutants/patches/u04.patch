@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..41e00f3 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -71,7 +71,7 @@ DecodeStatus DecodeReliableBody(const uint8_t* data, size_t size, ReliablePacket
+     ReliablePacket packet;
+     packet.ack = r.ReadVarUint();
+     const uint64_t count = r.ReadVarUint();
+-    if (r.Failed() || packet.ack >= kMaxReliableNumber || count > kMaxReliableMessages) return DecodeStatus::Malformed;
++    if (r.Failed() || packet.ack >= kMaxReliableNumber || count > kMaxReliableMessages + 1) return DecodeStatus::Malformed;
+     if (count > 0) {
+         packet.firstSeq = r.ReadVarUint();
+         if (r.Failed() || !NumbersFit(packet.firstSeq, count)) return DecodeStatus::Malformed;

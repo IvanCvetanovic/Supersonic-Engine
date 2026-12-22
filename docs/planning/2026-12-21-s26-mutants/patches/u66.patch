@@ -1,0 +1,13 @@
+diff --git a/src/core/net/UdpTransport.cpp b/src/core/net/UdpTransport.cpp
+index ec98767..a5a8527 100644
+--- a/src/core/net/UdpTransport.cpp
++++ b/src/core/net/UdpTransport.cpp
+@@ -185,7 +185,7 @@ bool UdpTransport::Receive(Datagram& out) {
+             ++m_counters.droppedInvalid;
+             continue;
+         }
+-        out.from = Address{ntohl(from.sin_addr.s_addr), ntohs(from.sin_port)};
++        out.from = Address{ntohl(from.sin_addr.s_addr), from.sin_port};
+         out.bytes.assign(buffer, buffer + size);
+         ++m_counters.received;
+         m_counters.bytesReceived += size;

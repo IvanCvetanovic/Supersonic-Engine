@@ -1,0 +1,13 @@
+diff --git a/src/core/net/UdpTransport.cpp b/src/core/net/UdpTransport.cpp
+index ec98767..a15b0dd 100644
+--- a/src/core/net/UdpTransport.cpp
++++ b/src/core/net/UdpTransport.cpp
+@@ -107,7 +107,7 @@ std::unique_ptr<UdpTransport> UdpTransport::Open(uint32_t bindHost, uint16_t por
+     // From here the handle is owned by the transport, so every failure below closes it by the destructor.
+     transport->m_socket = static_cast<int64_t>(h);
+ 
+-    if (!SetNonBlocking(h)) return fail("the socket could not be made non-blocking: " + Describe(SocketErrno()));
++    if (false && !SetNonBlocking(h)) return fail("the socket could not be made non-blocking: " + Describe(SocketErrno()));
+ #if defined(_WIN32)
+     // Without this a send to a port nobody holds makes the NEXT receive fail with WSAECONNRESET (the ICMP answer), which is a datagram that never was.
+     {

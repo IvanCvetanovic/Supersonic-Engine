@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..e36bd69 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -67,7 +67,7 @@ DecodeStatus DecodeReliableBody(const uint8_t* data, size_t size, ReliablePacket
+ 
+     BitReader r(data, size);
+     if (r.ReadBits(4) != kProtocolVersion) return DecodeStatus::BadVersion;
+-    if (r.ReadBits(4) != kKindReliable) return DecodeStatus::BadKind;
++    r.ReadBits(4);
+     ReliablePacket packet;
+     packet.ack = r.ReadVarUint();
+     const uint64_t count = r.ReadVarUint();

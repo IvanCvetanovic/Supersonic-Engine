@@ -1,0 +1,12 @@
+diff --git a/tests/NetPeer.hpp b/tests/NetPeer.hpp
+index 7bbd346..4756cf9 100644
+--- a/tests/NetPeer.hpp
++++ b/tests/NetPeer.hpp
+@@ -149,7 +149,6 @@ public:
+ #ifndef NETPEER_STUB
+         const uint64_t runTick = registry.ctx().get<Supersonic::SimulationClock>().runTick;
+         m_session.Pump(runTick);
+-        TopUpLocal(m_session, runTick);   // what the Pump's acks made room for
+         m_session.Flush();                // and what that pushed goes out in this frame
+         if (m_wait) m_wait(m_session, runTick);
+ #else

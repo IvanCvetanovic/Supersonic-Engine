@@ -1,0 +1,13 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 0c00ba0..759d382 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -374,7 +374,7 @@ void HandshakeClient::handle(const std::vector<uint8_t>& bytes, uint64_t now) {
+             } else {
+                 HandshakeMessage report;
+                 report.type = HandshakeType::Report;
+-                report.rtt = m_clock.RttMicros();
++                report.rtt = m_clock.JitterMicros();
+                 report.jitter = m_clock.JitterMicros();
+                 send(report);
+                 m_reported = true;

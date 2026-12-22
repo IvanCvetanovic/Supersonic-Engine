@@ -1,0 +1,15 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..907a813 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -83,10 +83,6 @@ void ReliableChannel::AcceptPacket(const ReliablePacket& packet) {
+         if (seq < m_expected) {
+             ++m_counters.duplicates;
+         } else if (seq == m_expected) {
+-            if (m_ready.size() >= kMaxReady) {
+-                ++m_counters.tooFarAhead;   // the owner has not read what it has: not taken, not acked, so the sender repeats it
+-                continue;
+-            }
+             deliver(message);
+             // What was held for this number's sake comes out now, in order, while the owner's queue has room.
+             while (!m_early.empty() && m_early.begin()->first == m_expected && m_ready.size() < kMaxReady) {

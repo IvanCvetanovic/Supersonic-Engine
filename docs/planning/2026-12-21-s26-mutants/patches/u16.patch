@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..d166809 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -142,7 +142,7 @@ void ReliableChannel::Pump(Transport& transport) {
+     if (m_dead) return;
+     const uint64_t now = m_time.NowMicros();
+     const uint64_t sinceProgress = now >= m_progressAt ? now - m_progressAt : 0;
+-    if (!m_queue.empty() && sinceProgress >= m_config.timeoutMicros) {
++    if (!m_queue.empty() && sinceProgress > m_config.timeoutMicros) {
+         m_dead = true;
+         return;
+     }

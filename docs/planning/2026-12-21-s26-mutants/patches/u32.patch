@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TransportDemux.cpp b/src/core/net/TransportDemux.cpp
+index ae84ff4..f699924 100644
+--- a/src/core/net/TransportDemux.cpp
++++ b/src/core/net/TransportDemux.cpp
+@@ -43,7 +43,7 @@ void TransportDemux::pull(View& wanted) {
+             ++m_stats.droppedOtherKind;
+             continue;
+         }
+-        if (target->m_queue.size() >= kMaxQueued) {
++        if (target->m_queue.size() > kMaxQueued) {
+             ++m_stats.droppedFull;
+             continue;
+         }

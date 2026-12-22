@@ -1,0 +1,13 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 0c00ba0..bab6a00 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -430,7 +430,7 @@ void HandshakeClient::Step() {
+     if (m_channel.Dead()) {
+         m_state = HandshakeState::Failed;
+         m_failure = "the host at " + FormatAddress(m_host) + " did not answer: nothing acknowledged for " + std::to_string(m_config.timeoutMicros) + " us";
+-    } else if (now >= m_beganAt && now - m_beganAt >= m_config.timeoutMicros) {
++    } else if (now >= m_beganAt && now - m_beganAt > m_config.timeoutMicros) {
+         m_state = HandshakeState::Failed;
+         m_failure = "no Start from the host at " + FormatAddress(m_host) + " within " + std::to_string(m_config.timeoutMicros) + " us";
+     }

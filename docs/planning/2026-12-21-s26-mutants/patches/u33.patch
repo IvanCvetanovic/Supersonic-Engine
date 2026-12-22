@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TransportDemux.cpp b/src/core/net/TransportDemux.cpp
+index ae84ff4..e94c954 100644
+--- a/src/core/net/TransportDemux.cpp
++++ b/src/core/net/TransportDemux.cpp
+@@ -32,7 +32,7 @@ bool TransportDemux::View::Receive(Datagram& out) {
+ }
+ 
+ void TransportDemux::pull(View& wanted) {
+-    for (size_t read = 0; read < kMaxPerCall && wanted.m_queue.empty(); ++read) {
++    for (size_t read = 0; read < kMaxPerCall && wanted.m_queue.size() < 100000; ++read) {
+         Datagram datagram;
+         if (!m_inner.Receive(datagram)) return;
+         const unsigned kind = datagram.bytes.empty() ? 0u : static_cast<unsigned>(datagram.bytes[0] >> 4);

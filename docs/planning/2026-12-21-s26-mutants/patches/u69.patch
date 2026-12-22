@@ -1,0 +1,12 @@
+diff --git a/src/core/net/UdpTransport.cpp b/src/core/net/UdpTransport.cpp
+index ec98767..fa7794a 100644
+--- a/src/core/net/UdpTransport.cpp
++++ b/src/core/net/UdpTransport.cpp
+@@ -147,7 +147,6 @@ bool UdpTransport::Send(const Address& to, const uint8_t* data, size_t size) {
+     if (sent < 0) {
+         // A full send buffer, a refused destination or a network that is down: the datagram is lost, which UDP allows, and the owner can see how many.
+         ++m_counters.errors;
+-        m_lastError = "send: " + Describe(SocketErrno());
+         return true;
+     }
+     ++m_counters.sent;

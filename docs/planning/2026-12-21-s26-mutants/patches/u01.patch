@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..55c3260 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -24,7 +24,7 @@ bool NumbersFit(uint64_t first, uint64_t count) {
+ 
+ size_t VarUintBytes(uint64_t value) {
+     size_t bytes = 1;
+-    while (value >= 0x80) {
++    while (value > 0x80) {
+         value >>= 7;
+         ++bytes;
+     }

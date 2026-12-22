@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..db3c893 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -107,7 +107,7 @@ bool ReliableChannel::sendFrom(Transport& transport, uint64_t first, uint64_t& s
+     if (first < m_sendBase || first >= m_nextSeq) return false;
+     // After a resend that was not answered the path may be smaller than a full packet (a link whose MTU is under 1,200 drops a big datagram whole, every time): the packet carries fewer messages
+     // for every unanswered repeat, down to one, and a window that is answered goes back to full.
+-    const size_t cap = std::max<size_t>(1, kWindow >> std::min<uint32_t>(m_streak, 5));
++    const size_t cap = kWindow;
+     ReliablePacket packet;
+     packet.ack = m_expected;
+     packet.firstSeq = first;

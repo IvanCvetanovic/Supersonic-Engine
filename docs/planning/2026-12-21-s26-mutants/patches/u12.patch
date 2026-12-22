@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..786bdd1 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -93,7 +93,7 @@ void ReliableChannel::AcceptPacket(const ReliablePacket& packet) {
+                 deliver(m_early.begin()->second);
+                 m_early.erase(m_early.begin());
+             }
+-        } else if (seq - m_expected < kWindow) {
++        } else if (seq - m_expected <= kWindow) {
+             if (m_early.emplace(seq, message).second) ++m_counters.heldEarly;
+             else ++m_counters.duplicates;
+         } else {

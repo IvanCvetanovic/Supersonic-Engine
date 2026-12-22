@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..ea31601 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -15,7 +15,7 @@ constexpr size_t kFixedBytes = 1 + kSealBytes;
+ ReliableChannel::ReliableChannel(const NetTimeSource& time, ReliableConfig config) : m_time(time), m_config(std::move(config)) {}
+ 
+ bool ReliableChannel::Send(const std::vector<uint8_t>& message) {
+-    if (m_dead || message.size() > kMaxMessageBytes || m_queue.size() >= kWindow) {
++    if (m_dead || message.size() > kMaxMessageBytes || m_queue.size() > kWindow) {
+         ++m_counters.sendRefused;
+         return false;
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/UdpTransport.cpp b/src/core/net/UdpTransport.cpp
+index ec98767..3983ce4 100644
+--- a/src/core/net/UdpTransport.cpp
++++ b/src/core/net/UdpTransport.cpp
+@@ -131,7 +131,7 @@ UdpTransport::~UdpTransport() {
+ }
+ 
+ bool UdpTransport::Send(const Address& to, const uint8_t* data, size_t size) {
+-    if (data == nullptr || size == 0 || size > kMaxDatagramBytes) {
++    if (data == nullptr || size > kMaxDatagramBytes) {
+         ++m_counters.refused;
+         return false;
+     }

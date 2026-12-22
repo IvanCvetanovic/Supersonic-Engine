@@ -1,0 +1,12 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..bfd1a90 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -20,7 +20,6 @@ bool ReliableChannel::Send(const std::vector<uint8_t>& message) {
+         return false;
+     }
+     // The timeout runs from the first message that nobody has acknowledged.
+-    if (m_queue.empty()) m_progressAt = m_time.NowMicros();
+     m_queue.push_back(message);
+     ++m_nextSeq;
+     ++m_counters.messagesSent;

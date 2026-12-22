@@ -1,0 +1,12 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..d8b6b72 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -35,7 +35,6 @@ bool EncodeReliableBody(const ReliablePacket& packet, std::vector<uint8_t>& out)
+     out.clear();
+     const size_t count = packet.messages.size();
+     if (count > kMaxReliableMessages) return false;
+-    if (packet.ack >= kMaxReliableNumber) return false;
+     if (count == 0) {
+         if (packet.firstSeq != 0) return false;   // there is no first message to number
+     } else if (!NumbersFit(packet.firstSeq, count)) {

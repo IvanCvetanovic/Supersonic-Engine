@@ -1,0 +1,16 @@
+diff --git a/tests/NetPeer.hpp b/tests/NetPeer.hpp
+index 7bbd346..f82031c 100644
+--- a/tests/NetPeer.hpp
++++ b/tests/NetPeer.hpp
+@@ -99,9 +99,8 @@ public:
+             const entt::entity entity = FindByTag(registry, tag);
+             if (entity != entt::null) registry.get<Supersonic::TransformComponent>(entity).position.x += Supersonic::Input::GetAxis("P" + std::to_string(slot)) * 0.05f;
+         }
+-        const uint64_t hash = Supersonic::StateHash::Compute(registry);
+-        m_trail->emplace_back(tick, hash);
+-        if (m_onTick) m_onTick(tick, hash);
++        m_trail->emplace_back(tick, 0);
++        if (m_onTick) m_onTick(tick, 0);
+ #else
+         (void)registry;
+ #endif

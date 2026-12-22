@@ -1,0 +1,13 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 0c00ba0..e40a6a0 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -211,7 +211,7 @@ void HandshakeHost::handle(Joiner& joiner, const std::vector<uint8_t>& bytes) {
+                 ++m_rejected;
+                 return;
+             }
+-            joiner.slot = static_cast<uint8_t>(1 + Joined());
++            joiner.slot = static_cast<uint8_t>(Joined());
+             joiner.welcomed = true;
+             HandshakeMessage welcome;
+             welcome.type = HandshakeType::Welcome;

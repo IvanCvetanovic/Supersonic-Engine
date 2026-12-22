@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..4eafdfa 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -55,7 +55,7 @@ void ReliableChannel::onAck(uint64_t ack) {
+         ++m_counters.ackBeyondSent;   // an ack of a message that was never sent: not the peer's to give, and not applied
+         return;
+     }
+-    if (ack <= m_sendBase) return;    // nothing new: an old ack arriving late, or the same one again
++    if (ack < m_sendBase) return;    // nothing new: an old ack arriving late, or the same one again
+     while (m_sendBase < ack) {
+         m_queue.pop_front();
+         ++m_sendBase;

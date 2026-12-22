@@ -1,0 +1,12 @@
+diff --git a/tests/NetPeer.hpp b/tests/NetPeer.hpp
+index 7bbd346..eaf1ca2 100644
+--- a/tests/NetPeer.hpp
++++ b/tests/NetPeer.hpp
+@@ -68,7 +68,6 @@ inline Supersonic::Input::TickInput Compose(uint64_t, const std::vector<std::vec
+ inline Supersonic::Net::LockstepSession::ComposeFn DamagedCompose(uint8_t slot, uint64_t tick) {
+     return [slot, tick](uint64_t t, const std::vector<std::vector<uint8_t>>& payloads) {
+         std::vector<std::vector<uint8_t>> damaged = payloads;
+-        if (t == tick && slot < damaged.size() && !damaged[slot].empty()) damaged[slot][0] ^= 0x40;
+         return Compose(t, damaged);
+     };
+ }

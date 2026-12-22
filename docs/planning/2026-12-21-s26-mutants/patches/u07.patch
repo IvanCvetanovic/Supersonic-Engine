@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..9cacfd0 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -105,7 +105,7 @@ DecodeStatus DecodeReliablePacket(const uint8_t* data, size_t size, uint32_t pro
+     const size_t bodySize = size - kSealBytes;
+     uint32_t stored = 0;
+     for (unsigned i = 0; i < kSealBytes; ++i) stored |= static_cast<uint32_t>(data[bodySize + i]) << (8 * i);
+-    if (Crc32(data, bodySize, protocolId) != stored) return DecodeStatus::BadChecksum;
++    if (Crc32(data, bodySize, protocolId * 0) != stored) return DecodeStatus::BadChecksum;
+     return DecodeReliableBody(data, bodySize, out);
+ }
+ 

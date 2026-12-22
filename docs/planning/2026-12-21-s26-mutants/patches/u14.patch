@@ -1,0 +1,12 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..7580711 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -71,7 +71,6 @@ void ReliableChannel::AcceptPacket(const ReliablePacket& packet) {
+     onAck(packet.ack);
+     if (packet.messages.empty()) return;
+     // Whatever messages a packet brings, even ones already held, are acked: the ack that answered the first copy may be the datagram that was lost.
+-    m_ackOwed = true;
+     auto deliver = [&](const std::vector<uint8_t>& message) {
+         m_ready.push_back(message);
+         ++m_expected;
