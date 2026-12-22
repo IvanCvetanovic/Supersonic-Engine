@@ -1207,8 +1207,10 @@ void testTheWireCodeHasNoClockNoThreadAndNoSocket() {
         }
     }
     CHECK_MSG(listed, "src/core/net was not found: this suite runs from the repository root");
-    // The wire's own files, so a scan of an empty folder cannot pass: BitStream, Transport, LoopbackTransport and TickCommand, with their sources. A later round adds files.
-    CHECK(files >= 7);
+    // The wire's own files, so a scan of an empty folder cannot pass: BitStream, Transport, LoopbackTransport, TickCommand, LinkSimulator, NetClock, SyncPacket and LockstepSession, with their sources
+    // (Transport.hpp has none): eight headers and seven sources, FIFTEEN. The scan's check count is the floor below; this says how many files it must have seen, so that a scan that stopped reading
+    // most of the folder (the extension test, the directory walk) cannot pass on the few files it still reads. A later round that adds a file raises it.
+    CHECK_MSG(files >= 15, "the scan read " + std::to_string(files) + " files of src/core/net, fewer than the fifteen it holds");
 }
 
 void runTests() {

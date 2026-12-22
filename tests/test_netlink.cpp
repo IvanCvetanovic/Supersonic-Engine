@@ -152,6 +152,13 @@ std::vector<Arrival> runStream(Rig& rig, uint32_t count, uint64_t spacing, SizeO
     return got;
 }
 
+// What `count` datagrams of fixedSize sent one every 1000 us arrive as over a link of 5000 us latency and nothing else: id at id * 1000 + 5000.
+std::vector<Arrival> inOrderSized(uint32_t count) {
+    std::vector<Arrival> out;
+    for (uint32_t id = 0; id < count; ++id) out.push_back({id, uint64_t(id) * 1000 + 5000, 100});
+    return out;
+}
+
 uint64_t dropsOf(const LinkCounters& c) { return c.droppedMtu + c.droppedBurst + c.droppedLoss + c.droppedBandwidth; }
 
 // Every datagram that was accepted is dropped for one reason, released, or held: the identity the header states.
@@ -464,6 +471,14 @@ void testReorderingDelaysTheChosenAndLetsTheRestOvertake() {
     uint64_t swaps = 0;
     for (size_t i = 1; i < shuffled.size(); ++i) swaps += shuffled[i].id < shuffled[i - 1].id ? 1 : 0;
     CHECK_MSG(swaps > 100, "jitter wider than the spacing reorders by itself");
+
+    // A reorder chance with a reorder delay of 0 chooses datagrams and gives them nothing: they are COUNTED as reordered (the counter says how many were chosen) and nothing moves.
+    LinkProfile choosing = plain;
+    choosing.reorderPpm = kPpm;
+    choosing.reorderDelayMicros = 0;
+    Rig chosen(choosing, 10);
+    const std::vector<Arrival> unmoved = runStream(chosen, 500, 1000);
+    CHECK_MSG(chosen.link.Link().reordered == 500 && unmoved == inOrderSized(500), "every datagram was chosen for a delay of nothing: counted, and at its latency");
 }
 
 void testTheBandwidthCapSpacesDatagramsAndDropsATail() {
@@ -2335,6 +2350,8 @@ struct ProofSetup {
     uint64_t syncMicros = 100000;
     int64_t tamperTick = -1;              // >= 0: player 1 is handed a different byte for player 0's input at this tick
     uint64_t limitMicros = 0;             // 0: 40 ms a tick and 20 s
+    uint64_t startTick = 0;               // the agreed start: every player's run begins at this tick (the oracle, the sessions and the pacers' tick all start here)
+    bool pumpLinks = true;                // every link is pumped every millisecond from outside the session (the cadence the stall bounds were measured at); false: only the traffic through a link pumps it
 };
 
 struct ProofPlayer {
@@ -2375,7 +2392,7 @@ struct ProofResult {
 
 // One frame of one player, as SimulationDriver's loop does it: pump, owe time, and for each owed tick push the local input it needs, ask the provider (a refusal ends the frame's ticks and the time stays owed),
 // run the tick, and flush what the tick pushed.
-void proofFrame(ProofPlayer& p, uint64_t now, uint8_t players, const std::vector<uint32_t>& delays) {
+void proofFrame(ProofPlayer& p, uint64_t now, uint8_t players, uint64_t start, const std::vector<uint32_t>& delays) {
     const float delta = float(double(now - p.lastFrame) / 1e6);
     p.lastFrame = now;
     p.session->Pump(p.runTick);
@@ -2396,7 +2413,7 @@ void proofFrame(ProofPlayer& p, uint64_t now, uint8_t players, const std::vector
         for (uint8_t q = 0; q < players; ++q) {
             const float v = Supersonic::Input::GetAxis("P" + std::to_string(q));
             values.push_back(uint32_t(v));
-            if (v != float(expectedInput(q, p.runTick, 0, delays[q]))) wrong = true;
+            if (v != float(expectedInput(q, p.runTick, start, delays[q]))) wrong = true;
         }
         if (wrong) {
             ++p.mismatches;
@@ -2441,11 +2458,12 @@ ProofResult runProof(const ProofSetup& setup) {
         clocks.push_back(std::make_unique<OffsetTime>(time, i < setup.clockOffsets.size() ? setup.clockOffsets[i] : 0));
         auto player = std::make_unique<ProofPlayer>();
         player->slot = i;
+        player->runTick = setup.startTick;
         player->period = i < setup.periods.size() ? setup.periods[i] : kTickMicros;
         LockstepConfig config;
         config.localSlot = i;
         config.playerCount = count;
-        config.startTick = 0;
+        config.startTick = setup.startTick;
         config.inputDelayTicks = delays[i];
         config.redundancy = setup.redundancy;
         config.resendMicros = setup.resendMicros;
@@ -2461,15 +2479,17 @@ ProofResult runProof(const ProofSetup& setup) {
     const uint64_t limit = setup.limitMicros != 0 ? setup.limitMicros : setup.ticks * 40000 + 20000000;
     uint64_t now = 0;
     while (now <= limit) {
-        for (auto& link : links) link->Pump();
+        if (setup.pumpLinks) {
+            for (auto& link : links) link->Pump();
+        }
         for (auto& p : players) {
             if (now >= p->nextFrame) {
-                proofFrame(*p, now, count, delays);
+                proofFrame(*p, now, count, setup.startTick, delays);
                 p->nextFrame += p->period;
             }
         }
         bool done = true;
-        for (auto& p : players) done = done && p->runTick >= setup.ticks;
+        for (auto& p : players) done = done && p->runTick >= setup.startTick + setup.ticks;
         if (done) {
             result.finished = true;
             break;
@@ -2501,7 +2521,7 @@ struct StallBounds {
 // Empty when the run is a lockstep run that held; the first thing that did not otherwise.
 std::string proofFault(const ProofSetup& setup, const ProofResult& r, const StallBounds& bounds) {
     if (!r.finished) return "the run did not reach " + std::to_string(setup.ticks) + " ticks in the time allowed";
-    const std::vector<uint64_t> oracle = oracleHashes(setup.players, 0, r.delays, setup.ticks);
+    const std::vector<uint64_t> oracle = oracleHashes(setup.players, setup.startTick, r.delays, setup.ticks);
     for (size_t p = 0; p < r.hashes.size(); ++p) {
         if (r.mismatches[p] != 0) return "player " + std::to_string(p) + " ran a tick without the true input of every player, first at tick " + std::to_string(r.firstMismatch[p]);
         if (r.hashes[p].size() < setup.ticks) return "player " + std::to_string(p) + " ran too few ticks";
@@ -2593,6 +2613,28 @@ static void testTheProofHoldsWhenTheMachinesRunAtOtherRatesAndTheirClocksDisagre
     }
 }
 
+static void testARunThatBeginsPastTheProvidersWindowCostsOneCountedStallFrame() {
+    // A QueuedInputProvider takes a tick only below its floor plus 1,024, and its floor follows the run only when the run asks for a tick: so a session whose start tick is 1,024 or more is refused its
+    // first tick until the driver has asked once (a refusal moves the floor to the tick asked for). MEASURED with a real pacer: one extra frame, counted as stalled, and nothing else changes.
+    ProofSetup early;
+    early.preset = "lan";
+    early.ticks = 300;
+    ProofSetup late = early;
+    late.startTick = 5000;
+    const ProofResult a = runProof(early);
+    const ProofResult b = runProof(late);
+    printProof("start at tick 0", early, a);
+    printProof("start at tick 5000", late, b);
+    CHECK_TEXT(proofFault(early, a, StallBounds{4, 50000}), "");
+    CHECK_TEXT(proofFault(late, b, StallBounds{4, 50000}), "");
+    for (size_t p = 0; p < 2; ++p) {
+        CHECK_MSG(a.counters[p].composeRefused == 0, "starting at 0 the provider takes the first tick at once");
+        CHECK_MSG(b.counters[p].composeRefused >= 1, "starting at 5000 the first tick is past the provider's window until the run has asked for it: the refusal is counted");
+        CHECK_MSG(b.hashes[p].size() == a.hashes[p].size() && b.reports[p].episodes <= a.reports[p].episodes + 1 && b.reports[p].framesTotal <= a.reports[p].framesTotal + 1,
+                  "and it costs at most one more stalled frame and one more episode than the same run from 0");
+    }
+}
+
 static void testThreePlayersOnABadLinkAgreeOnEveryTick() {
     // Measured worst of the three players (frames, longest): broadband 1 and 17 ms, wifi 7 and 51 ms.
     struct Group { const char* preset; StallBounds bounds; };
@@ -2606,6 +2648,33 @@ static void testThreePlayersOnABadLinkAgreeOnEveryTick() {
         printProof("three players", setup, r);
         CHECK_TEXT(proofFault(setup, r, group.bounds), "");
         for (size_t p = 0; p < 3; ++p) CHECK_MSG(r.counters[p].ticksConflict == 0, "no conflict");
+    }
+}
+
+static void testTheProofHoldsWhenTheLinksArePumpedOnlyByTheTrafficThroughThem() {
+    // The other cadence (LinkSimulator.hpp, "WHEN A DATAGRAM ARRIVES"): nothing pumps a link from outside, so a datagram is released at the first Receive or Send of its own link at or after its release time, and
+    // every delay is rounded up to the gap between those calls (a frame). What a tick computes is the oracle's all the same; the stalls are longer, and the bounds are measured here, apart from the other
+    // cadence's, with about half again of room over the worst of the two players, as the table above does (GCC 13.3 and Clang 18.1.3 equal):
+    //   preset     measured frames  measured longest      bound
+    //   lan              2                34 ms           4 frames,   60 ms
+    //   wifi           148               167 ms         225 frames,  250 ms
+    //   mobile         156               133 ms         235 frames,  200 ms
+    //   congested      207               283 ms         310 frames,  425 ms
+    //   hostile        368              1067 ms         550 frames, 1600 ms
+    // (The first player's frames are the many short stalls of a link whose datagrams wait for its next frame; the second's the few long ones.)
+    struct Row { const char* preset; StallBounds bounds; };
+    for (const Row& row : {Row{"lan", {4, 60000}}, Row{"wifi", {225, 250000}}, Row{"mobile", {235, 200000}}, Row{"congested", {310, 425000}}, Row{"hostile", {550, 1600000}}}) {
+        ProofSetup setup;
+        setup.preset = row.preset;
+        setup.pumpLinks = false;
+        const ProofResult r = runProof(setup);
+        printProof("pumped by traffic", setup, r);
+        CHECK_TEXT(proofFault(setup, r, row.bounds), "");
+        CHECK_MSG(r.counters[0].ticksConflict == 0 && r.counters[1].ticksConflict == 0, std::string(row.preset) + ": a duplicate is never a conflict at this cadence either");
+        if (std::string(row.preset) == "wifi") {
+            const uint64_t worst = std::max(r.reports[0].framesTotal, r.reports[1].framesTotal);
+            CHECK_MSG(!proofFault(setup, r, StallBounds{worst - 1, ~uint64_t(0)}).empty(), "the bounds can fail: one frame under the worst count is a fault");
+        }
     }
 }
 
@@ -2789,6 +2858,8 @@ void runTests() {
 
     testTheSimulationNeverAdvancesWithoutEveryPlayersInputOnEveryPreset();
     testTheProofHoldsWhenTheMachinesRunAtOtherRatesAndTheirClocksDisagree();
+    testARunThatBeginsPastTheProvidersWindowCostsOneCountedStallFrame();
+    testTheProofHoldsWhenTheLinksArePumpedOnlyByTheTrafficThroughThem();
     testThreePlayersOnABadLinkAgreeOnEveryTick();
     testLockstepRunsAtThePaceOfTheSlowestMachineSkippingNoTickAndWritingTimeOff();
     testTheControlADamagedInputIsCaughtByTheOracleAndByTheOtherPlayer();
@@ -2800,4 +2871,4 @@ void runTests() {
 
 // S26, round 2, steps 3 and 4: 4,818 checks (GCC 13.3 and Clang 18.1.3, Release, both measured; step 3 alone was 273). Nothing in the suite depends on the machine or the configuration: every case runs on a
 // VirtualTime and the suite's own generator, and the proof runs are integers and the pacer's one float, which the two compilers agree on (the `[netlink]` lines of the two are byte for byte equal).
-TEST_MAIN("test_netlink", 4848)
+TEST_MAIN("test_netlink", 4889)
