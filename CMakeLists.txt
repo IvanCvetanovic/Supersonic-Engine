@@ -694,6 +694,9 @@ if (WIN32)
     # ships with Windows - so recorded audio in a compressed format costs no
     # third-party dependency either.
     target_link_libraries(SupersonicCore PRIVATE xaudio2 ole32 mfplat mfreadwrite mfuuid)
+    # Winsock (S26, round 3): the UDP transport's socket calls. A system library like the ones above, so a game that builds the engine as a subproject on Windows gains an unused link and nothing
+    # is opened until it constructs a UdpTransport (SocketRuntime, core/net/UdpTransport.cpp, owns WSAStartup and WSACleanup). PRIVATE like them: a static library still forwards it to what links it.
+    target_link_libraries(SupersonicCore PRIVATE ws2_32)
 elseif (UNIX AND NOT APPLE AND NOT ANDROID)
     find_path(ALSA_INCLUDE_DIR alsa/asoundlib.h)
     find_library(ALSA_LIBRARY NAMES asound)

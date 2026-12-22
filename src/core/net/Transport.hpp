@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace Supersonic::Net {
@@ -22,6 +23,46 @@ struct Address {
 // 127.0.0.1.
 constexpr uint32_t kLoopbackHost = 0x7F000001u;
 
+// "a.b.c.d:port" and back, for a command line, a port file and a log line. Pure text: nothing here touches a socket. ParseAddress is strict (four decimal fields of at most three digits and
+// each at most 255, one colon, a port of 0 to 65535 in at most five digits, nothing else, no spaces) and leaves `out` alone on a failure.
+inline std::string FormatAddress(const Address& address) {
+    return std::to_string((address.host >> 24) & 0xFFu) + "." + std::to_string((address.host >> 16) & 0xFFu) + "." + std::to_string((address.host >> 8) & 0xFFu) + "." +
+           std::to_string(address.host & 0xFFu) + ":" + std::to_string(address.port);
+}
+
+inline bool ParseAddress(const std::string& text, Address& out) {
+    uint32_t host = 0;
+    size_t i = 0;
+    for (int field = 0; field < 4; ++field) {
+        size_t digits = 0;
+        uint32_t value = 0;
+        while (i < text.size() && text[i] >= '0' && text[i] <= '9' && digits < 3) {
+            value = value * 10 + static_cast<uint32_t>(text[i] - '0');
+            ++i;
+            ++digits;
+        }
+        if (digits == 0 || value > 255) return false;
+        host = (host << 8) | value;
+        if (field < 3) {
+            if (i >= text.size() || text[i] != '.') return false;
+            ++i;
+        }
+    }
+    if (i >= text.size() || text[i] != ':') return false;
+    ++i;
+    size_t digits = 0;
+    uint32_t port = 0;
+    while (i < text.size() && text[i] >= '0' && text[i] <= '9' && digits < 5) {
+        port = port * 10 + static_cast<uint32_t>(text[i] - '0');
+        ++i;
+        ++digits;
+    }
+    if (digits == 0 || port > 65535 || i != text.size()) return false;
+    out.host = host;
+    out.port = static_cast<uint16_t>(port);
+    return true;
+}
+
 struct Datagram {
     Address from;
     std::vector<uint8_t> bytes;
@@ -36,6 +77,8 @@ struct TransportCounters {
     uint64_t refused{0};         // Send said false: empty or larger than kMaxDatagramBytes
     uint64_t droppedNoRoute{0};  // sent to an address nobody has: UDP says it was sent, and so does Send
     uint64_t droppedFull{0};     // arrived at an inbox that had no room
+    uint64_t droppedInvalid{0};  // a socket received an empty datagram or one over kMaxDatagramBytes, which no sender of this engine makes (UdpTransport; the in-memory transports never count it)
+    uint64_t errors{0};          // the operating system failed a send or a receive for a reason that is not "nothing there" (UdpTransport; the in-memory transports never count it)
 };
 
 class Transport {

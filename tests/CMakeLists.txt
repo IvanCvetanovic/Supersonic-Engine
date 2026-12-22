@@ -48,6 +48,10 @@ set_tests_properties(test_netwire PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC
 # WORKING_DIRECTORY: its source-text case reads the files of src/core/net, which resolve against the repository root.
 add_engine_test(test_netlink)
 set_tests_properties(test_netlink PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The network's real edges (S26, round 3, step 5): the wall clock, the UDP socket on 127.0.0.1 (port 0, never another address), the demultiplexer, the reliable ordered channel and the handshake.
+# SKIP_RETURN_CODE 77: a machine that cannot open a UDP socket (no network namespace, no permission) ends the suite Skipped by the line of each socket case, never as a pass. Every wait in it is bounded.
+add_engine_test(test_netsock)
+set_tests_properties(test_netsock PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_contacts)
 add_engine_test(test_sat)
 add_engine_test(test_raycast)

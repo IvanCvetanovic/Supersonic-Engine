@@ -1142,6 +1142,22 @@ std::vector<std::string> forbiddenTokens() {
             "this_thread", "<thread>", "<ctime>", "<time.h>", "std::time", "<mutex>", "<atomic>", "socket", "<winsock", "<sys/"};
 }
 
+// What no file may name, the exemptions below or not: a thread is never CREATED in the network code (so nothing is added to the tsan list and no thread's timing reaches a tick). `<thread>` and
+// `this_thread` are allowed to the one file that sleeps, for `sleep_for`; making a thread is none of its business.
+std::vector<std::string> neverTokens() {
+    return {"std::thread", "std::jthread", "std::async", "pthread", "_beginthread", "CreateThread", "<future>", "std::condition_variable", "<condition_variable>"};
+}
+
+// THE TWO EXEMPTIONS (S26, round 3): the wall-time source reads a clock and sleeps, and is the ONE file of the folder that may; the UDP transport names a socket and Winsock and its system headers,
+// and is the one that may. Each is exempt from its own category only: WallTime names no socket and UdpTransport no clock, which is the claim ("the wall clock may only decide WHEN a tick runs,
+// and a socket is drained once per frame") put where a scan can hold it. A new file of the folder that wants either is a decision for this table, with a reason.
+std::vector<std::string> allowedTokensOf(const std::string& file) {
+    if (file == "WallTime.cpp") return {"chrono", "steady_clock", "sleep", "this_thread", "<thread>"};
+    if (file == "UdpTransport.cpp") return {"socket", "<winsock", "<sys/"};
+    if (file == "UdpTransport.hpp") return {"socket"};
+    return {};
+}
+
 // `text` without its line and block comments.
 std::string withoutComments(const std::string& text) {
     std::string out;
@@ -1158,9 +1174,14 @@ std::string withoutComments(const std::string& text) {
     return out;
 }
 
-std::string firstForbidden(const std::string& text) {
+// The first token `text` names that it may not, or empty: the forbidden ones less `allowed`, then the ones nobody may.
+std::string firstForbidden(const std::string& text, const std::vector<std::string>& allowed = {}) {
     const std::string code = withoutComments(text);
-    for (const std::string& token : forbiddenTokens())
+    for (const std::string& token : forbiddenTokens()) {
+        if (std::find(allowed.begin(), allowed.end(), token) != allowed.end()) continue;
+        if (code.find(token) != std::string::npos) return token;
+    }
+    for (const std::string& token : neverTokens())
         if (code.find(token) != std::string::npos) return token;
     return {};
 }
@@ -1175,6 +1196,18 @@ void testTheWireCodeHasNoClockNoThreadAndNoSocket() {
     CHECK_TEXT(firstForbidden("// no std::chrono and no socket here\nint x; /* sleep */ int y;"), "");   // a comment is not code
     CHECK_TEXT(firstForbidden("int x; // fine\nauto t = std::chrono::steady_clock::now();"), "chrono");
     CHECK_TEXT(firstForbidden("#include <thread>\nvoid f() {}"), "<thread>");
+    // The exemptions are of their own category only: a clock is allowed to the clock's file and a socket is not, a socket to the socket's and a clock is not, and a thread to nobody.
+    CHECK_TEXT(firstForbidden("auto t = std::chrono::steady_clock::now();", allowedTokensOf("WallTime.cpp")), "");
+    CHECK_TEXT(firstForbidden("std::this_thread::sleep_for(x);", allowedTokensOf("WallTime.cpp")), "");
+    CHECK_TEXT(firstForbidden("int s = ::socket(AF_INET, SOCK_DGRAM, 0);", allowedTokensOf("WallTime.cpp")), "socket");
+    CHECK_TEXT(firstForbidden("int s = ::socket(AF_INET, SOCK_DGRAM, 0);\n#include <sys/socket.h>\n#include <winsock2.h>", allowedTokensOf("UdpTransport.cpp")), "");
+    CHECK_TEXT(firstForbidden("auto t = std::chrono::steady_clock::now();", allowedTokensOf("UdpTransport.cpp")), "chrono");
+    CHECK_TEXT(firstForbidden("QueryPerformanceCounter(&c);", allowedTokensOf("UdpTransport.cpp")), "QueryPerformance");
+    CHECK_TEXT(firstForbidden("std::thread t(f);", allowedTokensOf("WallTime.cpp")), "std::thread");
+    CHECK_TEXT(firstForbidden("std::thread t(f);", allowedTokensOf("UdpTransport.cpp")), "std::thread");
+    CHECK_TEXT(firstForbidden("auto f = std::async(g);"), "std::async");
+    CHECK_TEXT(firstForbidden("// std::thread is not used here\nint x;", allowedTokensOf("WallTime.cpp")), "");
+    CHECK(allowedTokensOf("LockstepSession.cpp").empty() && allowedTokensOf("WallTime.hpp").empty() && allowedTokensOf("Transport.hpp").empty());
 
     // The provider's two files are scanned too (S26 review: the card said "the provider reads no wall clock" and this scan looked only at src/core/net): the queue a round-2 ring pushes
     // into is where a clock would be tempting (an arrival time, a timeout on a missing tick), and the lockstep claim is that nothing but the tick count decides what a tick is handed.
@@ -1201,16 +1234,16 @@ void testTheWireCodeHasNoClockNoThreadAndNoSocket() {
             std::stringstream text;
             text << in.rdbuf();
             CHECK_MSG(!text.str().empty(), name + " was not read");
-            const std::string bad = firstForbidden(text.str());
-            CHECK_MSG(bad.empty(), name + " names '" + bad + "': a clock, a thread or a socket in the wire code, where only the UDP transport's own file may have one");
+            const std::string bad = firstForbidden(text.str(), allowedTokensOf(name));
+            CHECK_MSG(bad.empty(), name + " names '" + bad + "': a clock, a thread or a socket in the wire code, where only WallTime.cpp may read a clock and sleep, only the UDP transport's files may name a socket, and no file may make a thread");
             ++files;
         }
     }
     CHECK_MSG(listed, "src/core/net was not found: this suite runs from the repository root");
     // The wire's own files, so a scan of an empty folder cannot pass: BitStream, Transport, LoopbackTransport, TickCommand, LinkSimulator, NetClock, SyncPacket and LockstepSession, with their sources
-    // (Transport.hpp has none): eight headers and seven sources, FIFTEEN. The scan's check count is the floor below; this says how many files it must have seen, so that a scan that stopped reading
+    // (Transport.hpp has none): eight headers and seven sources, FIFTEEN; round 3 adds WallTime and UdpTransport (a header and a source each: nineteen). The scan's check count is the floor below; this says how many files it must have seen, so that a scan that stopped reading
     // most of the folder (the extension test, the directory walk) cannot pass on the few files it still reads. A later round that adds a file raises it.
-    CHECK_MSG(files >= 15, "the scan read " + std::to_string(files) + " files of src/core/net, fewer than the fifteen it holds");
+    CHECK_MSG(files >= 19, "the scan read " + std::to_string(files) + " files of src/core/net, fewer than the nineteen it holds");
 }
 
 void runTests() {
