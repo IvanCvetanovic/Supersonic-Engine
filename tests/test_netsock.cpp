@@ -1452,6 +1452,24 @@ void testEveryHandshakeMessageIsTheseBytesAndHasOneEncoding() {
     m = welcome;
     m.slot = 5;
     CHECK_MSG(!EncodeHandshakeMessage(m, out), "a slot that is not below the count");
+    m = pong;
+    m.t0 = NetClock::kMaxMicros;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a Pong whose t0 is not a time");
+    m = pong;
+    m.t1 = NetClock::kMaxMicros;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a Pong whose t1 is not a time");
+    m = pong;
+    m.t2 = NetClock::kMaxMicros;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a Pong whose t2 is not a time");
+    m = report;
+    m.rtt = NetClock::kMaxMicros;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a Report whose round trip is not a time");
+    m = report;
+    m.jitter = NetClock::kMaxMicros;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a Report whose jitter is not a time");
+    m = start;
+    m.startAtHost = NetClock::kMaxMicros;
+    CHECK_MSG(!EncodeHandshakeMessage(m, out), "a Start whose instant is not a time");
     m = ping;
     m.t0 = NetClock::kMaxMicros;
     CHECK_MSG(!EncodeHandshakeMessage(m, out), "a time that is not a time");
@@ -1687,6 +1705,7 @@ void testAHostThatIsHandedGarbageAndOutOfOrderMessagesByAJoinerIgnoresThemExactl
     CHECK_MSG(welcomes == 1, "one Welcome, however many Hellos: " + std::to_string(welcomes));
     CHECK_MSG(pongs == 1 && pongOf == 22, "one Pong, for the Ping that came after the Hello (the one before it got none): " + std::to_string(pongs));
     CHECK_MSG(starts == 1, "and the start: " + std::to_string(starts));
+    CHECK_MSG(rig.host->Result().peers.size() == 2 && rig.host->Result().peers[1] == rig.ends[1]->LocalAddress(), "and the joiner is still slot 1 in the table after its second Hello");
     CHECK_MSG(rig.host->Ignored() == 2, "the host counted the message it could not read and the one only a host sends, and nothing else: " + std::to_string(rig.host->Ignored()));
     CHECK_MSG(rig.host->Result().rttMicros == 1000 && rig.host->Result().jitterMicros == 7, "and planned the start from the joiner's first report, not the early one or the repeat: " + std::to_string(rig.host->Result().rttMicros) +
                                                                                               " and " + std::to_string(rig.host->Result().jitterMicros));
@@ -1770,6 +1789,7 @@ void testAStartThatCannotBeSaidFailsTheHostWithASentence() {
     const bool failed = rig.runUntil([&] { return rig.host->State() == HandshakeState::Failed; }, 30000000);
     CHECK_MSG(failed && contains(rig.host->Failure(), "start could not be said"), "the host fails with the sentence: '" + rig.host->Failure() + "'");
     CHECK_MSG(client.State() == HandshakeState::Running, "and the joiner was never told a start");
+    CHECK_MSG(client.Channel().Counters().messagesDelivered == 9, "nothing at all was sent to it after its last Pong (a Welcome and eight Pongs, and not an empty message): " + std::to_string(client.Channel().Counters().messagesDelivered));
 }
 
 void testAScriptedHostThatSendsWhatItShouldNotIsIgnoredOrRefusedByTheJoiner() {
@@ -2273,7 +2293,7 @@ void runTests() {
 
 } // namespace
 
-// S26, round 3, step 5: 566,615 checks with a socket on 127.0.0.1 and 566,098 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
+// S26, round 3, step 5: 566,623 checks with a socket on 127.0.0.1 and 566,106 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
 // with no socket must still run every check it can), GCC 13.3 Release. (1,677 and 1,162 after the clock, the address text and the sockets, 563,365 and 562,850 after the reliable packet, channel and
 // demux, whose every-prefix and every-bit loops are most of the count; the handshake and the cases the two mutation runs and the sweep asked for are the rest.)
-TEST_MAIN("test_netsock", 566098)
+TEST_MAIN("test_netsock", 566106)
