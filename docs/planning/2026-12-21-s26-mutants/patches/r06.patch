@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..ee8a16a 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -182,7 +182,7 @@ bool LinkSimulator::Send(const Address& to, const uint8_t* data, size_t size) {
+     uint64_t delay = saturatingAdd(m_profile.latencyMicros, upTo(drawJitter, m_profile.jitterMicros));
+     if (chanceOf(drawReorder, m_profile.reorderPpm)) {
+         delay = saturatingAdd(delay, m_profile.reorderDelayMicros);
+-        ++m_link.reordered;
++        if (m_profile.reorderDelayMicros != 0) ++m_link.reordered;
+     }
+     hold(saturatingAdd(leaves, delay), to, data, size);
+ 
