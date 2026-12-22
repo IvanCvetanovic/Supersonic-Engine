@@ -44,6 +44,10 @@ set_tests_properties(test_assetwatcher PROPERTIES WORKING_DIRECTORY "${SUPERSONI
 # WORKING_DIRECTORY: its source-text case reads the files of src/core/net, which resolve against the repository root.
 add_engine_test(test_netwire)
 set_tests_properties(test_netwire PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The network's links and its input exchange (S26, round 2): the bad-link simulator with its pinned presets, network time, the input ring and stalls. CPU only, no device, no socket, no clock.
+# WORKING_DIRECTORY: its source-text case reads the files of src/core/net, which resolve against the repository root.
+add_engine_test(test_netlink)
+set_tests_properties(test_netlink PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_contacts)
 add_engine_test(test_sat)
 add_engine_test(test_raycast)
