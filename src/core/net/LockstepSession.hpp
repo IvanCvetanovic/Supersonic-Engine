@@ -58,11 +58,18 @@ namespace Supersonic::Net {
 // OLDEST window [needed, needed + R - 1] once per `resendMicros`, so a long loss still closes. A window that does not fit a datagram is cut (the newest window keeps its newest ticks, the oldest
 // its oldest). The peer's ack comes back in a SyncPacket (ack and clock samples in one datagram), sent when an ack has advanced (at most once per `ackMicros`) and at least every `syncMicros`.
 // Local payloads are kept until every peer has acked them, which is also the flow control: PushLocal fails when the stream is a ring ahead of the slowest ack.
+//
+// THE PATH'S MTU IS NOT KNOWN TO THE SESSION, which cuts a window to kMaxDatagramBytes (1,200) and to nothing smaller. A path whose MTU is below the datagram a window needs (a LinkProfile's `mtuBytes`; a
+// real path's, round 3) drops every such window, and a game whose payload times redundancy does not fit it never completes a tick: the window is about 16 bytes plus one length byte and the payload for each
+// of its `redundancy` ticks (the proof's one-byte payloads at 16 ticks are about 50 bytes), so size the two against the path, or lower `redundancy`.
+//
+// THE ECHO of the clock exchange is the newest sync the peer sent, by the peer's own stamp. A stamp that is not a time (past NetClock::kMaxMicros) is never the newest, so one such sync cannot pin the echo;
+// a peer whose clock is set back INSIDE the range is, by that rule, not echoed until it passes the old stamp (held, not repaired: a clock is monotonic and a peer that starts over is a new session).
 
 struct LockstepConfig {
     uint8_t localSlot{0};
     uint8_t playerCount{2};                  // 2 to 16
-    uint64_t startTick{0};                   // the RUN tick at which the first networked input is needed (the agreed start)
+    uint64_t startTick{0};                   // the RUN tick at which the first networked input is needed (the agreed start). At 1,024 or more it costs ONE stall frame (counted) at the start: see composeRefused
     uint32_t inputDelayTicks{2};             // 0 to kMaxInputDelayTicks
     uint32_t redundancy{16};                 // payloads in a window, 1 to kMaxRedundancy
     uint32_t protocolId{kDefaultProtocolId};
@@ -101,7 +108,9 @@ struct LockstepCounters {
     uint64_t ticksAhead{0};           // past the ring's window
     uint64_t ticksBeforeStart{0};
     uint64_t composed{0};             // ticks pushed to the provider
-    uint64_t composeRefused{0};       // pushes the provider refused (a window that was full: tried again at the next Pump)
+    uint64_t composeRefused{0};       // pushes the provider refused, tried again at every Pump. A tick below the provider's floor or already queued there, or one past its window of 1,024: and a provider that
+                                      // has not yet been asked for a tick has its window at 0, so a run that begins at a start tick of 1,024 or more is refused until the driver's first BeginTick (a
+                                      // refusal moves the window to that tick), which is one frame that the report counts as stalled
     uint64_t localPushed{0};
     uint64_t localRefused{0};         // PushLocal answered false
     uint64_t inputPacketsSent{0};
@@ -144,10 +153,10 @@ public:
 
     // Whether every player's payload for `tick` is held, or the tick has already been composed.
     bool Complete(uint64_t tick) const;
-    // The lowest tick not yet composed; and, per remote slot, the lowest tick of theirs not yet held contiguously (the ack that goes out).
+    // The lowest tick not yet composed; and, per REMOTE slot, the lowest tick of theirs not yet held contiguously (the ack that goes out). The local slot's entry is not kept: it reads startTick.
     uint64_t ComposedThrough() const { return m_floor; }
     uint64_t NextNeeded(uint8_t slot) const { return slot < m_nextNeeded.size() ? m_nextNeeded[slot] : 0; }
-    // What a peer has acked of this player's stream.
+    // What a REMOTE peer has acked of this player's stream (the local slot's entry is not kept either: it reads startTick). NextLocalTick() is where this player's own stream stands.
     uint64_t PeerAck(uint8_t slot) const { return slot < m_peerAck.size() ? m_peerAck[slot] : 0; }
 
     const StallReport& Report() const { return m_report; }
@@ -205,7 +214,7 @@ private:
     std::string m_problem;
 
     std::vector<std::vector<Cell>> m_ring;      // [slot][tick % kRingTicks]
-    std::vector<uint64_t> m_nextNeeded;         // per slot: the lowest tick not yet held contiguously (the local slot's is m_localNext)
+    std::vector<uint64_t> m_nextNeeded;         // per slot: the lowest tick not yet held contiguously (the local slot's entry is never updated or read: it stays at startTick, and the local stream is m_localBase to m_localNext)
     std::vector<uint64_t> m_peerAck;            // per slot: what that peer has acked of this player's stream
     std::vector<Peer> m_peers;
     std::vector<NetClock> m_clocks;

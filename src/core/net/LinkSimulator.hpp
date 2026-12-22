@@ -21,6 +21,12 @@ namespace Supersonic::Net {
 // NOTHING IN A DECISION IS A FLOAT AND NOTHING IS A LIBRARY'S. A probability is parts per million, a time is microseconds, and the generator is SplitMix64 written out below (never
 // `std::uniform_*`, whose output is implementation-defined), so a seed gives the same drops, the same delays and the same duplicates on every compiler and every platform.
 
+// WHEN A DATAGRAM ARRIVES DEPENDS ON HOW OFTEN THE LINK IS PUMPED, and WHAT BECOMES OF IT DOES NOT. Every decision (dropped, doubled, delayed, by how much, in which order) is a function of the seed, the profile
+// and the sends alone. But a held datagram is handed to the inner transport at the first Pump() at or after its release time, and the inner transport stamps ITS OWN latency from that moment: a link pumped only
+// by the traffic through it (Receive pumps first; Send pumps after it has held a datagram, and a datagram it drops does not pump) rounds every delay up to the gap between its calls. The pinned hashes look at
+// the link every millisecond, and test_netlink's proof pumps every link every millisecond from outside the session, which is the cadence its stall bounds are measured at; a leg of its own runs with no outside
+// pump and has bounds of its own. A game that wants the delays it asked for pumps the link at least as often as it wants them exact.
+
 // SplitMix64: the generator that seeds xoshiro, one 64-bit state, a full period, no bad seed. The numbers it gives are the reference implementation's (test_netlink holds the first outputs of two seeds).
 class NetRandom {
 public:
@@ -62,7 +68,16 @@ struct LinkProfile {
     // A datagram of more than this many bytes never arrives (counted, and `Send` still says true, as for a datagram lost on any path). 0 is no limit beyond kMaxDatagramBytes.
     uint32_t mtuBytes{0};
 
-    // The named profiles: perfect, lan, broadband, wifi, mobile, congested, hostile (README.md has the table). False and `out` untouched for another name.
+    // The named profiles (microseconds, parts per million and bytes; a blank is off). False and `out` untouched for another name. The same values are in the Python model
+    // docs/planning/2026-12-21-s26-mutants/link_model.py, and test_netlink pins what each delivers.
+    //   name        latency  jitter     loss  burst in/out ppm   duplicate  reorder ppm, delay   bytes/s  queue    mtu
+    //   perfect
+    //   lan            1000     500
+    //   broadband     15000    5000     5000                           1000
+    //   wifi          20000   20000    10000     5000 / 300000         2000     10000, 30000
+    //   mobile        60000   30000    20000    10000 / 200000         5000     20000, 50000      64000  300000
+    //   congested    100000   50000    50000    20000 / 100000        10000     30000, 80000      16000  250000
+    //   hostile      150000  100000   100000    40000 /  80000        20000     50000, 120000      8000  400000    576
     static bool Named(const std::string& name, LinkProfile& out);
     static std::vector<std::string> PresetNames();
 };
@@ -77,7 +92,7 @@ struct LinkCounters {
     uint64_t droppedLoss{0};
     uint64_t droppedBandwidth{0};
     uint64_t duplicated{0};        // extra copies made
-    uint64_t reordered{0};         // datagrams given the reorder delay
+    uint64_t reordered{0};         // datagrams chosen for the reorder delay (counted even when the profile's delay is 0, which moves nothing)
     uint64_t burstsEntered{0};     // times the chain moved to Bad
     uint64_t released{0};          // handed to the inner transport (copies included)
     uint64_t bytesReleased{0};
@@ -96,7 +111,8 @@ public:
     // sent, received, bytes and refused are the simulator's own; droppedNoRoute and droppedFull are the inner transport's, which is where those happen.
     const TransportCounters& Counters() const override;
 
-    // Hands the inner transport every held datagram whose release time the clock has reached, in (release time, send order). Send and Receive call it; a game that only sends calls it too.
+    // Hands the inner transport every held datagram whose release time the clock has reached, in (release time, send order). Receive calls it first and Send calls it after holding a datagram (a dropped one
+    // does not); a game that only sends calls it too. See "WHEN A DATAGRAM ARRIVES" above.
     void Pump();
 
     const LinkCounters& Link() const { return m_link; }

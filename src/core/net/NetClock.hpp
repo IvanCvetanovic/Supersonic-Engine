@@ -47,13 +47,15 @@ public:
     uint64_t JitterMicros() const;
 
     size_t Samples() const { return m_count; }        // in the window now
-    uint64_t Accepted() const { return m_accepted; }  // ever
-    uint64_t Refused() const { return m_refused; }
+    uint64_t Accepted() const { return m_accepted; }  // ever (Reset does not take them back)
+    uint64_t Refused() const { return m_refused; }    // ever
 
-    // The other machine's time of my `local`, and my time of its `remote`, by the estimated offset; clamped to 0 below and to kMaxMicros above (a time is never negative and never wraps).
+    // The other machine's time of my `local`, and my time of its `remote`, by the estimated offset; clamped to 0 below and to kMaxMicros above (a time is never negative and never wraps). WITHOUT an
+    // estimate (no sample yet, or after Reset) the offset is 0 and both are the identity: the number comes back as it was given, UNCLAMPED, so a number past kMaxMicros is returned whole.
     uint64_t RemoteFromLocal(uint64_t local) const;
     uint64_t LocalFromRemote(uint64_t remote) const;
 
+    // Forgets the samples (the estimate, the jitter and Samples() go back to nothing). Accepted() and Refused() count the clock's whole life and are KEPT.
     void Reset();
 
 private:

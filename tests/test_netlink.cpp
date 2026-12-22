@@ -710,7 +710,8 @@ void testPresetsAreNamedAndPerfectIsTheDefault() {
     CHECK(perfect.latencyMicros == fresh.latencyMicros && perfect.jitterMicros == fresh.jitterMicros && perfect.lossPpm == fresh.lossPpm && perfect.burstEnterPpm == fresh.burstEnterPpm &&
           perfect.burstExitPpm == fresh.burstExitPpm && perfect.burstLossPpm == fresh.burstLossPpm && perfect.duplicatePpm == fresh.duplicatePpm && perfect.reorderPpm == fresh.reorderPpm &&
           perfect.reorderDelayMicros == fresh.reorderDelayMicros && perfect.bytesPerSecond == fresh.bytesPerSecond && perfect.maxQueueMicros == fresh.maxQueueMicros && perfect.mtuBytes == fresh.mtuBytes);
-    // The MTU is observable only through a datagram bigger than it, which no pinned stream sends: held here (only the worst link has one, and it is the IPv6 minimum less a margin that fits the engine's 576).
+    // The MTU is observable only through a datagram bigger than it, which no pinned stream sends: held here (only the worst link has one: 576 bytes, the classic IPv4 minimum, which is under the 1,200 a
+    // datagram of the engine may be, so a window of a session that does not fit it is lost whole: LockstepSession.hpp).
     for (const std::string& name : expected) {
         LinkProfile p;
         LinkProfile::Named(name, p);
@@ -1204,6 +1205,8 @@ static void testTheEstimateIsTheSampleWithTheLeastRoundTrip() {
 
     clock.Reset();
     CHECK_MSG(!clock.HasEstimate() && clock.Samples() == 0 && clock.RttMicros() == 0 && clock.OffsetMicros() == 0, "Reset forgets the window");
+    CHECK_MSG(clock.Accepted() == 4 + NetClock::kWindow && clock.Refused() == 0, "while the counts are of the clock's whole life and survive it");
+    CHECK_MSG(clock.RemoteFromLocal(~uint64_t(0)) == ~uint64_t(0) && clock.LocalFromRemote(5) == 5, "and a clock that has forgotten knows nothing: the identity again, unclamped");
     // ... and starts the next one from its first place: a window that began where the last one stopped would be read from the wrong end (the jitter reads the window from its first place).
     NetClock again;
     for (int i = 0; i < 5; ++i) CHECK(again.AddSample(symmetricSample(1000 + i * 100, 400, 0)));
@@ -1956,6 +1959,121 @@ static void testTheEchoIsTheNewestSyncAnOlderOneArrivingLaterChangesNothing() {
     CHECK_MSG(!d.syncs.empty() && d.syncs.back().echoSentAt == 3000, "a newer sync is the one echoed");
 }
 
+static void testADoubledSyncKeepsTheReceiveTimeOfItsFirstArrival() {
+    // A link that doubles a datagram delivers the same sync twice, the copy a little later. The echo says when the sync ARRIVED, and the peer reads its round trip from that: the first arrival is
+    // the true one, and the copy must not move it (the same stamp is not newer than itself).
+    Table t(2, [](LockstepConfig& c) { c.syncMicros = 5000; });
+    t.advance(100);
+    t.sync(1, 1, 0, 2000);
+    t.pump(0);
+    t.advance(600);
+    t.sync(1, 1, 0, 2000);
+    t.pump(0);
+    t.advance(5000);
+    t.pump(0);
+    const Drained d = drain(*t.ep[1]);
+    CHECK_MSG(t.c().syncPackets == 2, "both copies were taken");
+    CHECK_MSG(!d.syncs.empty() && d.syncs.back().hasEcho && d.syncs.back().echoSentAt == 2000 && d.syncs.back().echoRecvAt == 100,
+              "the echo names the sync's stamp and the time of its FIRST arrival (100), not the copy's (700)");
+}
+
+static void testASyncComesAtLeastEverySyncInterval() {
+    // The boundary of the interval, exactly: nothing a microsecond before it, a sync at it. (The ack, the resend and the gap intervals each have theirs.) No ack is wanted and nothing is unacked, so the
+    // sync interval is the only thing that sends.
+    Table t(2, [](LockstepConfig& c) { c.syncMicros = 10000; c.ackMicros = 10000000; c.resendMicros = 10000000; });
+    t.pump(0);
+    CHECK_MSG(drain(*t.ep[1]).syncs.size() == 1, "the first sync goes out at once");
+    t.advance(9999);
+    t.pump(0);
+    CHECK_MSG(drain(*t.ep[1]).syncs.empty(), "9,999 us on: not yet");
+    t.advance(1);
+    t.pump(0);
+    CHECK_MSG(drain(*t.ep[1]).syncs.size() == 1, "and at 10,000 us exactly: the next one");
+}
+
+static void testAStampThatIsNotATimeCannotPinTheEcho() {
+    // The echo is the NEWEST sync of the peer's, so a stamp nothing can be newer than would hold it for ever: one sync with a sentAt of 2^64 - 1 (a peer that is faulty or whose clock jumped), and the
+    // peer's clock would take no sample again, since every echo it was given names a time it refuses. A stamp past NetClock::kMaxMicros is not a time, and is not an echo.
+    Table t(2, [](LockstepConfig& c) { c.syncMicros = 5000; });
+    t.advance(100);
+    t.sync(1, 1, 0, 2000);
+    t.pump(0);
+    t.advance(100);
+    t.sync(1, 1, 0, ~uint64_t(0));
+    t.pump(0);
+    t.advance(5000);
+    t.pump(0);
+    Drained d = drain(*t.ep[1]);
+    CHECK_MSG(!d.syncs.empty() && d.syncs.back().hasEcho && d.syncs.back().echoSentAt == 2000 && d.syncs.back().echoRecvAt == 100, "the stamp that is not a time was not echoed: the echo is still the sync before it");
+    t.advance(100);
+    t.sync(1, 1, 0, 3000);
+    t.pump(0);
+    t.advance(5000);
+    t.pump(0);
+    d = drain(*t.ep[1]);
+    CHECK_MSG(!d.syncs.empty() && d.syncs.back().echoSentAt == 3000, "and a real, newer sync is echoed after it: nothing was pinned");
+    CHECK_MSG(t.c().syncPackets == 3, "the stamp's own sync was taken (its ack counts), only its stamp was not");
+
+    // The first sync of a peer being the bad one leaves no echo at all, and the next real one is the first.
+    Table u(2, [](LockstepConfig& c) { c.syncMicros = 5000; });
+    u.advance(100);
+    u.sync(1, 1, 0, ~uint64_t(0));
+    u.pump(0);
+    u.advance(5000);
+    u.pump(0);
+    Drained e = drain(*u.ep[1]);
+    CHECK_MSG(!e.syncs.empty() && !e.syncs.back().hasEcho, "a first sync whose stamp is not a time is echoed with nothing");
+    u.advance(100);
+    u.sync(1, 1, 0, 1000);
+    u.pump(0);
+    u.advance(5000);
+    u.pump(0);
+    e = drain(*u.ep[1]);
+    CHECK_MSG(!e.syncs.empty() && e.syncs.back().hasEcho && e.syncs.back().echoSentAt == 1000, "and the first real one is echoed");
+
+    // The edge itself: 2^60 is the largest time a clock sample may hold, so it is one; one more is not.
+    Table v(2, [](LockstepConfig& c) { c.syncMicros = 5000; });
+    v.advance(100);
+    v.sync(1, 1, 0, NetClock::kMaxMicros);
+    v.pump(0);
+    v.advance(5000);
+    v.pump(0);
+    Drained f = drain(*v.ep[1]);
+    CHECK_MSG(!f.syncs.empty() && f.syncs.back().hasEcho && f.syncs.back().echoSentAt == NetClock::kMaxMicros, "a stamp of exactly kMaxMicros is a time");
+    Table w(2, [](LockstepConfig& c) { c.syncMicros = 5000; });
+    w.advance(100);
+    w.sync(1, 1, 0, NetClock::kMaxMicros + 1);
+    w.pump(0);
+    w.advance(5000);
+    w.pump(0);
+    f = drain(*w.ep[1]);
+    CHECK_MSG(!f.syncs.empty() && !f.syncs.back().hasEcho, "a stamp one past it is not");
+}
+
+static void testAPeerClockSetBackInRangeHoldsTheEchoUntilItPassesTheOldStamp() {
+    // A LIMIT, MEASURED and not repaired: a stamp in range that is OLDER than the echo (a peer whose clock was set back, or one that started over at the same address) is what a late datagram
+    // looks like, and is not echoed until the peer's clock passes the old one. The clock is monotonic by contract (core/net/Transport.hpp) and a peer that starts over is a new session (round 3's handshake).
+    // What it costs is the peer's own clock estimate going stale, which a run reads only at its start; no tick is affected.
+    Table t(2, [](LockstepConfig& c) { c.syncMicros = 5000; });
+    t.advance(100);
+    t.sync(1, 1, 0, 5000000);
+    t.pump(0);
+    for (const uint64_t sentAt : {1000ull, 1200ull, 1400ull}) {
+        t.advance(5000);
+        t.sync(1, 1, 0, sentAt);
+        t.pump(0);
+    }
+    Drained d = drain(*t.ep[1]);
+    CHECK_MSG(!d.syncs.empty() && d.syncs.back().hasEcho && d.syncs.back().echoSentAt == 5000000, "the echo is still the sync from before the clock was set back");
+    t.advance(5000);
+    t.sync(1, 1, 0, 5000001);
+    t.pump(0);
+    t.advance(5000);
+    t.pump(0);
+    d = drain(*t.ep[1]);
+    CHECK_MSG(!d.syncs.empty() && d.syncs.back().echoSentAt == 5000001, "and it is replaced the moment the peer's clock passes it");
+}
+
 static void testOneEchoIsOneSampleHoweverOftenItIsRepeated() {
     Table t(2);
     t.advance(10000);
@@ -2133,6 +2251,7 @@ static void testThePeersBeginTheAgreedStartWithinTheClockEstimatesError() {
 // before any datagram is sent: a pure function of (player, tick). Nothing here reads a wall clock, and a link's loss is a seed.
 
 constexpr float kProofTick = 1.0f / 60.0f;
+constexpr uint64_t kQuarterOfADayMicros = 6ull * 60 * 60 * 1000000;   // 21,600,000,000
 constexpr uint64_t kTickMicros = 16667;
 
 // The player's real input for a tick: never 0 (0 is what an empty payload, a neutral tick and a missing input all read as), so a world that ran on a placeholder cannot match.
@@ -2406,7 +2525,7 @@ void printProof(const char* what, const ProofSetup& setup, const ProofResult& r)
 }
 
 // The bounds, per preset, on a run of 600 ticks (ten seconds of game) by two players: the frames the run was stalled for, in all, and the longest single stall. MEASURED (GCC 13.3 and Clang 18.1.3,
-// Release, this seed) and stated with room: a change that costs a preset a quarter more stalling than that is a regression, and so is one that makes a stall longer than the bound.
+// Release, this seed) and stated with room (see the table below): a bound is a net for a REGRESSION OF HALF AGAIN, not a measurement, and a smaller one passes it.
 struct PresetBound {
     const char* preset;
     StallBounds bounds;
@@ -2455,7 +2574,8 @@ static void testTheSimulationNeverAdvancesWithoutEveryPlayersInputOnEveryPreset(
 }
 
 static void testTheProofHoldsWhenTheMachinesRunAtOtherRatesAndTheirClocksDisagree() {
-    // A machine at 30 frames a second (two ticks a frame), one at 100 (a tick every other frame), clocks that differ by a quarter of a day: the world is the same one.
+    // A machine at 30 frames a second (two ticks a frame), one at 100 (a tick every other frame), clocks that differ by a quarter of a day (six hours, which is past 2^32 microseconds, so a stamp that was
+    // cut to 32 bits anywhere would show): the world is the same one.
     // Measured worst of the two players (frames, longest): wifi 50 and 460 ms, mobile 56 and 360 ms, hostile 407 and 667 ms (at 100 frames a second a stall costs more frames).
     struct Rates { const char* preset; StallBounds bounds; };
     for (const Rates& rates : {Rates{"wifi", {80, 700000}}, Rates{"mobile", {90, 550000}}, Rates{"hostile", {610, 1000000}}}) {
@@ -2463,7 +2583,7 @@ static void testTheProofHoldsWhenTheMachinesRunAtOtherRatesAndTheirClocksDisagre
         ProofSetup setup;
         setup.preset = preset;
         setup.periods = {33333, 10000};
-        setup.clockOffsets = {0, 987654321};
+        setup.clockOffsets = {0, kQuarterOfADayMicros};
         setup.ticks = 400;
         const ProofResult r = runProof(setup);
         printProof("other rates and clocks", setup, r);
@@ -2489,11 +2609,11 @@ static void testThreePlayersOnABadLinkAgreeOnEveryTick() {
     }
 }
 
-static void testLockstepRunsAtThePaceOfTheSlowestMachineAndLosesNothingToIt() {
+static void testLockstepRunsAtThePaceOfTheSlowestMachineSkippingNoTickAndWritingTimeOff() {
     ProofSetup setup;
     setup.preset = "lan";
     setup.periods = {kTickMicros, 100000};   // the second machine draws 10 frames a second: the pacer's cap of 5 ticks a frame is 50 ticks a second
-    setup.delays = {2, 2};                   // and a frame can run at most 2 * delay + 1 ticks (the other's inputs reach delay ticks past my last, and mine delay past theirs): 5, the cap
+    setup.delays = {2, 2};                   // and a frame can run at most dA + dB + 1 ticks (the other's inputs reach dB ticks past its run and it may be dA ahead of mine): 5, the cap
     setup.ticks = 300;
     const ProofResult r = runProof(setup);
     printProof("a slow machine", setup, r);
@@ -2657,6 +2777,10 @@ void runTests() {
     testAnAckThatDidNotArriveIsAskedForAgainWhenTheSenderRepeatsItself();
     testATickTheSinkRefusesHoldsTheSessionAtThatTickAndIsCountedEveryTime();
     testTheEchoIsTheNewestSyncAnOlderOneArrivingLaterChangesNothing();
+    testADoubledSyncKeepsTheReceiveTimeOfItsFirstArrival();
+    testASyncComesAtLeastEverySyncInterval();
+    testAStampThatIsNotATimeCannotPinTheEcho();
+    testAPeerClockSetBackInRangeHoldsTheEchoUntilItPassesTheOldStamp();
     testOneEchoIsOneSampleHoweverOftenItIsRepeated();
     testAPumpTakesAtMostFiveHundredAndTwelveDatagramsWhateverIsWaiting();
 
@@ -2666,7 +2790,7 @@ void runTests() {
     testTheSimulationNeverAdvancesWithoutEveryPlayersInputOnEveryPreset();
     testTheProofHoldsWhenTheMachinesRunAtOtherRatesAndTheirClocksDisagree();
     testThreePlayersOnABadLinkAgreeOnEveryTick();
-    testLockstepRunsAtThePaceOfTheSlowestMachineAndLosesNothingToIt();
+    testLockstepRunsAtThePaceOfTheSlowestMachineSkippingNoTickAndWritingTimeOff();
     testTheControlADamagedInputIsCaughtByTheOracleAndByTheOtherPlayer();
     testTheControlASessionThatNeverRepeatsItselfStallsPastAnyBound();
     testWhileTheProviderRefusesThePacerOwesTimeAndACatchUpFrameRunsAtMostFiveTicks();
@@ -2676,4 +2800,4 @@ void runTests() {
 
 // S26, round 2, steps 3 and 4: 4,818 checks (GCC 13.3 and Clang 18.1.3, Release, both measured; step 3 alone was 273). Nothing in the suite depends on the machine or the configuration: every case runs on a
 // VirtualTime and the suite's own generator, and the proof runs are integers and the pacer's one float, which the two compilers agree on (the `[netlink]` lines of the two are byte for byte equal).
-TEST_MAIN("test_netlink", 4818)
+TEST_MAIN("test_netlink", 4848)

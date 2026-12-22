@@ -224,8 +224,9 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet, 
             peer.lastSampleEcho = packet.echoSentAt;
         }
     }
-    // What I echo back is the NEWEST sync of theirs (a datagram that arrives late must not take the echo back to an older one).
-    if (!peer.hasEcho || packet.sentAt > peer.echoSentAt) {
+    // What I echo back is the NEWEST sync of theirs (a datagram that arrives late must not take the echo back to an older one). A stamp that is not a time (past NetClock::kMaxMicros, which no clock
+    // sample may hold) is never the newest: nothing could be newer than 2^64 - 1, so one such sync would pin the echo for ever and the peer's clock would never take another sample.
+    if (packet.sentAt <= NetClock::kMaxMicros && (!peer.hasEcho || packet.sentAt > peer.echoSentAt)) {
         peer.hasEcho = true;
         peer.echoSentAt = packet.sentAt;
         peer.echoRecvAt = now;
