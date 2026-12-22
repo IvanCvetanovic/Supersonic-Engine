@@ -295,10 +295,10 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, as root, loopback 
 
 | Gate | What it showed |
 |---|---|
-| `test_netsock` | 566623 checks with a socket on `127.0.0.1`, 566106 with `SUPERSONIC_NETSOCK_SKIP_SOCKETS=1` (every socket case says NOT CHECKED and the suite exits 77): the smaller is the floor |
-| `test_netproof` | 15431 checks, 15098 with the real-UDP leg skipped; the same without the sample plugin beside the binary |
-| `test_netwire` | 361079 (its scan is per file and reads twenty-seven files of `src/core/net`) |
-| `tools/check.sh net` | 16 seconds: two processes, two behind a `wifi` `LinkSimulator`, three, the negative control (first difference exactly tick 150), and the controls of the judge and of the handshake; run three times in a row clean, after the two defects it found were fixed |
+| `test_netsock` | 566820 checks with a socket on `127.0.0.1`, 566819 where the system binds an address that is not its own, 566283 with `SUPERSONIC_NETSOCK_SKIP_SOCKETS=1` or with the loopback interface down (every socket case says NOT CHECKED and the suite exits 77): the smallest is the floor (the numbers of the round's first count, before its review pass, were 566623 and 566106) |
+| `test_netproof` | 15468 checks, 15131 with the real-UDP leg skipped; the same without the sample plugin beside the binary (15431 and 15098 before the review pass) |
+| `test_netwire` | 361183 (its scan is per file, reads twenty-seven files of `src/core/net` and looks for twenty socket tokens; 361079 before the review pass) |
+| `tools/check.sh net` | 16 seconds (18 after the review pass): two processes whose trail is the oracle's, two behind a `wifi` `LinkSimulator` that damaged datagrams, three, the negative control (first difference exactly tick 150), and the controls of the judge and of the handshake; run three times in a row clean, after the two defects it found were fixed |
 | the rest | see the tracker row and the card's As built |
 
 ### What the cloud could not do
@@ -317,8 +317,8 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, as root, loopback 
 
 | What | Expected | Why |
 |---|---|---|
-| ctest on MSVC, Debug and Release | 103 entries pass; `test_netsock` and `test_netproof` PASS (a machine that cannot open a UDP socket on `127.0.0.1` ends them Skipped, each by its own line) | two suites more than round 2's 101 (the count is the final engine's: recounted at integration) |
-| `test_netsock`, `test_netproof`, `test_netwire` last lines | `566623`, `15431` and `361079` checks, `0 failures` | no case depends on the machine but the sockets and the wall clock, and those are bounded and never assert a duration |
+| ctest on MSVC, Debug and Release | 105 entries pass (103 suites, and `test_shaderlock` and `test_reporttext`); `test_netsock` and `test_netproof` PASS (a machine that cannot open a UDP socket on `127.0.0.1` ends them Skipped, each by its own line) | two suites more than round 2's 101 suites (103 entries then, 105 now: the count is the final engine's, recounted at integration) |
+| `test_netsock`, `test_netproof`, `test_netwire` last lines | `566820`, `15468` and `361183` checks, `0 failures` (after the review pass; Windows compiles out one `test_netsock` case, the descriptor one, which makes 22 checks: 566798 there) | no case depends on the machine but the sockets and the wall clock, and those are bounded and never assert a duration |
 | the oracle's pin | `9081c46be205e070` (`[netproof] oracle players=2 delay=2 ticks=300 digest=...`) | MainScene's hash trail fed the proof's inputs: x64 GCC and Clang only |
 | every replay pin and the corpus | what they were | the tick, the hash and the replay format are untouched |
 
@@ -334,7 +334,7 @@ build\Release\tests\test_netsock.exe
 build\Release\tests\test_netproof.exe
 ```
 
-Git Bash is the same with forward slashes; run from the repository root (`test_netproof` reads `assets/scenes/MainScene.scene`). **Expect** zero warnings (`/W4 /WX`), `test_netsock: 566623 checks, 0 failures`, `test_netproof: 15431 checks, 0 failures`. **What a failure means:** a link error naming
+Git Bash is the same with forward slashes; run from the repository root (`test_netproof` reads `assets/scenes/MainScene.scene`). **Expect** zero warnings (`/W4 /WX`), `test_netsock: 566820 checks, 0 failures` (566798 on Windows: the case that reads descriptor numbers is POSIX only), `test_netproof: 15468 checks, 0 failures`. **What a failure means:** a link error naming
 `WSAStartup` or `closesocket` is the `ws2_32` line of the root `CMakeLists.txt` not reaching the target; a `NOT CHECKED` line for a socket case means Windows would not open a UDP socket on `127.0.0.1` (a security product): say which, and note that a skipped case is not a pass.
 Read three things the cloud could not: (1) `testASendToAPortNobodyHoldsIsNotAnErrorOfTheTransport` must PASS with `errors == 0` (a send to a closed port makes Windows fail the NEXT receive with `WSAECONNRESET` unless `SIO_UDP_CONNRESET` is switched off, which `UdpTransport::Open`
 does: if this case fails on Windows, that call is the suspect); (2) `testASendTheSystemFailsIsCountedAndItsSentenceKept` either passes (Windows refuses a send to port 0 with `WSAEADDRNOTAVAIL`) or says NOT CHECKED; (3) whether **Windows Defender Firewall raises a prompt**
@@ -346,7 +346,7 @@ at any point of a loopback run (it should not: every bind is `127.0.0.1`). Recor
 bash tools/verify-net-udp.sh --exe build/Release/tests/net_peer_host.exe
 ```
 
-**Expect** the seven `ok` lines the cloud printed (`plain`, `lossy`, `three`, `control` with `first=150`, `other-protocol`, `other-world`, `nobody`) and the closing sentence, exit 0, in under a minute. A line that differs: `plain`'s `common=` is the number of ticks both printed (about 300); **`first=` in `plain`, `lossy` or `three` must be `none`: any other
+**Expect** the fourteen `ok` lines the cloud printed after the review pass (`plain` ending "the oracle's trail", `lossy` ending "over wifi: N datagrams damaged" with N above 0, `three`, `control` with `first=150`, `other-protocol`, `other-world`, `nobody`, six `usage` lines and `scrub`) and the closing sentence, exit 0, in under a minute (the cloud printed seven before the review pass). A line that differs: `plain`'s `common=` is the number of ticks both printed (about 300); **`first=` in `plain`, `lossy` or `three` must be `none`: any other
 value is the finding of this whole round (two peers computed different worlds on that tick), and the tick is named; keep both logs** (`VERIFY_NET_KEEP=1` keeps the scratch folder). `NOT CHECKED` with exit 77 means no UDP socket could be opened by the host. Git Bash's `timeout` and `wait` are the GNU ones;
 if the script cannot start a process, say what it said. There is no PowerShell version.
 
@@ -379,9 +379,32 @@ git grep -n "UdpTransport\|ReliableChannel\|HandshakeHost\|HandshakeClient\|Wall
 
 Run in each game's repository. Expect nothing. Then build each game against this engine on Windows (the pin move is the game's own change) and expect it to LINK: `ws2_32` is a system library that every Windows has, so the only way it fails is a toolchain without the Windows SDK. Run their suites; expect nothing to move.
 
-### Round 3, review and fix pass
+### Round 3, review and fix pass (22 December 2026)
 
-(empty until the review pass of round 3 is done)
+Two reviews of round 3 gave seventeen distinct findings, all real; the card's "Round 3, review and fix pass" lists them and what was fixed (the commits are `4c97d8d` to `07e2841`, after `081585c`). Nothing the tick, the hash or the replay format reads was touched, so every pin above is what it was. What the pass adds for the owner's machines:
+
+| What | Expected on your machine | Why |
+|---|---|---|
+| `test_netsock` last line | `566820` checks (Windows: `566798`, the descriptor case is POSIX only), `0 failures` | the pass added cases (a held early message, a stranger's first message, the Start's window at 31 and 32, a failed open); the floor is 566283, the count where every socket case says NOT CHECKED |
+| `test_netproof` last line | `15468`, `0 failures`, and nine `[netproof-link]` lines | every run is now held to have been carried and damaged by its link |
+| `test_netwire` last line | `361183` | the no-socket scan knows twenty socket tokens |
+| `tools/verify-net-udp.sh` | fourteen `ok` lines and the closing sentence; the `plain` line ends "the oracle's trail" | see L14 |
+
+### L14: The oracle through real processes, on the machines that have not computed MainScene's hash yet (MSVC, arm64, Apple)
+
+The plain pair of the two-process script is now told an input delay of 2 and compares the host's first 300 hashes with **the oracle's digest, `9081c46be205e070`**: the number `test_netproof` pins, the hash trail of one lone host fed what two players sent. So the script is, for free, the first run of that number through two REAL processes on a machine that is not the cloud's. Run it wherever L9, L10 or L11 is run:
+
+```
+bash tools/verify-net-udp.sh --exe build/Release/tests/net_peer_host.exe
+```
+
+PowerShell form: `& "C:\Program Files\Git\bin\bash.exe" tools/verify-net-udp.sh --exe build/Release/tests/net_peer_host.exe` (from the repository root; `tools/verify-net-udp.sh` is bash, there is no PowerShell version). **Expect** the fourteen `ok` lines, the `plain` line ending "the oracle's trail", the `lossy` line ending "over wifi: N datagrams damaged" with N above 0 (it was 38 on the cloud box, and the number depends on the machine's timing: any N above 0 is right), and the closing sentence, exit 0.
+
+**What a failure means.** `FAIL (plain) against the oracle: the first 300 hashes are not the lone host's (their digest is X, the oracle's is 9081c46be205e070)` with the two processes agreeing (`first=none`) means THIS machine's MainScene does not hash as the cloud's does: the item's unmeasured claim, and X is the number to report together with the machine, the compiler and `test_netproof`'s own `[netproof] oracle ...` line (which will say the same digest differently or the same). Never a value to move. `FAIL (plain) ... first=` with a tick is the other finding (two processes computed different worlds). `NOT CHECKED, ... exit 77` means no UDP socket could be opened or none carried a datagram to its own address; a Windows Defender prompt is worth a line. `env: invalid option -- 'u'` or similar from Git Bash or a BSD `env` means the scrub of the caller's `SUPERSONIC_NET_*` variables cannot start: say which `env`. A `FAIL (usage)` line means the program accepted a number the script says it must refuse. The cases that read descriptor numbers (`testAnOpenThatFailsLeavesNoSocketBehind`) and the loopback probe are not run by the script and the first is POSIX only: on MSVC `test_netsock` should report the same failures-free run with that case compiled out, and the loopback probe sends one datagram between two sockets of 127.0.0.1 (it must NOT say NOT CHECKED unless a security product drops loopback traffic).
+
+Not checked here and the owner's: on Windows, whether `UdpTransport::Open(192.0.2.1, ...)` is refused with "could not bind" (`WSAEADDRNOTAVAIL`; if the system binds it, the sub-case says NOT CHECKED and exits the suite 77, which is by design); the macOS and Windows `env -u`; everything the cloud box's network namespaces stood in for (`unshare -n`: a loopback that is down, `net.ipv4.ip_nonlocal_bind=1`) has no Windows equivalent and was not tried there.
+
+**What the cloud ran for the review pass** (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`; logs in `/home/user/w5-evidence/S26/review3/`): a build of every target (no warning), the whole `ctest` (105 entries, four Skipped by their own lines), `tools/check.sh docs`, `SUPERSONIC_REQUIRE_NET=1 tools/check.sh net` and three more runs of the script, the three net suites in the two namespaces above, 34 mutants and a 63-statement sweep, Clang 18.1.3 builds the four touched targets with no warning and reports GCC's counts, the nine `[netproof]` lines byte for byte equal and the oracle's digest through real processes equal (`build-check/clang`, the editor off). **Not run:** `replay`, `headless`, `options`, the corpus compare, `frames`, `fixtures`, `speed` and `bench` (nothing they read was edited), ASan and TSan (the orchestrator's), anything on MSVC, arm64, a phone or a real network.
 
 ## Outcome
 
