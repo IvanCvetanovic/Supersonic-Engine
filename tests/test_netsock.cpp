@@ -2231,8 +2231,9 @@ void testAJoinerThatWasRejectedIsNotGivenAPong() {
 }
 
 // The review of round 3 found it: a joiner that says Hello and 31 Pings and then reads nothing fills the host's window to it (the Welcome and 31 Pongs make 32), so the Start was refused by the
-// channel, and the host marked it SENT all the same and was Done as soon as the joiner acknowledged what it did have. A host never runs on a Start that did not go out.
-void testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued() {
+// channel, and the host marked it SENT all the same and was Done as soon as the joiner acknowledged what it did have. A host never runs on a Start that did not go out. With one Ping fewer the
+// window has ONE place left and the Start takes it at once: the boundary is held from both sides.
+void joinerThatReadsNothingFillsTheHostsWindow(uint64_t pings, bool startFitsAtOnce) {
     HandshakeRig rig("perfect", 2);
     rig.startHost(hostConfig(2, 0x77));
     ReliableConfig rc;
@@ -2243,17 +2244,18 @@ void testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued() {
         CHECK(EncodeHandshakeMessage(m, bytes));
         CHECK(joiner.Send(bytes));
     };
+    const std::string what = std::to_string(pings) + " pings: ";
     HandshakeMessage hello;
     hello.type = HandshakeType::Hello;
     hello.worldHash = 0x77;
     say(hello);
-    for (uint64_t i = 1; i < ReliableChannel::kWindow; ++i) {
+    for (uint64_t i = 1; i <= pings; ++i) {
         HandshakeMessage ping;
         ping.type = HandshakeType::Ping;
         ping.t0 = i;
         say(ping);
     }
-    CHECK_EQ(joiner.Unacked(), ReliableChannel::kWindow);
+    CHECK_EQ(joiner.Unacked(), size_t(pings + 1));
     std::vector<HandshakeMessage> heard;
     bool listening = false;
     auto tick = [&] {
@@ -2271,8 +2273,8 @@ void testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued() {
         }
     };
     for (int ms = 0; ms < 100; ++ms) tick();
-    // The host's acknowledgment of all 32 is made by hand, so that the joiner has room to say its Report; it still reads nothing the host sends.
-    joiner.AcceptPacket(makePacket(ReliableChannel::kWindow, 0, {}));
+    // The host's acknowledgment of all of them is made by hand, so that the joiner has room to say its Report; it still reads nothing the host sends.
+    joiner.AcceptPacket(makePacket(pings + 1, 0, {}));
     CHECK_EQ(joiner.Unacked(), size_t(0));
     HandshakeMessage report;
     report.type = HandshakeType::Report;
@@ -2280,8 +2282,9 @@ void testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued() {
     report.jitter = 5;
     say(report);
     for (int ms = 0; ms < 200; ++ms) tick();
-    CHECK_MSG(rig.host->State() == HandshakeState::Running && rig.host->Failure().empty(), "the host has the Report and no room to say Start: it waits, and has not failed (" + rig.host->Failure() + ")");
-    CHECK_MSG(rig.host->Result().peers.empty(), "and has decided nothing yet");
+    CHECK_MSG(rig.host->State() == HandshakeState::Running && rig.host->Failure().empty(), what + "the host has the Report and has not failed or finished (" + rig.host->Failure() + ")");
+    if (startFitsAtOnce) CHECK_MSG(rig.host->Result().peers.size() == 2, what + "one place is left in the window and the Start took it, deaf joiner or not");
+    else CHECK_MSG(rig.host->Result().peers.empty(), what + "no place is left and the host has decided nothing yet");
     listening = true;
     for (int ms = 0; ms < 600 && rig.host->State() == HandshakeState::Running; ++ms) tick();
     for (int ms = 0; ms < 100; ++ms) tick();
@@ -2291,9 +2294,14 @@ void testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued() {
         if (m.type == HandshakeType::Pong) ++pongs;
         if (m.type == HandshakeType::Start) ++starts;
     }
-    CHECK_MSG(welcomes == 1 && pongs == ReliableChannel::kWindow - 1, "the joiner reads the Welcome and its 31 Pongs: " + std::to_string(welcomes) + " and " + std::to_string(pongs));
-    CHECK_MSG(starts == 1, "and the Start, which was queued when the window opened: " + std::to_string(starts));
-    CHECK_MSG(rig.host->State() == HandshakeState::Done && rig.host->Failure().empty(), "and the host is Done because it was acknowledged (" + rig.host->Failure() + ")");
+    CHECK_MSG(welcomes == 1 && pongs == pings, what + "the joiner reads the Welcome and its Pongs: " + std::to_string(welcomes) + " and " + std::to_string(pongs));
+    CHECK_MSG(starts == 1, what + "and the Start, once, queued when there was room: " + std::to_string(starts));
+    CHECK_MSG(rig.host->State() == HandshakeState::Done && rig.host->Failure().empty(), what + "and the host is Done because it was acknowledged (" + rig.host->Failure() + ")");
+}
+
+void testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued() {
+    joinerThatReadsNothingFillsTheHostsWindow(ReliableChannel::kWindow - 1, false);   // the Welcome and 31 Pongs: 32 in the window
+    joinerThatReadsNothingFillsTheHostsWindow(ReliableChannel::kWindow - 2, true);    // the Welcome and 30 Pongs: 31, and one place for the Start
 }
 
 void testAJoinerThatArrivesWhenTheGameIsFullButNotStartedIsNotAnswered() {
@@ -2517,8 +2525,8 @@ void runTests() {
 
 } // namespace
 
-// S26, round 3, step 5 and its review pass: 566,748 checks with a socket on 127.0.0.1, 566,747 on a system that binds addresses that are not its own (that one sub-case is NOT CHECKED), and 566,211 where
+// S26, round 3, step 5 and its review pass: 566,820 checks with a socket on 127.0.0.1, 566,819 on a system that binds addresses that are not its own (that one sub-case is NOT CHECKED), and 566,283 where
 // every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it, and so does a network namespace whose loopback is down): the smallest is the floor, since a box with no socket must
 // still run every check it can. GCC 13.3 Release, measured in all three. (1,677 and 1,162 after the clock, the address text and the sockets, 563,365 and 562,850 after the reliable packet, channel and
 // demux, whose every-prefix and every-bit loops are most of the count; the handshake and the cases the mutation runs, the sweep and the review asked for are the rest.)
-TEST_MAIN("test_netsock", 566211)
+TEST_MAIN("test_netsock", 566283)
