@@ -75,8 +75,11 @@ def main():
         with open(path, "w", encoding="utf-8") as f:
             f.write(mutated)
         suites = m.get("suites", SUITES or (NET if m["file"].startswith("src/core/net/") else CORE))
+        # `build`: the targets to build when they are not the suites (a mutant of a script or of a program the suites do not run). `cmds`: (command, expected exit status) pairs run from the worktree's root
+        # after the suites (review pass of round 3: the two-process script, a suite in a network namespace); a command that ends with another status than expected kills the mutant.
+        targets = m.get("build", suites)
         try:
-            b = sh("ninja -C build -j2 " + " ".join(suites) + " 2>&1 | tail -30")
+            b = sh("ninja -C build -j2 " + " ".join(targets) + " 2>&1 | tail -30")
             built = "FAILED" not in b.stdout and "error:" not in b.stdout
             rec = {"id": m["id"], "name": m["name"], "file": m["file"], "suites": suites}
             if not built:
@@ -90,6 +93,17 @@ def main():
                         killers.append({"suite": s, "exit": code, "first": fails, "tail": tail})
                         if not m.get("run_all"):
                             break
+                for cmd, expect in m.get("cmds", []):
+                    if killers and not m.get("run_all"):
+                        break
+                    try:
+                        r = subprocess.run(cmd, shell=True, cwd=WT, capture_output=True, text=True, timeout=420)
+                        code, out = r.returncode, (r.stdout + r.stderr)
+                    except subprocess.TimeoutExpired:
+                        code, out = 124, "timeout after 420 s"
+                    if code != expect:
+                        lines = [l for l in out.splitlines() if "FAIL" in l or "NOT CHECKED" in l or "CONTROL BROKEN" in l or "differ" in l]
+                        killers.append({"cmd": cmd, "exit": code, "expected": expect, "first": lines[:3], "tail": (out.splitlines() or [""])[-1][:200]})
                 rec["verdict"] = "KILLED" if killers else "ALIVE"
                 rec["killers"] = killers
             diff = sh("git diff -- " + m["file"]).stdout
