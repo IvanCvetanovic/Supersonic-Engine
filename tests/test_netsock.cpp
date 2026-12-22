@@ -1045,6 +1045,38 @@ void testMessagesThatArriveOutOfOrderAreHeldAndDeliveredInOrderOnce() {
     CHECK_MSG(c.Counters().tooFarAhead == 1 && c.Counters().heldEarly == 4, "31 past it is the last one held");
 }
 
+// The review of round 3 found it: a held message whose number is reached while the owner's queue is full stays held (the drain stops at the bound, as it must), and when the sender's repeat of that number
+// then arrives it is taken from the PACKET. The held copy was left behind the next expected number for ever, at the front of the map, where the drain looks, so every later early message waited for
+// a repeat instead of coming out when its gap closed.
+void testAHeldMessageWhoseNumberIsReachedWithTheOwnersQueueFullDoesNotBlockTheOnesAfterIt() {
+    VirtualTime time;
+    ReliableConfig config;
+    config.peer = Address{kLoopbackHost, 4242};
+    ReliableChannel c(time, config);
+    const size_t full = ReliableChannel::kMaxReady;
+    for (uint64_t i = 0; i + 1 < full; ++i) c.AcceptPacket(makePacket(0, i, {Bytes{uint8_t(i)}}));   // numbers 0 to 62, unread: the owner's queue has one place left
+    c.AcceptPacket(makePacket(0, full, {Bytes{uint8_t(full)}}));                                      // number 64 comes early and is held
+    CHECK_MSG(c.Counters().heldEarly == 1 && c.NextReceiveNumber() == full - 1, "number 64 is held behind the gap at 63");
+    c.AcceptPacket(makePacket(0, full - 1, {Bytes{uint8_t(full - 1)}}));                              // 63 closes the gap and fills the queue
+    CHECK_MSG(c.NextReceiveNumber() == full, "the queue is full, so the drain stops at the bound and 64 is still held: " + std::to_string(c.NextReceiveNumber()));
+    CHECK_EQ(c.Counters().messagesDelivered, uint64_t(full));
+    Bytes m;
+    std::vector<Bytes> got;
+    while (c.Receive(m)) got.push_back(m);
+    CHECK_EQ(got.size(), full);
+    // The sender repeats 64 (nothing was acknowledged past 63): it is taken from the packet, and the held copy is gone with it.
+    c.AcceptPacket(makePacket(0, full, {Bytes{uint8_t(full)}}));
+    CHECK_MSG(c.NextReceiveNumber() == full + 1, "64 is delivered from the repeat");
+    // Now 66 comes early, then 65: both must come out in order at once.
+    c.AcceptPacket(makePacket(0, full + 2, {Bytes{uint8_t(full + 2)}}));
+    c.AcceptPacket(makePacket(0, full + 1, {Bytes{uint8_t(full + 1)}}));
+    CHECK_MSG(c.NextReceiveNumber() == full + 3, "65 closes the gap before 66 and 66 comes out with it, without a repeat: " + std::to_string(c.NextReceiveNumber()));
+    got.clear();
+    while (c.Receive(m)) got.push_back(m);
+    CHECK_MSG(got == std::vector<Bytes>({{uint8_t(full)}, {uint8_t(full + 1)}, {uint8_t(full + 2)}}), "64, 65 and 66 in order, each once");
+    CHECK_MSG(c.Counters().duplicates == 0 && c.Counters().messagesDelivered == full + 3, "nothing was counted twice and nothing was lost");
+}
+
 void testAChannelThatTheOwnerDoesNotReadStopsTakingMessagesAndTheSenderRepeatsThem() {
     ChannelRig rig(ChannelRig::named("perfect"));
     // 200 messages, one at a time as the window opens; b's owner never calls Receive.
@@ -1663,12 +1695,10 @@ void testAHostThatIsHandedGarbageAndOutOfOrderMessagesByAJoinerIgnoresThemExactl
         m.jitter = jitter;
         return m;
     };
-    CHECK(joiner.Send(Bytes{0xFF, 0xFF}));   // the first message of the channel is not a handshake message at all
-    say(ping(11));                           // a Ping before a Hello: no Pong
-    say(report(5, 5));                       // a Report before a Hello: not taken
-    say(hello(0x55));
+    say(hello(0x55));                        // the first message of a channel is a Hello (a first message that is not one begins nothing, and takes no slot: see testAStrangerWhoseFirstMessageIsNotAHello...)
+    CHECK(joiner.Send(Bytes{0xFF, 0xFF}));   // a message that is not a handshake message at all
     say(hello(0x55));                        // a second Hello: no second Welcome
-    say(ping(22));                           // now a Pong
+    say(ping(22));                           // a Pong
     say(report(1000, 7));                    // the first report
     say(report(999999, 999));                // and a second one, which changes nothing
     {
@@ -2077,6 +2107,141 @@ void testAPacketThatDoesNotBeginAtMessageZeroReservesNothing() {
     CHECK_MSG(finished && real.Result().slot == 1, "the one joiner that did begin is welcomed: the stranger took nothing");
 }
 
+// The review of round 3 found it: a stranger's packet that began at message 0 made a channel and took one of the game's places whatever its first message was, and a place that is never welcomed is
+// never given back, so one 14-byte datagram of junk (sealed with the protocol id, which is public) left a game of two with no room for its real joiner. A channel now begins with a Hello.
+void testAStrangerWhoseFirstMessageIsNotAHelloReservesNothing() {
+    HandshakeRig rig("lan", 3);
+    rig.startHost(hostConfig(2, 11));
+    HandshakeMessage ping;
+    ping.type = HandshakeType::Ping;
+    ping.t0 = 1;
+    HandshakeMessage report;
+    report.type = HandshakeType::Report;
+    report.rtt = 2;
+    HandshakeMessage welcome;
+    welcome.type = HandshakeType::Welcome;
+    welcome.slot = 1;
+    welcome.playerCount = 2;
+    Bytes pingBytes, reportBytes, welcomeBytes;
+    CHECK(EncodeHandshakeMessage(ping, pingBytes) && EncodeHandshakeMessage(report, reportBytes) && EncodeHandshakeMessage(welcome, welcomeBytes));
+    const std::vector<Bytes> firsts = {Bytes{0xFF}, Bytes{}, pingBytes, reportBytes, welcomeBytes};
+    for (const Bytes& first : firsts) {
+        ReliablePacket stray;
+        stray.ack = 0;
+        stray.firstSeq = 0;
+        stray.messages = {first};
+        Bytes bytes;
+        CHECK(EncodeReliablePacket(stray, kDefaultProtocolId, bytes));
+        CHECK(rig.ends[2]->Send(rig.ends[0]->LocalAddress(), bytes.data(), bytes.size()));
+    }
+    for (int i = 0; i < 5; ++i) rig.step();
+    CHECK_MSG(rig.host->Ignored() == firsts.size(), "the host counted each of them as not a beginning: " + std::to_string(rig.host->Ignored()));
+    CHECK_MSG(rig.host->Joined() == 0 && rig.host->Rejected() == 0, "and welcomed and rejected nobody");
+    HandshakeClient& real = rig.addClient(1, hostConfig(2, 11));
+    const bool finished = rig.runUntil([&] { return rig.done(); }, 30000000);
+    CHECK_MSG(finished && real.Result().slot == 1, "the one joiner that began with a Hello is welcomed: the strangers took nothing (" + rig.host->Failure() + ")");
+}
+
+// What a joiner that was turned away may and may not ask: its Hello made a channel, and the channel is answered with the Reject and with nothing else (a Ping is not given a Pong).
+void testAJoinerThatWasRejectedIsNotGivenAPong() {
+    HandshakeRig rig("perfect", 2);
+    rig.startHost(hostConfig(2, 0x55));
+    ReliableConfig rc;
+    rc.peer = rig.ends[0]->LocalAddress();
+    ReliableChannel joiner(rig.time, rc);
+    for (const HandshakeType type : {HandshakeType::Hello, HandshakeType::Ping, HandshakeType::Report, HandshakeType::Hello}) {
+        HandshakeMessage m;
+        m.type = type;
+        m.worldHash = 0x1234;   // another world than the host's
+        m.t0 = 9;
+        Bytes bytes;
+        CHECK(EncodeHandshakeMessage(m, bytes));
+        CHECK(joiner.Send(bytes));
+    }
+    std::vector<HandshakeMessage> heard;
+    for (int ms = 0; ms < 300; ++ms) {
+        rig.time.Advance(1000);
+        for (auto& link : rig.links) link->Pump();
+        rig.host->Step();
+        Datagram d;
+        while (rig.links[1]->Receive(d)) joiner.Accept(d);
+        joiner.Pump(*rig.links[1]);
+        Bytes bytes;
+        while (joiner.Receive(bytes)) {
+            HandshakeMessage m;
+            if (DecodeHandshakeMessage(bytes.data(), bytes.size(), m)) heard.push_back(m);
+        }
+    }
+    CHECK_MSG(heard.size() == 1 && heard[0].type == HandshakeType::Reject, "one Reject and nothing else: " + std::to_string(heard.size()) + " message(s)");
+    CHECK_MSG(rig.host->Rejected() == 1 && rig.host->Joined() == 0 && rig.host->State() == HandshakeState::Running, "the host counted one rejection, welcomed nobody and is still waiting for a real joiner");
+}
+
+// The review of round 3 found it: a joiner that says Hello and 31 Pings and then reads nothing fills the host's window to it (the Welcome and 31 Pongs make 32), so the Start was refused by the
+// channel, and the host marked it SENT all the same and was Done as soon as the joiner acknowledged what it did have. A host never runs on a Start that did not go out.
+void testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued() {
+    HandshakeRig rig("perfect", 2);
+    rig.startHost(hostConfig(2, 0x77));
+    ReliableConfig rc;
+    rc.peer = rig.ends[0]->LocalAddress();
+    ReliableChannel joiner(rig.time, rc);
+    auto say = [&](const HandshakeMessage& m) {
+        Bytes bytes;
+        CHECK(EncodeHandshakeMessage(m, bytes));
+        CHECK(joiner.Send(bytes));
+    };
+    HandshakeMessage hello;
+    hello.type = HandshakeType::Hello;
+    hello.worldHash = 0x77;
+    say(hello);
+    for (uint64_t i = 1; i < ReliableChannel::kWindow; ++i) {
+        HandshakeMessage ping;
+        ping.type = HandshakeType::Ping;
+        ping.t0 = i;
+        say(ping);
+    }
+    CHECK_EQ(joiner.Unacked(), ReliableChannel::kWindow);
+    std::vector<HandshakeMessage> heard;
+    bool listening = false;
+    auto tick = [&] {
+        rig.time.Advance(1000);
+        for (auto& link : rig.links) link->Pump();
+        rig.host->Step();
+        Datagram d;
+        while (rig.links[1]->Receive(d))
+            if (listening) joiner.Accept(d);   // a joiner that is not reading takes nothing the host sends, and so acknowledges nothing
+        joiner.Pump(*rig.links[1]);
+        Bytes bytes;
+        while (joiner.Receive(bytes)) {
+            HandshakeMessage m;
+            if (DecodeHandshakeMessage(bytes.data(), bytes.size(), m)) heard.push_back(m);
+        }
+    };
+    for (int ms = 0; ms < 100; ++ms) tick();
+    // The host's acknowledgment of all 32 is made by hand, so that the joiner has room to say its Report; it still reads nothing the host sends.
+    joiner.AcceptPacket(makePacket(ReliableChannel::kWindow, 0, {}));
+    CHECK_EQ(joiner.Unacked(), size_t(0));
+    HandshakeMessage report;
+    report.type = HandshakeType::Report;
+    report.rtt = 1000;
+    report.jitter = 5;
+    say(report);
+    for (int ms = 0; ms < 200; ++ms) tick();
+    CHECK_MSG(rig.host->State() == HandshakeState::Running && rig.host->Failure().empty(), "the host has the Report and no room to say Start: it waits, and has not failed (" + rig.host->Failure() + ")");
+    CHECK_MSG(rig.host->Result().peers.empty(), "and has decided nothing yet");
+    listening = true;
+    for (int ms = 0; ms < 600 && rig.host->State() == HandshakeState::Running; ++ms) tick();
+    for (int ms = 0; ms < 100; ++ms) tick();
+    size_t welcomes = 0, pongs = 0, starts = 0;
+    for (const HandshakeMessage& m : heard) {
+        if (m.type == HandshakeType::Welcome) ++welcomes;
+        if (m.type == HandshakeType::Pong) ++pongs;
+        if (m.type == HandshakeType::Start) ++starts;
+    }
+    CHECK_MSG(welcomes == 1 && pongs == ReliableChannel::kWindow - 1, "the joiner reads the Welcome and its 31 Pongs: " + std::to_string(welcomes) + " and " + std::to_string(pongs));
+    CHECK_MSG(starts == 1, "and the Start, which was queued when the window opened: " + std::to_string(starts));
+    CHECK_MSG(rig.host->State() == HandshakeState::Done && rig.host->Failure().empty(), "and the host is Done because it was acknowledged (" + rig.host->Failure() + ")");
+}
+
 void testAJoinerThatArrivesWhenTheGameIsFullButNotStartedIsNotAnswered() {
     // Two players: the first joiner is still taking its clock samples (the game is not started) when a second one says Hello. The game is full, so it is not answered, and the first goes on.
     HandshakeRig rig("lan", 3);
@@ -2243,6 +2408,7 @@ void runTests() {
     testAnAckOnlyMovesForwardAndAnAckOfWhatWasNeverSentIsIgnored();
     testAPacketFromAnotherAddressOrOfAnotherGameOrOfNothingIsRefusedAndCounted();
     testMessagesThatArriveOutOfOrderAreHeldAndDeliveredInOrderOnce();
+    testAHeldMessageWhoseNumberIsReachedWithTheOwnersQueueFullDoesNotBlockTheOnesAfterIt();
     testAChannelThatTheOwnerDoesNotReadStopsTakingMessagesAndTheSenderRepeatsThem();
     testAnUnansweredMessageIsRepeatedEveryInterval();
     testAChannelWithNoProgressIsDeadAfterExactlyItsTimeoutAndStaysDead();
@@ -2269,6 +2435,9 @@ void runTests() {
     testAWelcomedJoinerThatNeverGetsStartEndsAtItsOwnTimeout();
     testAPongThatIsNotForThePingThatIsOutIsIgnored();
     testAPacketThatDoesNotBeginAtMessageZeroReservesNothing();
+    testAStrangerWhoseFirstMessageIsNotAHelloReservesNothing();
+    testAJoinerThatWasRejectedIsNotGivenAPong();
+    testAHostWhoseWindowToAJoinerIsFullStartsOnlyWhenTheStartCanBeQueued();
     testAJoinerThatArrivesWhenTheGameIsFullButNotStartedIsNotAnswered();
 
     testTheDemuxHandsEachKindToItsViewAndDropsTheRest();

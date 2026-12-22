@@ -170,9 +170,13 @@ void HandshakeHost::route(const Datagram& datagram) {
             return;
         }
     }
-    // A stranger begins a channel only with a packet of this game's that carries the first message: a stray ack, another game's datagram or a repeat from a channel that was given up on is not one.
+    // A stranger begins a channel only with a packet of this game's that carries the first message, and the first message is a Hello: a stray ack, another game's datagram, a repeat from a channel that
+    // was given up on and a packet whose first message is anything else (a joiner's first message is always its Hello) are not beginnings. A place that nobody is ever welcomed into is not given back,
+    // so one datagram of junk would otherwise leave a game of two with no room for its real joiner.
     ReliablePacket packet;
-    if (DecodeReliablePacket(datagram.bytes.data(), datagram.bytes.size(), m_config.protocolId, packet) != DecodeStatus::Ok || packet.messages.empty() || packet.firstSeq != 0) {
+    HandshakeMessage first;
+    if (DecodeReliablePacket(datagram.bytes.data(), datagram.bytes.size(), m_config.protocolId, packet) != DecodeStatus::Ok || packet.messages.empty() || packet.firstSeq != 0 ||
+        !DecodeHandshakeMessage(packet.messages[0].data(), packet.messages[0].size(), first) || first.type != HandshakeType::Hello) {
         ++m_ignored;
         return;
     }
@@ -253,6 +257,10 @@ void HandshakeHost::maybeStart(uint64_t now) {
         jitter = std::max(jitter, j->jitter);
     }
     if (active != static_cast<size_t>(m_config.playerCount) - 1) return;
+    // The Start goes to every joiner or to none: a joiner whose window of unacknowledged messages is full (it asked for answers it has not read) cannot be given one, and a Start that the channel
+    // refused and the host marked sent would end with the host Done on a Start that never went out. The host waits, and the timeouts end the wait.
+    for (const auto& j : m_joiners)
+        if (!j->rejected && j->channel->Unacked() >= ReliableChannel::kWindow) return;
 
     const StartPlan plan = PlanStart(now, m_config.startTick, rtt, jitter, m_config.marginMicros);
     HandshakeMessage start;
