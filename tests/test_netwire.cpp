@@ -1214,6 +1214,11 @@ void testTheWireCodeHasNoClockNoThreadAndNoSocket() {
     CHECK_TEXT(firstForbidden("QueryPerformanceCounter(&c);", allowedTokensOf("UdpTransport.cpp")), "QueryPerformance");
     // The socket's calls, types and headers are the socket's whether or not the text says "socket" (the review: a file with `::sendto` after `<netinet/in.h>` passed the scan), each one found on its own,
     // each allowed to the transport's file and to no other, and `<windows.h>`, which is nobody's, found even there.
+    // THE SPEC, spelled out a second time (a mutant that dropped a token from the list took its own planted case with it): these twenty are the socket's, in this order.
+    const std::vector<std::string> expectedSocketTokens = {"socket", "<winsock", "<sys/", "<ws2tcpip", "<netinet/", "<arpa/", "<netdb.h>", "<fcntl.h>", "<unistd.h>", "<poll.h>",
+                                                          "sendto", "recvfrom", "sockaddr", "AF_INET", "SOCK_", "SOCKET", "WSA", "getaddrinfo", "bind(", "::connect("};
+    CHECK_MSG(socketTokens() == expectedSocketTokens, "the socket's tokens are the twenty the scan is specified to look for");
+    for (const std::string& literal : expectedSocketTokens) CHECK_MSG(firstForbidden("int use = " + literal + ";") == literal, "'" + literal + "' is found by the scan, spelled out here and not read from its list");
     for (const std::string& token : socketTokens()) {
         const std::string planted = "int use = " + token + ";";
         CHECK_MSG(firstForbidden(planted) == token, "the scan finds '" + token + "' in code");
@@ -1322,6 +1327,6 @@ void runTests() {
 // (GCC 13.3 Release and Clang 18.1.3 measured the same).
 // S26, round 3, steps 5 and 6: the scan is per file (the clock only in WallTime, the socket only in the two UdpTransport files, no thread anywhere), its planted cases are eleven more, and it reads the twelve new
 // files (27 in all): 361,079 (GCC 13.3 Release).
-// S26's round 3 review: the socket's calls, types and headers are scanned for too (twenty tokens, each planted four ways), and `<windows.h>` is nobody's: 361,162 (GCC 13.3 Release; the suite reads
-// source files and never a socket, so the count is the same with and without one).
-TEST_MAIN("test_netwire", 361162)
+// S26's round 3 review: the socket's calls, types and headers are scanned for too (twenty tokens, each planted four ways, and the list itself spelled out a second time), and `<windows.h>` is nobody's:
+// 361,183 (GCC 13.3 Release; the suite reads source files and never a socket, so the count is the same with and without one).
+TEST_MAIN("test_netwire", 361183)
