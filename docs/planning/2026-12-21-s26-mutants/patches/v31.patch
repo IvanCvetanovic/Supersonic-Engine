@@ -1,0 +1,13 @@
+diff --git a/tests/test_netwire.cpp b/tests/test_netwire.cpp
+index 11851f3..806148c 100644
+--- a/tests/test_netwire.cpp
++++ b/tests/test_netwire.cpp
+@@ -1146,7 +1146,7 @@ std::vector<std::string> socketTokens() {
+ 
+ std::vector<std::string> forbiddenTokens() {
+     std::vector<std::string> tokens = {"chrono", "steady_clock", "system_clock", "high_resolution_clock", "gettimeofday", "clock_gettime", "QueryPerformance", "GetTickCount", "timeGetTime", "sleep",
+-                                       "this_thread", "<thread>", "<ctime>", "<time.h>", "std::time", "<mutex>", "<atomic>", "<windows.h>"};
++                                       "this_thread", "<thread>", "<ctime>", "<time.h>", "std::time", "<mutex>", "<atomic>"};
+     for (const std::string& token : socketTokens()) tokens.push_back(token);
+     return tokens;
+ }

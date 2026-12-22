@@ -1,0 +1,13 @@
+diff --git a/tests/test_netproof.cpp b/tests/test_netproof.cpp
+index 918aa08..d6194db 100644
+--- a/tests/test_netproof.cpp
++++ b/tests/test_netproof.cpp
+@@ -246,7 +246,7 @@ ClusterResult runCluster(const ClusterSetup& setup) {
+         m->link = std::make_unique<LinkSimulator>(*m->end, time, profile, setup.seed + i);
+         m->offset = i < setup.clockOffsets.size() ? setup.clockOffsets[i] : 0;
+         m->clock = std::make_unique<OffsetTime>(time, m->offset);
+-        m->demux = std::make_unique<TransportDemux>(*m->link);
++        m->demux = std::make_unique<TransportDemux>(*m->end);
+         m->period = i < setup.periods.size() ? setup.periods[i] : kTickMicros;
+         machines.list.push_back(std::move(m));
+     }

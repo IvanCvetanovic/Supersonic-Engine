@@ -1,0 +1,12 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 0460ba8..a7e9593 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -89,7 +89,6 @@ void ReliableChannel::AcceptPacket(const ReliablePacket& packet) {
+             }
+             deliver(message);
+             // A copy held under this number (it was reached while the owner's queue was full, and this is the sender's repeat) is behind us now, and at the front of the map, where the drain looks: it goes.
+-            m_early.erase(m_early.begin(), m_early.lower_bound(m_expected));
+             // What was held for this number's sake comes out now, in order, while the owner's queue has room.
+             while (!m_early.empty() && m_early.begin()->first == m_expected && m_ready.size() < kMaxReady) {
+                 deliver(m_early.begin()->second);

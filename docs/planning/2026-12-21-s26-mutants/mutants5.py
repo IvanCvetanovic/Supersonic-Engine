@@ -55,14 +55,14 @@ MUTANTS = [
     dict(id="v23", name="the oracle's digest is not folded over all eight bytes of a hash", file=SC, old="for ((b = 0; b < 8; b++)); do h=", new="for ((b = 0; b < 7; b++)); do h=", suites=[], build=["net_peer_host"], cmds=[SCRIPT]),
     dict(id="v24", name="a pair over a link need not have damaged anything", file=SC, old='    if [ "$link" != none ] && [ "$(damage_total "$@")" -eq 0 ]; then problems="${problems}the link damaged no datagram in the whole run (a link that does nothing is no link); "; fi\n', new="", suites=[], build=["net_peer_host"], cmds=[SCRIPT]),
     dict(id="v25", name="the processes inherit the caller's SUPERSONIC_NET_ variables", file=SC, old='( env "${UNSET[@]}" $assignments ', new='( env $assignments ', suites=[], build=["net_peer_host"], cmds=[SCRIPT]),
-    dict(id="v26", name="the plain pair does not check the input delay it was told", file=SC, old="grep -q '^\\[NetPeer\\] role=.* inputDelay=2 ' \"$log\" || ", new="true || ", suites=[], build=["net_peer_host"], cmds=[SCRIPT]),
+    dict(id="v26", name="the input-delay judge accepts any delay", file=SC, old='inputDelay=$want " "$log"', new='inputDelay=" "$log"', suites=[], build=["net_peer_host"], cmds=[SCRIPT]),
     # ---- the socket cases
     dict(id="v27", name="an Open whose bind failed keeps its socket (the destructor closes nothing)", file=UT,
          edits=[('!= 0) return fail("could not bind "', '!= 0) return (transport->m_socket = -1, fail("could not bind "'), ('Describe(SocketErrno()));\n    if (!LocalOf(', 'Describe(SocketErrno())));\n    if (!LocalOf(')], suites=SOCK),
     dict(id="v28", name="the socket cases do not ask whether a datagram reaches the loopback", file=NS, old="    if (const std::string& why = loopbackProbe(); !why.empty()) {", new="    if (const std::string& why = loopbackProbe(); false && !why.empty()) {", suites=[], build=["test_netsock"], cmds=[LO_DOWN]),
     dict(id="v29", name="a bind of an address that is not the machine's that succeeds is a failure again", file=NS, old="    if (foreign != nullptr) {", new="    if (false) {", suites=[], build=["test_netsock"], cmds=[NONLOCAL]),
     # ---- the no-socket scan
-    dict(id="v30", name="`sendto` is not a socket token", file=NW, old='"sendto", "recvfrom", "sockaddr"', new='"recvfrom", "sockaddr"', suites=WIRE),
+    dict(id="v30", name="`sendto` is not a socket token", file=NW, old='"<poll.h>", "sendto"', new='"<poll.h>"', suites=WIRE),
     dict(id="v31", name="`<windows.h>` is anybody's", file=NW, old=', "<atomic>", "<windows.h>"};', new=', "<atomic>"};', suites=WIRE),
     dict(id="v32", name="the transport's file may name no socket token but the word", file=NW, old='    if (file == "UdpTransport.cpp") return socketTokens();', new='    if (file == "UdpTransport.cpp") return {"socket"};', suites=WIRE),
     dict(id="v33", name="the clock's file may name a socket token", file=NW, old='    if (file == "WallTime.cpp") return {"chrono", "steady_clock", "sleep", "this_thread", "<thread>"};', new='    if (file == "WallTime.cpp") return {"chrono", "steady_clock", "sleep", "this_thread", "<thread>", "sendto"};', suites=WIRE),

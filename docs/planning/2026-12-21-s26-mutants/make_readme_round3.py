@@ -19,6 +19,10 @@ from mutants4 import MUTANTS  # noqa: E402
 
 FIRST_COMMIT = "b6de9f6"
 SECOND_COMMIT = sys.argv[1] if len(sys.argv) > 1 else "HEAD"
+NAMED = {
+    "u83": "`testARunWhoseAcksAreSlowRefusesALocalPushAndTakesItAgainAndNeverDeadlocks` (through `checkRun`: \"a perfect link with acks ten seconds apart: every peer ran 700 ticks within the limit\")",
+    "u87": "`checkRun`, in every case that calls it (\"peer 0's trail begins at the agreed start tick 0\": 32 failures)",
+}
 ARGUED = {
     "u84": "ALIVE, argued equivalent: the glue's per-frame top-up (after the Pump) pushes everything the per-tick top-up would, a tick later at most; what the peers compute is a function of the payloads of each tick, and every hash comparison is the same. It is a latency property (a frame of several ticks has its later pushes at the frame's end).",
     "u85": "ALIVE, argued equivalent: a push that is not flushed goes out in the next Pump (the driver's top-of-frame pump, a few hundred microseconds later in the real run): a latency property, invisible to a hash of the world.",
@@ -90,6 +94,8 @@ for m in MUTANTS:
     else:
         counts["no-build"] += 1
         verdict = rec["verdict"]
+    # A failing check inside a helper (not a `void test...` function) has no case to name: the review pass of round 3 ran u83 and u87 again and read the failing messages.
+    verdict = verdict.replace("`?`", NAMED.get(i, "`?`"))
     rows.append((i, os.path.basename(m["file"]), m["name"], verdict))
     for base in ("mut4b", "mut4"):
         p = os.path.join(EV, base, "patches", f"{i}.patch")

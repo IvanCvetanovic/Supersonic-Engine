@@ -65,17 +65,17 @@ the cases they asked for were added (`4758df1`). The statement sweep ran against
 | u80 | `NetPeer.hpp` | the damage of the negative control is not applied | killed: test_netproof, `testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersHash` |
 | u81 | `NetPeer.hpp` | an axis is a payload over 32 and not 64 | killed: test_netproof, `testWhatTheLoneHostRunsIsPinnedAndAPerfectLinkRunsIt` |
 | u82 | `NetPeer.hpp` | the mover hashes the world before it moves it | killed: test_netproof, `testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersHash` |
-| u83 | `NetPeer.hpp` | the glue does not top up after a pump | killed: test_netproof, `?` |
+| u83 | `NetPeer.hpp` | the glue does not top up after a pump | killed: test_netproof, `testARunWhoseAcksAreSlowRefusesALocalPushAndTakesItAgainAndNeverDeadlocks` (through `checkRun`: "a perfect link with acks ten seconds apart: every peer ran 700 ticks within the limit") |
 | u84 | `NetPeer.hpp` | the glue does not top up after a tick | ALIVE, argued equivalent: the glue's per-frame top-up (after the Pump) pushes everything the per-tick top-up would, a tick later at most; what the peers compute is a function of the payloads of each tick, and every hash comparison is the same. It is a latency property (a frame of several ticks has its later pushes at the frame's end). |
 | u85 | `NetPeer.hpp` | the glue never flushes what the top-up pushed | ALIVE, argued equivalent: a push that is not flushed goes out in the next Pump (the driver's top-of-frame pump, a few hundred microseconds later in the real run): a latency property, invisible to a hash of the world. |
 | u86 | `NetPeer.hpp` | the bot presses the same byte for every player | did not build in the first run (a warning that is an error): rewritten; killed: test_netproof, `testWhatTheLoneHostRunsIsPinnedAndAPerfectLinkRunsIt` |
-| u87 | `NetPeer.hpp` | the trail's tick is the run tick and not the tick that ran | killed: test_netproof, `?` |
+| u87 | `NetPeer.hpp` | the trail's tick is the run tick and not the tick that ran | killed: test_netproof, `checkRun`, in every case that calls it ("peer 0's trail begins at the agreed start tick 0": 32 failures) |
 
 62 mutants: 60 killed, 2 alive and argued equivalent, 0 alive without an argument, 0 that do not build.
 
 ## The statement sweep of the new code
 
-`sweep.py` deletes one statement at a time from a file (`S26_SWEEP_SUITES=test_netsock`), rebuilds and runs the suite: killed, alive, or does not build (a deleted declaration or a now-unused value is a compile error under `-Werror`). The first sweep read every statement of `ReliablePacket.cpp`, `ReliableChannel.cpp`, `Handshake.cpp`, `TransportDemux.cpp` and the second half of `UdpTransport.cpp` (504 statements); 83 statements were alive at first; the alive ones got the cases named in `01490a5` and `ce39abb` and were swept again (a later sweep replaces an earlier verdict for the same statement).
+`sweep.py` deletes one statement at a time from a file (`S26_SWEEP_SUITES=test_netsock`), rebuilds and runs the suite: killed, alive, or does not build (a deleted declaration or a now-unused value is a compile error under `-Werror`). The first sweep read every statement of `ReliablePacket.cpp`, `ReliableChannel.cpp`, `Handshake.cpp`, `TransportDemux.cpp` and the second half of `UdpTransport.cpp` (504 statements); 83 statements were alive at first; the alive ones got the cases named in `01490a5` and `ce39abb` and were swept again (a later sweep replaces an earlier verdict for the same statement). The three passes' verdicts are `sweep-round3.jsonl` (each line tagged with its `pass`), and `python3 sweep_tally.py` re-derives the counts of this section from it (504 statements, 83 alive after the first pass, 38 after the last; the per-file table below).
 
 | File | killed | alive | does not build |
 |---|---|---|---|

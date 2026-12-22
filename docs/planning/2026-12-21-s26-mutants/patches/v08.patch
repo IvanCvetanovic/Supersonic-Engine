@@ -1,0 +1,13 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 7e85646..4a8e73e 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -176,7 +176,7 @@ void HandshakeHost::route(const Datagram& datagram) {
+     ReliablePacket packet;
+     HandshakeMessage first;
+     if (DecodeReliablePacket(datagram.bytes.data(), datagram.bytes.size(), m_config.protocolId, packet) != DecodeStatus::Ok || packet.messages.empty() || packet.firstSeq != 0 ||
+-        !DecodeHandshakeMessage(packet.messages[0].data(), packet.messages[0].size(), first) || first.type != HandshakeType::Hello) {
++        !DecodeHandshakeMessage(packet.messages[0].data(), packet.messages[0].size(), first)) {
+         ++m_ignored;
+         return;
+     }

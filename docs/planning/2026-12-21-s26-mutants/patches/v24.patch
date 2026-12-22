@@ -1,0 +1,12 @@
+diff --git a/tools/verify-net-udp.sh b/tools/verify-net-udp.sh
+index d28a154..bacf47a 100755
+--- a/tools/verify-net-udp.sh
++++ b/tools/verify-net-udp.sh
+@@ -189,7 +189,6 @@ link_run_problems() {
+         out="$(link_problems "$log" "$link")"
+         [ -z "$out" ] || problems="$problems$(basename "$log"): $out; "
+     done
+-    if [ "$link" != none ] && [ "$(damage_total "$@")" -eq 0 ]; then problems="${problems}the link damaged no datagram in the whole run (a link that does nothing is no link); "; fi
+     printf '%s' "$problems"
+ }
+ 

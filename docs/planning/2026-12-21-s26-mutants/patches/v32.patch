@@ -1,0 +1,13 @@
+diff --git a/tests/test_netwire.cpp b/tests/test_netwire.cpp
+index 11851f3..d3a76a7 100644
+--- a/tests/test_netwire.cpp
++++ b/tests/test_netwire.cpp
+@@ -1162,7 +1162,7 @@ std::vector<std::string> neverTokens() {
+ // and a socket is drained once per frame") put where a scan can hold it. A new file of the folder that wants either is a decision for this table, with a reason.
+ std::vector<std::string> allowedTokensOf(const std::string& file) {
+     if (file == "WallTime.cpp") return {"chrono", "steady_clock", "sleep", "this_thread", "<thread>"};
+-    if (file == "UdpTransport.cpp") return socketTokens();
++    if (file == "UdpTransport.cpp") return {"socket"};
+     if (file == "UdpTransport.hpp") return {"socket"};
+     return {};
+ }

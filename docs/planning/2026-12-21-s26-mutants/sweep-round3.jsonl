@@ -1,0 +1,583 @@
+{"file": "src/core/net/ReliablePacket.cpp", "line": 20, "pass": 1, "text": "return first < kMaxReliableNumber && first + count <= kMaxReliableNumber;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 26, "pass": 1, "text": "size_t bytes = 1;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 28, "pass": 1, "text": "value >>= 7;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 29, "pass": 1, "text": "++bytes;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 31, "pass": 1, "text": "return bytes;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 35, "pass": 1, "text": "out.clear();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 36, "pass": 1, "text": "const size_t count = packet.messages.size();", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 37, "pass": 1, "text": "if (count > kMaxReliableMessages) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 38, "pass": 1, "text": "if (packet.ack >= kMaxReliableNumber) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 40, "pass": 1, "text": "if (packet.firstSeq != 0) return false;   // there is no first message to number", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 42, "pass": 1, "text": "return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 45, "pass": 1, "text": "if (message.size() > kMaxReliableMessageBytes) return false;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 47, "pass": 1, "text": "BitWriter w(kMaxBodyBytes);", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 48, "pass": 1, "text": "w.WriteBits(kProtocolVersion, 4);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 49, "pass": 1, "text": "w.WriteBits(kKindReliable, 4);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 50, "pass": 1, "text": "w.WriteVarUint(packet.ack);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 51, "pass": 1, "text": "w.WriteVarUint(count);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 52, "pass": 1, "text": "if (count > 0) w.WriteVarUint(packet.firstSeq);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 54, "pass": 1, "text": "w.WriteVarUint(message.size());", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 55, "pass": 1, "text": "w.WriteBytes(message.data(), message.size());", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 57, "pass": 1, "text": "if (w.Failed()) return false;   // over what a datagram holds", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 58, "pass": 1, "text": "out = w.Bytes();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 59, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 63, "pass": 1, "text": "out = ReliablePacket{};", "verdict": "alive"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 64, "pass": 1, "text": "if (size > kMaxBodyBytes) return DecodeStatus::TooLong;", "verdict": "alive"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 65, "pass": 1, "text": "if (size < kMinBodyBytes) return DecodeStatus::TooShort;", "verdict": "alive"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 66, "pass": 1, "text": "if (data == nullptr) return DecodeStatus::TooShort;", "verdict": "alive"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 68, "pass": 1, "text": "BitReader r(data, size);", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 69, "pass": 1, "text": "if (r.ReadBits(4) != kProtocolVersion) return DecodeStatus::BadVersion;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 70, "pass": 1, "text": "if (r.ReadBits(4) != kKindReliable) return DecodeStatus::BadKind;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 71, "pass": 1, "text": "ReliablePacket packet;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 72, "pass": 1, "text": "packet.ack = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 73, "pass": 1, "text": "const uint64_t count = r.ReadVarUint();", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 74, "pass": 1, "text": "if (r.Failed() || packet.ack >= kMaxReliableNumber || count > kMaxReliableMessages) return DecodeStatus::Malformed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 76, "pass": 1, "text": "packet.firstSeq = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 77, "pass": 1, "text": "if (r.Failed() || !NumbersFit(packet.firstSeq, count)) return DecodeStatus::Malformed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 79, "pass": 1, "text": "packet.messages.resize(static_cast<size_t>(count));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 81, "pass": 1, "text": "const uint64_t length = r.ReadVarUint();", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 83, "pass": 1, "text": "if (r.Failed() || length > kMaxReliableMessageBytes) return DecodeStatus::Malformed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 84, "pass": 1, "text": "message.resize(static_cast<size_t>(length));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 85, "pass": 1, "text": "if (!r.ReadBytes(message.data(), message.size())) return DecodeStatus::Malformed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 87, "pass": 1, "text": "if (!r.FinishedCleanly()) return DecodeStatus::Malformed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 88, "pass": 1, "text": "out = std::move(packet);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 89, "pass": 1, "text": "return DecodeStatus::Ok;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 93, "pass": 1, "text": "out.clear();", "verdict": "alive"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 94, "pass": 1, "text": "std::vector<uint8_t> body;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 95, "pass": 1, "text": "if (!EncodeReliableBody(packet, body)) return false;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 96, "pass": 1, "text": "out = SealBody(body, protocolId);   // a body is at most a datagram less its seal", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 97, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 101, "pass": 1, "text": "out = ReliablePacket{};", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 102, "pass": 1, "text": "if (size > Transport::kMaxDatagramBytes) return DecodeStatus::TooLong;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 103, "pass": 1, "text": "if (size < kMinBodyBytes + kSealBytes) return DecodeStatus::TooShort;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 104, "pass": 1, "text": "if (data == nullptr) return DecodeStatus::TooShort;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 105, "pass": 1, "text": "const size_t bodySize = size - kSealBytes;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 106, "pass": 1, "text": "uint32_t stored = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 107, "pass": 1, "text": "for (unsigned i = 0; i < kSealBytes; ++i) stored |= static_cast<uint32_t>(data[bodySize + i]) << (8 * i);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 108, "pass": 1, "text": "if (Crc32(data, bodySize, protocolId) != stored) return DecodeStatus::BadChecksum;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 109, "pass": 1, "text": "return DecodeReliableBody(data, bodySize, out);", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 19, "pass": 1, "text": "++m_counters.sendRefused;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 20, "pass": 1, "text": "return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 23, "pass": 1, "text": "if (m_queue.empty()) m_progressAt = m_time.NowMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 24, "pass": 1, "text": "m_queue.push_back(message);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 25, "pass": 1, "text": "++m_nextSeq;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 26, "pass": 1, "text": "++m_counters.messagesSent;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 27, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 31, "pass": 1, "text": "message.clear();", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 32, "pass": 1, "text": "if (m_ready.empty()) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 33, "pass": 1, "text": "message = std::move(m_ready.front());", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 34, "pass": 1, "text": "m_ready.pop_front();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 35, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 39, "pass": 1, "text": "if (m_dead) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 41, "pass": 1, "text": "++m_counters.refusedSource;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 42, "pass": 1, "text": "return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 44, "pass": 1, "text": "ReliablePacket packet;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 46, "pass": 1, "text": "++m_counters.refusedMalformed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 47, "pass": 1, "text": "return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 49, "pass": 1, "text": "AcceptPacket(packet);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 50, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 55, "pass": 1, "text": "++m_counters.ackBeyondSent;   // an ack of a message that was never sent: not the peer's to give, and not applied", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 56, "pass": 1, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 58, "pass": 1, "text": "if (ack <= m_sendBase) return;    // nothing new: an old ack arriving late, or the same one again", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 60, "pass": 1, "text": "m_queue.pop_front();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 61, "pass": 1, "text": "++m_sendBase;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 63, "pass": 1, "text": "if (m_sentUpTo < m_sendBase) m_sentUpTo = m_sendBase;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 64, "pass": 1, "text": "m_progressAt = m_time.NowMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 65, "pass": 1, "text": "m_streak = 0;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 69, "pass": 1, "text": "if (m_dead) return;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 70, "pass": 1, "text": "++m_counters.packetsReceived;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 71, "pass": 1, "text": "onAck(packet.ack);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 72, "pass": 1, "text": "if (packet.messages.empty()) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 74, "pass": 1, "text": "m_ackOwed = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 76, "pass": 1, "text": "m_ready.push_back(message);", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 77, "pass": 1, "text": "++m_expected;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 78, "pass": 1, "text": "++m_counters.messagesDelivered;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 81, "pass": 1, "text": "const uint64_t seq = packet.firstSeq + i;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 82, "pass": 1, "text": "const std::vector<uint8_t>& message = packet.messages[i];", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 84, "pass": 1, "text": "++m_counters.duplicates;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 87, "pass": 1, "text": "++m_counters.tooFarAhead;   // the owner has not read what it has: not taken, not acked, so the sender repeats it", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 88, "pass": 1, "text": "continue;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 90, "pass": 1, "text": "deliver(message);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 93, "pass": 1, "text": "deliver(m_early.begin()->second);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 94, "pass": 1, "text": "m_early.erase(m_early.begin());", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 97, "pass": 1, "text": "if (m_early.emplace(seq, message).second) ++m_counters.heldEarly;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 100, "pass": 1, "text": "++m_counters.tooFarAhead;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 106, "pass": 1, "text": "sentCount = 0;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 107, "pass": 1, "text": "if (first < m_sendBase || first >= m_nextSeq) return false;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 110, "pass": 1, "text": "const size_t cap = std::max<size_t>(1, kWindow >> std::min<uint32_t>(m_streak, 5));", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 111, "pass": 1, "text": "ReliablePacket packet;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 112, "pass": 1, "text": "packet.ack = m_expected;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 113, "pass": 1, "text": "packet.firstSeq = first;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 114, "pass": 1, "text": "size_t bytes = kFixedBytes + VarUintBytes(packet.ack) + VarUintBytes(kWindow) + VarUintBytes(first);", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 116, "pass": 1, "text": "const std::vector<uint8_t>& message = m_queue[static_cast<size_t>(seq - m_sendBase)];", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 117, "pass": 1, "text": "const size_t cost = VarUintBytes(message.size()) + message.size();", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 118, "pass": 1, "text": "if (!packet.messages.empty() && bytes + cost > Transport::kMaxDatagramBytes) break;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 119, "pass": 1, "text": "bytes += cost;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 120, "pass": 1, "text": "packet.messages.push_back(message);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 122, "pass": 1, "text": "std::vector<uint8_t> datagram;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 123, "pass": 1, "text": "if (!EncodeReliablePacket(packet, m_config.protocolId, datagram)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 124, "pass": 1, "text": "transport.Send(m_config.peer, datagram.data(), datagram.size());", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 125, "pass": 1, "text": "++m_counters.packetsSent;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 126, "pass": 1, "text": "sentCount = packet.messages.size();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 127, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 131, "pass": 1, "text": "ReliablePacket packet;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 132, "pass": 1, "text": "packet.ack = m_expected;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 133, "pass": 1, "text": "std::vector<uint8_t> datagram;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 134, "pass": 1, "text": "if (!EncodeReliablePacket(packet, m_config.protocolId, datagram)) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 135, "pass": 1, "text": "transport.Send(m_config.peer, datagram.data(), datagram.size());", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 136, "pass": 1, "text": "++m_counters.packetsSent;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 137, "pass": 1, "text": "++m_counters.acksSent;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 138, "pass": 1, "text": "m_ackOwed = false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 142, "pass": 1, "text": "if (m_dead) return;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 143, "pass": 1, "text": "const uint64_t now = m_time.NowMicros();", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 144, "pass": 1, "text": "const uint64_t sinceProgress = now >= m_progressAt ? now - m_progressAt : 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 146, "pass": 1, "text": "m_dead = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 147, "pass": 1, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 149, "pass": 1, "text": "bool sent = false;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 152, "pass": 1, "text": "uint64_t count = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 153, "pass": 1, "text": "if (!sendFrom(transport, m_sentUpTo, count) || count == 0) break;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 154, "pass": 1, "text": "m_sentUpTo += count;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 155, "pass": 1, "text": "m_lastSendAt = now;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 156, "pass": 1, "text": "m_ackOwed = false;   // every packet carries the ack", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 157, "pass": 1, "text": "sent = true;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 160, "pass": 1, "text": "const uint64_t sinceSend = now >= m_lastSendAt ? now - m_lastSendAt : 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 162, "pass": 1, "text": "uint64_t count = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 164, "pass": 1, "text": "++m_counters.resends;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 165, "pass": 1, "text": "++m_streak;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 166, "pass": 1, "text": "m_lastSendAt = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 167, "pass": 1, "text": "m_ackOwed = false;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 168, "pass": 1, "text": "sent = true;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 171, "pass": 1, "text": "if (!sent && m_ackOwed) sendAck(transport);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 23, "pass": 1, "text": "out.clear();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 24, "pass": 1, "text": "const unsigned type = static_cast<unsigned>(m.type);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 25, "pass": 1, "text": "if (type < 1 || type > 7) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 26, "pass": 1, "text": "BitWriter w(kMaxMessageBytes);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 27, "pass": 1, "text": "w.WriteBits(type, 4);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 30, "pass": 1, "text": "w.WriteBits(m.worldHash, 64);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 31, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 33, "pass": 1, "text": "if (!IsPlayerCount(m.playerCount) || m.slot < 1 || m.slot >= m.playerCount) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 34, "pass": 1, "text": "w.WriteBits(m.slot, 4);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 35, "pass": 1, "text": "w.WriteBits(m.playerCount, 5);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 36, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 38, "pass": 1, "text": "const unsigned reason = static_cast<unsigned>(m.reason);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 39, "pass": 1, "text": "if (reason < 1 || reason > 2) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 40, "pass": 1, "text": "w.WriteBits(reason, 4);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 41, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 44, "pass": 1, "text": "if (!IsTime(m.t0)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 45, "pass": 1, "text": "w.WriteVarUint(m.t0);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 46, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 48, "pass": 1, "text": "if (!IsTime(m.t0) || !IsTime(m.t1) || !IsTime(m.t2)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 49, "pass": 1, "text": "w.WriteVarUint(m.t0);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 50, "pass": 1, "text": "w.WriteVarUint(m.t1);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 51, "pass": 1, "text": "w.WriteVarUint(m.t2);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 52, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 54, "pass": 1, "text": "if (!IsTime(m.rtt) || !IsTime(m.jitter)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 55, "pass": 1, "text": "w.WriteVarUint(m.rtt);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 56, "pass": 1, "text": "w.WriteVarUint(m.jitter);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 57, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 59, "pass": 1, "text": "if (m.startTick >= kMaxReliableNumber || !IsTime(m.startAtHost) || !IsPlayerCount(m.playerCount) || m.peers.size() != m.playerCount) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 60, "pass": 1, "text": "w.WriteVarUint(m.startTick);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 61, "pass": 1, "text": "w.WriteVarUint(m.startAtHost);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 62, "pass": 1, "text": "w.WriteBits(m.playerCount, 5);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 64, "pass": 1, "text": "w.WriteBits(a.host, 32);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 65, "pass": 1, "text": "w.WriteBits(a.port, 16);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 67, "pass": 1, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 69, "pass": 1, "text": "if (w.Failed()) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 70, "pass": 1, "text": "out = w.Bytes();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 71, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 75, "pass": 1, "text": "out = HandshakeMessage{};", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 76, "pass": 1, "text": "if (data == nullptr || size == 0 || size > kMaxMessageBytes) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 77, "pass": 1, "text": "BitReader r(data, size);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 78, "pass": 1, "text": "const unsigned type = static_cast<unsigned>(r.ReadBits(4));", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 79, "pass": 1, "text": "if (type < 1 || type > 7) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 80, "pass": 1, "text": "HandshakeMessage m;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 81, "pass": 1, "text": "m.type = static_cast<HandshakeType>(type);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 84, "pass": 1, "text": "m.worldHash = r.ReadBits(64);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 85, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 87, "pass": 1, "text": "m.slot = static_cast<uint8_t>(r.ReadBits(4));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 88, "pass": 1, "text": "m.playerCount = static_cast<uint8_t>(r.ReadBits(5));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 89, "pass": 1, "text": "if (r.Failed() || !IsPlayerCount(m.playerCount) || m.slot < 1 || m.slot >= m.playerCount) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 90, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 92, "pass": 1, "text": "const unsigned reason = static_cast<unsigned>(r.ReadBits(4));", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 93, "pass": 1, "text": "if (reason < 1 || reason > 2) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 94, "pass": 1, "text": "m.reason = static_cast<RejectReason>(reason);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 95, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 98, "pass": 1, "text": "m.t0 = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 99, "pass": 1, "text": "if (r.Failed() || !IsTime(m.t0)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 100, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 102, "pass": 1, "text": "m.t0 = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 103, "pass": 1, "text": "m.t1 = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 104, "pass": 1, "text": "m.t2 = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 105, "pass": 1, "text": "if (r.Failed() || !IsTime(m.t0) || !IsTime(m.t1) || !IsTime(m.t2)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 106, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 108, "pass": 1, "text": "m.rtt = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 109, "pass": 1, "text": "m.jitter = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 110, "pass": 1, "text": "if (r.Failed() || !IsTime(m.rtt) || !IsTime(m.jitter)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 111, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 113, "pass": 1, "text": "m.startTick = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 114, "pass": 1, "text": "m.startAtHost = r.ReadVarUint();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 115, "pass": 1, "text": "m.playerCount = static_cast<uint8_t>(r.ReadBits(5));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 116, "pass": 1, "text": "if (r.Failed() || m.startTick >= kMaxReliableNumber || !IsTime(m.startAtHost) || !IsPlayerCount(m.playerCount)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 118, "pass": 1, "text": "Address a;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 119, "pass": 1, "text": "a.host = static_cast<uint32_t>(r.ReadBits(32));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 120, "pass": 1, "text": "a.port = static_cast<uint16_t>(r.ReadBits(16));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 121, "pass": 1, "text": "m.peers.push_back(a);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 123, "pass": 1, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 126, "pass": 1, "text": "if (r.Failed() || !r.FinishedCleanly()) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 127, "pass": 1, "text": "out = std::move(m);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 128, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 136, "pass": 1, "text": "std::unique_ptr<ReliableChannel> channel;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 137, "pass": 1, "text": "uint8_t slot{0};   // 0 until welcomed", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 138, "pass": 1, "text": "bool welcomed{false};", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 139, "pass": 1, "text": "bool rejected{false};", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 140, "pass": 1, "text": "bool reported{false};", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 141, "pass": 1, "text": "uint64_t rtt{0};", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 142, "pass": 1, "text": "uint64_t jitter{0};", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 147, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 148, "pass": 1, "text": "m_failure = \"playerCount must be 2 to 16\";", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 155, "pass": 1, "text": "size_t n = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 157, "pass": 1, "text": "if (j->welcomed) ++n;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 158, "pass": 1, "text": "return n;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 162, "pass": 1, "text": "std::vector<uint8_t> bytes;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 163, "pass": 1, "text": "if (EncodeHandshakeMessage(message, bytes)) joiner.channel->Send(bytes);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 169, "pass": 1, "text": "j->channel->Accept(datagram);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 170, "pass": 1, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 174, "pass": 1, "text": "ReliablePacket packet;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 176, "pass": 1, "text": "++m_ignored;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 177, "pass": 1, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 179, "pass": 1, "text": "size_t active = 0, turnedAway = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 180, "pass": 1, "text": "for (const auto& j : m_joiners) (j->rejected ? turnedAway : active) += 1;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 182, "pass": 1, "text": "++m_ignored;   // a game that is full or has started does not answer a stranger: a reply would tell anyone who sends a datagram that something is here", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 183, "pass": 1, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 185, "pass": 1, "text": "auto joiner = std::make_unique<Joiner>();", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 186, "pass": 1, "text": "ReliableConfig rc;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 187, "pass": 1, "text": "rc.peer = datagram.from;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 188, "pass": 1, "text": "rc.protocolId = m_config.protocolId;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 189, "pass": 1, "text": "rc.resendMicros = m_config.resendMicros;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 190, "pass": 1, "text": "rc.timeoutMicros = m_config.timeoutMicros;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 191, "pass": 1, "text": "joiner->channel = std::make_unique<ReliableChannel>(m_time, rc);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 192, "pass": 1, "text": "joiner->channel->AcceptPacket(packet);", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 193, "pass": 1, "text": "m_joiners.push_back(std::move(joiner));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 197, "pass": 1, "text": "HandshakeMessage m;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 199, "pass": 1, "text": "++m_ignored;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 200, "pass": 1, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 204, "pass": 1, "text": "if (joiner.welcomed || joiner.rejected) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 206, "pass": 1, "text": "HandshakeMessage reject;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 207, "pass": 1, "text": "reject.type = HandshakeType::Reject;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 208, "pass": 1, "text": "reject.reason = RejectReason::WorldDiffers;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 209, "pass": 1, "text": "send(joiner, reject);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 210, "pass": 1, "text": "joiner.rejected = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 211, "pass": 1, "text": "++m_rejected;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 212, "pass": 1, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 214, "pass": 1, "text": "joiner.slot = static_cast<uint8_t>(1 + Joined());", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 215, "pass": 1, "text": "joiner.welcomed = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 216, "pass": 1, "text": "HandshakeMessage welcome;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 217, "pass": 1, "text": "welcome.type = HandshakeType::Welcome;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 218, "pass": 1, "text": "welcome.slot = joiner.slot;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 219, "pass": 1, "text": "welcome.playerCount = m_config.playerCount;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 220, "pass": 1, "text": "send(joiner, welcome);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 221, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 224, "pass": 1, "text": "if (!joiner.welcomed) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 225, "pass": 1, "text": "HandshakeMessage pong;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 226, "pass": 1, "text": "pong.type = HandshakeType::Pong;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 227, "pass": 1, "text": "pong.t0 = m.t0;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 228, "pass": 1, "text": "pong.t1 = m_time.NowMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 229, "pass": 1, "text": "pong.t2 = m_time.NowMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 230, "pass": 1, "text": "send(joiner, pong);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 231, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 234, "pass": 1, "text": "if (!joiner.welcomed || joiner.reported) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 235, "pass": 1, "text": "joiner.rtt = m.rtt;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 236, "pass": 1, "text": "joiner.jitter = m.jitter;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 237, "pass": 1, "text": "joiner.reported = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 238, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 240, "pass": 1, "text": "++m_ignored;   // a message that only a host sends", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 241, "pass": 1, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 246, "pass": 1, "text": "size_t active = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 247, "pass": 1, "text": "uint64_t rtt = 0, jitter = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 249, "pass": 1, "text": "if (j->rejected) continue;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 250, "pass": 1, "text": "if (!j->welcomed || !j->reported) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 251, "pass": 1, "text": "++active;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 252, "pass": 1, "text": "rtt = std::max(rtt, j->rtt);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 253, "pass": 1, "text": "jitter = std::max(jitter, j->jitter);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 255, "pass": 1, "text": "if (active != static_cast<size_t>(m_config.playerCount) - 1) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 257, "pass": 1, "text": "const StartPlan plan = PlanStart(now, m_config.startTick, rtt, jitter, m_config.marginMicros);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 258, "pass": 1, "text": "HandshakeMessage start;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 259, "pass": 1, "text": "start.type = HandshakeType::Start;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 260, "pass": 1, "text": "start.startTick = plan.startTick;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 261, "pass": 1, "text": "start.startAtHost = plan.startAtHostMicros;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 262, "pass": 1, "text": "start.playerCount = m_config.playerCount;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 263, "pass": 1, "text": "start.peers.assign(m_config.playerCount, Address{});", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 264, "pass": 1, "text": "start.peers[0] = m_control.LocalAddress();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 266, "pass": 1, "text": "if (!j->rejected) start.peers[j->slot] = j->channel->Peer();", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 267, "pass": 1, "text": "std::vector<uint8_t> bytes;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 269, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 270, "pass": 1, "text": "m_failure = \"the start could not be said: a start tick or a time out of range\";", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 271, "pass": 1, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 274, "pass": 1, "text": "if (!j->rejected) j->channel->Send(bytes);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 275, "pass": 1, "text": "m_startSent = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 276, "pass": 1, "text": "m_result = HandshakeResult{};", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 277, "pass": 1, "text": "m_result.slot = 0;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 278, "pass": 1, "text": "m_result.playerCount = m_config.playerCount;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 279, "pass": 1, "text": "m_result.startTick = plan.startTick;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 280, "pass": 1, "text": "m_result.startAtMicros = plan.startAtHostMicros;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 281, "pass": 1, "text": "m_result.peers = start.peers;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 282, "pass": 1, "text": "m_result.worldHash = m_config.worldHash;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 283, "pass": 1, "text": "m_result.decidedAtMicros = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 284, "pass": 1, "text": "m_result.rttMicros = rtt;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 285, "pass": 1, "text": "m_result.jitterMicros = jitter;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 286, "pass": 1, "text": "m_result.hostOffsetMicros = 0;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 290, "pass": 1, "text": "if (m_state == HandshakeState::Failed) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 291, "pass": 1, "text": "const uint64_t now = m_time.NowMicros();", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 293, "pass": 1, "text": "m_began = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 294, "pass": 1, "text": "m_beganAt = now;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 297, "pass": 1, "text": "Datagram datagram;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 298, "pass": 1, "text": "for (int taken = 0; taken < 512 && m_control.Receive(datagram); ++taken) route(datagram);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 301, "pass": 1, "text": "std::vector<uint8_t> message;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 302, "pass": 1, "text": "while (j->channel->Receive(message)) handle(*j, message);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 304, "pass": 1, "text": "if (m_state == HandshakeState::Running && !m_startSent) maybeStart(now);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 305, "pass": 1, "text": "for (const auto& j : m_joiners) j->channel->Pump(m_control);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 306, "pass": 1, "text": "if (m_state != HandshakeState::Running) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 310, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 311, "pass": 1, "text": "m_failure = \"joiner \" + std::to_string(j->slot) + \" at \" + FormatAddress(j->channel->Peer()) + \" is not answering: its channel made no progress for \" + std::to_string(m_config.timeoutMicros) + \" us\";", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 312, "pass": 1, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 316, "pass": 1, "text": "bool allAcked = true;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 318, "pass": 1, "text": "if (!j->rejected && j->channel->Unacked() != 0) allAcked = false;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 319, "pass": 1, "text": "if (allAcked) m_state = HandshakeState::Done;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 321, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 322, "pass": 1, "text": "size_t reported = 0;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 324, "pass": 1, "text": "if (j->reported) ++reported;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 326, "pass": 1, "text": "std::to_string(Joined()) + \" welcomed)\";", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 336, "pass": 1, "text": "m_config.pingRounds = std::clamp<uint32_t>(m_config.pingRounds, 1, 32);", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 340, "pass": 1, "text": "std::vector<uint8_t> bytes;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 341, "pass": 1, "text": "if (EncodeHandshakeMessage(message, bytes)) m_channel.Send(bytes);", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 345, "pass": 1, "text": "HandshakeMessage m;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 346, "pass": 1, "text": "if (!DecodeHandshakeMessage(bytes.data(), bytes.size(), m)) return;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 349, "pass": 1, "text": "if (m_welcomed) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 350, "pass": 1, "text": "m_welcomed = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 351, "pass": 1, "text": "m_result.slot = m.slot;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 352, "pass": 1, "text": "m_result.playerCount = m.playerCount;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 353, "pass": 1, "text": "HandshakeMessage ping;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 354, "pass": 1, "text": "ping.type = HandshakeType::Ping;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 355, "pass": 1, "text": "m_pingSentAt = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 356, "pass": 1, "text": "m_pingOutstanding = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 357, "pass": 1, "text": "ping.t0 = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 358, "pass": 1, "text": "send(ping);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 359, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 363, "pass": 1, "text": "if (!m_welcomed || m_reported || !m_pingOutstanding || m.t0 != m_pingSentAt) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 364, "pass": 1, "text": "m_pingOutstanding = false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 365, "pass": 1, "text": "m_clock.AddSample(ClockSample{m.t0, m.t1, m.t2, now});", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 366, "pass": 1, "text": "++m_pongs;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 368, "pass": 1, "text": "HandshakeMessage ping;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 369, "pass": 1, "text": "ping.type = HandshakeType::Ping;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 370, "pass": 1, "text": "m_pingSentAt = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 371, "pass": 1, "text": "m_pingOutstanding = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 372, "pass": 1, "text": "ping.t0 = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 373, "pass": 1, "text": "send(ping);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 375, "pass": 1, "text": "HandshakeMessage report;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 376, "pass": 1, "text": "report.type = HandshakeType::Report;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 377, "pass": 1, "text": "report.rtt = m_clock.RttMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 378, "pass": 1, "text": "report.jitter = m_clock.JitterMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 379, "pass": 1, "text": "send(report);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 380, "pass": 1, "text": "m_reported = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 382, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 385, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 387, "pass": 1, "text": ": \"the host refused this joiner\";", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 388, "pass": 1, "text": "break;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 390, "pass": 1, "text": "if (!m_reported || m_state != HandshakeState::Running) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 392, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 393, "pass": 1, "text": "m_failure = \"the host's Start does not match its Welcome (a different number of players)\";", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 394, "pass": 1, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 396, "pass": 1, "text": "m_result.startTick = m.startTick;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 397, "pass": 1, "text": "m_result.startAtMicros = m_clock.LocalFromRemote(m.startAtHost);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 398, "pass": 1, "text": "m_result.peers = m.peers;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 399, "pass": 1, "text": "m_result.peers[0] = m_host;   // the host's own entry is where it was dialed: it cannot know how a joiner reaches it", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 400, "pass": 1, "text": "m_result.worldHash = m_config.worldHash;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 401, "pass": 1, "text": "m_result.decidedAtMicros = now;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 402, "pass": 1, "text": "m_result.rttMicros = m_clock.RttMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 403, "pass": 1, "text": "m_result.jitterMicros = m_clock.JitterMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 404, "pass": 1, "text": "m_result.hostOffsetMicros = m_clock.OffsetMicros();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 405, "pass": 1, "text": "m_state = HandshakeState::Done;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 406, "pass": 1, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 409, "pass": 1, "text": "break;   // Hello, Ping and Report are a joiner's to send, never to read", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 414, "pass": 1, "text": "if (m_state == HandshakeState::Failed) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 415, "pass": 1, "text": "const uint64_t now = m_time.NowMicros();", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 417, "pass": 1, "text": "m_began = true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 418, "pass": 1, "text": "m_beganAt = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 419, "pass": 1, "text": "HandshakeMessage hello;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 420, "pass": 1, "text": "hello.type = HandshakeType::Hello;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 421, "pass": 1, "text": "hello.worldHash = m_config.worldHash;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 422, "pass": 1, "text": "send(hello);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 424, "pass": 1, "text": "Datagram datagram;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 425, "pass": 1, "text": "for (int taken = 0; taken < 512 && m_control.Receive(datagram); ++taken) m_channel.Accept(datagram);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 426, "pass": 1, "text": "std::vector<uint8_t> message;", "verdict": "does-not-build"}
+{"file": "src/core/net/Handshake.cpp", "line": 427, "pass": 1, "text": "while (m_channel.Receive(message)) handle(message, now);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 428, "pass": 1, "text": "m_channel.Pump(m_control);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 429, "pass": 1, "text": "if (m_state != HandshakeState::Running) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 431, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 432, "pass": 1, "text": "m_failure = \"the host at \" + FormatAddress(m_host) + \" did not answer: nothing acknowledged for \" + std::to_string(m_config.timeoutMicros) + \" us\";", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 434, "pass": 1, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 435, "pass": 1, "text": "m_failure = \"no Start from the host at \" + FormatAddress(m_host) + \" within \" + std::to_string(m_config.timeoutMicros) + \" us\";", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 10, "pass": 1, "text": "return m_owner.m_inner.LocalAddress();", "verdict": "does-not-build"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 15, "pass": 1, "text": "++m_counters.refused;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 16, "pass": 1, "text": "return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 18, "pass": 1, "text": "++m_counters.sent;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 19, "pass": 1, "text": "m_counters.bytesSent += size;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 20, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 24, "pass": 1, "text": "out = Datagram{};", "verdict": "alive"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 25, "pass": 1, "text": "if (m_queue.empty()) m_owner.pull(*this);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 26, "pass": 1, "text": "if (m_queue.empty()) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 27, "pass": 1, "text": "out = std::move(m_queue.front());", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 28, "pass": 1, "text": "m_queue.pop_front();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 29, "pass": 1, "text": "++m_counters.received;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 30, "pass": 1, "text": "m_counters.bytesReceived += out.bytes.size();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 31, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 36, "pass": 1, "text": "Datagram datagram;", "verdict": "does-not-build"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 37, "pass": 1, "text": "if (!m_inner.Receive(datagram)) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 38, "pass": 1, "text": "const unsigned kind = datagram.bytes.empty() ? 0u : static_cast<unsigned>(datagram.bytes[0] >> 4);", "verdict": "does-not-build"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 39, "pass": 1, "text": "View* target = nullptr;", "verdict": "does-not-build"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 40, "pass": 1, "text": "if (kind == 1 || kind == 2) target = &m_game;", "verdict": "does-not-build"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 43, "pass": 1, "text": "++m_stats.droppedOtherKind;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 44, "pass": 1, "text": "continue;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 47, "pass": 1, "text": "++m_stats.droppedFull;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 48, "pass": 1, "text": "continue;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 50, "pass": 1, "text": "target->m_queue.push_back(std::move(datagram));", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 51, "pass": 1, "text": "if (target == &m_game) ++m_stats.routedGame;", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 93, "pass": 1, "text": "if (m_ok) ::WSACleanup();", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 99, "pass": 1, "text": "if (error != nullptr) *error = what;", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 100, "pass": 1, "text": "return std::unique_ptr<UdpTransport>();", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 102, "pass": 1, "text": "std::unique_ptr<UdpTransport> transport(new UdpTransport());", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 103, "pass": 1, "text": "if (!transport->m_runtime.Ok()) return fail(transport->m_runtime.Error());", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 105, "pass": 1, "text": "const Handle h = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 106, "pass": 1, "text": "if (h == kInvalid) return fail(\"no UDP socket: \" + Describe(SocketErrno()));", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 108, "pass": 1, "text": "transport->m_socket = static_cast<int64_t>(h);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 110, "pass": 1, "text": "if (!SetNonBlocking(h)) return fail(\"the socket could not be made non-blocking: \" + Describe(SocketErrno()));", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 114, "pass": 1, "text": "BOOL off = FALSE;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 115, "pass": 1, "text": "DWORD returned = 0;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 116, "pass": 1, "text": "constexpr DWORD kSioUdpConnReset = IOC_IN | IOC_VENDOR | 12;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 117, "pass": 1, "text": "::WSAIoctl(h, kSioUdpConnReset, &off, sizeof(off), nullptr, 0, &returned, nullptr, nullptr);", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 120, "pass": 1, "text": "sockaddr_in addr{};", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 121, "pass": 1, "text": "addr.sin_family = AF_INET;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 122, "pass": 1, "text": "addr.sin_addr.s_addr = htonl(bindHost);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 123, "pass": 1, "text": "addr.sin_port = htons(port);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 124, "pass": 1, "text": "if (::bind(h, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) return fail(\"could not bind \" + FormatAddress(Address{bindHost, port}) + \": \" + Describe(SocketErrno()));", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 125, "pass": 1, "text": "if (!LocalOf(h, transport->m_local)) return fail(\"could not read the socket's own address: \" + Describe(SocketErrno()));", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 126, "pass": 1, "text": "return transport;", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 130, "pass": 1, "text": "if (m_socket >= 0) CloseHandle(AsHandle(m_socket));", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 135, "pass": 1, "text": "++m_counters.refused;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 136, "pass": 1, "text": "return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 139, "pass": 1, "text": "++m_counters.errors;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 140, "pass": 1, "text": "return true;   // a closed transport loses the datagram as a path does", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 142, "pass": 1, "text": "sockaddr_in addr{};", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 143, "pass": 1, "text": "addr.sin_family = AF_INET;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 144, "pass": 1, "text": "addr.sin_addr.s_addr = htonl(to.host);", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 145, "pass": 1, "text": "addr.sin_port = htons(to.port);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 146, "pass": 1, "text": "const auto sent = ::sendto(AsHandle(m_socket), reinterpret_cast<const char*>(data), static_cast<int>(size), 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 149, "pass": 1, "text": "++m_counters.errors;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 150, "pass": 1, "text": "m_lastError = \"send: \" + Describe(SocketErrno());", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 151, "pass": 1, "text": "return true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 153, "pass": 1, "text": "++m_counters.sent;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 154, "pass": 1, "text": "m_counters.bytesSent += size;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 155, "pass": 1, "text": "return true;", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 159, "pass": 1, "text": "out = Datagram{};", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 160, "pass": 1, "text": "if (m_socket < 0) return false;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 161, "pass": 1, "text": "uint8_t buffer[kMaxDatagramBytes + 1];", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 164, "pass": 1, "text": "sockaddr_in from{};", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 166, "pass": 1, "text": "int fromLength = sizeof(from);", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 168, "pass": 1, "text": "socklen_t fromLength = sizeof(from);", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 170, "pass": 1, "text": "const auto got = ::recvfrom(AsHandle(m_socket), reinterpret_cast<char*>(buffer), static_cast<int>(sizeof(buffer)), 0, reinterpret_cast<sockaddr*>(&from), &fromLength);", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 172, "pass": 1, "text": "const int e = SocketErrno();", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 173, "pass": 1, "text": "if (IsWouldBlock(e)) return false;", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 174, "pass": 1, "text": "if (IsReset(e)) continue;", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 176, "pass": 1, "text": "++m_counters.droppedInvalid;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 177, "pass": 1, "text": "continue;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 179, "pass": 1, "text": "++m_counters.errors;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 180, "pass": 1, "text": "m_lastError = \"receive: \" + Describe(e);", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 181, "pass": 1, "text": "return false;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 183, "pass": 1, "text": "const size_t size = static_cast<size_t>(got);", "verdict": "does-not-build"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 185, "pass": 1, "text": "++m_counters.droppedInvalid;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 186, "pass": 1, "text": "continue;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 188, "pass": 1, "text": "out.from = Address{ntohl(from.sin_addr.s_addr), ntohs(from.sin_port)};", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 189, "pass": 1, "text": "out.bytes.assign(buffer, buffer + size);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 190, "pass": 1, "text": "++m_counters.received;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 191, "pass": 1, "text": "m_counters.bytesReceived += size;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 192, "pass": 1, "text": "return true;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 194, "pass": 1, "text": "return false;", "verdict": "does-not-build"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 63, "pass": 2, "text": "out = ReliablePacket{};", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 64, "pass": 2, "text": "if (size > kMaxBodyBytes) return DecodeStatus::TooLong;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 65, "pass": 2, "text": "if (size < kMinBodyBytes) return DecodeStatus::TooShort;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 66, "pass": 2, "text": "if (data == nullptr) return DecodeStatus::TooShort;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliablePacket.cpp", "line": 93, "pass": 2, "text": "out.clear();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 31, "pass": 2, "text": "message.clear();", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 63, "pass": 2, "text": "if (m_sentUpTo < m_sendBase) m_sentUpTo = m_sendBase;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 69, "pass": 2, "text": "if (m_dead) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 106, "pass": 2, "text": "sentCount = 0;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 107, "pass": 2, "text": "if (first < m_sendBase || first >= m_nextSeq) return false;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 112, "pass": 2, "text": "packet.ack = m_expected;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 142, "pass": 2, "text": "if (m_dead) return;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 147, "pass": 2, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 155, "pass": 2, "text": "m_lastSendAt = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 156, "pass": 2, "text": "m_ackOwed = false;   // every packet carries the ack", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 157, "pass": 2, "text": "sent = true;", "verdict": "alive"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 167, "pass": 2, "text": "m_ackOwed = false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/ReliableChannel.cpp", "line": 168, "pass": 2, "text": "sent = true;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 48, "pass": 2, "text": "if (!IsTime(m.t0) || !IsTime(m.t1) || !IsTime(m.t2)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 54, "pass": 2, "text": "if (!IsTime(m.rtt) || !IsTime(m.jitter)) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 67, "pass": 2, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 69, "pass": 2, "text": "if (w.Failed()) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 75, "pass": 2, "text": "out = HandshakeMessage{};", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 76, "pass": 2, "text": "if (data == nullptr || size == 0 || size > kMaxMessageBytes) return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 99, "pass": 2, "text": "if (r.Failed() || !IsTime(m.t0)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 105, "pass": 2, "text": "if (r.Failed() || !IsTime(m.t0) || !IsTime(m.t1) || !IsTime(m.t2)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 110, "pass": 2, "text": "if (r.Failed() || !IsTime(m.rtt) || !IsTime(m.jitter)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 116, "pass": 2, "text": "if (r.Failed() || m.startTick >= kMaxReliableNumber || !IsTime(m.startAtHost) || !IsPlayerCount(m.playerCount)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 123, "pass": 2, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 147, "pass": 2, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 148, "pass": 2, "text": "m_failure = \"playerCount must be 2 to 16\";", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 170, "pass": 2, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 188, "pass": 2, "text": "rc.protocolId = m_config.protocolId;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 189, "pass": 2, "text": "rc.resendMicros = m_config.resendMicros;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 192, "pass": 2, "text": "joiner->channel->AcceptPacket(packet);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 199, "pass": 2, "text": "++m_ignored;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 200, "pass": 2, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 204, "pass": 2, "text": "if (joiner.welcomed || joiner.rejected) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 224, "pass": 2, "text": "if (!joiner.welcomed) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 234, "pass": 2, "text": "if (!joiner.welcomed || joiner.reported) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 240, "pass": 2, "text": "++m_ignored;   // a message that only a host sends", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 241, "pass": 2, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 269, "pass": 2, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 270, "pass": 2, "text": "m_failure = \"the start could not be said: a start tick or a time out of range\";", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 271, "pass": 2, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 276, "pass": 2, "text": "m_result = HandshakeResult{};", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 277, "pass": 2, "text": "m_result.slot = 0;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 286, "pass": 2, "text": "m_result.hostOffsetMicros = 0;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 290, "pass": 2, "text": "if (m_state == HandshakeState::Failed) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 294, "pass": 2, "text": "m_beganAt = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 306, "pass": 2, "text": "if (m_state != HandshakeState::Running) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 312, "pass": 2, "text": "return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 336, "pass": 2, "text": "m_config.pingRounds = std::clamp<uint32_t>(m_config.pingRounds, 1, 32);", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 349, "pass": 2, "text": "if (m_welcomed) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 364, "pass": 2, "text": "m_pingOutstanding = false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 390, "pass": 2, "text": "if (!m_reported || m_state != HandshakeState::Running) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 392, "pass": 2, "text": "m_state = HandshakeState::Failed;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 393, "pass": 2, "text": "m_failure = \"the host's Start does not match its Welcome (a different number of players)\";", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 394, "pass": 2, "text": "return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 401, "pass": 2, "text": "m_result.decidedAtMicros = now;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 406, "pass": 2, "text": "break;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 414, "pass": 2, "text": "if (m_state == HandshakeState::Failed) return;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 420, "pass": 2, "text": "hello.type = HandshakeType::Hello;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 429, "pass": 2, "text": "if (m_state != HandshakeState::Running) return;", "verdict": "alive"}
+{"file": "src/core/net/TransportDemux.cpp", "line": 24, "pass": 2, "text": "out = Datagram{};", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 139, "pass": 2, "text": "++m_counters.errors;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 140, "pass": 2, "text": "return true;   // a closed transport loses the datagram as a path does", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 143, "pass": 2, "text": "addr.sin_family = AF_INET;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 144, "pass": 2, "text": "addr.sin_addr.s_addr = htonl(to.host);", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 160, "pass": 2, "text": "if (m_socket < 0) return false;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 176, "pass": 2, "text": "++m_counters.droppedInvalid;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 177, "pass": 2, "text": "continue;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 179, "pass": 2, "text": "++m_counters.errors;", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 180, "pass": 2, "text": "m_lastError = \"receive: \" + Describe(e);", "verdict": "alive"}
+{"file": "src/core/net/UdpTransport.cpp", "line": 181, "pass": 2, "text": "return false;", "verdict": "alive"}
+{"file": "src/core/net/Handshake.cpp", "line": 48, "pass": 3, "text": "if (!IsTime(m.t0) || !IsTime(m.t1) || !IsTime(m.t2)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 54, "pass": 3, "text": "if (!IsTime(m.rtt) || !IsTime(m.jitter)) return false;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 204, "pass": 3, "text": "if (joiner.welcomed || joiner.rejected) return;", "verdict": "killed:test_netsock"}
+{"file": "src/core/net/Handshake.cpp", "line": 271, "pass": 3, "text": "return;", "verdict": "killed:test_netsock"}

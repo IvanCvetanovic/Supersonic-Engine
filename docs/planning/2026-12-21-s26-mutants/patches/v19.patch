@@ -1,0 +1,13 @@
+diff --git a/tests/net_peer_host.cpp b/tests/net_peer_host.cpp
+index e103f28..5674efb 100644
+--- a/tests/net_peer_host.cpp
++++ b/tests/net_peer_host.cpp
+@@ -221,7 +221,7 @@ void attachPeer(PeerState& s, SimulationHost& host) {
+         throw std::runtime_error("handshake failed: " + why);
+     }
+     const HandshakeResult& hr = s.result();
+-    const uint32_t inputDelay = s.forcedDelay != 0 ? s.forcedDelay : SuggestInputDelay(hr.rttMicros, hr.jitterMicros, kTickMicros);
++    const uint32_t inputDelay = SuggestInputDelay(hr.rttMicros, hr.jitterMicros, kTickMicros) + (s.forcedDelay != 0 ? 0 : 0);
+     std::printf("[NetPeer] role=%s slot=%u players=%u start=%llu rtt=%lluus jitter=%lluus inputDelay=%u local=%s\n", s.role.c_str(), unsigned(hr.slot), unsigned(hr.playerCount),
+                 static_cast<unsigned long long>(hr.startTick), static_cast<unsigned long long>(hr.rttMicros), static_cast<unsigned long long>(hr.jitterMicros), inputDelay, FormatAddress(s.udp->LocalAddress()).c_str());
+ 
