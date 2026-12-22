@@ -44,6 +44,12 @@ namespace Supersonic::Net {
 // for that tick, which are scheduled `inputDelayTicks` ahead. The game samples the local player from LEVEL reads (Input::IsDown, GetAxis) before the tick, never from the latched edges of a
 // tick that may be refused: a refused tick has already spent the frame's latches (core/TickInputProvider.hpp, measured by test_simdriver).
 //
+// PushLocal's FALSE IS FLOW CONTROL, not an error (round 3, found by tools/verify-net-udp.sh: one run in four of two processes deadlocked at tick 255). The stream is bounded to a ring (255 ticks) ahead of
+// the slowest ack; when it is full the push is refused and counted (`localRefused`), and the acks that make room arrive in a later Pump. So a game pushes AFTER EVERY PUMP as well as after every tick: a game
+// that pushes only from inside a tick has nothing to push from once the tick is waiting for ITS OWN input (tests/NetPeer.hpp's TopUpLocal is the loop). `sink` is borrowed for as long as the session is
+// Pumped: a QueuedInputProvider handed to RecordingSession::SetInputProvider is freed with the host, so a game that pumps after its host is gone (a linger at the end, to repeat a datagram the other
+// peer lost) does it from a layer's OnDetach, while the host is whole, as net_peer_host does.
+//
 // THE LOCAL INPUT DELAY is each player's own and is not agreed: the input sampled while the run is at tick t is for tick t + delay, and the ticks [startTick, startTick + delay) are neutral
 // (empty payloads) for this player, made by the session and sent like any other. A player with a worse link chooses a larger delay and costs nobody else a tick.
 //
