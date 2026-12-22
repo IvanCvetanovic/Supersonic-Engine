@@ -1,0 +1,13 @@
+diff --git a/tests/net_peer_host.cpp b/tests/net_peer_host.cpp
+index e103f28..ad8fdcb 100644
+--- a/tests/net_peer_host.cpp
++++ b/tests/net_peer_host.cpp
+@@ -348,7 +348,7 @@ int main(int argc, char** argv) {
+     // Opening a socket proves nothing about a path: bind() succeeds on a machine whose loopback interface is down (a fresh network namespace) and then every send fails with "Network is unreachable", which
+     // would end this program in a handshake that cannot succeed and an exit status of 2, a failure, where the honest answer is that the run could not be made. A datagram to the socket's own address
+     // (only where that is the loopback: another bind address is the owner's own and is not probed) must come back within a second, or this is a NOT CHECKED, exit 77, like a socket that cannot be opened.
+-    if (bind.host == kLoopbackHost) {
++    if (false) {
+         const uint8_t probe = 0x5A;
+         s.udp->Send(s.udp->LocalAddress(), &probe, 1);
+         Datagram echoed;

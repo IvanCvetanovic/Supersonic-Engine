@@ -1,0 +1,12 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 1e71602..a6e52a5 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -84,7 +84,6 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
+             << std::endl;
+ 
+         m_replay = std::move(loaded);
+-        m_input = std::make_unique<ReplayingInputProvider>(*m_replay);
+         return true;
+     }
+ 

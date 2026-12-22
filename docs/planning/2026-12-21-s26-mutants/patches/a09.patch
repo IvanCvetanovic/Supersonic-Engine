@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..cd89182 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -156,7 +156,7 @@ bool LinkSimulator::Send(const Address& to, const uint8_t* data, size_t size) {
+         ++m_link.droppedMtu;
+         return true;
+     }
+-    if (m_inBurst && chanceOf(drawBurstLoss, m_profile.burstLossPpm)) {
++    if (chanceOf(drawBurstLoss, m_profile.burstLossPpm)) {
+         ++m_link.droppedBurst;
+         return true;
+     }

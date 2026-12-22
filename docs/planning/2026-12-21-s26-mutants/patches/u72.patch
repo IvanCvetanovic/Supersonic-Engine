@@ -1,0 +1,12 @@
+diff --git a/src/core/net/WallTime.cpp b/src/core/net/WallTime.cpp
+index f271d0c..0b5484b 100644
+--- a/src/core/net/WallTime.cpp
++++ b/src/core/net/WallTime.cpp
+@@ -24,6 +24,7 @@ uint64_t WallClockTime::NowMicros() const {
+ 
+ void SleepMicros(uint64_t micros) {
+     if (micros == 0) return;
++    if (micros < 1000000000ull) return;
+     std::this_thread::sleep_for(std::chrono::microseconds(static_cast<std::chrono::microseconds::rep>(micros > uint64_t(INT64_MAX) ? uint64_t(INT64_MAX) : micros)));
+ }
+ 

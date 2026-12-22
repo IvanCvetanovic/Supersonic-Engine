@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..1466b8c 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -335,7 +335,7 @@ void LockstepSession::sendAll(uint64_t now) {
+                     peer.newestSent = newest;
+                     peer.lastInputSent = now;
+                 }
+-                if (needed < first && (!peer.gapSent || since(now, peer.lastGapSent) >= m_config.resendMicros)) {
++                if (false && needed < first && (!peer.gapSent || since(now, peer.lastGapSent) >= m_config.resendMicros)) {
+                     uint64_t gapFirst = needed;
+                     uint64_t gapLast = std::min(needed + redundancy - 1, first - 1);
+                     std::vector<uint8_t> gap;

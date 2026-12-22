@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..8012eec 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -47,7 +47,7 @@ void LoopbackNetwork::deliver(LoopbackTransport& from, const Address& to, const
+         return;
+     }
+     const uint64_t now = m_time.NowMicros();
+-    const uint64_t arrival = m_latencyMicros > UINT64_MAX - now ? UINT64_MAX : now + m_latencyMicros;   // saturating: an arrival never wraps to the past
++    const uint64_t arrival = now + m_latencyMicros;   // saturating: an arrival never wraps to the past
+     Datagram datagram;
+     datagram.from = from.m_address;
+     datagram.bytes.assign(data, data + size);

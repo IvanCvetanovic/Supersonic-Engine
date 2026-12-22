@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..98a3732 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -206,7 +206,7 @@ void LinkSimulator::Pump() {
+     while (!m_held.empty()) {
+         const auto first = m_held.begin();
+         // Held in release order, so if the earliest is not due none is.
+-        if (first->first.first > now) break;
++        if (first->first.first >= now) break;
+         m_inner.Send(first->second.to, first->second.bytes.data(), first->second.bytes.size());
+         ++m_link.released;
+         m_link.bytesReleased += first->second.bytes.size();

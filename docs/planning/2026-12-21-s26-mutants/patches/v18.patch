@@ -1,0 +1,13 @@
+diff --git a/tests/net_peer_host.cpp b/tests/net_peer_host.cpp
+index e103f28..6b4f419 100644
+--- a/tests/net_peer_host.cpp
++++ b/tests/net_peer_host.cpp
+@@ -314,7 +314,7 @@ int main(int argc, char** argv) {
+     s.worldOffered = !envText("SUPERSONIC_NET_WORLD").empty();
+     s.world = envNumber("SUPERSONIC_NET_WORLD", 0);
+     s.forcedDelay = static_cast<uint32_t>(envNumber("SUPERSONIC_NET_DELAY", 0, kMaxInputDelayTicks));
+-    const uint64_t portNumber = envNumber("SUPERSONIC_NET_PORT", 0, 65535);
++    const uint64_t portNumber = envNumber("SUPERSONIC_NET_PORT", 0);
+     if (!g_envProblems.empty()) {
+         for (const std::string& problem : g_envProblems) std::fprintf(stderr, "[NetPeer] %s\n", problem.c_str());
+         return 2;

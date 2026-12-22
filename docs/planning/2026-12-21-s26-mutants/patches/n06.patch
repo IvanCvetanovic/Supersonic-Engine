@@ -1,0 +1,15 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..8847668 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -137,10 +137,6 @@ uint64_t BitReader::ReadVarUint() {
+         const uint64_t unit = ReadBits(8);
+         if (m_failed) return 0;
+         const uint64_t payload = unit & 0x7F;
+-        if (group == 9 && payload > 1) {   // the tenth group holds the 64th bit and no more
+-            fail();
+-            return 0;
+-        }
+         value |= payload << (7 * group);
+         if ((unit & 0x80) == 0) {
+             if (group > 0 && payload == 0) {   // a last group of nothing: the same number could have been said in fewer groups

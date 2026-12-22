@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..fcf5aaa 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -148,7 +148,7 @@ void LockstepSession::receiveAll(uint64_t now) {
+ 
+ bool LockstepSession::bindSlot(const Address& from, uint8_t slot, uint64_t now) {
+     // The slot is the sender's own word and the seal a checksum: a packet is from the player it names only if it came from the address that player was given.
+-    if (slot >= m_config.playerCount || slot == m_config.localSlot || from != m_config.peers[slot]) {
++    if (slot >= m_config.playerCount || from != m_config.peers[slot]) {
+         ++m_counters.refusedSource;
+         return false;
+     }

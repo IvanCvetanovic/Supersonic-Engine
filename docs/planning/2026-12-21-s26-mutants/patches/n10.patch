@@ -1,0 +1,13 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..584b6d4 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -12,7 +12,7 @@ constexpr size_t kHardCapBytes = size_t(16) << 20;
+ // The number of bits that hold every value up to `span`: none for 0, 1 for 1, 3 for 5, 64 for the largest.
+ unsigned WidthOf(uint64_t span) {
+     unsigned width = 0;
+-    while (span != 0) {
++    while (span > 1) {
+         ++width;
+         span >>= 1;
+     }

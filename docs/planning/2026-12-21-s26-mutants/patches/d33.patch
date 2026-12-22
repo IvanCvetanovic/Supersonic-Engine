@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..8d318ee 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -124,7 +124,7 @@ void LockstepSession::Flush() {
+ // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ 
+ void LockstepSession::receiveAll(uint64_t now) {
+-    for (size_t taken = 0; taken < kMaxReceivePerPump; ++taken) {
++    for (size_t taken = 0; taken <= kMaxReceivePerPump; ++taken) {
+         Datagram datagram;
+         if (!m_transport.Receive(datagram)) break;
+         ++m_counters.datagramsReceived;

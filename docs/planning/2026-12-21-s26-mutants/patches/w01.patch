@@ -1,0 +1,12 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index be3669a..aa0ca5b 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -75,7 +75,6 @@ bool QueuedInputProvider::Push(uint64_t tick, Input::TickInput input) {
+ bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick) {
+     // The run is at `runTick`, so nothing below it can be handed again, and the window starts there: this is true whether or not the tick has arrived, and it is what lets a provider that
+     // is put in mid-run (its floor is 0 and the run is at tick 2000) take the tick the run waits for instead of one 2000 behind it.
+-    AdvanceFloor(runTick);
+     const auto found = m_queued.find(runTick);
+     if (found == m_queued.end()) {
+         ++m_missed;

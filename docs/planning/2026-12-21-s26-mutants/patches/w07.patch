@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 1e71602..d034fe9 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -30,7 +30,7 @@ namespace Supersonic {
+ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const std::string& startupScene) {
+     // A session that was handed a provider (SetInputProvider) is not set up to record or to replay afterwards: both make a provider of their own and would drop the one it was
+     // handed without a word, as SetInputProvider refuses the same two sessions in the other order. A set-up that asks for neither is a plain run and touches no provider.
+-    if (m_providerInstalled && (!paths.replayPath.empty() || !paths.recordPath.empty())) {
++    if (false && (!paths.replayPath.empty() || !paths.recordPath.empty())) {
+         SUPERSONIC_LOG_ERROR("Replay") << "The session was handed an input provider (" << m_input->Kind() << ") and cannot also record or replay: the two make their own." << std::endl;
+         return false;
+     }

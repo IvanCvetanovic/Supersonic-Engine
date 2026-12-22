@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..7ac4661 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -255,6 +255,7 @@ void LockstepSession::compose() {
+         Input::TickInput input = m_compose ? m_compose(m_floor, payloads) : Input::TickInput{};
+         if (!m_sink.Push(m_floor, std::move(input))) {
+             ++m_counters.composeRefused;
++            ++m_floor;
+             break;
+         }
+         ++m_counters.composed;

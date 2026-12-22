@@ -1,0 +1,12 @@
+diff --git a/src/core/net/UdpTransport.cpp b/src/core/net/UdpTransport.cpp
+index ec98767..fe7339c 100644
+--- a/src/core/net/UdpTransport.cpp
++++ b/src/core/net/UdpTransport.cpp
+@@ -151,7 +151,6 @@ bool UdpTransport::Send(const Address& to, const uint8_t* data, size_t size) {
+         return true;
+     }
+     ++m_counters.sent;
+-    m_counters.bytesSent += size;
+     return true;
+ }
+ 

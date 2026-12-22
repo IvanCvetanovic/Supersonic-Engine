@@ -1,0 +1,13 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 0c00ba0..4ab1678 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -172,7 +172,7 @@ void HandshakeHost::route(const Datagram& datagram) {
+     }
+     // A stranger begins a channel only with a packet of this game's that carries the first message: a stray ack, another game's datagram or a repeat from a channel that was given up on is not one.
+     ReliablePacket packet;
+-    if (DecodeReliablePacket(datagram.bytes.data(), datagram.bytes.size(), m_config.protocolId, packet) != DecodeStatus::Ok || packet.messages.empty() || packet.firstSeq != 0) {
++    if (DecodeReliablePacket(datagram.bytes.data(), datagram.bytes.size(), m_config.protocolId, packet) != DecodeStatus::Ok || packet.messages.empty()) {
+         ++m_ignored;
+         return;
+     }

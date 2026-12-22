@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..6ed9d5d 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -193,7 +193,6 @@ void LockstepSession::handleInput(const Address& from, const InputPacket& packet
+         ++m_counters.ticksStored;
+     }
+     // The ack is the first tick of theirs not held, with everything below it held.
+-    while (holds(packet.slot, m_nextNeeded[packet.slot])) ++m_nextNeeded[packet.slot];
+ }
+ 
+ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet, uint64_t now) {

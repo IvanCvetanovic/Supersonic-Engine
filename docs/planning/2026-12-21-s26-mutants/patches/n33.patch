@@ -1,0 +1,12 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..d5ef38d 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -51,7 +51,6 @@ uint32_t Crc32(const uint8_t* data, size_t size, uint32_t seed) {
+ bool EncodeInputBody(const InputPacket& packet, std::vector<uint8_t>& out) {
+     out.clear();
+     const size_t count = packet.payloads.size();
+-    if (packet.slot >= kMaxSlots) return false;
+     if (count < 1 || count > kMaxRedundancy) return false;
+     if (packet.newestTick < count - 1) return false;
+     for (const std::vector<uint8_t>& payload : packet.payloads)

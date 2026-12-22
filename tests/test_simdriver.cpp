@@ -6893,7 +6893,7 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
         {"if (m_manifest.isGame) { const AssetRootChoice anchored = AnchorAssetRoot();", "a game anchors its asset root"},
         {"GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight); m_driver.SetVirtualView(", "the virtual view's size"},
         {"Input::LoadDefaultBindings();", "the default bindings, before any layer binds its own"},
-        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload.LoadInPlace(ScriptPluginPath());", "the built-in scripts, then the plugin IN PLACE at the shared path"},
+        {"ScriptEngine::RegisterBuiltInScripts(); if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(ScriptPluginPath());", "the built-in scripts, then the plugin IN PLACE at the shared path (not again by a host beside one that has its scripts in the registry)"},
         {"Input::IgnoreLiveDevices(true); Input::SetWindowFocused(false);", "answer as a hidden window does: no live devices, no focus"},
         {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
         {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
@@ -7059,6 +7059,69 @@ void testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt() {
     CHECK_MSG(stepText.find(">= m_replay->ticks.size()") == std::string::npos, "and Step has no comparison of its own");
     CHECK_MSG(countOf(session, ">= m_replay->ticks.size()") == 1, "the comparison is in the file exactly once");
 }
+
+void testATickIsFedInOnePlaceAndTheSessionAsksItsProviderOnceAfterTheHashHalf() {
+    // SOURCE TEXT (S26, step 1), spelling and position and not meaning. `RecordingSession::Step` used to hand a tick its input in two branches, one for a replay (the four
+    // `BeginReplayed*` calls) and one for a recording (the capture); S26 moved them into providers (core/TickInputProvider.cpp) so that a fourth source of input, the network's,
+    // is a class and not a third branch. What no behaviour tells apart from a copy is a SECOND feeding of a tick: a site that fed a tick by hand would be handed the same ticks
+    // today and drift the day the feed changes. So the feed has ONE function, called from the replaying provider and the queue and from nowhere else in src/, the session no longer
+    // names any of the calls, and Step ends by asking its provider, after the hash half and after nothing.
+    const std::string session = withoutComments(readFile("src/core/RecordingSession.cpp"));
+    const std::string provider = withoutComments(readFile("src/core/TickInputProvider.cpp"));
+    CHECK_MSG(!session.empty() && !provider.empty(), "RecordingSession.cpp and TickInputProvider.cpp are read");
+    const auto countOf = [](const std::string& haystack, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
+        return count;
+    };
+    for (const char* moved : {"BeginReplayedTick", "CaptureTickInput", "CaptureViewportInto", "ClicksThisTick", "ValuesThisTick", "BeginReplayedTickViewport"}) {
+        CHECK_MSG(session.find(moved) == std::string::npos, std::string("RecordingSession.cpp no longer names `") + moved + "`: it is a provider's");
+    }
+    // The feed: one function, the four calls in the order a replayed tick has always been fed in.
+    const std::string feed = textBetween(provider, "void FeedTick(entt::registry& registry, const Input::TickInput& input) {", "bool LiveInputProvider::BeginTick(");
+    static const Phase feedOrder[] = {
+        {"Input::BeginReplayedTick(input);", "the actions and axes"},
+        {"UIInput::BeginReplayedTickClicks(registry, input.clicked);", "the clicks"},
+        {"UIInput::BeginReplayedTickValues(registry, input.uiValues);", "the toggles' and sliders' values and edges"},
+        {"BeginReplayedTickViewport(registry, input);", "the rectangle the picture was in"},
+    };
+    std::string found;
+    CHECK_MSG(!feed.empty() && phasesInOrder(feed, 0, std::vector<Phase>(std::begin(feedOrder), std::end(feedOrder)), found), "FeedTick feeds in the replay's order\n" + found);
+    CHECK_MSG(countOf(provider, "Input::BeginReplayedTick(") == 1, "the feed of the actions is written once in the provider file");
+    CHECK_MSG(countOf(provider, "FeedTick(registry,") == 2, "and FeedTick is called by the replaying provider and the queue, and by no one else in the file");
+    // No other file in src/ feeds a tick: Input's own definition and the provider's file are the two that name the call.
+    size_t other = 0;
+    std::string offender;
+    for (const auto& entry : fs::recursive_directory_iterator("src")) {
+        if (!entry.is_regular_file()) continue;
+        const std::string ext = entry.path().extension().string();
+        if (ext != ".cpp" && ext != ".hpp") continue;
+        const std::string name = entry.path().filename().string();
+        if (name == "Input.cpp" || name == "Input.hpp" || name == "TickInputProvider.cpp") continue;
+        const std::string text = withoutComments(readFile(entry.path().string()));
+        if (text.find("Input::BeginReplayedTick(") != std::string::npos || text.find("UIInput::BeginReplayedTickClicks(") != std::string::npos) {
+            ++other;
+            offender = entry.path().string();
+        }
+    }
+    CHECK_MSG(other == 0, "no other file of src/ feeds a tick by hand: " + offender);
+    // Step: the hash half, then the provider, last.
+    const size_t step = session.find("bool RecordingSession::Step(");
+    const size_t setIn = session.find("bool RecordingSession::SetInputProvider(");
+    CHECK_MSG(step != std::string::npos && setIn != std::string::npos && step < setIn, "Step and SetInputProvider are found");
+    if (step == std::string::npos || setIn == std::string::npos || step > setIn) return;
+    const std::string stepText = session.substr(step, setIn - step);
+    CHECK_MSG(countOf(stepText, "m_input->BeginTick(registry, tick)") == 1, "Step asks its provider once");
+    const std::string lastStatement = squeezed("return m_input->BeginTick(registry, tick); }");
+    std::string trimmed = stepText;
+    while (!trimmed.empty() && trimmed.back() == ' ') trimmed.pop_back();
+    CHECK_MSG(trimmed.size() >= lastStatement.size() && trimmed.compare(trimmed.size() - lastStatement.size(), lastStatement.size(), lastStatement) == 0, "and as its last statement");
+    CHECK_MSG(stepText.find("StateHash::Compute(registry)") < stepText.find("m_input->BeginTick"), "after the checkpoints it takes and compares");
+    CHECK_MSG(stepText.find("CaptureRunSeed(registry)") < stepText.find("m_input->BeginTick"), "and after the run seed");
+    // And the tick step is the one statement it was (ARCHITECTURE.md 8f): the session is still asked once per tick, in `input-phase`.
+    const std::string driver = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    CHECK_MSG(countOf(driver, "if (!m_p.recording.Step(m_p.registry, clock.runTick)) break;") == 1, "the driver asks the session once per tick, as it always did");
+}
 } // namespace
 
 // =============================================================================================================================
@@ -7103,13 +7166,13 @@ struct HeadlessOutcome {
 
 // RunHeadless as a program calls it, the two streams captured. The process-global state it touches is given back at rest: the host's constructor
 // ignores the live devices and unfocuses the window, and a run that ended by the quit latch left it set.
-HeadlessOutcome runHeadlessCapturing(const LaunchOptions& options, const HeadlessAttach& attach = {}) {
+HeadlessOutcome runHeadlessCapturing(const LaunchOptions& options, const HeadlessAttach& attach = {}, const GameManifest* declared = nullptr) {
     restHeadlessProcess();
     std::ostringstream out;
     std::ostringstream err;
     const GameManifest manifest = editorManifest();
     HeadlessOutcome outcome;
-    outcome.code = RunHeadless(options, &manifest, attach, HeadlessStreams{&out, &err});
+    outcome.code = RunHeadless(options, declared != nullptr ? declared : &manifest, attach, HeadlessStreams{&out, &err});
     outcome.out = out.str();
     outcome.err = err.str();
     Input::IgnoreLiveDevices(false);
@@ -7170,7 +7233,7 @@ bool pluginBesideTheTest() {
 // `NOT CHECKED` line and no checks of its own), so they are NOT in the exact driver-only count; testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where
 // it could, and that the list still names both.
 int g_pluginCasesRun = 0;
-constexpr int kPluginCases = 2;
+constexpr int kPluginCases = 4;
 
 constexpr const char* kMainScenePin = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0";
 
@@ -7953,34 +8016,666 @@ void testTheSameWorldTwiceInOneProcessGivesTheSameHash() {
     restHeadlessProcess();
 }
 
-void testASecondLiveHostIsRefused() {
-    // TEMPORARY: Input is process-global, so a second live host would share its devices and bindings. One at a time, a std::logic_error for the second, and the first
-    // is unharmed by the attempt.
+// =============================================================================================================================
+// PEERS: TWO HOSTS IN ONE PROCESS (S26, the central design question)
+// =============================================================================================================================
+//
+// THE QUESTION. Input is process-global (core/Input.cpp: 42 file-scope statics and 309 `Input::` call sites in 43 files of src and plugins), and until S26 a second live
+// SimulationHost was refused for it. Two peers of a networked game are two worlds that must each be handed THEIR OWN input. Option A would make Input per registry, a week of
+// work through every site; option B keeps it global and relies on the one property that makes it harmless: a tick that is FED reads only what it was handed (the bracketed
+// replay swap, `Input::BeginReplayedTick` to `EndReplayedTick`), never the devices, and a host ignores the live devices anyway. Two hosts then take turns by FRAME (a frame
+// runs its ticks to the end, so the brackets never overlap), each is fed by its own provider, and the one thing they share, the bindings, is shared on purpose. The cases below
+// are the evidence for B: each peer's hash at every tick is, tick by tick, the hash of the same host run alone, however the frames are interleaved and whatever the live devices
+// are doing; a peer handed other input lands elsewhere (so the equality is the feeding's doing); the second host sets nothing up again and a host that asks for other bindings
+// is refused with the first untouched. What B does NOT cover is listed in the last two cases: the plugin's scripts and the quit latch are process-global too.
+
+// A case whose hosts may be refused by the guard (the thing under test) reports that as a failure of the case and gives the process back, and does not end the suite with
+// an uncaught exception: a refusal where an acceptance was meant is a finding about the guard, and the other cases still run.
+template <class Body>
+void guardedCase(const char* name, Body body) {
+    try {
+        body();
+    } catch (const std::exception& error) {
+        CHECK_MSG(false, std::string(name) + " threw: " + error.what());
+    }
+    restHeadlessProcess();
+}
+
+// A layer that gives a world something to do with the input it is handed: each tick it moves the entity tagged `tag` along x by MoveX, and writes down the hash after the move.
+struct PeerMover final : EngineLayer {
+    PeerMover(std::string tag, std::shared_ptr<std::vector<uint64_t>> trail) : m_tag(std::move(tag)), m_trail(std::move(trail)) {}
+    const char* Name() const override { return "PeerMover"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const entt::entity entity = findByTag(registry, m_tag);
+        if (entity != entt::null) registry.get<TransformComponent>(entity).position.x += Input::GetAxis("MoveX") * 0.05f;
+        m_trail->push_back(StateHash::Compute(registry));
+    }
+    std::string m_tag;
+    std::shared_ptr<std::vector<uint64_t>> m_trail;
+};
+
+// What peer `which` presses on tick `tick`: two sequences that differ on most ticks.
+float peerInput(int which, uint64_t tick) {
+    if (which == 0) return tick % 7 < 3 ? 1.0f : -0.5f;
+    return tick % 5 == 0 ? 0.25f : 0.0f;
+}
+
+struct Peer {
+    std::unique_ptr<SimulationHost> host;
+    QueuedInputProvider* queue{nullptr};
+    std::shared_ptr<std::vector<uint64_t>> trail{std::make_shared<std::vector<uint64_t>>()};
+};
+
+// A host of `scene` (in `manifest`) whose ticks are handed by a queue holding `ticks` ticks of peer `fedAs`'s input, and a PeerMover on the tag `moves`.
+Peer makePeer(const GameManifest& manifest, const char* scene, int fedAs, int ticks, const char* moves = "Textured Cube") {
+    Peer peer;
+    peer.host = std::make_unique<SimulationHost>(headlessOptions(scene, ticks), &manifest);
+    auto queue = std::make_unique<QueuedInputProvider>();
+    peer.queue = queue.get();
+    CHECK_MSG(peer.host->Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+    for (int tick = 0; tick < ticks; ++tick) {
+        Input::TickInput input;
+        input.axes.emplace_back("MoveX", peerInput(fedAs, static_cast<uint64_t>(tick)));
+        CHECK_MSG(peer.queue->Push(static_cast<uint64_t>(tick), std::move(input)), "a tick is queued");
+    }
+    peer.host->PushLayer(std::make_unique<PeerMover>(moves, peer.trail));
+    return peer;
+}
+
+// The trail of a host run ALONE for `ticks` frames, fed as peer `fedAs`.
+std::vector<uint64_t> soloTrail(const GameManifest& manifest, const char* scene, int fedAs, int ticks) {
+    restHeadlessProcess();
+    Peer peer = makePeer(manifest, scene, fedAs, ticks);
+    for (int frame = 0; frame < ticks; ++frame) peer.host->RunFrame(peer.host->Step());
+    CHECK_EQ(peer.host->Tick(), static_cast<uint64_t>(ticks));
+    return *peer.trail;
+}
+
+void testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOneBody() {
+    // The evidence for option B. 120 ticks of MainScene, peer 0 and peer 1 fed different input, taking turns frame by frame with the live devices pressed between the frames.
+    constexpr int kTicks = 120;
+    const GameManifest manifest = editorManifest();
+    const std::vector<uint64_t> solo0 = soloTrail(manifest, kMainScene, 0, kTicks);
+    const std::vector<uint64_t> solo1 = soloTrail(manifest, kMainScene, 1, kTicks);
+    CHECK_MSG(solo0.size() == static_cast<size_t>(kTicks) && solo1.size() == static_cast<size_t>(kTicks), "a trail has a hash for every tick");
+    CHECK_MSG(solo0.front() != solo1.front() || solo0[1] != solo1[1], "the two inputs make two worlds from the first ticks on");
+    CHECK_MSG(solo0.back() != solo1.back(), "the two peers' worlds end elsewhere: the world is sensitive to what it was handed, so the equality below can fail");
+
+    // A and B alternate; A runs two frames to B's one; and an irregular schedule from a generator of the test's own. Every peer runs exactly kTicks frames in all.
+    std::vector<int> irregular;
+    {
+        uint64_t state = 0x1234567;
+        int left[2] = {kTicks, kTicks};
+        while (left[0] + left[1] > 0) {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+            int who = static_cast<int>(state & 1);
+            if (left[who] == 0) who = 1 - who;
+            --left[who];
+            irregular.push_back(who);
+        }
+    }
+    const std::vector<std::pair<const char*, std::vector<int>>> schedules = {
+        {"alternating", [&] { std::vector<int> v; for (int i = 0; i < kTicks; ++i) { v.push_back(0); v.push_back(1); } return v; }()},
+        {"two to one, then the rest", [&] { std::vector<int> v; int a = 0, b = 0; while (a < kTicks || b < kTicks) { for (int k = 0; k < 2 && a < kTicks; ++k, ++a) v.push_back(0); if (b < kTicks) { v.push_back(1); ++b; } } return v; }()},
+        {"irregular", irregular},
+    };
+    for (const auto& schedule : schedules) {
+        restHeadlessProcess();
+        Peer a = makePeer(manifest, kMainScene, 0, kTicks);
+        Peer b = makePeer(manifest, kMainScene, 1, kTicks);
+        for (const int who : schedule.second) {
+            // A key held and the pointer moved, between the frames. THIS IS NOT EVIDENCE ABOUT THE PEERS (S26 review: it was claimed as such): a host ignores the live devices
+            // (the flag its constructor sets makes Input::Update take the away snapshot) and RunFrame feeds a snapshot of nothing held first thing in any case, so the press is gone
+            // before a tick could read it; the premise case below measures both. The lines stay as a tripwire for a RunFrame that stopped doing that.
+            RawInputState live{};
+            live.keys[Key::D] = true;
+            live.mousePosition = glm::vec2(300.0f, 200.0f);
+            Input::Update(live);
+            Peer& peer = who == 0 ? a : b;
+            peer.host->RunFrame(peer.host->Step());
+            CHECK_MSG(!Input::ReplayingTick(), "no replayed tick is left standing between two hosts' frames");
+        }
+        CHECK_MSG(*a.trail == solo0, std::string("peer 0 beside another host, ") + schedule.first + ": its hash at every tick is the solo run's");
+        CHECK_MSG(*b.trail == solo1, std::string("peer 1 beside another host, ") + schedule.first + ": its hash at every tick is the solo run's");
+        CHECK_MSG(a.host->Hash() != b.host->Hash(), std::string("and the two worlds are two worlds, ") + schedule.first);
+        CHECK_MSG(a.queue->Handed() == static_cast<uint64_t>(kTicks) && b.queue->Handed() == static_cast<uint64_t>(kTicks) && a.queue->Missed() == 0 && b.queue->Missed() == 0,
+                  "every queued tick was handed once and none was asked for in vain");
+    }
+
+    // THE CONTROL: a peer fed the other one's input lands on the other one's trail, whoever it is: the trail is the input's and not the host's.
+    restHeadlessProcess();
+    Peer a = makePeer(manifest, kMainScene, 1, kTicks);
+    Peer b = makePeer(manifest, kMainScene, 0, kTicks);
+    for (int frame = 0; frame < kTicks; ++frame) {
+        a.host->RunFrame(a.host->Step());
+        b.host->RunFrame(b.host->Step());
+    }
+    CHECK_MSG(*a.trail == solo1 && *b.trail == solo0, "swapping what the two hosts are fed swaps their trails");
+    restHeadlessProcess();
+}
+
+// What the pressed key of the case above can and cannot do, measured (S26 review: the case's "live devices pressed" leg was vacuous and said it was evidence). Outside a host the key is
+// real: lowered, the flag lets a press through and GetAxis reads it. Inside one it is not: the flag a host sets turns the update into the away snapshot, and RunFrame's own
+// first statement feeds a snapshot of nothing held, which wipes a press whatever the flag is. So no live device reaches a tick of a host, by the host's design and not by the queue.
+// This describes what is, so it cannot fail first; a RunFrame that stopped feeding the snapshot is what it would catch (the mutation pass removes that statement).
+void testAPressedKeyBetweenFramesNeverReachesAHostsTickBody() {
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    RawInputState live{};
+    live.keys[Key::D] = true;
+
+    {
+        SimulationHost bindings(headlessOptions(kMainScene, 1), &manifest);   // the first host loads the default bindings, MoveX among them; it runs nothing
+        Input::IgnoreLiveDevices(false);
+        Input::Update(live);
+        CHECK_MSG(Input::IsKeyDown(Key::D) && Input::GetAxis("MoveX") == 1.0f, "between frames, with the live devices read, a held D is down and MoveX is 1: the press is real");
+        Input::IgnoreLiveDevices(true);
+        Input::Update(live);
+        CHECK_MSG(!Input::IsKeyDown(Key::D) && Input::GetAxis("MoveX") == 0.0f, "with the live devices ignored the same update is the away snapshot: nothing is down");
+    }
+    restHeadlessProcess();
+
+    // A plain host (the LIVE provider) reads the process's input as RunFrame left it. D is pressed between every two frames, with the flag lowered so that the press stands until the
+    // frame: the host's tick must read nothing held, because the frame fed the snapshot of nothing first.
+    const std::vector<uint64_t> quiet = [&] {
+        restHeadlessProcess();
+        SimulationHost host(headlessOptions(kMainScene, 12), &manifest);
+        auto trail = std::make_shared<std::vector<uint64_t>>();
+        host.PushLayer(std::make_unique<PeerMover>("Textured Cube", trail));
+        for (int frame = 0; frame < 12; ++frame) host.RunFrame(host.Step());
+        return *trail;
+    }();
+    restHeadlessProcess();
+    SimulationHost host(headlessOptions(kMainScene, 12), &manifest);
+    auto trail = std::make_shared<std::vector<uint64_t>>();
+    host.PushLayer(std::make_unique<PeerMover>("Textured Cube", trail));
+    for (int frame = 0; frame < 12; ++frame) {
+        Input::IgnoreLiveDevices(false);
+        Input::Update(live);
+        CHECK_MSG(Input::IsKeyDown(Key::D), "D is down between the frames, with the flag lowered");
+        host.RunFrame(host.Step());
+    }
+    CHECK_MSG(*trail == quiet && trail->size() == 12, "a plain host whose D is held between every two frames has the trail of one whose D never was: RunFrame feeds nothing held, and no tick sees the press");
+    restHeadlessProcess();
+}
+
+void testAPressedKeyBetweenFramesNeverReachesAHostsTick() { guardedCase("testAPressedKeyBetweenFramesNeverReachesAHostsTick", testAPressedKeyBetweenFramesNeverReachesAHostsTickBody); }
+
+void testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOne() { guardedCase("testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOne", testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOneBody); }
+
+void testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefusedBody() {
     restHeadlessProcess();
     const GameManifest manifest = editorManifest();
     {
         SimulationHost first(headlessOptions(kMainScene, 5), &manifest);
-        bool refused = false;
-        std::string what;
-        try {
-            SimulationHost second(headlessOptions(kMainScene, 5), &manifest);
-        } catch (const std::logic_error& error) {
-            refused = true;
-            what = error.what();
+        // What a game's layer does in OnAttach: add a binding of its own on top of the defaults the first host loaded.
+        Input::BindActionKey("PeerProbe", Key::K);
+        const auto has = [](const std::string& name) {
+            const auto& names = Input::ActionNames();
+            return std::find(names.begin(), names.end(), name) != names.end();
+        };
+        CHECK_MSG(has("PeerProbe") && has("Jump"), "the first host's world has the defaults and its layer's binding");
+        {
+            SimulationHost second(headlessOptions(kMainScene, 5), &manifest);   // the same bindings: accepted
+            CHECK_MSG(has("PeerProbe"), "and a second host with the same bindings does not set them up again (a second LoadDefaultBindings would erase the first one's layer's)");
+            CHECK_EQ(first.RunFrames(5), 5);
+            CHECK_EQ(second.RunFrames(5), 5);
+
+            // A host that asks for other bindings is refused, with the two hosts above still whole.
+            GameManifest other = manifest;
+            other.title = "Another Game";
+            bool refused = false;
+            std::string what;
+            try {
+                SimulationHost third(headlessOptions(kMainScene, 5), &other);
+            } catch (const std::logic_error& error) {
+                refused = true;
+                what = error.what();
+            }
+            CHECK_MSG(refused, "a host with other bindings, beside two with these, is a std::logic_error");
+            CHECK_MSG(what.find("already alive") != std::string::npos && what.find("bindings") != std::string::npos && what.find("Another Game") != std::string::npos, "that says why and what it asked for: " + what);
+            GameManifest game = manifest;
+            game.isGame = true;
+            bool refusedGame = false;
+            try {
+                SimulationHost fourth(headlessOptions(kMainScene, 5), &game);
+            } catch (const std::logic_error&) {
+                refusedGame = true;
+            }
+            CHECK_MSG(refusedGame, "so is one that is a game where these are not");
+            GameManifest mapped = manifest;
+            mapped.inputMap = "assets/input/default.inputmap";
+            bool refusedMap = false;
+            try {
+                SimulationHost fifth(headlessOptions(kMainScene, 5), &mapped);
+            } catch (const std::logic_error&) {
+                refusedMap = true;
+            }
+            CHECK_MSG(refusedMap, "and one that names another input map");
+            CHECK_MSG(has("PeerProbe") && first.RunFrames(1) == 1 && second.RunFrames(1) == 1, "and the refusals changed nothing: the bindings stand and both hosts run");
         }
-        CHECK_MSG(refused, "a second host while one is alive is a std::logic_error");
-        CHECK_MSG(what.find("already alive") != std::string::npos, "that says why: " + what);
-        CHECK_EQ(first.RunFrames(5), 5);
-        // RunHeadless meets the same guard and answers it as a fatal error, exit 2.
-        const HeadlessOutcome run = runHeadlessCapturing(headlessOptions(kMainScene, 5));
-        CHECK_MSG(run.code == 2 && run.err.find("[Headless] fatal:") != std::string::npos, "RunHeadless beside a live host exits 2, fatal: " + run.err);
-        CHECK_MSG(first.RunFrames(1) == 1, "and the live host is still a host");
+        // One of the two is gone: the other is still alive, so the bindings are still the first's and another set is still refused.
+        GameManifest other = manifest;
+        other.title = "Another Game";
+        bool refused = false;
+        try {
+            SimulationHost late(headlessOptions(kMainScene, 5), &other);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        CHECK_MSG(refused, "with one of the two hosts gone and one alive, other bindings are still refused");
     }
-    // Once it is gone the process takes another.
-    SimulationHost again(headlessOptions(kMainScene, 5), &manifest);
-    CHECK_EQ(again.RunFrames(5), 5);
+    // Both gone: the process is free again, and the next host may ask for any bindings.
+    GameManifest other = manifest;
+    other.title = "Another Game";
+    SimulationHost after(headlessOptions(kMainScene, 5), &other);
+    CHECK_EQ(after.RunFrames(5), 5);
     restHeadlessProcess();
 }
+
+void testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefused() { guardedCase("testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefused", testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefusedBody); }
+
+void testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwoBody() {
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    SimulationHost live(headlessOptions(kMainScene, 5), &manifest);
+    CHECK_EQ(live.RunFrames(5), 5);
+    // The same bindings: the run is a peer, and exits as any run does.
+    const HeadlessOutcome peer = runHeadlessCapturing(headlessOptions(kMainScene, 5));
+    CHECK_MSG(peer.code == 0 && headlessField(peer.out, "result") == "ok", "RunHeadless beside a live host with the same bindings runs: " + peer.out + peer.err);
+    // Other bindings: the guard answers as a fatal error, exit 2, with no result line.
+    GameManifest other = manifest;
+    other.title = "Another Game";
+    const HeadlessOutcome refused = runHeadlessCapturing(headlessOptions(kMainScene, 5), {}, &other);
+    CHECK_MSG(refused.code == 2 && refused.err.find("[Headless] fatal:") != std::string::npos && refused.err.find("already alive") != std::string::npos &&
+                  refused.out.find("[Headless] scene=") == std::string::npos,
+              "RunHeadless beside a live host with other bindings exits 2, fatal: " + refused.err + refused.out);
+    CHECK_MSG(live.RunFrames(1) == 1, "and the live host is still a host");
+    restHeadlessProcess();
+}
+
+void testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwo() { guardedCase("testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwo", testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwoBody); }
+
+void testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksItBody() {
+    // What option B shares and cannot split: Application's quit latch. A layer of either peer that asks to quit stops BOTH hosts' RunFrames until someone clears it. A session of peers
+    // clears it itself (the host's constructor resets no process global, and says so) and ends a peer by not running it, never by the latch.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    SimulationHost a(headlessOptions(kMainScene, 5), &manifest);
+    SimulationHost b(headlessOptions(kMainScene, 5), &manifest);
+    CHECK_EQ(a.RunFrames(3), 3);
+    Application::RequestQuit();
+    CHECK_MSG(a.RunFrames(3) == 0 && b.RunFrames(3) == 0, "a quit asked of the process stops every host");
+    Application::ClearQuitRequest();
+    CHECK_MSG(a.RunFrames(2) == 2 && b.RunFrames(2) == 2, "and both run again once it is cleared");
+    restHeadlessProcess();
+}
+
+void testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt() { guardedCase("testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt", testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksItBody); }
+
+void testARefusedTickHasSpentTheFramesLatchesBody() {
+    // A LIMIT, MEASURED (S26 review, the contract in core/TickInputProvider.hpp). The driver latches the frame's pending edges before it asks the session's provider for the tick, so a
+    // tick the provider refuses (a queue that has not been handed it yet) has already moved a widget's pending click into per-tick state that no tick reads, and the next attempt latches
+    // again from what is pending by then: the click that happened before the refusal is spent. A fed tick reads only what it was handed, so a host that feeds every tick loses nothing by it; what
+    // would lose is whatever samples the local player's devices from the latched edges of a tick that may be refused, which round 2 of S26 must not do. If this case ever fails, the refusal
+    // is made before the latch and the header's paragraph is lifted.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    SimulationHost host(headlessOptions(kMainScene, 10), &manifest);
+    auto queue = std::make_unique<QueuedInputProvider>();
+    QueuedInputProvider* const raw = queue.get();
+    CHECK_MSG(host.Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+    const entt::entity button = host.Registry().create();
+    host.Registry().emplace<UIButtonComponent>(button);
+    host.Registry().get<UIButtonComponent>(button).clickPending = true;
+
+    const uint64_t before = host.Hash();
+    host.RunFrame(host.Step());
+    CHECK_MSG(host.Tick() == 0 && raw->Missed() == 1, "the queue holds no tick, so the tick is refused and the world does not advance");
+    CHECK_MSG(host.Hash() == before, "and the hash is the one it was");
+    CHECK_MSG(!host.Registry().get<UIButtonComponent>(button).clickPending && host.Registry().get<UIButtonComponent>(button).clickedThisTick,
+              "but the refused tick had already latched the click: it is no longer pending, and it is this tick's");
+    host.RunFrame(host.Step());
+    CHECK_MSG(raw->Missed() == 2 && !host.Registry().get<UIButtonComponent>(button).clickPending && !host.Registry().get<UIButtonComponent>(button).clickedThisTick,
+              "the next attempt latched again from nothing: the click is gone, and no tick will be told of it");
+    CHECK_MSG(raw->Push(0, Input::TickInput{}), "the tick arrives");
+    host.RunFrame(host.Step());
+    CHECK_MSG(host.Tick() == 1 && !host.Registry().get<UIButtonComponent>(button).clickedThisTick, "and the tick that runs is not told of it");
+    restHeadlessProcess();
+}
+
+void testARefusedTickHasSpentTheFramesLatches() { guardedCase("testARefusedTickHasSpentTheFramesLatches", testARefusedTickHasSpentTheFramesLatchesBody); }
+
+// WHAT A STALL HISTORY CAN AND CANNOT CHANGE (S26 round 2, review pass: the lockstep session decides WHEN a tick runs, and this is the real driver's answer to whether that is ALL it decides).
+// A queue is filled by a schedule of arrivals, and the host's frames are of other lengths, so that the same ticks are run with refused ticks, frames of no tick and frames of a burst of them; the
+// trail of one hash a tick is then held against the host's own with every tick queued before the first frame and frames of one tick each. The proof of test_netlink folds a synthetic world, which cannot
+// see what a real world does, so this is the only place the claim "the wall clock never reaches what a tick computes" is held against the real driver.
+struct StallRun {
+    std::vector<uint64_t> trail;
+    uint64_t finalHash{0};
+    uint64_t frames{0};
+    uint64_t refusedFrames{0};   // frames in which the queue was asked for a tick it did not hold
+};
+
+// `seed` 0: every tick queued first, a frame of one tick each. Another seed: per frame one of six lengths (a sixtieth, a thirtieth, a hundred-and-forty-fourth, a hundredth, a twentieth) and 0, 1 or 4 more
+// ticks queued, so a frame often finds nothing and then runs the pacer's catch-up. Whatever is left when the frame budget is spent is queued at once.
+StallRun runStalled(const GameManifest& manifest, const char* scene, int ticks, uint64_t seed, const char* interpolate) {
+    restHeadlessProcess();
+    StallRun run;
+    SimulationHost host(headlessOptions(scene, ticks), &manifest);
+    auto queue = std::make_unique<QueuedInputProvider>();
+    QueuedInputProvider* const raw = queue.get();
+    CHECK_MSG(host.Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+    if (interpolate != nullptr) host.PushLayer(std::make_unique<Trace::InterpolateExtra>(interpolate));
+    auto trail = std::make_shared<std::vector<uint64_t>>();
+    host.PushLayer(std::make_unique<PeerMover>("Textured Cube", trail));
+    int queued = 0;
+    bool everyPushTaken = true;
+    const auto queueMore = [&](int n) {
+        for (; n > 0 && queued < ticks; --n, ++queued) {
+            Input::TickInput input;
+            input.axes.emplace_back("MoveX", peerInput(0, static_cast<uint64_t>(queued)));
+            if (!raw->Push(static_cast<uint64_t>(queued), std::move(input))) everyPushTaken = false;
+        }
+    };
+    if (seed == 0) {
+        queueMore(ticks);
+        for (int frame = 0; frame < ticks; ++frame) host.RunFrame(host.Step());
+        run.frames = static_cast<uint64_t>(ticks);
+    } else {
+        uint64_t state = seed * 0x9E3779B97F4A7C15ull | 1ull;
+        const auto draw = [&] { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state; };
+        const float lengths[6] = {1.0f / 60.0f, 1.0f / 30.0f, 1.0f / 144.0f, 1.0f / 100.0f, 1.0f / 20.0f, 1.0f / 60.0f};
+        const int arrivals[6] = {0, 0, 0, 1, 1, 4};   // fewer ticks arrive than the frames can run, in a trickle and a burst: the queue is empty at the top of many frames
+        const int budget = ticks * 6;
+        int frames = 0;
+        while (host.Tick() < static_cast<uint64_t>(ticks) && frames < budget) {
+            queueMore(arrivals[draw() % 6]);
+            const uint64_t missedBefore = raw->Missed();
+            host.RunFrame(lengths[draw() % 6]);
+            if (raw->Missed() > missedBefore) ++run.refusedFrames;
+            ++frames;
+        }
+        queueMore(ticks);
+        while (host.Tick() < static_cast<uint64_t>(ticks) && frames < budget * 4) {
+            host.RunFrame(host.Step());
+            ++frames;
+        }
+        run.frames = static_cast<uint64_t>(frames);
+    }
+    CHECK_MSG(everyPushTaken && host.Tick() == static_cast<uint64_t>(ticks) && raw->Handed() == static_cast<uint64_t>(ticks), "every tick was queued, run once and handed once");
+    run.trail = *trail;
+    run.finalHash = host.Hash();
+    restHeadlessProcess();
+    return run;
+}
+
+void testAStallHistoryChangesWhenATickRunsAndNotWhatItComputesBody() {
+    constexpr int kTicks = 120;
+    const GameManifest manifest = editorManifest();
+    const uint64_t seeds[] = {1, 2, 3, 4, 5, 6};
+
+    // MainScene, the world every pin is over: refused ticks, frames of other lengths and bursts leave the hash of EVERY tick, and the world's last hash, the solo run's.
+    const StallRun solo = runStalled(manifest, kMainScene, kTicks, 0, nullptr);
+    CHECK_MSG(solo.trail.size() == static_cast<size_t>(kTicks), "a trail has a hash for every tick");
+    for (const uint64_t seed : seeds) {
+        const StallRun run = runStalled(manifest, kMainScene, kTicks, seed, nullptr);
+        CHECK_MSG(run.refusedFrames > 0, "seed " + std::to_string(seed) + ": the queue really did refuse a tick (a stall happened)");
+        CHECK_MSG(run.frames != solo.frames, "and the frames were not the solo run's");
+        CHECK_MSG(run.trail == solo.trail, "seed " + std::to_string(seed) + ": MainScene's hash at every tick is the unstalled run's");
+        CHECK_MSG(run.finalHash == solo.finalHash, "seed " + std::to_string(seed) + ": and so is the world after the last frame");
+    }
+
+    // H3, MEASURED (the card's limit, held and not repaired): with the entities interpolated the hash taken INSIDE each tick is still the same, and the hash taken after the last FRAME is of the
+    // drawn pose, which is the last frame's alpha. A desync check of a lockstep run compares checkpoints taken inside the tick, never the host's hash after RunFrame.
+    const StallRun soloDrawn = runStalled(manifest, kMainScene, kTicks, 0, "*");
+    bool afterTheLastFrameDiffers = false;
+    for (const uint64_t seed : seeds) {
+        const StallRun run = runStalled(manifest, kMainScene, kTicks, seed, "*");
+        CHECK_MSG(run.trail == soloDrawn.trail, "seed " + std::to_string(seed) + ": interpolated, the hash inside every tick is still the unstalled run's");
+        if (run.finalHash != soloDrawn.finalHash) afterTheLastFrameDiffers = true;
+    }
+    CHECK_MSG(afterTheLastFrameDiffers, "H3: the hash after the last frame of an interpolated world depends on the frames that led to it (if this fails, H3 was repaired: lift the paragraph in LockstepSession.hpp)");
+
+    // H1, MEASURED: a collider under a parent that moves reads the parent's world matrix as the last FRAME left it, so the same ticks in other frames are another world. This is the control of the
+    // comparison above: it can fail, and on this scene it does. A lockstep game is not safe over such a world until H1 is repaired (HU17).
+    const StallRun soloParented = runStalled(manifest, kParented, kTicks, 0, nullptr);
+    int parentedDiffers = 0;
+    for (const uint64_t seed : seeds) {
+        const StallRun run = runStalled(manifest, kParented, kTicks, seed, nullptr);
+        if (run.trail != soloParented.trail) ++parentedDiffers;
+    }
+    CHECK_MSG(parentedDiffers > 0, "H1: a parented collider's world is not the same one at another frame cadence (if this fails, H1 was repaired: lift the paragraph in LockstepSession.hpp)");
+    std::printf("[stall] H1 driver_parented: %d of %zu stall histories gave another trail than the unstalled run; MainScene gave none; H3: final hash differs %s\n", parentedDiffers, sizeof(seeds) / sizeof(seeds[0]),
+                afterTheLastFrameDiffers ? "yes" : "no");
+}
+
+void testAStallHistoryChangesWhenATickRunsAndNotWhatItComputes() {
+    guardedCase("testAStallHistoryChangesWhenATickRunsAndNotWhatItComputes", testAStallHistoryChangesWhenATickRunsAndNotWhatItComputesBody);
+}
+
+void testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody() {
+    // THE LIMIT OF OPTION B, measured. ScriptRegistry is process-global like Input, and HotReloadEngine::unload (run by the destructor of the host that loaded the plugin, in
+    // place) unregisters EVERY plugin script. Two hosts of a world whose scripts come from the plugin run side by side (both alive, each trail the solo one). The host built
+    // beside a live one does not open the plugin again (it finds the scripts in the registry), so it owns nothing and takes nothing when it goes; the host that LOADED the plugin
+    // takes the other's scripts with it when it goes first: the survivor's world stops being the solo one from its next tick. So in-process peers of a plugin world are for peers
+    // that end together or end in the order they were built (a lockstep session ends its peers together); a plugin game's peers are processes (round 3 of S26).
+    if (!pluginBesideTheTest()) {
+        ::test::notChecked("the plugin's scripts under two hosts need GameScripts beside the test binary");
+        return;
+    }
+    ++g_pluginCasesRun;
+    constexpr int kTicks = 60;
+    constexpr const char* kWalk = "assets/scenes/RandomWalk.scene";
+    const GameManifest manifest = editorManifest();
+    // RandomWalk's six walkers draw from their own streams in a plugin script and read no input; the queue hands empty ticks.
+    const auto soloHashes = [&](int frames) {
+        restHeadlessProcess();
+        SimulationHost host(headlessOptions(kWalk, frames), &manifest);
+        std::vector<uint64_t> hashes;
+        for (int frame = 0; frame < frames; ++frame) {
+            host.RunFrame(host.Step());
+            hashes.push_back(host.Hash());
+        }
+        return hashes;
+    };
+    const std::vector<uint64_t> solo = soloHashes(kTicks);
+    CHECK_MSG(solo.size() == static_cast<size_t>(kTicks) && solo[10] != solo[kTicks - 1], "the plugin's walkers move the world");
+
+    restHeadlessProcess();
+    std::vector<uint64_t> a, b;
+    {
+        SimulationHost first(headlessOptions(kWalk, kTicks), &manifest);
+        SimulationHost second(headlessOptions(kWalk, kTicks), &manifest);
+        for (int frame = 0; frame < kTicks; ++frame) {
+            first.RunFrame(first.Step());
+            second.RunFrame(second.Step());
+            a.push_back(first.Hash());
+            b.push_back(second.Hash());
+        }
+    }
+    CHECK_MSG(a == solo && b == solo, "two hosts of a plugin world, both alive, each run the solo world");
+
+    // The same on a world with events and a group, which MainScene and RandomWalk have neither of: SignalDemo's emitter pings every 30 ticks, two listeners keep a tally and an entity is
+    // destroyed by name on tick 119, all of it in plugin scripts, so the pending events and the group names are in the hash the trail takes every tick.
+    {
+        constexpr const char* kSignal = "assets/scenes/SignalDemo.scene";
+        constexpr int kSignalTicks = 180;
+        restHeadlessProcess();
+        std::vector<uint64_t> signalSolo;
+        {
+            SimulationHost host(headlessOptions(kSignal, kSignalTicks), &manifest);
+            for (int frame = 0; frame < kSignalTicks; ++frame) {
+                host.RunFrame(host.Step());
+                signalSolo.push_back(host.Hash());
+            }
+        }
+        CHECK_MSG(signalSolo.size() == static_cast<size_t>(kSignalTicks) && signalSolo[10] != signalSolo[kSignalTicks - 1], "SignalDemo's events and listeners move the world");
+        restHeadlessProcess();
+        std::vector<uint64_t> first, second;
+        {
+            SimulationHost one(headlessOptions(kSignal, kSignalTicks), &manifest);
+            SimulationHost two(headlessOptions(kSignal, kSignalTicks), &manifest);
+            for (int frame = 0; frame < kSignalTicks; ++frame) {
+                one.RunFrame(one.Step());
+                two.RunFrame(two.Step());
+                first.push_back(one.Hash());
+                second.push_back(two.Hash());
+            }
+        }
+        CHECK_MSG(first == signalSolo && second == signalSolo, "two hosts of a world with events and a group, both alive, each run the solo world, tick by tick");
+    }
+
+    // THE PEER GOES FIRST: it loaded nothing, so `second`, the host that loaded the plugin, runs on as the solo world.
+    restHeadlessProcess();
+    std::vector<uint64_t> survivor;
+    {
+        SimulationHost loader(headlessOptions(kWalk, kTicks), &manifest);
+        {
+            SimulationHost peer(headlessOptions(kWalk, kTicks), &manifest);
+            for (int frame = 0; frame < 30; ++frame) {
+                peer.RunFrame(peer.Step());
+                loader.RunFrame(loader.Step());
+                survivor.push_back(loader.Hash());
+            }
+        }
+        for (int frame = 30; frame < kTicks; ++frame) {
+            loader.RunFrame(loader.Step());
+            survivor.push_back(loader.Hash());
+        }
+    }
+    CHECK_MSG(survivor == solo, "a peer that goes first takes nothing: the host that loaded the plugin is the solo world to the end");
+
+    // THE HOST THAT LOADED IT GOES FIRST: `peer` runs on after it, and its scripts went with it.
+    restHeadlessProcess();
+    survivor.clear();
+    {
+        auto loader = std::make_unique<SimulationHost>(headlessOptions(kWalk, kTicks), &manifest);
+        SimulationHost peer(headlessOptions(kWalk, kTicks), &manifest);
+        for (int frame = 0; frame < 30; ++frame) {
+            loader->RunFrame(loader->Step());
+            peer.RunFrame(peer.Step());
+            survivor.push_back(peer.Hash());
+        }
+        loader.reset();
+        for (int frame = 30; frame < kTicks; ++frame) {
+            peer.RunFrame(peer.Step());
+            survivor.push_back(peer.Hash());
+        }
+    }
+    CHECK_MSG(std::equal(survivor.begin(), survivor.begin() + 30, solo.begin()), "the peer is the solo world while the host that loaded the plugin is alive");
+    CHECK_MSG(!std::equal(survivor.begin() + 30, survivor.end(), solo.begin() + 30),
+              "and is not once that host is gone: its scripts went with it (a limit of the registry that is process-global; if this ever fails, the registry is per host and the card's limit is lifted)");
+
+    // THE NEXT HOST LOADS AGAIN (the other half of the constructor's condition, found by the mutation pass: a version that let only the host that sets the bindings up load the plugin was
+    // killed by the constructor's source text alone). With the loader gone and a peer alive, no plugin script is registered, so a host built now opens the plugin itself and runs the solo world.
+    restHeadlessProcess();
+    std::vector<uint64_t> next;
+    {
+        auto loader = std::make_unique<SimulationHost>(headlessOptions(kWalk, kTicks), &manifest);
+        SimulationHost peer(headlessOptions(kWalk, kTicks), &manifest);
+        loader.reset();
+        CHECK_MSG(ScriptRegistry::Get().PluginScriptCount() == 0, "the loader's going left no plugin script registered, with a peer alive");
+        SimulationHost again(headlessOptions(kWalk, kTicks), &manifest);
+        CHECK_MSG(ScriptRegistry::Get().PluginScriptCount() > 0, "and a host built then loads the plugin again");
+        for (int frame = 0; frame < kTicks; ++frame) {
+            again.RunFrame(again.Step());
+            next.push_back(again.Hash());
+        }
+    }
+    CHECK_MSG(next == solo, "which is the solo world, tick by tick");
+    restHeadlessProcess();
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+void testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt() { guardedCase("testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt", testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithItBody); }
+
+void testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorldBody() {
+    // S26 review. The refusal of a second host that asks for other bindings is made in the constructor's body, after every member exists, so the host's HotReloadEngine is destroyed by the
+    // unwinding. It had opened nothing, but its destructor unregistered every plugin script of the process, so a refusal that the header calls harmless ("the first still whole") ended the live
+    // host's world: from its next tick the scene's scripts were not found and it stopped being the solo run. The same through RunHeadless (exit 2). And a host with the SAME bindings, which the
+    // rule accepts, that fails to build after its plugin step (a scene that is not there) did the same, because it had opened the plugin again: a host beside one that has the plugin's scripts
+    // in the registry opens nothing. Only the host that loaded the plugin takes its scripts away when it goes (the case above is that limit).
+    if (!pluginBesideTheTest()) {
+        ::test::notChecked("the plugin's scripts beside a refused host need GameScripts beside the test binary");
+        return;
+    }
+    ++g_pluginCasesRun;
+    constexpr int kTicks = 60;
+    constexpr int kLeg = 12;   // frames between two attempts
+    constexpr const char* kWalk = "assets/scenes/RandomWalk.scene";
+    const GameManifest manifest = editorManifest();
+    restHeadlessProcess();
+    std::vector<uint64_t> solo;
+    {
+        SimulationHost host(headlessOptions(kWalk, kTicks), &manifest);
+        for (int frame = 0; frame < kTicks; ++frame) {
+            host.RunFrame(host.Step());
+            solo.push_back(host.Hash());
+        }
+    }
+    CHECK_MSG(solo.size() == static_cast<size_t>(kTicks) && solo[10] != solo[kTicks - 1], "the plugin's walkers move the world");
+
+    restHeadlessProcess();
+    GameManifest other = manifest;
+    other.title = "Another Game";
+    std::vector<uint64_t> trail;
+    const auto runLeg = [&](SimulationHost& live) {
+        for (int frame = 0; frame < kLeg; ++frame) {
+            live.RunFrame(live.Step());
+            trail.push_back(live.Hash());
+        }
+    };
+    const auto scriptThere = [] { return ScriptRegistry::Get().Find("RandomWalkScript") != nullptr; };
+    {
+        SimulationHost live(headlessOptions(kWalk, kTicks), &manifest);
+        CHECK_MSG(scriptThere(), "the live host's world has its plugin script");
+        runLeg(live);
+
+        bool refused = false;
+        try {
+            SimulationHost third(headlessOptions(kWalk, kTicks), &other);
+        } catch (const std::logic_error&) {
+            refused = true;
+        }
+        CHECK_MSG(refused, "a host with other bindings is refused");
+        CHECK_MSG(scriptThere(), "and the refusal left the live host's plugin script registered");
+        runLeg(live);
+
+        // The same through RunHeadless: exit 2. (It gives the devices back at rest, which a world that reads no input does not see.)
+        const HeadlessOutcome refusedRun = runHeadlessCapturing(headlessOptions(kWalk, 5), {}, &other);
+        CHECK_MSG(refusedRun.code == 2 && refusedRun.err.find("already alive") != std::string::npos, "RunHeadless with other bindings beside the live host is exit 2: " + refusedRun.err);
+        CHECK_MSG(scriptThere(), "and left the plugin script registered too");
+        runLeg(live);
+
+        // A peer with the same bindings that cannot be built: its scene is not there, which is found AFTER the plugin step.
+        bool failed = false;
+        try {
+            SimulationHost peer(headlessOptions("assets/scenes/NoSuchScene.scene", 5), &manifest);
+        } catch (const HeadlessRefusal&) {
+            failed = true;
+        }
+        CHECK_MSG(failed, "a peer whose scene is not there is a HeadlessRefusal");
+        CHECK_MSG(scriptThere(), "and the live host's plugin script is still registered after it");
+        runLeg(live);
+
+        const HeadlessOutcome failedRun = runHeadlessCapturing(headlessOptions("assets/scenes/NoSuchScene.scene", 5));
+        CHECK_MSG(failedRun.code == 2 && failedRun.err.find("the scene did not load") != std::string::npos, "RunHeadless of a scene that is not there beside the live host is exit 2: " + failedRun.err);
+        CHECK_MSG(scriptThere(), "and the plugin script is still registered after that");
+        runLeg(live);
+    }
+    CHECK_EQ(trail.size(), solo.size());
+    for (int leg = 0; leg * kLeg < kTicks && trail.size() == solo.size(); ++leg) {
+        const auto from = static_cast<std::ptrdiff_t>(leg * kLeg);
+        static const char* const after[] = {"before any attempt", "after a host with other bindings was refused", "after RunHeadless with other bindings was refused",
+                                            "after a peer whose scene was not there failed to build", "after RunHeadless of a scene that was not there"};
+        CHECK_MSG(std::equal(trail.begin() + from, trail.begin() + from + kLeg, solo.begin() + from), std::string("the live host is the solo run ") + after[leg]);
+    }
+    restHeadlessProcess();
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+void testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld() { guardedCase("testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld", testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorldBody); }
 
 struct ThrowFromLayer final : EngineLayer {
     ThrowFromLayer(bool inAttach, uint64_t atTick, int kind) : m_inAttach(inAttach), m_atTick(atTick), m_kind(kind) {}
@@ -9098,7 +9793,15 @@ static void runTests() {
     testTheCtxContractOfAHeadlessHost();
     testTheVirtualViewIsPublishedAfterTheTicksOfTheFirstFrameAndSizedByTheOptionsThenTheManifest();
     testTheSameWorldTwiceInOneProcessGivesTheSameHash();
-    testASecondLiveHostIsRefused();
+    testTwoPeersInOneProcessRunTheirOwnInputAndEachTrailIsTheSoloOne();   // S26: the central design question
+    testAPressedKeyBetweenFramesNeverReachesAHostsTick();
+    testASecondHostWithTheSameBindingsSharesThemAndOneWithOthersIsRefused();
+    testRunHeadlessBesideALiveHostSharesItsBindingsOrIsExitTwo();
+    testTheQuitLatchIsTheProcessesAndStopsEveryHostThatAsksIt();
+    testARefusedTickHasSpentTheFramesLatches();
+    testAStallHistoryChangesWhenATickRunsAndNotWhatItComputes();   // S26 round 2 review: H1 and H3 against the real driver
+    testThePluginsScriptsBelongToTheProcessAndTheHostThatLoadedThemTakesThemAlongWithIt();
+    testAHostRefusedForOtherBindingsTakesNothingOfALiveHostsPluginWorld();
     testHeadlessExceptionsAreExitTwo();
     testHeadlessARecordingThatCannotBeWrittenAtTheEndIsExitTwoWithNoResultLine();
     testHeadlessAQuitBeforeTheEndIsShortAndNotAPass();
@@ -9128,6 +9831,7 @@ static void runTests() {
     testRunHeadlessRunsTheCardsLoopAndReadsItsVerdictAfterFinish();
     testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt();
     testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt();
+    testATickIsFedInOnePlaceAndTheSessionAsksItsProviderOnceAfterTheHashHalf();   // S26, step 1
     testThePreTickOwnershipPassStandsBetweenThePollAndTheTickAndTheEditorIsGuarded();
     testTheAppHoldsTheGamesInputForTheNavigationAndTheEditorPublishesItBeforeTheUiPass();
     testTheAppWatchesThePicturesOfAButtonSkinAToggleAndASliderOnDisk();
@@ -9167,4 +9871,15 @@ static void runTests() {
 // X4, step 5 (a level prepared, asked about from inside a tick and loaded, through the real driver with the decode cache off, inline, on workers with sleeping decoders and with failing ones: the five
 // recordings byte for byte the control's, the replays and a cross-replay reproducing, no answer given to a layer inside a tick; fourteen checks, none needing the plugin): 2110 with no plugin
 // beside the binary and 2124 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
-TEST_MAIN("test_simdriver", 2110)
+// S26, step 1 (the input provider and the second host): the case that holds a tick is fed in one place and the session asks its provider once, after the hash half (seventeen checks); the peers
+// evidence, in which two hosts of MainScene take turns by frame under three schedules with the live devices pressed and each trail is the solo run's, a control that swaps what they are fed, the second
+// host that shares the bindings and the ones that ask for others, RunHeadless beside a live host both ways and the quit latch (about two thousand checks, none needing the plugin, most of them one per
+// queued tick); and the plugin's limit, which needs the plugin: 4088 with no plugin beside the binary and 4105 where there is one (measured both ways, by copying the binary to a folder of its own), and the
+// floor is the first.
+// S26's review pass: the plugin's scripts belong to the host that loaded them (two plugin cases, one of them new, with SignalDemo's events and group in the both-alive leg; the plugin's cases are four now),
+// the case that measures what a refused tick has spent, and the case that measures that a pressed key reaches no host's tick: 4111 with no plugin beside the binary and 4146 where there is one
+// (measured both ways, by copying the binary to a folder of its own), and the floor is the first. The mutation pass's leg of the plugin's ownership case (a host built after the loader is gone
+// loads the plugin again) needs the plugin, so it is three more checks where there is one: 4149, and 4111 without.
+// S26 round 2's review pass: the case that runs a real host through six stall histories (refused ticks, frames of other lengths, bursts) against the unstalled run: MainScene's hash at every tick equal, H3 and H1
+// measured as the limits they are (75 checks, none needing the plugin): 4186 with no plugin beside the binary and 4224 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
+TEST_MAIN("test_simdriver", 4186)

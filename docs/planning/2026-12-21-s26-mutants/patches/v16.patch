@@ -1,0 +1,13 @@
+diff --git a/tests/net_peer_host.cpp b/tests/net_peer_host.cpp
+index e103f28..467114e 100644
+--- a/tests/net_peer_host.cpp
++++ b/tests/net_peer_host.cpp
+@@ -365,7 +365,7 @@ int main(int argc, char** argv) {
+         }
+     }
+     s.wire = s.udp.get();
+-    const std::string preset = envText("SUPERSONIC_NET_LINK");
++    const std::string preset = "";
+     if (!preset.empty() && preset != "perfect") {
+         LinkProfile profile;
+         if (!LinkProfile::Named(preset, profile)) {

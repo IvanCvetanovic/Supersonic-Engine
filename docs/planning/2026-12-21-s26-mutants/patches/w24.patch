@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index 99a270c..9c95a4f 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -119,6 +119,8 @@ DecodeStatus DecodeInputPacket(const uint8_t* data, size_t size, uint32_t protoc
+     const size_t bodySize = size - kSealBytes;
+     uint32_t stored = 0;
+     for (unsigned i = 0; i < kSealBytes; ++i) stored |= static_cast<uint32_t>(data[bodySize + i]) << (8 * i);
++    const DecodeStatus early = DecodeInputBody(data, bodySize, out);
++    if (early == DecodeStatus::BadVersion || early == DecodeStatus::BadKind) return early;
+     if (Crc32(data, bodySize, protocolId) != stored) return DecodeStatus::BadChecksum;
+     return DecodeInputBody(data, bodySize, out);
+ }

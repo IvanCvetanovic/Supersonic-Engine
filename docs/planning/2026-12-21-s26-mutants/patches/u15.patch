@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..451401d 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -158,7 +158,7 @@ void ReliableChannel::Pump(Transport& transport) {
+     }
+     // The oldest window again, when nothing has come back for a while.
+     const uint64_t sinceSend = now >= m_lastSendAt ? now - m_lastSendAt : 0;
+-    if (!sent && !m_queue.empty() && sinceSend >= m_config.resendMicros) {
++    if (!sent && !m_queue.empty() && sinceSend > m_config.resendMicros) {
+         uint64_t count = 0;
+         if (sendFrom(transport, m_sendBase, count) && count > 0) {
+             ++m_counters.resends;

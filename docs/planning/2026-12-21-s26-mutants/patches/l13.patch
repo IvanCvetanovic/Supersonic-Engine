@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..c0644f6 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -28,7 +28,6 @@ bool LoopbackTransport::Receive(Datagram& out) {
+ }
+ 
+ LoopbackTransport& LoopbackNetwork::Open() {
+-    if (m_endpoints.size() >= kMaxEndpoints) throw std::length_error("LoopbackNetwork: too many endpoints");
+     // Ports from 1: the endpoint made nth has port n, so an address is found by indexing.
+     const Address address{kLoopbackHost, static_cast<uint16_t>(m_endpoints.size() + 1)};
+     m_endpoints.emplace_back(new LoopbackTransport(*this, address));

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..41f59ff 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -79,7 +79,7 @@ uint64_t NetClock::JitterMicros() const {
+         lo = std::min(lo, m_ring[i].rtt);
+         hi = std::max(hi, m_ring[i].rtt);
+     }
+-    return hi - lo;
++    return hi;
+ }
+ 
+ uint64_t NetClock::RemoteFromLocal(uint64_t local) const {

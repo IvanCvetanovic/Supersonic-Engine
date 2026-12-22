@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..b515338 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -383,7 +383,6 @@ void LockstepSession::updateReport(uint64_t runTick, uint64_t now) {
+     } else {
+         if (m_wasStalled) {
+             const uint64_t episode = since(now, m_episodeStart);
+-            m_closedMicros += episode;
+             r.microsTotal = m_closedMicros;
+             r.longestMicros = std::max(r.longestMicros, episode);
+         }

@@ -1,0 +1,12 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..5ddeaa6 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -65,7 +65,6 @@ DecodeStatus DecodeSyncBody(const uint8_t* data, size_t size, SyncPacket& out) {
+ }
+ 
+ bool EncodeSyncPacket(const SyncPacket& packet, uint32_t protocolId, std::vector<uint8_t>& out) {
+-    out.clear();
+     std::vector<uint8_t> body;
+     if (!EncodeSyncBody(packet, body)) return false;
+     out = SealBody(body, protocolId);   // a body is at most a datagram less its seal

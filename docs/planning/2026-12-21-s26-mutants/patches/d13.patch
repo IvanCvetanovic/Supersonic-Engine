@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..cb67300 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -94,7 +94,7 @@ bool LockstepSession::Complete(uint64_t tick) const {
+ }
+ 
+ bool LockstepSession::PushLocal(const std::vector<uint8_t>& payload) {
+-    if (!Valid() || payload.size() > kMaxPayloadBytes || m_localNext - m_localBase >= kRingTicks - 1) {
++    if (!Valid() || payload.size() > kMaxPayloadBytes || m_localNext - m_localBase >= kRingTicks) {
+         ++m_counters.localRefused;
+         return false;
+     }

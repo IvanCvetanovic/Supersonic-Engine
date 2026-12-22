@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..9ea691c 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -80,7 +80,7 @@ DecodeStatus DecodeReliableBody(const uint8_t* data, size_t size, ReliablePacket
+     for (std::vector<uint8_t>& message : packet.messages) {
+         const uint64_t length = r.ReadVarUint();
+         // The length is checked BEFORE the message is allocated, so a packet cannot ask for more than the limit.
+-        if (r.Failed() || length > kMaxReliableMessageBytes) return DecodeStatus::Malformed;
++        if (r.Failed()) return DecodeStatus::Malformed;
+         message.resize(static_cast<size_t>(length));
+         if (!r.ReadBytes(message.data(), message.size())) return DecodeStatus::Malformed;
+     }

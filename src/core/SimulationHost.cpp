@@ -17,11 +17,11 @@
 #include "core/StateHash.hpp"
 #include "platform/ExecutablePath.hpp"
 
-#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <locale>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -31,22 +31,41 @@ namespace Supersonic {
 
 namespace {
 
-// How many hosts are alive in this process, which the temporary guard reads. Input's statics are process-global, so two live hosts (or a host beside an app) would
-// share one set of devices and one set of bindings.
-std::atomic<int> g_liveHosts{0};
+// WHICH INPUT BINDINGS this process's live hosts share (S26, step 1). Input's statics are process-global, so two live hosts have one set of devices and one set of bindings between them;
+// that is harmless for a host whose every tick is FED (a queue, a replay: the devices are ignored and a fed tick reads only what it was handed), and a host that set the bindings up
+// again would erase what the first one's layers bound. So the second host is accepted when it asks for the same bindings as the first and takes them as they are, and refused when it
+// asks for others. The key is what ApplyStartupInputMap reads: the map the manifest names, whether it is a game and its title. Guarded by a mutex because a host is built and destroyed
+// by whoever owns it, on whichever thread that is, though never two at once (Input is not thread safe either).
+std::mutex g_liveMutex;
+int g_liveClaims = 0;
+std::string g_liveBindings;
+
+std::string BindingsKey(const GameManifest& manifest) {
+    return "inputMap='" + manifest.inputMap + "' game=" + (manifest.isGame ? "yes" : "no") + " title='" + manifest.title + "'";
+}
 
 } // namespace
 
-SimulationHost::LiveHost::LiveHost() {
-    int expected = 0;
-    if (!g_liveHosts.compare_exchange_strong(expected, 1)) {
-        throw std::logic_error("a SimulationHost is already alive in this process: Input is process-global, so a second one would share its devices and bindings "
-                               "(the guard is temporary: it is lifted when Input is per registry)");
+bool SimulationHost::LiveHost::ClaimBindings(const std::string& key) {
+    std::lock_guard<std::mutex> lock(g_liveMutex);
+    if (g_liveClaims == 0) {
+        g_liveBindings = key;
+        ++g_liveClaims;
+        m_claimed = true;
+        return true;
     }
+    if (g_liveBindings != key) {
+        throw std::logic_error("a SimulationHost is already alive in this process with other input bindings: Input is process-global, so a second host can only share the first one's (" +
+                               g_liveBindings + ") and this one asks for " + key + ". Two hosts built from the same manifest's inputMap, game flag and title may be alive together");
+    }
+    ++g_liveClaims;
+    m_claimed = true;
+    return false;
 }
 
 SimulationHost::LiveHost::~LiveHost() {
-    g_liveHosts.store(0);
+    std::lock_guard<std::mutex> lock(g_liveMutex);
+    if (m_claimed && --g_liveClaims == 0) g_liveBindings.clear();
 }
 
 // THE CONSTRUCTOR, statement for statement against SupersonicApp's, in the app's order, minus what needs a window (HU17, C6). The app's text is the reference, and each
@@ -59,6 +78,10 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
 
     // A DECLARED manifest wins and skips the lookup, as for the app.
     m_manifest = manifest ? *manifest : GameRuntime::Load();
+
+    // Which bindings this host needs, said before anything of Input's is touched: a host beside another that has the same ones shares them, and one that asks for others throws
+    // here with the first still whole (core/SimulationHost.hpp, "A SECOND HOST").
+    const bool setsUpBindings = m_live.ClaimBindings(BindingsKey(m_manifest));
 
     // A game settles where its assets resolve from before anything opens a file by relative path, and the editor is left alone: the app's reasons
     // (SupersonicApp.cpp) hold here unchanged, and so do its words.
@@ -104,17 +127,24 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
     GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight);
     m_driver.SetVirtualView(static_cast<int>(viewWidth), static_cast<int>(viewHeight));
 
-    // Before any system can ask for input, and before the first frame.
-    Input::LoadDefaultBindings();
+    // Before any system can ask for input, and before the first frame. (Not again for a host that shares the bindings of one alive: they are set, and its layers added theirs.)
+    if (setsUpBindings) {
+        Input::LoadDefaultBindings();
 
-    // The map the manifest names, or the editor's own default map, over those defaults (core/InputMap.hpp). Before any
-    // layer attaches, so a game's own Bind* calls still add on top; a map that cannot be read leaves the defaults.
-    ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame, m_manifest.title);
+        // The map the manifest names, or the editor's own default map, over those defaults (core/InputMap.hpp). Before any
+        // layer attaches, so a game's own Bind* calls still add on top; a map that cannot be read leaves the defaults.
+        ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame, m_manifest.title);
+    }
 
     // Scripts: built-ins first, then the plugin, IN PLACE: it is opened from its own path, written beside by nobody and never watched, so two headless
     // processes started together beside one plugin share nothing and a read-only plugin folder loads.
+    //
+    // A host built BESIDE a live one does not open it again when the live host's scripts are in the registry (S26 review): the registry is the process's, one set of pointers
+    // into one module, so there is nothing for a second load to add, and a host that loaded it would take every plugin script of the process away when it went, including a
+    // host that failed to build after this line (a scene that did not load, a replay that could not be read), which would end the live host's world. Only the host that loaded the
+    // plugin takes the scripts with it when it goes (core/SimulationHost.hpp, "A SECOND HOST"). If the live host has none (no plugin there, or it went first) a peer loads as any host does.
     ScriptEngine::RegisterBuiltInScripts();
-    m_hotReload.LoadInPlace(ScriptPluginPath());
+    if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(ScriptPluginPath());
 
     // Answer as a hidden window does (the app's `if (m_options.hidden) Input::IgnoreLiveDevices(true)` and the polling layer's focus from the window each frame): no live
     // pointer, no pad, and a window that never has focus, so the cursor mode never takes hold.

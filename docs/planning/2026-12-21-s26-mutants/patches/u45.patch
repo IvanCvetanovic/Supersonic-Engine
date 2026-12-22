@@ -1,0 +1,12 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 0c00ba0..f7eed99 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -396,7 +396,6 @@ void HandshakeClient::handle(const std::vector<uint8_t>& bytes, uint64_t now) {
+             m_result.startTick = m.startTick;
+             m_result.startAtMicros = m_clock.LocalFromRemote(m.startAtHost);
+             m_result.peers = m.peers;
+-            m_result.peers[0] = m_host;   // the host's own entry is where it was dialed: it cannot know how a joiner reaches it
+             m_result.worldHash = m_config.worldHash;
+             m_result.decidedAtMicros = now;
+             m_result.rttMicros = m_clock.RttMicros();

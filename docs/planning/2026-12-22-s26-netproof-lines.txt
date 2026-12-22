@@ -1,0 +1,9 @@
+[netproof] preset=perfect players=2 ticks=300 start=0 frames=300/300 stalledFrames=0/2 digest=9081c46be205e070
+[netproof] preset=lan players=2 ticks=300 start=0 frames=300/300 stalledFrames=2/2 digest=9081c46be205e070
+[netproof] preset=broadband players=2 ticks=300 start=0 frames=300/300 stalledFrames=3/2 digest=92829656fc83f7c1
+[netproof] preset=wifi players=2 ticks=300 start=0 frames=300/300 stalledFrames=4/4 digest=1d3ed50e365b593f
+[netproof] preset=mobile players=2 ticks=300 start=0 frames=301/300 stalledFrames=10/8 digest=54e081f35b4f01dc
+[netproof] preset=congested players=2 ticks=150 start=0 frames=154/153 stalledFrames=16/14 digest=69d4e0696a8c6299
+[netproof] preset=hostile players=2 ticks=150 start=0 frames=200/198 stalledFrames=124/87 digest=69d4e0696a8c6299
+[netproof] preset=wifi players=3 ticks=240 start=0 frames=121/241/401 digest=0a3ba2b7c3394dc6
+[netproof] oracle players=2 delay=2 ticks=300 digest=9081c46be205e070

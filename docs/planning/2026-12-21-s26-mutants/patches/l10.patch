@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..e0e544a 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -5,7 +5,7 @@
+ namespace Supersonic::Net {
+ 
+ bool LoopbackTransport::Send(const Address& to, const uint8_t* data, size_t size) {
+-    if (data == nullptr || size == 0 || size > kMaxDatagramBytes) {
++    if (data == nullptr || size > kMaxDatagramBytes) {
+         ++m_counters.refused;
+         return false;
+     }

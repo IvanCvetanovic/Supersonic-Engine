@@ -1,0 +1,15 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..e35687b 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -143,10 +143,6 @@ uint64_t BitReader::ReadVarUint() {
+         }
+         value |= payload << (7 * group);
+         if ((unit & 0x80) == 0) {
+-            if (group > 0 && payload == 0) {   // a last group of nothing: the same number could have been said in fewer groups
+-                fail();
+-                return 0;
+-            }
+             return value;
+         }
+     }

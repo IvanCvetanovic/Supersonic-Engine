@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..54996e9 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -17,7 +17,7 @@ constexpr size_t kMinBodyBytes = 3;
+ // Whether `count` messages from `first` are all numbers below 2^62: the last is first + count - 1, so first + count may be 2^62 and no more. Both are below 2^62 and a count is at most 32,
+ // so the sum cannot wrap.
+ bool NumbersFit(uint64_t first, uint64_t count) {
+-    return first < kMaxReliableNumber && first + count <= kMaxReliableNumber;
++    return first < kMaxReliableNumber && first + count <= kMaxReliableNumber + 1;
+ }
+ 
+ } // namespace

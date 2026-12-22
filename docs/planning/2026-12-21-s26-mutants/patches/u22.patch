@@ -1,0 +1,12 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..b27dc62 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -62,7 +62,6 @@ void ReliableChannel::onAck(uint64_t ack) {
+     }
+     if (m_sentUpTo < m_sendBase) m_sentUpTo = m_sendBase;
+     m_progressAt = m_time.NowMicros();
+-    m_streak = 0;
+ }
+ 
+ void ReliableChannel::AcceptPacket(const ReliablePacket& packet) {

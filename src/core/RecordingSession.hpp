@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/InputRecording.hpp"
+#include "core/TickInputProvider.hpp"
 
 #include <entt/entity/fwd.hpp>
 
@@ -41,8 +42,9 @@ public:
     // AFTER the load and after Play, deliberately: the clock a replay pins and the tick-zero hash it checks are both
     // properties of the world the run starts from, and neither exists until the scene is in the registry.
     //
-    // False only for a replay file that did not load, which is logged as an error and leaves the run a plain one (the session
-    // is then neither recording nor replaying, and every Step accepts). A session with neither path is a plain run and is true.
+    // False for a replay file that did not load, which is logged as an error and leaves the run a plain one (the session
+    // is then neither recording nor replaying, and every Step accepts), and for a record or replay path asked of a session that was handed an input provider (S26 review: see
+    // SetInputProvider; also logged, also a plain run with its provider). A session with neither path is a plain run and is true.
     bool SetUp(entt::registry& registry, const Paths& paths, const std::string& startupScene);
 
     // One tick's worth of recording or replaying, at the top of the tick.
@@ -81,6 +83,13 @@ public:
     // with the next line the file lists and diverges AT the tick when it is not that one (the kind, the scene id or the tick differs; a different path is a warning only).
     void NoteSceneOperation(const entt::registry& registry);
 
+    // Who hands each tick its input (core/TickInputProvider.hpp, S26): "live" for a plain run, "recording" and "replaying" once SetUp has made one of those, whatever
+    // SetInputProvider installed for a plain run. SetInputProvider puts another source of input in (a queue the network fills) and is refused, false, for a session that is
+    // recording or replaying (those two own their provider and the file it reads or writes) and for a null provider. The other order is refused too: SetUp, asked to record or to replay on a
+    // session that was handed a provider, logs an error and returns false, and keeps the provider (one that asks for neither is a plain run and touches nothing).
+    bool SetInputProvider(std::unique_ptr<TickInputProvider> provider);
+    const char* InputKind() const;
+
     bool Recording() const { return m_recording != nullptr; }
     bool Replaying() const { return m_replay != nullptr; }
     // How many ticks the file being replayed holds; 0 when nothing is being replayed.
@@ -113,6 +122,10 @@ private:
     // The run being written down, or the one being played back. At most one is ever set.
     std::unique_ptr<InputRecording> m_recording{};
     std::unique_ptr<InputRecording> m_replay{};
+    // Who hands each tick its input. Live until SetUp makes a recording or a replay, or SetInputProvider installs another. The two files above are borrowed by theirs.
+    std::unique_ptr<TickInputProvider> m_input{std::make_unique<LiveInputProvider>()};
+    // SetInputProvider put one in, which a later SetUp to record or replay would silently replace.
+    bool m_providerInstalled{false};
 
     // The first checkpoint a replay disagreed with, and whether there was one.
     //

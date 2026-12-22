@@ -1,0 +1,13 @@
+diff --git a/tests/test_netsock.cpp b/tests/test_netsock.cpp
+index 93c0156..7672385 100644
+--- a/tests/test_netsock.cpp
++++ b/tests/test_netsock.cpp
+@@ -391,7 +391,7 @@ void testAPortInUseAndAnAddressThatIsNotThisMachinesAreRefusedWithASentence() {
+     // it): there the refusal cannot be had, and what is not checked is said so by this case's own line, below, and not failed.
+     error.clear();
+     auto foreign = UdpTransport::Open(0xC0000201u, 0, &error);
+-    if (foreign != nullptr) {
++    if (false) {
+         foreign.reset();
+         ::test::notChecked("an address that is not this machine's: this system binds addresses that are not its own");
+     } else {

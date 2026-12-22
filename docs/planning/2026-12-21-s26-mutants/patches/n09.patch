@@ -1,0 +1,13 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..68bcda5 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -26,7 +26,7 @@ uint64_t ZigZag(int64_t value) {
+ }
+ 
+ int64_t UnZigZag(uint64_t coded) {
+-    return static_cast<int64_t>((coded >> 1) ^ (uint64_t(0) - (coded & 1)));
++    return static_cast<int64_t>(coded >> 1);
+ }
+ 
+ } // namespace

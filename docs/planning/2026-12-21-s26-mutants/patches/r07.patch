@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..8233dbd 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -95,6 +95,8 @@ uint64_t NetClock::LocalFromRemote(uint64_t remote) const {
+ }
+ 
+ void NetClock::Reset() {
++    m_accepted = 0;
++    m_refused = 0;
+     m_ring = {};
+     m_next = 0;
+     m_count = 0;

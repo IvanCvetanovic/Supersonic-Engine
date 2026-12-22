@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 5e59b50..e278deb 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -253,6 +253,7 @@ void LockstepSession::compose() {
+     while (Complete(m_floor)) {
+         std::vector<std::vector<uint8_t>> payloads(players);
+         for (uint8_t slot = 0; slot < players; ++slot) payloads[slot] = slot == m_config.localSlot ? localPayload(m_floor) : cell(slot, m_floor).payload;
++        if (m_floor == 60 && players >= 2) std::swap(payloads[0], payloads[1]);
+         Input::TickInput input = m_compose ? m_compose(m_floor, payloads) : Input::TickInput{};
+         if (!m_sink.Push(m_floor, std::move(input))) {
+             ++m_counters.composeRefused;

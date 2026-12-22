@@ -1,0 +1,16 @@
+diff --git a/src/core/net/TransportDemux.cpp b/src/core/net/TransportDemux.cpp
+index ae84ff4..7232add 100644
+--- a/src/core/net/TransportDemux.cpp
++++ b/src/core/net/TransportDemux.cpp
+@@ -39,10 +39,7 @@ void TransportDemux::pull(View& wanted) {
+         View* target = nullptr;
+         if (kind == 1 || kind == 2) target = &m_game;
+         else if (kind == 3) target = &m_control;
+-        if (target == nullptr) {
+-            ++m_stats.droppedOtherKind;
+-            continue;
+-        }
++        if (target == nullptr) target = &m_game;
+         if (target->m_queue.size() >= kMaxQueued) {
+             ++m_stats.droppedFull;
+             continue;

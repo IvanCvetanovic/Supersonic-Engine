@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..4db453e 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -170,7 +170,7 @@ bool LinkSimulator::Send(const Address& to, const uint8_t* data, size_t size) {
+     uint64_t leaves = now;
+     if (m_profile.bytesPerSecond != 0) {
+         const uint64_t start = std::max(now, m_busyUntil);
+-        if (m_profile.maxQueueMicros != 0 && start - now > m_profile.maxQueueMicros) {
++        if (m_profile.maxQueueMicros != 0 && start - now >= m_profile.maxQueueMicros) {
+             ++m_link.droppedBandwidth;
+             return true;
+         }

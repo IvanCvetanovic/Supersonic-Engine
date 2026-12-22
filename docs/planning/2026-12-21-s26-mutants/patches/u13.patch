@@ -1,0 +1,13 @@
+diff --git a/src/core/net/ReliableChannel.cpp b/src/core/net/ReliableChannel.cpp
+index 64de597..fec5369 100644
+--- a/src/core/net/ReliableChannel.cpp
++++ b/src/core/net/ReliableChannel.cpp
+@@ -80,7 +80,7 @@ void ReliableChannel::AcceptPacket(const ReliablePacket& packet) {
+     for (size_t i = 0; i < packet.messages.size(); ++i) {
+         const uint64_t seq = packet.firstSeq + i;
+         const std::vector<uint8_t>& message = packet.messages[i];
+-        if (seq < m_expected) {
++        if (seq <= m_expected) {
+             ++m_counters.duplicates;
+         } else if (seq == m_expected) {
+             if (m_ready.size() >= kMaxReady) {

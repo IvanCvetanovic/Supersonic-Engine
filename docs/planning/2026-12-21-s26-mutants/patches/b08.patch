@@ -1,0 +1,14 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..013cc37 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -28,8 +28,8 @@ bool EncodeSyncBody(const SyncPacket& packet, std::vector<uint8_t>& out) {
+     w.WriteBits(kKindSync, 4);
+     w.WriteBits(packet.slot, 4);
+     w.WriteBits(packet.hasEcho ? kFlagEcho : 0, 4);
+-    w.WriteVarUint(packet.nextNeeded);
+     w.WriteVarUint(packet.sentAt);
++    w.WriteVarUint(packet.nextNeeded);
+     if (packet.hasEcho) {
+         w.WriteVarUint(packet.echoSentAt);
+         w.WriteVarUint(packet.echoRecvAt);

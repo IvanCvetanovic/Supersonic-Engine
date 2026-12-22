@@ -1,0 +1,13 @@
+diff --git a/src/core/net/WallTime.cpp b/src/core/net/WallTime.cpp
+index f271d0c..1c7b377 100644
+--- a/src/core/net/WallTime.cpp
++++ b/src/core/net/WallTime.cpp
+@@ -19,7 +19,7 @@ WallClockTime::WallClockTime() : m_originNanos(SteadyNanos()) {}
+ uint64_t WallClockTime::NowMicros() const {
+     const int64_t elapsed = SteadyNanos() - m_originNanos;
+     // A monotonic clock never reads before its own origin; the guard is for a platform whose "steady" clock is not, and keeps the stamp at its floor of 1.
+-    return static_cast<uint64_t>(elapsed > 0 ? elapsed / 1000 : 0) + 1;
++    return static_cast<uint64_t>(elapsed > 0 ? elapsed / 100 : 0) + 1;
+ }
+ 
+ void SleepMicros(uint64_t micros) {

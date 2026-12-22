@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..48384b6 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -28,7 +28,7 @@ uint64_t NetRandom::Next() {
+     // SplitMix64 (Steele, Lea, Flood; the reference implementation that seeds xoshiro): a Weyl sequence and a bijective mixer.
+     m_state += 0x9E3779B97F4A7C15ull;
+     uint64_t z = m_state;
+-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
++    z = (z ^ (z >> 29)) * 0xBF58476D1CE4E5B9ull;
+     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+     return z ^ (z >> 31);
+ }

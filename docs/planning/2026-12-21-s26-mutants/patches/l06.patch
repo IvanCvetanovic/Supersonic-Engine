@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..e6dfacc 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -51,7 +51,7 @@ void LoopbackNetwork::deliver(LoopbackTransport& from, const Address& to, const
+     Datagram datagram;
+     datagram.from = from.m_address;
+     datagram.bytes.assign(data, data + size);
+-    target->m_inbox.emplace(std::make_pair(arrival, m_sendNumber++), std::move(datagram));
++    target->m_inbox.emplace(std::make_pair(arrival, uint64_t(0)), std::move(datagram));
+ }
+ 
+ } // namespace Supersonic::Net

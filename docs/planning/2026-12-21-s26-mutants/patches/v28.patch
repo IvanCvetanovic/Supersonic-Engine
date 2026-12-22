@@ -1,0 +1,13 @@
+diff --git a/tests/test_netsock.cpp b/tests/test_netsock.cpp
+index 93c0156..a97df5b 100644
+--- a/tests/test_netsock.cpp
++++ b/tests/test_netsock.cpp
+@@ -91,7 +91,7 @@ std::unique_ptr<UdpTransport> openOrSkip(const char* what) {
+         ::test::notChecked(std::string(what) + ": SUPERSONIC_NETSOCK_SKIP_SOCKETS=1");
+         return nullptr;
+     }
+-    if (const std::string& why = loopbackProbe(); !why.empty()) {
++    if (const std::string& why = loopbackProbe(); false && !why.empty()) {
+         ::test::notChecked(std::string(what) + ": " + why);
+         return nullptr;
+     }

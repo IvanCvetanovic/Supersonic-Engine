@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..0d15caa 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -42,7 +42,7 @@ void LoopbackNetwork::deliver(LoopbackTransport& from, const Address& to, const
+         ++from.m_counters.droppedNoRoute;   // sent to nobody: as for UDP, the sender is not told
+         return;
+     }
+-    if (target->m_inbox.size() >= LoopbackTransport::kMaxInbox) {
++    if (false && target->m_inbox.size() >= LoopbackTransport::kMaxInbox) {
+         ++target->m_counters.droppedFull;   // the receiver's inbox is what had no room, so it is the one that counts it
+         return;
+     }

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..de4b911 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -213,7 +213,7 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet,
+     }
+ 
+     // THE CLOCK. The echo is the last sync I sent that the sender received, in the sender's own words: the four times of a round trip, once for each echo.
+-    if (packet.hasEcho && (!peer.haveSample || packet.echoSentAt != peer.lastSampleEcho)) {
++    if (packet.hasEcho) {
+         ClockSample sample;
+         sample.t0 = packet.echoSentAt;
+         sample.t1 = packet.echoRecvAt;

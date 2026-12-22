@@ -1,0 +1,13 @@
+diff --git a/src/core/net/Handshake.cpp b/src/core/net/Handshake.cpp
+index 7e85646..ea9d3b1 100644
+--- a/src/core/net/Handshake.cpp
++++ b/src/core/net/Handshake.cpp
+@@ -259,8 +259,6 @@ void HandshakeHost::maybeStart(uint64_t now) {
+     if (active != static_cast<size_t>(m_config.playerCount) - 1) return;
+     // The Start goes to every joiner or to none: a joiner whose window of unacknowledged messages is full (it asked for answers it has not read) cannot be given one, and a Start that the channel
+     // refused and the host marked sent would end with the host Done on a Start that never went out. The host waits, and the timeouts end the wait.
+-    for (const auto& j : m_joiners)
+-        if (!j->rejected && j->channel->Unacked() >= ReliableChannel::kWindow) return;
+ 
+     const StartPlan plan = PlanStart(now, m_config.startTick, rtt, jitter, m_config.marginMicros);
+     HandshakeMessage start;

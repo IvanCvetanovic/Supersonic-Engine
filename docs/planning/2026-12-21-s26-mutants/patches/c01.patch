@@ -1,0 +1,13 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..5f3d82f 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -44,7 +44,7 @@ bool NetClock::AddSample(const ClockSample& sample) {
+     const int64_t back = static_cast<int64_t>(sample.t2) - static_cast<int64_t>(sample.t3);
+     Entry entry;
+     entry.rtt = trip - held;
+-    entry.offset = (forward + back) / 2;
++    entry.offset = (forward + back) >> 1;
+     m_ring[m_next] = entry;
+     m_next = (m_next + 1) % kWindow;
+     if (m_count < kWindow) ++m_count;

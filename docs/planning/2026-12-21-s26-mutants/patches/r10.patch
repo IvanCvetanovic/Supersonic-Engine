@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..ba90a45 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -215,7 +215,6 @@ void LinkSimulator::Pump() {
+ }
+ 
+ bool LinkSimulator::Receive(Datagram& out) {
+-    Pump();
+     if (!m_inner.Receive(out)) return false;
+     ++m_counters.received;
+     m_counters.bytesReceived += out.bytes.size();

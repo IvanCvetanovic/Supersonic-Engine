@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..2422b1b 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -30,7 +30,7 @@ uint64_t NetRandom::Next() {
+     uint64_t z = m_state;
+     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+-    return z ^ (z >> 31);
++    return z ^ (z >> 30);
+ }
+ 
+ uint64_t NetRandom::Below(uint64_t n) {

@@ -1,0 +1,13 @@
+diff --git a/tools/verify-net-udp.sh b/tools/verify-net-udp.sh
+index d28a154..1561afb 100755
+--- a/tools/verify-net-udp.sh
++++ b/tools/verify-net-udp.sh
+@@ -150,7 +150,7 @@ trail_digest() {
+         [ "$n" -lt 300 ] || break
+         [ "$tick" -eq "$n" ] || { echo gap; return; }
+         v=$((16#$hash))
+-        for ((b = 0; b < 8; b++)); do h=$(( (h ^ ((v >> (8 * b)) & 255)) * prime )); done
++        for ((b = 0; b < 7; b++)); do h=$(( (h ^ ((v >> (8 * b)) & 255)) * prime )); done
+         n=$((n + 1))
+     done < "$file"
+     [ "$n" -eq 300 ] || { echo short; return; }

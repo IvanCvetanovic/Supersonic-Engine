@@ -1,0 +1,12 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index b6d6701..c2789d4 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -37,7 +37,6 @@ const char* LiveInputProvider::Kind() const {
+ bool RecordingInputProvider::BeginTick(entt::registry& registry, uint64_t) {
+     // Captured AFTER BeginTickInput and BeginTickClicks, which is what decides the edges this tick owns, and before anything reads them.
+     Input::TickInput captured = Input::CaptureTickInput();
+-    captured.clicked = UIInput::ClicksThisTick(registry);
+     captured.uiValues = UIInput::ValuesThisTick(registry);
+     CaptureViewportInto(registry, captured);
+     m_recording.ticks.push_back(std::move(captured));

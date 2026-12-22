@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..a157014 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -363,7 +363,7 @@ void LockstepSession::sendAll(uint64_t now) {
+ void LockstepSession::updateReport(uint64_t runTick, uint64_t now) {
+     StallReport& r = m_report;
+     // The run needs tick `runTick`; it is stalled when that tick is not composed (the lowest tick not composed is at or below it). Before the start nothing is awaited.
+-    const bool stalled = runTick >= m_config.startTick && m_floor <= runTick;
++    const bool stalled = runTick >= m_config.startTick && m_floor <= runTick + 1;
+     r.tick = m_floor;
+     if (stalled) {
+         if (!m_wasStalled) {

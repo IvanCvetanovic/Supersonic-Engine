@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..636ab7b 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -1,6 +1,7 @@
+ #include "core/net/LinkSimulator.hpp"
+ 
+ #include <algorithm>
++#include <chrono>
+ 
+ namespace Supersonic::Net {
+ 

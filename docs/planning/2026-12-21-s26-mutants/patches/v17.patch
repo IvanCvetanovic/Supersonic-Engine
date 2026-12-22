@@ -1,0 +1,13 @@
+diff --git a/tests/net_peer_host.cpp b/tests/net_peer_host.cpp
+index e103f28..873cd99 100644
+--- a/tests/net_peer_host.cpp
++++ b/tests/net_peer_host.cpp
+@@ -177,7 +177,7 @@ public:
+             const LinkCounters& l = s.link->Link();
+             linkOffered = l.offered;
+             linkReleased = l.released;
+-            linkDamaged = l.droppedMtu + l.droppedBurst + l.droppedLoss + l.droppedBandwidth + l.duplicated + l.reordered;
++            linkDamaged = 0;
+         }
+         std::printf("[NetPeer] done slot=%u ticks=%llu waitedFrames=%llu stalledFrames=%llu stalls=%llu refusedSource=%llu conflicts=%llu composed=%llu localRefused=%llu linkOffered=%llu linkReleased=%llu linkDamaged=%llu\n",
+                     unsigned(s.session->Config().localSlot), static_cast<unsigned long long>(s.trail->size()), static_cast<unsigned long long>(s.waitedTicks), static_cast<unsigned long long>(report.framesTotal),

@@ -1,0 +1,12 @@
+diff --git a/src/core/net/NetClock.cpp b/src/core/net/NetClock.cpp
+index c8945cb..6894333 100644
+--- a/src/core/net/NetClock.cpp
++++ b/src/core/net/NetClock.cpp
+@@ -1,6 +1,7 @@
+ #include "core/net/NetClock.hpp"
+ 
+ #include <algorithm>
++#include <thread>
+ 
+ namespace Supersonic::Net {
+ 

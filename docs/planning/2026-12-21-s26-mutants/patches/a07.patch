@@ -1,0 +1,14 @@
+diff --git a/src/core/net/LinkSimulator.cpp b/src/core/net/LinkSimulator.cpp
+index 9180b77..0d001ce 100644
+--- a/src/core/net/LinkSimulator.cpp
++++ b/src/core/net/LinkSimulator.cpp
+@@ -137,8 +137,8 @@ bool LinkSimulator::Send(const Address& to, const uint8_t* data, size_t size) {
+     const uint64_t drawChain = m_random.Next();
+     const uint64_t drawBurstLoss = m_random.Next();
+     const uint64_t drawLoss = m_random.Next();
+-    const uint64_t drawJitter = m_random.Next();
+     const uint64_t drawReorder = m_random.Next();
++    const uint64_t drawJitter = m_random.Next();
+     const uint64_t drawDuplicate = m_random.Next();
+     const uint64_t drawCopyJitter = m_random.Next();
+ 

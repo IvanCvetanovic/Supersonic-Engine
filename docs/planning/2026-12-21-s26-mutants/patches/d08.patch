@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..0b291b0 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -172,7 +172,7 @@ void LockstepSession::handleInput(const Address& from, const InputPacket& packet
+             peer.dupSeen = true;
+             continue;
+         }
+-        if (tick - m_floor >= kRingTicks) {
++        if (tick - m_floor > kRingTicks) {
+             ++m_counters.ticksAhead;
+             continue;
+         }

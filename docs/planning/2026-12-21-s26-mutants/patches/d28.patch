@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..a92c67c 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -398,7 +398,7 @@ void LockstepSession::updateReport(uint64_t runTick, uint64_t now) {
+     r.silentSlots = 0;
+     if (m_config.silenceMicros != 0) {
+         for (uint8_t slot = 0; slot < m_config.playerCount; ++slot)
+-            if (slot != m_config.localSlot && since(now, m_peers[slot].lastHeard) >= m_config.silenceMicros) r.silentSlots |= uint32_t(1) << slot;
++            if (slot != m_config.localSlot && since(now, m_peers[slot].lastHeard) > m_config.silenceMicros) r.silentSlots |= uint32_t(1) << slot;
+     }
+ }
+ 

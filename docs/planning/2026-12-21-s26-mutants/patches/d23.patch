@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..462a08e 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -225,7 +225,7 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet,
+         }
+     }
+     // What I echo back is the NEWEST sync of theirs (a datagram that arrives late must not take the echo back to an older one).
+-    if (!peer.hasEcho || packet.sentAt > peer.echoSentAt) {
++    if (true) {
+         peer.hasEcho = true;
+         peer.echoSentAt = packet.sentAt;
+         peer.echoRecvAt = now;

@@ -1,0 +1,14 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..226a768 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -150,8 +150,7 @@ uint64_t BitReader::ReadVarUint() {
+             return value;
+         }
+     }
+-    fail();   // a tenth group that goes on
+-    return 0;
++    return value;
+ }
+ 
+ int64_t BitReader::ReadVarInt() {

@@ -1,0 +1,13 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..823f9c0 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -47,7 +47,7 @@ DecodeStatus DecodeSyncBody(const uint8_t* data, size_t size, SyncPacket& out) {
+ 
+     BitReader r(data, size);
+     if (r.ReadBits(4) != kProtocolVersion) return DecodeStatus::BadVersion;
+-    if (r.ReadBits(4) != kKindSync) return DecodeStatus::BadKind;
++    if (r.ReadBits(4) != kKindSync) return DecodeStatus::Malformed;
+     SyncPacket packet;
+     packet.slot = static_cast<uint8_t>(r.ReadBits(4));
+     const uint64_t flags = r.ReadBits(4);

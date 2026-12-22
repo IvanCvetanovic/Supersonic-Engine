@@ -1,0 +1,12 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..20ea854 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -4,6 +4,7 @@
+ #include "core/net/Transport.hpp"
+ 
+ #include <utility>
++#include <sys/socket.h>
+ 
+ namespace Supersonic::Net {
+ 

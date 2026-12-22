@@ -1,0 +1,12 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index be3669a..986c79b 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -90,7 +90,6 @@ bool QueuedInputProvider::BeginTick(entt::registry& registry, uint64_t runTick)
+ 
+ void QueuedInputProvider::AdvanceFloor(uint64_t floor) {
+     m_floor = std::max(m_floor, floor);
+-    m_queued.erase(m_queued.begin(), m_queued.lower_bound(m_floor));
+ }
+ 
+ const char* QueuedInputProvider::Kind() const {

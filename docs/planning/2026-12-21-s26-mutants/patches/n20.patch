@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..c1b7c01 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -19,7 +19,7 @@ constexpr std::array<uint32_t, 256> MakeCrcTable() {
+     std::array<uint32_t, 256> table{};
+     for (uint32_t i = 0; i < 256; ++i) {
+         uint32_t c = i;
+-        for (int bit = 0; bit < 8; ++bit) c = (c & 1u) != 0 ? (c >> 1) ^ 0xEDB88320u : c >> 1;
++        for (int bit = 0; bit < 8; ++bit) c = (c & 1u) != 0 ? (c >> 1) ^ 0xEDB88321u : c >> 1;
+         table[i] = c;
+     }
+     return table;

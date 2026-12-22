@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LoopbackTransport.cpp b/src/core/net/LoopbackTransport.cpp
+index 1743a2c..1114cbd 100644
+--- a/src/core/net/LoopbackTransport.cpp
++++ b/src/core/net/LoopbackTransport.cpp
+@@ -43,7 +43,7 @@ void LoopbackNetwork::deliver(LoopbackTransport& from, const Address& to, const
+         return;
+     }
+     if (target->m_inbox.size() >= LoopbackTransport::kMaxInbox) {
+-        ++target->m_counters.droppedFull;   // the receiver's inbox is what had no room, so it is the one that counts it
++        ++from.m_counters.droppedFull;   // the receiver's inbox is what had no room, so it is the one that counts it
+         return;
+     }
+     const uint64_t now = m_time.NowMicros();

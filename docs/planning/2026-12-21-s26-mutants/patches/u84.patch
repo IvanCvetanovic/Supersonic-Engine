@@ -1,0 +1,13 @@
+diff --git a/tests/NetPeer.hpp b/tests/NetPeer.hpp
+index 7bbd346..94c1885 100644
+--- a/tests/NetPeer.hpp
++++ b/tests/NetPeer.hpp
+@@ -139,7 +139,7 @@ public:
+ 
+     void OnFixedUpdate(entt::registry& registry, float) override {
+ #ifndef NETPEER_STUB
+-        TopUpLocal(m_session, registry.ctx().get<Supersonic::SimulationClock>().runTick);
++        (void)registry;
+ #else
+         (void)registry;
+ #endif

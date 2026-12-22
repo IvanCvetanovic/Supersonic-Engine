@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index ebbb55b..1a05af9 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -41,7 +41,7 @@ int g_liveClaims = 0;
+ std::string g_liveBindings;
+ 
+ std::string BindingsKey(const GameManifest& manifest) {
+-    return "inputMap='" + manifest.inputMap + "' game=" + (manifest.isGame ? "yes" : "no") + " title='" + manifest.title + "'";
++    return "inputMap='" + std::string() + "' game=" + (manifest.isGame ? "yes" : "no") + " title='" + manifest.title + "'";
+ }
+ 
+ } // namespace

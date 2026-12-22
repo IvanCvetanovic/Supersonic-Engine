@@ -1,0 +1,13 @@
+diff --git a/src/core/net/UdpTransport.cpp b/src/core/net/UdpTransport.cpp
+index ec98767..16dc8c5 100644
+--- a/src/core/net/UdpTransport.cpp
++++ b/src/core/net/UdpTransport.cpp
+@@ -121,7 +121,7 @@ std::unique_ptr<UdpTransport> UdpTransport::Open(uint32_t bindHost, uint16_t por
+     addr.sin_family = AF_INET;
+     addr.sin_addr.s_addr = htonl(bindHost);
+     addr.sin_port = htons(port);
+-    if (::bind(h, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) return fail("could not bind " + FormatAddress(Address{bindHost, port}) + ": " + Describe(SocketErrno()));
++    if (::bind(h, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < -1) return fail("could not bind " + FormatAddress(Address{bindHost, port}) + ": " + Describe(SocketErrno()));
+     if (!LocalOf(h, transport->m_local)) return fail("could not read the socket's own address: " + Describe(SocketErrno()));
+     return transport;
+ }

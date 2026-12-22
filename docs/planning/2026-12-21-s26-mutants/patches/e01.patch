@@ -1,0 +1,12 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..46e43f3 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -1,6 +1,7 @@
+ #include "core/net/LockstepSession.hpp"
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <utility>
+ 
+ namespace Supersonic::Net {

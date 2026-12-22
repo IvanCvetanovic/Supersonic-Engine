@@ -1,0 +1,13 @@
+diff --git a/src/core/net/TransportDemux.cpp b/src/core/net/TransportDemux.cpp
+index ae84ff4..6569f94 100644
+--- a/src/core/net/TransportDemux.cpp
++++ b/src/core/net/TransportDemux.cpp
+@@ -37,7 +37,7 @@ void TransportDemux::pull(View& wanted) {
+         if (!m_inner.Receive(datagram)) return;
+         const unsigned kind = datagram.bytes.empty() ? 0u : static_cast<unsigned>(datagram.bytes[0] >> 4);
+         View* target = nullptr;
+-        if (kind == 1 || kind == 2) target = &m_game;
++        if (kind == 1) target = &m_game;
+         else if (kind == 3) target = &m_control;
+         if (target == nullptr) {
+             ++m_stats.droppedOtherKind;

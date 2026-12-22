@@ -1,0 +1,13 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index b6d6701..7a1cf1b 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -23,7 +23,7 @@ void FeedTick(entt::registry& registry, const Input::TickInput& input) {
+ 
+     // The rectangle the recorded frame was drawn into, which every screen position in that tick is relative to. Without it a session replayed in a window of another
+     // size, or with the editor's panels dragged anywhere else, aims every click somewhere it was not aimed.
+-    BeginReplayedTickViewport(registry, input);
++    (void)registry;
+ }
+ 
+ bool LiveInputProvider::BeginTick(entt::registry&, uint64_t) {

@@ -186,6 +186,31 @@ static void testUnloadRemovesOnlyPluginScripts() {
     CHECK_MSG(registry.Find("BuiltinA") != nullptr, "built-ins must survive a plugin unload");
 }
 
+static void testAnEngineThatOpenedNoModuleUnregistersNothingWhenItGoes() {
+    // S26 review. A SimulationHost that is refused for other input bindings throws from its constructor body, so the HotReloadEngine it holds is destroyed having opened nothing; and
+    // unload() ran for it as for any engine and unregistered every plugin script of the PROCESS, the live host's world's included. The registry's plugin scripts belong to whoever
+    // loaded the module they point into, so an engine that loaded none takes none.
+    auto& registry = ScriptRegistry::Get();
+    registry.Register("BuiltinA", &builtinA, ScriptRegistry::Origin::BuiltIn);
+    registry.Register("PluginA", &pluginA, ScriptRegistry::Origin::Plugin);
+    registry.Register("PluginB", &pluginB, ScriptRegistry::Origin::Plugin);
+    CHECK_EQ(registry.PluginScriptCount(), size_t{2});
+    {
+        HotReloadEngine idle;   // nothing asked of it at all
+        CHECK_MSG(!idle.IsLoaded(), "an engine that was asked for nothing has no module");
+    }
+    CHECK_MSG(registry.PluginScriptCount() == 2 && registry.Find("PluginA") != nullptr && registry.Find("PluginB") != nullptr,
+              "an engine that was never asked to load anything leaves the process's plugin scripts alone when it is destroyed");
+    {
+        HotReloadEngine missing;   // asked, and there was no file: a start with built-in scripts only
+        CHECK_MSG(!missing.LoadInPlace("tests/there_is_no_such_plugin.so") && !missing.IsLoaded(), "a plugin that is not there is not loaded");
+    }
+    CHECK_MSG(registry.PluginScriptCount() == 2 && registry.Find("PluginA") != nullptr,
+              "and neither does one whose plugin was not there");
+    registry.UnregisterPluginScripts();
+    CHECK_MSG(registry.Find("BuiltinA") != nullptr, "(the built-ins are not the plugin's to begin with)");
+}
+
 static void testReRegistrationReplacesPointer() {
     // A reload registers the same names again, pointing into the new module.
     auto& registry = ScriptRegistry::Get();
@@ -2670,6 +2695,7 @@ static void runTests() {
     testRejectsInvalidRegistrations();
     testScriptIsInvokable();
     testUnloadRemovesOnlyPluginScripts();
+    testAnEngineThatOpenedNoModuleUnregistersNothingWhenItGoes();
     testReRegistrationReplacesPointer();
     testNamesAreSorted();
     testApiVersionIsPinned();
@@ -2693,8 +2719,10 @@ static void runTests() {
 // game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 234 checks, measured at S27 step 3 and again at S19 step 5 (its two cases are plugin cases; the API-minor pin changed a value and added no check) by compiling the suite without the plugin's path (232 at the Wave 3 merge, plus S27's two size pins) (230 at S18's review pass; 228 measured at the Wave 2 merge in a tree with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, plus S18's two layout pins, which this build measured by compiling the suite without the plugin's path; with the plugin it is 375, and the floor is that count): a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
 // work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
 // cases added, and still catches a wholesale skip.
+// S26's review pass added one case that needs no plugin (an engine that opened no module unregisters nothing when it goes: six checks): 394 with GameScripts beside the suite and 240 without
+// (both measured at that pass, the second by compiling the suite without the plugin's path), and each floor is the count of its own tree.
 #ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
-TEST_MAIN("test_scripts", 388)
+TEST_MAIN("test_scripts", 394)
 #else
-TEST_MAIN("test_scripts", 234)
+TEST_MAIN("test_scripts", 240)
 #endif

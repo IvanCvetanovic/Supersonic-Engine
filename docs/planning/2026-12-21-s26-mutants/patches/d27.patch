@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..c2b8aeb 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -379,7 +379,7 @@ void LockstepSession::updateReport(uint64_t runTick, uint64_t now) {
+         r.longestMicros = std::max(r.longestMicros, r.micros);
+         r.missingSlots = 0;
+         for (uint8_t slot = 0; slot < m_config.playerCount; ++slot)
+-            if (!holds(slot, m_floor)) r.missingSlots |= uint32_t(1) << slot;
++            if (holds(slot, m_floor)) r.missingSlots |= uint32_t(1) << slot;
+     } else {
+         if (m_wasStalled) {
+             const uint64_t episode = since(now, m_episodeStart);

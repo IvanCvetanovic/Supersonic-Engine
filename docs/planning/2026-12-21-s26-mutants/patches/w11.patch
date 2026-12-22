@@ -1,0 +1,12 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 1e71602..5ed991e 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -281,7 +281,6 @@ bool RecordingSession::SetInputProvider(std::unique_ptr<TickInputProvider> provi
+     // A recording and a replay own theirs: the file one writes and the file the other reads are what their provider captured and fed.
+     if (!provider || m_recording || m_replay) return false;
+     m_input = std::move(provider);
+-    m_providerInstalled = true;
+     return true;
+ }
+ 

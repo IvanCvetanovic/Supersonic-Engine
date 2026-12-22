@@ -1,0 +1,12 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..7db6cc8 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -90,7 +90,6 @@ DecodeStatus DecodeInputBody(const uint8_t* data, size_t size, InputPacket& out)
+         payload.resize(static_cast<size_t>(r.ReadBits(8)));
+         if (!r.ReadBytes(payload.data(), payload.size())) return DecodeStatus::Malformed;
+     }
+-    if (!r.FinishedCleanly()) return DecodeStatus::Malformed;
+     out = std::move(packet);
+     return DecodeStatus::Ok;
+ }

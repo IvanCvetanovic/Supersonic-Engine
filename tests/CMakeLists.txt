@@ -40,6 +40,22 @@ set_tests_properties(test_assetprefetch PROPERTIES WORKING_DIRECTORY "${SUPERSON
 add_engine_test(test_assetwatcher)
 # WORKING_DIRECTORY (S31): the lint reads src/core/Components.hpp and src/core/EnvironmentSettings.hpp, which resolve against the repository root.
 set_tests_properties(test_assetwatcher PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The network's wire basics (S26, step 2): the bit stream, the loopback transport on a virtual clock and the per-tick command's encoding. CPU only, no device, no socket, no clock.
+# WORKING_DIRECTORY: its source-text case reads the files of src/core/net, which resolve against the repository root.
+add_engine_test(test_netwire)
+set_tests_properties(test_netwire PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The network's links and its input exchange (S26, round 2): the bad-link simulator with its pinned presets, network time, the input ring and stalls. CPU only, no device, no socket, no clock.
+# WORKING_DIRECTORY: its source-text case reads the files of src/core/net, which resolve against the repository root.
+add_engine_test(test_netlink)
+set_tests_properties(test_netlink PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The network's real edges (S26, round 3, step 5): the wall clock, the UDP socket on 127.0.0.1 (port 0, never another address), the demultiplexer, the reliable ordered channel and the handshake.
+# SKIP_RETURN_CODE 77: a machine that cannot open a UDP socket (no network namespace, no permission) ends the suite Skipped by the line of each socket case, never as a pass. Every wait in it is bounded.
+add_engine_test(test_netsock)
+set_tests_properties(test_netsock PROPERTIES SKIP_RETURN_CODE 77)
+# The network's end-to-end proof (S26, round 3, step 6): real SimulationHosts of MainScene fed by the lockstep session over bad links, whose hash at every tick must be each other's and a lone host's, a
+# negative control, and the same peers over real UDP on 127.0.0.1 (Skipped by its own line where no socket can be had). Needs the repository root (the scene) and links no Vulkan loader.
+add_engine_test(test_netproof)
+set_tests_properties(test_netproof PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" SKIP_RETURN_CODE 77 TIMEOUT 600)
 add_engine_test(test_contacts)
 add_engine_test(test_sat)
 add_engine_test(test_raycast)
@@ -512,12 +528,34 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: THE NET PEER HOST (S26, round 3, step 6): RunHeadless with the layers a lockstep game's main would push, a real UDP socket on 127.0.0.1, a wall clock, the handshake and a
+# LockstepSession (tests/NetPeer.hpp is the glue), so that tools/verify-net-udp.sh can run two PROCESSES of it and compare every tick's hash. Needs no display and no device; says NOT CHECKED (exit 77)
+# where no UDP socket can be opened. Links no Vulkan loader.
+add_executable(net_peer_host net_peer_host.cpp)
+target_link_libraries(net_peer_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(net_peer_host PRIVATE /W4)
+else()
+    target_compile_options(net_peer_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(net_peer_host PRIVATE /WX)
+    else()
+        target_compile_options(net_peer_host PRIVATE -Werror)
+    endif()
+endif()
+# The script plugin the host loads in place when it is beside the binary (as sim_trace_headless does), so that two processes run beside one plugin as a game's would.
+if (TARGET GameScripts)
+    add_dependencies(net_peer_host sim_trace_host_plugin)
+endif()
+
 # THE LINK FLAG OF THE HEADLESS PROGRAMS (HU17, C7). SupersonicHeadless carries `-Wl,--as-needed` (CMakeLists.txt) so that its DT_NEEDED entries name no Vulkan loader and no ALSA
 # whatever the linker's default is. The three programs here, which tools/verify-headless-link.sh holds to the same claim, did not, and relied on the default of the distribution's
 # GCC (Ubuntu's passes --as-needed): the same tree linked by Clang 18 made all three NEED libvulkan.so.1 and libasound.so.2 (they undefine no vk or snd_ symbol, so the loader
 # was only asked for), and the link check failed on them. test_simdriver is the suite that links the driver and the host.
 if (UNIX AND NOT APPLE)
-    foreach (_headlessProgram IN ITEMS test_simdriver sim_trace_headless headless_probe_host)
+    foreach (_headlessProgram IN ITEMS test_simdriver sim_trace_headless headless_probe_host test_netproof net_peer_host)
         target_link_options(${_headlessProgram} PRIVATE -Wl,--as-needed)
     endforeach()
 endif()

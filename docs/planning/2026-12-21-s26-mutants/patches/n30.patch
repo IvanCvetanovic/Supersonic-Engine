@@ -1,0 +1,12 @@
+diff --git a/src/core/net/TickCommand.cpp b/src/core/net/TickCommand.cpp
+index ea2582e..f849163 100644
+--- a/src/core/net/TickCommand.cpp
++++ b/src/core/net/TickCommand.cpp
+@@ -74,7 +74,6 @@ bool EncodeInputBody(const InputPacket& packet, std::vector<uint8_t>& out) {
+ 
+ DecodeStatus DecodeInputBody(const uint8_t* data, size_t size, InputPacket& out) {
+     out = InputPacket{};
+-    if (size > kMaxBodyBytes) return DecodeStatus::TooLong;
+     if (size < kMinBodyBytes) return DecodeStatus::TooShort;
+ 
+     BitReader r(data, size);

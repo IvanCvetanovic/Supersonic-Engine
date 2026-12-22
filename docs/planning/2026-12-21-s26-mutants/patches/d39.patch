@@ -1,0 +1,13 @@
+diff --git a/src/core/net/LockstepSession.cpp b/src/core/net/LockstepSession.cpp
+index 3fc72c7..71fd466 100644
+--- a/src/core/net/LockstepSession.cpp
++++ b/src/core/net/LockstepSession.cpp
+@@ -32,7 +32,7 @@ LockstepSession::LockstepSession(Transport& transport, const NetTimeSource& time
+         m_problem = "startTick is past 2^62";
+     } else if (c.resendMicros == 0 || c.syncMicros == 0) {
+         m_problem = "resendMicros and syncMicros must not be 0";
+-    } else if (c.peers.size() != c.playerCount) {
++    } else if (c.peers.size() < c.playerCount) {
+         m_problem = "peers must hold one address for each player";
+     } else {
+         // Two other players on one address could not be told apart: the address is what says who a datagram is from.

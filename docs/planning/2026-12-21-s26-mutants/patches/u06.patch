@@ -1,0 +1,12 @@
+diff --git a/src/core/net/ReliablePacket.cpp b/src/core/net/ReliablePacket.cpp
+index c1f2025..94d6778 100644
+--- a/src/core/net/ReliablePacket.cpp
++++ b/src/core/net/ReliablePacket.cpp
+@@ -84,7 +84,6 @@ DecodeStatus DecodeReliableBody(const uint8_t* data, size_t size, ReliablePacket
+         message.resize(static_cast<size_t>(length));
+         if (!r.ReadBytes(message.data(), message.size())) return DecodeStatus::Malformed;
+     }
+-    if (!r.FinishedCleanly()) return DecodeStatus::Malformed;
+     out = std::move(packet);
+     return DecodeStatus::Ok;
+ }

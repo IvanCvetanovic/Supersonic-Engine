@@ -1,0 +1,12 @@
+diff --git a/src/core/TickInputProvider.cpp b/src/core/TickInputProvider.cpp
+index b6d6701..cae5564 100644
+--- a/src/core/TickInputProvider.cpp
++++ b/src/core/TickInputProvider.cpp
+@@ -19,7 +19,6 @@ void FeedTick(entt::registry& registry, const Input::TickInput& input) {
+     Input::BeginReplayedTick(input);
+     UIInput::BeginReplayedTickClicks(registry, input.clicked);
+     // The toggles' and sliders' values and change edges, from the file and not from what the watcher did with the mouse since the last tick (S14).
+-    UIInput::BeginReplayedTickValues(registry, input.uiValues);
+ 
+     // The rectangle the recorded frame was drawn into, which every screen position in that tick is relative to. Without it a session replayed in a window of another
+     // size, or with the editor's panels dragged anywhere else, aims every click somewhere it was not aimed.

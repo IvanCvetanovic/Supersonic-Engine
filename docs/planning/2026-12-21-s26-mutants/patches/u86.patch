@@ -1,0 +1,13 @@
+diff --git a/tests/NetPeer.hpp b/tests/NetPeer.hpp
+index 7bbd346..004f8c9 100644
+--- a/tests/NetPeer.hpp
++++ b/tests/NetPeer.hpp
+@@ -42,7 +42,7 @@ inline uint8_t BotByte(uint8_t slot, uint64_t tick) {
+     (void)tick;
+     return 0;
+ #else
+-    uint64_t x = tick * 0x9E3779B97F4A7C15ull + (uint64_t(slot) + 1) * 0xBF58476D1CE4E5B9ull;
++    uint64_t x = tick * 0x9E3779B97F4A7C15ull + (uint64_t(slot) * 0 + 1) * 0xBF58476D1CE4E5B9ull;
+     x ^= x >> 29;
+     x *= 0x94D049BB133111EBull;
+     x ^= x >> 32;

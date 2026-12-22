@@ -1,0 +1,12 @@
+diff --git a/src/core/net/SyncPacket.cpp b/src/core/net/SyncPacket.cpp
+index cec2251..abe5ada 100644
+--- a/src/core/net/SyncPacket.cpp
++++ b/src/core/net/SyncPacket.cpp
+@@ -51,7 +51,6 @@ DecodeStatus DecodeSyncBody(const uint8_t* data, size_t size, SyncPacket& out) {
+     SyncPacket packet;
+     packet.slot = static_cast<uint8_t>(r.ReadBits(4));
+     const uint64_t flags = r.ReadBits(4);
+-    if ((flags & ~kFlagEcho) != 0) return DecodeStatus::Malformed;
+     packet.hasEcho = (flags & kFlagEcho) != 0;
+     packet.nextNeeded = r.ReadVarUint();
+     packet.sentAt = r.ReadVarUint();

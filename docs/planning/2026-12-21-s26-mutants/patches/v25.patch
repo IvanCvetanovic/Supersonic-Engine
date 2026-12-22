@@ -1,0 +1,13 @@
+diff --git a/tools/verify-net-udp.sh b/tools/verify-net-udp.sh
+index d28a154..b2fa817 100755
+--- a/tools/verify-net-udp.sh
++++ b/tools/verify-net-udp.sh
+@@ -258,7 +258,7 @@ START_PID=0
+ start() {
+     local name="$1" assignments="$2"; shift 2
+     # shellcheck disable=SC2086
+-    ( env "${UNSET[@]}" $assignments ${STOPPER[@]+"${STOPPER[@]}"} "$EXE" "$@" > "$WORK/$name.log" 2>&1; echo $? > "$WORK/$name.code" ) &
++    ( env $assignments ${STOPPER[@]+"${STOPPER[@]}"} "$EXE" "$@" > "$WORK/$name.log" 2>&1; echo $? > "$WORK/$name.code" ) &
+     START_PID=$!
+     PIDS+=("$START_PID")
+ }

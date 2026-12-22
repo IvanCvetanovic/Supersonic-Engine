@@ -1,0 +1,13 @@
+diff --git a/tests/test_netproof.cpp b/tests/test_netproof.cpp
+index 918aa08..5b9ac87 100644
+--- a/tests/test_netproof.cpp
++++ b/tests/test_netproof.cpp
+@@ -664,7 +664,7 @@ ClusterResult runUdpCluster(const std::string& preset, uint64_t ticks, bool* ran
+         m->wire = m->udp.get();
+         if (preset != "perfect") {
+             m->link = std::make_unique<LinkSimulator>(*m->udp, *m->clock, profile, 0xA11CE000ull + i);
+-            m->wire = m->link.get();
++            m->wire = m->udp.get();
+         }
+         m->demux = std::make_unique<TransportDemux>(*m->wire);
+         machines.push_back(std::move(m));

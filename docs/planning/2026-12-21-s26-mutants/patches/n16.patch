@@ -1,0 +1,13 @@
+diff --git a/src/core/net/BitStream.cpp b/src/core/net/BitStream.cpp
+index a58fe7a..bf24af9 100644
+--- a/src/core/net/BitStream.cpp
++++ b/src/core/net/BitStream.cpp
+@@ -198,7 +198,7 @@ bool BitReader::FinishedCleanly() const {
+     const size_t remaining = m_bitSize - m_bitPosition;
+     if (remaining >= 8) return false;
+     if (remaining == 0) return true;
+-    return (static_cast<unsigned>(m_data[m_bitPosition >> 3]) >> (m_bitPosition & 7)) == 0;
++    return true;
+ }
+ 
+ } // namespace Supersonic::Net
