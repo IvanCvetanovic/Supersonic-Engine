@@ -524,12 +524,34 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: THE NET PEER HOST (S26, round 3, step 6): RunHeadless with the layers a lockstep game's main would push, a real UDP socket on 127.0.0.1, a wall clock, the handshake and a
+# LockstepSession (tests/NetPeer.hpp is the glue), so that tools/verify-net-udp.sh can run two PROCESSES of it and compare every tick's hash. Needs no display and no device; says NOT CHECKED (exit 77)
+# where no UDP socket can be opened. Links no Vulkan loader.
+add_executable(net_peer_host net_peer_host.cpp)
+target_link_libraries(net_peer_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(net_peer_host PRIVATE /W4)
+else()
+    target_compile_options(net_peer_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(net_peer_host PRIVATE /WX)
+    else()
+        target_compile_options(net_peer_host PRIVATE -Werror)
+    endif()
+endif()
+# The script plugin the host loads in place when it is beside the binary (as sim_trace_headless does), so that two processes run beside one plugin as a game's would.
+if (TARGET GameScripts)
+    add_dependencies(net_peer_host sim_trace_host_plugin)
+endif()
+
 # THE LINK FLAG OF THE HEADLESS PROGRAMS (HU17, C7). SupersonicHeadless carries `-Wl,--as-needed` (CMakeLists.txt) so that its DT_NEEDED entries name no Vulkan loader and no ALSA
 # whatever the linker's default is. The three programs here, which tools/verify-headless-link.sh holds to the same claim, did not, and relied on the default of the distribution's
 # GCC (Ubuntu's passes --as-needed): the same tree linked by Clang 18 made all three NEED libvulkan.so.1 and libasound.so.2 (they undefine no vk or snd_ symbol, so the loader
 # was only asked for), and the link check failed on them. test_simdriver is the suite that links the driver and the host.
 if (UNIX AND NOT APPLE)
-    foreach (_headlessProgram IN ITEMS test_simdriver sim_trace_headless headless_probe_host test_netproof)
+    foreach (_headlessProgram IN ITEMS test_simdriver sim_trace_headless headless_probe_host test_netproof net_peer_host)
         target_link_options(${_headlessProgram} PRIVATE -Wl,--as-needed)
     endforeach()
 endif()

@@ -64,6 +64,11 @@
 #   tools/check.sh bench          tools/bench/physics_bench's four checksums (stacks, queries, chains, triggers: a bitwise hash of what the solver left) equal to the
 #                                 recorded ones (tools/verify-bench-checksums.sh, with controls that must fail); needs no display. Timings are never read. One build tree
 #                                 (the speed step's, with the benchmarks on)
+#   tools/check.sh net            the network layer through REAL PROCESSES over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh over tests/net_peer_host.cpp): two processes
+#                                 of RunHeadless with a socket, a wall clock, the handshake and a lockstep session run MainScene and print the hash of every tick, which must be the same; again
+#                                 with a lossy LinkSimulator over each socket; three players; and the negative control (one input flipped in one process, the first difference required at that
+#                                 tick), with the judge's own controls first and a handshake that cannot succeed ending in an error. Needs no display and no GPU; NOT CHECKED (77) where no UDP socket
+#                                 can be opened, and a FAILURE under SUPERSONIC_REQUIRE_NET=1. Uses the Release tree of `build`
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -1424,6 +1429,26 @@ check_corpus() {
     esac
 }
 
+# net (S26, round 3): two processes over real UDP on 127.0.0.1 agree on every tick. See tools/verify-net-udp.sh for what is held and what controls it runs first.
+check_net() {
+    step "net: two processes of net_peer_host over real UDP agree on the hash of every tick (plain, lossy, three players, and the control that must differ at its tick)"
+    # The Release tree of `build` and `replay`: net_peer_host is built with the suites, and the sample plugin is copied beside it (the host loads it in place, as a game's would).
+    configure_and_build "$BUILD_ROOT/release" "net_peer_host" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target net_peer_host GameScripts
+    local code=0
+    bash tools/verify-net-udp.sh --exe "$BUILD_ROOT/release/tests/net_peer_host" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "net: NOT CHECKED (above): no UDP socket could be opened on 127.0.0.1 here. This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_NET:-}" = "1" ]; then
+                echo "SUPERSONIC_REQUIRE_NET=1: a step that could not run is a failure, not a skip." >&2
+                return 1
+            fi ;;
+        *)  return "$code" ;;
+    esac
+}
+
 # ---------------------------------------------------------------------------
 
 usage() {
@@ -1450,9 +1475,10 @@ run() {
         fixtures)   check_fixtures ;;
         speed)      check_speed ;;
         bench)      check_bench ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench; do run "$s"; done ;;
+        net)        check_net ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net all)" >&2; return 2 ;;
     esac
 }
 

@@ -113,8 +113,22 @@ private:
     std::function<void(uint64_t, uint64_t)> m_onTick;
 };
 
+// Schedules the local player's next inputs while the session wants one (NeedsLocal): the stream is to reach `runTick + inputDelayTicks`. PushLocal answers false when the stream is a ring ahead of the
+// slowest ack, which is FLOW CONTROL and not an error: the acks that make room come in the next Pump, so this is called after EVERY Pump as well as after every tick. A game that pushes only from
+// inside a tick deadlocks when the stream fills (the tick waits for this player's input and no tick runs to push it): found by the two-process run, held by test_netproof.
+inline void TopUpLocal(Supersonic::Net::LockstepSession& session, uint64_t runTick) {
+#ifndef NETPEER_STUB
+    while (session.NeedsLocal(runTick)) {
+        if (!session.PushLocal({BotByte(session.Config().localSlot, session.NextLocalTick())})) break;
+    }
+#else
+    (void)session;
+    (void)runTick;
+#endif
+}
+
 // WHAT A FRAME DOES FOR THE SESSION. Per tick, AFTER the tick (so the clock has moved on), it schedules the local player's next input while the session wants one (NeedsLocal); once a frame, at the frame's
-// end (a layer's OnUpdate is after the frame's ticks), it pumps the session (receive, compose, send), and then calls `wait`, which a host that has a wall clock uses to wait, for a bounded time, until
+// end (a layer's OnUpdate is after the frame's ticks), it pumps the session (receive, compose, send), schedules again (the acks it took in may have made room), flushes, and then calls `wait`, which a host that has a wall clock uses to wait, for a bounded time, until
 // the next tick is complete. The driver pumps once more before the frame (Session().Pump(host.Tick())): the pump at the end of a frame and the one at the top of the next are the same moment but for a
 // peer's datagrams arriving between them, which is the one that matters on a real link.
 class FeedLayer final : public Supersonic::EngineLayer {
@@ -125,10 +139,7 @@ public:
 
     void OnFixedUpdate(entt::registry& registry, float) override {
 #ifndef NETPEER_STUB
-        const uint64_t runTick = registry.ctx().get<Supersonic::SimulationClock>().runTick;
-        while (m_session.NeedsLocal(runTick)) {
-            if (!m_session.PushLocal({BotByte(m_session.Config().localSlot, m_session.NextLocalTick())})) break;
-        }
+        TopUpLocal(m_session, registry.ctx().get<Supersonic::SimulationClock>().runTick);
 #else
         (void)registry;
 #endif
@@ -138,6 +149,8 @@ public:
 #ifndef NETPEER_STUB
         const uint64_t runTick = registry.ctx().get<Supersonic::SimulationClock>().runTick;
         m_session.Pump(runTick);
+        TopUpLocal(m_session, runTick);   // what the Pump's acks made room for
+        m_session.Flush();                // and what that pushed goes out in this frame
         if (m_wait) m_wait(m_session, runTick);
 #else
         (void)registry;

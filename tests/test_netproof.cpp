@@ -199,6 +199,8 @@ struct ClusterSetup {
     int damageSlot{-1};                   // machine 1 is handed this player's byte flipped at damageTick
     uint64_t damageTick{0};
     uint32_t forceDelay{0};               // 0: each machine's own SuggestInputDelay of the round trip it measured; else every machine's local input delay in ticks
+    uint64_t ackMicros{0};                // 0: the session's own defaults; else the interval of an advanced ack and of a sync, which a case makes long so that the local stream fills
+    uint64_t syncMicros{0};
     uint64_t seed{0x7E570000ull};
 };
 
@@ -321,6 +323,8 @@ ClusterResult runCluster(const ClusterSetup& setup) {
         config.startTick = hr.startTick;
         config.inputDelayTicks = setup.forceDelay != 0 ? setup.forceDelay : SuggestInputDelay(hr.rttMicros, hr.jitterMicros, kTickMicros);
         config.peers = hr.peers;
+        if (setup.ackMicros != 0) config.ackMicros = setup.ackMicros;
+        if (setup.syncMicros != 0) config.syncMicros = setup.syncMicros;
         r.delayOfSlot[hr.slot] = config.inputDelayTicks;
         LockstepSession::ComposeFn compose = NetPeer::Compose;
         if (setup.damageSlot >= 0 && i == 1) compose = NetPeer::DamagedCompose(static_cast<uint8_t>(setup.damageSlot), setup.damageTick);
@@ -536,6 +540,26 @@ void testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersH
     }
 }
 
+void testARunWhoseAcksAreSlowRefusesALocalPushAndTakesItAgainAndNeverDeadlocks() {
+    // FOUND BY THE TWO-PROCESS RUN (tools/verify-net-udp.sh, one run in four): a peer that PUSHES its local input only from inside a tick deadlocks when the local stream fills. PushLocal answers false
+    // for a stream that is a ring (255 ticks) ahead of the slowest ack, which is flow control and not an error; the acks that make room arrive in the Pump, and with no tick running (the tick waits for
+    // THIS player's input) nothing ever pushes again. The glue pushes after every Pump as well. Here the acks come every ten seconds (ackMicros and syncMicros), so the stream is full by tick 255 and the
+    // run can go on only by pushing again after an ack: 700 ticks, two players, a perfect link.
+    ClusterSetup setup;
+    setup.preset = "perfect";
+    setup.ticks = 700;
+    setup.forceDelay = 2;
+    setup.ackMicros = 10000000;
+    setup.syncMicros = 10000000;
+    const Proof p = prove(setup);
+    checkRun("a perfect link with acks ten seconds apart", setup, p.run, p.oracle);
+    if (p.run.finished) {
+        uint64_t refused = 0;
+        for (const auto& c : p.run.counters) refused += c.localRefused;
+        CHECK_MSG(refused > 0, "the local stream did fill and a push was refused (so the case can fail): " + std::to_string(refused));
+    }
+}
+
 void testWhatTheLoneHostRunsIsPinnedAndAPerfectLinkRunsIt() {
     // The oracle's trail for two players, a lead-in of two ticks each, from tick 0 for 300 ticks: a number the owner's other machines compare (L9 of the handoff). x64, GCC and Clang.
     OracleSetup o;
@@ -724,6 +748,7 @@ void runTests() {
     testThreePlayersOnABadLinkRunTheSameWorldAndSoDoMachinesAtOtherRatesWithClocksApart();
     testARunThatBeginsAfterPlainTicksAgreesOnItsStartAndAWorldAtAnotherTickIsRefused();
     testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersHash();
+    testARunWhoseAcksAreSlowRefusesALocalPushAndTakesItAgainAndNeverDeadlocks();
     testWhatTheLoneHostRunsIsPinnedAndAPerfectLinkRunsIt();
     testTheSamePeersOverRealUdpInOneProcessRunTheSameWorldAsTheLoneHost();
 }
