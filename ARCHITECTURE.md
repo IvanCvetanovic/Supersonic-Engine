@@ -2451,7 +2451,10 @@ whether a picture happens to be resident). It is folded in the main hash and not
 a changed file in a game that never registered it; a world with no source anywhere folds nothing more, so no recorded value of an existing scene moves.
 A recording made over one heightmap therefore diverges at tick 0 when replayed over another, over none, or over a file of another size, and not at
 the first contact that happens to disagree. What it does not hold: a file edited between a recording and its replay is a different world and says so;
-a file edited while the editor runs is read again by the watcher's invalidation at the next step (a packaged game has no watcher, so its file is read once).
+a file edited while the engine runs is read again by the watcher's invalidation at the next step. The watcher is on in a packaged game too (`GameManifest::assetWatching`
+defaults to true, a `Standard` row of `AssetRefs`), so a game whose files can change under it reads the new grid at whatever frame the watcher noticed the edit, which a
+recording does not hold: a replay that crosses an edit diverges at the next checkpoint (the hull cache has the same property). A game that ships its files read-only
+sets `assetWatching = false` in its main, and then a file is read once.
 
 **The mesh is baked from the collider's grid.** `HeightmapTerrainSystem` (`core/HeightmapTerrainSystem.hpp`) draws an entity whose
 `MeshComponent::primitiveType` is `Heightmap` and which has the collider: `Bake` turns the `Heightfield` into a `MeshData` vertex for vertex

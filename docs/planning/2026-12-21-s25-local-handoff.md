@@ -33,15 +33,17 @@ Outcome at the foot, on a branch, and do not edit the sections above it.
 - **A mesh draws it.** A `MeshComponent` with the `Heightmap` primitive on the same entity draws the grid the solver collides with, vertex for vertex. A grid over 1,050,625 vertices (1025 x 1025) is refused with a sentence and not drawn;
   `HeightmapMeshSettings::maxVertices` is the game's way to raise it on purpose, and the engine has no scene key or flag for it.
 - **The state hash folds the file's content** (not its path) for a collider that names one, so a replay made on one file and run on another diverges at the first checkpoint. A world with no sourced terrain hashes as it did.
-- **One recorded value moved, on purpose** (step 1): see "Values that moved" below.
+- **No value pinned before this item moved.** Step 1 moved the heights of a procedural terrain by the last bit on a platform whose libm rounds differently, and the two terrain trails this item added were pinned under the new expression: see "Values that moved" below.
 - **Not done, by decision:** chunked rendering and LOD, splat layers, sculpting, holes, float raw files, EXR, a non-uniform terrain scale in the solver (the inspector and the log warn; the collider documents it).
 - **Neither live game uses a terrain** (the card's search; the repositories are not on the cloud box, so it was not re-run): Penumbra (pin `1a05128`) and Magic Portals (pin `1fc77be`) are expected to see no change, with one thing to read:
   the step-1 move changes the heights of a PROCEDURAL terrain by at most the last bit on a platform whose libm rounds differently from DetMath, and a game with a procedural terrain and a recorded replay would see it.
 
 ## Values that moved, on purpose
 
-Step 1 changed the expression behind a procedural terrain's heights from `std::sin`/`std::cos` to `DetMath::sin`/`DetMath::cos`. **1,730 of the 65,537 coordinate heights** of the pinned 256 x 256 field moved by one unit in the last bit
-(26 of 4,225 at 65 x 65; the default 64 x 64 terrain moves none), and the two pinned procedural-terrain body trails of `test_determinism` moved:
+Step 1 changed the expression behind a procedural terrain's heights from `std::sin`/`std::cos` to `DetMath::sin`/`DetMath::cos`. Of the **65,537 integer and half-integer coordinates in [-16384, 16384], 1,730** differ
+between libm's `sinf` or `cosf` and DetMath's (a one-dimensional scan, `python3 tools/terrain_ref.py --scan`), and a grid of heights moves where one of its coordinates is one of those, by the last bit or two: 0 of 4,096 heights
+at the default 64 x 64, 26 of 4,225 at 65 x 65, 414 of 66,049 at 257 x 257, 11,632 of 1,050,625 at 1025 x 1025 (glibc 2.39; another C runtime's numbers are its own). The two procedural-terrain body trails of `test_determinism`
+are new in this item and were pinned under DetMath; the values they had under libm are recorded for comparison:
 
 | Trail | Old (libm) | New (DetMath) |
 |---|---|---|
@@ -50,7 +52,7 @@ Step 1 changed the expression behind a procedural terrain's heights from `std::s
 | B, first value | recorded in the step-1 commit message | `15414599851172616321` |
 | B, last value | recorded in the step-1 commit message | `8709631426678592849` |
 
-The complete ten-value trails, old and new, are in the step-1 commit message and in `UPGRADING.md`. **The new values must be the same on MSVC, on Clang and on both laptops' CPUs: that is what DetMath is for, and it is the first thing V1 and V2 show.**
+The complete ten-value trails, old and new, are in the step-1 commit message, in `UPGRADING.md`'s step-1 entry and (the new ones) in `tests/test_determinism.cpp`. **The new values must be the same on MSVC, on Clang and on both laptops' CPUs: that is what DetMath is for, and it is the first thing V1 and V2 show.**
 Nothing else moved: the four replay pins, the corpus, the bench's four checksums, the fixtures' pictures.
 
 ## What the cloud checked, and how far that goes
