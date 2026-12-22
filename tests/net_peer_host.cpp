@@ -6,7 +6,7 @@
 //   SUPERSONIC_NET_ROLE=host|join       required. A host (slot 0) waits for the other players; a joiner dials the host
 //   SUPERSONIC_NET_PLAYERS=2            a host's player count (2 to 3: three entities of MainScene have a player)
 //   SUPERSONIC_NET_PEER=127.0.0.1:PORT  a joiner's: where the host is
-//   SUPERSONIC_NET_PORT=0               the port to bind (0: the system's choice)
+//   SUPERSONIC_NET_PORT=0               the port to bind, 0 to 65535 (0: the system's choice)
 //   SUPERSONIC_NET_BIND=127.0.0.1       the address to bind, a.b.c.d. THE DEFAULT IS THE LOOPBACK AND NOTHING IN THE REPOSITORY EVER SETS IT: it is for the owner's own two machines (a PC and an arm64
 //                                       laptop on one LAN, to see whether the two compute the same hash at every tick; the handoff's L11). Binding another address may raise the operating system's
 //                                       firewall prompt (recalled, not checked), and the joiner then names the host's LAN address in SUPERSONIC_NET_PEER
@@ -16,6 +16,10 @@
 //   SUPERSONIC_NET_PROTOCOL=<n>         another protocol id than the default (a control: the other side must not answer)
 //   SUPERSONIC_NET_WORLD=<n>            a world hash offered instead of the loaded world's (a control: the host must refuse it)
 //   SUPERSONIC_NET_TIMEOUT_MS=15000     every wait is bounded by this: the handshake, a tick's input, the linger at the end
+//   SUPERSONIC_NET_DELAY=<ticks>        this peer's local input delay instead of the one it measures from the handshake's round trip (the script's plain pair sets 2 on both: the oracle's own)
+//
+// A NUMBER IS DECIMAL DIGITS AND NOTHING ELSE: a variable that holds anything else (a sign, a space, text, a port over 65535) is a usage error, exit 2, with a sentence naming the variable. A variable
+// that is set but empty counts as unset.
 //
 // WHAT IT PRINTS (stdout, line buffered): `[NetPeer] ...` lines about the run, ONE LINE PER TICK `[NetTick] <tick> <hash>` (the hash of the world inside that tick, 16 hex digits: what two peers must
 // agree on), and RunHeadless's own `[Headless] ...` result line. EXIT STATUS: RunHeadless's (0 ran, 1 did not pass, 2 never ran or died: a handshake that failed is 2, with the sentence on stderr), and
@@ -70,12 +74,33 @@ std::string envText(const char* name) {
 #endif
 }
 
-uint64_t envNumber(const char* name, uint64_t fallback) {
+// What the variables said that is not a number: collected by envNumber and reported by main before anything is opened.
+std::vector<std::string> g_envProblems;
+
+// Decimal digits and nothing else, which fits 64 bits. (strtoull would take a sign, a space, and a negative number as a huge one.)
+bool parseDecimal(const std::string& text, uint64_t& out) {
+    if (text.empty() || text.size() > 20) return false;
+    uint64_t value = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') return false;
+        const uint64_t digit = static_cast<uint64_t>(c - '0');
+        if (value > (~uint64_t(0) - digit) / 10) return false;
+        value = value * 10 + digit;
+    }
+    out = value;
+    return true;
+}
+
+// The variable's number, `fallback` when it is unset or empty, and a problem noted (and `fallback` returned) when it holds anything else or more than `max`.
+uint64_t envNumber(const char* name, uint64_t fallback, uint64_t max = ~uint64_t(0)) {
     const std::string text = envText(name);
     if (text.empty()) return fallback;
-    char* end = nullptr;
-    const unsigned long long value = std::strtoull(text.c_str(), &end, 10);
-    return end != nullptr && *end == '\0' ? static_cast<uint64_t>(value) : fallback;
+    uint64_t value = 0;
+    if (!parseDecimal(text, value) || value > max) {
+        g_envProblems.push_back(std::string(name) + " is a decimal number" + (max != ~uint64_t(0) ? " from 0 to " + std::to_string(max) : std::string()) + ": '" + text + "'");
+        return fallback;
+    }
+    return value;
 }
 
 constexpr uint64_t kTickMicros = 16667;
@@ -85,6 +110,10 @@ struct PeerState {
     std::string role;
     unsigned players{2};
     uint64_t timeoutMicros{15000000};
+    uint32_t protocolId{kDefaultProtocolId};
+    bool worldOffered{false};   // SUPERSONIC_NET_WORLD: a world hash offered instead of the loaded world's
+    uint64_t world{0};
+    uint32_t forcedDelay{0};    // SUPERSONIC_NET_DELAY: 0 is the one the handshake's round trip suggests
     std::unique_ptr<WallClockTime> clock{std::make_unique<WallClockTime>()};
     std::unique_ptr<UdpTransport> udp;
     std::unique_ptr<LinkSimulator> link;
@@ -142,10 +171,19 @@ public:
         }
         const StallReport& report = s.session->Report();
         const LockstepCounters& c = s.session->Counters();
-        std::printf("[NetPeer] done slot=%u ticks=%llu waitedFrames=%llu stalledFrames=%llu stalls=%llu refusedSource=%llu conflicts=%llu composed=%llu localRefused=%llu\n", unsigned(s.session->Config().localSlot),
-                    static_cast<unsigned long long>(s.trail->size()), static_cast<unsigned long long>(s.waitedTicks), static_cast<unsigned long long>(report.framesTotal),
+        // What the LinkSimulator did, when there is one: the script holds that a run "over wifi" was carried by the link and that the link damaged some of it (a run whose link was never in the path agrees as well).
+        uint64_t linkOffered = 0, linkReleased = 0, linkDamaged = 0;
+        if (s.link) {
+            const LinkCounters& l = s.link->Link();
+            linkOffered = l.offered;
+            linkReleased = l.released;
+            linkDamaged = l.droppedMtu + l.droppedBurst + l.droppedLoss + l.droppedBandwidth + l.duplicated + l.reordered;
+        }
+        std::printf("[NetPeer] done slot=%u ticks=%llu waitedFrames=%llu stalledFrames=%llu stalls=%llu refusedSource=%llu conflicts=%llu composed=%llu localRefused=%llu linkOffered=%llu linkReleased=%llu linkDamaged=%llu\n",
+                    unsigned(s.session->Config().localSlot), static_cast<unsigned long long>(s.trail->size()), static_cast<unsigned long long>(s.waitedTicks), static_cast<unsigned long long>(report.framesTotal),
                     static_cast<unsigned long long>(report.episodes), static_cast<unsigned long long>(c.refusedSource), static_cast<unsigned long long>(c.ticksConflict),
-                    static_cast<unsigned long long>(c.composed), static_cast<unsigned long long>(c.localRefused));
+                    static_cast<unsigned long long>(c.composed), static_cast<unsigned long long>(c.localRefused), static_cast<unsigned long long>(linkOffered), static_cast<unsigned long long>(linkReleased),
+                    static_cast<unsigned long long>(linkDamaged));
     }
 
 private:
@@ -162,8 +200,8 @@ void attachPeer(PeerState& s, SimulationHost& host) {
     HandshakeConfig config;
     config.playerCount = static_cast<uint8_t>(s.players);
     config.timeoutMicros = timeout;
-    config.worldHash = envNumber("SUPERSONIC_NET_WORLD", host.Hash());
-    config.protocolId = static_cast<uint32_t>(envNumber("SUPERSONIC_NET_PROTOCOL", kDefaultProtocolId));
+    config.worldHash = s.worldOffered ? s.world : host.Hash();
+    config.protocolId = s.protocolId;
     if (s.role == "host") {
         config.startTick = host.Tick();
         s.hsHost = std::make_unique<HandshakeHost>(s.demux->Control(), *s.clock, config);
@@ -183,14 +221,15 @@ void attachPeer(PeerState& s, SimulationHost& host) {
         throw std::runtime_error("handshake failed: " + why);
     }
     const HandshakeResult& hr = s.result();
-    std::printf("[NetPeer] role=%s slot=%u players=%u start=%llu rtt=%lluus jitter=%lluus local=%s\n", s.role.c_str(), unsigned(hr.slot), unsigned(hr.playerCount), static_cast<unsigned long long>(hr.startTick),
-                static_cast<unsigned long long>(hr.rttMicros), static_cast<unsigned long long>(hr.jitterMicros), FormatAddress(s.udp->LocalAddress()).c_str());
+    const uint32_t inputDelay = s.forcedDelay != 0 ? s.forcedDelay : SuggestInputDelay(hr.rttMicros, hr.jitterMicros, kTickMicros);
+    std::printf("[NetPeer] role=%s slot=%u players=%u start=%llu rtt=%lluus jitter=%lluus inputDelay=%u local=%s\n", s.role.c_str(), unsigned(hr.slot), unsigned(hr.playerCount),
+                static_cast<unsigned long long>(hr.startTick), static_cast<unsigned long long>(hr.rttMicros), static_cast<unsigned long long>(hr.jitterMicros), inputDelay, FormatAddress(s.udp->LocalAddress()).c_str());
 
     LockstepConfig lc;
     lc.localSlot = hr.slot;
     lc.playerCount = hr.playerCount;
     lc.startTick = hr.startTick;
-    lc.inputDelayTicks = SuggestInputDelay(hr.rttMicros, hr.jitterMicros, kTickMicros);
+    lc.inputDelayTicks = inputDelay;
     lc.peers = hr.peers;
     lc.protocolId = config.protocolId;
     LockstepSession::ComposeFn compose = NetPeer::Compose;
@@ -269,8 +308,17 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "[NetPeer] SUPERSONIC_NET_ROLE must be host or join\n");
         return 2;
     }
-    s.players = static_cast<unsigned>(envNumber("SUPERSONIC_NET_PLAYERS", 2));
-    s.timeoutMicros = envNumber("SUPERSONIC_NET_TIMEOUT_MS", 15000) * 1000;
+    s.players = static_cast<unsigned>(envNumber("SUPERSONIC_NET_PLAYERS", 2, 255));
+    s.timeoutMicros = envNumber("SUPERSONIC_NET_TIMEOUT_MS", 15000, 3600000) * 1000;
+    s.protocolId = static_cast<uint32_t>(envNumber("SUPERSONIC_NET_PROTOCOL", kDefaultProtocolId, 0xFFFFFFFFull));
+    s.worldOffered = !envText("SUPERSONIC_NET_WORLD").empty();
+    s.world = envNumber("SUPERSONIC_NET_WORLD", 0);
+    s.forcedDelay = static_cast<uint32_t>(envNumber("SUPERSONIC_NET_DELAY", 0, kMaxInputDelayTicks));
+    const uint64_t portNumber = envNumber("SUPERSONIC_NET_PORT", 0, 65535);
+    if (!g_envProblems.empty()) {
+        for (const std::string& problem : g_envProblems) std::fprintf(stderr, "[NetPeer] %s\n", problem.c_str());
+        return 2;
+    }
 
     std::vector<const char*> args{argc > 0 ? argv[0] : "net_peer_host", "--headless"};
     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
@@ -283,7 +331,7 @@ int main(int argc, char** argv) {
     }
 
     std::string error;
-    Address bind{kLoopbackHost, static_cast<uint16_t>(envNumber("SUPERSONIC_NET_PORT", 0))};
+    Address bind{kLoopbackHost, static_cast<uint16_t>(portNumber)};
     if (const std::string text = envText("SUPERSONIC_NET_BIND"); !text.empty()) {
         Address parsed;
         if (!ParseAddress(text + ":0", parsed)) {

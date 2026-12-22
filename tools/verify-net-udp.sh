@@ -7,18 +7,27 @@
 #   tools/verify-net-udp.sh --exe build-check/release/tests/net_peer_host [--frames 300]
 #
 #   (1) PLAIN: a host and a joiner. Both exit 0 with a `[Headless] ... result=ok` line; each printed at least FRAMES - 20 tick lines; the ticks they both printed (at least that many) have
-#       the SAME hash, tick for tick; and so has the world after the last frame (the `hash=` of the result line: MainScene has no interpolated entity, so H3 does not bite).
-#   (2) LOSSY: the same with a `wifi` LinkSimulator over each real socket on the wall clock (SUPERSONIC_NET_LINK=wifi: loss, jitter, reordering and duplicates over a real link).
+#       the SAME hash, tick for tick; and so has the world after the last frame (the `hash=` of the result line: MainScene has no interpolated entity, so H3 does not bite). Both processes are told
+#       an input delay of 2 (SUPERSONIC_NET_DELAY=2), and then the first 300 hashes of the host's log must be THE ORACLE'S: FNV-1a over them is `9081c46be205e070`, the number test_netproof pins for
+#       one lone host handed what two players sent with two ticks of lead-in. Two processes that agree with EACH OTHER prove nothing about a defect they share (an engine that swapped two players'
+#       inputs at tick 60 passed every comparison of this script until the oracle was added); this is the comparison with something that is not them.
+#   (2) LOSSY: the same with a `wifi` LinkSimulator over each real socket on the wall clock (SUPERSONIC_NET_LINK=wifi: loss, jitter, reordering and duplicates over a real link). Each log must say
+#       the socket was put behind the simulator and its `[NetPeer] done` line must say the simulator was offered datagrams, and the two together must say it damaged some: a run whose link was never
+#       in the path agrees as well (a process that ignored the variable passed this leg). The other pairs must say there was no link.
 #   (3) THREE PLAYERS: a host and two joiners; the three logs agree pairwise.
 #   (4) THE NEGATIVE CONTROL: the joiner composes player 0's byte at tick 150 flipped (SUPERSONIC_NET_CORRUPT=0:150). The two logs must be the same up to tick 149 and DIFFER at tick 150, and the
 #       first difference is exactly 150: a comparison that could not see a difference would pass every run above.
 #   Controls of the judge itself, run FIRST and each of which must fail its check (a gate that cannot fail is the failure this repository has shipped before): logs that agree but hold 10 ticks; logs that
-#   differ at tick 7; an exit status of 1; no result line; empty logs; a control run that agrees where it must differ, and one that differs a tick late. And one that agrees and must pass.
+#   differ at tick 7; an exit status of 1; no result line; empty logs; a control run that agrees where it must differ, and one that differs a tick late; a trail that is not the oracle's, one with a gap
+#   and one that is short; a run over wifi whose log has no link line, one whose simulator was offered nothing and a pair that damaged nothing; a link line where none was asked for. And the ones
+#   that agree and must pass.
 #   Controls of the programs: a joiner told a port nobody holds (exit 2, `handshake failed`, no tick line), a joiner with another protocol id (not answered: the same), and a joiner offering another
-#   world (refused by name). Every one of them under the host's own bounded timeouts, so a hang cannot hang the script.
+#   world (refused by name); a number that is not a number or a port over 65535 (exit 2 naming the variable); and the variables of this script's own environment, which are NOT passed on (a stale
+#   SUPERSONIC_NET_PORT of a shell would otherwise be read by every process). Every one of them under the host's own bounded timeouts, so a hang cannot hang the script.
 #
-# Binds 127.0.0.1 and ports of the system's choosing only. NOT CHECKED, exit 77, where no UDP socket can be opened (the host says so itself); a host that cannot start is never a pass. Runs from the
-# repository root (the host reads assets/scenes/MainScene.scene). About twenty seconds with the tree built.
+# Binds 127.0.0.1 and ports of the system's choosing only. NOT CHECKED, exit 77, where no UDP socket can be opened (the host says so itself) and where ANY pair, not only the first, could not run: a
+# host that cannot start is never a pass, and the script ends 77 naming the pairs that did not run rather than saying every pair agreed. Runs from the repository root (the host reads
+# assets/scenes/MainScene.scene). About twenty seconds with the tree built.
 # Exit status: 0 held; 1 a case failed or a control is broken; 77 NOT CHECKED; 2 a usage error.
 
 set -uo pipefail
@@ -35,7 +44,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$EXE" ] && [ -f "$EXE" ] || { echo "usage: tools/verify-net-udp.sh --exe <net_peer_host> [--frames N]" >&2; exit 2; }
 case "$FRAMES" in ''|*[!0-9]*) echo "--frames needs a number" >&2; exit 2 ;; esac
-[ "$FRAMES" -ge 200 ] || { echo "--frames must be at least 200: the negative control flips a byte at tick 150" >&2; exit 2; }
+[ "$FRAMES" -ge 300 ] || { echo "--frames must be at least 300: the oracle's trail is 300 ticks long (and the negative control flips a byte at tick 150)" >&2; exit 2; }
 EXE="$(cd "$(dirname "$EXE")" && pwd)/$(basename "$EXE")"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -128,15 +137,100 @@ control "agreeing logs where the control must differ" problem "$FRAMES" 0 yes "$
 control "a difference one tick late" problem "$FRAMES" 0 yes "$FRAMES" 151 yes 0 0 firstdiff:150
 control "a difference at the right tick" none "$FRAMES" 0 yes "$FRAMES" 150 yes 0 0 firstdiff:150
 
+# ---- The oracle, and the link: more of the judge.
+
+# The hash of one lone host handed what two players sent with two ticks of lead-in, for 300 ticks: FNV-1a over the eight bytes (low first) of each tick's hash. tests/test_netproof.cpp pins it
+# (testWhatTheLoneHostRunsIsPinnedAndAPerfectLinkRunsIt, `[netproof] oracle players=2 delay=2 ticks=300 digest=...`), equal under GCC and Clang.
+ORACLE_DIGEST="9081c46be205e070"
+
+# trail_digest <ticks file>: the FNV-1a of the first 300 hashes, or `short` / `gap` when the file does not hold ticks 0 to 299 in order. bash's integers are 64 bits and wrap, which is what FNV needs.
+trail_digest() {
+    local file="$1" h=$((0xCBF29CE484222325)) prime=$((0x100000001B3)) tick hash v b n=0
+    while read -r tick hash; do
+        [ "$n" -lt 300 ] || break
+        [ "$tick" -eq "$n" ] || { echo gap; return; }
+        v=$((16#$hash))
+        for ((b = 0; b < 8; b++)); do h=$(( (h ^ ((v >> (8 * b)) & 255)) * prime )); done
+        n=$((n + 1))
+    done < "$file"
+    [ "$n" -eq 300 ] || { echo short; return; }
+    printf '%016x' "$h"
+}
+# oracle_problems <ticks file>: what is wrong with a trail against the oracle, nothing when it is the oracle's.
+oracle_problems() {
+    local d; d="$(trail_digest "$1")"
+    case "$d" in
+        short) echo "the log holds fewer than 300 ticks counted from tick 0: the oracle's trail cannot be compared" ;;
+        gap) echo "the log's ticks do not begin at 0 and run on without a gap: the oracle's trail cannot be compared" ;;
+        "$ORACLE_DIGEST") ;;
+        *) echo "the first 300 hashes are not the lone host's (their digest is $d, the oracle's is $ORACLE_DIGEST)" ;;
+    esac
+}
+
+# link_problems <log> <wifi|none>: whether the log says the socket was behind a LinkSimulator of that preset, or behind none, and that a simulator was offered datagrams.
+link_problems() {
+    local log="$1" want="$2" offered
+    if [ "$want" = none ]; then
+        ! grep -q 'the socket is behind a LinkSimulator' "$log" || echo "a LinkSimulator was in the path of a process that was to have none"
+        return 0
+    fi
+    grep -q "^\[NetPeer\] the socket is behind a LinkSimulator, preset $want\$" "$log" || { echo "no '[NetPeer] the socket is behind a LinkSimulator, preset $want' line: the link was not put in the path"; return 0; }
+    offered="$(sed -n 's/^\[NetPeer\] done .* linkOffered=\([0-9][0-9]*\) .*$/\1/p' "$log" | head -n 1)"
+    [ -n "$offered" ] && [ "$offered" -gt 0 ] || echo "the link was offered no datagram ('$offered')"
+}
+# damage_total <logs>: the datagrams the simulators dropped, duplicated or reordered, summed over the `[NetPeer] done` lines.
+damage_total() { sed -n 's/^\[NetPeer\] done .* linkDamaged=\([0-9][0-9]*\)$/\1/p' "$@" | awk '{ n += $1 } END { print n + 0 }'; }
+
+link_control() {   # link_control <name> <expect problem|none> <preset wanted> <log text>
+    printf '%s\n' "$4" > "$WORK/link.log"
+    local out; out="$(link_problems "$WORK/link.log" "$3")"
+    if [ "$2" = problem ] && [ -z "$out" ]; then broken "the link judge found nothing wrong with: $1"
+    elif [ "$2" = none ] && [ -n "$out" ]; then broken "the link judge found a problem with a good log ($1): $out"; fi
+}
+WIFI_LINE="[NetPeer] the socket is behind a LinkSimulator, preset wifi"
+done_line() { echo "[NetPeer] done slot=0 ticks=300 waitedFrames=1 stalledFrames=0 stalls=0 refusedSource=0 conflicts=0 composed=300 localRefused=0 linkOffered=$1 linkReleased=$1 linkDamaged=$2"; }
+link_control "a wifi log with its link line and datagrams" none wifi "$WIFI_LINE
+$(done_line 500 5)"
+link_control "a wifi log with no link line" problem wifi "$(done_line 500 5)"
+link_control "a wifi log whose simulator was offered nothing" problem wifi "$WIFI_LINE
+$(done_line 0 0)"
+link_control "a wifi log with no done line" problem wifi "$WIFI_LINE"
+link_control "a link line where none was asked for" problem none "$WIFI_LINE
+$(done_line 500 5)"
+link_control "a log with no link where none was asked for" none none "$(done_line 0 0)"
+for t in 0 5; do
+    done_line 500 "$t" > "$WORK/damage$t.log"
+done
+[ "$(damage_total "$WORK/damage0.log" "$WORK/damage0.log")" -eq 0 ] || broken "the damage total of two logs with none is not 0"
+[ "$(damage_total "$WORK/damage0.log" "$WORK/damage5.log")" -eq 5 ] || broken "the damage total of logs with 0 and 5 is not 5"
+
+# The oracle's judge: a log of ticks whose hashes are not the oracle's, one with a gap and one that is short must each be refused.
+fake_log "$WORK/oracle.log" 300 0 no; ticks_of "$WORK/oracle.log" > "$WORK/oracle.ticks"
+[ -n "$(oracle_problems "$WORK/oracle.ticks")" ] || broken "the oracle's judge accepted a trail that is not the oracle's"
+fake_log "$WORK/oracle.log" 299 0 no; ticks_of "$WORK/oracle.log" > "$WORK/oracle.ticks"
+[ "$(trail_digest "$WORK/oracle.ticks")" = short ] || broken "the oracle's judge did not call 299 ticks short"
+fake_log "$WORK/oracle.log" 300 0 no; ticks_of "$WORK/oracle.log" | sed 's/^100 /101 /' > "$WORK/oracle.ticks"
+[ "$(trail_digest "$WORK/oracle.ticks")" = gap ] || broken "the oracle's judge did not call a missing tick a gap"
+# And the digest itself is the digest: bash's wrapping 64-bit arithmetic against two values made independently (python3, FNV-1a over the eight bytes low first of 300 hashes), one of small hashes and one
+# whose high bit is set in most (the sign is where bash's integers could differ from FNV's unsigned ones).
+fake_log "$WORK/oracle.log" 300 0 no; ticks_of "$WORK/oracle.log" > "$WORK/oracle.ticks"
+[ "$(trail_digest "$WORK/oracle.ticks")" = b2c5420dbfa94321 ] || broken "the digest of 300 small hashes is not the independent value (got $(trail_digest "$WORK/oracle.ticks"))"
+for ((t = 0; t < 300; t++)); do printf '%d %016x\n' "$t" $((t * 0x1E3779B97F4A7C15 + t * 0x8000000000000000)); done > "$WORK/oracle.ticks"
+[ "$(trail_digest "$WORK/oracle.ticks")" = acaa9a191fe48c04 ] || broken "the digest of 300 large hashes is not the independent value (got $(trail_digest "$WORK/oracle.ticks"))"
+
 # ---- Running real processes.
 
 PEER_ARGS=(--scene assets/scenes/MainScene.scene --frames "$FRAMES")
+# The variables net_peer_host reads, which a process of this script never inherits: a stale one of the caller's shell (SUPERSONIC_NET_BIND=0.0.0.0, a link left over from another run) would change every
+# process silently, and the header says this script binds 127.0.0.1 and nothing else.
+UNSET=()
+for v in ROLE PLAYERS PEER PORT BIND PORT_FILE LINK CORRUPT PROTOCOL WORLD TIMEOUT_MS DELAY; do UNSET+=(-u "SUPERSONIC_NET_$v"); done
 # start <name> <env assignments, space separated> [extra args]: starts net_peer_host in the background; the pid is in START_PID, its log in $WORK/<name>.log, its status in $WORK/<name>.code
 START_PID=0
 start() {
     local name="$1" assignments="$2"; shift 2
     # shellcheck disable=SC2086
-    ( env $assignments ${STOPPER[@]+"${STOPPER[@]}"} "$EXE" "$@" > "$WORK/$name.log" 2>&1; echo $? > "$WORK/$name.code" ) &
+    ( env "${UNSET[@]}" $assignments ${STOPPER[@]+"${STOPPER[@]}"} "$EXE" "$@" > "$WORK/$name.log" 2>&1; echo $? > "$WORK/$name.code" ) &
     START_PID=$!
     PIDS+=("$START_PID")
 }
@@ -155,15 +249,17 @@ wait_port() {
 }
 
 NOT_CHECKED=0
-# pair <name> <host env> <join env> <want> <players>: one run of a host and (players - 1) joiners; judges each joiner's log against the host's
+NOT_RUN=""
+# pair <name> <host env> <join env> <want> <players> <link: none|wifi> <oracle: yes|no>: one run of a host and (players - 1) joiners; judges each joiner's log against the host's, the logs against the link
+# the pair was given (and, over a link, that it damaged something) and, when asked, the host's trail against the oracle's
 pair() {
-    local name="$1" henv="$2" jenv="$3" want="$4" players="${5:-2}" hpid jpids=() j codes=() problems="" hc
+    local name="$1" henv="$2" jenv="$3" want="$4" players="${5:-2}" link="${6:-none}" oracle="${7:-no}" hpid jpids=() j codes=() problems="" hc
     local port="$WORK/$name.port"
     rm -f "$port" "$WORK/$name-host.code"
     start "$name-host" "SUPERSONIC_NET_ROLE=host SUPERSONIC_NET_PLAYERS=$players SUPERSONIC_NET_PORT_FILE=$port $henv" "${PEER_ARGS[@]}"; hpid=$START_PID
     if ! wait_port "$port" "$name-host"; then
         reap "$hpid"; hc="$(code_of "$name-host")"
-        if [ "$hc" -eq 77 ]; then NOT_CHECKED=1; echo "NOT CHECKED - $(grep -m1 'NOT CHECKED' "$WORK/$name-host.log")"; return 0; fi
+        if [ "$hc" -eq 77 ]; then NOT_CHECKED=1; NOT_RUN="$NOT_RUN $name"; echo "NOT CHECKED ($name) - $(grep -m1 'NOT CHECKED' "$WORK/$name-host.log")"; return 0; fi
         fail "($name) the host never said where it listens (exit $hc): $(tail -n 3 "$WORK/$name-host.log" | tr '\n' ' ')"
         return 0
     fi
@@ -173,20 +269,35 @@ pair() {
     done
     for ((j = 1; j < players; j++)); do reap "${jpids[$((j - 1))]}"; codes+=("$(code_of "$name-join$j")"); done
     reap "$hpid"; hc="$(code_of "$name-host")"
+    # A joiner that could not open its socket after the host did: not a pass, and not a disagreement either.
+    for ((j = 1; j < players; j++)); do
+        if [ "${codes[$((j - 1))]}" -eq 77 ]; then NOT_CHECKED=1; NOT_RUN="$NOT_RUN $name"; echo "NOT CHECKED ($name) - $(grep -m1 'NOT CHECKED' "$WORK/$name-join$j.log")"; return 0; fi
+    done
     for ((j = 1; j < players; j++)); do
         local out; out="$(judge "$WORK/$name-host.log" "$WORK/$name-join$j.log" "$hc" "${codes[$((j - 1))]}" "$want")"
         [ -z "$out" ] || problems="$problems$([ "$players" -gt 2 ] && echo "[joiner $j] ")$out; "
     done
+    local logs=("$WORK/$name-host.log") out
+    for ((j = 1; j < players; j++)); do logs+=("$WORK/$name-join$j.log"); done
+    for log in "${logs[@]}"; do
+        out="$(link_problems "$log" "$link")"
+        [ -z "$out" ] || problems="$problems$(basename "$log"): $out; "
+    done
+    if [ "$link" != none ] && [ "$(damage_total "${logs[@]}")" -eq 0 ]; then problems="${problems}the link damaged no datagram in the whole run (a link that does nothing is no link); "; fi
+    if [ "$oracle" = yes ]; then
+        out="$(oracle_problems "$WORK/$name-host.log.ticks")"
+        [ -z "$out" ] || problems="${problems}against the oracle: $out; "
+    fi
     if [ -n "$problems" ]; then fail "($name) $problems"; return 0; fi
     local summary; summary="$(compare_ticks "$WORK/$name-host.log.ticks" "$WORK/$name-join1.log.ticks")"
-    echo "ok   ($name) $players processes: $summary, exit 0, result hash $(result_hash "$WORK/$name-host.log")"
+    echo "ok   ($name) $players processes: $summary, exit 0, result hash $(result_hash "$WORK/$name-host.log")$([ "$link" != none ] && echo ", over $link: $(damage_total "${logs[@]}") datagrams damaged")$([ "$oracle" = yes ] && echo ", the oracle's trail")"
 }
 
-pair "plain" "" "" equal 2
-[ "$NOT_CHECKED" -eq 1 ] && exit 77
-pair "lossy" "SUPERSONIC_NET_LINK=wifi" "SUPERSONIC_NET_LINK=wifi" equal 2
-pair "three" "" "" equal 3
-pair "control" "" "SUPERSONIC_NET_CORRUPT=0:150" firstdiff:150 2
+pair "plain" "SUPERSONIC_NET_DELAY=2" "SUPERSONIC_NET_DELAY=2" equal 2 none yes
+[ "$NOT_CHECKED" -eq 1 ] && { echo "tools/verify-net-udp.sh: NOT CHECKED, nothing ran: $NOT_RUN" >&2; exit 77; }
+pair "lossy" "SUPERSONIC_NET_LINK=wifi" "SUPERSONIC_NET_LINK=wifi" equal 2 wifi no
+pair "three" "" "" equal 3 none no
+pair "control" "" "SUPERSONIC_NET_CORRUPT=0:150" firstdiff:150 2 none no
 
 # ---- Controls of the programs: a handshake that cannot succeed ends in an error, quickly, and runs no tick.
 refused() {   # refused <name> <host env> <join env> <join must say>
@@ -213,7 +324,31 @@ reap "$npid"; nc="$(code_of "nobody")"
 if [ "$nc" -eq 2 ] && grep -q "handshake failed" "$WORK/nobody.log" && ! grep -q '^\[NetTick\]' "$WORK/nobody.log"; then echo "ok   (nobody) a joiner told a port nobody holds ends with the handshake's error: exit 2, no tick"
 else fail "(nobody) a joiner told a port nobody holds: exit $nc, $(tail -n 2 "$WORK/nobody.log" | tr '\n' ' ')"; fi
 
+# A number that is not a number, or a port that is not one, is a usage error naming the variable, and the process opens nothing. (Run directly: it ends at once.)
+usage_error() {   # usage_error <assignment> <variable it must name>
+    local out code
+    out="$(env "${UNSET[@]}" SUPERSONIC_NET_ROLE=host "$1" ${STOPPER[@]+"${STOPPER[@]}"} "$EXE" "${PEER_ARGS[@]}" 2>&1)"; code=$?
+    if [ "$code" -eq 2 ] && printf '%s' "$out" | grep -q "$2 is a decimal number" && ! printf '%s' "$out" | grep -q 'listening on'; then echo "ok   (usage) $1: exit 2, names $2, opened nothing"
+    else fail "(usage) $1: exit $code, $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ')"; fi
+}
+usage_error "SUPERSONIC_NET_PORT=65536" SUPERSONIC_NET_PORT
+usage_error "SUPERSONIC_NET_PORT=-1" SUPERSONIC_NET_PORT
+usage_error "SUPERSONIC_NET_PORT=http" SUPERSONIC_NET_PORT
+usage_error "SUPERSONIC_NET_PLAYERS=two" SUPERSONIC_NET_PLAYERS
+usage_error "SUPERSONIC_NET_TIMEOUT_MS=1e3" SUPERSONIC_NET_TIMEOUT_MS
+usage_error "SUPERSONIC_NET_DELAY=33" SUPERSONIC_NET_DELAY
+
+# The variables of THIS script's environment are not passed on: a host started with a stale one of the caller's (here a port that is no port, which the program refuses at once if it sees it) must
+# still listen, and it ends at its own bound when nobody joins.
+SUPERSONIC_NET_PORT=99999 SUPERSONIC_NET_LINK=hostile start "scrub-host" "SUPERSONIC_NET_ROLE=host SUPERSONIC_NET_TIMEOUT_MS=1000" "${PEER_ARGS[@]}"; spid=$START_PID
+reap "$spid"
+if grep -q 'listening on 127.0.0.1:' "$WORK/scrub-host.log" && ! grep -q 'SUPERSONIC_NET_PORT is' "$WORK/scrub-host.log" && ! grep -q 'LinkSimulator' "$WORK/scrub-host.log"; then
+    echo "ok   (scrub) a stale SUPERSONIC_NET_PORT and SUPERSONIC_NET_LINK of the caller's shell reached no process"
+else fail "(scrub) a process of this script read a variable of the caller's environment: $(head -n 3 "$WORK/scrub-host.log" | tr '\n' ' ')"; fi
+
 if [ "$BROKEN" -ne 0 ]; then echo "tools/verify-net-udp.sh: a control is broken, so this run proves nothing." >&2; exit 1; fi
 [ "$FAILED" -eq 0 ] || exit 1
-echo "tools/verify-net-udp.sh: every process pair agreed on every tick, the negative control differed at tick 150 and no more, and every control held."
+# A pair that did not run is not a pair that agreed: the sentence below is for a run in which every pair did.
+if [ "$NOT_CHECKED" -ne 0 ]; then echo "tools/verify-net-udp.sh: NOT CHECKED, these pairs did not run (no UDP socket for them here):$NOT_RUN. The pairs that did run agreed; this is not a pass." >&2; exit 77; fi
+echo "tools/verify-net-udp.sh: every process pair agreed on every tick, the plain pair ran the oracle's trail, the lossy pair was carried and damaged by its link, the negative control differed at tick 150 and no more, and every control held."
 exit 0
