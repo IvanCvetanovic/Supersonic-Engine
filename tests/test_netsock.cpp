@@ -23,6 +23,7 @@
 #include "core/net/WallTime.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -190,6 +191,22 @@ void testTheWallClockIsMonotonicStartsAboveZeroAndSleepsAtLeastWhatItWasAsked() 
     const uint64_t laterNow = later.NowMicros();
     const uint64_t earlierNow = earlier.NowMicros();
     CHECK_MSG(earlierNow >= laterNow + 4000, "a clock made 4 ms earlier reads at least 4 ms more at any later instant");
+}
+
+void testTheWallClockRunsAtTheRateOfTheSystemsOwnClock() {
+    // Held against an independent reading of the same interval (the system's own steady clock, read in this test and nowhere in the engine's network code): over a sleep, whatever its length, the two clocks
+    // measure the same span to within 50 ms. A clock that ran ten times fast or slow is off by more than that over 20 ms of sleep; a sleep that ran long moves BOTH. No duration is asserted.
+    WallClockTime clock;
+    const auto systemBefore = std::chrono::steady_clock::now();
+    const uint64_t wallBefore = clock.NowMicros();
+    SleepMicros(20000);
+    const uint64_t wallAfter = clock.NowMicros();
+    const auto systemAfter = std::chrono::steady_clock::now();
+    const int64_t wallSpan = static_cast<int64_t>(wallAfter - wallBefore);
+    const int64_t systemSpan = std::chrono::duration_cast<std::chrono::microseconds>(systemAfter - systemBefore).count();
+    const int64_t difference = wallSpan > systemSpan ? wallSpan - systemSpan : systemSpan - wallSpan;
+    CHECK_MSG(wallSpan >= 20000, "at least the 20 ms asked for: " + std::to_string(wallSpan));
+    CHECK_MSG(difference <= 50000, "the two clocks agree on the span to 50 ms: wall " + std::to_string(wallSpan) + " us, system " + std::to_string(systemSpan) + " us");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -999,6 +1016,53 @@ void testAnAckThatAdvancesRestartsTheTimeout() {
     // An ack that does not advance (the same one again) does not restart it: held by the ack-only case above, and by this one, which the dead channel above would not show.
 }
 
+void testAnAckThatDoesNotAdvanceDoesNotRestartTheTimeoutAndAnIdleChannelGetsItsFullTimeoutFromTheFirstSend() {
+    {
+        VirtualTime time;
+        LoopbackNetwork net(time);
+        LoopbackTransport& ea = net.Open();
+        LoopbackTransport& eb = net.Open();
+        ReliableConfig config;
+        config.peer = eb.LocalAddress();
+        config.resendMicros = 1000;
+        config.timeoutMicros = 10000;
+        ReliableChannel c(time, config);
+        CHECK(c.Send(messageNumber(0)));
+        c.Pump(ea);
+        time.Advance(8000);
+        c.AcceptPacket(makePacket(0, 0, {}));   // the same ack as before: the peer has not got message 0, and says so
+        time.Advance(2000);
+        c.Pump(ea);
+        CHECK_MSG(c.Dead(), "dead 10 ms after the send: an ack that did not advance is not progress");
+    }
+    {
+        // Idle for a long time (nothing to say, nothing owed), then a message: the timeout is its own, counted from the send and not from when the channel was made.
+        VirtualTime time;
+        LoopbackNetwork net(time);
+        LoopbackTransport& ea = net.Open();
+        LoopbackTransport& eb = net.Open();
+        ReliableConfig config;
+        config.peer = eb.LocalAddress();
+        config.resendMicros = 1000;
+        config.timeoutMicros = 10000;
+        ReliableChannel c(time, config);
+        for (int i = 0; i < 50; ++i) {
+            time.Advance(1000);
+            c.Pump(ea);
+        }
+        CHECK_MSG(!c.Dead(), "50 ms of silence with nothing to send is not a dead channel");
+        CHECK(c.Send(messageNumber(0)));
+        c.Pump(ea);
+        CHECK_MSG(!c.Dead(), "and the first message is not dead on arrival");
+        time.Advance(9000);
+        c.Pump(ea);
+        CHECK_MSG(!c.Dead(), "nor 9 ms after it");
+        time.Advance(1000);
+        c.Pump(ea);
+        CHECK_MSG(c.Dead(), "but 10 ms after it");
+    }
+}
+
 void testADuplicateIsAckedAgainAndAnAckIsOnlySentWhenOwed() {
     VirtualTime time;
     LoopbackNetwork net(time);
@@ -1283,6 +1347,32 @@ void testThreePlayersAreSlottedInTheOrderTheirHellosArriveAndShareOneTable() {
     CHECK_MSG((e1 < 0 ? -e1 : e1) <= int64_t(first.Result().rttMicros) + 1 && (e2 < 0 ? -e2 : e2) <= int64_t(second.Result().rttMicros) + 1, "each begins within its own round trip of the host");
 }
 
+// A transport that says it is bound to every interface (host 0), as a socket opened on 0.0.0.0 does, whatever the one it wraps says.
+class AnyInterface final : public Transport {
+public:
+    explicit AnyInterface(Transport& inner) : m_inner(inner) {}
+    Address LocalAddress() const override { return Address{0, m_inner.LocalAddress().port}; }
+    bool Send(const Address& to, const uint8_t* data, size_t size) override { return m_inner.Send(to, data, size); }
+    bool Receive(Datagram& out) override { return m_inner.Receive(out); }
+    const TransportCounters& Counters() const override { return m_inner.Counters(); }
+
+private:
+    Transport& m_inner;
+};
+
+void testAHostBoundToEveryInterfaceIsTheAddressTheJoinerDialedInTheTable() {
+    HandshakeRig rig("lan", 2);
+    AnyInterface any(*rig.links[0]);
+    rig.host = std::make_unique<HandshakeHost>(any, *rig.clocks[0], hostConfig(2, 0x42));
+    HandshakeClient& client = rig.addClient(1, hostConfig(2, 0x42));
+    const bool finished = rig.runUntil([&] { return rig.done(); }, 30000000);
+    CHECK_MSG(finished, "Done on both sides");
+    if (!finished) return;
+    CHECK_MSG(rig.host->Result().peers[0] == (Address{0, rig.ends[0]->LocalAddress().port}), "the host's own table entry is what it says it is bound to: 0.0.0.0 and its port");
+    CHECK_MSG(client.Result().peers[0] == rig.ends[0]->LocalAddress(), "and the joiner's is the address it DIALED, which is the one that reaches the host");
+    CHECK(client.Result().peers[1] == rig.ends[1]->LocalAddress());
+}
+
 void testAWorldThatDiffersIsRejectedTakesNoSlotAndLeavesTheHostRunning() {
     HandshakeRig rig("lan", 3);
     rig.startHost(hostConfig(2, 0x1111));
@@ -1545,11 +1635,13 @@ void runTests() {
     testAnUnansweredMessageIsRepeatedEveryInterval();
     testAChannelWithNoProgressIsDeadAfterExactlyItsTimeoutAndStaysDead();
     testAnAckThatAdvancesRestartsTheTimeout();
+    testAnAckThatDoesNotAdvanceDoesNotRestartTheTimeoutAndAnIdleChannelGetsItsFullTimeoutFromTheFirstSend();
     testADuplicateIsAckedAgainAndAnAckIsOnlySentWhenOwed();
 
     testEveryHandshakeMessageIsTheseBytesAndHasOneEncoding();
     testTwoPlayersAgreeOnSlotsTheTableTheTickAndTheInstantOnEveryPreset();
     testThreePlayersAreSlottedInTheOrderTheirHellosArriveAndShareOneTable();
+    testAHostBoundToEveryInterfaceIsTheAddressTheJoinerDialedInTheTable();
     testAWorldThatDiffersIsRejectedTakesNoSlotAndLeavesTheHostRunning();
     testNobodyAnsweringEndsInAFailureWithASentenceAtTheTimeoutAndNeverEarlier();
     testAJoinerThatGoesSilentEndsTheHostsHandshakeInFailureWithASentence();
@@ -1562,6 +1654,7 @@ void runTests() {
 
     testAnAddressIsTextAndBackAndOnlyTheOneForm();
     testTheWallClockIsMonotonicStartsAboveZeroAndSleepsAtLeastWhatItWasAsked();
+    testTheWallClockRunsAtTheRateOfTheSystemsOwnClock();
     testTheSocketRuntimeIsOkAndMayBeMadeAnyNumberOfTimes();
     testASocketOnPortZeroSaysWhichPortItGotAndIsLoopback();
     testADatagramCrossesTheSocketAsItLeftAndTheReceiverKnowsWhoSentIt();
@@ -1576,7 +1669,7 @@ void runTests() {
 
 } // namespace
 
-// S26, round 3, step 5: 566,403 checks with a socket on 127.0.0.1 and 565,888 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
+// S26, round 3, step 5: 566,417 checks with a socket on 127.0.0.1 and 565,902 where every socket case says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it: the smaller is the floor, since a box
 // with no socket must still run every check it can), GCC 13.3 Release. (1,677 and 1,162 after the clock, the address text and the sockets, 563,365 and 562,850 after the reliable packet, channel and
-// demux, whose every-prefix and every-bit loops are most of the count; the handshake is the rest.)
-TEST_MAIN("test_netsock", 565888)
+// demux, whose every-prefix and every-bit loops are most of the count; the handshake and the cases the mutation pass asked for are the rest.)
+TEST_MAIN("test_netsock", 565902)
