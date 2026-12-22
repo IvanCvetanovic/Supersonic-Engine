@@ -1747,6 +1747,41 @@ static void testTheOldestGapIsCutFromItsNewEndToFitAndTheSendsAreCounted() {
     CHECK_MSG(drain(*t.ep[1]).inputs.size() == 2 && t.c().inputPacketsSent == 4, "and at the resend interval both are");
 }
 
+static void testAWindowOverThePathsMtuIsLostWholeAndTheSessionCutsOnlyToTheDatagramLimit() {
+    // A LIMIT, MEASURED and documented (LockstepSession.hpp): the session cuts a window to kMaxDatagramBytes (1,200) and knows no smaller path. Five ticks of 20 bytes are 2 + 1 + 5 * 21 + 4 = 112 bytes,
+    // which a link of 100 bytes drops whole; the same ticks at a redundancy of 3 are 70 and pass. A game sizes payload times redundancy against its path (or lowers the redundancy).
+    for (const uint32_t redundancy : {16u, 3u}) {
+        VirtualTime time;
+        LoopbackNetwork net(time);
+        LoopbackTransport& a = net.Open();
+        LoopbackTransport& b = net.Open();
+        LinkProfile profile;
+        profile.mtuBytes = 100;
+        LinkSimulator link(a, time, profile, 1);
+        QueuedInputProvider sink;
+        LockstepConfig config;
+        config.localSlot = 0;
+        config.playerCount = 2;
+        config.inputDelayTicks = 0;
+        config.redundancy = redundancy;
+        config.peers = {a.LocalAddress(), b.LocalAddress()};
+        LockstepSession session(link, time, sink, config, composeBytes);
+        CHECK(session.Valid());
+        for (uint8_t i = 0; i < 5; ++i) CHECK(session.PushLocal(Bytes(20, uint8_t(i + 1))));
+        session.Pump(0);
+        const Drained got = drain(b);
+        const std::string who = "redundancy " + std::to_string(redundancy) + ": ";
+        CHECK_MSG(session.Counters().inputPacketsSent >= 1, who + "the session sent its window");
+        if (redundancy == 16) {
+            CHECK_MSG(link.Link().droppedMtu == 1 && got.inputs.empty(), who + "112 bytes over a 100-byte path: the window never arrived, and the session was not told");
+        } else {
+            // The newest window (ticks 2 to 4, 70 bytes) and, because the peer has acked nothing and the window does not reach back to tick 0, the gap window (ticks 0 and 1, 49 bytes): both pass.
+            CHECK_MSG(link.Link().droppedMtu == 0 && got.inputs.size() == 2 && got.inputs[0].payloads.size() == 3 && got.inputs[0].newestTick == 4 && got.inputs[1].payloads.size() == 2 && got.inputs[1].newestTick == 1,
+                      who + "three ticks are 70 bytes and pass");
+        }
+    }
+}
+
 static void testTheStreamIsTrimmedWhenTheRunCatchesUpToAnAckAlreadyHeld() {
     // The peer acked tick 100 before I had composed any of them (I lacked ITS input): the stream is kept until my own floor reaches the ack, and is let go as the floor moves, so that
     // a long run never runs into the stream's bound (255 ticks ahead of what is both acked and composed).
@@ -2838,6 +2873,7 @@ void runTests() {
     testRedundancyRepeatsTheNewestTheOldestGapAndStopsWhenAcked();
     testAWindowTooBigForADatagramIsCutAndTheRestStillGoesOut();
     testTheOldestGapIsCutFromItsNewEndToFitAndTheSendsAreCounted();
+    testAWindowOverThePathsMtuIsLostWholeAndTheSessionCutsOnlyToTheDatagramLimit();
     testTheStreamIsTrimmedWhenTheRunCatchesUpToAnAckAlreadyHeld();
     testLocalInputIsHeldUntilEveryoneHasItAndAFullStreamIsRefused();
     testAStallIsReportedWithWhoIsMissingAndForHowLong();
@@ -2871,4 +2907,4 @@ void runTests() {
 
 // S26, round 2, steps 3 and 4: 4,818 checks (GCC 13.3 and Clang 18.1.3, Release, both measured; step 3 alone was 273). Nothing in the suite depends on the machine or the configuration: every case runs on a
 // VirtualTime and the suite's own generator, and the proof runs are integers and the pacer's one float, which the two compilers agree on (the `[netlink]` lines of the two are byte for byte equal).
-TEST_MAIN("test_netlink", 4889)
+TEST_MAIN("test_netlink", 4905)
