@@ -279,7 +279,10 @@ the first clock of its own**, so unlike rounds 1 and 2 this one has things only 
 | `6a1c325`, `1d96bf6` | step 5: `ReliablePacket`, `ReliableChannel`, `TransportDemux`; the handshake (`HandshakeHost`, `HandshakeClient`) |
 | `6aa0bc6` | step 6: `tests/NetPeer.hpp` (the reference glue) and the new suite `test_netproof` |
 | `ccda10d`, `6e0fc18` | step 6: `tests/net_peer_host.cpp`, `tools/verify-net-udp.sh` and the `check.sh` step `net`, with the two defects the real processes found; `LockstepSession.hpp` says what they taught |
-| the commits after them | the mutation pass (62 mutants and a sweep of the new pure code), the cases it asked for, the documents, and this block |
+| `b6de9f6`, `4758df1`, `01490a5`, `ce39abb` | the cases the first mutation run and the statement sweep asked for (`test_netsock`) |
+| `f1b0486` | the mutation pass (62 mutants) and the sweep of the new pure code: [the round 3 README](2026-12-21-s26-mutants/README-round3.md) |
+| `929b6cf` | the one thing Clang found (an unused private field in `TransportDemux`'s view), `test_netproof`'s floor and the reference lines |
+| the commit after them | the documents (the card's As built, the tracker row, this block's numbers) |
 
 ### What round 3 is, in the terms a game sees
 

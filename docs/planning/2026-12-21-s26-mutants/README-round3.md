@@ -75,7 +75,7 @@ the cases they asked for were added (`4758df1`). The statement sweep ran against
 
 ## The statement sweep of the new code
 
-`sweep.py` deletes one statement at a time from a file (`S26_SWEEP_SUITES=test_netsock`), rebuilds and runs the suite: killed, alive, or does not build (a deleted declaration or a now-unused value is a compile error under `-Werror`). The first sweep read every statement of `ReliablePacket.cpp`, `ReliableChannel.cpp`, `Handshake.cpp`, `TransportDemux.cpp` and the second half of `UdpTransport.cpp` (504 statements); the alive ones got the cases the commit before the last two names, and were swept again (a later sweep replaces an earlier verdict for the same statement).
+`sweep.py` deletes one statement at a time from a file (`S26_SWEEP_SUITES=test_netsock`), rebuilds and runs the suite: killed, alive, or does not build (a deleted declaration or a now-unused value is a compile error under `-Werror`). The first sweep read every statement of `ReliablePacket.cpp`, `ReliableChannel.cpp`, `Handshake.cpp`, `TransportDemux.cpp` and the second half of `UdpTransport.cpp` (504 statements); 83 statements were alive at first; the alive ones got the cases named in `01490a5` and `ce39abb` and were swept again (a later sweep replaces an earlier verdict for the same statement).
 
 | File | killed | alive | does not build |
 |---|---|---|---|
