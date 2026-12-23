@@ -70,6 +70,13 @@
 #                                 and the negative control (one input flipped in one process, the first difference required at that tick), with the judge's own controls first and a handshake
 #                                 that cannot succeed ending in an error. Needs no display and no GPU; NOT CHECKED (77) where no UDP socket can be opened or carry a datagram (any pair, not only the
 #                                 first), and a FAILURE under SUPERSONIC_REQUIRE_NET=1. Uses the Release tree of `build`
+#   tools/check.sh terrain        S25's two large terrain scenes (tests/fixtures/heightmap/terrain_1025.scene and terrain_2049.scene, which no suite reads): their maps made by
+#                                 tools/make_heightmap.py into heightmap_out/, each scene run by SupersonicHeadless for 240 frames, the maps' content hashes and the runs' state
+#                                 hashes equal to the recorded ones (tools/verify-terrain-scenes.sh, with a control that runs a scene over another map and must fail). Needs
+#                                 python3 (NOT CHECKED without one) and no display. About two minutes with the tree built, most of it the 2049 map
+#   tools/check.sh mingw          x86_64-w64-mingw32-g++ -fsyntax-only over every .cpp with a _WIN32 branch and every header with one (tools/verify-mingw-syntax.sh, with
+#                                 controls that must fail): NOT MSVC, no link, nothing run, so it finds what a compiler finds and no more. Configures the Release tree and builds
+#                                 nothing. NOT CHECKED without MinGW (SUPERSONIC_REQUIRE_MINGW=1 makes that a failure). Not in the default set
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -1462,6 +1469,62 @@ check_net() {
 }
 
 # ---------------------------------------------------------------------------
+# terrain
+# ---------------------------------------------------------------------------
+
+check_terrain() {
+    step "terrain: terrain_1025.scene and terrain_2049.scene over their generated maps run headless to the recorded hashes"
+    configure_and_build "$BUILD_ROOT/release" "SupersonicHeadless" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    local exe="$BUILD_ROOT/release/SupersonicHeadless" code=0
+    # The control first (a scene over another map must fail, and over the recorded one pass), then the recorded values.
+    bash tools/verify-terrain-scenes.sh --selftest --exe "$exe" || code=$?
+    if [ "$code" -eq 0 ]; then
+        bash tools/verify-terrain-scenes.sh --exe "$exe" || code=$?
+    fi
+    case "$code" in
+        0)  ;;
+        77) echo "terrain: NOT CHECKED (above). This is not a pass." ;;
+        *)  return "$code" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# mingw
+# ---------------------------------------------------------------------------
+
+check_mingw() {
+    step "mingw: a syntax-only check of the units with a Windows branch (NOT MSVC: nothing is linked and nothing runs)"
+    local cxx="${SUPERSONIC_MINGW_CXX:-x86_64-w64-mingw32-g++}"
+    if ! command -v "$cxx" >/dev/null 2>&1; then
+        echo "mingw: NOT CHECKED - no $cxx (apt-get install g++-mingw-w64-x86-64). This is not a pass."
+        if [ "${SUPERSONIC_REQUIRE_MINGW:-}" = "1" ]; then
+            echo "SUPERSONIC_REQUIRE_MINGW=1: a step that could not run is a failure, not a skip." >&2
+            return 1
+        fi
+        return 0
+    fi
+    # Configure only: the compile database gives each file its include path and definitions, and nothing is built.
+    cmake -S . -B "$BUILD_ROOT/release" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    local db="$BUILD_ROOT/release/compile_commands.json" code=0
+    test -f "$db" || { echo "no compile_commands.json - the configure failed"; return 1; }
+    JOBS="$JOBS" bash tools/verify-mingw-syntax.sh --db "$db" --selftest || code=$?
+    if [ "$code" -eq 0 ]; then
+        JOBS="$JOBS" bash tools/verify-mingw-syntax.sh --db "$db" || code=$?
+    fi
+    case "$code" in
+        0)  ;;
+        77) echo "mingw: NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_MINGW:-}" = "1" ]; then
+                echo "SUPERSONIC_REQUIRE_MINGW=1: a step that could not run is a failure, not a skip." >&2
+                return 1
+            fi ;;
+        *)  return "$code" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
 
 usage() {
     # The header comment, from the title to the end of the usage list.
@@ -1488,9 +1551,11 @@ run() {
         speed)      check_speed ;;
         bench)      check_bench ;;
         net)        check_net ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net; do run "$s"; done ;;
+        terrain)    check_terrain ;;
+        mingw)      check_mingw ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain mingw; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain mingw all)" >&2; return 2 ;;
     esac
 }
 

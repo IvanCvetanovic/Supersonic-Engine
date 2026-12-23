@@ -24,6 +24,8 @@
 
 #include "core/Application.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/NavGrid.hpp"
+#include "core/NavSystem.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/RecordingSession.hpp"
@@ -40,6 +42,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -126,6 +129,9 @@ struct OracleSetup {
     std::vector<uint32_t> delays;       // per slot: the ticks of neutral input that player begins with
     int damageSlot{-1};                 // >= 0: this player's byte is flipped at damageTick in what the lone host is fed
     uint64_t damageTick{0};
+    // The case's own world and layers, as ClusterSetup's (the lone host is machine 0).
+    std::function<void(unsigned, SimulationHost&)> prepare;
+    std::function<void(unsigned, SimulationHost&)> layers;
 };
 
 // The payload of `slot` for `tick`: empty (neutral) in the lead-in, else the bot's byte. The session's neutral ticks are empty payloads, and the oracle says the same without reading the session.
@@ -143,6 +149,7 @@ NetPeer::Trail oracleTrail(const OracleSetup& o) {
     auto queue = std::make_unique<QueuedInputProvider>();
     QueuedInputProvider* const raw = queue.get();
     CHECK_MSG(host.Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+    if (o.prepare) o.prepare(0, host);
     for (uint64_t tick = 0; tick < o.start + o.ticks; ++tick) {
         std::vector<std::vector<uint8_t>> payloads;
         if (tick >= o.start) {
@@ -151,6 +158,7 @@ NetPeer::Trail oracleTrail(const OracleSetup& o) {
         CHECK_MSG(raw->Push(tick, NetPeer::Compose(tick, payloads)), "a tick is queued");
     }
     auto trail = std::make_shared<NetPeer::Trail>();
+    if (o.layers) o.layers(0, host);
     host.PushLayer(std::make_unique<NetPeer::MoverLayer>(o.players, trail));
     for (uint64_t frame = 0; frame < o.start + o.ticks; ++frame) host.RunFrame(host.Step());
     CHECK_EQ(host.Tick(), o.start + o.ticks);
@@ -202,6 +210,10 @@ struct ClusterSetup {
     uint64_t ackMicros{0};                // 0: the session's own defaults; else the interval of an advanced ack and of a sync, which a case makes long so that the local stream fills
     uint64_t syncMicros{0};
     uint64_t seed{0x7E570000ull};
+    // A world of the case's own on top of MainScene (a terrain, a grid): `prepare` runs on each machine's host as soon as it is made, before the warm-up and the handshake, so that the hash it offers
+    // covers it; `layers` runs before the mover (which hashes) is pushed, so that what a layer writes in a tick is in that tick's hash.
+    std::function<void(unsigned machine, SimulationHost&)> prepare;
+    std::function<void(unsigned machine, SimulationHost&)> layers;
 };
 
 struct ClusterResult {
@@ -242,6 +254,7 @@ ClusterResult runCluster(const ClusterSetup& setup) {
         auto queue = std::make_unique<QueuedInputProvider>();
         m->queue = queue.get();
         CHECK_MSG(m->host->Session().SetInputProvider(std::move(queue)), "a plain host takes a queue");
+        if (setup.prepare) setup.prepare(i, *m->host);
         m->end = &net.Open();
         m->link = std::make_unique<LinkSimulator>(*m->end, time, profile, setup.seed + i);
         m->offset = i < setup.clockOffsets.size() ? setup.clockOffsets[i] : 0;
@@ -331,6 +344,7 @@ ClusterResult runCluster(const ClusterSetup& setup) {
         if (setup.damageSlot >= 0 && i == 1) compose = NetPeer::DamagedCompose(static_cast<uint8_t>(setup.damageSlot), setup.damageTick);
         m.session = std::make_unique<LockstepSession>(m.demux->Game(), *m.clock, *m.queue, config, compose);
         CHECK_MSG(m.session->Valid(), m.session->Problem());
+        if (setup.layers) setup.layers(i, *m.host);
         m.host->PushLayer(std::make_unique<NetPeer::MoverLayer>(setup.players, m.trail));
         m.host->PushLayer(std::make_unique<NetPeer::FeedLayer>(*m.session));
         // Each machine begins at the instant the handshake gave it, on its own clock.
@@ -380,6 +394,8 @@ OracleSetup oracleOf(const ClusterSetup& setup, const ClusterResult& r) {
     o.start = r.start;
     o.ticks = setup.ticks;
     o.delays = r.delayOfSlot;
+    o.prepare = setup.prepare;
+    o.layers = setup.layers;
     return o;
 }
 
@@ -561,6 +577,184 @@ void testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersH
             CHECK_MSG(p.run.trails[0][60].second != p.run.trails[1][60].second, what + ": and the hash at 60 differs");
             // The damaged peer's trail against the PRISTINE lone host (the start is tick 0 here, so the indices are ticks): it parts company at 60 and not before.
             CHECK_MSG(firstDifference(p.run.trails[1], clean, 0, setup.ticks) == 60, what + ": peer 1's world is the pristine one until tick 60 and not after");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// A WORLD WITH A TERRAIN READ FROM A FILE AND A PUBLISHED NAV GRID
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// MainScene has neither, and both are state a network game can hold: the surface of a heightmap file (S25) is in the hash by the file's content, and a grid the game owns is in it through the contributor
+// NavSystem::RegisterContributor puts in (S24). Every host gets, before its first tick, a heightfield collider read from a committed heightmap, three dynamic boxes dropped on it well clear of MainScene's
+// ground (so that only the terrain holds them up), and a grid published as "Nav". A layer writes the grid from the players' axes every few ticks, so what the grid holds is what the network carried.
+
+constexpr const char* kTerrainPng = "tests/fixtures/heightmap/ramp16.png";
+constexpr const char* kTerrainRaw = "tests/fixtures/heightmap/ramp16.r16";   // the same samples as the PNG, without its header
+constexpr const char* kOtherTerrain = "tests/fixtures/heightmap/steps8.png";
+constexpr uint64_t kNever = ~uint64_t(0);
+
+// The boxes, named so that the layer can find them and MoverLayer's players cannot be mistaken for them.
+constexpr const char* kTerrainBoxTag = "Terrain Box";
+
+// What a host's layer saw of its own world, read after the run.
+struct TerrainReport {
+    size_t writes{0};            // the cells the players' axes wrote
+    float lowestBox{1000.0f};    // the lowest of the boxes at the last tick run
+};
+
+void addTerrainAndGrid(SimulationHost& host, const std::string& file) {
+    entt::registry& registry = host.Registry();
+    const entt::entity terrain = registry.create();
+    TransformComponent& place = registry.emplace<TransformComponent>(terrain);
+    place.position = glm::vec3(40.0f, 0.0f, 0.0f);
+    place.scale = glm::vec3(2.0f);
+    HeightfieldColliderComponent collider;
+    collider.sourcePath = file;
+    collider.width = 8;    // a raw file has no header and says its size here; a PNG says its own
+    collider.depth = 6;
+    collider.heightScale = 1.0f;   // gentle (6 degrees along x), so that a box slides little and stays on the field
+    registry.emplace<HeightfieldColliderComponent>(terrain, collider);
+    const glm::vec3 drops[] = {{38.0f, 2.0f, -2.0f}, {41.0f, 2.5f, 1.0f}, {43.0f, 3.0f, -1.0f}};
+    for (const glm::vec3& drop : drops) {
+        const entt::entity box = registry.create();
+        registry.emplace<TagComponent>(box).tag = kTerrainBoxTag;
+        registry.emplace<TransformComponent>(box).position = drop;
+        registry.emplace<RigidBodyComponent>(box);
+        registry.emplace<BoxColliderComponent>(box);
+    }
+    // The grid is the game's: here the registry's context owns it, so it lives as long as the registry it is published in.
+    auto grid = std::make_shared<NavGrid>();
+    CHECK(grid->Resize(24, 16));
+    NavSystem::Publish(registry, "Nav", grid.get());
+    registry.ctx().emplace<std::shared_ptr<NavGrid>>(std::move(grid));
+}
+
+class TerrainNavLayer final : public EngineLayer {
+public:
+    // `extraWriteTick`: this host alone writes one more cell at that tick; `swapTerrainTick`: this host alone names another file for its terrain at that tick. kNever for neither.
+    TerrainNavLayer(unsigned players, uint64_t extraWriteTick, uint64_t swapTerrainTick, std::shared_ptr<TerrainReport> report)
+        : m_players(players), m_extraWriteTick(extraWriteTick), m_swapTerrainTick(swapTerrainTick), m_report(std::move(report)) {}
+    const char* Name() const override { return "NetProofTerrainNav"; }
+
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const uint64_t tick = registry.ctx().get<SimulationClock>().runTick - 1;
+        NavGrid& grid = *registry.ctx().get<std::shared_ptr<NavGrid>>();
+        for (unsigned slot = 0; slot < m_players; ++slot) {
+            if (tick % 8 != slot * 3) continue;
+            const float axis = Input::GetAxis("P" + std::to_string(slot));   // -1 to 1, so x is 0 to 22: the last column is never a player's
+            const uint32_t x = static_cast<uint32_t>((axis + 1.0f) * 11.0f);
+            const uint32_t y = static_cast<uint32_t>((tick / 8 + 5 * slot) % grid.Height());
+            const NavGrid::Cost cost = (tick / 8) % 3 == 0 ? NavGrid::kBlocked : static_cast<NavGrid::Cost>(2 + slot);
+            if (grid.SetCost(x, y, cost)) ++m_report->writes;
+        }
+        if (tick == m_extraWriteTick) CHECK(grid.SetCost(23, 15, NavGrid::kBlocked));
+        if (tick == m_swapTerrainTick)
+            for (const auto entity : registry.view<HeightfieldColliderComponent>()) registry.get<HeightfieldColliderComponent>(entity).sourcePath = kOtherTerrain;
+        float lowest = 1000.0f;
+        for (const auto entity : registry.view<TagComponent, TransformComponent>())
+            if (registry.get<TagComponent>(entity).tag == kTerrainBoxTag) lowest = std::min(lowest, registry.get<TransformComponent>(entity).position.y);
+        m_report->lowestBox = lowest;
+    }
+
+private:
+    unsigned m_players;
+    uint64_t m_extraWriteTick;
+    uint64_t m_swapTerrainTick;
+    std::shared_ptr<TerrainReport> m_report;
+};
+
+// The state hash's contributors are the process's: a case that registers the grid's takes it back, so that every other case of the suite hashes as it did (the pinned digest included).
+struct NavContributorScope {
+    explicit NavContributorScope(bool registered = true) {
+        StateHash::ClearContributors();
+        if (registered) CHECK(NavSystem::RegisterContributor("Nav"));
+    }
+    ~NavContributorScope() { StateHash::ClearContributors(); }
+};
+
+// Every host of the setup gets the terrain and the grid; `reports` collects one per layer pushed, the machines' in order and then the lone host's.
+ClusterSetup terrainSetup(const std::string& preset, uint64_t ticks, std::vector<std::shared_ptr<TerrainReport>>& reports, const char* secondFile = kTerrainPng,
+                          uint64_t extraWriteTick = kNever, uint64_t swapTerrainTick = kNever) {
+    ClusterSetup setup;
+    setup.preset = preset;
+    setup.ticks = ticks;
+    setup.clockOffsets = {0, kSixHours};
+    setup.prepare = [secondFile](unsigned machine, SimulationHost& host) { addTerrainAndGrid(host, machine == 0 ? kTerrainPng : secondFile); };
+    setup.layers = [&reports, extraWriteTick, swapTerrainTick](unsigned machine, SimulationHost& host) {
+        reports.push_back(std::make_shared<TerrainReport>());
+        host.PushLayer(std::make_unique<TerrainNavLayer>(2, machine == 1 ? extraWriteTick : kNever, machine == 1 ? swapTerrainTick : kNever, reports.back()));
+    };
+    return setup;
+}
+
+void testAWorldWithATerrainReadFromAFileAndAPublishedNavGridStaysInLockstep() {
+    // Over a lossy link, one peer reading the heightmap as a PNG and the other the same samples as a raw file (the hash folds the content, never the path): every hash of every tick equal, and the
+    // lone host's. The players' axes are in the grid, and the boxes are held up by the terrain and nothing else.
+    {
+        const NavContributorScope contributor;
+        std::vector<std::shared_ptr<TerrainReport>> reports;
+        const ClusterSetup setup = terrainSetup("wifi", 240, reports, kTerrainRaw);
+        const Proof p = prove(setup);
+        checkRun("a terrain read from a file and a published nav grid, wifi", setup, p.run, p.oracle);
+        CHECK_MSG(reports.size() == 3, "two peers and the lone host");
+        for (const auto& report : reports) {
+            CHECK_MSG(report->writes > 30, "the players' axes wrote the grid: " + std::to_string(report->writes));
+            CHECK_MSG(report->lowestBox > -1.0f, "the terrain held the boxes up: the lowest is at y " + std::to_string(report->lowestBox));
+        }
+        if (p.run.finished) std::printf("[netproof] terrain preset=wifi ticks=240 digest=%s\n", hex16(digest(p.run.trails[0], 0, 240)).c_str());
+    }
+    // And the boxes are up BECAUSE of the terrain: a lone host with the boxes and no terrain lets them fall.
+    {
+        const NavContributorScope contributor;
+        restProcess();
+        const GameManifest manifest;
+        SimulationHost host(hostOptions(), &manifest);
+        addTerrainAndGrid(host, kTerrainPng);
+        std::vector<entt::entity> terrains;
+        for (const auto entity : host.Registry().view<HeightfieldColliderComponent>()) terrains.push_back(entity);
+        for (const auto entity : terrains) host.Registry().destroy(entity);
+        auto report = std::make_shared<TerrainReport>();
+        host.PushLayer(std::make_unique<TerrainNavLayer>(2, kNever, kNever, report));
+        for (int i = 0; i < 240; ++i) host.RunFrame(host.Step());
+        CHECK_MSG(report->lowestBox < -10.0f, "without the terrain the boxes fall: the lowest is at y " + std::to_string(report->lowestBox));
+    }
+    // A peer that loads another heightmap is another world and is refused before anything runs.
+    {
+        const NavContributorScope contributor;
+        std::vector<std::shared_ptr<TerrainReport>> reports;
+        const ClusterResult r = runCluster(terrainSetup("lan", 30, reports, kOtherTerrain));
+        CHECK_MSG(!r.handshakeDone && r.failure.find("world") != std::string::npos, "a peer on another heightmap is not let in: '" + r.failure + "'");
+    }
+    // THE NEGATIVE CONTROLS. One peer writes one more cell at tick 60: the first mismatch is that tick. The registry holds nothing of the grid, so without the contributor the very same run agrees at
+    // every tick: the grid in the hash is what finds it. And one peer's terrain file changes at tick 60 (a hot reload of a map that differs): the first mismatch is that tick.
+    {
+        const NavContributorScope contributor;
+        std::vector<std::shared_ptr<TerrainReport>> reports;
+        const ClusterResult r = runCluster(terrainSetup("lan", 90, reports, kTerrainPng, 60));
+        CHECK_MSG(r.finished, "the run with one extra write finished: " + r.failure);
+        if (r.finished) {
+            const uint64_t first = firstDifference(r.trails[0], r.trails[1], 0, 90);
+            CHECK_MSG(first == 60, "one more cell written by one peer at tick 60 is the first mismatch: " + std::to_string(first));
+        }
+    }
+    {
+        const NavContributorScope blind(false);
+        std::vector<std::shared_ptr<TerrainReport>> reports;
+        const ClusterResult r = runCluster(terrainSetup("lan", 90, reports, kTerrainPng, 60));
+        CHECK_MSG(r.finished, "the run with no contributor finished: " + r.failure);
+        if (r.finished) {
+            const uint64_t first = firstDifference(r.trails[0], r.trails[1], 0, 90);
+            CHECK_MSG(first == kNoDifference, "without the grid's contributor the same extra write is invisible to the hash: " + std::to_string(first));
+        }
+    }
+    {
+        const NavContributorScope contributor;
+        std::vector<std::shared_ptr<TerrainReport>> reports;
+        const ClusterResult r = runCluster(terrainSetup("lan", 90, reports, kTerrainPng, kNever, 60));
+        CHECK_MSG(r.finished, "the run with a changed terrain file finished: " + r.failure);
+        if (r.finished) {
+            const uint64_t first = firstDifference(r.trails[0], r.trails[1], 0, 90);
+            CHECK_MSG(first == 60, "a terrain file that changes on one peer at tick 60 is the first mismatch: " + std::to_string(first));
         }
     }
 }
@@ -775,6 +969,7 @@ void runTests() {
     testThreePlayersOnABadLinkRunTheSameWorldAndSoDoMachinesAtOtherRatesWithClocksApart();
     testARunThatBeginsAfterPlainTicksAgreesOnItsStartAndAWorldAtAnotherTickIsRefused();
     testTheNegativeControlADamagedInputIsCaughtAtItsTickAndNoOtherByEveryPeersHash();
+    testAWorldWithATerrainReadFromAFileAndAPublishedNavGridStaysInLockstep();
     testARunWhoseAcksAreSlowRefusesALocalPushAndTakesItAgainAndNeverDeadlocks();
     testWhatTheLoneHostRunsIsPinnedAndAPerfectLinkRunsIt();
     testTheSamePeersOverRealUdpInOneProcessRunTheSameWorldAsTheLoneHost();
@@ -785,4 +980,6 @@ void runTests() {
 // S26, round 3, step 6, and its review pass (which added the checks that the link carried and damaged each run, and a first difference against the pristine oracle): 15,468 checks, GCC 13.3 Release, with
 // the sample plugin beside the binary and without it (the suite does not read it), and 15,131 where the real-UDP leg says NOT CHECKED (SUPERSONIC_NETSOCK_SKIP_SOCKETS=1 measures it): the smaller is the
 // floor. (Clang 18.1.3 measured the earlier 15,431 and 15,098 the same.) Measured with the validation layers absent, as the suite has no device.
-TEST_MAIN("test_netproof", 15131)
+// The terrain and nav grid case (a terrain read from a heightmap file and a published grid, over a lossy link, with its negative controls) added 1,339: 16,807, and 16,470 where the real-UDP leg
+// says NOT CHECKED (GCC 13.3 Release): the smaller is the floor.
+TEST_MAIN("test_netproof", 16470)

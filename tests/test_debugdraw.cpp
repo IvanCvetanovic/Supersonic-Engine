@@ -41,6 +41,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -252,6 +253,312 @@ DebugDrawSettings collidersOnly(bool through = true) {
     settings.colliders = true;
     settings.throughGeometry = through;
     return settings;
+}
+
+// ---- The debug view and the heightfield cache's recency ----
+//
+// HeightfieldCache::Trim drops, past its caps, the grids nobody asked for in the span since the Trim before it: a step of the solver is one span. The debug view asks for the same grids once a
+// frame and used to Trim as well, so a frame with it on counted as a step of its own: over the caps, the grids the step before had asked for and the view had not were built again (160 ms each
+// for a 2049 x 2049 map), and a grid the view asked for stayed after the solver had stopped asking.
+
+// Forty distinct fields of 8 x 8, more than the cache's cap of thirty-two: what a step of the solver asks for.
+HeightfieldColliderComponent solversField(int i) {
+    HeightfieldColliderComponent field;
+    field.width = 8;
+    field.depth = 8;
+    field.heightScale = 1.0f + static_cast<float>(i) * 0.01f;
+    return field;
+}
+
+void solverStep(HeightfieldCache& cache, int first, int count) {
+    cache.Trim();
+    for (int i = first; i < first + count; ++i) CHECK(cache.Get(solversField(i)) != nullptr);
+}
+
+void testDrawingDoesNotStepTheHeightfieldCachesRecency() {
+    for (const bool theWholeWorld : {true, false}) {
+        entt::registry registry;
+        const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+        registry.emplace<HeightfieldColliderComponent>(terrain).width = 9;   // a field of its own, none of the solver's forty
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        solverStep(cache, 0, 40);
+        const size_t built = cache.FieldBuilds();
+        WorldShapes shapes;
+        if (theWholeWorld) {
+            CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+        } else {
+            CHECK(DebugDraw::EmitColliderOf(registry, shapes, terrain, collidersOnly()) > 0);
+        }
+        const size_t builtByTheView = cache.FieldBuilds() - built;
+        solverStep(cache, 0, 40);
+        CHECK_MSG(cache.FieldBuilds() == built + builtByTheView,
+                  std::string(theWholeWorld ? "EmitColliders" : "EmitColliderOf") + " between two steps: a field the step before asked for was built again (" +
+                      std::to_string(cache.FieldBuilds() - built - builtByTheView) + " of them)");
+    }
+}
+
+void testTheDebugViewsAskKeepsNoGridInTheSolversCache() {
+    // The view shows field 0 (an entity of the world), and a box is in contact with it, so the contact arrow asks for its bounds too. The solver asks for it at the first step and not after.
+    entt::registry registry;
+    const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<HeightfieldColliderComponent>(terrain, solversField(0));
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f, 0.5f, 0.0f));
+    registry.emplace<BoxColliderComponent>(box);
+    TransformSystem::UpdateWorldTransforms(registry);
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    DebugDrawSettings settings = collidersOnly();
+    settings.contacts = true;
+    PhysicsSystem::Contact touching;
+    touching.a = box;
+    touching.b = terrain;
+    const std::vector<PhysicsSystem::Contact> contacts{touching};
+    const auto draw = [&] {
+        WorldShapes shapes;
+        DebugDraw::Emit(registry, shapes, settings, &contacts);
+    };
+    solverStep(cache, 0, 40);
+    draw();
+    solverStep(cache, 1, 39);
+    draw();
+    cache.Trim();
+    CHECK_MSG(cache.FieldCount() == 39, "the field the solver stopped asking for is gone, the view's asking does not keep it: " + std::to_string(cache.FieldCount()) + " held, 39 expected");
+}
+
+void testTheDebugViewsOwnGridsAreBoundedAndNotBuiltEveryFrame() {
+    // Edit mode: no step ever runs. The view keeps what it shows, so an unchanged field is built once and not once a frame; and a Height Scale that is dragged, a new field every
+    // frame, does not grow what it keeps. The Collider tool's outline of the selected entity (EmitColliderOf) is a pass of the view's too and bounds it alone.
+    for (const bool theWholeWorld : {true, false}) {
+        entt::registry registry;
+        const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+        registry.emplace<HeightfieldColliderComponent>(terrain).width = 9;
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        const auto draw = [&] {
+            WorldShapes shapes;
+            CHECK((theWholeWorld ? DebugDraw::EmitColliders(registry, shapes, collidersOnly())
+                                 : DebugDraw::EmitColliderOf(registry, shapes, terrain, collidersOnly())) > 0);
+        };
+        draw();
+        const size_t built = cache.FieldBuilds();
+        for (int frame = 0; frame < 10; ++frame) draw();
+        CHECK_MSG(cache.FieldBuilds() == built, "an unchanged field was built again by " + std::to_string(cache.FieldBuilds() - built) + " of ten frames");
+        size_t most = 0;
+        for (int frame = 0; frame < 200; ++frame) {
+            registry.get<HeightfieldColliderComponent>(terrain).heightScale = 1.0f + static_cast<float>(frame) * 0.001f;
+            draw();
+            most = std::max(most, cache.FieldCount() + cache.ViewedCount());
+        }
+        CHECK_MSG(most > 0 && most <= HeightfieldCache::kMaxFields, std::string(theWholeWorld ? "EmitColliders" : "EmitColliderOf") +
+                  ": two hundred frames of a dragged Height Scale held " + std::to_string(most) + " grids at most");
+    }
+}
+
+// `count` copies of the committed ramp: distinct paths, and so distinct pictures in the cache.
+std::vector<std::string> rampCopies(const char* name, int count) {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_debugdraw" / name;
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+    fs::create_directories(folder, ignored);
+    std::vector<std::string> paths;
+    for (int i = 0; i < count; ++i) {
+        const fs::path copy = folder / ("ramp" + std::to_string(i) + ".png");
+        CHECK(fs::copy_file("tests/fixtures/heightmap/ramp16.png", copy, ignored));
+        paths.push_back(copy.generic_string());
+    }
+    return paths;
+}
+
+// A terrain of its own whose surface is read from `path`.
+entt::entity addFileTerrain(entt::registry& registry, const std::string& path) {
+    const entt::entity entity = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<HeightfieldColliderComponent>(entity).sourcePath = path;
+    return entity;
+}
+
+void testTheDebugViewsPicturesAreBoundedInEditMode() {
+    // In edit mode no step runs and so no Trim does: every picture the view decoded was held for ever, one for every file a Source field passed through. The mesh sync and the
+    // inspector's Source row ask a file's digest on every frame, which stamps the picture as asked, so the bound has to be one the view's passes keep.
+    const std::vector<std::string> paths = rampCopies("edit", 40);
+    for (const bool theWholeWorld : {true, false}) {
+        entt::registry registry;
+        const entt::entity terrain = addFileTerrain(registry, paths[0]);
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        size_t most = 0;
+        for (const std::string& path : paths) {
+            auto& collider = registry.get<HeightfieldColliderComponent>(terrain);
+            collider.sourcePath = path;
+            HeightfieldCache::DigestOf(registry, collider);
+            WorldShapes shapes;
+            CHECK((theWholeWorld ? DebugDraw::EmitColliders(registry, shapes, collidersOnly())
+                                 : DebugDraw::EmitColliderOf(registry, shapes, terrain, collidersOnly())) > 0);
+            most = std::max(most, cache.ImageCount());
+        }
+        CHECK_MSG(most <= HeightfieldCache::kMaxImages + 1, std::string(theWholeWorld ? "EmitColliders" : "EmitColliderOf") + ": forty files passed through a Source field held " +
+                  std::to_string(most) + " pictures at most");
+        CHECK_EQ(cache.ImageDecodes(), paths.size());
+    }
+}
+
+void testTheDebugViewKeepsThePicturesSomebodyStillAsksFor() {
+    // More files than the cap, all in the world: none of their pictures goes, and none is read twice, whoever does the asking.
+    const std::vector<std::string> paths = rampCopies("kept", 12);
+    {
+        // The view alone, over frames of edit mode.
+        entt::registry registry;
+        for (const std::string& path : paths) addFileTerrain(registry, path);
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        for (int frame = 0; frame < 8; ++frame) {
+            WorldShapes shapes;
+            CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+        }
+        CHECK_MSG(cache.ImageCount() == paths.size() && cache.ImageDecodes() == paths.size(),
+                  "a terrain on screen keeps its picture: " + std::to_string(cache.ImageCount()) + " held, " + std::to_string(cache.ImageDecodes()) + " reads");
+    }
+    {
+        // The solver asks for every one by a grid hit, and the Collider tool shows one. No digest is asked, so the hit is all that keeps the others.
+        entt::registry registry;
+        std::vector<entt::entity> terrains;
+        for (const std::string& path : paths) terrains.push_back(addFileTerrain(registry, path));
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        for (int frame = 0; frame < 8; ++frame) {
+            cache.Trim();
+            for (const entt::entity terrain : terrains) CHECK(cache.Get(registry.get<HeightfieldColliderComponent>(terrain)) != nullptr);
+            WorldShapes shapes;
+            CHECK(DebugDraw::EmitColliderOf(registry, shapes, terrains[0], collidersOnly()) > 0);
+        }
+        CHECK_MSG(cache.ImageCount() == paths.size() && cache.ImageDecodes() == paths.size(),
+                  "a grid the solver asks for keeps its picture through the view's passes: " + std::to_string(cache.ImageCount()) + " held");
+    }
+    {
+        // The state hash asks a switched-off terrain's file on every tick, and the view does not show it.
+        entt::registry registry;
+        std::vector<entt::entity> terrains;
+        for (const std::string& path : paths) terrains.push_back(addFileTerrain(registry, path));
+        TransformSystem::UpdateWorldTransforms(registry);
+        for (size_t i = 0; i < 6; ++i) Activation::SetActive(registry, terrains[i], false);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        for (int frame = 0; frame < 8; ++frame) {
+            cache.Trim();
+            for (const entt::entity terrain : terrains) HeightfieldCache::DigestOf(registry, registry.get<HeightfieldColliderComponent>(terrain));
+            WorldShapes shapes;
+            CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+        }
+        CHECK_MSG(cache.ImageDecodes() == paths.size(), "a file the hash asks on every tick is not read again: " + std::to_string(cache.ImageDecodes()) + " reads");
+    }
+    {
+        // What the view looks at is not thereby the solver's: a file the solver stopped asking for goes at its Trim, past the cap, although the view still shows it.
+        entt::registry registry;
+        std::vector<entt::entity> terrains;
+        for (size_t i = 0; i < HeightfieldCache::kMaxImages + 1; ++i) terrains.push_back(addFileTerrain(registry, paths[i]));
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        const auto step = [&](size_t count) {
+            cache.Trim();
+            for (size_t i = 0; i < count; ++i) CHECK(cache.Get(registry.get<HeightfieldColliderComponent>(terrains[i])) != nullptr);
+            WorldShapes shapes;
+            CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+        };
+        step(HeightfieldCache::kMaxImages + 1);
+        step(HeightfieldCache::kMaxImages);
+        cache.Trim();
+        CHECK_MSG(cache.ImageCount() == HeightfieldCache::kMaxImages, "the file the solver stopped asking for is gone: " + std::to_string(cache.ImageCount()) + " held");
+    }
+}
+
+void testTheDebugViewAndTheCollidersToolTogetherBuildNothingTwice() {
+    // The debug view and the Collider tool both draw in one frame of the editor: two passes. Past the caps a window of one pass let go of everything the other pass had not
+    // looked at, and it was built (or read from disk) again on every frame.
+    const std::vector<std::string> paths = rampCopies("both", 12);
+    entt::registry registry;
+    std::vector<entt::entity> terrains;
+    for (int i = 0; i < 40; ++i) {
+        const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+        registry.emplace<HeightfieldColliderComponent>(terrain, solversField(i));
+        terrains.push_back(terrain);
+    }
+    for (const std::string& path : paths) terrains.push_back(addFileTerrain(registry, path));
+    TransformSystem::UpdateWorldTransforms(registry);
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    size_t built = 0;
+    for (int frame = 0; frame < 6; ++frame) {
+        for (size_t i = 40; i < terrains.size(); ++i) HeightfieldCache::DigestOf(registry, registry.get<HeightfieldColliderComponent>(terrains[i]));   // the mesh sync
+        WorldShapes tool;
+        CHECK(DebugDraw::EmitColliderOf(registry, tool, terrains[0], collidersOnly()) > 0);
+        WorldShapes view;
+        CHECK(DebugDraw::EmitColliders(registry, view, collidersOnly()) > 0);
+        if (frame == 0) built = cache.FieldBuilds();
+    }
+    CHECK_MSG(cache.FieldBuilds() == built, "fields were built again by " + std::to_string(cache.FieldBuilds() - built) + " in five frames of both passes");
+    CHECK_MSG(cache.ImageDecodes() == paths.size() && cache.ImageCount() == paths.size(),
+              "and no picture was read again: " + std::to_string(cache.ImageDecodes()) + " reads, " + std::to_string(cache.ImageCount()) + " held");
+}
+
+void testTheDebugViewsGridsAreBoundedInBytes() {
+    // Eight 2049 x 2049 grids are past the 128 MiB budget, a count far under the cap of 32: a Height Scale dragged over such a map must not climb past them.
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_debugdraw" / "bytes";
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+    fs::create_directories(folder, ignored);
+    const std::string path = (folder / "big.r16").generic_string();
+    {
+        const std::vector<char> samples(size_t{2049} * 2049 * 2, 0x20);
+        std::ofstream out(path, std::ios::binary);
+        out.write(samples.data(), static_cast<std::streamsize>(samples.size()));
+    }
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    HeightfieldColliderComponent collider;
+    collider.sourcePath = path;
+    collider.width = 2049;
+    collider.depth = 2049;
+    size_t most = 0;
+    for (int pass = 0; pass < 20; ++pass) {
+        cache.TrimViews();
+        collider.heightScale = 1.0f + static_cast<float>(pass);
+        CHECK(cache.View(collider) != nullptr);
+        most = std::max(most, cache.ViewedCount());
+    }
+    CHECK_MSG(most > 0 && uint64_t{most} * 2049 * 2049 * sizeof(float) <= HeightfieldCache::kMaxFieldBytes + uint64_t{2049} * 2049 * sizeof(float),
+              "twenty passes of a dragged Height Scale over a 2049 x 2049 map held " + std::to_string(most) + " grids");
+    CHECK_EQ(cache.ImageDecodes(), size_t{1});
+    fs::remove_all(folder, ignored);
+}
+
+void testTheDebugViewsOwnGridsGiveWayToTheSolversAndToAChangedFile() {
+    for (const bool fromFile : {false, true}) {
+        entt::registry registry;
+        const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+        HeightfieldColliderComponent& collider = registry.emplace<HeightfieldColliderComponent>(terrain);
+        collider.width = 9;
+        if (fromFile) collider.sourcePath = "tests/fixtures/heightmap/ramp16.png";
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        const auto draw = [&] {
+            WorldShapes shapes;
+            CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+        };
+        draw();
+        CHECK_MSG(cache.ViewedCount() == 1 && cache.FieldCount() == 0, "the view made the field for itself");
+        if (fromFile) {
+            // A file the watcher says changed goes from what the view holds too.
+            CHECK_EQ(cache.Invalidate("tests/fixtures/heightmap/ramp16.png"), size_t{2});   // the picture and the view's grid
+            CHECK_EQ(cache.ViewedCount(), size_t{0});
+        } else {
+            // A step takes the field up: the view lets its own copy go and shows the solver's, without building it again.
+            cache.Trim();
+            CHECK(cache.Get(collider) != nullptr);
+            const size_t built = cache.FieldBuilds();
+            draw();
+            CHECK_MSG(cache.FieldBuilds() == built, "the view built a field the solver already held");
+            CHECK_MSG(cache.ViewedCount() == 0, "the view kept a second copy of the field the solver holds");
+        }
+    }
 }
 
 // ---- Colliders: the drawing is held to the solver ----
@@ -1855,6 +2162,14 @@ static void runTests() {
     testAnEntityWithoutAWorldMatrixIsSkippedAndNothingIsWritten();
     testTheDebugDrawBlockPrintsMedianWorstAndTheFramesWithContacts();
     testAnInactiveColliderAndJointAreNotDrawn();
+    testDrawingDoesNotStepTheHeightfieldCachesRecency();
+    testTheDebugViewsAskKeepsNoGridInTheSolversCache();
+    testTheDebugViewsOwnGridsAreBoundedAndNotBuiltEveryFrame();
+    testTheDebugViewsOwnGridsGiveWayToTheSolversAndToAChangedFile();
+    testTheDebugViewsPicturesAreBoundedInEditMode();
+    testTheDebugViewKeepsThePicturesSomebodyStillAsksFor();
+    testTheDebugViewAndTheCollidersToolTogetherBuildNothingTwice();
+    testTheDebugViewsGridsAreBoundedInBytes();
 }
 
 TEST_MAIN("test_debugdraw", 360)
