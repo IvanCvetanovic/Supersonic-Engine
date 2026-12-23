@@ -5,8 +5,12 @@
 #include <utility>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
@@ -23,6 +27,7 @@ namespace {
 
 #if defined(_WIN32)
 using Handle = SOCKET;
+using Length = int;   // what sendto and recvfrom take as a buffer's length: Winsock's is an int, POSIX's a size_t
 constexpr Handle kInvalid = INVALID_SOCKET;
 int SocketErrno() { return WSAGetLastError(); }
 bool IsWouldBlock(int e) { return e == WSAEWOULDBLOCK; }
@@ -34,6 +39,7 @@ void CloseHandle(Handle h) { ::closesocket(h); }
 std::string Describe(int e) { return "winsock error " + std::to_string(e); }
 #else
 using Handle = int;
+using Length = size_t;
 constexpr Handle kInvalid = -1;
 int SocketErrno() { return errno; }
 bool IsWouldBlock(int e) { return e == EWOULDBLOCK || e == EAGAIN || e == EINTR; }
@@ -143,7 +149,7 @@ bool UdpTransport::Send(const Address& to, const uint8_t* data, size_t size) {
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(to.host);
     addr.sin_port = htons(to.port);
-    const auto sent = ::sendto(AsHandle(m_socket), reinterpret_cast<const char*>(data), static_cast<int>(size), 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+    const auto sent = ::sendto(AsHandle(m_socket), reinterpret_cast<const char*>(data), static_cast<Length>(size), 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
     if (sent < 0) {
         // A full send buffer, a refused destination or a network that is down: the datagram is lost, which UDP allows, and the owner can see how many.
         ++m_counters.errors;
@@ -167,7 +173,7 @@ bool UdpTransport::Receive(Datagram& out) {
 #else
         socklen_t fromLength = sizeof(from);
 #endif
-        const auto got = ::recvfrom(AsHandle(m_socket), reinterpret_cast<char*>(buffer), static_cast<int>(sizeof(buffer)), 0, reinterpret_cast<sockaddr*>(&from), &fromLength);
+        const auto got = ::recvfrom(AsHandle(m_socket), reinterpret_cast<char*>(buffer), static_cast<Length>(sizeof(buffer)), 0, reinterpret_cast<sockaddr*>(&from), &fromLength);
         if (got < 0) {
             const int e = SocketErrno();
             if (IsWouldBlock(e)) return false;
