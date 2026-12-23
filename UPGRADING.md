@@ -275,7 +275,7 @@ Level:      Behaviour (development only: a shipped game's files do not change).
 Changed:    Nothing in the code. The X4 documents said a decode of the old bytes is never taken after a hot reload. That holds for a path the asset watcher watches (`Invalidate`, `ForgetPath`, `UnloadClip` forget the entry). `Prepare` registers no path with the watcher and the watcher covers the open scene's paths, so a texture, model or clip of a PREPARED level that is edited after its decode and before the swap takes it is installed from the old decode, and the watcher, which then records the file's current stamp, does not fire for it: the old pixels stay until the next edit. The documents now say so (ARCHITECTURE 8k).
 Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) calls `Prepare` yet; read from the engine, not run.
 To do:      Nothing. A designer who edits a picture of the next level while the loading screen runs sees the old one until the next save of the file; saving it again reloads it.
-Fallout:    None. Closing it would keep a file stamp (size and modification time) with each entry and compare it at the take, a miss decoding the file again: not built, and no tracker row holds it (ARCHITECTURE 8k names the window).
+Fallout:    None. Closed on 23 December 2026 by the two 'X4 follow-up' entries above: each entry keeps the file's size and modification time and a mismatch at the take decodes the file again, and a decode uploaded before the swap is watched from that state (ARCHITECTURE 8k).
 Migrator:   none.
 Switch:     none.
 Verified:   Cloud only; found by an independent read of the merged tree, not by a test.
