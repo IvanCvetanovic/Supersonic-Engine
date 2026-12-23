@@ -7,11 +7,13 @@ Exact commands for building, testing and running **Supersonic Engine**.
 - **Compiler**: C++20 (MSVC 2022, GCC 11+, Clang 13+). What has actually been
   built: MSVC on CI's `windows-latest`, GCC 13.3 (every suite builds and passes,
   Release, measured on 1 October 2026) and Clang 18.1.3 (every target builds with
-  `SUPERSONIC_WERROR=ON` and all 74 ctest entries pass in Release, with the same
-  replay checkpoints as GCC's, `kCanonical` and the random generator's golden
-  tables and soak constants included, measured on 28 November 2026 and
-  re-measured at S8; before that it was "compiles; not run", and S7's pacer wall
-  clock did not compile under it until then). libc++, arm64, macOS and Android
+  `SUPERSONIC_WERROR=ON` and ctest passes 106 of 106 entries in Release, four of
+  them Skipped by their own lines, at the Wave 5 tip, 22 December 2026: `kCanonical`, the
+  random generator's golden tables and soak constants and the pins S24, S25 and S26
+  added are among them; its engine recorded GCC's replay checkpoints on 28 November
+  2026 and again at S8, and the Wave 5 run was the build and ctest, not a replay.
+  Before 28 November it was "compiles; not run", and S7's pacer wall clock did not
+  compile under it until then). libc++, arm64, macOS and Android
   have not run the determinism suites: the table of legs is
   [docs/planning/2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md). GCC 11
   and Clang 13 are the stated floor, and no leg or local run has tested them.

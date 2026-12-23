@@ -9,7 +9,8 @@ statement (README, "measured on x64") was written against a constant that has si
 nobody re-measured had become the claim.
 
 Card S8 of the [detailed plan](2026-11-27-detailed-plan.md) wrote the new generator (`RandomService`), the new pinned values,
-and this table. Everything below is a measurement unless a row says "not run".
+and this table. Everything below is a measurement unless a row says "not run". The pins S24, S25 and S26 added later are listed with
+the others, and the two compilers' result at the Wave 5 tip is in [its own section](#re-measured-at-the-wave-5-tip-22-december-2026-407bccd).
 
 ## What is pinned, and where
 
@@ -22,6 +23,10 @@ and this table. Everything below is a measurement unless a row says "not run".
 | twenty soak constants | `tests/test_determinism.cpp`, `testThePhysicsFreeRandomSoakMatchesThePinnedConstants` | the RANDOM leg through the script ABI, the state hash and the entity ids, with no physics in it (no solver change can move them) |
 | `MainScene`'s four checkpoints `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` | `tools/check.sh replay` | the app: the real tick loop, recorded and replayed |
 | `TimeStutter` `6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f`, `SignalDemo` `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`, `RandomWalk` `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823` | `tools/check.sh replay` | the app with the real plugin: pacing, events and groups, random draws |
+| S24: the three path hashes over 240 searches, integer `b5d74b8daa6d3242`, waypoint floats `158cb161a9a4d2b1`, waypoint floats off an inexact origin and cell size `2c298dbb6ba3e4a8` | `tests/test_determinism.cpp`, `testThePathsOfSeededGridsHashToTheSameNumberOnEveryBuild` (a Python reference, `docs/planning/2026-12-21-s24-mutants/tools/nav_reference.py hashes`, computes all three) | navigation: the search's tie-breaks and corner rules, the smoothing, and (the third) that no build fuses a multiply and an add |
+| S25: the terrain trails (two worlds of ten checkpoints and six ray bit patterns) and the pinned DetMath height table and grid hashes | `tests/test_determinism.cpp` (`testTerrainBodiesAreReproducibleAndPinned`, `testABodyOverAMovedTerrainIsReproducibleAndItsRaysAreExact`), `tests/test_heightfield.cpp` | a procedural heightfield is simulation state: its heights are DetMath's, not libm's |
+| S26: the oracle digest `9081c46be205e070` (FNV-1a over 300 tick hashes of `MainScene` fed two players' inputs) | `tests/test_netproof.cpp`, `tools/verify-net-udp.sh` | what a world does with the inputs a lockstep session delivers |
+| S26: the CRC golden (CRC-32 check values and the golden input packet's sealed bytes), and the reliable and handshake bytes and the link presets' delivered-stream hashes | `tests/test_netwire.cpp`, `tests/test_netsock.cpp`, `tests/test_netlink.cpp` | the wire format and the simulated link, byte for byte |
 
 The soak's constants and `RandomWalk`'s checkpoints were generated once, on GCC 13.3 against glibc 2.39, which is the same trust
 model as `kCanonical`: they prove nothing about another platform until that platform agrees, and a disagreement is a finding about
@@ -33,7 +38,7 @@ from a transcription in Python, so a build agreeing with them agrees with an ind
 | Leg | State | Measured by | Result |
 |---|---|---|---|
 | GCC 13.3, glibc 2.39, x64 Linux (Intel Xeon 2.10 GHz, the cloud box) | **measured** | the cloud, 28 November 2026, `03fe194` | every one of the 74 ctest entries passes (`test_device` and `test_gpupass` ran on lavapipe), so `kCanonical` 9336017844395371136, the trails, 912080616527429447, every golden table, the soak and the particle pins hold; the four replays record and replay the checkpoints above and each catches a corrupted checkpoint at its last tick |
-| Clang 18.1.3 with libstdc++ (GCC 13's), glibc 2.39, x64 Linux | **measured** | the cloud, 28 November 2026, `03fe194`, Release `-Werror`, `-ffp-contract=off` | every target builds with no warning; all 74 ctest entries pass with GCC's check counts (`test_random` 464, `test_particles` 40, `test_determinism` 239, `test_replay` 372, `test_scripts` 87, `test_scriptabi` 491, `test_detmath` 35): so **the moved `kCanonical`, the soak's twenty constants generated on GCC, the particle pins and the golden tables all agree on a second compiler**; the Clang-built engine records `MainScene`, `TimeStutter`, `SignalDemo` and `RandomWalk` with exactly GCC's checkpoints (`--expect-checkpoints` passes on each), passes the hold and seed probes, and renders `MainScene` and `AllPasses` byte for byte the picture the GCC build renders (md5 34cf89ee4bf4c9db0ca2bcaf4abdf0b2 and 5f415fbedd39e67fac8de9f114bd7fdb on lavapipe). Closes "Clang not run" for libstdc++ on x64 Linux, and for nothing else. The counts above are those of `03fe194`; the S8 fix pass added cases and was re-run on both compilers (below) |
+| Clang 18.1.3 with libstdc++ (GCC 13's), glibc 2.39, x64 Linux | **measured** | the cloud, 28 November 2026, `03fe194`, Release `-Werror`, `-ffp-contract=off` | every target builds with no warning; all 74 ctest entries pass with GCC's check counts (`test_random` 464, `test_particles` 40, `test_determinism` 239, `test_replay` 372, `test_scripts` 87, `test_scriptabi` 491, `test_detmath` 35): so **the moved `kCanonical`, the soak's twenty constants generated on GCC, the particle pins and the golden tables all agree on a second compiler**; the Clang-built engine records `MainScene`, `TimeStutter`, `SignalDemo` and `RandomWalk` with exactly GCC's checkpoints (`--expect-checkpoints` passes on each), passes the hold and seed probes, and renders `MainScene` and `AllPasses` byte for byte the picture the GCC build renders (md5 34cf89ee4bf4c9db0ca2bcaf4abdf0b2 and 5f415fbedd39e67fac8de9f114bd7fdb on lavapipe). Closes "Clang not run" for libstdc++ on x64 Linux, and for nothing else. The counts above are those of `03fe194`; the S8 fix pass added cases and was re-run on both compilers (below), and the Wave 5 tip's build and ctest are in the last section |
 | MSVC 14.5x, the UCRT, x64 Windows | measured at the OLD `kCanonical` (6794834318059694172, 10 September) **only** | the owner's PC | **the moved `kCanonical`, the soak, the golden tables, the particle pins and every checkpoint above have not been run on MSVC.** The S8 handoff (`2026-11-28-s8-local-handoff.md`) has the steps for both laptops |
 | arm64 Linux, GCC | measured at the OLD `kCanonical` **only** (CI run 43101171042, before the three moves) | GitHub Actions | blocked: the repository's Actions minutes are exhausted, and nothing in the cloud has an arm64 toolchain or `qemu-user` (searched the packages). Re-run when minutes return, or on an arm64 machine |
 | libc++ (Clang 18, `-stdlib=libc++`), x64 Linux | **not run** | - | `/usr/lib/llvm-18/include/c++/v1` is absent here and installing `libc++-18-dev` and `libc++abi-18-dev` was refused by the permission system in this session, so it was not attempted. It is cheap and it is the leg that tests the one thing the soak and the golden tables are for (no `std::uniform_*`): the exact commands are in the handoff |
@@ -87,6 +92,13 @@ GCC 13.3 and Clang 18.1.3 (libstdc++) each build every target with `-Werror` and
 with a world hold, a pending event and a random stream together (13354133636452122143): generated on GCC, agreed by Clang, and it is the only value in the tree that fails if two of those three
 terms of `StateHash::Compute` trade places. The Clang-built engine records `MainScene` and `RandomWalk` with GCC's checkpoints, and passes the seed probe. MSVC, a second CPU, libc++, arm64, macOS
 and Android are as in the table above: not run.
+
+### Re-measured at the Wave 5 tip (22 December 2026, `407bccd`)
+
+Same box (Linux x64, glibc 2.39, Mesa lavapipe under Xvfb). Clang 18.1.3 (libstdc++): every target built Release with `SUPERSONIC_WERROR=ON`, no warning, and ctest passed 106 of 106 entries with the device and the
+display required, four of them Skipped by their own lines (`test_json`, `test_inputmap`, `test_savegame`, `test_hotreload`: one leg of each needs something this machine lacks). GCC 13.3 passed the same 106 with the same four
+Skipped. The pins of the table above that are suite values, S24's path hashes, S25's terrain trails, S26's oracle digest and CRC golden among them, held on both compilers. What this run was not: no replay or capture
+with a Clang-built engine (the replay family and the net two-process run on this tip were GCC's), and nothing on MSVC, a second CPU, libc++, arm64, macOS or Android, which stand as in the table of legs.
 
 ## What nobody can close until something exists
 
