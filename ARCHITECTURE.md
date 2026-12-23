@@ -2446,7 +2446,9 @@ asked for stay however far over that leaves the cache: the budget is a ceiling f
 memory and not in a rebuild of every grid on every step), and the pictures past 8 (the ones the step before did not ask for first). The editor's own readers, the
 mesh sync and the inspector's summary, run on every frame in edit mode, where nothing Trims: they use `Read`, which hands back a grid the cache holds and otherwise
 makes one into a scratch grid and keeps nothing, and the summary reads the picture and never a grid, so dragging a Height Scale slider for a minute leaves the
-cache as it found it. A Height Scale or Thickness that is not a number is refused before any read and said once, with the file's name.
+cache as it found it. The debug view (`DebugDraw`) looks at every terrain once a frame and is no step of the solver's either: it asks through `View`, which returns a grid
+the cache holds without stamping it and otherwise keeps it in a set of the view's own, so an unchanged terrain is not rebuilt each frame, and `TrimViews`, under the same
+caps and its own recency, is the only thing that drops from that set. A Height Scale or Thickness that is not a number is refused before any read and said once, with the file's name.
 A file is held to what it says before it is trusted: a raw file's length is compared with 2 x Width x Depth from its size, and a file of the wrong length is
 refused without one byte of it read (a 200 MB file named `.r16` costs no memory); a PNG's pixel data is walked by chunk, its scanline bytes computed from
 its header (the depth, the colour type, Adam7 or not), and inflated ONCE into a buffer of that size plus a slack of 4 KiB or 1/32 (whichever is larger),
