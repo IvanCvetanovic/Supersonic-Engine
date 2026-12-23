@@ -254,6 +254,132 @@ DebugDrawSettings collidersOnly(bool through = true) {
     return settings;
 }
 
+// ---- The debug view and the heightfield cache's recency ----
+//
+// HeightfieldCache::Trim drops, past its caps, the grids nobody asked for in the span since the Trim before it: a step of the solver is one span. The debug view asks for the same grids once a
+// frame and used to Trim as well, so a frame with it on counted as a step of its own: over the caps, the grids the step before had asked for and the view had not were built again (160 ms each
+// for a 2049 x 2049 map), and a grid the view asked for stayed after the solver had stopped asking.
+
+// Forty distinct fields of 8 x 8, more than the cache's cap of thirty-two: what a step of the solver asks for.
+HeightfieldColliderComponent solversField(int i) {
+    HeightfieldColliderComponent field;
+    field.width = 8;
+    field.depth = 8;
+    field.heightScale = 1.0f + static_cast<float>(i) * 0.01f;
+    return field;
+}
+
+void solverStep(HeightfieldCache& cache, int first, int count) {
+    cache.Trim();
+    for (int i = first; i < first + count; ++i) CHECK(cache.Get(solversField(i)) != nullptr);
+}
+
+void testDrawingDoesNotStepTheHeightfieldCachesRecency() {
+    for (const bool theWholeWorld : {true, false}) {
+        entt::registry registry;
+        const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+        registry.emplace<HeightfieldColliderComponent>(terrain).width = 9;   // a field of its own, none of the solver's forty
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        solverStep(cache, 0, 40);
+        const size_t built = cache.FieldBuilds();
+        WorldShapes shapes;
+        if (theWholeWorld) {
+            CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+        } else {
+            CHECK(DebugDraw::EmitColliderOf(registry, shapes, terrain, collidersOnly()) > 0);
+        }
+        const size_t builtByTheView = cache.FieldBuilds() - built;
+        solverStep(cache, 0, 40);
+        CHECK_MSG(cache.FieldBuilds() == built + builtByTheView,
+                  std::string(theWholeWorld ? "EmitColliders" : "EmitColliderOf") + " between two steps: a field the step before asked for was built again (" +
+                      std::to_string(cache.FieldBuilds() - built - builtByTheView) + " of them)");
+    }
+}
+
+void testTheDebugViewsAskKeepsNoGridInTheSolversCache() {
+    // The view shows field 0 (an entity of the world), and a box is in contact with it, so the contact arrow asks for its bounds too. The solver asks for it at the first step and not after.
+    entt::registry registry;
+    const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<HeightfieldColliderComponent>(terrain, solversField(0));
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f, 0.5f, 0.0f));
+    registry.emplace<BoxColliderComponent>(box);
+    TransformSystem::UpdateWorldTransforms(registry);
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    DebugDrawSettings settings = collidersOnly();
+    settings.contacts = true;
+    PhysicsSystem::Contact touching;
+    touching.a = box;
+    touching.b = terrain;
+    const std::vector<PhysicsSystem::Contact> contacts{touching};
+    const auto draw = [&] {
+        WorldShapes shapes;
+        DebugDraw::Emit(registry, shapes, settings, &contacts);
+    };
+    solverStep(cache, 0, 40);
+    draw();
+    solverStep(cache, 1, 39);
+    draw();
+    cache.Trim();
+    CHECK_MSG(cache.FieldCount() == 39, "the field the solver stopped asking for is gone, the view's asking does not keep it: " + std::to_string(cache.FieldCount()) + " held, 39 expected");
+}
+
+void testTheDebugViewsOwnGridsAreBoundedAndNotBuiltEveryFrame() {
+    // Edit mode: no step ever runs. The view keeps what it shows, so an unchanged field is built once and not once a frame; and a Height Scale that is dragged, a new field every
+    // frame, does not grow what it keeps.
+    entt::registry registry;
+    const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<HeightfieldColliderComponent>(terrain).width = 9;
+    TransformSystem::UpdateWorldTransforms(registry);
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    const auto draw = [&] {
+        WorldShapes shapes;
+        CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+    };
+    draw();
+    const size_t built = cache.FieldBuilds();
+    for (int frame = 0; frame < 10; ++frame) draw();
+    CHECK_MSG(cache.FieldBuilds() == built, "an unchanged field was built again by " + std::to_string(cache.FieldBuilds() - built) + " of ten frames");
+    size_t most = 0;
+    for (int frame = 0; frame < 200; ++frame) {
+        registry.get<HeightfieldColliderComponent>(terrain).heightScale = 1.0f + static_cast<float>(frame) * 0.001f;
+        draw();
+        most = std::max(most, cache.FieldCount() + cache.ViewedCount());
+    }
+    CHECK_MSG(most > 0 && most <= HeightfieldCache::kMaxFields, "two hundred frames of a dragged Height Scale held " + std::to_string(most) + " grids at most");
+}
+
+void testTheDebugViewsOwnGridsGiveWayToTheSolversAndToAChangedFile() {
+    for (const bool fromFile : {false, true}) {
+        entt::registry registry;
+        const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+        HeightfieldColliderComponent& collider = registry.emplace<HeightfieldColliderComponent>(terrain);
+        collider.width = 9;
+        if (fromFile) collider.sourcePath = "tests/fixtures/heightmap/ramp16.png";
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        const auto draw = [&] {
+            WorldShapes shapes;
+            CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
+        };
+        draw();
+        CHECK_MSG(cache.ViewedCount() == 1 && cache.FieldCount() == 0, "the view made the field for itself");
+        if (fromFile) {
+            // A file the watcher says changed goes from what the view holds too.
+            CHECK_EQ(cache.Invalidate("tests/fixtures/heightmap/ramp16.png"), size_t{2});   // the picture and the view's grid
+            CHECK_EQ(cache.ViewedCount(), size_t{0});
+        } else {
+            // A step takes the field up: the view lets its own copy go and shows the solver's, without building it again.
+            cache.Trim();
+            CHECK(cache.Get(collider) != nullptr);
+            const size_t built = cache.FieldBuilds();
+            draw();
+            CHECK_MSG(cache.FieldBuilds() == built, "the view built a field the solver already held");
+            CHECK_MSG(cache.ViewedCount() == 0, "the view kept a second copy of the field the solver holds");
+        }
+    }
+}
+
 // ---- Colliders: the drawing is held to the solver ----
 
 void testABoxIsDrawnWhereTheSolverCollidesWithIt() {
@@ -1855,6 +1981,10 @@ static void runTests() {
     testAnEntityWithoutAWorldMatrixIsSkippedAndNothingIsWritten();
     testTheDebugDrawBlockPrintsMedianWorstAndTheFramesWithContacts();
     testAnInactiveColliderAndJointAreNotDrawn();
+    testDrawingDoesNotStepTheHeightfieldCachesRecency();
+    testTheDebugViewsAskKeepsNoGridInTheSolversCache();
+    testTheDebugViewsOwnGridsAreBoundedAndNotBuiltEveryFrame();
+    testTheDebugViewsOwnGridsGiveWayToTheSolversAndToAChangedFile();
 }
 
 TEST_MAIN("test_debugdraw", 360)

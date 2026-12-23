@@ -66,10 +66,20 @@ public:
     // NOWHERE, so the pointer is valid until the next Read that has to make one (use it before asking again) and the cache is not a byte bigger for having been asked. The refusals
     // are Get's (the file's one sentence, CheckNumbers').
     //
-    // Why a second way in rather than Get: nothing Trims in edit mode (the solver's step is not running, and the debug view is off unless asked for), so everything a frame
+    // Why a second way in rather than Get: nothing Trims in edit mode (the solver's step is not running), so everything a frame
     // of the editor Gets stays, and each distinct Height Scale a slider passes through is a distinct grid. A 513 x 513 map measured 301 MB after 300 frames of a drag, and a
     // 1025 x 1025 one is 4 MB a frame. A reader that does not keep what it makes cannot do that.
     const Heightfield* Read(const HeightfieldColliderComponent& collider);
+
+    // The debug view's way in (core/DebugDraw.cpp), which looks at every terrain once a frame and must not be a step of the solver's: a grid the cache holds is returned as it
+    // is, stamped by nobody, and one it does not is made into a set of the view's own, so that showing a terrain nothing else is using (edit mode, where no step runs) does not
+    // rebuild it every frame. The set has a recency of its own, advanced by TrimViews and by nothing else, under the same caps as the solver's grids, so a Height Scale that is
+    // dragged does not grow it. The pointer is valid until the next TrimViews or Invalidate, and no longer than a View that finds the solver holding the same grid.
+    const Heightfield* View(const HeightfieldColliderComponent& collider);
+
+    // One pass of the debug view begins: past the caps (kMaxFields, kMaxFieldBytes) the grids of the view's set that the pass before did not look at go. Nothing of the
+    // solver's (its grids, the pictures, its recency) is touched.
+    void TrimViews();
 
     // Called at the TOP of a step, before any pointer has been handed out, and
     // that is the whole of why it is a separate method rather than a check inside
@@ -89,8 +99,8 @@ public:
     // budget is a ceiling for what nobody asks for and not a limit on what a scene needs:
     // a scene whose working set is over it is over it, and is told nothing but its frame
     // time. "The step before" is the span between this Trim and the one before it, whoever
-    // called it (the solver's step, the debug view, a query batch): a grid any of them
-    // asked for in it stays. Pictures: kept until there are more than kMaxImages, and then
+    // called it (the solver's step, a query batch): a grid any of them asked for in it
+    // stays. (The debug view is no such step: it has View and TrimViews.) Pictures: kept until there are more than kMaxImages, and then
     // only the ones the previous step asked for are kept (the hull cache's rule): a decode
     // is the expensive thing, and a scene that really uses more than that keeps them.
     void Trim();
@@ -145,7 +155,9 @@ public:
     size_t ImageDecodes() const { return m_imageDecodes; }
     size_t FieldCount() const { return m_fields.size(); }
     size_t ImageCount() const { return m_images.size(); }
-    // How many grids were made, ever, by Get or Read (a hit costs none, and a refusal is not one): what a rebuild every step would be counted in.
+    // The grids the debug view holds of its own (the solver's are FieldCount).
+    size_t ViewedCount() const { return m_viewed.size(); }
+    // How many grids were made, ever, by Get, View or Read (a hit costs none, and a refusal is not one): what a rebuild every step would be counted in.
     size_t FieldBuilds() const { return m_fieldBuilds; }
     // The bytes of heights the grids hold.
     uint64_t FieldBytes() const;
@@ -237,6 +249,9 @@ private:
     std::map<Key, Field, KeyLess> m_fields;
     // What Read made when the cache did not hold the grid: one, overwritten by the next, and in no map.
     Heightfield m_scratch;
+    // What View made when the solver did not hold the grid, `lastUsed` in the view's generations and not the solver's.
+    std::map<Key, Field, KeyLess> m_viewed;
+    uint64_t m_viewGeneration{0};
     std::map<ImageKey, Image, ImageKeyLess> m_images;
 
     // Advanced by every Trim; what Image::lastUsed is measured in.

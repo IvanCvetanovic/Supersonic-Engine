@@ -256,7 +256,7 @@ bool boundsOf(entt::registry& registry, entt::entity entity, Bounds& out) {
     case Kind::Heightfield: {
         const auto* authored = registry.try_get<HeightfieldColliderComponent>(entity);
         if (authored == nullptr) return false;
-        const Heightfield* field = HeightfieldCache::For(registry).Get(*authored);
+        const Heightfield* field = HeightfieldCache::For(registry).View(*authored);
         if (field == nullptr || !field->valid()) return false;
         const FieldPlacement placed = placeField(*world);
         const glm::vec3 low = field->LocalMin();
@@ -445,7 +445,7 @@ void emitColliderLines(entt::registry& registry, WorldShapes& shapes, entt::enti
     }
     case Kind::Heightfield: {
         const auto& authored = registry.get<HeightfieldColliderComponent>(entity);
-        if (const Heightfield* field = HeightfieldCache::For(registry).Get(authored)) {
+        if (const Heightfield* field = HeightfieldCache::For(registry).View(authored)) {
             drawHeightfield(shapes, *field, world, settings.heightfieldStride, colour, pass);
         }
         break;
@@ -462,10 +462,10 @@ uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const Debu
     const size_t before = shapes.LineCount();
 
     // Nothing is held across the loops below: the hull and terrain caches' pointers are valid until the next Trim, which the
-    // solver calls at the top of a step, and this runs between steps. The terrain cache is trimmed here as well, because it is
-    // keyed by descriptor and dragging a height slider in the editor makes a new key every frame: the solver's Trim bounds it
-    // in Play, and in edit mode nothing would. A trim drops only past the cache's cap, and then only what the step before did not ask for.
-    HeightfieldCache::For(registry).Trim();
+    // solver calls at the top of a step, and this runs between steps. The terrain cache is asked through View, whose grids are
+    // the view's own when the solver does not hold them, and trimmed by TrimViews: a descriptor that changes every frame (a
+    // height slider dragged in the editor) does not grow it, and looking at terrain is no step of the solver's recency.
+    HeightfieldCache::For(registry).TrimViews();
 
     // The debug view shows what the solver collides as, and an inactive collider is not in the world (core/Activation.hpp).
     const bool anyInactive = Activation::Any(registry);
@@ -499,9 +499,9 @@ uint32_t EmitColliderOf(entt::registry& registry, WorldShapes& shapes, entt::ent
                     classColour(registry, entity, collider.isTrigger, palette), passOf(settings));
         return linesSince(shapes, before);
     }
-    // As EmitColliders does, and for the same reason: the terrain cache is keyed by descriptor, so a tool that draws the selected field every
-    // frame while a height slider is dragged would otherwise grow it without a bound in edit mode, where no solver step trims it.
-    HeightfieldCache::For(registry).Trim();
+    // As EmitColliders does, and for the same reason: a tool that draws the selected field every frame while a height slider is dragged would
+    // otherwise grow the view's grids without a bound.
+    HeightfieldCache::For(registry).TrimViews();
     emitColliderLines(registry, shapes, entity, kind, settings, palette);
     return linesSince(shapes, before);
 }

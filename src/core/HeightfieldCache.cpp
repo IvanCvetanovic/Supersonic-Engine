@@ -153,11 +153,52 @@ const Heightfield* HeightfieldCache::Read(const HeightfieldColliderComponent& co
     return buildInto(collider, shape.sourced, shape.width, shape.depth, m_scratch) ? &m_scratch : nullptr;
 }
 
+const Heightfield* HeightfieldCache::View(const HeightfieldColliderComponent& collider) {
+    const SourceShape shape = shapeOf(collider);
+    if (!CheckNumbers(collider)) return nullptr;
+
+    const KeyView view{collider.sourcePath, shape.sourced ? shape.width : collider.width, shape.sourced ? shape.depth : collider.depth, collider.heightScale,
+                       collider.thickness};
+    auto viewed = m_viewed.find(view);
+    const auto held = m_fields.find(view);
+    if (held != m_fields.end()) {
+        // Nothing is stamped (the view keeps nothing of the solver's alive), and a copy of the view's from before the solver had the grid is let go.
+        if (viewed != m_viewed.end()) m_viewed.erase(viewed);
+        return held->second.grid.valid() ? &held->second.grid : nullptr;
+    }
+    if (viewed == m_viewed.end()) {
+        viewed = m_viewed.emplace(Key{collider.sourcePath, view.width, view.depth, view.heightScale, view.thickness}, Field{}).first;
+        // A grid that cannot be built is kept invalid, as the solver's is: one refusal, not one a frame.
+        buildInto(collider, shape.sourced, shape.width, shape.depth, viewed->second.grid);
+    }
+    viewed->second.lastUsed = m_viewGeneration;
+    return viewed->second.grid.valid() ? &viewed->second.grid : nullptr;
+}
+
+void HeightfieldCache::TrimViews() {
+    ++m_viewGeneration;
+    uint64_t bytes = 0;
+    for (const auto& entry : m_viewed) bytes += static_cast<uint64_t>(entry.second.grid.heights().size()) * sizeof(float);
+    if (m_viewed.size() < kMaxFields && bytes <= kMaxFieldBytes) return;
+    for (auto it = m_viewed.begin(); it != m_viewed.end();) {
+        if (it->second.lastUsed + 1 < m_viewGeneration) it = m_viewed.erase(it);
+        else ++it;
+    }
+}
+
 size_t HeightfieldCache::Invalidate(const std::string& path) {
     size_t dropped = 0;
     for (auto it = m_fields.begin(); it != m_fields.end();) {
         if (it->first.source == path) {
             it = m_fields.erase(it);
+            ++dropped;
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_viewed.begin(); it != m_viewed.end();) {
+        if (it->first.source == path) {
+            it = m_viewed.erase(it);
             ++dropped;
         } else {
             ++it;
