@@ -19,7 +19,8 @@
 # Exit 0: every unit compiled. 1: one did not. 2: usage. 77: NOT CHECKED (no MinGW compiler, or no python3).
 # --selftest is the control, and runs instead of the check: a planted syntax error in the Windows branch of a copy of UdpTransport.cpp must FAIL
 # (the unbroken copy must pass, and the same error planted in its POSIX branch must pass, which is what shows the Windows branch is what is read),
-# and so must a planted error in a header. A gate that cannot fail is the failure this repository has shipped before.
+# and so must a planted error in a header; and a unit with thousands of errors, or thousands of warnings, must still reach the summary with status 1 or 0.
+# A gate that cannot fail is the failure this repository has shipped before.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -45,7 +46,7 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 77
 fi
 [ -n "$db" ] && [ -f "$db" ] || { echo "verify-mingw-syntax: --db <compile_commands.json> is required (configure a tree with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)" >&2; exit 2; }
-vulkan="$(ls -d third_party/Vulkan-Headers-*/include 2>/dev/null | head -n 1)"
+vulkan="$(ls -d third_party/Vulkan-Headers-*/include 2>/dev/null | head -n 1 || true)"
 [ -n "$vulkan" ] || { echo "verify-mingw-syntax: no third_party/Vulkan-Headers-*/include" >&2; exit 2; }
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/verify-mingw-syntax.XXXXXX")"
@@ -125,6 +126,44 @@ if [ "$selftest" -eq 1 ]; then
     else
         echo "control held: a header with a syntax error fails through its unit"
     fi
+    # A LONG report: thousands of errors, and then thousands of warnings and no error, must still reach the last line with status 1 and 0. A pipeline that cuts a long
+    # report with `head` kills the writer with SIGPIPE, which under `set -euo pipefail` ended the check with status 141, the later units uncompiled and no summary. A copy
+    # of this script runs on a small tree of its own.
+    tree="$scratch/tree"
+    mkdir -p "$tree/tools" "$tree/third_party/Vulkan-Headers-stub/include" "$tree/src/core" "$tree/plugins/sample_scripts"
+    self="tools/$(basename "${BASH_SOURCE[0]}")"
+    cp "$self" "$tree/$self"
+    for file in src/core/Log.cpp src/core/AudioMixer.cpp plugins/sample_scripts/SampleScripts.cpp; do
+        echo "int ${file//[^A-Za-z]/_}() { return 0; }" > "$tree/$file"
+    done
+    printf '[{"directory": "%s", "command": "c++ -std=c++20 -c src/core/Log.cpp", "file": "%s/src/core/Log.cpp"}]\n' "$tree" "$tree" > "$tree/db.json"
+    for kind in errors warnings; do
+        {
+            echo '#ifdef _WIN32'
+            echo 'void planted() {'
+            if [ "$kind" = errors ]; then
+                awk 'BEGIN { for (i = 0; i < 3000; ++i) printf "    int e%d = undeclared%d;\n", i, i }'
+            else
+                awk 'BEGIN { for (i = 0; i < 3000; ++i) printf "    int unused%d = %d;\n", i, i }'
+            fi
+            echo '}'
+            echo '#endif'
+        } > "$tree/src/report.cpp"
+        code=0
+        JOBS="$JOBS" bash "$tree/$self" --db "$tree/db.json" > "$scratch/report.out" 2>&1 || code=$?
+        if [ "$kind" = errors ]; then
+            expected=1
+            summary='^mingw: 1 of [0-9]* unit(s) did not compile as Windows code\.'
+        else
+            expected=0
+            summary='^mingw: syntax and semantics only\.'
+        fi
+        if [ "$code" -eq "$expected" ] && grep -q "$summary" "$scratch/report.out"; then
+            echo "control held: a unit with thousands of $kind reaches the summary, status $code"
+        else
+            echo "mingw: CONTROL BROKEN: a unit with thousands of $kind ended with status $code (expected $expected) or without its summary" >&2; broken=1
+        fi
+    done
     [ "$broken" -eq 0 ] || exit 1
     echo "mingw: the controls hold"
     exit 0
@@ -153,7 +192,8 @@ reap() {
             echo "  ok      ${names[$i]}"
         else
             echo "  FAILED  ${names[$i]}"
-            sed 's/^/          /' "$scratch/${names[$i]//\//_}.log" | head -n 30
+            # head reads the file and sed all of head's output: nothing here is cut off while it still writes (see the selftest's long report).
+            head -n 30 "$scratch/${names[$i]//\//_}.log" | sed 's/^/          /'
             failed=$((failed + 1))
         fi
     done
@@ -184,7 +224,7 @@ if [ "${#pids[@]}" -gt 0 ]; then reap; fi
 warnings="$(cat "$scratch"/*.log 2>/dev/null | grep -c 'warning:' || true)"
 if [ "$warnings" -gt 0 ]; then
     echo "  $warnings warning line(s) from MinGW (shown, not failed):"
-    cat "$scratch"/*.log | grep 'warning:' | sed "s|$PWD/||" | sort -u | head -n 20 | sed 's/^/    /'
+    cat "$scratch"/*.log | grep 'warning:' | sed "s|$PWD/||" | sort -u | sed -n '1,20s/^/    /p'
 fi
 if [ "$failed" -ne 0 ]; then
     echo "mingw: $failed of $total unit(s) did not compile as Windows code." >&2
