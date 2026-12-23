@@ -11,7 +11,8 @@ Exact commands for building, testing and running **Supersonic Engine**.
   them Skipped by their own lines, at the Wave 5 tip, 22 December 2026: `kCanonical`, the
   random generator's golden tables and soak constants and the pins S24, S25 and S26
   added are among them; its engine recorded GCC's replay checkpoints on 28 November
-  2026 and again at S8, and the Wave 5 run was the build and ctest, not a replay.
+  2026 and later cards repeated it for the pins they touched, but the Wave 5 run at
+  the merged tip was the build and ctest, not a replay.
   Before 28 November it was "compiles; not run", and S7's pacer wall clock did not
   compile under it until then). libc++, arm64, macOS and Android
   have not run the determinism suites: the table of legs is
