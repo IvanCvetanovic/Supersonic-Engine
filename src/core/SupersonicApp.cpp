@@ -432,6 +432,9 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         prefetch.SetInstaller(PrefetchKind::Mesh, [this](const PrefetchEntryInfo& entry) { m_renderer->GetMeshRegistry().Acquire("", entry.path); });
         prefetch.SetInstaller(PrefetchKind::Texture, [this](const PrefetchEntryInfo& entry) { m_renderer->GetTextureRegistry().Prewarm(entry.path, entry.srgb); });
         prefetch.SetInstaller(PrefetchKind::Clip, [this](const PrefetchEntryInfo& entry) { m_audioEngine->LoadClip(entry.path); });
+        // What a decode was read from, told to the watcher as soon as it is taken: an upload is frames before the swap, nothing names its path until then, and the watcher's first look would
+        // adopt an edit made meanwhile. The sidecars are watched in the editor only, as the sweep does.
+        if (m_manifest.assetWatching) WatchTakenDecodes(prefetch, m_assetWatcher, !m_manifest.isGame);
     }
 
     // The editor's offscreen target registers a texture with the ImGui Vulkan
@@ -896,6 +899,7 @@ SupersonicApp::~SupersonicApp() {
         prefetch.SetInstaller(PrefetchKind::Mesh, nullptr);
         prefetch.SetInstaller(PrefetchKind::Texture, nullptr);
         prefetch.SetInstaller(PrefetchKind::Clip, nullptr);
+        prefetch.SetTakenHook(nullptr);   // holds the app's watcher
         prefetch.SetEnabled(false);
         prefetch.Clear();
     }

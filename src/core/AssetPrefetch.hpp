@@ -81,6 +81,14 @@ struct PrefetchEntryInfo {
     uint64_t sequence{0};  // the order the requests were made in: an installer works in this order
 };
 
+// A decode that was handed over (a Take that answered true): which file it was read from, and the size and time that file had before the worker read it.
+struct TakenDecode {
+    PrefetchKind kind{PrefetchKind::Texture};
+    std::string path;
+    AssetStat read;
+    bool stamped{false};   // false: the file could not be looked at before it was read
+};
+
 class AssetPrefetch {
 public:
     // The process-wide cache.
@@ -115,6 +123,10 @@ public:
     bool TakeImage(const std::string& key, DecodedImage& out);
     bool TakeMesh(const std::string& key, GltfLoader::Scene& out);
     bool TakeClip(const std::string& key, AudioClip& out);
+
+    // Told of every decode that is handed over, after the Take that hands it over, on the thread that took and outside the cache's lock. Nothing by default; ResetForTest removes it.
+    using TakenHook = std::function<void(const TakenDecode&)>;
+    void SetTakenHook(TakenHook hook);
 
     // The entries of one kind, in request order.
     std::vector<PrefetchEntryInfo> Entries(PrefetchKind kind) const;
@@ -210,7 +222,13 @@ private:
     uint64_t m_epoch{0};
     Counts m_counts;
     Installer m_installers[3];
+    TakenHook m_takenHook;
     std::map<MapKey, std::shared_ptr<Entry>> m_entries;
 };
+
+// Watches every file a decode is taken from, from the state the decode read (AssetWatcher::WatchFrom). The asset then sits in a registry or in the audio engine while no component may name its
+// path for a long time (a prepared level's assets are uploaded frames before the swap), so an edit made meanwhile would be adopted by the watcher's first look and never read again. `meta`: also a
+// picture's `.meta` sidecar, which the registry reads just after the take. The hook holds `watcher`: remove it (SetTakenHook(nullptr)) before the watcher goes.
+void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta);
 
 } // namespace Supersonic

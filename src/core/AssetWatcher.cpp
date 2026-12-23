@@ -122,6 +122,20 @@ void AssetWatcher::Watch(const std::string& path) {
     m_watched.emplace(path, entry);
 }
 
+void AssetWatcher::WatchFrom(const std::string& path, const AssetStat& read, bool present) {
+    if (path.empty()) return;
+    if (m_watched.find(path) != m_watched.end()) return;
+
+    const double now = m_clock();
+    Entry entry{};
+    // The baseline is what the caller's data was read from: a look that finds anything else is a change, and the two looks that settle it are the same as for any other.
+    entry.present = present;
+    if (present) entry.confirmed = read;
+    entry.origin = now + m_options.interval * (1.0 + phaseOfNextWatch());
+    entry.nextDue = m_options.interval > 0.0 ? entry.origin : now;
+    m_watched.emplace(path, entry);
+}
+
 size_t AssetWatcher::watchFilesOf(const std::string& directory, const std::string& extension) {
     size_t added = 0;
     for (const std::string& file : m_list(directory, extension)) {

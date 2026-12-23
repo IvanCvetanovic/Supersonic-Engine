@@ -7,11 +7,13 @@
 
 #include "TestHarness.hpp"
 #include "core/AssetPrefetch.hpp"
+#include "core/AssetWatcher.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/JobSystem.hpp"
 #include "core/Log.hpp"
 #include "core/SceneManager.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -798,6 +800,150 @@ static void testLoadClipReadsAClipThatWasEditedSinceItsDecode() {
     fs::remove_all(root, ignored);
 }
 
+static void testEveryDecodeHandedOverIsReportedWithTheFileItWasReadFrom() {
+    JobSystem::Shutdown();
+    const fs::path root = scratch();
+    const std::string path = (root / "floor.png").generic_string();
+    writeBytes(path, "AAAA");
+    AssetStat before{};
+    CHECK(StatAssetFile(path, before));
+    freshPrefetch();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    Calls calls;
+    cache.SetDecoders(fileImages(calls));
+    std::vector<TakenDecode> told;
+    cache.SetTakenHook([&](const TakenDecode& taken) { told.push_back(taken); });
+    const std::string key = AssetPrefetch::TextureKey(path, true);
+
+    DecodedImage image;
+    CHECK(!cache.TakeImage(key, image));
+    CHECK(cache.RequestTexture(path, true));
+    CHECK(cache.TakeImage(key, image));
+    CHECK_MSG(told.size() == 1, "a miss reports nothing and a hit one: " + std::to_string(told.size()));
+    CHECK_MSG(told.size() == 1 && told[0].kind == PrefetchKind::Texture && told[0].path == path && told[0].stamped && told[0].read == before,
+              "the kind, the path and the state of the file the decode read");
+    CHECK(!cache.TakeImage(key, image));
+    CHECK_MSG(told.size() == 1, "taken already: nothing");
+
+    // A decode of a file that changed under it is not handed over, so it is not reported.
+    CHECK(cache.RequestTexture(path, true));
+    writeBytes(path, "BBBBBBBB");
+    CHECK(!cache.TakeImage(key, image));
+    CHECK_MSG(told.size() == 1, "a stale decode is not reported");
+
+    // A failed one neither.
+    PrefetchDecoders failing = countingImages(calls, nullptr, false);
+    cache.SetDecoders(failing);
+    CHECK(cache.RequestTexture("tex/broken.png", true));
+    CHECK(!cache.TakeImage(AssetPrefetch::TextureKey("tex/broken.png", true), image));
+    CHECK_MSG(told.size() == 1, "a failed decode is not reported");
+
+    // The hook can be removed, and ResetForTest removes it.
+    cache.SetDecoders(fileImages(calls));
+    cache.SetTakenHook(nullptr);
+    CHECK(cache.RequestTexture(path, true) && cache.TakeImage(key, image));
+    CHECK_EQ(told.size(), size_t{1});
+    cache.SetTakenHook([&](const TakenDecode& taken) { told.push_back(taken); });
+    cache.ResetForTest();
+    cache.SetEnabled(true);
+    cache.SetDecoders(fileImages(calls));
+    CHECK(cache.RequestTexture(path, true) && cache.TakeImage(key, image));
+    CHECK_MSG(told.size() == 1, "and ResetForTest removes it");
+    cache.ResetForTest();
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+// The app's own wiring, on a fake clock: WatchTakenDecodes, then whatever is uploaded. The upload is frames before the swap, and until the swap nothing names the file, so the watcher's first
+// look used to adopt an edit made meanwhile and the old asset stayed until the next one.
+static void testAClipEditedAfterItsUploadAndBeforeTheSwapIsReadAgain() {
+    JobSystem::Shutdown();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.ResetForTest();
+    cache.SetEnabled(true);
+    const fs::path root = scratch();
+    writeWav(root / "edited.wav", 1000);
+    writeWav(root / "kept.wav", 1000);
+    const std::string edited = (root / "edited.wav").generic_string();
+    const std::string kept = (root / "kept.wav").generic_string();
+    AudioEngineOptions options;
+    options.headless = true;
+    options.sampleRate = 22050;
+    AudioEngine engine(options);
+
+    double now = 100.0;
+    AssetWatcher watcher;
+    watcher.SetClock([&now] { return now; });
+    std::vector<std::string> fired;
+    watcher.SetCallback([&](const std::string& path) {
+        fired.push_back(path);
+        engine.UnloadClip(path);   // what the app's reload does for a clip (AudioSystem::ReloadClip)
+    });
+    WatchTakenDecodes(cache, watcher, true);
+    cache.SetInstaller(PrefetchKind::Clip, [&engine](const PrefetchEntryInfo& info) { engine.LoadClip(info.path); });
+
+    CHECK(cache.RequestClip(edited) && cache.RequestClip(kept));
+    CHECK_EQ(cache.InstallReady(4), size_t{2});
+    const AudioClip* old = engine.LoadClip(edited);
+    CHECK_MSG(old != nullptr && old->pcm.size() == 2000, "the upload holds the 1000 frames the decode read");
+
+    writeWav(root / "edited.wav", 600);   // a designer saves the file while the loading screen is up
+    watcher.Watch(edited);                // the swap: the sweep names every path of the new scene
+    watcher.Watch(kept);
+    for (int i = 0; i < 400; ++i) { now += 0.05; watcher.Poll(); }
+    CHECK_MSG(fired.size() == 1 && fired[0] == edited, "the edited file is reported once and the other never: " + std::to_string(fired.size()));
+    const AudioClip* clip = engine.LoadClip(edited);
+    CHECK_MSG(clip != nullptr && clip->pcm.size() == 1200, "and what the engine holds now is the file (600 frames)");
+    cache.ResetForTest();
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+static void testAPictureAndItsSidecarAreWatchedFromTheTake() {
+    JobSystem::Shutdown();
+    const fs::path root = scratch();
+    const std::string picture = (root / "wall.png").generic_string();
+    const std::string model = (root / "crate.glb").generic_string();
+    writeBytes(picture, "AAAA");
+    writeBytes(model, "glb");
+    for (const bool meta : {true, false}) {
+        writeBytes(picture, "AAAA");
+        std::error_code ignored;
+        fs::remove(picture + ".meta", ignored);
+        freshPrefetch();
+        AssetPrefetch& cache = AssetPrefetch::Get();
+        Calls calls;
+        cache.SetDecoders(fileImages(calls));
+        PrefetchDecoders meshes;
+        meshes.mesh = [](const std::string&, GltfLoader::Scene& out) { out.ok = true; return true; };
+        cache.SetDecoders(meshes);
+        double now = 100.0;
+        AssetWatcher watcher;
+        watcher.SetClock([&now] { return now; });
+        std::vector<std::string> fired;
+        watcher.SetCallback([&](const std::string& path) { fired.push_back(path); });
+        WatchTakenDecodes(cache, watcher, meta);
+
+        DecodedImage image;
+        GltfLoader::Scene scene;
+        CHECK(cache.RequestTexture(picture, true) && cache.RequestMesh(model));
+        CHECK(cache.TakeImage(AssetPrefetch::TextureKey(picture, true), image));
+        CHECK(cache.TakeMesh(AssetPrefetch::MeshKey(model), scene));
+        CHECK_MSG(watcher.WatchedCount() == (meta ? size_t{3} : size_t{2}), std::string("the picture, the model") + (meta ? " and the picture's .meta" : "") + ": " + std::to_string(watcher.WatchedCount()));
+
+        writeBytes(picture, "BBBBBBBB");              // after the take, before anything names the path
+        writeBytes(picture + ".meta", "wrap=clamp");  // and the sidecar, which the registry had already read
+        for (int i = 0; i < 400; ++i) { now += 0.05; watcher.Poll(); }
+        const std::vector<std::string> expected = meta ? std::vector<std::string>{picture, picture + ".meta"} : std::vector<std::string>{picture};
+        std::vector<std::string> seen = fired;
+        std::sort(seen.begin(), seen.end());
+        CHECK_MSG(seen == expected, std::string(meta ? "with" : "without") + " the sidecar: " + std::to_string(fired.size()) + " fired");
+        cache.ResetForTest();
+    }
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
 // AudioEngine::LoadClip is the one consumer that needs no device.
 static void testLoadClipTakesAPrefetchedClipAndLogsWhatItAlwaysLogged() {
     JobSystem::Shutdown();
@@ -1068,10 +1214,13 @@ static void runTests() {
     testAFileEditedWhileAWorkerDecodesItIsSeenAtTheTake();
     testTheInstallerNeverUploadsAStaleDecodeAndItIsDecodedAgain();
     testLoadClipReadsAClipThatWasEditedSinceItsDecode();
+    testEveryDecodeHandedOverIsReportedWithTheFileItWasReadFrom();
+    testAClipEditedAfterItsUploadAndBeforeTheSwapIsReadAgain();
+    testAPictureAndItsSidecarAreWatchedFromTheTake();
     testInstallReadyWorksInAFixedOrderAndStopsAtTheBudget();
     testInstallReadyOnlyOffersReadyEntriesAndNeverOffersOneTwice();
     testAKindWithNoInstallerIsLeftAlone();
     testTheSceneManagerPrewarmsAndAgesTheCacheAtEachSuccessfulLoad();
 }
 
-TEST_MAIN("test_assetprefetch", 251)
+TEST_MAIN("test_assetprefetch", 284)

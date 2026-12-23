@@ -9,6 +9,8 @@
 
 #include <stb_image.h>
 
+#include "core/AssetDatabase.hpp"
+
 namespace Supersonic {
 
 namespace {
@@ -208,27 +210,35 @@ bool AssetPrefetch::take(PrefetchKind kind, const std::string& key, const std::f
         handle.Wait();
     }
 
-    std::lock_guard<std::mutex> lock(m_mutex);
-    PrefetchState state = entry->state.load(std::memory_order_acquire);
-    if (state == PrefetchState::Pending && handle.IsDone()) {
-        // The job ended without reaching its store (it cannot, today: the decoder's exceptions are caught inside it). Never leave an entry Pending for ever.
-        entry->state.store(PrefetchState::Failed, std::memory_order_release);
-        state = PrefetchState::Failed;
+    TakenHook hook;
+    TakenDecode taken;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        PrefetchState state = entry->state.load(std::memory_order_acquire);
+        if (state == PrefetchState::Pending && handle.IsDone()) {
+            // The job ended without reaching its store (it cannot, today: the decoder's exceptions are caught inside it). Never leave an entry Pending for ever.
+            entry->state.store(PrefetchState::Failed, std::memory_order_release);
+            state = PrefetchState::Failed;
+        }
+        if (state != PrefetchState::Ready) {
+            ++m_counts.misses;
+            return false;
+        }
+        if (stale(*entry)) {
+            // The file was written since the worker read it: the decode is of bytes that are gone. Released, and the caller reads the file.
+            if (const auto found = m_entries.find(MapKey{kind, key}); found != m_entries.end() && found->second == entry) releaseLocked(found);
+            ++m_counts.misses;
+            return false;
+        }
+        moveOut(*entry);
+        entry->state.store(PrefetchState::Installed, std::memory_order_release);
+        ++m_counts.hits;
+        if (waited) ++m_counts.waited;
+        hook = m_takenHook;
+        if (hook) taken = TakenDecode{kind, entry->path, entry->stamp, entry->stamped};
     }
-    if (state != PrefetchState::Ready) {
-        ++m_counts.misses;
-        return false;
-    }
-    if (stale(*entry)) {
-        // The file was written since the worker read it: the decode is of bytes that are gone. Released, and the caller reads the file.
-        if (const auto found = m_entries.find(MapKey{kind, key}); found != m_entries.end() && found->second == entry) releaseLocked(found);
-        ++m_counts.misses;
-        return false;
-    }
-    moveOut(*entry);
-    entry->state.store(PrefetchState::Installed, std::memory_order_release);
-    ++m_counts.hits;
-    if (waited) ++m_counts.waited;
+    // Outside the lock: the hook is the caller's and may take or request in turn.
+    if (hook) hook(taken);
     return true;
 }
 
@@ -331,6 +341,19 @@ void AssetPrefetch::Keep(PrefetchKind kind, const std::string& key) {
     if (found != m_entries.end()) found->second->epoch = m_epoch;
 }
 
+void AssetPrefetch::SetTakenHook(TakenHook hook) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_takenHook = std::move(hook);
+}
+
+void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta) {
+    cache.SetTakenHook([&watcher, meta](const TakenDecode& taken) {
+        watcher.WatchFrom(taken.path, taken.read, taken.stamped);
+        // The sidecar is read by the registry just after this, so its state now is what the upload is made from.
+        if (meta && taken.kind == PrefetchKind::Texture) watcher.Watch(AssetDatabase::MetaPathFor(taken.path));
+    });
+}
+
 void AssetPrefetch::SetInstaller(PrefetchKind kind, Installer installer) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_installers[static_cast<size_t>(kind)] = std::move(installer);
@@ -414,6 +437,7 @@ void AssetPrefetch::ResetForTest() {
     m_enabled = false;
     m_decoders = PrefetchDecoders{};
     for (Installer& installer : m_installers) installer = nullptr;
+    m_takenHook = nullptr;
     m_entries.clear();
     m_sequence = 0;
     m_epoch = 0;

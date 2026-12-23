@@ -80,6 +80,11 @@ public:
     // was already on disk does not fire a spurious reload on the first poll.
     void Watch(const std::string& path);
 
+    // Starts watching a path from the state its data was READ from, not from the file as it is now, for data that is held before anything has told the watcher about the file (the decode cache's
+    // uploads: core/AssetPrefetch.hpp, WatchTakenDecodes). A file that is no longer what it was read as is then a change the next looks see and fire, where Watch would adopt the new state and say
+    // nothing until the next edit. `present` false: it could not be looked at before it was read, so it fires when it can. A path already watched is left as it is.
+    void WatchFrom(const std::string& path, const AssetStat& read, bool present);
+
     void Forget(const std::string& path);
     void Clear();
 
