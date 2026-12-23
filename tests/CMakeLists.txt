@@ -528,6 +528,23 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: THE ADDITIVE REPLAY HOST (X4): the engine with one layer that loads and unloads additive scenes at fixed ticks, so that a recording of a world holding them can be made, replayed and pinned
+# (tools/check.sh replay through its window, headless through RunHeadless).
+add_executable(additive_replay_host additive_replay_host.cpp)
+target_link_libraries(additive_replay_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(additive_replay_host PRIVATE /W4)
+else()
+    target_compile_options(additive_replay_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(additive_replay_host PRIVATE /WX)
+    else()
+        target_compile_options(additive_replay_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: THE NET PEER HOST (S26, round 3, step 6): RunHeadless with the layers a lockstep game's main would push, a real UDP socket on 127.0.0.1, a wall clock, the handshake and a
 # LockstepSession (tests/NetPeer.hpp is the glue), so that tools/verify-net-udp.sh can run two PROCESSES of it and compare every tick's hash. Needs no display and no device; says NOT CHECKED (exit 77)
 # where no UDP socket can be opened. Links no Vulkan loader.

@@ -1068,7 +1068,9 @@ that reseeds mid-run does it from simulation state, which a replay reproduces.
 `tools/check.sh replay` also pins SignalDemo's four checkpoints (`0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573`,
 recorded in the S6 handoff), AnimationDemo's (S18: `0:3740b5914b8c3b26,60:7d5a48786bb87b20,120:6b512592ded1e53d,180:ae041befe60bf23f`, recorded at the commit that added the scene by
 `SupersonicHeadless` and the windowed app, plain and as a packaged game, with its two controls caught: a scene whose scripts tween, read sprite events and restart a flipbook) and the parented and interpolated worlds of the simulation corpus (K9 to K12, below); adding a pin is not
-re-pinning one, and the values are what the app recorded BEFORE its tick loop moved. **A step that has nowhere to open a window now
+re-pinning one, and the values are what the app recorded BEFORE its tick loop moved. `replay` and `headless` also pin a world that holds ADDITIVE scenes (`PIN_ADDITIVE`, after X4):
+`tests/additive_replay_host.cpp`, the engine (with `--headless`, `SupersonicHeadless`) plus a layer that loads `tests/smoke/additive_room.scene` beside `tests/smoke/additive_base.scene` twice and unloads
+one, with a control (`SUPERSONIC_ADDITIVE_OFF=1`, the layer off) that must be refused for its checkpoints. Recorded on GCC 13.3, Linux x64; MSVC, Clang and a second CPU have not run it. **A step that has nowhere to open a window now
 says NOT CHECKED, not "skipping"**, and `SUPERSONIC_REQUIRE_DISPLAY=1` (the same idea as `SUPERSONIC_REQUIRE_DEVICE`) makes that a
 FAILURE of `replay`, `frames`, `device`, `fixtures` and `speed`: every HU17 gate runs with it set, so a gate that could not run cannot
 read as one that passed.

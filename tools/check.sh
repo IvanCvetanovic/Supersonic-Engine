@@ -122,12 +122,12 @@
 # a check that silently did not run reads like one that passed), and with
 # SUPERSONIC_REQUIRE_DISPLAY=1 it FAILS instead, as the header above says. Not in the default set: it is
 # the slowest step by far on a software device. Run it before pushing anything
-# that touches the tick loop, the state hash or the recording format (AGENTS.md).
+# that touches the tick loop, the state hash or the recording format (AGENTS.md). It also runs X4's additive world through tests/additive_replay_host.cpp (PIN_ADDITIVE), with its control.
 #
 # headless (HU17, C7) is the claim that the window-less run reproduces the pins and is what it says it is, and it needs no display, no Vulkan device and no
 # window: that is the point of it, and the one claim of the card's that survives a box where `replay` says NOT CHECKED. It builds SupersonicHeadless, the
 # headless trace host (tests/sim_trace_headless.cpp), headless_probe_host, test_simdriver, SupersonicEngine and the sample plugin in the Release tree, then runs
-# (1) tools/verify-replay.sh --headless over MainScene, TimeStutter, RandomWalk, SignalDemo, AnimationDemo, CameraFollowDemo and S19's LevelSwitchReplace and LevelSwitchSwitch with the pins of `replay`, plain and as a packaged game, and over K9 to
+# (1) tools/verify-replay.sh --headless over MainScene, TimeStutter, RandomWalk, SignalDemo, AnimationDemo, CameraFollowDemo and S19's LevelSwitchReplace and LevelSwitchSwitch with the pins of `replay`, plain and as a packaged game, over X4's additive world through additive_replay_host, and over K9 to
 # K12 through sim_trace_headless with theirs, each with the last-checkpoint and the mid-run controls the script carries; (2) tools/verify-headless-two-process.sh
 # (two runs started together beside one plugin: both exit 0 with one hash and no *.loaded* file appears at any poll, with its controls); (3)
 # tools/verify-headless-exit-table.sh (the status and the stderr line of every row of the exit-code table, SupersonicEngine --headless's included, read off real
@@ -211,6 +211,29 @@ PIN_CAMERAFOLLOWDEMO=0:b086263be8971b01,60:a7b1991c1bbadc19,120:6f790cded9ba06e6
 # engine, plain and packaged.
 PIN_LEVELSWITCH_REPLACE=0:778181e9889a5038,60:2ba59b0c53c171dd,120:8c21c6666af3c9ab,180:1404df547295f773
 PIN_LEVELSWITCH_SWITCH=0:3ad44278a1ca074e,60:b0f8d495dddec4eb,120:adcf7618ebd2a6e1,180:6c61ab72550d04e9
+# X4's additive scenes, ADDED beside the eight above (adding a pin is not re-pinning one): tests/smoke/additive_base.scene (a floor, three crates) run by tests/additive_replay_host.cpp, whose layer loads
+# tests/smoke/additive_room.scene beside it at tick 10, again as a second scene at tick 50, unloads the first at tick 90 and loads it once more at tick 100, so every checkpoint after the first holds
+# the members of two additive scenes. Recorded and reproduced through the host, windowed (plain) and headless (plain and packaged), on GCC 13.3, Linux x64.
+PIN_ADDITIVE=0:083d70bf3c8e7d6e,60:77119c59a2559296,120:c9a01297673f4c7f,180:1ffafe5933c604d4
+
+# The pinned world that holds additive scenes (X4): the host above, and THE CONTROL that the pin holds what the loads and unloads did, which is the same program with its layer switched off
+# (SUPERSONIC_ADDITIVE_OFF=1) and must be refused for not being the pinned checkpoints, not for anything else. Extra arguments (--headless, --packaged) go to verify-replay.sh.
+verify_additive_pin() {   # <program> [verify-replay.sh flags...]
+    local host="$1"; shift
+    local common=("$@" --exe "$host" --scene tests/smoke/additive_base.scene --window 320x180 --expect-checkpoints "$PIN_ADDITIVE")
+    bash tools/verify-replay.sh "${common[@]}"
+    local log code=0
+    log="$(mktemp)"
+    bash tools/verify-replay.sh "${common[@]}" --env SUPERSONIC_ADDITIVE_OFF=1 >"$log" 2>&1 || code=$?
+    if [ "$code" -eq 0 ] || ! grep -qF "The recorded checkpoints are not the pinned ones." "$log"; then
+        cat "$log"
+        echo "additive pin: CONTROL BROKEN (exit $code): the run with no additive load or unload did not fail for its checkpoints, so the pin does not hold them." >&2
+        rm -f "$log"
+        return 1
+    fi
+    echo "     control: with the additive layer off the checkpoints are not the pinned ones, as they must not be."
+    rm -f "$log"
+}
 
 # The seven pinned worlds of HU17's corpus (K9 to K12 of tests/trace/corpus.txt) through ONE program: the windowed trace host or the headless one. The parented
 # collider under a moving parent, the interpolated worlds and the final hash of the drawn pose: what no pinned scene above reaches (see check_replay). Every
@@ -1282,7 +1305,7 @@ check_replay() {
     # plugin the TimeStutter scene's conductor is registered by (the engine loads it from beside its own binary;
     # verify-replay.sh refuses a run that names a script nobody registered, as NOT CHECKED).
     # And the trace host (tests/sim_trace_host.cpp) the corpus's pins below are recorded through, with the plugin copied beside it.
-    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host GameScripts sim_trace_host
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host GameScripts sim_trace_host additive_replay_host
 
     # A window needs a display. The verifier wraps the engine in xvfb-run when
     # there is no DISPLAY on Linux; with neither there is nothing to run it on,
@@ -1336,6 +1359,8 @@ check_replay() {
         --expect-checkpoints "$PIN_LEVELSWITCH_REPLACE"
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/LevelSwitchSwitch.scene --window 320x180 \
         --expect-checkpoints "$PIN_LEVELSWITCH_SWITCH"
+    #   ADDITIVE SCENES, 180 frames (X4): a world that holds two additive scenes and unloads one, recorded and replayed (the `load <tick> additive` and `unload` lines) through tests/additive_replay_host.cpp.
+    verify_additive_pin "$BUILD_ROOT/release/tests/additive_replay_host"
     #   THE PARENT CACHE AND THE DRAWN POSE (HU17 H1 and H3), which no pinned scene above reaches: a parented collider under a
     #   moving parent reads the world matrix the PREVIOUS FRAME left, and a final checkpoint of an interpolated world hashes the
     #   DRAWN pose. Recorded through the trace host (tests/sim_trace_host.cpp, which adds the runtime-only interpolation
@@ -1367,7 +1392,7 @@ check_headless() {
     # (the engine, the headless host and the plugin are all written to the root of the tree, so the plugin is where they find it).
     configure_and_build "$BUILD_ROOT/release" "SupersonicHeadless" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
-    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target SupersonicEngine GameScripts sim_trace_headless headless_probe_host test_simdriver
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target SupersonicEngine GameScripts sim_trace_headless headless_probe_host test_simdriver additive_replay_host
 
     local tree="$BUILD_ROOT/release" hl="$BUILD_ROOT/release/SupersonicHeadless"
 
@@ -1385,6 +1410,7 @@ check_headless() {
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/CameraFollowDemo.scene --expect-checkpoints "$PIN_CAMERAFOLLOWDEMO"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/LevelSwitchReplace.scene --expect-checkpoints "$PIN_LEVELSWITCH_REPLACE"
         bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/LevelSwitchSwitch.scene --expect-checkpoints "$PIN_LEVELSWITCH_SWITCH"
+        verify_additive_pin "$tree/tests/additive_replay_host" --headless $mode
     done
     # The corpus's seven pinned worlds (K9 to K12): the parented collider and the interpolated worlds, through the headless trace host.
     verify_corpus_pins "$tree/tests/sim_trace_headless" --headless
