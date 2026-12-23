@@ -358,8 +358,8 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block) and 14.16 (S19's globals block); they are filed in the history above; the rest
- * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block) and 14.16 (S19's globals block); they are filed in the history above, and no further minor
+ * is assigned. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
  * units belong to the card that appends them, and are filed in the history above when it does. A
@@ -411,7 +411,8 @@
  *                       events drive it without a script: an event named `fx:<prefab>` plays an effect and `cue:<cue>` sounds a cue (core/AnimationFeedback.hpp), which is the engine's, not a slot.
  *  14.16 [S19] LANDED   the globals block (named numbers and strings that outlive a level, a scene load that says Replace or Switch, and whether the last load failed), a new block after the
  *                       effects block; see the 14.16 entry above.
- *  next [S20]           queued save and load requests (they take the next free minor when they land).
+ *  [S20] NO MINOR       S20 (save-game and player settings) took none: a slot is written and restored by a game's C++ layer
+ *                       (core/SaveGame.hpp). A script-facing save or load waits for a game that needs it, and takes the next free minor then.
  * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
