@@ -4955,8 +4955,9 @@ The tick is **twenty named steps in a fixed order** (a step may be two or three 
 in the tick it acts names the step, and never a line of `SupersonicApp.cpp` (the tick is not there any more, and every line number older than HU17 describes nothing).
 S1's "tracker before layers" was an edit that moved `tracker` above `layers` AND `contacts-fold` with it (the tracker reads `m_contacts`, which holds only the substeps before the last until `contacts-fold` has
 appended the last one: `tracker` moved alone is fed a list without the last substep, an empty one at one substep a tick; `debug-contacts` went with them so the debug view keeps seeing the
-whole list), made in the commit that says so; S19's replay lines and S26's other input source edit `input-phase`
-(`RecordingSession::Step`, whose end-of-replay rule is one function, `RecordingSession::ReplayExhausted`); S6's events are `events-begin` and `events-end`; S7's dial is
+whole list), made in the commit that says so; S26's other input source is in `input-phase`
+(`RecordingSession::Step`, whose end-of-replay rule is one function, `RecordingSession::ReplayExhausted`); S19's load lines are written and compared at frame scope, where the load is
+applied (`SimulationDriver::ApplyPendingSceneLoad`), and `input-phase` only reports a listed load that the run never made; S6's events are `events-begin` and `events-end`; S7's dial is
 `plan` and `pace`; S11 and S22a name theirs the same way. The table is held to the code by `tools/verify-tick-steps.sh` (run by `tools/check.sh docs`, with its own
 controls): every row of THIS section has to be the only row of its name, each statement it quotes has to be on exactly one line of `SimulationDriver::Simulate` once its
 comments are removed (`//`, `/* */` and `#if 0` count as comments), the statements have to be found in the order of the rows, and every top-level statement of the tick's
