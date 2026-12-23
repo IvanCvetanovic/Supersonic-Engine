@@ -2114,12 +2114,7 @@ void SupersonicApp::Run() {
         if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();
         m_dragDropWasActive = dragDropActive;
         // A scene load (the file, Play's Stop, an undo: every one bumps SceneGeneration) names new paths all at once.
-        const auto* sceneGeneration = m_registry.ctx().find<const SceneGeneration>();
-        const uint64_t sceneNow = sceneGeneration ? sceneGeneration->value : 0;
-        if (sceneNow != m_sweptSceneGeneration) {
-            m_sweptSceneGeneration = sceneNow;
-            m_assetSweepPacer.Request();
-        }
+        if (m_sweepSignal.Moved(m_registry)) m_assetSweepPacer.Request();
         if (m_manifest.assetWatching && m_assetSweepPacer.Due()) {
             SUPERSONIC_PROFILE(AssetWatch);
             // One table of every path a scene can hold (core/AssetRefs.hpp), which the rename repointer reads too. The list that was here, written out

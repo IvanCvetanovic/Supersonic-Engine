@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### X4 and S31 seam: an additive load or unload asks the asset watcher to sweep at once (`AssetRefs::SweepSignal`)    the commit that carries this entry, 23 December 2026
+Level:      Behaviour (only for a game that loads or unloads scenes additively with the asset watcher on), Compile (additive: one struct in `core/AssetRefs.hpp`).
+Changed:    The frame's watch sweep (`AssetWatcher` is told every path of the registry on the first frame, every eighth after it, after a primary load and when a drag-drop ends) was not asked for by an additive load or unload, which bump no `SceneGeneration` by design, so the files an additive scene brought were watched up to eight frames late. The trigger is now a second thing the sweep reads: the count of additive operations (`LoadedScenes::operations`) beside `SceneGeneration`. An additive load or unload still bumps no generation, publishes no `SceneLoadInfo` and calls no `OnSceneChanged`; nothing in a scene, a hash, a recording or a picture moves.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) is on this machine, and neither calls the additive functions yet; read from the engine, not run.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release, SUPERSONIC_WERROR); the app's own frame is not driven by any suite, so the signal is tested and its one call in `SupersonicApp::Run` is read. No game suite run.
+
 ### X4 follow-up: a file edited between a `Prepare`'s decode and the swap is read again (`AssetPrefetch`; new `StatAssetFile` in `core/AssetWatcher.hpp`)    the commit that carries this entry, 23 December 2026
 Level:      Behaviour (development only: a shipped game's files do not change).
 Changed:    Each entry of the decode cache keeps the size and modification time its file had before the worker read it. A `Take` (and `InstallReady`, before it offers an entry) compares them with the file now: a difference is a miss, the entry is released, and the consumer reads the file itself (`InstallReady` asks a worker to read it again and offers it at a later call). This closes the limit recorded below under "X4, a known limit found at the merge": a picture, model or clip of a prepared level edited before the swap used to be installed from the old decode and not reloaded until the next edit. Only the named file is looked at (not a `.gltf`'s external buffers or pictures), and an edit that leaves the size and the time as they were is not seen. `AssetWatcher`'s default stat is now the free function `StatAssetFile`.

@@ -8,6 +8,8 @@
 #include "core/Activation.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/AssetPrefetch.hpp"
+#include "core/AssetRefs.hpp"
+#include "core/AssetWatcher.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -153,6 +155,47 @@ uint64_t operationsOf(const entt::registry& registry) {
 }
 
 } // namespace
+
+// ---- the frame's watch sweep ------------------------------------------------------------------------------------------------------------------------
+//
+// The app sweeps the registry for paths to watch every eighth frame and at once when a scene names new files all at once (AssetSweepPacer, AssetRefs::SweepSignal): a primary load, and an additive
+// load, which bumps no SceneGeneration by design.
+
+static void testTheWatchSweepIsAskedForAtOnceAfterAnAdditiveLoadAndItsNewPathsAreWatched() {
+    const std::string text = sceneText(
+        [](entt::registry& r) {
+            const entt::entity wall = make(r, "Wall");
+            r.emplace<MeshComponent>(wall).filePath = "x4/sweep/wall.glb";
+        },
+        true);
+    entt::registry registry;
+    primaryWorld(registry);
+    AssetRefs::SweepSignal signal;
+    AssetWatcher watcher;
+    watcher.SetStatFunction([](const std::string&, AssetStat&) { return true; });
+    const auto watchedAfterASweep = [&] {
+        AssetRefs::WatchAll(registry, watcher, AssetRefs::WatchPolicy{});
+        return watcher.WatchedCount();
+    };
+
+    CHECK_MSG(!signal.Moved(registry), "a world that has loaded nothing asks for nothing");
+    CHECK(watchedAfterASweep() == 0);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, text, 1, "sweep.scene").ok);
+    CHECK_MSG(signal.Moved(registry), "an additive load asks for a sweep at once");
+    CHECK_MSG(watchedAfterASweep() == 1, "and the sweep names the path it brought");
+    CHECK_MSG(!signal.Moved(registry), "once");
+
+    CHECK(SceneMembership::Unload(registry, 1).ok);
+    CHECK_MSG(signal.Moved(registry), "an unload asks too");
+    CHECK_MSG(!signal.Moved(registry), "once");
+
+    CHECK(SceneSerializer::DeserializeFromString(registry, sceneA(true)).ok);
+    CHECK_MSG(signal.Moved(registry), "a primary load alone moves it: SceneGeneration, with no additive operation");
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, text, 2, "sweep.scene").ok);
+    CHECK(SceneSerializer::DeserializeFromString(registry, sceneA(true)).ok);
+    CHECK_MSG(signal.Moved(registry), "a primary load, after an additive one: one change seen");
+    CHECK_MSG(!signal.Moved(registry), "and no second one for the additive scenes it forgot");
+}
 
 // ---- the load itself --------------------------------------------------------------------------------------------------------------------------------
 
@@ -1657,6 +1700,7 @@ static void runTests() {
     testTheHashSeesAnAdditiveSceneAndAWorldThatNeverUsedOneHashesAsItAlwaysDid();
     testAFilesOwnIdComesBackWhenNobodyHoldsItAndOnlyTheCountersNumbersAreNeverGivenTwice();
     testTheHashSeesTheIdAndTheEntityCountOfEveryLoadedScene();
+    testTheWatchSweepIsAskedForAtOnceAfterAnAdditiveLoadAndItsNewPathsAreWatched();
 
     // X4, step 5.
     testPrepareReadsTheScenesAssetsAheadUnderTheKeysTheRegistriesUse();
@@ -1685,6 +1729,6 @@ static void runTests() {
     testAnAdditiveLoadThatWouldTakeTheWorldPastTheEntityLimitIsRefusedAndChangesNothing();
 }
 
-// The floor is the count, 401 checks (381 before the merge cases of S20 and X4: 396 with the restore case, and the world-size case of the integration review makes 401) (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305, the review pass's first cases 347 and the cases its mutants and sweeps asked
-// for the rest): nothing here depends on a device, a plugin or the machine, so every configuration reaches it (measured on GCC 13.3, Release).
-TEST_MAIN("test_sceneload", 401)
+// The floor is the count, 416 checks (381 before the merge cases of S20 and X4: 396 with the restore case, and the world-size case of the integration review makes 401) (GCC 13.3, Release; 190 after step 1, the cases of steps 3 to 5 make 305, the review pass's first cases 347 and the cases its mutants and sweeps asked
+// for the rest; the watch sweep after an additive load and unload, and a primary load alone, makes 15 more, 416): nothing here depends on a device, a plugin or the machine, so every configuration reaches it (measured on GCC 13.3, Release).
+TEST_MAIN("test_sceneload", 416)

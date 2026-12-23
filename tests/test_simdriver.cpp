@@ -9645,7 +9645,8 @@ void testTheEditorsAssetWatchingIsWiredTheWayTheCardSays() {
     CHECK_MSG(once(run, "if (m_manifest.assetWatching && m_assetSweepPacer.Due()) { SUPERSONIC_PROFILE(AssetWatch);"),
               "the sweep runs when the game watches assets and the pacer says it is due, inside the AssetWatch zone");
     CHECK_MSG(once(run, "if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();"), "a drag-drop's end asks for a sweep");
-    CHECK_MSG(once(run, "if (sceneNow != m_sweptSceneGeneration) { m_sweptSceneGeneration = sceneNow; m_assetSweepPacer.Request(); }"), "a scene load (a new SceneGeneration) asks for a sweep");
+    // What the signal answers to (a primary load's generation, an additive operation's count) is test_sceneload's, by behaviour; this holds that the frame asks it and asks for the sweep on its yes.
+    CHECK_MSG(once(run, "if (m_sweepSignal.Moved(m_registry)) m_assetSweepPacer.Request();"), "a scene load, a primary or an additive one, asks for a sweep");
     CHECK_MSG(countOf(run, "m_assetSweepPacer.Request(") == 2 && countOf(run, "m_assetSweepPacer.Due(") == 1, "and those are the only two requests, and the pacer is asked once");
     CHECK_MSG(once(run, "if (m_manifest.assetWatching) { SUPERSONIC_PROFILE(AssetWatch); m_assetWatcher.Poll(); }"), "the poll is one call a frame, inside the AssetWatch zone, for a game that watches");
     CHECK_MSG(once(run, "if (!m_manifest.isGame) { const std::string& open = m_sceneManager.CurrentPath(); if (open != m_watchedScenePath) { if (!m_watchedScenePath.empty()) "

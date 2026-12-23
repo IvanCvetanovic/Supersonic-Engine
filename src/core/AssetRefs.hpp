@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <span>
 #include <string>
@@ -112,6 +113,15 @@ struct WatchPolicy {
 // Tells `watcher` about every path of the scene (the cue's clips included): what the frame's sweep did by hand. Returns how many paths it named, not how
 // many were new (Watch of a known path is a hash lookup).
 size_t WatchAll(entt::registry& registry, AssetWatcher& watcher, const WatchPolicy& policy);
+
+// What the frame's watch sweep keys on besides its own clock (S31, X4): whether the world's set of named files changed all at once since the frame last looked, so that the new ones are watched this
+// frame and not up to eight frames later (AssetSweepPacer).
+struct SweepSignal {
+    uint64_t generation{0};   // SceneGeneration as last seen: a primary load, Play's Stop, an undo, a restore
+    uint64_t operations{0};   // LoadedScenes::operations as last seen: an additive load or unload, which bumps no generation by design (SceneMembership.hpp)
+    // True once for each change of either.
+    bool Moved(const entt::registry& registry);
+};
 
 // ---- The lint ---------------------------------------------------------------------------------------------------------------------------------------
 

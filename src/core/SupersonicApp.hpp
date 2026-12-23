@@ -22,6 +22,7 @@
 #include "editor/EditorLayer.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/HotReloadEngine.hpp"
+#include "core/AssetRefs.hpp"
 #include "core/AssetWatcher.hpp"
 #include "core/PlayMode.hpp"
 #include "core/GameRuntime.hpp"
@@ -168,7 +169,7 @@ private:
     // When the frame tells the watcher what the scene names (S31): the first frame, every eighth after it, after a scene load (SceneGeneration moved)
     // and when a drag-drop ends.
     AssetSweepPacer m_assetSweepPacer;
-    uint64_t m_sweptSceneGeneration{0};
+    AssetRefs::SweepSignal m_sweepSignal;
     std::string m_watchedScenePath;   // the open scene's file, as the sweep last told the watcher (the editor only; S31)
     bool m_dragDropWasActive{false};
     LaunchOptions m_options;
