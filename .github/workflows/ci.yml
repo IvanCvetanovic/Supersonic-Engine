@@ -367,6 +367,9 @@ jobs:
       # allocations under ASan are somebody else's report.
       - name: Test
         env:
+          # As tools/check.sh asan: the Vulkan loader must not unload its drivers, or LeakSanitizer reports blocks that
+          # only a driver's own global points at.
+          VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING: 1
           ASAN_OPTIONS: abort_on_error=1:detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build -C RelWithDebInfo --output-on-failure
