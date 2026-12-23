@@ -70,6 +70,10 @@
 #                                 and the negative control (one input flipped in one process, the first difference required at that tick), with the judge's own controls first and a handshake
 #                                 that cannot succeed ending in an error. Needs no display and no GPU; NOT CHECKED (77) where no UDP socket can be opened or carry a datagram (any pair, not only the
 #                                 first), and a FAILURE under SUPERSONIC_REQUIRE_NET=1. Uses the Release tree of `build`
+#   tools/check.sh terrain        S25's two large terrain scenes (tests/fixtures/heightmap/terrain_1025.scene and terrain_2049.scene, which no suite reads): their maps made by
+#                                 tools/make_heightmap.py into heightmap_out/, each scene run by SupersonicHeadless for 240 frames, the maps' content hashes and the runs' state
+#                                 hashes equal to the recorded ones (tools/verify-terrain-scenes.sh, with a control that runs a scene over another map and must fail). Needs
+#                                 python3 (NOT CHECKED without one) and no display. About two minutes with the tree built, most of it the 2049 map
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -1462,6 +1466,27 @@ check_net() {
 }
 
 # ---------------------------------------------------------------------------
+# terrain
+# ---------------------------------------------------------------------------
+
+check_terrain() {
+    step "terrain: terrain_1025.scene and terrain_2049.scene over their generated maps run headless to the recorded hashes"
+    configure_and_build "$BUILD_ROOT/release" "SupersonicHeadless" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    local exe="$BUILD_ROOT/release/SupersonicHeadless" code=0
+    # The control first (a scene over another map must fail, and over the recorded one pass), then the recorded values.
+    bash tools/verify-terrain-scenes.sh --selftest --exe "$exe" || code=$?
+    if [ "$code" -eq 0 ]; then
+        bash tools/verify-terrain-scenes.sh --exe "$exe" || code=$?
+    fi
+    case "$code" in
+        0)  ;;
+        77) echo "terrain: NOT CHECKED (above). This is not a pass." ;;
+        *)  return "$code" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
 
 usage() {
     # The header comment, from the title to the end of the usage list.
@@ -1488,9 +1513,10 @@ run() {
         speed)      check_speed ;;
         bench)      check_bench ;;
         net)        check_net ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net; do run "$s"; done ;;
+        terrain)    check_terrain ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain all)" >&2; return 2 ;;
     esac
 }
 
