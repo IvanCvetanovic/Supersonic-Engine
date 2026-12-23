@@ -29,8 +29,8 @@ namespace Supersonic {
 // Triggers (a trigger overlaps and never pushes) and an Exit event (apart; its normal is zero) are skipped. A contact whose normal is not a finite non-zero vector is skipped.
 //
 // The two overloads answer the same question for the two lists a game can hold. A game that steps the physics itself (or a layer that has the contact list of the
-// tick) has the exact one; the tracker's events a layer reads are the PREVIOUS tick's (ARCHITECTURE.md 8f, a layer reads the tracker one tick late), so that overload is
-// one tick old, and documented as such.
+// tick) has the exact one. The tracker's events are the running tick's, for a layer's FixedUpdate as for a script (the `tracker` step stands before `layers` since S1,
+// ARCHITECTURE.md 8f), and they are made from the engine's own physics step only, so a step a game takes itself is not in them.
 struct ContactSurface {
     enum class Kind : uint8_t { Floor, Wall, Ceiling };
 

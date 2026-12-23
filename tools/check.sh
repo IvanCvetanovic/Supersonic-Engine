@@ -729,6 +729,12 @@ check_asan() {
        && command -v xvfb-run >/dev/null 2>&1; then
         runner=(xvfb-run -a)
     fi
+    # The Vulkan loader unloads its drivers at vkDestroyInstance, and a block a driver thread made and only a global of the
+    # driver points at is then reachable from nothing: LeakSanitizer reported 112 bytes in 2 allocations in test_device and
+    # test_gpupass that way (Mesa 25.2.8, loader 1.3.275), which are not leaks. VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING
+    # leaves the drivers mapped, so the blocks stay reachable. This is not a suppression: a vkDestroy* that engine code forgot,
+    # allocated inside the driver, is still reported, with the driver's frames named. A loader without the variable ignores it.
+    VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1 \
     ASAN_OPTIONS="abort_on_error=1:detect_leaks=1" \
     UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
         ${runner[@]+"${runner[@]}"} ctest --test-dir "$BUILD_ROOT/asan" -C RelWithDebInfo --output-on-failure -j "$JOBS"

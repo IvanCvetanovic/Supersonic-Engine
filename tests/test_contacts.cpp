@@ -681,7 +681,7 @@ static void testDefaultExitOrderIsUnchanged() {
 
 // ---- S2: floor, wall, ceiling ----------------------------------------------------------------------------------------------------------------------------------
 
-// The same scene through the two sources a game can hold: the contact list of the tick (the exact one) and the events the tracker builds from it for the entity (one tick old for a layer).
+// The same scene through the two sources a game can hold: the contact list of the tick (the exact one) and the events the tracker builds from it for the entity.
 // The surface normal points from the obstacle toward the body: -normal of a contact where the body is `a`, +normal where it is `b`, and -event.normal for EVERY event, which already points
 // away from its reader. Applied twice, the sign would flip twice, which is the mistake this holds the two overloads against each other for.
 static glm::vec3 slopeNormal(float degrees) {

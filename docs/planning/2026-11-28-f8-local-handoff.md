@@ -285,6 +285,9 @@ appears, and the leak is in the driver. They do not appear on a machine whose Vu
 is asked of the laptops here; if a laptop's sanitizer run (none is asked for) reports the same size, that is
 information about Mesa, not about F8.
 
+(Added 23 December 2026: the two blocks are not leaks. The Vulkan loader unloads its drivers at `vkDestroyInstance`, so what only a driver's global pointed at read as
+unreachable. `tools/check.sh asan` now sets `VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1`, with no suppression file, and the report is gone.)
+
 ## Owner decisions this document does not make
 
 - **The `Co-Authored-By` and `Claude-Session` trailers.** Every F8 commit on `lane/b` carries them, because the

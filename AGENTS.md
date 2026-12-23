@@ -7,11 +7,14 @@ Exact commands for building, testing and running **Supersonic Engine**.
 - **Compiler**: C++20 (MSVC 2022, GCC 11+, Clang 13+). What has actually been
   built: MSVC on CI's `windows-latest`, GCC 13.3 (every suite builds and passes,
   Release, measured on 1 October 2026) and Clang 18.1.3 (every target builds with
-  `SUPERSONIC_WERROR=ON` and all 74 ctest entries pass in Release, with the same
-  replay checkpoints as GCC's, `kCanonical` and the random generator's golden
-  tables and soak constants included, measured on 28 November 2026 and
-  re-measured at S8; before that it was "compiles; not run", and S7's pacer wall
-  clock did not compile under it until then). libc++, arm64, macOS and Android
+  `SUPERSONIC_WERROR=ON` and ctest passes 106 of 106 entries in Release, four of
+  them Skipped by their own lines, at the Wave 5 tip, 22 December 2026: `kCanonical`, the
+  random generator's golden tables and soak constants and the pins S24, S25 and S26
+  added are among them; its engine recorded GCC's replay checkpoints on 28 November
+  2026 and later cards repeated it for the pins they touched, but the Wave 5 run at
+  the merged tip was the build and ctest, not a replay.
+  Before 28 November it was "compiles; not run", and S7's pacer wall clock did not
+  compile under it until then). libc++, arm64, macOS and Android
   have not run the determinism suites: the table of legs is
   [docs/planning/2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md). GCC 11
   and Clang 13 are the stated floor, and no leg or local run has tested them.
@@ -632,8 +635,8 @@ tools/verify-tick-steps.sh --selftest   # its seventeen controls: no table or se
 
 The tick (`SimulationDriver::Simulate`) is twenty named steps in a fixed order: `contacts-clear`, `interp-begin`, `input-latch`, `input-phase`, `plan`, `events-begin`, `physics`, `clock`, `sprites`,
 `contacts-fold`, `debug-contacts`, `tracker`, `layers`, `scripts`, `commands`, `events-end`, `interp-end`, `input-end`, `pace`, `load-break`. **They are the hook points a card or a change cites instead of a line of
-`SupersonicApp.cpp`** (the tick is not there any more, and a line number is true for one commit): S1's "tracker before layers" moved `tracker` above `layers` and `contacts-fold` with it (the tracker is fed the list that step completes), so a layer reads THIS tick's contact events, S19's replay lines and S26's other input source
-edit `input-phase`, S6's events are `events-begin` and `events-end`, S7's dial is `plan` and `pace`. ARCHITECTURE.md 8f gives each name its function, what it is for and the statement that anchors it, plus the
+`SupersonicApp.cpp`** (the tick is not there any more, and a line number is true for one commit): S1's "tracker before layers" moved `tracker` above `layers` and `contacts-fold` with it (the tracker is fed the list that step completes), so a layer reads THIS tick's contact events, S26's other input source is in
+`input-phase` (S19's load lines are written and compared at frame scope, where the load is applied; `input-phase` only reports a listed load that the run never made), S6's events are `events-begin` and `events-end`, S7's dial is `plan` and `pace`. ARCHITECTURE.md 8f gives each name its function, what it is for and the statement that anchors it, plus the
 frame's phases as one table (`Run` against `RunFrame`) and the three cadence findings (H1, H3, H7). The check holds that table to the source: one row a name IN THAT SECTION (a table-shaped row elsewhere in the document is not read), in the tick's order, each quoted statement on
 exactly one line of `Simulate` once its comments are removed (`//`, `/* */`, `#if 0`), found in the rows' order, and every top-level statement of the tick's loop containing one a row quotes (a
 step added without a row fails; a statement added inside a step's own block is the step's, and is not read). It reads spelling and order and never meaning (`if (false)` over a statement, or a step
