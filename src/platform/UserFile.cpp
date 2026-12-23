@@ -629,23 +629,17 @@ RecoverResult ReadRecovering(const fs::path& path,
         why = primary.error;
     }
 
-    // What is moved aside is what is wrong with the FILE; an unreadable or unstable one is the machine's, and moving it would only
-    // hide it from a read that may work in a moment.
-    const bool moveIt = primary.ok() || primary.status == ReadStatus::NotAFile || primary.status == ReadStatus::TooLarge;
+    // What is moved aside is what is wrong with the FILE. A file over the reader's LIMIT is not damaged: it is never moved, cut or replaced here (the rule of the slot store, SaveGame), the .bak is
+    // read in its place, and whoever writes over the name next keeps a copy of it first (PlayerSettings::Save). An unreadable or unstable one is the machine's, and moving it would only hide it
+    // from a read that may work in a moment.
+    const bool moveIt = primary.ok() || primary.status == ReadStatus::NotAFile;
     std::string note = utf8(path.filename()) + " was not used (" + why + ")";
     if (moveIt) {
         std::string moveError;
         out.movedTo = MoveAside(path, &moveError);
         note += out.movedTo.empty() ? "; it could not be moved aside (" + moveError + ")" : "; moved to " + utf8(out.movedTo.filename());
-        if (!out.movedTo.empty() && primary.status == ReadStatus::TooLarge) {
-            // The evidence of a file past the limit is its head, kept to the limit the reader had: sixteen copies of a hundred megabytes are not evidence, they are a full disk.
-            std::error_code sizeError;
-            const std::uintmax_t size = fs::file_size(out.movedTo, sizeError);
-            if (!sizeError && size > options.maxBytes) {
-                fs::resize_file(out.movedTo, options.maxBytes, sizeError);
-                if (!sizeError) note += " (kept the first " + std::to_string(options.maxBytes) + " bytes of " + std::to_string(size) + ")";
-            }
-        }
+    } else if (primary.status == ReadStatus::TooLarge) {
+        note += "; left where it is";
     }
 
     const fs::path bak = BackupPath(path);

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <system_error>
 
 namespace Supersonic {
 
@@ -577,6 +578,20 @@ bool PlayerSettings::Save(const std::filesystem::path& path, std::string& error,
     std::vector<std::string> skipped;
     if (!Serialize(text, &error, &skipped)) return false;
 
+    // A file over the limit is not damaged: Load left it where it is (UserFile::ReadRecovering), and this write is the first thing that would replace it. So it is kept first, whole, as <name>.bad-N,
+    // and when it cannot be kept it is not replaced.
+    std::string keptAs;
+    std::error_code sizeError;
+    if (std::filesystem::is_regular_file(path, sizeError) && std::filesystem::file_size(path, sizeError) > kMaxBytes && !sizeError) {
+        std::string asideError;
+        const std::filesystem::path kept = UserFile::CopyAside(path, &asideError);
+        if (kept.empty()) {
+            error = "the settings were not written over a file of more than " + std::to_string(kMaxBytes) + " bytes that could not be kept: " + asideError;
+            return false;
+        }
+        keptAs = "the file of more than " + std::to_string(kMaxBytes) + " bytes that was replaced is kept as " + kept.filename().string();
+    }
+
     UserFile::WriteOptions options;
     options.keepBackup = true;
     // A primary that does not read as settings is not a backup: a save made on top of damage must not replace the last good file with it.
@@ -593,6 +608,7 @@ bool PlayerSettings::Save(const std::filesystem::path& path, std::string& error,
     if (warning != nullptr) {
         warning->clear();
         for (const std::string& line : skipped) *warning += (warning->empty() ? "" : "; ") + line;
+        if (!keptAs.empty()) *warning += (warning->empty() ? "" : "; ") + keptAs;
         if (!result.warning.empty()) *warning += std::string(warning->empty() ? "" : "; ") + result.warning;
     }
     return true;

@@ -930,21 +930,33 @@ void testAnOpenThatFailsForAMomentIsRetriedAndOneThatFailsForGoodIsNotHidden() {
     }
 }
 
-void testAFileTooLargeToReadIsKeptAsItsFirstBytesOnly() {
+void testAFileTooLargeToReadIsNeverMovedCutOrReplaced() {
+    // The policy the slot store took in its review (S20 finding 14) holds for the settings' recovery too: a file over a LIMIT is not damaged. It is not moved, not cut and not replaced, and the .bak is
+    // read in its place. (It used to be moved aside and cut to the limit, which left a truncated copy of a file that may be all that a player or a support person has to look at.)
     Scratch scratch("toolarge");
     const fs::path target = scratch / "settings.json";
+    const std::string big = "{\"pad\":\"" + std::string(100000, 'x') + "\"}";
     put(uf::BackupPath(target), "{\"gen\":1}");
-    put(target, "{\"pad\":\"" + std::string(100000, 'x') + "\"}");
+    put(target, big);
 
     uf::ReadOptions small;
     small.maxBytes = 4096;
-    const uf::RecoverResult recovered = uf::ReadRecovering(target, accepts, small);
-    CHECK_MSG(recovered.primary == uf::ReadStatus::TooLarge && recovered.source == uf::RecoverSource::Backup, recovered.note);
-    CHECK_MSG(recovered.movedTo.filename() == "settings.json.bad-1", recovered.movedTo.string());
-    // The evidence is what a person opens to see what happened: the head of it. A hundred megabytes, sixteen times over, is not evidence and fills a disk.
-    CHECK_MSG(sizeOf(recovered.movedTo) == 4096, "kept to the limit the reader had: " + std::to_string(sizeOf(recovered.movedTo)));
-    CHECK_MSG(slurp(recovered.movedTo).compare(0, 8, "{\"pad\":\"") == 0, "and it is the head of the file");
-    CHECK_MSG(recovered.note.find("first 4096 bytes") != std::string::npos, "the note says it was cut: " + recovered.note);
+    // Every start of a game reads it again: nothing may pile up, and nothing of the file may change, however often that is.
+    for (int start = 1; start <= 20; ++start) {
+        const uf::RecoverResult recovered = uf::ReadRecovering(target, accepts, small);
+        CHECK_MSG(recovered.primary == uf::ReadStatus::TooLarge && recovered.source == uf::RecoverSource::Backup && recovered.text == "{\"gen\":1}", "start " + std::to_string(start) + ": " + recovered.note);
+        CHECK_MSG(recovered.movedTo.empty(), "start " + std::to_string(start) + ": nothing was moved: " + recovered.movedTo.string());
+        CHECK_MSG(sizeOf(target) == big.size() && slurp(target) == big, "start " + std::to_string(start) + ": the file is where it was, byte for byte");
+        CHECK_MSG(listing(scratch.dir).size() == 2, "start " + std::to_string(start) + ": and nothing beside it: " + joined(listing(scratch.dir)));
+        CHECK_MSG(recovered.note.find("left where it is") != std::string::npos && recovered.note.find("settings.json.bak") != std::string::npos, "and the note says so: " + recovered.note);
+    }
+
+    // With no .bak there is nothing to read and still nothing is done to the file.
+    fs::remove(uf::BackupPath(target));
+    const uf::RecoverResult alone = uf::ReadRecovering(target, accepts, small);
+    CHECK_MSG(alone.source == uf::RecoverSource::None && alone.movedTo.empty() && slurp(target) == big && listing(scratch.dir).size() == 1,
+              "no .bak: None, and the file untouched: " + alone.note);
+    CHECK_MSG(alone.note.find("left where it is") != std::string::npos && alone.note.find("there is no settings.json.bak") != std::string::npos, "the note says both: " + alone.note);
 
     // MoveAside itself keeps what it is asked to move whole (a file that was refused for another reason is all the evidence there is).
     put(scratch / "other.json", std::string(10000, 'y'));
@@ -1248,7 +1260,7 @@ static void runTests() {
     testAWriteKilledHalfWayLeavesTheOldFileAndALaterWriteSucceeds();
     testAWriteSyncsTheFileAndTheFolderAndAnExistingFilesModeSurvives();
     testAnOpenThatFailsForAMomentIsRetriedAndOneThatFailsForGoodIsNotHidden();
-    testAFileTooLargeToReadIsKeptAsItsFirstBytesOnly();
+    testAFileTooLargeToReadIsNeverMovedCutOrReplaced();
     testTheCopyThatIsReplacedWhenAllSixteenAreTakenIsTheOneMovedAsideFirst();
     testACopyAsideTakesTheSameNamesAndLeavesTheFileWhereItWas();
     testAStaleTempIsSweptWhetherItsClockWasRightOrNot();
@@ -1263,12 +1275,13 @@ static void runTests() {
 // running. When every fault-injection leg says NOT CHECKED (a container that can neither drop to nobody nor chmod: the read-only folder, the full disk, the two unreadable-file legs)
 // they leave out 13 checks, and the cases added by the review pass (the retried open, the kept head, the order of the sixteen copies, the sweep, AtomicFile's temp, the guard's rows)
 // need no privilege and make 31 more, and S20's second review pass added 23 (CopyAside, no privilege either), so that configuration is 363 - DERIVED from the per-case counts and not measured, since this box can do either - and the floor is 359: tight
-// enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. WINDOWS: not measured (no MSVC here): the pure cases and the replace-over-a-file
+// enough that a case which falls out of runTests() fails, and under what a Skipped run still makes. The case of the file over the limit (never moved, cut or replaced) makes 97 more than the one
+// it replaced, none of them needing a privilege (473 measured), so the POSIX floor is 359 + 97. WINDOWS: not measured (no MSVC here): the pure cases and the replace-over-a-file
 // cases run and the POSIX-only legs say NOT CHECKED, which ends the suite Skipped (exit 77), never green; the floor stays at the old conservative 120 until the first MSVC run records
 // the real count (docs/planning/2026-12-19-s20-local-handoff.md says to, and to put it here).
 #if defined(_WIN32)
 constexpr int kMinChecks = 120;
 #else
-constexpr int kMinChecks = 359;
+constexpr int kMinChecks = 456;
 #endif
 TEST_MAIN("test_userdata", kMinChecks)
