@@ -113,10 +113,20 @@ bool AssetPrefetch::RequestClip(const std::string& path) {
     return request(PrefetchKind::Clip, ClipKey(path), path, false);
 }
 
+bool AssetPrefetch::stale(const Entry& entry) {
+    AssetStat now{};
+    const bool there = StatAssetFile(entry.path, now);
+    return there != entry.stamped || (there && now != entry.stamp);
+}
+
 bool AssetPrefetch::request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb) {
     // The lock is held through Submit: with no worker pool the decode runs inside it (there is one thread then, and a decoder never calls back here), and
     // with one Submit returns at once. What it buys is that an entry in the map always has its handle, so a Take that finds it can wait on it.
     std::lock_guard<std::mutex> lock(m_mutex);
+    return requestLocked(kind, key, path, srgb, m_epoch);
+}
+
+bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch) {
     if (!m_enabled) return false;
 
     const MapKey mapKey{kind, key};
@@ -136,7 +146,7 @@ bool AssetPrefetch::request(PrefetchKind kind, const std::string& key, const std
     entry->path = path;
     entry->srgb = srgb;
     entry->sequence = ++m_sequence;
-    entry->epoch = m_epoch;
+    entry->epoch = epoch;
     m_entries[mapKey] = entry;
     ++m_counts.requested;
 
@@ -145,6 +155,8 @@ bool AssetPrefetch::request(PrefetchKind kind, const std::string& key, const std
     entry->handle = JobSystem::Submit([entry, decoders] {
         bool ok = false;
         try {
+            // Before the read, so that a write during it leaves a stamp the take sees is old.
+            entry->stamped = StatAssetFile(entry->path, entry->stamp);
             switch (entry->kind) {
                 case PrefetchKind::Texture: {
                     const auto& decode = decoders.image ? decoders.image : std::function<bool(const std::string&, DecodedImage&)>(decodeImageFile);
@@ -204,6 +216,12 @@ bool AssetPrefetch::take(PrefetchKind kind, const std::string& key, const std::f
         state = PrefetchState::Failed;
     }
     if (state != PrefetchState::Ready) {
+        ++m_counts.misses;
+        return false;
+    }
+    if (stale(*entry)) {
+        // The file was written since the worker read it: the decode is of bytes that are gone. Released, and the caller reads the file.
+        if (const auto found = m_entries.find(MapKey{kind, key}); found != m_entries.end() && found->second == entry) releaseLocked(found);
         ++m_counts.misses;
         return false;
     }
@@ -339,6 +357,14 @@ size_t AssetPrefetch::InstallReady(size_t maxInstalls) {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 const auto found = m_entries.find(MapKey{kind, info.key});
                 if (found == m_entries.end() || found->second->offered) continue;
+                // The state first: a decode that is still running (the entry was replaced since the list was made) is writing its stamp, and the installer's Take waits for it.
+                if (found->second->state.load(std::memory_order_acquire) == PrefetchState::Ready && stale(*found->second)) {
+                    // Not uploaded: read again, to be offered by a later call, and kept as long as the request it replaces would have been.
+                    const uint64_t epoch = found->second->epoch;
+                    releaseLocked(found);
+                    requestLocked(kind, info.key, info.path, info.srgb, epoch);
+                    continue;
+                }
                 found->second->offered = true;
                 entry = found->second;
             }

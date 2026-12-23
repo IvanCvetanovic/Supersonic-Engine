@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### X4 follow-up: a file edited between a `Prepare`'s decode and the swap is read again (`AssetPrefetch`; new `StatAssetFile` in `core/AssetWatcher.hpp`)    the commit that carries this entry, 23 December 2026
+Level:      Behaviour (development only: a shipped game's files do not change).
+Changed:    Each entry of the decode cache keeps the size and modification time its file had before the worker read it. A `Take` (and `InstallReady`, before it offers an entry) compares them with the file now: a difference is a miss, the entry is released, and the consumer reads the file itself (`InstallReady` asks a worker to read it again and offers it at a later call). This closes the limit recorded below under "X4, a known limit found at the merge": a picture, model or clip of a prepared level edited before the swap used to be installed from the old decode and not reloaded until the next edit. Only the named file is looked at (not a `.gltf`'s external buffers or pictures), and an edit that leaves the size and the time as they were is not seen. `AssetWatcher`'s default stat is now the free function `StatAssetFile`.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) calls `Prepare` yet; read from the engine, not run.
+To do:      Nothing. A game whose test replaces the decoders (`AssetPrefetch::SetDecoders`) and whose fake paths name files that change between the request and the take now sees a miss there.
+Fallout:    None for any pinned value or hash. `test_assetprefetch` gains four cases (a changed, deleted or rewritten file between the decode and the take, one edited while the worker decodes it, the installer never offering a stale decode, and `AudioEngine::LoadClip` reading a clip edited since its decode).
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release, `SUPERSONIC_WERROR`); no game suite run.
+
 ### S20 follow-up: a player-settings file over 1 MiB is no longer moved aside or cut (`UserFile::ReadRecovering`, `PlayerSettings::Save`)    the commit that carries this entry, 23 December 2026
 Level:      Behaviour (only for a settings file larger than `PlayerSettings::kMaxBytes`, or a caller of `ReadRecovering` whose file is over its `maxBytes`).
 Changed:    A file over the reader's size limit is treated as the slot store already treats one (its review finding 14): it is not damaged, so it is never moved, cut or replaced by the read. `ReadRecovering` leaves it where it is, whole (`movedTo` is empty, the note says "left where it is"), and reads the `.bak` in its place; it used to move it to `<name>.bad-N` and keep only its first `maxBytes` bytes. `PlayerSettings::Save` is the first thing that would replace such a file, so it first copies it whole to `<name>.bad-N` (its warning says where), and when it cannot be copied (the name too long, the disk full) it does not replace it and returns false with "not written". A primary refused for what is IN it (truncated, zeros, not settings) or a folder where the file should be is moved aside as before.

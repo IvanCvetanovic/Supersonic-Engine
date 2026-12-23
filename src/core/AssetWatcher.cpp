@@ -23,18 +23,6 @@ double steadySeconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool fileSystemStat(const std::string& path, AssetStat& out) {
-    std::error_code ec;
-    const auto written = fs::last_write_time(path, ec);
-    if (ec) return false;
-    out.writeTime = static_cast<int64_t>(written.time_since_epoch().count());
-    // A folder has no size to report; its time is what moves when a file is added or removed.
-    std::error_code sizeError;
-    const auto size = fs::file_size(path, sizeError);
-    out.size = sizeError ? 0 : static_cast<uint64_t>(size);
-    return true;
-}
-
 std::vector<std::string> fileSystemList(const std::string& directory, const std::string& extension) {
     std::vector<std::string> found;
     std::error_code ec;
@@ -51,13 +39,25 @@ std::vector<std::string> fileSystemList(const std::string& directory, const std:
 
 } // namespace
 
+bool StatAssetFile(const std::string& path, AssetStat& out) {
+    std::error_code ec;
+    const auto written = fs::last_write_time(path, ec);
+    if (ec) return false;
+    out.writeTime = static_cast<int64_t>(written.time_since_epoch().count());
+    // A folder has no size to report; its time is what moves when a file is added or removed.
+    std::error_code sizeError;
+    const auto size = fs::file_size(path, sizeError);
+    out.size = sizeError ? 0 : static_cast<uint64_t>(size);
+    return true;
+}
+
 AssetWatcher::AssetWatcher() : AssetWatcher(Options{}) {}
 
 AssetWatcher::AssetWatcher(const Options& options)
-    : m_options(options), m_clock(steadySeconds), m_stat(fileSystemStat), m_list(fileSystemList) {}
+    : m_options(options), m_clock(steadySeconds), m_stat(StatAssetFile), m_list(fileSystemList) {}
 
 void AssetWatcher::SetClock(Clock clock) { m_clock = clock ? std::move(clock) : Clock(steadySeconds); }
-void AssetWatcher::SetStatFunction(StatFunction stat) { m_stat = stat ? std::move(stat) : StatFunction(fileSystemStat); }
+void AssetWatcher::SetStatFunction(StatFunction stat) { m_stat = stat ? std::move(stat) : StatFunction(StatAssetFile); }
 void AssetWatcher::SetListFunction(ListFunction list) { m_list = list ? std::move(list) : ListFunction(fileSystemList); }
 
 bool AssetWatcher::stat(const std::string& path, AssetStat& out) {

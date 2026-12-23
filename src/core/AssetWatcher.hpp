@@ -18,6 +18,10 @@ struct AssetStat {
     bool operator!=(const AssetStat& other) const { return !(*this == other); }
 };
 
+// The stat the watcher makes by default: false when the path cannot be looked at (not there, refused). The decode cache (core/AssetPrefetch.hpp) uses it to see whether the file it decoded is still
+// the file.
+bool StatAssetFile(const std::string& path, AssetStat& out);
+
 // Notices when an asset file on disk changes, so the engine can drop what it
 // cached and read it again.
 //

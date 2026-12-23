@@ -18,12 +18,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -197,6 +199,32 @@ void writeWideBmp(const fs::path& path) {
     const uint8_t green[3] = {0, 255, 0};
     for (int i = 0; i < 4; ++i) f.write(reinterpret_cast<const char*>(red), 3);
     for (int i = 0; i < 4; ++i) f.write(reinterpret_cast<const char*>(green), 3);
+}
+
+void writeBytes(const fs::path& path, const std::string& bytes) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+// An image decoder that reads the file: a 3 x 2 picture of the file's first byte, so that a test can tell which BYTES a decode was made from.
+PrefetchDecoders fileImages(Calls& calls, Gate* gate = nullptr) {
+    PrefetchDecoders decoders;
+    decoders.image = [&calls, gate](const std::string& path, DecodedImage& out) {
+        calls.note(path);
+        std::ifstream f(path, std::ios::binary);
+        const int first = f.get();
+        if (gate) {
+            gate->markEntered();
+            gate->waitOpen();
+        }
+        if (first < 0) return false;
+        out.width = 3;
+        out.height = 2;
+        out.channels = 4;
+        out.rgba.assign(3u * 2u * 4u, static_cast<uint8_t>(first));
+        return true;
+    };
+    return decoders;
 }
 
 int linesContaining(const std::string& needle) {
@@ -638,6 +666,138 @@ static void testManyThreadsRequestAndTakeAtOnceAndEveryKeyIsDecodedOnce() {
     cache.ResetForTest();
 }
 
+static void testADecodeOfBytesTheFileNoLongerHoldsIsNotTaken() {
+    // The window the integration review found (X4): a file edited after Prepare decoded it and before the swap took the decode, while nothing watched its path. The old decode was installed and the new
+    // bytes waited for the next edit. Each entry now keeps the file's size and modification time from before the decode read it, and a take that finds either moved is a miss.
+    JobSystem::Shutdown();
+    const fs::path root = scratch();
+    const std::string path = (root / "wall.png").generic_string();
+    struct Case {
+        const char* what;
+        std::function<void()> edit;
+        bool taken;
+    };
+    const auto later = [&](int seconds) {
+        std::error_code ec;
+        fs::last_write_time(path, fs::last_write_time(path, ec) + std::chrono::seconds(seconds), ec);
+    };
+    const std::vector<Case> cases = {
+        {"untouched", [] {}, true},
+        {"rewritten longer", [&] { writeBytes(path, "BBBBBBBB"); }, false},
+        {"rewritten the same length, a later time", [&] { writeBytes(path, "BBBB"); later(2); }, false},
+        {"the same length and time, read again", [&] { later(0); }, true},
+        {"longer with the old time put back", [&] {
+             std::error_code ec;
+             const auto before = fs::last_write_time(path, ec);
+             writeBytes(path, "AAAAAAAA");
+             fs::last_write_time(path, before, ec);
+         }, false},
+        {"deleted", [&] { std::error_code ec; fs::remove(path, ec); }, false},
+    };
+    for (const Case& c : cases) {
+        freshPrefetch();
+        AssetPrefetch& cache = AssetPrefetch::Get();
+        Calls calls;
+        cache.SetDecoders(fileImages(calls));
+        writeBytes(path, "AAAA");
+        CHECK(cache.RequestTexture(path, true));
+        CHECK(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(path, true)) == PrefetchState::Ready);
+        c.edit();
+        DecodedImage image;
+        const bool taken = cache.TakeImage(AssetPrefetch::TextureKey(path, true), image);
+        CHECK_MSG(taken == c.taken, std::string(c.what) + (taken ? ": the old decode was handed over" : ": a good decode was refused"));
+        if (c.taken) {
+            CHECK_MSG(image.rgba.size() == 24 && image.rgba[0] == 'A', c.what);
+        } else {
+            CHECK_MSG(image.rgba.empty(), std::string(c.what) + ": nothing was handed over, so the consumer decodes for itself");
+            CHECK_MSG(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(path, true)) == PrefetchState::None, std::string(c.what) + ": and the entry is gone");
+            CHECK_MSG(cache.GetCounts().hits == 0 && cache.GetCounts().misses == 1 && cache.GetCounts().released == 1, std::string(c.what) + ": counted as a miss and an entry released unused");
+            CHECK_MSG(calls.total.load() == 1, std::string(c.what) + ": the take decodes nothing itself");
+        }
+        cache.ResetForTest();
+    }
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+static void testAFileEditedWhileAWorkerDecodesItIsSeenAtTheTake() {
+    // The stamp is taken before the decode reads the file, so an edit that lands during the decode is a mismatch even though the decode may hold either version.
+    JobSystem::Initialize(2);
+    const fs::path root = scratch();
+    const std::string path = (root / "slow.png").generic_string();
+    writeBytes(path, "AAAA");
+    freshPrefetch();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    Calls calls;
+    Gate gate;
+    cache.SetDecoders(fileImages(calls, &gate));
+    CHECK(cache.RequestTexture(path, true));
+    CHECK(gate.waitEntered());
+    writeBytes(path, "BBBBBBBB");
+    gate.open();
+    DecodedImage image;
+    CHECK_MSG(!cache.TakeImage(AssetPrefetch::TextureKey(path, true), image), "a decode that was running when the file was written is not handed over");
+    JobSystem::Shutdown();
+    cache.ResetForTest();
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+static void testTheInstallerNeverUploadsAStaleDecodeAndItIsDecodedAgain() {
+    // The installers run once a frame, ahead of any consumer: a stale decode must not be uploaded, and it must not cost the frame's budget either. It is decoded again, on a worker, from the new bytes.
+    JobSystem::Shutdown();
+    const fs::path root = scratch();
+    const std::string edited = (root / "edited.png").generic_string();
+    const std::string other = (root / "other.png").generic_string();
+    writeBytes(edited, "AAAA");
+    writeBytes(other, "CCCC");
+    freshPrefetch();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    Calls calls;
+    cache.SetDecoders(fileImages(calls));
+    std::vector<std::pair<std::string, char>> installed;
+    cache.SetInstaller(PrefetchKind::Texture, [&](const PrefetchEntryInfo& info) {
+        DecodedImage image;
+        if (AssetPrefetch::Get().TakeImage(info.key, image) && !image.rgba.empty()) installed.emplace_back(info.path, static_cast<char>(image.rgba[0]));
+    });
+    CHECK(cache.RequestTexture(edited, true) && cache.RequestTexture(other, true));
+    writeBytes(edited, "BBBBBBBB");
+
+    const size_t first = cache.InstallReady(1);
+    CHECK_MSG(first == 1 && installed.size() == 1 && installed[0].first == other && installed[0].second == 'C',
+              "the one upload of the budget goes to the good entry, not to the stale one: " + std::to_string(first));
+    CHECK_MSG(calls.of(edited) == 2, "the stale entry was decoded again");
+    CHECK_MSG(cache.StateOf(PrefetchKind::Texture, AssetPrefetch::TextureKey(edited, true)) == PrefetchState::Ready, "and is waiting for its turn");
+    const size_t second = cache.InstallReady(1);
+    CHECK_MSG(second == 1 && installed.size() == 2 && installed[1].first == edited && installed[1].second == 'B', "from the new bytes: " + std::to_string(second));
+    CHECK_MSG(cache.InstallReady(4) == 0, "and nothing is left");
+    CHECK_EQ(calls.of(edited), 2);
+    cache.ResetForTest();
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+static void testLoadClipReadsAClipThatWasEditedSinceItsDecode() {
+    JobSystem::Shutdown();
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    cache.ResetForTest();
+    cache.SetEnabled(true);
+    const fs::path root = scratch();
+    writeWav(root / "edited.wav", 1000);
+    const std::string path = (root / "edited.wav").generic_string();
+    CHECK(cache.RequestClip(path));
+    writeWav(root / "edited.wav", 600);
+    AudioEngineOptions options;
+    options.headless = true;
+    options.sampleRate = 22050;
+    AudioEngine engine(options);
+    const AudioClip* clip = engine.LoadClip(path);
+    CHECK_MSG(clip != nullptr && clip->pcm.size() == 1200, "the clip that is installed is the file's now (600 frames), not the decode of 1000");
+    cache.ResetForTest();
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
 // AudioEngine::LoadClip is the one consumer that needs no device.
 static void testLoadClipTakesAPrefetchedClipAndLogsWhatItAlwaysLogged() {
     JobSystem::Shutdown();
@@ -904,10 +1064,14 @@ static void runTests() {
     testTheDefaultDecodersReadRealFilesAndRefuseMissingOnes();
     testManyThreadsRequestAndTakeAtOnceAndEveryKeyIsDecodedOnce();
     testLoadClipTakesAPrefetchedClipAndLogsWhatItAlwaysLogged();
+    testADecodeOfBytesTheFileNoLongerHoldsIsNotTaken();
+    testAFileEditedWhileAWorkerDecodesItIsSeenAtTheTake();
+    testTheInstallerNeverUploadsAStaleDecodeAndItIsDecodedAgain();
+    testLoadClipReadsAClipThatWasEditedSinceItsDecode();
     testInstallReadyWorksInAFixedOrderAndStopsAtTheBudget();
     testInstallReadyOnlyOffersReadyEntriesAndNeverOffersOneTwice();
     testAKindWithNoInstallerIsLeftAlone();
     testTheSceneManagerPrewarmsAndAgesTheCacheAtEachSuccessfulLoad();
 }
 
-TEST_MAIN("test_assetprefetch", 203)
+TEST_MAIN("test_assetprefetch", 251)
