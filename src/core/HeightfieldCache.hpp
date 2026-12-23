@@ -72,13 +72,14 @@ public:
     const Heightfield* Read(const HeightfieldColliderComponent& collider);
 
     // The debug view's way in (core/DebugDraw.cpp), which looks at every terrain once a frame and must not be a step of the solver's: a grid the cache holds is returned as it
-    // is, stamped by nobody, and one it does not is made into a set of the view's own, so that showing a terrain nothing else is using (edit mode, where no step runs) does not
-    // rebuild it every frame. The set has a recency of its own, advanced by TrimViews and by nothing else, under the same caps as the solver's grids, so a Height Scale that is
-    // dragged does not grow it. The pointer is valid until the next TrimViews or Invalidate, and no longer than a View that finds the solver holding the same grid.
+    // is, its recency untouched, and one it does not is made into a set of the view's own, so that showing a terrain nothing else is using (edit mode, where no step runs) does
+    // not rebuild it every frame. The set has a recency of its own, advanced by TrimViews and by nothing else, under the same caps as the solver's grids, so a Height Scale that
+    // is dragged does not grow it. The pointer is valid until the next TrimViews or Invalidate, and no longer than a View that finds the solver holding the same grid.
     const Heightfield* View(const HeightfieldColliderComponent& collider);
 
-    // One pass of the debug view begins: past the caps (kMaxFields, kMaxFieldBytes) the grids of the view's set that the pass before did not look at go. Nothing of the
-    // solver's (its grids, the pictures, its recency) is touched.
+    // One pass of the debug view begins (EmitColliders, or the Collider tool's EmitColliderOf): past the caps (kMaxFields, kMaxFieldBytes) the grids of the view's set that
+    // neither of the two passes before looked at go, and past kMaxImages pictures those nobody at all asked for since the pass before last (the solver, the state hash, a
+    // reader or the view). Two passes, because a frame of the editor can have both. The solver's grids and its recency are not touched.
     void TrimViews();
 
     // Called at the TOP of a step, before any pointer has been handed out, and
@@ -148,7 +149,7 @@ public:
     static constexpr size_t kMaxFields = 32;
     // Heights held by the grids, in bytes, before Trim lets go of the ones nobody asked for last step (S25). The count above does not bound a handful of large grids.
     static constexpr uint64_t kMaxFieldBytes = uint64_t{128} * 1024 * 1024;
-    // Pictures kept before only the previous step's are.
+    // Pictures kept before only the previous step's are (Trim), or those asked for in the last two view passes (TrimViews).
     static constexpr size_t kMaxImages = 8;
 
     // What the suites read: how many files were decoded, ever (a hit costs none), and what is held now.
@@ -225,8 +226,10 @@ private:
 
     struct Image {
         HeightmapImage image;     // invalid when the decode failed, which is the cached failure
-        // The Trim generation this picture was last asked for in.
+        // The Trim generation this picture was last asked for in, and the view pass (TrimViews): in edit mode no Trim runs, so the first never moves on there and the
+        // pictures a Source field passed through are let go by the second.
         uint64_t lastUsed{0};
+        uint64_t lastSeen{0};
     };
 
     // The picture of a source, decoded on first ask and kept (a failure too, logged once). Never null.

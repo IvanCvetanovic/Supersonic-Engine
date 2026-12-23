@@ -55,6 +55,7 @@ HeightfieldCache::Image& HeightfieldCache::imageOf(std::string_view path, uint32
         }
     }
     found->second.lastUsed = m_generation;
+    found->second.lastSeen = m_viewGeneration;
     return found->second;
 }
 
@@ -126,7 +127,10 @@ const Heightfield* HeightfieldCache::Get(const HeightfieldColliderComponent& col
         // asked for, and a hit on a grid is the usual way a picture is asked for.
         if (shape.sourced) {
             const auto picture = m_images.find(ImageKeyView{collider.sourcePath, shape.width, shape.depth});
-            if (picture != m_images.end()) picture->second.lastUsed = m_generation;
+            if (picture != m_images.end()) {
+                picture->second.lastUsed = m_generation;
+                picture->second.lastSeen = m_viewGeneration;
+            }
         }
         existing->second.lastUsed = m_generation;
         // An entry that failed to build is left INVALID rather than removed, so
@@ -159,6 +163,11 @@ const Heightfield* HeightfieldCache::View(const HeightfieldColliderComponent& co
 
     const KeyView view{collider.sourcePath, shape.sourced ? shape.width : collider.width, shape.sourced ? shape.depth : collider.depth, collider.heightScale,
                        collider.thickness};
+    // A terrain on screen keeps its picture through TrimViews, as one the solver asks for does. Only lastSeen: the solver's recency (lastUsed) is not the view's to touch.
+    if (shape.sourced) {
+        const auto picture = m_images.find(ImageKeyView{collider.sourcePath, shape.width, shape.depth});
+        if (picture != m_images.end()) picture->second.lastSeen = m_viewGeneration;
+    }
     auto viewed = m_viewed.find(view);
     const auto held = m_fields.find(view);
     if (held != m_fields.end()) {
@@ -177,11 +186,21 @@ const Heightfield* HeightfieldCache::View(const HeightfieldColliderComponent& co
 
 void HeightfieldCache::TrimViews() {
     ++m_viewGeneration;
+    // What was asked for in either of the two passes before this one stays. Two, because a frame of the editor can have two (the debug view, and the Collider tool's outline
+    // of the selected entity): with one, the tool's pass lets go of everything the debug view looked at the frame before, and it is built, or read, again on every frame.
+    const auto lapsed = [this](uint64_t pass) { return pass + 2 < m_viewGeneration; };
+    // The pictures, past the cap: in edit mode the view runs every frame and no Trim does, so nothing else would let go of a file that is no longer looked at.
+    if (m_images.size() > kMaxImages) {
+        for (auto it = m_images.begin(); it != m_images.end();) {
+            if (lapsed(it->second.lastSeen)) it = m_images.erase(it);
+            else ++it;
+        }
+    }
     uint64_t bytes = 0;
     for (const auto& entry : m_viewed) bytes += static_cast<uint64_t>(entry.second.grid.heights().size()) * sizeof(float);
     if (m_viewed.size() < kMaxFields && bytes <= kMaxFieldBytes) return;
     for (auto it = m_viewed.begin(); it != m_viewed.end();) {
-        if (it->second.lastUsed + 1 < m_viewGeneration) it = m_viewed.erase(it);
+        if (lapsed(it->second.lastUsed)) it = m_viewed.erase(it);
         else ++it;
     }
 }

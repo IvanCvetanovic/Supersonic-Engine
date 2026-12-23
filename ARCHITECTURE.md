@@ -2448,7 +2448,9 @@ mesh sync and the inspector's summary, run on every frame in edit mode, where no
 makes one into a scratch grid and keeps nothing, and the summary reads the picture and never a grid, so dragging a Height Scale slider for a minute leaves the
 cache as it found it. The debug view (`DebugDraw`) looks at every terrain once a frame and is no step of the solver's either: it asks through `View`, which returns a grid
 the cache holds without stamping it and otherwise keeps it in a set of the view's own, so an unchanged terrain is not rebuilt each frame, and `TrimViews`, under the same
-caps and its own recency, is the only thing that drops from that set. A Height Scale or Thickness that is not a number is refused before any read and said once, with the file's name.
+caps and its own recency, is the only thing that drops from that set. `TrimViews` also lets go, past 8 pictures, of the ones nobody at all (the solver, the state hash, a
+reader, the view) asked for in the last two view passes, since in edit mode no `Trim` does; two passes, because a frame can have both the debug view's and the Collider tool's.
+A Height Scale or Thickness that is not a number is refused before any read and said once, with the file's name.
 A file is held to what it says before it is trusted: a raw file's length is compared with 2 x Width x Depth from its size, and a file of the wrong length is
 refused without one byte of it read (a 200 MB file named `.r16` costs no memory); a PNG's pixel data is walked by chunk, its scanline bytes computed from
 its header (the depth, the colour type, Adam7 or not), and inflated ONCE into a buffer of that size plus a slack of 4 KiB or 1/32 (whichever is larger),
