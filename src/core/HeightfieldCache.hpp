@@ -63,8 +63,8 @@ public:
 
     // The same grid Get would hand out, for a READER that keeps nothing: the mesh sync (which asks on every frame the editor draws) and any other code that wants to look at a
     // collider's heights and has no step to Trim after it. A grid the cache holds is returned as it is; one it does not is made on the spot into one scratch grid and kept
-    // NOWHERE, so the pointer is valid until the next Read that has to make one (use it before asking again) and the cache is not a byte bigger for having been asked. The refusals
-    // are Get's (the file's one sentence, CheckNumbers').
+    // NOWHERE, so the cache is not a byte bigger for having been asked. Use the pointer before asking again: the scratch grid is overwritten by the next Read that has to make
+    // one, and a held grid is the solver's to drop at its next Trim. The refusals are Get's (the file's one sentence, CheckNumbers').
     //
     // Why a second way in rather than Get: nothing Trims in edit mode (the solver's step is not running), so everything a frame
     // of the editor Gets stays, and each distinct Height Scale a slider passes through is a distinct grid. A 513 x 513 map measured 301 MB after 300 frames of a drag, and a
@@ -74,7 +74,10 @@ public:
     // The debug view's way in (core/DebugDraw.cpp), which looks at every terrain once a frame and must not be a step of the solver's: a grid the cache holds is returned as it
     // is, its recency untouched, and one it does not is made into a set of the view's own, so that showing a terrain nothing else is using (edit mode, where no step runs) does
     // not rebuild it every frame. The set has a recency of its own, advanced by TrimViews and by nothing else, under the same caps as the solver's grids, so a Height Scale that
-    // is dragged does not grow it. The pointer is valid until the next TrimViews or Invalidate, and no longer than a View that finds the solver holding the same grid.
+    // is dragged does not grow it.
+    //
+    // Use the pointer before asking again. A grid the solver holds is the solver's: valid until its next Trim or an Invalidate, as Get's is, and View does not make it last
+    // longer. A grid of the view's own is valid until the next TrimViews or Invalidate, or until a View of the same collider finds the solver holding it.
     const Heightfield* View(const HeightfieldColliderComponent& collider);
 
     // One pass of the debug view begins (EmitColliders, or the Collider tool's EmitColliderOf): past the caps (kMaxFields, kMaxFieldBytes) the grids of the view's set that
