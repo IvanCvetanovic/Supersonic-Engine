@@ -327,27 +327,31 @@ void testTheDebugViewsAskKeepsNoGridInTheSolversCache() {
 
 void testTheDebugViewsOwnGridsAreBoundedAndNotBuiltEveryFrame() {
     // Edit mode: no step ever runs. The view keeps what it shows, so an unchanged field is built once and not once a frame; and a Height Scale that is dragged, a new field every
-    // frame, does not grow what it keeps.
-    entt::registry registry;
-    const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
-    registry.emplace<HeightfieldColliderComponent>(terrain).width = 9;
-    TransformSystem::UpdateWorldTransforms(registry);
-    HeightfieldCache& cache = HeightfieldCache::For(registry);
-    const auto draw = [&] {
-        WorldShapes shapes;
-        CHECK(DebugDraw::EmitColliders(registry, shapes, collidersOnly()) > 0);
-    };
-    draw();
-    const size_t built = cache.FieldBuilds();
-    for (int frame = 0; frame < 10; ++frame) draw();
-    CHECK_MSG(cache.FieldBuilds() == built, "an unchanged field was built again by " + std::to_string(cache.FieldBuilds() - built) + " of ten frames");
-    size_t most = 0;
-    for (int frame = 0; frame < 200; ++frame) {
-        registry.get<HeightfieldColliderComponent>(terrain).heightScale = 1.0f + static_cast<float>(frame) * 0.001f;
+    // frame, does not grow what it keeps. The Collider tool's outline of the selected entity (EmitColliderOf) is a pass of the view's too and bounds it alone.
+    for (const bool theWholeWorld : {true, false}) {
+        entt::registry registry;
+        const entt::entity terrain = addTransformed(registry, glm::vec3(0.0f));
+        registry.emplace<HeightfieldColliderComponent>(terrain).width = 9;
+        TransformSystem::UpdateWorldTransforms(registry);
+        HeightfieldCache& cache = HeightfieldCache::For(registry);
+        const auto draw = [&] {
+            WorldShapes shapes;
+            CHECK((theWholeWorld ? DebugDraw::EmitColliders(registry, shapes, collidersOnly())
+                                 : DebugDraw::EmitColliderOf(registry, shapes, terrain, collidersOnly())) > 0);
+        };
         draw();
-        most = std::max(most, cache.FieldCount() + cache.ViewedCount());
+        const size_t built = cache.FieldBuilds();
+        for (int frame = 0; frame < 10; ++frame) draw();
+        CHECK_MSG(cache.FieldBuilds() == built, "an unchanged field was built again by " + std::to_string(cache.FieldBuilds() - built) + " of ten frames");
+        size_t most = 0;
+        for (int frame = 0; frame < 200; ++frame) {
+            registry.get<HeightfieldColliderComponent>(terrain).heightScale = 1.0f + static_cast<float>(frame) * 0.001f;
+            draw();
+            most = std::max(most, cache.FieldCount() + cache.ViewedCount());
+        }
+        CHECK_MSG(most > 0 && most <= HeightfieldCache::kMaxFields, std::string(theWholeWorld ? "EmitColliders" : "EmitColliderOf") +
+                  ": two hundred frames of a dragged Height Scale held " + std::to_string(most) + " grids at most");
     }
-    CHECK_MSG(most > 0 && most <= HeightfieldCache::kMaxFields, "two hundred frames of a dragged Height Scale held " + std::to_string(most) + " grids at most");
 }
 
 // `count` copies of the committed ramp: distinct paths, and so distinct pictures in the cache.
@@ -492,6 +496,38 @@ void testTheDebugViewAndTheCollidersToolTogetherBuildNothingTwice() {
     CHECK_MSG(cache.FieldBuilds() == built, "fields were built again by " + std::to_string(cache.FieldBuilds() - built) + " in five frames of both passes");
     CHECK_MSG(cache.ImageDecodes() == paths.size() && cache.ImageCount() == paths.size(),
               "and no picture was read again: " + std::to_string(cache.ImageDecodes()) + " reads, " + std::to_string(cache.ImageCount()) + " held");
+}
+
+void testTheDebugViewsGridsAreBoundedInBytes() {
+    // Eight 2049 x 2049 grids are past the 128 MiB budget, a count far under the cap of 32: a Height Scale dragged over such a map must not climb past them.
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "supersonic_test_debugdraw" / "bytes";
+    std::error_code ignored;
+    fs::remove_all(folder, ignored);
+    fs::create_directories(folder, ignored);
+    const std::string path = (folder / "big.r16").generic_string();
+    {
+        const std::vector<char> samples(size_t{2049} * 2049 * 2, 0x20);
+        std::ofstream out(path, std::ios::binary);
+        out.write(samples.data(), static_cast<std::streamsize>(samples.size()));
+    }
+    entt::registry registry;
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    HeightfieldColliderComponent collider;
+    collider.sourcePath = path;
+    collider.width = 2049;
+    collider.depth = 2049;
+    size_t most = 0;
+    for (int pass = 0; pass < 20; ++pass) {
+        cache.TrimViews();
+        collider.heightScale = 1.0f + static_cast<float>(pass);
+        CHECK(cache.View(collider) != nullptr);
+        most = std::max(most, cache.ViewedCount());
+    }
+    CHECK_MSG(most > 0 && uint64_t{most} * 2049 * 2049 * sizeof(float) <= HeightfieldCache::kMaxFieldBytes + uint64_t{2049} * 2049 * sizeof(float),
+              "twenty passes of a dragged Height Scale over a 2049 x 2049 map held " + std::to_string(most) + " grids");
+    CHECK_EQ(cache.ImageDecodes(), size_t{1});
+    fs::remove_all(folder, ignored);
 }
 
 void testTheDebugViewsOwnGridsGiveWayToTheSolversAndToAChangedFile() {
@@ -2133,6 +2169,7 @@ static void runTests() {
     testTheDebugViewsPicturesAreBoundedInEditMode();
     testTheDebugViewKeepsThePicturesSomebodyStillAsksFor();
     testTheDebugViewAndTheCollidersToolTogetherBuildNothingTwice();
+    testTheDebugViewsGridsAreBoundedInBytes();
 }
 
 TEST_MAIN("test_debugdraw", 360)
