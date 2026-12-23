@@ -646,6 +646,11 @@ set_tests_properties(test_gpupass PROPERTIES
 add_engine_test(test_fixturescenes)
 set_tests_properties(test_fixturescenes PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 
+# cache/gltf is one folder, at the repository root, that the glTF importer writes an embedded image into (a temp sibling, renamed over the name) and that the packager copies whole. Under `ctest -j`
+# a file that was gone between the packager's listing and its copy failed test_packaging ("failed copying cache/gltf: No such file or directory"), so the suites that write, remove or copy there
+# do not run beside each other.
+set_tests_properties(test_gltf test_assetprefetch test_device test_packaging PROPERTIES RESOURCE_LOCK gltf_cache)
+
 # A host test of the Android report's wording, which is Java. Not an add_engine_test: it has no .cpp, links nothing and
 # compiles nothing in this build. ReportText.java has no android import, so tests/java/run_java_test.cmake compiles it
 # and tests/java/ReportTextTest.java with a JDK's javac and runs them with java.
