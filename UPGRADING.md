@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A headless program links no ImGui: the time-travel panel is in its own translation unit (`src/editor/TimeTravelPanel.cpp`)    the commit that carries this entry, 23 December 2026
+Level:      Build (one source file in `SupersonicCore`, found by the `src/*` glob; nothing is renamed). No behaviour changes.
+Changed:    `TimeTravelDebugger::RenderImGuiPanel` moved out of `core/TimeTravelDebugger.cpp`, whose object `PlayMode.cpp` pulls in for `Clear()`, so a program without the editor (`SupersonicHeadless`, a game's server built on `RunHeadless`) no longer links the ImGui core (967 `ImGui::` symbols). `tools/verify-headless-link.sh` now refuses an `ImGui::` symbol in a headless program.
+Affects:    Neither game. A program that calls ImGui links it as before, from the same static library.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release): the link check fails on the old code (the four headless programs define ImGui symbols) and passes now (0 in each). ELF only; MSVC's link is not read.
+
 ### X4 and S31 seam: an additive load or unload asks the asset watcher to sweep at once (`AssetRefs::SweepSignal`)    the commit that carries this entry, 23 December 2026
 Level:      Behaviour (only for a game that loads or unloads scenes additively with the asset watcher on), Compile (additive: one struct in `core/AssetRefs.hpp`).
 Changed:    The frame's watch sweep (`AssetWatcher` is told every path of the registry on the first frame, every eighth after it, after a primary load and when a drag-drop ends) was not asked for by an additive load or unload, which bump no `SceneGeneration` by design, so the files an additive scene brought were watched up to eight frames late. The trigger is now a second thing the sweep reads: the count of additive operations (`LoadedScenes::operations`) beside `SceneGeneration`. An additive load or unload still bumps no generation, publishes no `SceneLoadInfo` and calls no `OnSceneChanged`; nothing in a scene, a hash, a recording or a picture moves.

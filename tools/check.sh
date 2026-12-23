@@ -132,7 +132,7 @@
 # (two runs started together beside one plugin: both exit 0 with one hash and no *.loaded* file appears at any poll, with its controls); (3)
 # tools/verify-headless-exit-table.sh (the status and the stderr line of every row of the exit-code table, SupersonicEngine --headless's included, read off real
 # processes, with a selftest that wrong wrappers fail it); (4) tools/verify-headless-link.sh (Linux only, NOT CHECKED elsewhere: the link check). Not in the
-# default set; it is in `all`. The ImGui core is linked into SupersonicHeadless and is reported, not forbidden (tools/verify-headless-link.sh says why).
+# default set; it is in `all`. No ImGui symbol, core or backend, may be in a headless program (the time-travel panel lives in src/editor/TimeTravelPanel.cpp for that reason).
 #
 # corpus (HU17, C7) is the comparison of the engine's two ways of running a world. tests/trace/corpus.txt is run by tests/sim_trace_host.cpp (the real SupersonicApp
 # as a packaged game, under xvfb) and by tests/sim_trace_headless.cpp (the same observer on a SimulationHost), both from the Release tree of `replay` and `headless`,

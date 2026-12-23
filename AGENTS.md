@@ -671,17 +671,16 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
    real programs (one that exits 1 where they exit 2, one that drops stderr, one that does nothing) and requires each to FAIL, and runs one row against a program that hangs, which must fail with 124
    in one second. Every row runs under `timeout` (`SUPERSONIC_EXIT_TABLE_LIMIT`, default 120 seconds), so a main that hangs, as the rows aimed at the stall guard would if it regressed, fails its row.
 4. **The link check** (`tools/verify-headless-link.sh`, Linux only). `SupersonicHeadless`, `test_simdriver`, `sim_trace_headless` and `headless_probe_host` must: (1) NEED none of `libvulkan`, `libasound`,
-   `libX11` (`readelf -d`); (2) have no undefined `vk[A-Z]*` or `snd_*` symbol, a weak one included (`nm -u`); (3) DEFINE no `glfw*`, `ImGui_ImplGlfw*`, `ImGui_ImplVulkan*`, `Supersonic::Window`,
+   `libX11` (`readelf -d`); (2) have no undefined `vk[A-Z]*` or `snd_*` symbol, a weak one included (`nm -u`); (3) DEFINE no `glfw*`, `ImGui_ImplGlfw*`, `ImGui_ImplVulkan*`, `ImGui::`, `Supersonic::Window`,
    `Supersonic::VulkanRenderer` or `Supersonic::EditorLayer` symbol (`nm -C --defined-only`); and (4) the closure of `core/SimulationDriver.hpp`, `RecordingSession.hpp`, `SimulationHost.hpp`,
    `FrameTiming.hpp` and `HeadlessRun.hpp` (`c++ -std=c++20 -M`, with the include path of the compile database and not the precompiled header) must name nothing under the engine's own `src/renderer/`,
    `src/platform/` or `src/editor/` and no path containing imgui, vulkan or glfw. Four checks because GLFW and ImGui are linked STATICALLY (`SupersonicCore` is a static library): a pulled-in object DEFINES their
    symbols, so `nm -u` alone never lists them, and the shared libraries are visible only to (1) and (2). **Each has a control that must fail on `SupersonicEngine`**, which has all four (NEEDS `libvulkan.so.1`
    and `libasound.so.2`, 116 undefined vk and snd symbols, 381 `glfw` symbols and the window, renderer and editor classes, and the closure of `core/SupersonicApp.hpp` reaches 39 headers of
    `src/renderer/`, `src/platform/` and `src/editor/`, as measured at the S12 review pass: the number moves with the engine, and the link check prints the current one); each forbidden pattern is shown to match something there (a pattern that matches nothing cannot fail), `libX11` by a planted line because this tree's
-   `SupersonicEngine` does not NEED it, and the third-party `entt/platform/` and `glm`'s `simd/platform.h` in the closure are shown NOT to trip (4). **What it does not say:** the ImGui CORE (967
-   `ImGui::` symbols from `imgui.cpp`, `imgui_draw.cpp`, `imgui_widgets.cpp` and `imgui_tables.cpp`) IS linked into every headless program, because `PlayMode.cpp` calls `TimeTravelDebugger::Clear()` and that object
-   also defines `RenderImGuiPanel`; it needs no library, no window and no GPU, so the check forbids the BACKENDS and the window and prints the count. (`ImGui_ImplStbTrueType_*` are the font rasteriser inside
-   `imgui_draw`, not a backend.) Moving `RenderImGuiPanel` out of that object would let the check say "no `ImGui::` symbol": an optional follow-up for the owner, not done. **A stripped program is a failure,
+   `SupersonicEngine` does not NEED it, and the third-party `entt/platform/` and `glm`'s `simd/platform.h` in the closure are shown NOT to trip (4). The ImGui CORE is forbidden with the rest: until the time-travel
+   panel moved to `src/editor/TimeTravelPanel.cpp`, `PlayMode.cpp`'s call of `TimeTravelDebugger::Clear()` pulled in the object that also defined `RenderImGuiPanel`, and with it 967 `ImGui::` symbols of
+   `imgui*.cpp`; a planted `ImGui::NewFrame()` in a headless program is the control. (`ImGui_ImplStbTrueType_*`, the font rasteriser inside `imgui_draw`, is not a backend.) **A stripped program is a failure,
    not a pass**: (2) and (3) read symbols, and `nm` on a stripped binary prints "no symbols" where every name looked for is absent, so each requires what it reads to be there (some undefined symbol; `main`
    among the defined ones) and says the program has no symbols when it is not; a stripped copy of `SupersonicEngine` is the control, and (1), which reads the dynamic section a strip leaves, must still fail it.
 

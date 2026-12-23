@@ -14,19 +14,17 @@
 #
 #   (1) `readelf -d` NEEDED of each program names none of libvulkan, libasound, libX11.
 #   (2) `nm -u` lists no `vk[A-Z]*` and no `snd_*` symbol (those come from shared libraries; a weak undefined one counts).
-#   (3) `nm -C --defined-only` lists no `glfw*` symbol, no `ImGui_ImplGlfw*` or `ImGui_ImplVulkan*` (the BACKENDS: `ImGui_ImplStbTrueType_*` is the font
-#       rasteriser inside imgui_draw and is not one), no `Supersonic::Window`, `Supersonic::VulkanRenderer` or `Supersonic::EditorLayer`.
+#   (3) `nm -C --defined-only` lists no `glfw*` symbol, no `ImGui_ImplGlfw*` or `ImGui_ImplVulkan*` (the BACKENDS), no `ImGui::` symbol at all (the CORE: imgui.cpp,
+#       imgui_draw.cpp, imgui_widgets.cpp and imgui_tables.cpp need no window or GPU, but a program that draws nothing has no use for them), no `Supersonic::Window`,
+#       `Supersonic::VulkanRenderer` or `Supersonic::EditorLayer`.
 #   (4) `c++ -std=c++20 -M` over the public headers (core/SimulationDriver.hpp, RecordingSession.hpp, SimulationHost.hpp, FrameTiming.hpp, HeadlessRun.hpp),
 #       with the include path the build used (read from compile_commands.json, NOT the precompiled header, which holds vulkan.hpp), lists nothing under
 #       the engine's OWN src/renderer/, src/platform/ or src/editor/ and no path containing imgui, vulkan or glfw (any case). The engine's own folders, not any
 #       path with `platform/` in it: EnTT's entt/platform/android-ndk-r17.hpp and GLM's simd/platform.h are in the closure and must not trip it. `-M`, not
 #       `-MM`: -MM drops a header found in a system directory, which is where <vulkan/vulkan.hpp> is on most machines.
 #
-# WHAT IT DOES NOT SAY. `ImGui::` symbols are NOT forbidden, and 900-odd of them are defined in every headless program (the ImGui core: imgui.cpp, imgui_draw.cpp,
-# imgui_widgets.cpp, imgui_tables.cpp): `PlayMode.cpp` calls `TimeTravelDebugger::Clear()`, and that object also defines `RenderImGuiPanel`, so the linker takes the
-# whole object. The core needs no library, no window and no GPU, and is linked statically; the count is printed as information. The card's sub-check (3) as it was
-# first written ("no ImGui::*") fails for that reason by design, and moving `RenderImGuiPanel` out of TimeTravelDebugger's object (about thirty lines of editor code)
-# would let it be as written: an optional follow-up for the owner, NOT done.
+# THE ImGui CORE was linked into every headless program until the Time-Travel panel moved out of core/TimeTravelDebugger.cpp's object (to src/editor/TimeTravelPanel.cpp): PlayMode.cpp calls
+# TimeTravelDebugger::Clear(), so that object is pulled into every program that steps a simulation, and a panel beside it took ImGui with it.
 #
 # A STRIPPED program has no symbols for (2) and (3) to read: `nm -u` and `nm --defined-only` print "no symbols" and every name looked for is absent, so both would PASS for want
 # of anything to look at. Each of them therefore requires what it reads to be there (some undefined symbol for (2), `main` among the defined ones for (3)) and FAILS, saying
@@ -91,7 +89,7 @@ note_fail() { echo "FAIL $*" >&2; FAILED=1; }
 
 NEEDED_BAD='^lib(vulkan|asound|X11)[.-]'
 UNDEF_BAD='^ +[A-Za-z] (vk[A-Z]|snd_)'
-DEFINED_PATTERNS=('glfw' 'ImGui_Impl(Glfw|Vulkan)' 'Supersonic::Window([^A-Za-z0-9_]|$)' 'Supersonic::VulkanRenderer([^A-Za-z0-9_]|$)' 'Supersonic::EditorLayer([^A-Za-z0-9_]|$)')
+DEFINED_PATTERNS=('glfw' 'ImGui_Impl(Glfw|Vulkan)' 'ImGui::' 'Supersonic::Window([^A-Za-z0-9_]|$)' 'Supersonic::VulkanRenderer([^A-Za-z0-9_]|$)' 'Supersonic::EditorLayer([^A-Za-z0-9_]|$)')
 # The engine's own folders, and the three names of the closure that no engine header may reach.
 HEADER_BAD_OWN='^src/(renderer|platform|editor)/'
 HEADER_BAD_NAME='imgui|vulkan|glfw'
@@ -176,17 +174,13 @@ if [ "$CONTROLS_ONLY" -eq 0 ]; then
         elif [ "$code" -ne 0 ]; then note_fail "(2) $p has undefined symbols of the Vulkan loader or ALSA: $(printf '%s' "$out" | head -5 | tr '\n' ' ')"; fi
         out="$(sub3 "$p")"; code=$?
         if [ "$code" -eq 2 ]; then note_fail "(3) $p: $out"
-        elif [ "$code" -ne 0 ]; then note_fail "(3) $p DEFINES the window's or the renderer's symbols: $(printf '%s' "$out" | head -5 | tr '\n' '|')"; fi
+        elif [ "$code" -ne 0 ]; then note_fail "(3) $p DEFINES the window's, the renderer's or ImGui's symbols: $(printf '%s' "$out" | head -5 | tr '\n' '|')"; fi
     done
     for h in "${HEADERS[@]}"; do
         out="$(sub4 "$h")"; code=$?
         if [ "$code" -eq 2 ]; then note_fail "(4) $h: the closure could not be read ($out)"
         elif [ "$code" -ne 0 ]; then note_fail "(4) the closure of $h reaches the window, the renderer, the editor or a third-party GPU header: $(printf '%s' "$out" | head -5 | tr '\n' ' ')"
         else printf '  %-28s closure: %s header(s), none of src/renderer, src/platform, src/editor, imgui, vulkan or glfw\n' "$h" "$(closure_of "$h" | wc -l | tr -d ' ')"; fi
-    done
-    # Information, never a failure: the ImGui core (see the header).
-    for p in SupersonicHeadless; do
-        echo "  information: $p defines $(defined_of "$p" | grep -c ' ImGui::') ImGui:: symbols (the ImGui CORE, statically linked, no window or GPU: TimeTravelDebugger's object is pulled in by PlayMode::Clear and also defines RenderImGuiPanel; SupersonicEngine defines $(defined_of "$CONTROL_PROGRAM" | grep -c ' ImGui::'))."
     done
     [ "$FAILED" -eq 0 ] && echo "The four sub-checks passed on ${#PROGRAMS[@]} programs and ${#HEADERS[@]} headers."
 fi
@@ -234,9 +228,11 @@ out="$(sub3 "$CONTROL_PROGRAM")"; code=$?
 if [ "$code" -eq 0 ]; then broken "(3) passed $CONTROL_PROGRAM"
 elif [ "$code" -eq 2 ]; then broken "(3) could not read the symbols of $CONTROL_PROGRAM: $out"
 else echo "  (3) held: $CONTROL_PROGRAM defines${shown}"; fi
-if printf '%s\n' "0000000000145290 t ImGui_ImplStbTrueType_FontSrcInit(ImFontAtlas*, ImFontConfig*)" "0000000000001000 T ImGui::NewFrame()" "0000000000002000 T Supersonic::WindowControl::Get()" | check_defined >/dev/null; then
-    echo "  (3) held: the font rasteriser's ImGui_ImplStbTrueType_*, the ImGui core and a Supersonic::WindowControl are not forbidden (they are not the window)"
-else broken "(3) failed the ImGui core, the stb font rasteriser or Supersonic::WindowControl, which are not the window"; fi
+if printf '%s\n' "0000000000001000 T ImGui::NewFrame()" | check_defined >/dev/null; then broken "(3) did not fail a planted ImGui core symbol (ImGui::NewFrame)"
+else echo "  (3) held: a planted ImGui::NewFrame() fails it"; fi
+if printf '%s\n' "0000000000145290 t ImGui_ImplStbTrueType_FontSrcInit(ImFontAtlas*, ImFontConfig*)" "0000000000002000 T Supersonic::WindowControl::Get()" | check_defined >/dev/null; then
+    echo "  (3) held: the font rasteriser's ImGui_ImplStbTrueType_* and a Supersonic::WindowControl are not forbidden (they are neither the window nor a backend)"
+else broken "(3) failed the stb font rasteriser or Supersonic::WindowControl, which are not the window"; fi
 
 # (2) and (3) on a STRIPPED program: nothing to read is a failure, not a pass
 stripped_dir="$(mktemp -d "${TMPDIR:-/tmp}/headless-link-strip.XXXXXX")"
