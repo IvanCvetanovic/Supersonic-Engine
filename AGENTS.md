@@ -597,7 +597,7 @@ CLAIMED, taken once on the first recorded tick, not the root a game derived from
 tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables and the tick's twenty step names (tools/verify-tick-steps.sh)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
-tools/check.sh --help         # all of them: tsan, tidy, options, terrain, all
+tools/check.sh --help         # all of them: tsan, tidy, options, terrain, mingw, all
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them), and the decode cache's windowed path (`tools/verify-prefetch-host.sh`, X4, below)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
@@ -609,6 +609,7 @@ tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held e
 tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers) equal to the recorded ones, with controls that must fail; no display needed
 tools/check.sh net            # two and three PROCESSES of tests/net_peer_host over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh): the hash of every tick of MainScene equal (the plain pair also equal to the pinned oracle's trail), plain and behind a wifi LinkSimulator that is shown to have damaged datagrams, and the negative control that must differ at its tick; no display and no GPU; NOT CHECKED (77) with no UDP socket or none that carries a datagram, in any pair, a failure under SUPERSONIC_REQUIRE_NET=1
 tools/check.sh terrain        # S25's two large terrain scenes, which no suite reads: their maps made by tools/make_heightmap.py, each run by SupersonicHeadless for 240 frames, held to the recorded content and state hashes (tools/verify-terrain-scenes.sh, with a control over another map); needs python3, NOT CHECKED without one
+tools/check.sh mingw          # a MinGW `-fsyntax-only` pass over every unit and header with a `_WIN32` branch (tools/verify-mingw-syntax.sh): NOT MSVC, no link, nothing run; NOT CHECKED without MinGW (SUPERSONIC_REQUIRE_MINGW=1 makes that a failure); not in the default set
 tools/install-hooks.sh        # run docs + shaders before every push (tools/git-hooks/pre-push)
 ```
 
@@ -781,6 +782,15 @@ tools/verify-terrain-scenes.sh --exe build-check/release/SupersonicHeadless     
 ```
 
 `tests/fixtures/heightmap/terrain_1025.scene` and `terrain_2049.scene` name maps that are not committed, and no suite reads either, so nothing noticed them rot. The script has `tools/make_heightmap.py` write both into `heightmap_out/` (git-ignored; the same bytes on every machine), holds the content hashes the generator prints (`79db8e487acb0757`, `5f1bfddd89f85b91`), runs each scene for 240 frames through `SupersonicHeadless` and holds the recorded state hashes (`249cc6f88693a3e2`, `6cc115ad9ed469b6`; the S25 handoff, V3, asks the laptops for the same). The controls (`--selftest`, which the step runs first) make a 1025 map with another seed in a scratch folder: its content hash and the scene's state hash must differ, and the recorded map in that folder must give the recorded hash. A difference is a finding about the generator, the file's reading or the physics, never a value to move. About two minutes with the tree built, most of it the 2049 map.
+
+#### `mingw`: the Windows branches, read by a compiler that is not MSVC
+
+```bash
+tools/check.sh mingw                                                            # configures the Release tree, runs the controls, then the check
+tools/verify-mingw-syntax.sh --db build-check/release/compile_commands.json     # the check alone, against any configured tree with the database
+```
+
+The `_WIN32` branches (Winsock, XAudio2, XInput, Media Foundation, the file and process calls) are compiled on no Linux run, so a typo in one is found only on the owner's machine. This runs `x86_64-w64-mingw32-g++ -fsyntax-only` over every `.cpp` of `src/`, `tests/`, `plugins/` and `tools/` with such a branch, plus `AudioMixer.cpp` and the sample plugin, and over every header with one through a unit of its own; include paths and definitions come from the tree's compile database, with the platform definitions replaced by Windows's and the vendored Vulkan headers added. **It is not MSVC** (another front end, other headers and warnings, and `_MSC_VER` branches are not taken), **it does not link** (a missing library or symbol is not seen) **and nothing runs**, so it does not replace building on Windows. Warnings are shown and do not fail. Its controls (a syntax error planted in the Windows branch of a copy of `UdpTransport.cpp` must fail, the same error in its POSIX branch must not, and a broken header must fail) run first. Install the compiler with `apt-get install g++-mingw-w64-x86-64`; about four minutes at `JOBS=2` on this box.
 
 #### `validation`: the layers on, proven loaded, and a control that must fail
 
