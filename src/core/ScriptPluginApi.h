@@ -399,7 +399,7 @@
  *  14.11 [S14] LANDED   the widgets block (value widgets, setImage, the navigation switch and the player's UI scale) and the UI_VALUE_CHANGED event
  *                       kind (3), one block of its own after the audio block. S13 added no ABI.
  *  (S6's remainder, world append setParent (queued) and lookup appends parentOf and childrenOf, held 14.9 in this table until S11's audio block took the number;
- *                       it took 14.15 when it landed.)
+ *                       it has not landed, and takes the next free minor when it does.)
  *  14.12 [S18] LANDED   the animation gameplay block (tween start and stop, sprite play, stop, restart and set-frame, sprite events read by query, and
  *                       `finished` for a flipbook; no skeletal read, see the 14.12 entry above), a new block after the widgets block. The plan filed S18's animation events, sockets
  *                       and tween as "later still"; the Wave 3 plan numbered it 14.12, ahead of X6's 14.13 and S16's 14.14 (the merge kept all three) and of S27, which took 14.15 when it landed. The event
