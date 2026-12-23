@@ -673,17 +673,16 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
    real programs (one that exits 1 where they exit 2, one that drops stderr, one that does nothing) and requires each to FAIL, and runs one row against a program that hangs, which must fail with 124
    in one second. Every row runs under `timeout` (`SUPERSONIC_EXIT_TABLE_LIMIT`, default 120 seconds), so a main that hangs, as the rows aimed at the stall guard would if it regressed, fails its row.
 4. **The link check** (`tools/verify-headless-link.sh`, Linux only). `SupersonicHeadless`, `test_simdriver`, `sim_trace_headless` and `headless_probe_host` must: (1) NEED none of `libvulkan`, `libasound`,
-   `libX11` (`readelf -d`); (2) have no undefined `vk[A-Z]*` or `snd_*` symbol, a weak one included (`nm -u`); (3) DEFINE no `glfw*`, `ImGui_ImplGlfw*`, `ImGui_ImplVulkan*`, `Supersonic::Window`,
+   `libX11` (`readelf -d`); (2) have no undefined `vk[A-Z]*` or `snd_*` symbol, a weak one included (`nm -u`); (3) DEFINE no `glfw*`, `ImGui_ImplGlfw*`, `ImGui_ImplVulkan*`, `ImGui::`, `Supersonic::Window`,
    `Supersonic::VulkanRenderer` or `Supersonic::EditorLayer` symbol (`nm -C --defined-only`); and (4) the closure of `core/SimulationDriver.hpp`, `RecordingSession.hpp`, `SimulationHost.hpp`,
    `FrameTiming.hpp` and `HeadlessRun.hpp` (`c++ -std=c++20 -M`, with the include path of the compile database and not the precompiled header) must name nothing under the engine's own `src/renderer/`,
    `src/platform/` or `src/editor/` and no path containing imgui, vulkan or glfw. Four checks because GLFW and ImGui are linked STATICALLY (`SupersonicCore` is a static library): a pulled-in object DEFINES their
    symbols, so `nm -u` alone never lists them, and the shared libraries are visible only to (1) and (2). **Each has a control that must fail on `SupersonicEngine`**, which has all four (NEEDS `libvulkan.so.1`
    and `libasound.so.2`, 116 undefined vk and snd symbols, 381 `glfw` symbols and the window, renderer and editor classes, and the closure of `core/SupersonicApp.hpp` reaches 39 headers of
    `src/renderer/`, `src/platform/` and `src/editor/`, as measured at the S12 review pass: the number moves with the engine, and the link check prints the current one); each forbidden pattern is shown to match something there (a pattern that matches nothing cannot fail), `libX11` by a planted line because this tree's
-   `SupersonicEngine` does not NEED it, and the third-party `entt/platform/` and `glm`'s `simd/platform.h` in the closure are shown NOT to trip (4). **What it does not say:** the ImGui CORE (967
-   `ImGui::` symbols from `imgui.cpp`, `imgui_draw.cpp`, `imgui_widgets.cpp` and `imgui_tables.cpp`) IS linked into every headless program, because `PlayMode.cpp` calls `TimeTravelDebugger::Clear()` and that object
-   also defines `RenderImGuiPanel`; it needs no library, no window and no GPU, so the check forbids the BACKENDS and the window and prints the count. (`ImGui_ImplStbTrueType_*` are the font rasteriser inside
-   `imgui_draw`, not a backend.) Moving `RenderImGuiPanel` out of that object would let the check say "no `ImGui::` symbol": an optional follow-up for the owner, not done. **A stripped program is a failure,
+   `SupersonicEngine` does not NEED it, and the third-party `entt/platform/` and `glm`'s `simd/platform.h` in the closure are shown NOT to trip (4). The ImGui CORE is forbidden with the rest: until the time-travel
+   panel moved to `src/editor/TimeTravelPanel.cpp`, `PlayMode.cpp`'s call of `TimeTravelDebugger::Clear()` pulled in the object that also defined `RenderImGuiPanel`, and with it 967 `ImGui::` symbols of
+   `imgui*.cpp`; a planted `ImGui::NewFrame()` in a headless program is the control. (`ImGui_ImplStbTrueType_*`, the font rasteriser inside `imgui_draw`, is not a backend.) **A stripped program is a failure,
    not a pass**: (2) and (3) read symbols, and `nm` on a stripped binary prints "no symbols" where every name looked for is absent, so each requires what it reads to be there (some undefined symbol; `main`
    among the defined ones) and says the program has no symbols when it is not; a stripped copy of `SupersonicEngine` is the control, and (1), which reads the dynamic section a strip leaves, must still fail it.
 
@@ -1089,7 +1088,9 @@ that reseeds mid-run does it from simulation state, which a replay reproduces.
 `tools/check.sh replay` also pins SignalDemo's four checkpoints (`0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573`,
 recorded in the S6 handoff), AnimationDemo's (S18: `0:3740b5914b8c3b26,60:7d5a48786bb87b20,120:6b512592ded1e53d,180:ae041befe60bf23f`, recorded at the commit that added the scene by
 `SupersonicHeadless` and the windowed app, plain and as a packaged game, with its two controls caught: a scene whose scripts tween, read sprite events and restart a flipbook) and the parented and interpolated worlds of the simulation corpus (K9 to K12, below); adding a pin is not
-re-pinning one, and the values are what the app recorded BEFORE its tick loop moved. **A step that has nowhere to open a window now
+re-pinning one, and the values are what the app recorded BEFORE its tick loop moved. `replay` and `headless` also pin a world that holds ADDITIVE scenes (`PIN_ADDITIVE`, after X4):
+`tests/additive_replay_host.cpp`, the engine (with `--headless`, `SupersonicHeadless`) plus a layer that loads `tests/smoke/additive_room.scene` beside `tests/smoke/additive_base.scene` twice and unloads
+one, with a control (`SUPERSONIC_ADDITIVE_OFF=1`, the layer off) that must be refused for its checkpoints. Recorded on GCC 13.3, Linux x64; MSVC, Clang and a second CPU have not run it. **A step that has nowhere to open a window now
 says NOT CHECKED, not "skipping"**, and `SUPERSONIC_REQUIRE_DISPLAY=1` (the same idea as `SUPERSONIC_REQUIRE_DEVICE`) makes that a
 FAILURE of `replay`, `frames`, `device`, `fixtures` and `speed`: every HU17 gate runs with it set, so a gate that could not run cannot
 read as one that passed.

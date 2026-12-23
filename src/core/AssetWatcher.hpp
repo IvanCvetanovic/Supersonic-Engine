@@ -18,6 +18,10 @@ struct AssetStat {
     bool operator!=(const AssetStat& other) const { return !(*this == other); }
 };
 
+// The stat the watcher makes by default: false when the path cannot be looked at (not there, refused). The decode cache (core/AssetPrefetch.hpp) uses it to see whether the file it decoded is still
+// the file.
+bool StatAssetFile(const std::string& path, AssetStat& out);
+
 // Notices when an asset file on disk changes, so the engine can drop what it
 // cached and read it again.
 //
@@ -75,6 +79,11 @@ public:
     // Starts watching a path, recording its current state so an asset that
     // was already on disk does not fire a spurious reload on the first poll.
     void Watch(const std::string& path);
+
+    // Starts watching a path from the state its data was READ from, not from the file as it is now, for data that is held before anything has told the watcher about the file (the decode cache's
+    // uploads: core/AssetPrefetch.hpp, WatchTakenDecodes). A file that is no longer what it was read as is then a change the next looks see and fire, where Watch would adopt the new state and say
+    // nothing until the next edit. `present` false: it could not be looked at before it was read, so it fires when it can. A path already watched is left as it is.
+    void WatchFrom(const std::string& path, const AssetStat& read, bool present);
 
     void Forget(const std::string& path);
     void Clear();

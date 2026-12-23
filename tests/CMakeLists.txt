@@ -528,6 +528,23 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: THE ADDITIVE REPLAY HOST (X4): the engine with one layer that loads and unloads additive scenes at fixed ticks, so that a recording of a world holding them can be made, replayed and pinned
+# (tools/check.sh replay through its window, headless through RunHeadless).
+add_executable(additive_replay_host additive_replay_host.cpp)
+target_link_libraries(additive_replay_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(additive_replay_host PRIVATE /W4)
+else()
+    target_compile_options(additive_replay_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(additive_replay_host PRIVATE /WX)
+    else()
+        target_compile_options(additive_replay_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: THE NET PEER HOST (S26, round 3, step 6): RunHeadless with the layers a lockstep game's main would push, a real UDP socket on 127.0.0.1, a wall clock, the handshake and a
 # LockstepSession (tests/NetPeer.hpp is the glue), so that tools/verify-net-udp.sh can run two PROCESSES of it and compare every tick's hash. Needs no display and no device; says NOT CHECKED (exit 77)
 # where no UDP socket can be opened. Links no Vulkan loader.
@@ -628,6 +645,11 @@ set_tests_properties(test_gpupass PROPERTIES
 # the texture resolve against the repository root.
 add_engine_test(test_fixturescenes)
 set_tests_properties(test_fixturescenes PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# cache/gltf is one folder, at the repository root, that the glTF importer writes an embedded image into (a temp sibling, renamed over the name) and that the packager copies whole. Under `ctest -j`
+# a file that was gone between the packager's listing and its copy failed test_packaging ("failed copying cache/gltf: No such file or directory"), so the suites that write, remove or copy there
+# do not run beside each other.
+set_tests_properties(test_gltf test_assetprefetch test_device test_packaging PROPERTIES RESOURCE_LOCK gltf_cache)
 
 # A host test of the Android report's wording, which is Java. Not an add_engine_test: it has no .cpp, links nothing and
 # compiles nothing in this build. ReportText.java has no android import, so tests/java/run_java_test.cmake compiles it

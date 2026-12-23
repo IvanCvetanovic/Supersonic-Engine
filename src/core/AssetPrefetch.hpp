@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "core/AssetWatcher.hpp"
 #include "core/AudioClip.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/JobSystem.hpp"
@@ -28,6 +29,10 @@ namespace Supersonic {
 // hit, a miss, slow, fast or failed (test_assetprefetch holds that, with decoders that wait, return at once and fail). It is off by default in the library
 // (a game that builds the engine as a subproject changes nothing by linking it) and the app switches it on except under --hidden, --replay and
 // SupersonicHeadless (`LaunchOptions::wantsPrefetch`).
+//
+// A FILE EDITED UNDER IT: every entry keeps the size and modification time its file had before the worker read it, and a take (and InstallReady, before it offers one) compares them with the file as it is
+// now. A difference is a MISS: the entry is released and the consumer reads the file itself (InstallReady asks a worker to read it again). Only the named file is looked at, not what a model refers to
+// (a .gltf's external buffers and pictures), and a change that leaves both the size and the time as they were is not seen, as with the asset watcher.
 //
 // Entries: Pending (a worker is on it), Ready (decoded, waiting to be taken), Failed (the decode said no; the consumer repeats it on the main thread and
 // logs as it always did, so a failure is never installed and never cached against the caller's fallback) and Installed (taken; kept so the cache can say
@@ -76,6 +81,14 @@ struct PrefetchEntryInfo {
     uint64_t sequence{0};  // the order the requests were made in: an installer works in this order
 };
 
+// A decode that was handed over (a Take that answered true): which file it was read from, and the size and time that file had before the worker read it.
+struct TakenDecode {
+    PrefetchKind kind{PrefetchKind::Texture};
+    std::string path;
+    AssetStat read;
+    bool stamped{false};   // false: the file could not be looked at before it was read
+};
+
 class AssetPrefetch {
 public:
     // The process-wide cache.
@@ -106,10 +119,14 @@ public:
 
     // Take a finished decode. A Pending entry is WAITED for (the calling thread helps run queued jobs meanwhile), so a consumer that arrives while a worker has
     // the asset never decodes it a second time. True when `out` now holds the decoded asset and the entry is Installed; false for no entry, a Failed one, one
-    // already taken, or a cache that is off: the caller decodes for itself, as it did before there was a cache.
+    // already taken, a decode of a file that is no longer what it was (it is released), or a cache that is off: the caller decodes for itself, as it did before there was a cache.
     bool TakeImage(const std::string& key, DecodedImage& out);
     bool TakeMesh(const std::string& key, GltfLoader::Scene& out);
     bool TakeClip(const std::string& key, AudioClip& out);
+
+    // Told of every decode that is handed over, after the Take that hands it over, on the thread that took and outside the cache's lock. Nothing by default; ResetForTest removes it.
+    using TakenHook = std::function<void(const TakenDecode&)>;
+    void SetTakenHook(TakenHook hook);
 
     // The entries of one kind, in request order.
     std::vector<PrefetchEntryInfo> Entries(PrefetchKind kind) const;
@@ -135,7 +152,8 @@ public:
     // order (models, then textures, then clips; each kind in request order) and stops after `maxInstalls` entries have actually been taken, so a frame's uploads are bounded and
     // their order among the entries that are Ready is the order of the requests. WHICH entries are Ready at a call follows the workers' speed, so what one call uploads is not the same on two
     // runs; nothing of it is in a hash or a recording. An entry whose installer did not take it (the registry already held the asset, or has no installer) stays Ready and is not
-    // offered again; the consumer's own Take still finds it. Returns how many entries were installed. Counts are asserted by tests; milliseconds are not, anywhere.
+    // offered again; the consumer's own Take still finds it. A Ready entry whose file is no longer what it was is not offered: it is released and read again by a worker, to be offered by a later call.
+    // Returns how many entries were installed. Counts are asserted by tests; milliseconds are not, anywhere.
     using Installer = std::function<void(const PrefetchEntryInfo&)>;
     void SetInstaller(PrefetchKind kind, Installer installer);
     size_t InstallReady(size_t maxInstalls);
@@ -172,6 +190,8 @@ private:
         uint64_t sequence{0};
         uint64_t epoch{0};
         bool offered{false};   // an installer has been called for it (InstallReady)
+        AssetStat stamp{};     // the file before the worker read it; written by the job, read once `state` is Ready
+        bool stamped{false};   // false: it could not be looked at
         std::atomic<PrefetchState> state{PrefetchState::Pending};
         JobHandle handle;
         DecodedImage image;
@@ -188,6 +208,9 @@ private:
     };
 
     bool request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb);
+    bool requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch);
+    // Whether the file a Ready entry was decoded from is no longer what it was when the worker read it.
+    static bool stale(const Entry& entry);
     // Finds the entry, waits for it if a worker has it, and runs `moveOut(entry)` under the lock if it is Ready.
     bool take(PrefetchKind kind, const std::string& key, const std::function<void(Entry&)>& moveOut);
     void releaseLocked(const std::map<MapKey, std::shared_ptr<Entry>>::iterator& it);
@@ -199,7 +222,13 @@ private:
     uint64_t m_epoch{0};
     Counts m_counts;
     Installer m_installers[3];
+    TakenHook m_takenHook;
     std::map<MapKey, std::shared_ptr<Entry>> m_entries;
 };
+
+// Watches every file a decode is taken from, from the state the decode read (AssetWatcher::WatchFrom). The asset then sits in a registry or in the audio engine while no component may name its
+// path for a long time (a prepared level's assets are uploaded frames before the swap), so an edit made meanwhile would be adopted by the watcher's first look and never read again. `meta`: also a
+// picture's `.meta` sidecar, which the registry reads just after the take. The hook holds `watcher`: remove it (SetTakenHook(nullptr)) before the watcher goes.
+void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta);
 
 } // namespace Supersonic

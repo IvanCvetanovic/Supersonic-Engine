@@ -102,6 +102,55 @@ Migrator:   none.
 Switch:     none.
 Verified:   `test_debugdraw` (the cases fail on the old code, and the planted faults are each caught, the picture bound's and the two-pass window's among them); no game suite run.
 
+### X4 follow-up: a picture, model or clip uploaded from a decode and then edited is read again (`AssetWatcher::WatchFrom`; `AssetPrefetch::SetTakenHook`, `WatchTakenDecodes`)    the commit that carries this entry, 23 December 2026
+Level:      Behaviour (development only: a shipped game's files do not change), Compile (additive: `AssetWatcher::WatchFrom`; `TakenDecode`, `AssetPrefetch::SetTakenHook` and `WatchTakenDecodes` in `core/AssetPrefetch.hpp`).
+Changed:    `PrewarmStep` uploads a prepared level's decodes frames before the swap, when nothing names their paths yet, so a file edited after its upload was adopted by the watcher's first look and the old asset stayed until the next edit (the entry below said the window was closed; it was closed only up to the upload). The app now watches every file a decode is taken from, from the size and time the worker read it at (in the editor also a picture's `.meta`), so an edit made meanwhile is reported, invalidated and read again like any other. This needs the asset watcher (`GameManifest::assetWatching`, on by default); with it off nothing is watched, as before. The paths of a prepared level are now watched from the first upload, also for a level that is never entered.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) calls `Prepare` yet; read from the engine, not run.
+To do:      Nothing. A game that constructs its own `AssetWatcher` beside the decode cache calls `WatchTakenDecodes` (and `SetTakenHook(nullptr)` before that watcher goes); `SupersonicApp` does both.
+Fallout:    None for any pinned value or hash. `test_assetwatcher` and `test_assetprefetch` gain cases.
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release, `SUPERSONIC_WERROR`); the app's wiring was run once by hand with a temporary probe in `level_change_host` under Xvfb and lavapipe (a picture edited after its upload and before the swap was reported and read again); no suite can construct the app, and no game suite was run.
+
+### A headless program links no ImGui: the time-travel panel is in its own translation unit (`src/editor/TimeTravelPanel.cpp`)    the commit that carries this entry, 23 December 2026
+Level:      Build (one source file in `SupersonicCore`, found by the `src/*` glob; nothing is renamed). No behaviour changes.
+Changed:    `TimeTravelDebugger::RenderImGuiPanel` moved out of `core/TimeTravelDebugger.cpp`, whose object `PlayMode.cpp` pulls in for `Clear()`, so a program without the editor (`SupersonicHeadless`, a game's server built on `RunHeadless`) no longer links the ImGui core (967 `ImGui::` symbols). `tools/verify-headless-link.sh` now refuses an `ImGui::` symbol in a headless program.
+Affects:    Neither game. A program that calls ImGui links it as before, from the same static library.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release): the link check fails on the old code (the four headless programs define ImGui symbols) and passes now (0 in each). ELF only; MSVC's link is not read.
+
+### X4 and S31 seam: an additive load or unload asks the asset watcher to sweep at once (`AssetRefs::SweepSignal`)    the commit that carries this entry, 23 December 2026
+Level:      Behaviour (only for a game that loads or unloads scenes additively with the asset watcher on), Compile (additive: one struct in `core/AssetRefs.hpp`).
+Changed:    The frame's watch sweep (`AssetWatcher` is told every path of the registry on the first frame, every eighth after it, after a primary load and when a drag-drop ends) was not asked for by an additive load or unload, which bump no `SceneGeneration` by design, so the files an additive scene brought were watched up to eight frames late. The trigger is now a second thing the sweep reads: the count of additive operations (`LoadedScenes::operations`) beside `SceneGeneration`. An additive load or unload still bumps no generation, publishes no `SceneLoadInfo` and calls no `OnSceneChanged`; nothing in a scene, a hash, a recording or a picture moves.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) is on this machine, and neither calls the additive functions yet; read from the engine, not run.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release, SUPERSONIC_WERROR); the app's own frame is not driven by any suite, so the signal is tested and its one call in `SupersonicApp::Run` is read. No game suite run.
+
+### X4 follow-up: a file edited between a `Prepare`'s decode and the swap is read again (`AssetPrefetch`; new `StatAssetFile` in `core/AssetWatcher.hpp`)    the commit that carries this entry, 23 December 2026
+Level:      Behaviour (development only: a shipped game's files do not change).
+Changed:    Each entry of the decode cache keeps the size and modification time its file had before the worker read it. A `Take` (and `InstallReady`, before it offers an entry) compares them with the file now: a difference is a miss, the entry is released, and the consumer reads the file itself (`InstallReady` asks a worker to read it again and offers it at a later call). This closes the limit recorded below under "X4, a known limit found at the merge" for an edit made before the upload (a picture, model or clip of a prepared level edited before its take used to be installed from the old decode and not reloaded until the next edit); an edit made after `PrewarmStep` uploaded it is closed by the entry above ("uploaded from a decode and then edited"). Only the named file is looked at (not a `.gltf`'s external buffers or pictures), and an edit that leaves the size and the time as they were is not seen. `AssetWatcher`'s default stat is now the free function `StatAssetFile`.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) calls `Prepare` yet; read from the engine, not run.
+To do:      Nothing. A game whose test replaces the decoders (`AssetPrefetch::SetDecoders`) and whose fake paths name files that change between the request and the take now sees a miss there.
+Fallout:    None for any pinned value or hash. `test_assetprefetch` gains four cases (a changed, deleted or rewritten file between the decode and the take, one edited while the worker decodes it, the installer never offering a stale decode, and `AudioEngine::LoadClip` reading a clip edited since its decode).
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release, `SUPERSONIC_WERROR`); no game suite run.
+
+### S20 follow-up: a player-settings file over 1 MiB is no longer moved aside or cut (`UserFile::ReadRecovering`, `PlayerSettings::Save`)    the commit that carries this entry, 23 December 2026
+Level:      Behaviour (only for a settings file larger than `PlayerSettings::kMaxBytes`, or a caller of `ReadRecovering` whose file is over its `maxBytes`).
+Changed:    A file over the reader's size limit is treated as the slot store already treats one (its review finding 14): it is not damaged, so it is never moved, cut or replaced by the read. `ReadRecovering` leaves it where it is, whole (`movedTo` is empty, the note says "left where it is"), and reads the `.bak` in its place; it used to move it to `<name>.bad-N` and keep only its first `maxBytes` bytes. `PlayerSettings::Save` is the first thing that would replace such a file, so it first copies it whole to `<name>.bad-N` (its warning says where), and when it cannot be copied (the name too long, the disk full) it does not replace it and returns false with "not written". A primary refused for what is IN it (truncated, zeros, not settings) or a folder where the file should be is moved aside as before.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) is on this machine, and neither calls `PlayerSettings` or `UserFile` yet; read from the engine, not run.
+To do:      Nothing. A game that showed `LoadReport::movedTo` for a too-large file now finds it empty: the file is still at its own name, and `report.note` says so.
+Fallout:    None for any pinned value. `test_userdata` replaces its "kept as its first bytes only" case with one that requires the file never to be moved, cut or replaced; `test_savegame` gains one case for the settings store (Load and Save over an oversize file, a symlinked one, and a copy that cannot be made).
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only (GCC 13.3, Release, `SUPERSONIC_WERROR`); no game suite run.
 
 ### S26, round 3: real UDP, the wall clock, a reliable channel, a handshake and the end-to-end proof (`core/net/`: `Supersonic::Net::{WallClockTime, SleepMicros, SocketRuntime, UdpTransport, TransportDemux, ReliablePacket, EncodeReliableBody, DecodeReliableBody, EncodeReliablePacket, DecodeReliablePacket, VarUintBytes, ReliableConfig, ReliableCounters, ReliableChannel, HandshakeConfig, HandshakeResult, HandshakeState, HandshakeType, RejectReason, HandshakeMessage, EncodeHandshakeMessage, DecodeHandshakeMessage, HandshakeHost, HandshakeClient, FormatAddress, ParseAddress}`, `TransportCounters::{droppedInvalid, errors}`)    S26 commits recorded in the tracker row, 22 December 2026
 Level:      Compile (additive: nothing is removed, renamed or moved; two fields are added at the END of `TransportCounters`, a struct nothing outside `core/net` and its suites reads), Build (two more suites, `test_netsock` and `test_netproof`, one more test-support program, `net_peer_host`, one more `tools/check.sh` step, `net`; the new files are picked up by the `src/*` glob, and **a new Windows system-library link: `ws2_32` on `SupersonicCore`**, private like `xaudio2`, so a game that builds the engine as a subproject on Windows gains an unused link and nothing is opened until it constructs a `UdpTransport`). No behaviour changes: nothing in the engine calls the new classes, and the tick, the state hash and the replay format are untouched.

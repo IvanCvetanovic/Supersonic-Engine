@@ -864,6 +864,44 @@ static void testAFolderIsWatchedPerExtension() {
     CHECK_MSG(rig.watcher.WatchedDirectoryCount() == size_t{0} && rig.watcher.WatchDirectory("art", ".obj") == size_t{2}, "Clear forgets both, and a watch afterwards starts again");
 }
 
+static void testAPathWatchedFromWhatItsDataWasReadFromIsComparedWithThatAndNotWithTheFileAsItIs() {
+    // WatchFrom (the decode cache's uploads, X4): the data is held from a state the watcher never looked at, so the watcher's baseline is that state and not the file's now.
+    {
+        Rig rig;
+        rig.files["a.png"] = {2000, 20};                     // the file was written after the data was read
+        rig.watcher.WatchFrom("a.png", {1000, 10}, true);
+        CHECK_MSG(rig.looksOf("a.png") == 0 && rig.watcher.WatchedCount() == 1, "watched without a look: the caller said what the file was");
+        CHECK_MSG(rig.runFor(2.0) == size_t{1}, "and the next looks see that it is not that any more, and fire once it holds still");
+        CHECK(rig.fired.size() == 1 && rig.fired[0] == "a.png");
+        CHECK_MSG(rig.runFor(2.0) == size_t{0}, "once: the new state is the one it holds now");
+    }
+    {
+        Rig rig;
+        rig.files["a.png"] = {1000, 10};
+        rig.watcher.WatchFrom("a.png", {1000, 10}, true);
+        CHECK_MSG(rig.runFor(3.0) == size_t{0}, "a file that is still what it was read as does not fire");
+        rig.files["a.png"] = {1001, 10};
+        CHECK_MSG(rig.runFor(2.0) == size_t{1}, "and a later edit does, like any watched file's");
+    }
+    {
+        Rig rig;
+        rig.watcher.WatchFrom("gone.png", {}, false);        // it could not be looked at before it was read
+        CHECK_MSG(rig.runFor(2.0) == size_t{0}, "nothing there, nothing fires");
+        rig.files["gone.png"] = {3000, 30};
+        CHECK_MSG(rig.runFor(8.0) == size_t{1}, "and it fires when it can be looked at, inside the ceiling of the back-off");
+    }
+    {
+        Rig rig;
+        rig.files["a.png"] = {1000, 10};
+        rig.watcher.Watch("a.png");
+        rig.watcher.WatchFrom("a.png", {500, 5}, true);      // already watched: the watcher's own baseline stands
+        CHECK_MSG(rig.runFor(3.0) == size_t{0}, "a path already watched is left as it is: it does not fire for the older state");
+        CHECK_EQ(rig.watcher.WatchedCount(), size_t{1});
+        rig.watcher.WatchFrom("", {1, 1}, true);
+        CHECK_MSG(rig.watcher.WatchedCount() == 1, "an empty path is ignored");
+    }
+}
+
 static void testAcknowledgeClearsAPendingChange() {
     Rig rig;
     rig.files["m.material"] = {1000, 10};
@@ -2403,6 +2441,7 @@ static void runTests() {
     testTheCountOfUnsettledLooksStartsOverWithEachChange();
     testAChangeRightAfterASlowOneIsDecidedAtTheSettleInterval();
     testAFolderIsWatchedPerExtension();
+    testAPathWatchedFromWhatItsDataWasReadFromIsComparedWithThatAndNotWithTheFileAsItIs();
     testAcknowledgeClearsAPendingChange();
     testAcknowledgeForgetsWhatTheChangeWasPendingOn();
     testAcknowledgeAdoptsWhatItFound();
@@ -2441,4 +2480,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 599)
+TEST_MAIN("test_assetwatcher", 610)

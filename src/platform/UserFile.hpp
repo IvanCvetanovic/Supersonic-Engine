@@ -22,10 +22,10 @@
 //   MoveAside     a file the reader refused is moved to <name>.bad-N (N from 1 to 16, then the one moved aside FIRST is
 //                 replaced: the move stamps the copy with the time it was made, a rename alone would keep the contents' time),
 //                 so the next save does not overwrite the one thing that would explain what happened; a directory standing
-//                 where the file should be is moved too. ReadRecovering keeps a file refused for its SIZE as its first
-//                 `maxBytes` bytes only, so sixteen copies of a huge file are not a full disk.
+//                 where the file should be is moved too.
 //   CopyAside     the same name, taken by a copy that leaves the original (a reader that replaces a refused file in one rename).
-//   ReadRecovering  the three together: the primary, else (after moving it aside) the .bak, else nothing - and which.
+//   ReadRecovering  the three together: the primary, else (after moving it aside) the .bak, else nothing - and which. A file refused for its SIZE is not
+//                 damaged: it is never moved, cut or replaced, only passed over for the .bak, and a store keeps a copy of it before it writes over it.
 //
 // A SYMLINK where the file should be is written THROUGH, on purpose: the temp is made beside what the link points at and replaces that, so the link
 // stays a link (a dotfile manager, a synced folder and a portable install on another drive all keep a player's file this way, and a rename over the
@@ -136,8 +136,9 @@ struct RecoverResult {
 
 // `accepts` says whether the text is a document the caller can use (and may say why not through `why`).
 // A primary that is missing is None and the .bak is not read (a player who deleted the file to reset it is not handed the old one
-// back); a primary that is not a file, too large or refused by `accepts` is moved aside and the .bak is tried; one that is
-// unreadable or unstable is not moved (that is the machine, not the file) and the .bak is tried.
+// back); a primary that is not a file or refused by `accepts` is moved aside and the .bak is tried. One over `maxBytes` is NOT moved,
+// cut or replaced (it is not damage: a newer build, or a player's own hand, can make a whole file that is larger) and the .bak is
+// tried; one that is unreadable or unstable is not moved either (that is the machine, not the file) and the .bak is tried.
 RecoverResult ReadRecovering(const std::filesystem::path& path,
                              const std::function<bool(const std::string& text, std::string* why)>& accepts,
                              const ReadOptions& options = {});

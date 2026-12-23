@@ -23,18 +23,6 @@ double steadySeconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool fileSystemStat(const std::string& path, AssetStat& out) {
-    std::error_code ec;
-    const auto written = fs::last_write_time(path, ec);
-    if (ec) return false;
-    out.writeTime = static_cast<int64_t>(written.time_since_epoch().count());
-    // A folder has no size to report; its time is what moves when a file is added or removed.
-    std::error_code sizeError;
-    const auto size = fs::file_size(path, sizeError);
-    out.size = sizeError ? 0 : static_cast<uint64_t>(size);
-    return true;
-}
-
 std::vector<std::string> fileSystemList(const std::string& directory, const std::string& extension) {
     std::vector<std::string> found;
     std::error_code ec;
@@ -51,13 +39,25 @@ std::vector<std::string> fileSystemList(const std::string& directory, const std:
 
 } // namespace
 
+bool StatAssetFile(const std::string& path, AssetStat& out) {
+    std::error_code ec;
+    const auto written = fs::last_write_time(path, ec);
+    if (ec) return false;
+    out.writeTime = static_cast<int64_t>(written.time_since_epoch().count());
+    // A folder has no size to report; its time is what moves when a file is added or removed.
+    std::error_code sizeError;
+    const auto size = fs::file_size(path, sizeError);
+    out.size = sizeError ? 0 : static_cast<uint64_t>(size);
+    return true;
+}
+
 AssetWatcher::AssetWatcher() : AssetWatcher(Options{}) {}
 
 AssetWatcher::AssetWatcher(const Options& options)
-    : m_options(options), m_clock(steadySeconds), m_stat(fileSystemStat), m_list(fileSystemList) {}
+    : m_options(options), m_clock(steadySeconds), m_stat(StatAssetFile), m_list(fileSystemList) {}
 
 void AssetWatcher::SetClock(Clock clock) { m_clock = clock ? std::move(clock) : Clock(steadySeconds); }
-void AssetWatcher::SetStatFunction(StatFunction stat) { m_stat = stat ? std::move(stat) : StatFunction(fileSystemStat); }
+void AssetWatcher::SetStatFunction(StatFunction stat) { m_stat = stat ? std::move(stat) : StatFunction(StatAssetFile); }
 void AssetWatcher::SetListFunction(ListFunction list) { m_list = list ? std::move(list) : ListFunction(fileSystemList); }
 
 bool AssetWatcher::stat(const std::string& path, AssetStat& out) {
@@ -117,6 +117,20 @@ void AssetWatcher::Watch(const std::string& path) {
     // once at startup is indistinguishable from one that is broken.
     entry.present = stat(path, entry.confirmed);
     // The first look is a whole interval and a place in it away: the file was just looked at.
+    entry.origin = now + m_options.interval * (1.0 + phaseOfNextWatch());
+    entry.nextDue = m_options.interval > 0.0 ? entry.origin : now;
+    m_watched.emplace(path, entry);
+}
+
+void AssetWatcher::WatchFrom(const std::string& path, const AssetStat& read, bool present) {
+    if (path.empty()) return;
+    if (m_watched.find(path) != m_watched.end()) return;
+
+    const double now = m_clock();
+    Entry entry{};
+    // The baseline is what the caller's data was read from: a look that finds anything else is a change, and the two looks that settle it are the same as for any other.
+    entry.present = present;
+    if (present) entry.confirmed = read;
     entry.origin = now + m_options.interval * (1.0 + phaseOfNextWatch());
     entry.nextDue = m_options.interval > 0.0 ? entry.origin : now;
     m_watched.emplace(path, entry);

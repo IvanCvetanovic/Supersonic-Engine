@@ -108,6 +108,9 @@
 #endif
 
 using namespace Supersonic;
+
+// The checks that exist only where a process can fork, drop its privileges or be killed: counted, so that the floor is what every platform reaches (see TEST_MAIN).
+int g_posixOnlyChecks = 0;
 namespace fs = std::filesystem;
 
 namespace {
@@ -815,7 +818,6 @@ static void testARefusedPrimaryIsMovedAsideAndTheBackupRead() {
         {"zero-filled", [&](const fs::path& p) { spit(p, std::string(200, '\0')); }, "not used"},
         {"an array", [&](const fs::path& p) { spit(p, "[1, 2]"); }, "not used"},
         {"a directory", [&](const fs::path& p) { std::error_code ec; fs::create_directories(p / "inside", ec); }, "not used"},
-        {"over a mebibyte", [&](const fs::path& p) { spit(p, "{\"Pad\": \"" + std::string(PlayerSettings::kMaxBytes + 10, 'x') + "\"}"); }, "not used"},
     };
     for (const Case& c : cases) {
         const fs::path path = folder / c.what / "settings.json";
@@ -853,6 +855,81 @@ static void testARefusedPrimaryIsMovedAsideAndTheBackupRead() {
         LoadReport report;
         CHECK_MSG(!settings.Load(path, report) && report.source == LoadReport::Source::None && settings.language == "sr", "a missing primary is a first run, the backup is not read");
     }
+    drop(folder);
+}
+
+static void testAnOversizeSettingsFileIsNeverCutAndIsKeptBeforeASaveReplacesIt() {
+    // A file over the reader's limit is not damaged, it is over a limit, and the slot store's rule for that (S20 finding 14) holds here: never moved, cut or replaced without a copy of it whole.
+    // Load leaves it where it is and reads the .bak; the next Save, which is the player choosing new settings, keeps a whole copy of it first.
+    const fs::path folder = scratch("oversize");
+    const fs::path path = folder / "settings.json";
+    const std::string huge = "{\"Pad\": \"" + std::string(PlayerSettings::kMaxBytes + 10, 'x') + "\"}";
+    PlayerSettings saved;
+    saved.language = "from-backup";
+    spit(fs::path(path.string() + ".bak"), serialized(saved));
+    spit(path, huge);
+
+    for (int start = 1; start <= 3; ++start) {
+        PlayerSettings settings = callersSettings();
+        LoadReport report;
+        CHECK_MSG(settings.Load(path, report) && report.source == LoadReport::Source::Backup && settings.language == "from-backup", report.error + " " + report.note);
+        CHECK_MSG(report.movedTo.empty() && slurp(path) == huge && !fs::exists(path.string() + ".bad-1"), "start " + std::to_string(start) + ": nothing is moved and nothing is made: " + report.note);
+        CHECK_MSG(contains(report.note, "left where it is") && contains(report.note, "settings.json.bak"), "the note says so: " + report.note);
+    }
+
+    PlayerSettings next = callersSettings();
+    LoadReport report;
+    CHECK(next.Load(path, report));
+    next.language = "after";
+    std::string error;
+    std::string warning;
+    CHECK_MSG(next.Save(path, error, &warning), error);
+    CHECK_MSG(slurp(path) == serialized(next), "the new settings are saved");
+    CHECK_MSG(slurp(path.string() + ".bad-1") == huge, "a whole copy of the file that was over the limit is kept first");
+    CHECK_MSG(slurp(path.string() + ".bak") == serialized(saved), "and it is not made the backup, which is still the file that reads");
+    CHECK_MSG(contains(warning, "settings.json.bad-1"), "the save says where it went: " + warning);
+
+    // Kept once: a save on top of a normal file copies nothing.
+    next.language = "again";
+    warning.clear();
+    CHECK_MSG(next.Save(path, error, &warning) && warning.empty(), error + " " + warning);
+    CHECK_MSG(!fs::exists(path.string() + ".bad-2"), "nothing more is copied");
+
+    // A file AT the limit is read, so it is not one to keep a copy of.
+    {
+        const fs::path atLimit = folder / "limit" / "settings.json";
+        std::string at = "{\"Version\": 1, \"Pad\": \"";
+        at += std::string(PlayerSettings::kMaxBytes - at.size() - 2, 'x') + "\"}";
+        CHECK(at.size() == PlayerSettings::kMaxBytes);
+        spit(atLimit, at);
+        warning.clear();
+        CHECK_MSG(next.Save(atLimit, error, &warning) && warning.empty() && !fs::exists(atLimit.string() + ".bad-1"), error + " " + warning);
+    }
+
+#if !defined(_WIN32)
+    const int checksBefore = ::test::g_checks;
+    // A symlinked settings file is written through (UserFile's rule); the copy is of what the link points at, and the link stays a link.
+    {
+        const fs::path linked = folder / "linked";
+        const fs::path target = linked / "real" / "settings.json";
+        const fs::path link = linked / "settings.json";
+        spit(target, huge);
+        std::error_code ec;
+        fs::create_symlink(target, link, ec);
+        CHECK_MSG(!ec, ec.message());
+        CHECK_MSG(next.Save(link, error, &warning), error);
+        CHECK_MSG(fs::is_symlink(fs::symlink_status(link)) && slurp(target) == serialized(next) && slurp(link.string() + ".bad-1") == huge, "written through, and the big file kept: " + warning);
+    }
+    // Where the copy cannot be made the save is refused: a name too long for a `.bad-N` is one that can be written but not kept aside.
+    {
+        const fs::path longName = folder / (std::string(250, 'n'));
+        spit(longName, huge);
+        CHECK(fs::exists(longName));
+        CHECK_MSG(!next.Save(longName, error) && contains(error, "not written"), "refused: " + error);
+        CHECK_MSG(slurp(longName) == huge, "and the file is what it was");
+    }
+    g_posixOnlyChecks += ::test::g_checks - checksBefore;
+#endif
     drop(folder);
 }
 
@@ -1808,9 +1885,6 @@ static void testTheFileIsWrittenAndReadWithAPointUnderALocaleWithAComma() {
 namespace {
 
 namespace sg = SaveGame;
-
-// The checks that exist only where a process can fork, drop its privileges or be killed: counted, so that the floor is what every platform reaches (see TEST_MAIN).
-int g_posixOnlyChecks = 0;
 
 struct World {
     entt::entity floor{entt::null};
@@ -4672,6 +4746,7 @@ static void runTests() {
     testANewerVersionReadsWhatItKnowsAndIsWrittenBackAsItWas();
     testLoadMergesAndAMissingFileIsAFirstRun();
     testARefusedPrimaryIsMovedAsideAndTheBackupRead();
+    testAnOversizeSettingsFileIsNeverCutAndIsKeptBeforeASaveReplacesIt();
     testSaveKeepsABackupAndNeverBacksUpAFileThatDoesNotRead();
     testApplyAsksTheWindowForWhatIsStated();
     testApplyAsksTheRenderScaleTheUiScaleAndTheVolumes();
@@ -4746,10 +4821,11 @@ static void runTests() {
 // exist only where ...` is printed at the end), so the WINDOWS floor is 1972, DERIVED from that count and not measured (no MSVC here): the first MSVC run records the real one and
 // puts it here (docs/planning/2026-12-19-s20-local-handoff.md, V14). Before the cases of List's allowance and of what looksWhole keeps it was 2070 (1938 on Windows), before the mutation pass of the review 2023 (1895 on Windows, 128 POSIX-only), before the review pass
 // 1729 (1653 on Windows, 76 POSIX-only); before round 2, 1131 (1136 with the plugin, 1145 with the locale). A case that falls out of runTests() leaves the suite green and under
-// its floor, which this exists to catch; raised with the cases.
+// its floor, which this exists to catch; raised with the cases. The oversize settings file (the slot store's rule, held for the settings): 29 checks more, 7 of them POSIX-only (2,138
+// measured here with the plugin and no locale, where the run before it measured 2,109), so the floors are 2104 + 29 and 1972 + 22.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1972;
+constexpr int kMinChecks = 1994;
 #else
-constexpr int kMinChecks = 2104;
+constexpr int kMinChecks = 2133;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)

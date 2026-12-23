@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "core/AssetDatabase.hpp"
+#include "core/EntityIds.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/AssetWatcher.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
@@ -173,6 +175,17 @@ std::vector<CollectedAssetRef> Collect(entt::registry& registry, const AssetRefO
     std::vector<CollectedAssetRef> out;
     ForEach(registry, [&](const AssetRef& ref) { out.push_back({ref.path, &ref.row, ref.entity}); }, options);
     return out;
+}
+
+bool SweepSignal::Moved(const entt::registry& registry) {
+    const auto* scene = registry.ctx().find<SceneGeneration>();
+    const uint64_t sceneNow = scene != nullptr ? scene->value : 0;
+    const LoadedScenes* loaded = SceneMembership::Find(registry);
+    const uint64_t operationsNow = loaded != nullptr ? loaded->operations : 0;
+    const bool moved = sceneNow != generation || operationsNow != operations;
+    generation = sceneNow;
+    operations = operationsNow;
+    return moved;
 }
 
 size_t WatchAll(entt::registry& registry, AssetWatcher& watcher, const WatchPolicy& policy) {

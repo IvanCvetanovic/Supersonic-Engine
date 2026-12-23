@@ -167,7 +167,7 @@ struct PlayerSettings {
 
     // The file at `path`, merged by Parse. A missing file is source None and not an error (report.ok false, nothing changed);
     // one that is refused is moved aside (UserFile::ReadRecovering) and the .bak is read; neither usable leaves this untouched
-    // and says why in report.note. Returns report.ok.
+    // and says why in report.note. A file over kMaxBytes is not damaged: it is left where it is, whole (report.movedTo stays empty), and the .bak is read. Returns report.ok.
     bool Load(const std::filesystem::path& path, LoadReport& report);
 
     // ---- Writing ----
@@ -180,8 +180,9 @@ struct PlayerSettings {
     bool Serialize(std::string& text, std::string* error = nullptr, std::vector<std::string>* skipped = nullptr) const;
 
     // Serialize through UserFile::WriteAtomic with a .bak of the file it replaces, kept only when that file reads as a settings
-    // document (a damaged primary never replaces a good backup). A game loads before it saves. `warning` gets what Serialize left
-    // out and what the layer says without failing (a stale temp it could not sweep).
+    // document (a damaged primary never replaces a good backup). A game loads before it saves. A file over kMaxBytes at `path` is first copied
+    // whole to <name>.bad-N and then replaced; when it cannot be copied it is not replaced and Save is false. `warning` gets what Serialize left
+    // out, what the layer says without failing (a stale temp it could not sweep) and where that copy went.
     bool Save(const std::filesystem::path& path, std::string& error, std::string* warning = nullptr) const;
 
     // ---- Applying ----

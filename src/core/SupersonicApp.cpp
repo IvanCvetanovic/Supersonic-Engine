@@ -436,6 +436,9 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         prefetch.SetInstaller(PrefetchKind::Mesh, [this](const PrefetchEntryInfo& entry) { m_renderer->GetMeshRegistry().Acquire("", entry.path); });
         prefetch.SetInstaller(PrefetchKind::Texture, [this](const PrefetchEntryInfo& entry) { m_renderer->GetTextureRegistry().Prewarm(entry.path, entry.srgb); });
         prefetch.SetInstaller(PrefetchKind::Clip, [this](const PrefetchEntryInfo& entry) { m_audioEngine->LoadClip(entry.path); });
+        // What a decode was read from, told to the watcher as soon as it is taken: an upload is frames before the swap, nothing names its path until then, and the watcher's first look would
+        // adopt an edit made meanwhile. The sidecars are watched in the editor only, as the sweep does.
+        if (m_manifest.assetWatching) WatchTakenDecodes(prefetch, m_assetWatcher, !m_manifest.isGame);
     }
 
     // The editor's offscreen target registers a texture with the ImGui Vulkan
@@ -900,6 +903,7 @@ SupersonicApp::~SupersonicApp() {
         prefetch.SetInstaller(PrefetchKind::Mesh, nullptr);
         prefetch.SetInstaller(PrefetchKind::Texture, nullptr);
         prefetch.SetInstaller(PrefetchKind::Clip, nullptr);
+        prefetch.SetTakenHook(nullptr);   // holds the app's watcher
         prefetch.SetEnabled(false);
         prefetch.Clear();
     }
@@ -2118,12 +2122,7 @@ void SupersonicApp::Run() {
         if (m_dragDropWasActive && !dragDropActive) m_assetSweepPacer.Request();
         m_dragDropWasActive = dragDropActive;
         // A scene load (the file, Play's Stop, an undo: every one bumps SceneGeneration) names new paths all at once.
-        const auto* sceneGeneration = m_registry.ctx().find<const SceneGeneration>();
-        const uint64_t sceneNow = sceneGeneration ? sceneGeneration->value : 0;
-        if (sceneNow != m_sweptSceneGeneration) {
-            m_sweptSceneGeneration = sceneNow;
-            m_assetSweepPacer.Request();
-        }
+        if (m_sweepSignal.Moved(m_registry)) m_assetSweepPacer.Request();
         if (m_manifest.assetWatching && m_assetSweepPacer.Due()) {
             SUPERSONIC_PROFILE(AssetWatch);
             // One table of every path a scene can hold (core/AssetRefs.hpp), which the rename repointer reads too. The list that was here, written out

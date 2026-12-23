@@ -105,7 +105,8 @@ parents an interpolated entity was not checked; Magic Portals adds `Interpolated
 `imgui_draw.cpp`, `imgui_widgets.cpp`, `imgui_tables.cpp`; no backend): `PlayMode.cpp` calls `TimeTravelDebugger::Clear()`, and that object also defines
 `RenderImGuiPanel`, so the linker takes it whole. The core needs no library, no window and no GPU, so the link check forbids what is a window or a GPU and PRINTS the
 count; moving `RenderImGuiPanel` out of that object (about thirty lines of editor code) would let the check say "no `ImGui::` symbol". **Optional, for the owner; not
-done.**
+done.** (Done since, 23 December 2026: the panel is `src/editor/TimeTravelPanel.cpp`, the headless programs define no `ImGui::` symbol and the check forbids one; UPGRADING
+"A headless program links no ImGui".)
 
 ## Steps
 
@@ -349,8 +350,7 @@ dumpbin /dependents build/Release/SupersonicEngine.exe          # the control: i
 dumpbin /dependents build\Release\SupersonicHeadless.exe
 ```
 
-**Expect.** `SupersonicHeadless.exe` and `test_simdriver.exe` list no `vulkan-1.dll`; `SupersonicEngine.exe` does. The ImGui core is linked in (finding (a)); it needs no
-DLL. (On Linux the equivalent is `tools/verify-headless-link.sh`, which does not run here: it reads ELF with GNU `readelf` and `nm` and prints NOT CHECKED, exit 77, anywhere
+**Expect.** `SupersonicHeadless.exe` and `test_simdriver.exe` list no `vulkan-1.dll`; `SupersonicEngine.exe` does. (Since 23 December 2026 no ImGui is linked in either; finding (a) is closed.) (On Linux the equivalent is `tools/verify-headless-link.sh`, which does not run here: it reads ELF with GNU `readelf` and `nm` and prints NOT CHECKED, exit 77, anywhere
 else.)
 
 **If it differs.** A `vulkan-1.dll` in the headless program: which import pulled it in is the finding, and what to do is the owner's.
