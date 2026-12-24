@@ -549,7 +549,9 @@ that draws its surface instead of the engine's. Write it against `surface_interf
 supersonic_add_surface_shader(MyGame shaders/lava.frag ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)
 ```
 
-It uses the compiler the engine found (with none, nothing is built and the configure warns) and the engine's pin guard. A game's `.spv` must be built again whenever the contract changes
+It uses the compiler the engine found (with none, nothing is built and the configure warns) and the engine's pin guard: once the engine's shader lock has rows, a compiler that is not the pin writes into
+`<build>/shader-scratch/surface/` instead of your folder (`-DSUPERSONIC_SHADERS_INTO_SOURCE=ON` writes your folder anyway). Put the `.spv` where "Package Standalone Game" copies from (`assets/shaders` or
+`assets/materials`, or a folder an export preset names). A `.spv` rebuilt while the game runs is read at the next start. A game's `.spv` must be built again whenever the contract changes
 ([UPGRADING.md](UPGRADING.md) says when). The engine refuses a `.spv` that is cut off or has no fragment `main` and draws the material with the stock shader; it does not validate the module, so a
 complete file with a broken instruction is left to the driver (lavapipe refuses it with an error; **other drivers are unverified**), and a shader that breaks the contract is undefined behaviour that only
 the validation layers report. The clock macros (`SURFACE_TIME_WORLD`, `SURFACE_TIME_REAL`) do not compile until the engine's scene block has the member they read.

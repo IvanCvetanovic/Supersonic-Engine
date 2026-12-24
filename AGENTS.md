@@ -126,7 +126,8 @@ it on `SupersonicCore`'s interface instead), and nothing may be added that a
 subproject build would define twice. `tools/check.sh options` holds the claim: `tests/subproject/CMakeLists.txt`
 is a game's `CMakeLists.txt` in a few lines (`add_subdirectory` of the engine with no `SUPERSONIC_*` option) that fails the
 configure if the engine made an editor, a plugin, an engine suite or `SupersonicHeadless` for a game that did not ask, builds
-one suite through `supersonic_add_test` (`tests/subproject/suite/subproject_probe.cpp`) and runs it; a second configure asks for the
+one suite through `supersonic_add_test` (`tests/subproject/suite/subproject_probe.cpp`) with, where there is a GLSL compiler, a surface shader of a game's built by
+`supersonic_add_surface_shader` (HK9; NOT CHECKED without one) and runs it; a second configure asks for the
 headless program and must get it, and a third asks and tells the probe it expects none, which must FAIL with the probe's own words. A CMake cache remembers an option's
 value from the first configure of a tree, so a tree kept from an earlier run would hide a default that had become ON; every configure of those trees therefore starts with
 `-USUPERSONIC_BUILD_*` (before any `-D`, which a later `-U` would drop), and `tests/subproject/cache-control` is the control that shows the hazard real and the arguments effective.
