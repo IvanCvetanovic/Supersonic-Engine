@@ -8,6 +8,8 @@
 
 namespace Supersonic {
 
+class AnimationLibrary;
+
 // The Particle Emitter section of the inspector (X6, step 5), and the Edit-mode preview that makes its Play button show something.
 //
 // Drawing is in its own file so that InspectorPanel.cpp, which every card edits, takes a three-line call. Everything it writes is an
@@ -41,7 +43,8 @@ inline constexpr float kLifetimeFloor = 0.0f;
 // An emitter nobody started is never stepped: Idle with nothing pending and nothing live costs one branch.
 class EmitterPreview {
 public:
-    void Drive(entt::registry& registry, entt::entity selected, bool editing, float deltaTime);
+    // With the library, an emitter on a socket previews at the joint, as it spawns in Play (HK2).
+    void Drive(entt::registry& registry, entt::entity selected, bool editing, float deltaTime, const AnimationLibrary* library = nullptr);
 
     // Ends the preview of whatever it was previewing. Safe on a stale handle.
     void End(entt::registry& registry);

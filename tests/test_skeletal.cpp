@@ -25,7 +25,9 @@
 #include "core/ComponentCodec.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
+#include "core/LightSelection.hpp"
 #include "core/Log.hpp"
+#include "core/ParticleSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -2603,6 +2605,209 @@ static void testTheFirstAdoptionKeepsATimeAGameSet() {
     CHECK_NEAR(animator.time, 0.4f);
 }
 
+// --- HK2, step 2: a joint's world transform, and an emitter at it -----------------------------------------------------
+
+static bool vecNear(const glm::vec3& a, const glm::vec3& b, float tolerance = 1e-3f) { return glm::length(a - b) <= tolerance; }
+
+static void testAJointsWorldTransformIsWhatASocketPropGets() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 1.0f, -2.0f), 0.5f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+    auto& attach = w.registry.get<BoneAttachComponent>(prop);
+    attach.offsetRotation = glm::vec3(0.2f, 0.0f, 0.1f);
+    attach.offsetScale = glm::vec3(1.0f, 2.0f, 1.0f);
+    frameUpToSockets(w);
+
+    const auto byName = SocketSystem::JointWorld(w.registry, w.library, character, "Upper", SocketSystem::OffsetMatrix(attach));
+    const Skeleton* rig = w.library.GetSkeleton(w.registry.get<SkinnedMeshComponent>(character).skeletonID);
+    const auto byIndex = SocketSystem::JointWorld(w.registry, w.library, character, SocketSystem::FindJoint(*rig, "Upper"), SocketSystem::OffsetMatrix(attach));
+    CHECK_MSG(byName.has_value() && byIndex.has_value(), "the joint is found by name and by index");
+    SocketSystem::Apply(w.registry, w.library);
+    if (byName) CHECK_MSG(matBits(*byName, worldOf(w.registry, prop)), "the query is what Apply gives a prop with the same offset: got " + matText(*byName) + "wanted " + matText(worldOf(w.registry, prop)));
+    if (byName && byIndex) CHECK_MSG(matBits(*byName, *byIndex), "and by index the same");
+    SocketSystem::Restore(w.registry);
+
+    // With no offset, it is world * joint.
+    const auto bare = SocketSystem::JointWorld(w.registry, w.library, character, "Lower");
+    CHECK_MSG(bare && matNear(*bare, worldOf(w.registry, character) * jointOf(w, character, "Lower")), "no offset is the joint itself");
+
+    // The pose it reads is the LAST evaluated one: moving the clock without evaluating changes nothing, evaluating does.
+    w.registry.get<AnimatorComponent>(character).time = 0.4f;
+    const auto stale = SocketSystem::JointWorld(w.registry, w.library, character, "Upper");
+    AnimationSystem::EvaluatePoses(w.registry, w.library);
+    const auto fresh = SocketSystem::JointWorld(w.registry, w.library, character, "Upper");
+    CHECK_MSG(byName && stale && fresh && matNear(*stale, *byName * glm::inverse(SocketSystem::OffsetMatrix(attach))), "one frame behind: it reads the pose last composed");
+    CHECK_MSG(stale && fresh && !matNear(*stale, *fresh, 1e-3f), "and the next pose is another place");
+}
+
+static size_t jointLogLines(const std::string& what) {
+    size_t count = 0;
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.category == "SocketSystem" && entry.message.find(what) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+static void testAJointThatIsNotThereAnswersNothingAndIsNamedOnce() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto bystander = w.registry.create();
+    w.registry.emplace<TransformComponent>(bystander);
+    frameUpToSockets(w);
+    Log::Clear();
+    for (int i = 0; i < 3; ++i) CHECK(!SocketSystem::JointWorld(w.registry, w.library, character, "Nowhere").has_value());
+    CHECK_MSG(jointLogLines("Nowhere") == 1u, "a joint that is not there is named once: " + std::to_string(jointLogLines("Nowhere")));
+    for (int i = 0; i < 2; ++i) CHECK(!SocketSystem::JointWorld(w.registry, w.library, character, 7).has_value());
+    CHECK_MSG(jointLogLines("7") == 1u, "and an index past the rig is too");
+    CHECK(!SocketSystem::JointWorld(w.registry, w.library, character, -1).has_value());
+    CHECK(!SocketSystem::JointWorld(w.registry, w.library, bystander, "Upper").has_value());   // no rig
+    CHECK(!SocketSystem::JointWorld(w.registry, w.library, entt::null, "Upper").has_value());
+    w.registry.emplace<InactiveComponent>(character);
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, w.library, character, "Upper").has_value(), "a switched-off entity has no joint to ask for");
+    w.registry.remove<InactiveComponent>(character);
+    CHECK(SocketSystem::JointWorld(w.registry, w.library, character, "Upper").has_value());
+}
+
+// An entity with an emitter that spawns one particle where it is, at no speed but the engine's own drift.
+static void addBurstEmitter(SocketWorld& w, entt::entity entity) {
+    auto& emitter = w.registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 1;
+    emitter.emitRate = 0.0f;
+    emitter.velocityRange = glm::vec3(0.0f);
+    ParticleSystem::Burst(emitter, 1);
+}
+
+// Where the emitter's particle was born (the tiny step moves it by under a tenth of a millimetre).
+static glm::vec3 bornAt(SocketWorld& w, entt::entity entity, const AnimationLibrary* library) {
+    ParticleSystem::Update(w.registry, 1.0e-5f, library);
+    const auto& emitter = w.registry.get<ParticleEmitterComponent>(entity);
+    if (emitter.particles.empty() || !emitter.particles[0].active) return glm::vec3(1.0e6f);
+    return emitter.particles[0].position;
+}
+
+static void testAnEmitterOnASocketSpawnsAtTheJoint() {
+    for (const bool childOfProp : {false, true}) {
+        SocketWorld w;
+        const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.5f, "Bend", 1.0f);
+        const auto prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+        entt::entity source = prop;
+        if (childOfProp) {
+            source = w.registry.create();
+            w.registry.emplace<TransformComponent>(source).position = glm::vec3(0.0f, 0.5f, 0.0f);
+            w.registry.emplace<HierarchyComponent>(source, prop);
+        }
+        addBurstEmitter(w, source);
+        frameUpToSockets(w);
+
+        const glm::mat4 socket = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(prop));
+        const glm::mat4 local = childOfProp ? w.registry.get<TransformComponent>(source).getModelMatrix() : glm::mat4(1.0f);
+        const glm::vec3 want = glm::vec3((socket * local)[3]);
+        const glm::vec3 got = bornAt(w, source, &w.library);
+        CHECK_MSG(vecNear(got, want), std::string(childOfProp ? "a child of a socket prop" : "a socket prop") + " spawns at the joint: got " +
+                                          std::to_string(got.x) + "," + std::to_string(got.y) + "," + std::to_string(got.z) + " wanted " +
+                                          std::to_string(want.x) + "," + std::to_string(want.y) + "," + std::to_string(want.z));
+
+        // The control, and the gap this closes: with no library the emitter is placed by its transforms, nowhere near the joint.
+        auto& emitter = w.registry.get<ParticleEmitterComponent>(source);
+        ParticleSystem::ResetRuntime(emitter);
+        ParticleSystem::Burst(emitter, 1);
+        CHECK_MSG(!vecNear(bornAt(w, source, nullptr), want, 1.0f), "without the library it is at the transforms' place, as it was");
+    }
+}
+
+static void testAnEmitterOnASocketTakesTheJointsOrientationToo() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper");
+    w.registry.get<BoneAttachComponent>(prop).offsetRotation = glm::vec3(1.3f, 0.0f, 0.0f);
+    addBurstEmitter(w, prop);
+    auto& emitter = w.registry.get<ParticleEmitterComponent>(prop);
+    emitter.direction = EmitterDirection::Axis;
+    emitter.directionAxis = glm::vec3(0.0f, 1.0f, 0.0f);
+    emitter.speedMin = emitter.speedMax = 4.0f;
+    frameUpToSockets(w);
+    ParticleSystem::Update(w.registry, 1.0e-5f, &w.library);
+    const glm::mat4 socket = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(prop));
+    const glm::vec3 axis = glm::normalize(glm::vec3(socket[1]));
+    CHECK_MSG(!emitter.particles.empty() && emitter.particles[0].active, "it spawned");
+    if (emitter.particles.empty()) return;
+    CHECK_MSG(glm::length(glm::cross(axis, glm::vec3(0.0f, 1.0f, 0.0f))) > 0.5f, "the socket's own up is well off the world's");
+    CHECK_MSG(vecNear(emitter.particles[0].velocity, axis * 4.0f, 1e-2f), "the direction is the socket's: (" + std::to_string(emitter.particles[0].velocity.x) + "," +
+                                                                             std::to_string(emitter.particles[0].velocity.y) + "," + std::to_string(emitter.particles[0].velocity.z) + ")");
+}
+
+static void testALightOnASocketIsWhereTheSocketPutsIt() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.0f, "Bend", 1.0f);
+    const auto lamp = makeProp(w, character, "Upper", glm::vec3(0.0f, 0.4f, 0.0f));
+    w.registry.emplace<LightComponent>(lamp).type = static_cast<int>(LightType::Point);
+    frameUpToSockets(w);
+    const glm::vec3 transformsPlace = LightWorldPosition(w.registry, lamp);
+    SocketSystem::Apply(w.registry, w.library);
+    const auto asked = SocketSystem::JointWorld(w.registry, w.library, character, "Upper", SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(lamp)));
+    CHECK_MSG(asked && vecNear(LightWorldPosition(w.registry, lamp), glm::vec3((*asked)[3])), "the light is at the joint once the pass has run");
+    CHECK_MSG(!vecNear(LightWorldPosition(w.registry, lamp), transformsPlace, 1.0f), "which is not where its transforms put it");
+}
+
+static void testAnEmitterThatRidesNoSocketIsPlacedAsItWas() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.0f, "Bend", 1.0f);
+    const auto child = w.registry.create();   // under the skinned entity, riding nothing
+    w.registry.emplace<TransformComponent>(child).position = glm::vec3(0.0f, 2.0f, 0.0f);
+    w.registry.emplace<HierarchyComponent>(child, character);
+    addBurstEmitter(w, child);
+    const auto lost = makeProp(w, character, "Nowhere");  // a socket that cannot be placed: an ordinary child
+    addBurstEmitter(w, lost);
+    frameUpToSockets(w);
+    CHECK_MSG(vecNear(bornAt(w, child, &w.library), glm::vec3(10.0f, 2.0f, 0.0f)), "a child of the unit, on no socket, is where the transforms put it");
+    CHECK(!SocketSystem::SocketedWorld(w.registry, w.library, child).has_value());
+    CHECK_MSG(vecNear(w.registry.get<ParticleEmitterComponent>(lost).particles.empty() ? glm::vec3(1.0e6f) : w.registry.get<ParticleEmitterComponent>(lost).particles[0].position,
+                      glm::vec3(110.0f, 100.0f, 100.0f)), "and so is a prop whose joint the rig does not have");
+    CHECK(!SocketSystem::SocketedWorld(w.registry, w.library, lost).has_value());
+}
+
+static void testASocketOnASocketAndACycleOfThemAreAnswered() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(5.0f, 0.0f, 0.0f), 0.3f, "Bend", 1.0f);
+    // A skinned weapon held in the hand (its own rig, playing Twist), with a flash point on its joint.
+    const auto weapon = makeProp(w, character, "Upper");
+    w.registry.emplace<MeshComponent>(weapon).filePath = kFixture;
+    auto& animator = w.registry.emplace<AnimatorComponent>(weapon);
+    animator.clipName = "Twist";
+    animator.time = 0.6f;
+    animator.blendDuration = 0.0f;
+    w.registry.emplace<RenderableComponent>(weapon);
+    const auto flash = makeProp(w, weapon, "Upper", glm::vec3(0.0f, 0.3f, 0.0f));
+    addBurstEmitter(w, flash);
+    frameUpToSockets(w);
+
+    const auto asked = SocketSystem::JointWorld(w.registry, w.library, weapon, "Upper", SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(flash)));
+    const auto placed = SocketSystem::SocketedWorld(w.registry, w.library, flash);
+    const glm::vec3 born = bornAt(w, flash, &w.library);
+    SocketSystem::Apply(w.registry, w.library);
+    const glm::mat4 want = worldOf(w.registry, flash);
+    CHECK_MSG(asked && matNear(*asked, want), "the joint of a socketed rig is where Apply draws it: " + (asked ? matText(*asked) : std::string("nothing")) + "wanted " + matText(want));
+    CHECK_MSG(placed && matNear(*placed, want), "and so is the flash");
+    CHECK_MSG(vecNear(born, glm::vec3(want[3])), "which the emitter spawns at");
+    SocketSystem::Restore(w.registry);
+
+    // A cycle: two props that follow each other. Nothing hangs, nothing is placed, the emitter is left to its transforms.
+    SocketWorld c;
+    const auto a = makeSkinnedAt(c, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto b = makeSkinnedAt(c, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    EntityIds::Assign(c.registry, a);
+    EntityIds::Assign(c.registry, b);
+    c.registry.emplace<BoneAttachComponent>(a).joint = "Upper";
+    c.registry.emplace<BoneAttachComponent>(b).joint = "Upper";
+    c.registry.get<BoneAttachComponent>(a).skinned.id = EntityIds::Of(c.registry, b);
+    c.registry.get<BoneAttachComponent>(b).skinned.id = EntityIds::Of(c.registry, a);
+    addBurstEmitter(c, a);
+    frameUpToSockets(c);
+    CHECK(!SocketSystem::SocketedWorld(c.registry, c.library, a).has_value());
+    CHECK(!SocketSystem::SocketedWorld(c.registry, c.library, b).has_value());
+    CHECK_MSG(vecNear(bornAt(c, a, &c.library), glm::vec3(0.0f)), "the emitter is where its transform puts it");
+}
+
 static void runTests() {
     testAModelWithClipsIsGivenSomethingToPlayThemWith();
     testAMeshWithNoRigIsLeftAlone();
@@ -2675,8 +2880,15 @@ static void runTests() {
     testAStartPhaseOutsideItsRangeWrapsOrClamps();
     testAKeptPhaseCarriesTheOutgoingClipsPhase();
     testTheFirstAdoptionKeepsATimeAGameSet();
+    testAJointsWorldTransformIsWhatASocketPropGets();
+    testAJointThatIsNotThereAnswersNothingAndIsNamedOnce();
+    testAnEmitterOnASocketSpawnsAtTheJoint();
+    testAnEmitterOnASocketTakesTheJointsOrientationToo();
+    testAnEmitterThatRidesNoSocketIsPlacedAsItWas();
+    testALightOnASocketIsWhereTheSocketPutsIt();
+    testASocketOnASocketAndACycleOfThemAreAnswered();
     clearReloadDir();
 }
 
-// HK2 step 1: the start phase and keep-phase cases add twenty-two, 465 to 487.
-TEST_MAIN("test_skeletal", 487)
+// HK2 step 1: the start phase and keep-phase cases add twenty-two, 465 to 487; step 2: the joint query and the socket emitter add thirty-seven, 487 to 524.
+TEST_MAIN("test_skeletal", 524)

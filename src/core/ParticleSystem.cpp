@@ -5,10 +5,12 @@
 #include "core/Log.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimCounts.hpp"
+#include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace Supersonic {
@@ -305,6 +307,7 @@ struct EmitterContext {
     entt::entity entity;
     const TransformComponent& transform;
     uint64_t rootSeed;
+    const AnimationLibrary* library;   // null: no emitter is placed at a joint (HK2)
     bool ready{false};
     uint64_t key{0};
     ParticleSystem::Placement placement{};
@@ -329,7 +332,15 @@ void SpawnInto(EmitterContext& context, ParticleEmitterComponent& emitter, uint6
             context.placement.origin = context.transform.position;
             const bool parented = context.registry.all_of<HierarchyComponent>(context.entity);
             const bool oriented = emitter.shape != EmitterShape::Point || emitter.direction != EmitterDirection::Legacy;
-            if (parented || oriented) {
+            // AT A SOCKET (HK2): an emitter that rides a joint, or hangs under one that does, is where the socket puts it at the last
+            // evaluated pose (one frame behind, as a layer's query is), not where its transforms would have it. Every other emitter takes
+            // the path below, unchanged.
+            const std::optional<glm::mat4> socket =
+                context.library != nullptr ? SocketSystem::SocketedWorld(context.registry, *context.library, context.entity) : std::nullopt;
+            if (socket) {
+                context.placement.origin = glm::vec3((*socket)[3]);
+                if (oriented) context.placement.orientation = OrientationOf(*socket);
+            } else if (parented || oriented) {
                 const glm::mat4 world = parented ? TransformSystem::CurrentWorldMatrix(context.registry, context.entity)
                                                  : context.transform.getModelMatrix();
                 if (parented) context.placement.origin = glm::vec3(world[3]);
@@ -522,7 +533,7 @@ void ParticleSystem::ResetRuntime(ParticleEmitterComponent& emitter) {
     emitter.prewarmPending = false;
 }
 
-void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, float deltaTime) {
+void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, float deltaTime, const AnimationLibrary* library) {
     if (!(deltaTime > 0.0f)) return;
     // The same rule `Update` has: a switched-off emitter (or one under a switched-off parent) neither emits nor moves what it has, and
     // RenderSystem draws none of it, so previewing it would only fill a pool nobody sees.
@@ -532,11 +543,11 @@ void ParticleSystem::Preview(entt::registry& registry, entt::entity entity, floa
     if (emitter == nullptr || transform == nullptr) return;
 
     const RandomService* random = RandomService::Find(static_cast<const entt::registry&>(registry));
-    EmitterContext context{registry, entity, *transform, random != nullptr ? random->RootSeed() : 0u};
+    EmitterContext context{registry, entity, *transform, random != nullptr ? random->RootSeed() : 0u, library};
     if (Emit(context, *emitter, deltaTime, false)) IntegrateSerially(*emitter, deltaTime);
 }
 
-void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
+void ParticleSystem::Update(entt::registry& registry, float deltaTime, const AnimationLibrary* library) {
     // `!(x > 0)` and not `x <= 0`: a NaN delta is no time either, and used to run (a NaN accumulator, then a NaN converted to an int).
     if (!(deltaTime > 0.0f)) return;
 
@@ -565,7 +576,7 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
         auto& emitter = view.get<ParticleEmitterComponent>(entity);
         emitters.push_back(&emitter);
 
-        EmitterContext context{registry, entity, view.get<TransformComponent>(entity), rootSeed};
+        EmitterContext context{registry, entity, view.get<TransformComponent>(entity), rootSeed, library};
         if (Emit(context, emitter, deltaTime, true)) moving.push_back(&emitter);
     }
 

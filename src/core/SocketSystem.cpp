@@ -9,6 +9,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/Log.hpp"
+#include "core/TransformSystem.hpp"
 
 namespace Supersonic {
 namespace {
@@ -33,6 +34,9 @@ struct SocketState {
 
     // Attached entities whose failure has been logged, so a socket that cannot be placed says so once and not sixty times a second.
     std::unordered_set<entt::entity> reported;
+
+    // The joints a query asked for that a rig does not have, "<skeleton id>/<name>", so a mistyped one is named once (HK2).
+    std::unordered_set<std::string> missingJoints;
 };
 
 // The longest chain of attachments that depend on one another that one pass follows (a prop on a prop on a prop ...). A longer
@@ -54,6 +58,109 @@ struct Item {
     int dependsOn{-1};   // the item that places the target (or an ancestor of it), or -1
     uint8_t state{0};    // 0 not visited, 1 on the path, 2 ordered, 3 failed
 };
+
+// The entity an attachment follows: the one it names by id, else its hierarchy parent, else null. Apply and the queries of HK2 agree on it.
+entt::entity targetOf(const entt::registry& registry, entt::entity entity, const BoneAttachComponent& attach) {
+    if (attach.skinned.id != EntityIds::kNone) return attach.skinned.Resolve(registry);
+    if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) return hierarchy->parent;
+    return entt::null;
+}
+
+// The world matrix `entity` will have once the sockets above it are placed with the last evaluated pose, or nothing when neither it nor what
+// it hangs under rides a socket that can be placed (HK2). The nearest placeable socket wins and what hangs between it and `entity` is composed
+// onto it as Apply composes it; an attachment that cannot be placed is an ordinary child. `path` holds the sockets being placed, so a cycle of
+// them (or a chain past the bound) sets `cycle` and answers nothing.
+std::optional<glm::mat4> socketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity, bool anyInactive,
+                                       std::vector<entt::entity>& path, bool& cycle);
+
+// The matrix the socket of `prop` places it at, or nothing when it cannot be placed.
+std::optional<glm::mat4> placedSocket(const entt::registry& registry, const AnimationLibrary& library, entt::entity prop,
+                                      const BoneAttachComponent& attach, bool anyInactive, std::vector<entt::entity>& path, bool& cycle) {
+    if (std::find(path.begin(), path.end(), prop) != path.end() || path.size() >= kMaxChain) {
+        cycle = true;
+        return std::nullopt;
+    }
+    if (anyInactive && !Activation::IsActive(registry, prop)) return std::nullopt;
+    const entt::entity target = targetOf(registry, prop, attach);
+    if (target == entt::null || !registry.valid(target)) return std::nullopt;
+    if (anyInactive && !Activation::IsActive(registry, target)) return std::nullopt;
+    const auto* skin = registry.try_get<SkinnedMeshComponent>(target);
+    if (skin == nullptr) return std::nullopt;
+    const Skeleton* skeleton = library.GetSkeleton(skin->skeletonID);
+    if (skeleton == nullptr || skin->jointMatrices.size() != skeleton->joints.size()) return std::nullopt;
+    if (!registry.all_of<WorldTransformComponent>(prop) || !registry.all_of<WorldTransformComponent>(target)) return std::nullopt;
+    const int joint = SocketSystem::FindJoint(*skeleton, attach.joint);
+    if (joint < 0) return std::nullopt;
+
+    path.push_back(prop);
+    const std::optional<glm::mat4> ridden = socketedWorld(registry, library, target, anyInactive, path, cycle);
+    path.pop_back();
+    if (cycle) return std::nullopt;
+    const glm::mat4 base = ridden ? *ridden : registry.get<WorldTransformComponent>(target).matrix;
+    const glm::mat4 placed = base * AnimationSystem::JointModelMatrix(*skeleton, skin->jointMatrices, static_cast<size_t>(joint)) *
+                             SocketSystem::OffsetMatrix(attach);
+    if (!finite(placed)) return std::nullopt;
+    return placed;
+}
+
+std::optional<glm::mat4> socketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity, bool anyInactive,
+                                       std::vector<entt::entity>& path, bool& cycle) {
+    std::vector<entt::entity> below;   // what hangs between `entity` (included) and the socket, nearest the socket last
+    entt::entity current = entity;
+    for (size_t depth = 0; depth <= kMaxChain && current != entt::null && registry.valid(current); ++depth) {
+        if (const auto* attach = registry.try_get<BoneAttachComponent>(current)) {
+            std::optional<glm::mat4> placed = placedSocket(registry, library, current, *attach, anyInactive, path, cycle);
+            if (cycle) return std::nullopt;
+            if (placed) {
+                glm::mat4 world = *placed;
+                for (auto it = below.rbegin(); it != below.rend(); ++it) world = world * registry.get<TransformComponent>(*it).getModelMatrix();
+                return world;
+            }
+        }
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
+        if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.all_of<TransformComponent, WorldTransformComponent>(current)) break;
+        below.push_back(current);
+        current = hierarchy->parent;
+    }
+    return std::nullopt;
+}
+
+// The joint index of a query, or -1 after naming what is not there once (`what` is the name or the number asked for).
+void reportMissingJoint(entt::registry& registry, uint32_t skeletonID, const std::string& what) {
+    SocketState* state = registry.ctx().find<SocketState>();
+    if (state == nullptr) state = &registry.ctx().emplace<SocketState>();
+    if (!state->missingJoints.insert(std::to_string(skeletonID) + "/" + what).second) return;
+    SUPERSONIC_LOG_WARN("SocketSystem") << "No joint " << what << " in the skeleton asked for; the query answers nothing." << std::endl;
+}
+
+// A query's rig: the skinned entity, its pose and its skeleton, or null when there is none to read.
+struct QueriedRig {
+    const SkinnedMeshComponent* skin{nullptr};
+    const Skeleton* skeleton{nullptr};
+};
+
+QueriedRig queriedRig(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity) {
+    QueriedRig rig;
+    if (entity == entt::null || !registry.valid(entity)) return rig;
+    if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return rig;
+    rig.skin = registry.try_get<SkinnedMeshComponent>(entity);
+    if (rig.skin == nullptr) return rig;
+    rig.skeleton = library.GetSkeleton(rig.skin->skeletonID);
+    if (rig.skeleton != nullptr && rig.skin->jointMatrices.size() != rig.skeleton->joints.size()) rig.skeleton = nullptr;   // no pose yet
+    return rig;
+}
+
+// The world matrix of a query's joint, which is in range.
+std::optional<glm::mat4> jointWorldOf(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
+                                      const QueriedRig& rig, size_t joint, const glm::mat4& offset) {
+    std::vector<entt::entity> path;
+    bool cycle = false;
+    const std::optional<glm::mat4> ridden = socketedWorld(registry, library, entity, Activation::Any(registry), path, cycle);
+    const glm::mat4 base = ridden ? *ridden : TransformSystem::GetWorldMatrix(registry, entity);
+    const glm::mat4 world = base * AnimationSystem::JointModelMatrix(*rig.skeleton, rig.skin->jointMatrices, joint) * offset;
+    if (!finite(world)) return std::nullopt;
+    return world;
+}
 
 } // namespace
 
@@ -130,12 +237,7 @@ SocketResult SocketSystem::Apply(entt::registry& registry, const AnimationLibrar
         if (anyInactive && !Activation::IsActive(registry, entity)) continue; // nothing is drawn from it
         const BoneAttachComponent& attach = attachments.get<BoneAttachComponent>(entity);
 
-        entt::entity target = entt::null;
-        if (attach.skinned.id != EntityIds::kNone) {
-            target = attach.skinned.Resolve(registry);
-        } else if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) {
-            target = hierarchy->parent;
-        }
+        const entt::entity target = targetOf(registry, entity, attach);
         if (target == entt::null || !registry.valid(target)) { unresolved(entity, "it has no skinned entity to follow"); continue; }
         if (anyInactive && !Activation::IsActive(registry, target)) { unresolved(entity, "the entity it follows is switched off"); continue; }
         const auto* skin = registry.try_get<SkinnedMeshComponent>(target);
@@ -251,6 +353,38 @@ SocketResult SocketSystem::Apply(entt::registry& registry, const AnimationLibrar
         }
     }
     return result;
+}
+
+std::optional<glm::mat4> SocketSystem::JointWorld(entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
+                                                  const std::string& joint, const glm::mat4& offset) {
+    const QueriedRig rig = queriedRig(registry, library, entity);
+    if (rig.skeleton == nullptr) return std::nullopt;
+    const int index = FindJoint(*rig.skeleton, joint);
+    if (index < 0) {
+        reportMissingJoint(registry, rig.skin->skeletonID, "named '" + joint + "'");
+        return std::nullopt;
+    }
+    return jointWorldOf(registry, library, entity, rig, static_cast<size_t>(index), offset);
+}
+
+std::optional<glm::mat4> SocketSystem::JointWorld(entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
+                                                  int joint, const glm::mat4& offset) {
+    const QueriedRig rig = queriedRig(registry, library, entity);
+    if (rig.skeleton == nullptr) return std::nullopt;
+    if (joint < 0 || static_cast<size_t>(joint) >= rig.skeleton->joints.size()) {
+        reportMissingJoint(registry, rig.skin->skeletonID, "number " + std::to_string(joint));
+        return std::nullopt;
+    }
+    return jointWorldOf(registry, library, entity, rig, static_cast<size_t>(joint), offset);
+}
+
+std::optional<glm::mat4> SocketSystem::SocketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity) {
+    if (entity == entt::null || !registry.valid(entity)) return std::nullopt;
+    const auto* attachments = registry.storage<BoneAttachComponent>();
+    if (attachments == nullptr || attachments->empty()) return std::nullopt;   // the common world: one look and done
+    std::vector<entt::entity> path;
+    bool cycle = false;
+    return socketedWorld(registry, library, entity, Activation::Any(registry), path, cycle);
 }
 
 void SocketSystem::Restore(entt::registry& registry) {

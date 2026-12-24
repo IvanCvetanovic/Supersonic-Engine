@@ -3,7 +3,9 @@
 // Sockets (S18, step 4): an entity that rides a named joint of a skinned entity's skeleton.
 //
 // A sword in a hand, a lantern on a belt, a particle emitter at a muzzle: the prop is an ordinary entity with a
-// BoneAttachComponent, and while the skeleton animates the prop's WORLD matrix is
+// BoneAttachComponent, and while the skeleton animates the prop's WORLD matrix is (a light on it follows: the renderer reads that matrix
+// after Apply; a spot light's aim is its own world-space `direction`, as for every light. An EMITTER spawns at the joint too, one frame
+// behind, because the particle system runs before the poses: it asks SocketedWorld, below)
 //
 //     world(skinned entity) * joint model matrix * offset matrix
 //
@@ -36,6 +38,7 @@
 // attachment that places its target (or an ancestor of its target), so a socketed prop may carry a socket.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -90,6 +93,21 @@ public:
     // The presentation pass. Call once a frame after AnimationSystem::EvaluatePoses, which must itself follow the frame's
     // transform passes. Does nothing (one empty view test) when no entity has a BoneAttachComponent.
     static SocketResult Apply(entt::registry& registry, const AnimationLibrary& library);
+
+    // Joint `joint`'s world matrix on `entity`'s skeleton, times `offset` (HK2): the entity's world matrix (with any socket the entity itself
+    // rides placed) times the joint's model matrix from the LAST evaluated pose. FRAME scope, and one frame behind: a layer asks before this
+    // frame's poses exist and reads last frame's, so it places a muzzle light or a flash and is never an input to a tick, the state hash or
+    // a hit (a shot's origin comes from tick state). Nothing when the entity is switched off, has no rig or no pose yet, or has no such
+    // joint; a name or an index the rig does not have is logged once.
+    static std::optional<glm::mat4> JointWorld(entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
+                                               const std::string& joint, const glm::mat4& offset = glm::mat4(1.0f));
+    static std::optional<glm::mat4> JointWorld(entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
+                                               int joint, const glm::mat4& offset = glm::mat4(1.0f));
+
+    // Where an entity that rides a socket, or hangs under one that does, is placed by it at the last evaluated pose: what the next Apply
+    // would write for it if the pose did not move. Nothing for an entity that rides none, or whose socket cannot be placed: the transform
+    // pass's answer holds. The particle system asks, so an emitter at a muzzle spawns at the muzzle.
+    static std::optional<glm::mat4> SocketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity);
 
     // Puts back every world matrix the last Apply replaced, bit for bit. Call at the top of the next frame, before anything
     // reads a world matrix. Harmless when there is nothing to put back.

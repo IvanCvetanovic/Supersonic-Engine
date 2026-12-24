@@ -2004,7 +2004,8 @@ void SupersonicApp::Run() {
             { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta); }
             // A clip's `cue:<path>` events become requests for the audio system's NEXT update (a clip's `fx:` events are refused: S27).
             AnimationFeedback::DispatchSkeletal(m_registry);
-            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }
+            // With the library, an emitter on a socket spawns at the joint as last frame drew it (HK2).
+            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta, m_animationLibrary.get()); }
 
             // The per-frame half (the layers' OnUpdate, handed the frame's delta), after the engine's own systems and before the
             // world transforms are resolved below - so a layer that moves something has it rendered this frame rather than next.

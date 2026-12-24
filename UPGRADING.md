@@ -92,6 +92,22 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### An emitter on a socket spawns at the joint, and a joint can be asked where it is    HK2 step 2, 24 December 2026
+Level:      Behaviour (an emitter that rides a `BoneAttach` or hangs under one now spawns at the joint) and Compile (`SocketSystem::JointWorld`, `SocketSystem::SocketedWorld`;
+            `ParticleSystem::Update` and `Preview` take an optional `const AnimationLibrary*`, appended)
+Changed:    An emitter that is a socket prop, or a child of one, takes its spawn origin (and, for a shape or a direction, its orientation) from the joint at the last evaluated pose, so one frame behind, instead
+            of from its own transforms (which put it nowhere near the joint). `SocketSystem::JointWorld(registry, library, entity, joint, offset)` answers where a joint of a skinned entity is as a
+            layer asks it (FRAME scope, one frame behind; a socket the entity itself rides included; nothing for a switched-off entity, a rig with no pose yet or a joint that is not there, which is
+            logged once). It is never an input to a tick, a hash or a hit. A light on a socket prop already followed the joint (it reads the world matrix the socket pass writes) and still does.
+Affects:    A game that has an emitter on a socket. One that offset the emitter by hand to make up for the gap now gets the offset twice (the joint, then the offset), and removes it.
+            A game that calls `ParticleSystem::Update` itself and passes no library sees no change. Every emitter that rides no socket is placed as it was, to the bit.
+To do:      Remove a hand offset on an emitter under a socket prop.
+Fallout:    none found: neither live game uses an animator or a skinned mesh.
+Migrator:   none.
+Switch:     none: an emitter on a socket is what asks for it.
+Verified:   `test_skeletal` (the query against what the socket pass gives a prop with the same offset, bit for bit; the emitter's spawn and direction; the gap with no library; emitters on no socket as they were;
+            a socket on a socket and a cycle of sockets). No pin moves: particles are per frame and in no hash.
+
 ### A switched-to clip can start partway in, or where the last one was    HK2 step 1, 24 December 2026
 Level:      Data (additive: the scene keys `StartPhase` and `KeepPhase` in `Animator`, written only when not default) and Compile (`AnimatorComponent::startPhase`, `keepPhase`, appended after `blendDuration`)
 Changed:    When `clipName` changes to another clip (a switch, faded or snapped), the new clip starts at `startPhase` (0 to 1) of its own duration instead of at 0; with `keepPhase` it starts at the phase the
