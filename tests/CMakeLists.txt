@@ -211,6 +211,8 @@ add_engine_test(test_savegame)
 # SKIP_RETURN_CODE 77: the file's decimal point is shown under a locale whose decimal point is a comma only where the machine has one, and the camera demo of the window-shape case
 # needs GameScripts beside the test binary; a machine with neither says NOT CHECKED (tests/TestHarness.hpp notChecked) and the suite ends Skipped, never a pass.
 set_tests_properties(test_savegame PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" SKIP_RETURN_CODE 77)
+add_engine_test(test_checkpoint)
+set_tests_properties(test_checkpoint PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_mixer)
 # The Android sound's policy, pure and header-only: when a stream is closed, opened anew and retried
 # (core/AudioStreamKeeper.hpp), and when the app has earned its sound back (platform/AudioWake.hpp).
