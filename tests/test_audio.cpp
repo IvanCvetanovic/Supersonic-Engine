@@ -4719,6 +4719,204 @@ static void testTheEngineSaysWhatStreamsAndWhatDoesNot() {
     std::remove(wav.c_str());
 }
 
+// ---- the worker thread (card HK19 step 5) ----
+
+static AudioEngineOptions workerEngine(uint32_t rate, uint32_t chunk) {
+    AudioEngineOptions options = streamEngine(rate, chunk);
+    options.streamWorker = true;
+    return options;
+}
+
+static ProbeCase streamCase(const std::string& what) {
+    for (ProbeCase& c : streamCases()) {
+        if (c.what == what) return std::move(c);
+    }
+    CHECK_MSG(false, "no fixture called " + what);
+    return {".ogg", {}, what};
+}
+
+// The worker decodes, the test waits for it between blocks, and what is heard is the whole clip: through a loop, a seek and a loop change.
+static void testAStreamTheWorkerFillsIsTheWholeClipToo() {
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = streamFile(c);
+        const AudioClip whole = wholeOf(c);
+        const uint32_t rate = whole.sampleRate;
+        const auto run = [&](bool stream) {
+            AudioEngine engine(stream ? workerEngine(rate, 200) : streamEngine(rate));
+            AudioPlayParams params;
+            params.stream = stream;
+            params.loop = true;
+            const auto voice = engine.Play(path, params, nullptr);
+            std::vector<float> out;
+            for (int i = 0; i < 60; ++i) {
+                if (i == 20) {
+                    double frame = std::floor(static_cast<double>(whole.frames()) / 3.0);
+                    while (frame / rate * rate != frame) frame -= 1.0;
+                    CHECK(engine.SeekVoice(voice, frame / rate));
+                }
+                if (i == 40) engine.SetVoiceLoop(voice, false);
+                engine.DrainStreamWorkerForTest();
+                pump(engine, out, 300);   // less than two chunks and a half: always there after a drain
+            }
+            CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
+            return out;
+        };
+        sameBits(run(true), run(false), c.what + " with the worker");
+        std::remove(path.c_str());
+    }
+}
+
+static void testAPausedWorkerLeavesSilenceAndTheVoiceWaits() {
+    const ProbeCase c = streamCase("kMultiFrameFlac");
+    const std::string path = streamFile(c);
+    AudioEngine reference(streamEngine(8000));
+    AudioPlayParams params;
+    reference.Play(path, params, nullptr);
+    std::vector<float> wanted;
+    pump(reference, wanted, 2000);
+
+    AudioEngine engine(workerEngine(8000, 200));
+    engine.PauseStreamWorkerForTest();
+    params.stream = true;
+    const auto voice = engine.Play(path, params, nullptr);
+    std::vector<float> out;
+    pump(engine, out, 400);   // the two chunks made ready at the play
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
+    std::vector<float> silent;
+    pump(engine, silent, 100);
+    pump(engine, silent, 100);
+    CHECK(loudest(silent) == 0.0f);
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{2});
+    CHECK_EQ(engine.VoicePositionSeconds(voice), 400.0 / 8000.0);
+    engine.ResumeStreamWorkerForTest();
+    while (out.size() < wanted.size()) {
+        engine.DrainStreamWorkerForTest();
+        pump(engine, out, 200);
+    }
+    sameBits(out, wanted, "after the worker came back");
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{2});
+    std::remove(path.c_str());
+}
+
+// Voices come and go while the worker decodes them, and the engine ends with some still playing. What this is for is the thread sanitizer and
+// the address sanitizer (tools/check.sh tsan, asan); here it has to finish.
+static void testStreamsComeAndGoUnderTheWorker() {
+    std::vector<std::string> paths;
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = "test_audio_churn_" + std::to_string(paths.size()) + c.extension;
+        writeBinary(path, c.bytes);
+        paths.push_back(path);
+    }
+    uint32_t played = 0;
+    {
+        AudioEngine engine(workerEngine(48000, 64));
+        std::vector<AudioEngine::VoiceId> voices;
+        AudioPlayParams params;
+        params.stream = true;
+        std::vector<float> out(2 * 512);
+        for (int round = 0; round < 120; ++round) {
+            params.loop = (round % 3) != 0;
+            const auto voice = engine.Play(paths[static_cast<size_t>(round) % paths.size()], params, nullptr);
+            if (voice != AudioEngine::kInvalidVoice) {
+                voices.push_back(voice);
+                ++played;
+            }
+            engine.PumpHeadless(1 + (static_cast<size_t>(round) * 97) % 511, out.data());
+            if (!voices.empty()) {
+                const auto pick = voices[static_cast<size_t>(round * 7) % voices.size()];
+                if (round % 5 == 0) engine.SeekVoice(pick, 0.001 * (round % 50));
+                if (round % 7 == 0) engine.SetVoiceLoop(pick, (round % 14) == 0);
+                if (round % 11 == 0) engine.Stop(pick);
+            }
+            if (round % 13 == 0) engine.ReapFinishedVoices();
+            if (round % 29 == 0) engine.DrainStreamWorkerForTest();
+        }
+        CHECK(engine.GetStats().voices > 0);   // the engine is destroyed with these playing
+    }
+    CHECK_EQ(played, uint32_t{120});
+    for (const std::string& path : paths) std::remove(path.c_str());
+}
+
+// The mixer reads the ring while the producer is in the middle of a chunk, and moves the voice there. Either call would deadlock here if the
+// consumer's side took the producer's lock, so that it returns is the check: there is no clock in it.
+static void testTheAudioSideNeverWaitsForTheProducer() {
+    const ProbeCase c = streamCase("kMultiFrameFlac");
+    std::string error;
+    auto reader = AudioStreamReader::Open(c.bytes, ".flac", error);
+    CHECK_MSG(reader != nullptr, error);
+    if (!reader) return;
+    AudioStreamConfig config;
+    config.chunkFrames = 100;
+    config.ringSeconds = 0.0;
+    auto stream = std::make_shared<AudioStreamSource>(std::move(reader), 6000, 0, 0, "probe", config);
+    AudioMixer mixer(8000, 2);
+    AudioPlayParams params;
+    const auto voice = mixer.AddStream(stream, params);
+    std::vector<float> block(2 * 250);
+    int inside = 0;
+    stream->SetProduceProbeForTest([&] {
+        ++inside;
+        mixer.Mix(block.data(), 250);
+        mixer.SeekSeconds(voice, 0.25);
+        mixer.SetLoop(voice, inside % 2 == 0);
+        mixer.Mix(block.data(), 50);
+    });
+    mixer.Mix(block.data(), 100);
+    CHECK_EQ(stream->Fill(1), 1u);
+    CHECK_EQ(inside, 1);
+    stream->SetProduceProbeForTest({});
+    // What was being made when the voice moved is not heard; what is made after is.
+    stream->Fill(3);
+    mixer.Mix(block.data(), 50);
+    CHECK(loudest(block) > 0.0f);
+}
+
+static void testAFileChangedUnderAStreamIsReadAgain() {
+    const ProbeCase first = streamCase("kPagesOgg");
+    const ProbeCase second = streamCase("kLoopOgg");
+    const std::string path = "test_audio_edit_tmp.ogg";
+    const AudioClip newer = wholeOf(second);
+    const auto heardOnce = [&](AudioEngine& engine) {
+        AudioPlayParams params;
+        params.stream = true;
+        engine.Play(path, params, nullptr);
+        std::vector<float> out;
+        CHECK_MSG(!engine.HasClip(path), "still a stream");
+        pump(engine, out, static_cast<size_t>(newer.frames()) + 100);
+        engine.ReapFinishedVoices();
+        return out;
+    };
+    writeBinary(path, second.bytes);
+    AudioEngine fresh(streamEngine(newer.sampleRate));
+    const std::vector<float> wanted = heardOnce(fresh);
+    CHECK(loudest(wanted) > 0.0f);
+
+    for (const bool reload : {true, false}) {
+        writeBinary(path, first.bytes);
+        AudioEngine engine(streamEngine(newer.sampleRate));
+        entt::registry registry;
+        const auto entity = registry.create();
+        auto& source = registry.emplace<AudioSourceComponent>(entity);
+        source.soundFile = path;
+        AudioPlayParams params;
+        params.stream = true;
+        params.loop = true;
+        source.voice = engine.Play(path, params, nullptr);
+        const AudioEngine::VoiceId old = source.voice;
+        engine.PumpHeadless(500);
+
+        writeBinary(path, second.bytes);
+        if (reload) {
+            CHECK_EQ(AudioSystem::ReloadClip(registry, engine, path), size_t{1});
+            CHECK(!engine.IsVoicePlaying(old));
+        } else {
+            engine.Stop(old);   // the length it measured before is of another file: it is measured again
+        }
+        sameBits(heardOnce(engine), wanted, reload ? "after a reload" : "after an edit nobody announced");
+    }
+    std::remove(path.c_str());
+}
+
 static void runStreamTests() {
     testStatsCountTheClipsHeld();
     testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte();
@@ -4738,6 +4936,11 @@ static void runStreamTests() {
     testTheLoopSeamOfAStreamInterpolatesTowardTheLoopStart();
     testALateStreamIsSilentHoldsItsPlaceAndIsCounted();
     testTheEngineSaysWhatStreamsAndWhatDoesNot();
+    testAStreamTheWorkerFillsIsTheWholeClipToo();
+    testAPausedWorkerLeavesSilenceAndTheVoiceWaits();
+    testStreamsComeAndGoUnderTheWorker();
+    testTheAudioSideNeverWaitsForTheProducer();
+    testAFileChangedUnderAStreamIsReadAgain();
 }
 
 static void runDiagnosticsTests() {

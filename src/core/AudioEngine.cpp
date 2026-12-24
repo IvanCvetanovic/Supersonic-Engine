@@ -918,10 +918,13 @@ std::shared_ptr<AudioStreamSource> AudioEngine::openStream(const std::string& pa
     };
     std::string error;
     AudioLength length;
-    if (const auto known = m_streamLengths.find(path); known != m_streamLengths.end()) {
-        length = known->second;
+    AssetStat stamp;
+    const bool stamped = StatAssetFile(path, stamp);
+    const auto known = m_streamLengths.find(path);
+    if (known != m_streamLengths.end() && stamped && known->second.first == stamp) {
+        length = known->second.second;
     } else if (AudioClip::ProbeLength(path, length, error)) {
-        m_streamLengths.emplace(path, length);
+        if (stamped) m_streamLengths[path] = {stamp, length};
     } else {
         return cannot(error);
     }
@@ -934,8 +937,14 @@ std::shared_ptr<AudioStreamSource> AudioEngine::openStream(const std::string& pa
     return std::make_shared<AudioStreamSource>(std::move(reader), length.frames, length.loopStart, length.loopEnd, path, m_streamConfig);
 }
 
+AudioStreamWorker& AudioEngine::streamWorker() {
+    if (!m_streamWorker) m_streamWorker = std::make_unique<AudioStreamWorker>();
+    return *m_streamWorker;
+}
+
 void AudioEngine::fillStreams() {
     dropEndedStreams();
+    if (usesStreamWorker()) return;
     for (const std::shared_ptr<AudioStreamSource>& stream : m_streams) stream->Fill(stream->ChunkPlaces());
 }
 
@@ -951,8 +960,9 @@ void AudioEngine::initHeadless(const AudioEngineOptions& options) {
     m_headless = true;
     m_autoPump = options.autoPump;
     m_streamConfig = options.stream;
+    m_streamWorkerAsked = options.streamWorker;
     m_mixer = std::make_unique<AudioMixer>(options.sampleRate ? options.sampleRate : 48000u, uint16_t{2});
-    m_mixer->SetInlineStreamFill(true);
+    m_mixer->SetInlineStreamFill(!m_streamWorkerAsked);
     m_available = true;
     m_status = "headless (no device)";
     SUPERSONIC_LOG_INFO("AudioEngine") << m_status << "." << std::endl;
@@ -1021,7 +1031,10 @@ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioP
             dropEndedStreams();
             status = AudioPlayStatus::Started;
             const VoiceId id = m_mixer->AddStream(stream, params, &status);
-            if (id != kInvalidVoice) m_streams.push_back(std::move(stream));
+            if (id != kInvalidVoice) {
+                if (usesStreamWorker()) streamWorker().Watch(stream);
+                m_streams.push_back(std::move(stream));
+            }
             return id;
         }
     }

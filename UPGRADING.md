@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Device engines stream, on one decoding thread    HK19 step 5, 24 December 2026
+Level:      Additive (Compile: `AudioStreamWorker` in `core/AudioStream.hpp`, `AudioEngineOptions::streamWorker`, `AudioEngine::PauseStreamWorkerForTest`, `ResumeStreamWorkerForTest` and `DrainStreamWorkerForTest`).
+Changed:    A device engine plays a stream too: one thread of the engine's own, started with the first stream and joined at shutdown, tops up every ring 4,096 frames at a time. A move or a loop change on a device is heard after the refill (silence for some milliseconds); a headless engine without `streamWorker` decodes where it is pumped and has no gap. MP3 streams are read by dr_mp3 on every platform, Windows included, where a whole MP3 is Media Foundation's: the two differ by the encoder's priming at the start. A file edited under a stream is measured again at its next play.
+Affects:    Nothing that does not ask to stream.
+To do:      Nothing.
+Fallout:    A process that streams has one more thread.
+Migrator:   none.
+Switch:     `AudioPlayParams::stream` (false) and `AudioClipInfo::Declare`.
+Verified:   `test_audio`: with the worker the output is the whole clip's through a seek and a loop change; a paused worker leaves silence, the voice waits and is counted; voices come and go under it and the engine ends with some playing; the mixer reads and moves a voice while the producer is inside a chunk (it takes no lock there). The thread and address sanitizer runs of this suite are the integrator's. No device has been heard.
+
 ### A voice that streams its file (additive; headless engines so far)    HK19 step 4, 24 December 2026
 Level:      Additive (Compile: `AudioPlayParams::stream`, `AudioStats::streamUnderruns`, `AudioEngineOptions::stream`, `AudioMixer::AddStream` and `SetInlineStreamFill`, `core/AudioStream.hpp` included by `AudioEngine.hpp` and `AudioMixer.hpp`).
 Changed:    `Play` with `params.stream`, or of a name declared with `AudioClipInfo::Declare`, reads an .ogg, .mp3 or .flac a piece at a time: the voice pauses, seeks, loops, fades, reports its place and ends as the whole clip would, and at pitch 1 gives the same samples. At any other pitch the last frame of a loop interpolates toward the loop's first (the whole clip interpolates toward the frame past the loop end). Loop points of a stream are whole frames. `AssetPrefetch::RequestClip` answers false for a declared name. A streamed track is not a clip the engine holds: `HasClip`, `UnloadClip` and `clipCount` mean what they meant for a name never loaded. A .wav, a name already held whole, or a file whose length its headers cannot settle is played whole (the last says so in the log).

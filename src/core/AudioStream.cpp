@@ -5,8 +5,10 @@
 #include "core/Log.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cstring>
+#include <exception>
 
 // Declarations only: each implementation is compiled once, with its warnings silenced, in its own translation unit. The macros are repeated as
 // those units set them, since the headers' declarations depend on them.
@@ -374,6 +376,7 @@ bool AudioStreamSource::produceChunk(Chunk& chunk) {
                                                << ": the stream ends there, in silence." << std::endl;
         }
     }
+    if (m_produceProbe) m_produceProbe();
     chunk.frames = filled;
     m_playPosition += filled;
     // A one-shot's order ends at its end, and a broken one where it broke. A loop goes on.
@@ -382,6 +385,94 @@ bool AudioStreamSource::produceChunk(Chunk& chunk) {
         m_ended = true;
     }
     return !broken;
+}
+
+void AudioStreamSource::SetProduceProbeForTest(std::function<void()> probe) {
+    std::lock_guard<std::mutex> producing(m_produceMutex);
+    m_produceProbe = std::move(probe);
+}
+
+AudioStreamWorker::~AudioStreamWorker() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_stop = true;
+    }
+    m_wake.notify_all();
+    if (m_thread.joinable()) m_thread.join();
+}
+
+void AudioStreamWorker::Watch(const std::shared_ptr<AudioStreamSource>& stream) {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_watched.push_back(stream);
+        m_hurry = true;
+        if (!m_thread.joinable()) m_thread = std::thread(&AudioStreamWorker::run, this);
+    }
+    m_wake.notify_all();
+}
+
+void AudioStreamWorker::Pause() {
+    std::unique_lock<std::mutex> lock(m_mutex);
+    m_paused = true;
+    m_wake.notify_all();
+    if (m_thread.joinable()) m_said.wait(lock, [this] { return m_parked; });
+}
+
+void AudioStreamWorker::Resume() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_paused = false;
+    }
+    m_wake.notify_all();
+}
+
+void AudioStreamWorker::Drain() {
+    std::unique_lock<std::mutex> lock(m_mutex);
+    if (!m_thread.joinable() || m_paused) return;
+    const uint64_t pass = m_passes + 1;
+    m_hurry = true;
+    m_wake.notify_all();
+    m_said.wait(lock, [this, pass] { return m_stop || m_paused || m_idlePass >= pass; });
+}
+
+void AudioStreamWorker::run() {
+    std::vector<std::shared_ptr<AudioStreamSource>> streams;
+    std::unique_lock<std::mutex> lock(m_mutex);
+    while (!m_stop) {
+        if (m_paused) {
+            m_parked = true;
+            m_said.notify_all();
+            m_wake.wait(lock, [this] { return m_stop || !m_paused; });
+            m_parked = false;
+            continue;
+        }
+        const uint64_t pass = ++m_passes;
+        m_hurry = false;
+        for (auto it = m_watched.begin(); it != m_watched.end();) {
+            if (std::shared_ptr<AudioStreamSource> stream = it->lock()) {
+                streams.push_back(std::move(stream));
+                ++it;
+            } else {
+                it = m_watched.erase(it);
+            }
+        }
+        lock.unlock();
+        uint32_t written = 0;
+        for (const std::shared_ptr<AudioStreamSource>& stream : streams) {
+            try {
+                written += stream->Fill(1);   // a chunk each in turn, so that one long refill does not starve the rest
+            } catch (const std::exception& error) {
+                SUPERSONIC_LOG_WARN("AudioStream") << "'" << stream->Name() << "': " << error.what() << std::endl;
+            }
+        }
+        streams.clear();   // a stream nobody else holds any more ends here, on this thread and never the audio one
+        lock.lock();
+        if (written == 0) {
+            m_idlePass = pass;
+            m_said.notify_all();
+            m_wake.wait_for(lock, std::chrono::milliseconds(10), [this] { return m_stop || m_paused || m_hurry; });
+        }
+    }
 }
 
 } // namespace Supersonic

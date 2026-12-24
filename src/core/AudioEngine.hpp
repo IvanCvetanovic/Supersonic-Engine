@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/AssetWatcher.hpp"
 #include "core/AudioClip.hpp"
 #include "core/AudioStream.hpp"
 #include "core/AudioTypes.hpp"
@@ -45,6 +46,10 @@ struct AudioEngineOptions {
     // The ring of every stream voice (core/AudioStream.hpp): how much is decoded at a time, how much is held and how much is ready before the
     // voice is heard. A test makes it tiny.
     AudioStreamConfig stream{};
+
+    // A headless engine decodes its streams where it is pumped, so that a capture is the same every run. True gives it the worker thread a
+    // device engine has, which a test of the thread asks for. Ignored by a device engine.
+    bool streamWorker{false};
 };
 
 // Minimal audio output device.
@@ -115,6 +120,10 @@ public:
     // Frames a headless engine has rendered since it was built, by PumpHeadless and the auto-pump alike
     // (what a test reads to hold the carry); 0 for an engine that is not headless.
     uint64_t HeadlessFramesPumped() const { return m_framesPumped; }
+    // TEST SEAMS for the stream worker (AudioStreamWorker's), of an engine that has one (AudioEngineOptions::streamWorker).
+    void PauseStreamWorkerForTest() { if (usesStreamWorker()) streamWorker().Pause(); }
+    void ResumeStreamWorkerForTest() { if (m_streamWorker) m_streamWorker->Resume(); }
+    void DrainStreamWorkerForTest() { if (m_streamWorker) m_streamWorker->Drain(); }
 
     // Loads and caches a clip. Returns nullptr if it could not be decoded.
     const AudioClip* LoadClip(const std::string& path);
@@ -374,15 +383,18 @@ private:
     // ---- STREAM VOICES (HK19) ----
     // The stream for `path`, or null when it is played whole instead (said in the log when a stream was wanted and cannot be made).
     std::shared_ptr<AudioStreamSource> openStream(const std::string& path);
-    bool canStream() const { return m_headless; }
+    bool canStream() const { return m_mixer != nullptr; }
     // Tops up every stream's ring, as a worker would, on the pumping thread.
     void fillStreams();
     void dropEndedStreams();
     // The streams that have a voice (the mixer holds each too, and lets go on its own thread; the last reference is always this one), and the
     // length each file was measured at, so that only its first play walks it.
     std::vector<std::shared_ptr<AudioStreamSource>> m_streams;
-    std::unordered_map<std::string, AudioLength> m_streamLengths;
+    std::unordered_map<std::string, std::pair<AssetStat, AudioLength>> m_streamLengths;
     AudioStreamConfig m_streamConfig;
+    bool m_streamWorkerAsked{false};
+    bool usesStreamWorker() const { return !m_headless || m_streamWorkerAsked; }
+    AudioStreamWorker& streamWorker();
 
     bool m_available{false};
     std::string m_status{"not initialised"};
@@ -406,6 +418,8 @@ private:
     double m_pumpCarry{0.0};
     uint64_t m_framesPumped{0};
     std::vector<float> m_pumpScratch;
+    // Made with the first stream of an engine that uses one. Declared after the mixer, so it is joined before the mixer is gone.
+    std::unique_ptr<AudioStreamWorker> m_streamWorker;
 
     std::unique_ptr<Impl> m_impl;
 };

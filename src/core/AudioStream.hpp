@@ -3,11 +3,14 @@
 #include "core/AudioClip.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace Supersonic {
@@ -94,6 +97,8 @@ public:
     // How many chunks the ring holds now, decoded and not yet released (a test's number).
     uint32_t ChunksHeld() const { return m_head.load(std::memory_order_acquire) - m_tail.load(std::memory_order_acquire); }
     uint32_t ChunkPlaces() const { return static_cast<uint32_t>(m_slots.size()); }
+    // A test's seam: called by Fill in the middle of making a chunk, with the producer's lock held.
+    void SetProduceProbeForTest(std::function<void()> probe);
 
 private:
     struct Chunk {
@@ -142,6 +147,41 @@ private:
     Request m_order;
     bool m_ended{false};
     bool m_saidBroken{false};
+    std::function<void()> m_produceProbe;
+};
+
+// THE ONE THREAD THAT DECODES AN ENGINE'S STREAMS (card HK19), its own and not the JobSystem's, whose workers a long frame can starve. It starts
+// with the first stream it is given, tops up every ring a chunk at a time, sleeps 10 ms when all are full and is joined by the destructor. It
+// keeps no stream alive: one its owner let go of is forgotten.
+class AudioStreamWorker {
+public:
+    AudioStreamWorker() = default;
+    AudioStreamWorker(const AudioStreamWorker&) = delete;
+    AudioStreamWorker& operator=(const AudioStreamWorker&) = delete;
+    ~AudioStreamWorker();
+
+    void Watch(const std::shared_ptr<AudioStreamSource>& stream);
+
+    // TEST SEAMS. Pause returns once the thread has stopped between two passes, and it holds there until Resume. Drain returns once a pass that
+    // began after the call has found nothing to decode: every ring full or ended. (A paused worker drains nothing and Drain returns.)
+    void Pause();
+    void Resume();
+    void Drain();
+
+private:
+    void run();
+
+    std::mutex m_mutex;
+    std::condition_variable m_wake;    // the thread waits on it
+    std::condition_variable m_said;    // and tells the test seams on it
+    std::vector<std::weak_ptr<AudioStreamSource>> m_watched;
+    std::thread m_thread;
+    bool m_stop{false};
+    bool m_paused{false};
+    bool m_parked{false};
+    bool m_hurry{false};
+    uint64_t m_passes{0};        // passes begun
+    uint64_t m_idlePass{0};      // the last pass that found nothing to do
 };
 
 } // namespace Supersonic
