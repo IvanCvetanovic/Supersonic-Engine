@@ -27,7 +27,7 @@ MSVC in any configuration, a real Windows console, a debugger breaking at a fail
 ## Steps
 
 1. **MSVC (each laptop).** Build the tip with `-DSUPERSONIC_WERROR=ON` and run `ctest -C Release --output-on-failure`, then build and run `test_log` and `test_assert` in Debug too.
-   *Expect* 0 failures; `test_log` 167 checks, `test_assert` 72 (the `_WIN32` floor was derived, not measured: another count of **passing** checks is a finding to report). Whole lines on the
+   *Expect* 0 failures; `test_log` 175 checks, `test_assert` 72 (the `_WIN32` floor was derived, not measured: another count of **passing** checks is a finding to report). Whole lines on the
    console: run the editor once from a terminal; every line starts with `[` and none is cut into another.
 2. **The debug break (one laptop, Visual Studio).** In a scratch clone only, add `SUPERSONIC_ASSERT(1 == 2);` (and `#include "core/Assert.hpp"`) as the first statement of `runTests()` in
    `tests/test_log.cpp`, build Debug, and start `test_log` with F5. *Expect* the debugger to break at that call. Then run the same executable from a terminal without a debugger. *Expect* an

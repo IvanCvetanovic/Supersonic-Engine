@@ -3338,7 +3338,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/b2`. The steps with thei
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | each laptop | agent | B2.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release`; `test_log` and `test_assert` in Debug too | 0 failures; `test_log` 167, `test_assert` 72 (the `_WIN32` floor is derived, not measured) |
+| [ ] | each laptop | agent | B2.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release`; `test_log` and `test_assert` in Debug too | Zero warnings (a C4996 is a finding: the review replaced every deprecated CRT call it found in the Windows code); 0 failures; `test_log` 175, `test_assert` 72 (the `_WIN32` floor is derived, not measured) |
 | [ ] | one laptop | person | B2.02 A failed `SUPERSONIC_ASSERT` under the Visual Studio debugger, and without it, under `TEST_MAIN` (S29 handoff, step 2) | Breaks at the call; without a debugger an `[Assert]` line, a non-zero exit and no dialog |
 | [ ] | PC | person | B2.03 The editor Console by eye: levels, category, collapse, time, copy, scrolling | Rows as the handoff's step 3; scrolled up, new lines do not drag the view down |
 | [ ] | Android | agent | B2.04 Engine lines in logcat on a device or the games' emulator workflow | Tag `Supersonic`, V/I/W/E by level, no line twice. **The sink has never been compiled** |
