@@ -634,8 +634,22 @@ static void testTheReferenceScenesWriteTheRecordsTheyWroteBefore(DeviceFixture& 
             size_t draws;
             uint64_t digest;
         };
+        // The fixtures' digests were taken before the emissive map (HK12), so that they hold for HK11 too: a scene that names neither writes the records
+        // it wrote, and none of bits 28 to 30 of its flags.
         for (const Expected& expected : {Expected{"assets/scenes/AllPasses.scene", 14, 0x864c097631537a82ull},
-                                         Expected{"assets/scenes/MainScene.scene", 10, 0x943d9859ac52e072ull}}) {
+                                         Expected{"assets/scenes/MainScene.scene", 10, 0x943d9859ac52e072ull},
+                                         Expected{"tests/fixtures/ibl_flat.scene", 5, 0xfb8a5b4ce1d1ba0full},
+                                         Expected{"tests/fixtures/probe_box.scene", 5, 0xeb5b355d273474e1ull},
+                                         Expected{"tests/fixtures/spot_shadow.scene", 4, 0x719cbee8a20d7de0ull},
+                                         Expected{"tests/fixtures/sun_noshadow.scene", 4, 0xe848b332969532a9ull},
+                                         Expected{"tests/fixtures/cutout.scene", 3, 0xf0e7eb2e4a9728b2ull},
+                                         Expected{"tests/fixtures/skinned_caster.scene", 3, 0xea7ca7658ff186c3ull},
+                                         Expected{"tests/fixtures/light2d_sprite.scene", 3, 0xd92feeddc178febcull},
+                                         Expected{"tests/fixtures/light2d_standup_gloss.scene", 3, 0x5000653345dc4fecull},
+                                         Expected{"tests/fixtures/sprites_displayencoded.scene", 5, 0x787222b06e9cf84cull},
+                                         Expected{"tests/fixtures/skin_crowd.scene", 14, 0x8cd2d2fb52b53a39ull},
+                                         Expected{"tests/fixtures/lod.scene", 7, 0x8d1aee4d8b1c516dull},
+                                         Expected{"tests/fixtures/decal_ground.scene", 3, 0x2893b4b8782ad8adull}}) {
             entt::registry registry;
             const SerializationResult loaded = SceneSerializer::Deserialize(registry, expected.scene);
             CHECK_MSG(loaded.ok, std::string(expected.scene) + " loads: " + loaded.message);
@@ -681,10 +695,13 @@ static void testTheReferenceScenesWriteTheRecordsTheyWroteBefore(DeviceFixture& 
                 mix(&record.probeIndex, sizeof(record.probeIndex));
                 mix(&record.flags, sizeof(record.flags));
             }
+            bool newBitsClear = true;
+            for (const auto& [key, record] : records) newBitsClear = newBitsClear && (record.flags & (7 << 28)) == 0;
+            CHECK_MSG(newBitsClear, std::string(expected.scene) + ": no record sets bit 28, 29 or 30 of its flags, which no scene asked for");
             CHECK_MSG(matrices, std::string(expected.scene) + ": every record carries its draw's own matrix");
             std::printf("  records of %s: %zu draws, digest 0x%016llx\n", expected.scene, records.size(), static_cast<unsigned long long>(digest));
             CHECK_EQ(records.size(), expected.draws);
-            CHECK_MSG(digest == expected.digest, std::string(expected.scene) + ": the records are the ones written before surface shaders");
+            CHECK_MSG(digest == expected.digest, std::string(expected.scene) + ": the records are the ones pinned before the change");
         }
     }
     f.device->GetDevice().waitIdle();
