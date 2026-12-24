@@ -562,6 +562,17 @@ chosen before the packing loop rather than read out of `lights[0]`, because it
 used to fall out of EnTT's reverse iteration order, so the light created *last*
 set the ambient for the whole scene and adding any lamp changed it.
 
+**Settings.** How far the sun casts and how the cascades share it are the scene's (`RenderSettings::{shadowDistance, shadowSplitLambda}`,
+60 and 0.85, the camera's far plane capping the first), shortened by a player's cap (`ShadowQualityControl`). The maps' sizes are the
+manifest's (`ShadowMapSizes`: the sun's cascades, the lamps' cubes, the spot array; 2048, 1024, 1024 by default, 120 MiB, and
+`ShadowSettings::MemoryBytes` says what another choice costs), and `VulkanRenderer::ApplyShadowResolution` replaces them while running:
+each map builds its replacement image and framebuffers against the render pass it already has (no pipeline is rebuilt), the GPU is waited for,
+they are swapped, bindings 1, 3 and 4 are written again and the shadow cache forgets everything. A request that fails keeps the old maps.
+What filters a shadow does not all scale with its size: the sun's and the spot lamps' 3x3 PCF steps by one texel (`textureSize`) and the sun's
+normal offset follows its texel, so their soft edge shrinks in world units as the map grows; the point lamps' five taps have a fixed angular
+radius (`0.006` of the major axis) and a depth-space bias, so a cube at 512 and at 3072 filters over the same angle (about 1.5 texels apart
+at 512, 9 at 3072). That stays as it is: a change would be GLSL and would move every point-lit picture.
+
 **Cascades.** The directional shadow is four cascades in the layers of one array
 image. The splits blend a uniform division with a logarithmic one (`lambda` = 0.85):
 purely logarithmic packs almost everything into the first cascade and starves

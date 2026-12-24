@@ -324,6 +324,10 @@ as clicks and loads its first level. What that took, all of it under
   four 2048x2048 depth targets was cleared and stored on every scroll step in a game with no shadow casters); the dynamic-
   resolution hold is released against the speed at the size it went back to, and a step that bought 15% is kept; the
   renderer's pipeline cache is created first, so the bloom chain's and ImGui's pipelines use it.
+- **Shadow settings.** A scene says how far the sun's shadows reach and how the four cascades share it (`ShadowDistance`,
+  `ShadowSplitLambda`; 60 and 0.85 when unsaid). A manifest sizes all the maps (`shadowMapResolution`) or the point and spot
+  lamps' apart (`lampShadowMapResolution`), `--shadow-maps <sun>[,<lamps>]` does it for one run, and a graphics menu resizes them
+  while the game runs and caps the sun's reach (`ShadowQualityControl`; `settings.json` remembers the choice).
 - **GPU pass times and capture names**, two more opt-ins of the manifest (`gpuTimers`, `debugLabels`; never in `game.manifest`'s
   text, off by default) with a flag each (`--gpu-timers`, `--debug-labels`). `gpuTimers` stamps a timestamp between the passes
   of every frame, reads it two frames late, and shows where the GPU's own time went (shadows, scene, post-process, overlay, UI):

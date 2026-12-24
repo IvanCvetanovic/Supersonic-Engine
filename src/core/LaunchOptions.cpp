@@ -4,6 +4,7 @@
 #include "core/FramePacer.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/ShadowSettings.hpp"
 #include "core/Log.hpp"
 
 #include "platform/ExecutablePath.hpp"
@@ -136,6 +137,9 @@ const char* LaunchOptions::Usage() {
            "  --window <WxH>  open at this size instead of the manifest's, e.g.\n"
            "                  --window 1920x1080. This is the render resolution\n"
            "                  for a game: the offscreen target follows the window\n"
+           "  --shadow-maps <sun>[,<lamps>]  the shadow maps' sizes in texels a side, 16 to 4096,\n"
+           "                  instead of the manifest's: the sun's, then the point and spot lamps'\n"
+           "                  (one number is every map's)\n"
            "  --fullscreen    open covering the monitor, at its current mode\n"
            "  --windowed      open in a window, even if the manifest says fullscreen\n"
            "  --hidden        never show the window or take focus, and read no live\n"
@@ -182,8 +186,8 @@ const char* LaunchOptions::Usage() {
            "                  --fixed-step 1/60; needs --frames or --replay; --record needs --frames;\n"
            "                  --window WxH is the virtual view. Refused beside --hidden, --fullscreen,\n"
            "                  --windowed, --screenshot, --screenshot-ui, --screenshot-every, --vulkan-1-0,\n"
-           "                  --compact-scene, --gpu-timers, --audio-stats, --debug-labels, --debug-draw,\n"
-           "                  --present, --max-fps and --cursor-mode; --import-assets is not refused: the import runs\n"
+           "                  --compact-scene, --shadow-maps, --gpu-timers, --audio-stats, --debug-labels,\n"
+           "                  --debug-draw, --present, --max-fps and --cursor-mode; --import-assets is not refused: the import runs\n"
            "                  and the program exits. SupersonicHeadless links no Vulkan loader;\n"
            "                  SupersonicEngine --headless needs one to start\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
@@ -269,6 +273,31 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
 
             options.windowWidth = width;
             options.windowHeight = height;
+        } else if (arg == "--shadow-maps") {
+            std::string raw;
+            if (!value(raw)) return fail("--shadow-maps needs a size, e.g. 2048 or 2048,1024");
+
+            // Whole numbers, one or two, and nothing else: a size that was almost right is the one worth complaining about.
+            const auto side = [](const std::string& text, uint32_t& out) {
+                if (text.empty() || text.size() > 5) return false;
+                for (const char c : text) {
+                    if (c < '0' || c > '9') return false;
+                }
+                out = static_cast<uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
+                return true;
+            };
+            const std::size_t comma = raw.find(',');
+            uint32_t sun = 0;
+            uint32_t lamps = 0;
+            if (!side(raw.substr(0, comma), sun) || (comma != std::string::npos && !side(raw.substr(comma + 1), lamps))) {
+                return fail("--shadow-maps wants <sun>[,<lamps>] in texels, got '" + raw + "'");
+            }
+            const auto usable = [](uint32_t texels) { return texels >= ShadowSettings::kMinMapSize && texels <= ShadowSettings::kMaxMapSize; };
+            if (!usable(sun) || (comma != std::string::npos && !usable(lamps))) {
+                return fail("--shadow-maps takes sizes from " + std::to_string(ShadowSettings::kMinMapSize) + " to " + std::to_string(ShadowSettings::kMaxMapSize) + " texels, got '" + raw + "'");
+            }
+            options.shadowMapSun = sun;
+            options.shadowMapLamps = lamps;
         } else if (arg == "--fullscreen") {
             options.fullscreen = true;
         } else if (arg == "--windowed") {
@@ -496,6 +525,7 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             {options.screenshotEvery > 0, "--screenshot-every", "nothing is drawn, so there is no picture to read back"},
             {options.vulkanOneZero, "--vulkan-1-0", "there is no Vulkan instance to ask for 1.0"},
             {options.compactScene, "--compact-scene", "there is no scene set to build"},
+            {options.shadowMapSun != 0, "--shadow-maps", "there are no shadow maps to size"},
             {options.gpuTimers, "--gpu-timers", "there is no GPU to time"},
             {options.audioStats, "--audio-stats", "there is no audio to report on"},
             {options.debugLabels, "--debug-labels", "there is no pass to name for a capture tool"},

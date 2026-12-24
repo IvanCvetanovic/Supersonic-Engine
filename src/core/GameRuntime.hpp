@@ -367,6 +367,8 @@ uint32_t ResolveShadowMapResolution(const GameManifest& manifest);
 
 // The three sizes SupersonicApp hands the renderer: ShadowSettings::Resolve of the two manifest numbers.
 ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest);
+// The same with --shadow-maps: when the flag named a sun size, it and the flag's lamp size (0: the sun's) stand for the manifest's two numbers.
+ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest, uint32_t flagSun, uint32_t flagLamps);
 
 // The Vulkan 1.x minor version the memory allocator (VMA) is told it may use on a
 // device that reports `deviceMinor` under an instance that asked for

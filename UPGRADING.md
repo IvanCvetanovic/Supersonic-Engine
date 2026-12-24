@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK5, step 5: `--shadow-maps <sun>[,<lamps>]` sizes the shadow maps for one run (additive)    HK5 step 5, 24 December 2026
+Level:      Compile (two new `LaunchOptions` members; an overload of `GameRuntime::ResolveShadowMapSizes` taking the flag's two numbers).
+Changed:    The flag stands for the manifest's `shadowMapResolution` and `lampShadowMapResolution` for one run, 16 to 4096 texels a side (one number sizes every map). Out of range or malformed is refused by name, and it is refused beside `--headless`.
+Affects:    Nothing that does not pass it. A game that called its own flag `--shadow-maps` would now have it taken by the engine's parser.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     do not pass it.
+Verified:   `test_launchoptions`, `test_gameruntime`; no game suite run.
+
 ### HK5, step 4: the shadow maps can be resized while the game runs, and the player can cap how far the sun casts (`ShadowQualityControl`, `PlayerSettings::{shadowMapSize, lampShadowMapSize, shadowDistance}`; additive)    HK5 step 4, 24 December 2026
 Level:      Compile (new `PlayerSettings` members and `Targets::shadowQuality`; new `VulkanRenderer` methods) and Data (three new `Video` keys in settings.json).
 Changed:    The windowed app publishes `ShadowQualityControl*` in the registry context. `RequestMapSizes(sun, lamps)` (16 to 4096; 0 is the launch's size) replaces the maps at the top of the next frame (a wait for the GPU: ask when a player picks, not every frame; a device that cannot make them keeps the old ones and logs it), and `RequestDistanceCap(units)` shortens the reach any scene asks for. It lives with the app, so it outlasts a scene load. A player's `settings.json` can say `Video.ShadowMapSize`, `LampShadowMapSize` and `ShadowDistance`; `Apply` asks the control, and `ApplyToManifest` writes the two sizes into the manifest (leaving the other at what it was). A headless run publishes no control.

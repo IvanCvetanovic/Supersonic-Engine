@@ -170,6 +170,10 @@ uint32_t ResolveShadowMapResolution(const GameManifest& manifest) {
     return asked < 16u ? 16u : asked > 4096u ? 4096u : asked;
 }
 
+ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest, uint32_t flagSun, uint32_t flagLamps) {
+    return flagSun != 0 ? ShadowSettings::Resolve(flagSun, flagLamps) : ResolveShadowMapSizes(manifest);
+}
+
 ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest) {
     return ShadowSettings::Resolve(manifest.shadowMapResolution, manifest.lampShadowMapResolution);
 }

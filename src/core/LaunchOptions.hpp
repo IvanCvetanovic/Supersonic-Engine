@@ -89,6 +89,11 @@ struct LaunchOptions {
     uint32_t windowWidth = 0;
     uint32_t windowHeight = 0;
 
+    // --shadow-maps SUN[,LAMP] (HK5): the manifest's shadowMapResolution and lampShadowMapResolution for one run, 16 to 4096 texels a side. 0 is not given; a run that names only the
+    // sun has every map at it.
+    uint32_t shadowMapSun = 0;
+    uint32_t shadowMapLamps = 0;
+
     // --fullscreen and --windowed: open covering the monitor, or in a window,
     // whatever the manifest says. Neither means the manifest answers.
     //

@@ -379,6 +379,30 @@ static void testAReplayCanBePinnedAndFramed() {
 
 // --- --window: a size for one run ----------------------------------------
 
+// --shadow-maps SUN[,LAMP] (HK5): the sun's shadow map size and, after a comma, the lamps', for one run; refused by the flag's name outside 16 to 4096.
+static void testShadowMapSizesAreParsedAndRefusedByName() {
+    const auto parse = [](std::initializer_list<const char*> args) {
+        std::vector<const char*> argv{"engine"};
+        argv.insert(argv.end(), args.begin(), args.end());
+        return LaunchOptions::Parse(static_cast<int>(argv.size()), argv.data());
+    };
+    const auto none = parse({"--frames", "10"});
+    CHECK(none.ok && none.shadowMapSun == 0 && none.shadowMapLamps == 0);
+    const auto one = parse({"--shadow-maps", "3072"});
+    CHECK_MSG(one.ok && one.shadowMapSun == 3072 && one.shadowMapLamps == 0, "one number is the sun's, and the lamps follow it: " + one.error);
+    const auto two = parse({"--shadow-maps", "2048,512"});
+    CHECK_MSG(two.ok && two.shadowMapSun == 2048 && two.shadowMapLamps == 512, two.error);
+    const auto edges = parse({"--shadow-maps", "16,4096"});
+    CHECK_MSG(edges.ok && edges.shadowMapSun == 16 && edges.shadowMapLamps == 4096, edges.error);
+    for (const char* bad : {"15", "4097", "0", "2048,15", "2048,4097", "2048,0", "99999999999999999999", "", ",", "2048,", ",512", "2048,512,256", "-512", "+512",
+                            " 512", "512 ", "1024x768", "big", "2048;512"}) {
+        const auto options = parse({"--shadow-maps", bad});
+        CHECK_MSG(!options.ok && options.error.find("--shadow-maps") != std::string::npos, std::string("'") + bad + "' is refused by name: " + options.error);
+    }
+    const auto bare = parse({"--shadow-maps"});
+    CHECK_MSG(!bare.ok && bare.error.find("--shadow-maps") != std::string::npos, "a bare --shadow-maps is refused: " + bare.error);
+}
+
 static void testAWindowSizeIsParsedBothWaysRoundIsSpelled() {
     const char* lower[] = {"engine", "--window", "1920x1080"};
     const auto a = LaunchOptions::Parse(3, lower);
@@ -1101,6 +1125,8 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--screenshot-every", {"--screenshot-every", "5"}},
         {"--vulkan-1-0", {"--vulkan-1-0"}},
         {"--compact-scene", {"--compact-scene"}},
+        {"--shadow-maps", {"--shadow-maps", "512"}},
+        {"--shadow-maps", {"--shadow-maps", "512,256"}},
         {"--gpu-timers", {"--gpu-timers"}},
         {"--audio-stats", {"--audio-stats"}},
         {"--debug-labels", {"--debug-labels"}},
@@ -1530,6 +1556,7 @@ static void runTests() {
     testUnknownOptionIsRejected();
     testHelpIsNotAnError();
 
+    testShadowMapSizesAreParsedAndRefusedByName();
     testAWindowSizeIsParsedBothWaysRoundIsSpelled();
     testNoWindowFlagLeavesItToWhoeverElseHasAnOpinion();
     testASizeThatIsAlmostRightIsRefusedRatherThanGuessed();
@@ -1580,4 +1607,5 @@ static void runTests() {
 
 // The floor is the count (6576 on Linux since S29 added --fail-on-ensure, four checks; 6572 since S29 added the log-level case, fifteen checks; 6557 since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6587)
+// (HK5 step 5: --shadow-maps and its headless refusal; the count is 6621 on Linux.)
+TEST_MAIN("test_launchoptions", 6621)

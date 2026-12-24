@@ -3228,6 +3228,17 @@ static void testTheLampShadowMapsCanHaveASizeOfTheirOwn() {
 
 // HK5 step 4: what a graphics menu asks for is latched for the engine to take at the top of the next frame (the last request wins, taken once), and a distance cap only shortens
 // a scene's reach.
+static void testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun() {
+    GameManifest manifest;
+    manifest.shadowMapResolution = 64;
+    manifest.lampShadowMapResolution = 32;
+    const auto sizes = [&](uint32_t sun, uint32_t lamps) { return GameRuntime::ResolveShadowMapSizes(manifest, sun, lamps); };
+    CHECK_MSG(sizes(0, 0) == (ShadowMapSizes{64, 32, 32}), "no flag: the manifest's");
+    CHECK_MSG(sizes(2048, 0) == (ShadowMapSizes{2048, 2048, 2048}), "one number: every map, as shadowMapResolution alone does");
+    CHECK_MSG(sizes(1024, 512) == (ShadowMapSizes{1024, 512, 512}), "two: the sun's and the lamps'");
+    CHECK(GameRuntime::ResolveShadowMapSizes(GameManifest{}, 0, 0) == GameRuntime::ResolveShadowMapSizes(GameManifest{}));
+}
+
 static void testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens() {
     ShadowQualityControl control;
     uint32_t sun = 7, lamps = 7;
@@ -4563,6 +4574,7 @@ static void runTests() {
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
     testTheLampShadowMapsCanHaveASizeOfTheirOwn();
+    testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun();
     testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
@@ -4597,5 +4609,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-// (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, 4131 to 4162.)
-TEST_MAIN("test_gameruntime", 4162)
+// (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, and the --shadow-maps override four, 4131 to 4166.)
+TEST_MAIN("test_gameruntime", 4166)
