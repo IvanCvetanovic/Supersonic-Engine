@@ -48,6 +48,12 @@ struct AudioPlayParams {
     float startDelaySeconds{0.0f};
     float startOffsetSeconds{0.0f};
     float fadeInSeconds{0.0f};
+
+    // STREAMING (HK19). AudioEngine::Play reads a compressed file (.ogg, .mp3, .flac) a piece at a time instead of decoding it whole, for a long
+    // track: the voice sounds and behaves as the whole clip would (AudioMixer::AddStream says where it can differ). A name the engine already
+    // holds whole, a .wav, or a file whose length the headers cannot settle is played whole. A name declared with AudioClipInfo::Declare streams
+    // without this. The mixer's own Add ignores it.
+    bool stream{false};
 };
 
 // The shape of a fade (AudioMixer::FadeTo, StopWithFade). Linear is a straight line in amplitude. EqualPower keeps the
@@ -104,6 +110,8 @@ struct AudioStats {
     // given with samples in them, and the bytes of those samples. A load that failed (cached as an empty clip) is not a clip held.
     uint32_t clipCount{0};
     uint64_t clipBytes{0};
+    // Blocks in which a stream voice had nothing decoded to play, not counting the refill after it was started or moved (HK19).
+    uint64_t streamUnderruns{0};
 };
 
 namespace AudioVoiceLimits {

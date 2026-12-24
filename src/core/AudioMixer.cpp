@@ -75,9 +75,13 @@ float AudioMixer::sampleAt(const AudioClip& clip, size_t frame, uint16_t channel
     const size_t offset = (frame * clip.channels + sourceChannel) * bytesPerSample;
     if (offset + bytesPerSample > clip.pcm.size()) return 0.0f;
 
-    const uint8_t* p = clip.pcm.data() + offset;
+    return sampleOfFrame(clip.pcm.data() + (frame * clip.channels) * bytesPerSample, clip.bitsPerSample, clip.channels, channel);
+}
 
-    switch (clip.bitsPerSample) {
+float AudioMixer::sampleOfFrame(const uint8_t* frame, uint16_t bitsPerSample, uint16_t channels, uint16_t channel) {
+    const uint8_t* p = frame + static_cast<size_t>(channel < channels ? channel : 0) * (bitsPerSample / 8u);
+
+    switch (bitsPerSample) {
     case 8: {
         // 8-bit WAV is unsigned with 128 as silence, unlike every other depth.
         return (static_cast<float>(*p) - 128.0f) / 128.0f;
@@ -166,7 +170,45 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
         if (status) *status = AudioPlayStatus::Refused;
         return kInvalidVoice;
     }
+    // The loop the clip's own file carried (a WAV's smpl chunk, an Ogg's LOOPSTART), if it fits the clip.
+    const bool looped = clip.hasLoopPoints();
+    return addVoice(clip, frameCount(clip), looped ? clip.loopStartFrame : 0, looped ? clip.loopEndFrame : 0, nullptr, params, status);
+}
 
+AudioMixer::VoiceId AudioMixer::AddStream(std::shared_ptr<AudioStreamSource> stream, const AudioPlayParams& params, AudioPlayStatus* status) {
+    if (status) *status = AudioPlayStatus::Started;
+    if (!stream || stream->Length() == 0 || stream->Header().sampleRate == 0 || stream->Header().channels == 0) {
+        if (status) *status = AudioPlayStatus::Refused;
+        return kInvalidVoice;
+    }
+    const AudioStreamSource& track = *stream;
+    const bool looped = track.LoopEnd() > track.LoopStart() && track.LoopEnd() <= track.Length();
+    return addVoice(track.Header(), static_cast<size_t>(track.Length()), looped ? track.LoopStart() : 0, looped ? track.LoopEnd() : 0,
+                    std::move(stream), params, status);
+}
+
+void AudioMixer::SetInlineStreamFill(bool on) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_inlineStreamFill = on;
+}
+
+size_t AudioMixer::lengthOf(const Voice& voice) {
+    return voice.stream ? static_cast<size_t>(voice.stream->Length()) : frameCount(*voice.clip);
+}
+
+uint64_t AudioMixer::streamPosition(const Voice& voice) {
+    const int64_t position = static_cast<int64_t>(std::floor(voice.cursor)) + voice.streamOffset;
+    return position > 0 ? static_cast<uint64_t>(position) : 0u;
+}
+
+void AudioMixer::restartStream(Voice& voice) {
+    const auto from = static_cast<int64_t>(std::max(std::floor(voice.cursor), 0.0));
+    voice.streamOffset = -from;
+    voice.stream->Restart(static_cast<uint64_t>(from), voice.loop, static_cast<uint64_t>(voice.loopStart), static_cast<uint64_t>(voice.loopEnd));
+}
+
+AudioMixer::VoiceId AudioMixer::addVoice(const AudioClip& clip, size_t frames, uint64_t loopStart, uint64_t loopEnd,
+                                         std::shared_ptr<AudioStreamSource> stream, const AudioPlayParams& params, AudioPlayStatus* status) {
     Voice voice;
     voice.clip = &clip;
     voice.cursor = 0.0;
@@ -184,17 +226,16 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
     voice.pause.setNow(1.0f);
     // The transport's first state: a start the caller scheduled, a place in the clip to start from, the whole clip as the loop
     // and a fade-in that begins when the voice is first heard (after the delay).
-    const auto sourceFrames = static_cast<double>(frameCount(clip));
+    const auto sourceFrames = static_cast<double>(frames);
     voice.delayLeft = outputFramesOf(static_cast<double>(numberOr(params.startDelaySeconds, 0.0f)), m_outputSampleRate);
     const double offsetSeconds = static_cast<double>(numberOr(params.startOffsetSeconds, 0.0f));
     voice.cursor = offsetSeconds > 0.0 ? std::min(offsetSeconds * static_cast<double>(clip.sampleRate), sourceFrames) : 0.0;
     voice.loopStart = 0.0;
     voice.loopEnd = sourceFrames;
-    // The loop the clip's own file carried (a WAV's smpl chunk, an Ogg's LOOPSTART), if it fits the clip: it is what this voice
-    // wraps inside when it loops, and a one-shot plays past it. SetLoopPointsSeconds replaces it for this voice.
-    if (clip.hasLoopPoints()) {
-        voice.loopStart = static_cast<double>(clip.loopStartFrame);
-        voice.loopEnd = static_cast<double>(clip.loopEndFrame);
+    // The file's own loop is what this voice wraps inside when it loops, and a one-shot plays past it. SetLoopPointsSeconds replaces it.
+    if (loopEnd > loopStart) {
+        voice.loopStart = static_cast<double>(loopStart);
+        voice.loopEnd = static_cast<double>(loopEnd);
     }
     const uint64_t fadeIn = outputFramesOf(static_cast<double>(numberOr(params.fadeInSeconds, 0.0f)), m_outputSampleRate);
     if (fadeIn > 0 && voice.volume.to > 0.0f) {
@@ -202,6 +243,12 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
         voice.fade.from = 0.0f;
         voice.fade.to = voice.volume.to;
         voice.fade.length = fadeIn;
+    }
+    // A stream is told where it starts and prepares its first chunks now, before the voice exists for the audio thread.
+    if (stream) {
+        voice.stream = std::move(stream);
+        restartStream(voice);
+        voice.stream->Fill(voice.stream->PrimeChunks());
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -248,7 +295,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
     }
 
     voice.id = m_nextId++;
-    m_voices.push_back(voice);
+    m_voices.push_back(std::move(voice));
     m_peakVoices = std::max<uint32_t>(m_peakVoices.load(), static_cast<uint32_t>(liveCount()));
     return voice.id;
 }
@@ -385,6 +432,7 @@ AudioStats AudioMixer::statsLocked() const {
     stats.refused = m_refusedCount;
     stats.virtualised = m_virtualisedCount;
     stats.eventsDropped = m_eventsDropped;
+    stats.streamUnderruns = m_streamUnderruns;
     stats.clippedSamples = m_clippedSamples;
     stats.nanSamples = m_nanSamples;
     stats.peakBeforeClamp = m_peakBeforeClamp;
@@ -467,8 +515,10 @@ void AudioMixer::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t p
     Voice* v = find(voice);
     // A voice that has finished is not brought back by a flag, and one the cap took the place of is not there.
     if (!v || v->finished) return;
+    const bool loopChanged = v->loop != loop;
     v->loop = loop;
     v->priority = priority;
+    if (v->stream && loopChanged) restartStream(*v);
     if (group < AudioGroups::kSlots && group != v->group) {
         // A voice that has been heard crossfades; one that has not has nothing to be continuous with. A change inside a fade
         // starts from the group the first change was going to.
@@ -577,7 +627,7 @@ bool AudioMixer::SeekSeconds(VoiceId voice, double seconds) {
     std::lock_guard<std::mutex> lock(m_mutex);
     Voice* v = find(voice);
     if (!v || v->finished || std::isnan(seconds)) return false;
-    const auto end = static_cast<double>(frameCount(*v->clip));
+    const auto end = static_cast<double>(lengthOf(*v));
     double target = seconds * static_cast<double>(v->clip->sampleRate);
     if (!(target > 0.0)) target = 0.0;
     if (target >= end) {
@@ -592,6 +642,7 @@ bool AudioMixer::SeekSeconds(VoiceId voice, double seconds) {
         target = v->loopEnd;
     }
     v->cursor = target;
+    if (v->stream) restartStream(*v);
     return true;
 }
 
@@ -600,7 +651,9 @@ void AudioMixer::SetLoop(VoiceId voice, bool loop) {
     Voice* v = find(voice);
     // A voice that has finished is not brought back by a flag.
     if (!v || v->finished) return;
+    const bool changed = v->loop != loop;
     v->loop = loop;
+    if (v->stream && changed) restartStream(*v);
     // The ranking depends on what a voice is: a loop is demoted where a one-shot is taken from.
     rebalance();
 }
@@ -610,20 +663,26 @@ void AudioMixer::SetLoopPointsSeconds(VoiceId voice, double startSeconds, double
     std::lock_guard<std::mutex> lock(m_mutex);
     Voice* v = find(voice);
     if (!v || !v->clip) return;
-    const auto sourceEnd = static_cast<double>(frameCount(*v->clip));
+    const auto sourceEnd = static_cast<double>(lengthOf(*v));
     const double rate = static_cast<double>(v->clip->sampleRate);
-    const double start = std::max(startSeconds * rate, 0.0);
+    double start = std::max(startSeconds * rate, 0.0);
     // No end (zero or less) and an end past the clip's are the clip's end.
     double end = endSeconds * rate;
     if (!(end > 0.0) || end >= sourceEnd) end = sourceEnd;
+    // A stream loops on whole frames: it is decoded frame by frame, in play order.
+    if (v->stream) {
+        start = std::floor(start + 0.5);
+        end = std::floor(end + 0.5);
+    }
     // A loop that has no length (its start at or past its end) is the whole clip.
     if (end <= start) {
-        v->loopStart = 0.0;
-        v->loopEnd = sourceEnd;
-        return;
+        start = 0.0;
+        end = sourceEnd;
     }
+    const bool changed = v->loopStart != start || v->loopEnd != end;
     v->loopStart = start;
     v->loopEnd = end;
+    if (v->stream && v->loop && changed) restartStream(*v);
 }
 
 void AudioMixer::FadeTo(VoiceId voice, float volume, float seconds, FadeShape shape) {
@@ -683,7 +742,7 @@ double AudioMixer::PositionSecondsOf(VoiceId voice) const {
     const Voice* v = find(voice);
     if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;
     // A finished voice, and a loop between its last frame and its wrap, are at the end of the clip and no further.
-    const double cursor = std::min(v->cursor, static_cast<double>(frameCount(*v->clip)));
+    const double cursor = std::min(v->cursor, static_cast<double>(lengthOf(*v)));
     return cursor / static_cast<double>(v->clip->sampleRate);
 }
 
@@ -691,7 +750,7 @@ double AudioMixer::DurationSecondsOf(VoiceId voice) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     const Voice* v = find(voice);
     if (!v || !v->clip || v->clip->sampleRate == 0) return -1.0;
-    return static_cast<double>(frameCount(*v->clip)) / static_cast<double>(v->clip->sampleRate);
+    return static_cast<double>(lengthOf(*v)) / static_cast<double>(v->clip->sampleRate);
 }
 
 void AudioMixer::SetGroupPaused(uint8_t group, bool paused, float fadeSeconds) {
@@ -752,9 +811,41 @@ bool AudioMixer::groupFrozenAt(uint8_t group, uint32_t p) const {
     return own.to == 0.0f && own.pos + p >= own.length;
 }
 
+AudioStreamSource::At AudioMixer::awaitFrame(AudioStreamSource& stream, uint64_t keep, uint64_t position, const uint8_t*& frame) {
+    AudioStreamSource::At at = stream.Frame(position, frame);
+    while (at == AudioStreamSource::At::NotYet && m_inlineStreamFill) {
+        stream.Release(keep);
+        if (stream.Fill(1) == 0) break;
+        at = stream.Frame(position, frame);
+    }
+    return at;
+}
+
+bool AudioMixer::streamFrames(Voice& voice, const uint8_t*& here, const uint8_t*& next) {
+    AudioStreamSource& stream = *voice.stream;
+    const uint64_t position = streamPosition(voice);
+    const AudioStreamSource::At at = awaitFrame(stream, position, position, here);
+    if (at == AudioStreamSource::At::PastEnd) {   // the track stopped decoding before its length: it is over
+        finishVoice(voice);
+        return false;
+    }
+    if (at == AudioStreamSource::At::Have) {
+        const AudioStreamSource::At after = awaitFrame(stream, position, position + 1, next);
+        if (after == AudioStreamSource::At::Have) return true;
+        // Nothing after it: the last frame is held, as a clip's is. At a whole frame the next one carries no weight either way.
+        if (after == AudioStreamSource::At::PastEnd || voice.cursor == std::floor(voice.cursor)) {
+            next = here;
+            return true;
+        }
+    }
+    if (!stream.Priming()) ++m_streamUnderruns;
+    return false;
+}
+
 void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     const AudioClip& clip = *voice.clip;
-    const size_t sourceFrames = frameCount(clip);
+    AudioStreamSource* const stream = voice.stream.get();
+    const size_t sourceFrames = lengthOf(voice);
     const auto sourceEnd = static_cast<double>(sourceFrames);
     const size_t channels = m_outputChannels;
 
@@ -790,8 +881,6 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             --voice.delayLeft;
             continue;
         }
-        progressed = true;
-
         // Where this voice ends: its loop's end, or the clip's. With the loop at its default they are the same number.
         if (voice.cursor >= (voice.loop ? voice.loopEnd : sourceEnd)) {
             // Only a loop gets here, or a loop that was turned off after it rendered its last frame: a
@@ -802,9 +891,17 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             }
             // Wrap by the length rather than resetting to the start, so a loop does not lose the fractional remainder and
             // drift out of time over a long session.
+            const double before = voice.cursor;
             voice.cursor = voice.loopStart + std::fmod(voice.cursor - voice.loopStart, voice.loopEnd - voice.loopStart);
+            // The stream's play order runs on through a wrap: the place in it does not move.
+            if (stream) voice.streamOffset += static_cast<int64_t>(std::floor(before)) - static_cast<int64_t>(std::floor(voice.cursor));
             pushEvent(voice, AudioEventKind::Looped);
         }
+
+        const uint8_t* here = nullptr;
+        const uint8_t* next = nullptr;
+        if (stream && !silent && !streamFrames(voice, here, next)) break;   // nothing to hear: nothing of the voice moves
+        progressed = true;
 
         if (!silent) {
             const float volume = voice.fade.active ? voice.fade.valueAt(voice.fade.pos) : voice.volume.now();
@@ -825,7 +922,14 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             const float gain = (chain * voice.cap.now()) * pauseGain;
 
             for (uint16_t channel = 0; channel < channels; ++channel) {
-                const float sample = sampleInterpolated(clip, voice.cursor, channel);
+                float sample = 0.0f;
+                if (stream) {
+                    const float a = sampleOfFrame(here, clip.bitsPerSample, clip.channels, channel);
+                    const float b = sampleOfFrame(next, clip.bitsPerSample, clip.channels, channel);
+                    sample = a + (b - a) * static_cast<float>(voice.cursor - std::floor(voice.cursor));
+                } else {
+                    sample = sampleInterpolated(clip, voice.cursor, channel);
+                }
                 const float sided = (channels >= 2)
                                   ? sample * (channel == 0 ? left : right)
                                   : sample;
@@ -863,6 +967,8 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
         }
     }
     if (progressed) voice.mixed = true;
+    // What lies behind the cursor is done with: its places are the producer's again.
+    if (stream) stream->Release(streamPosition(voice));
 }
 
 // ---- DUCKING (HK17) ----
@@ -1047,7 +1153,7 @@ bool AudioMixer::TrySnapshot(AudioMixerSnapshot& out) const {
         const AudioClip& clip = *voice.clip;
         if (clip.sampleRate != 0) {
             row.pitch = static_cast<float>(voice.step * static_cast<double>(m_outputSampleRate) / static_cast<double>(clip.sampleRate));
-            const double length = static_cast<double>(frameCount(clip));
+            const double length = static_cast<double>(lengthOf(voice));
             row.positionSeconds = std::min(voice.cursor, length) / static_cast<double>(clip.sampleRate);
             row.durationSeconds = length / static_cast<double>(clip.sampleRate);
         }

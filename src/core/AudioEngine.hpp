@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/AudioClip.hpp"
+#include "core/AudioStream.hpp"
 #include "core/AudioTypes.hpp"
 
 namespace Supersonic {
@@ -40,6 +41,10 @@ struct AudioEngineOptions {
     // of a frame, in a double, so sixty updates of 1/60 s render exactly 48000 frames). A test that
     // wants exact control passes false and calls PumpHeadless itself. Ignored by a device engine.
     bool autoPump{true};
+
+    // The ring of every stream voice (core/AudioStream.hpp): how much is decoded at a time, how much is held and how much is ready before the
+    // voice is heard. A test makes it tiny.
+    AudioStreamConfig stream{};
 };
 
 // Minimal audio output device.
@@ -365,6 +370,19 @@ private:
 
     // Builds the device-less mixer of a headless engine. Called first by every backend's constructor.
     void initHeadless(const AudioEngineOptions& options);
+
+    // ---- STREAM VOICES (HK19) ----
+    // The stream for `path`, or null when it is played whole instead (said in the log when a stream was wanted and cannot be made).
+    std::shared_ptr<AudioStreamSource> openStream(const std::string& path);
+    bool canStream() const { return m_headless; }
+    // Tops up every stream's ring, as a worker would, on the pumping thread.
+    void fillStreams();
+    void dropEndedStreams();
+    // The streams that have a voice (the mixer holds each too, and lets go on its own thread; the last reference is always this one), and the
+    // length each file was measured at, so that only its first play walks it.
+    std::vector<std::shared_ptr<AudioStreamSource>> m_streams;
+    std::unordered_map<std::string, AudioLength> m_streamLengths;
+    AudioStreamConfig m_streamConfig;
 
     bool m_available{false};
     std::string m_status{"not initialised"};

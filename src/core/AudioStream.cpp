@@ -242,9 +242,9 @@ AudioStreamSource::AudioStreamSource(std::unique_ptr<AudioStreamReader> reader, 
     const auto places = static_cast<size_t>(std::min(wanted + 0.999, 4096.0));
     m_slots.resize(std::max<size_t>(places, 3));
     for (Chunk& chunk : m_slots) chunk.pcm.resize(static_cast<size_t>(m_config.chunkFrames) * m_reader->BytesPerFrame());
-    m_order.loopStart = m_request.loopStart = loopStart;
-    m_order.loopEnd = m_request.loopEnd = loopEnd;
-    m_generation.store(1, std::memory_order_release);
+    // The first order, before anybody has asked: once through, from the start.
+    m_requestLoopStart.store(loopStart, std::memory_order_relaxed);
+    m_requestLoopEnd.store(loopEnd, std::memory_order_relaxed);
 }
 
 uint64_t AudioStreamSource::BytesHeld() const {
@@ -255,9 +255,9 @@ uint64_t AudioStreamSource::BytesHeld() const {
 
 AudioStreamSource::At AudioStreamSource::Frame(uint64_t position, const uint8_t*& frame) {
     const uint32_t generation = m_generation.load(std::memory_order_relaxed);   // the consumer's own to change
-    const uint64_t head = m_head.load(std::memory_order_acquire);
-    for (uint64_t i = m_tail.load(std::memory_order_relaxed); i < head; ++i) {
-        const Chunk& chunk = m_slots[static_cast<size_t>(i % m_slots.size())];
+    const uint32_t head = m_head.load(std::memory_order_acquire);
+    for (uint32_t i = m_tail.load(std::memory_order_relaxed); i != head; ++i) {
+        const Chunk& chunk = m_slots[i % m_slots.size()];
         if (chunk.generation != generation) continue;   // of an order that has been replaced
         if (position < chunk.first) return At::NotYet;
         if (position < chunk.first + chunk.frames) {
@@ -272,10 +272,10 @@ AudioStreamSource::At AudioStreamSource::Frame(uint64_t position, const uint8_t*
 
 void AudioStreamSource::Release(uint64_t position) {
     const uint32_t generation = m_generation.load(std::memory_order_relaxed);
-    const uint64_t head = m_head.load(std::memory_order_acquire);
-    uint64_t tail = m_tail.load(std::memory_order_relaxed);
-    while (tail < head) {
-        const Chunk& chunk = m_slots[static_cast<size_t>(tail % m_slots.size())];
+    const uint32_t head = m_head.load(std::memory_order_acquire);
+    uint32_t tail = m_tail.load(std::memory_order_relaxed);
+    while (tail != head) {
+        const Chunk& chunk = m_slots[tail % m_slots.size()];
         // The last chunk of an order stays: it is how the voice knows where the order ends.
         if (chunk.generation == generation && (chunk.last || chunk.first + chunk.frames > position)) break;
         ++tail;
@@ -284,11 +284,14 @@ void AudioStreamSource::Release(uint64_t position) {
 }
 
 void AudioStreamSource::Restart(uint64_t startFrame, bool loop, uint64_t loopStart, uint64_t loopEnd) {
-    {
-        std::lock_guard<std::mutex> lock(m_requestMutex);
-        m_request = Request{startFrame, loop, loopStart, loopEnd};
-        m_generation.fetch_add(1, std::memory_order_release);
-    }
+    // The release store of each field orders the odd number before it, so a reader that sees a new field sees that the number has moved.
+    const uint32_t generation = m_generation.load(std::memory_order_relaxed);
+    m_generation.store(generation + 1, std::memory_order_relaxed);
+    m_startFrame.store(startFrame, std::memory_order_release);
+    m_loop.store(loop, std::memory_order_release);
+    m_requestLoopStart.store(loopStart, std::memory_order_release);
+    m_requestLoopEnd.store(loopEnd, std::memory_order_release);
+    m_generation.store(generation + 2, std::memory_order_release);
     m_tail.store(m_head.load(std::memory_order_acquire), std::memory_order_release);
     m_priming = true;
 }
@@ -297,12 +300,17 @@ uint32_t AudioStreamSource::Fill(uint32_t maxChunks) {
     std::lock_guard<std::mutex> producing(m_produceMutex);
     uint32_t written = 0;
     while (written < maxChunks) {
-        if (m_generation.load(std::memory_order_acquire) != m_producing) {
-            {
-                std::lock_guard<std::mutex> lock(m_requestMutex);
-                m_order = m_request;
-                m_producing = m_generation.load(std::memory_order_relaxed);
-            }
+        const uint32_t generation = m_generation.load(std::memory_order_acquire);
+        if (generation != m_producing) {
+            if ((generation & 1u) != 0) break;   // being written: the next call reads it
+            Request request;
+            request.startFrame = m_startFrame.load(std::memory_order_acquire);
+            request.loop = m_loop.load(std::memory_order_acquire);
+            request.loopStart = m_requestLoopStart.load(std::memory_order_acquire);
+            request.loopEnd = m_requestLoopEnd.load(std::memory_order_acquire);
+            if (m_generation.load(std::memory_order_relaxed) != generation) continue;   // replaced while it was read
+            m_order = request;
+            m_producing = generation;
             // The order's loop, inside the track; one that is not inside it is the whole of it.
             if (m_order.loopEnd > m_length) m_order.loopEnd = m_length;
             if (m_order.loopEnd <= m_order.loopStart) {
@@ -317,9 +325,9 @@ uint32_t AudioStreamSource::Fill(uint32_t maxChunks) {
             m_ended = false;
         }
         if (m_ended) break;
-        const uint64_t head = m_head.load(std::memory_order_relaxed);
+        const uint32_t head = m_head.load(std::memory_order_relaxed);
         if (head - m_tail.load(std::memory_order_acquire) >= m_slots.size()) break;
-        Chunk& chunk = m_slots[static_cast<size_t>(head % m_slots.size())];
+        Chunk& chunk = m_slots[head % m_slots.size()];
         produceChunk(chunk);
         m_head.store(head + 1, std::memory_order_release);
         ++written;

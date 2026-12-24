@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/AudioClip.hpp"
+#include "core/AudioStream.hpp"
 #include "core/AudioTypes.hpp"
 
 namespace Supersonic {
@@ -185,6 +186,19 @@ public:
     void Resume(VoiceId voice);
     bool IsPaused(VoiceId voice) const;
     bool SeekSeconds(VoiceId voice, double seconds);
+
+    // ---- STREAM VOICES (card HK19) --------------------------------------------------------------------------------
+    //
+    // A voice that reads a track a piece at a time (core/AudioStream.hpp) instead of a clip. It is a voice like any other: every call above means
+    // for it what it means for a clip. Its loop points are whole frames; its samples are the whole clip's, except that at a pitch that is not 1
+    // the last frame of a loop interpolates toward the loop's first. Moving it, or changing what it loops, throws away what was decoded and waits
+    // for the refill.
+    //
+    // A BLOCK THAT FINDS NOTHING DECODED is silent for that voice, which holds its place (and its fades) until there is, and is counted
+    // (AudioStats::streamUnderruns), the refill after a play or a move excepted. The audio thread never waits.
+    VoiceId AddStream(std::shared_ptr<AudioStreamSource> stream, const AudioPlayParams& params, AudioPlayStatus* status = nullptr);
+    // For a mixer that is pumped by hand (no audio thread): a frame that is not there is decoded on the spot.
+    void SetInlineStreamFill(bool on);
     void SetLoop(VoiceId voice, bool loop);
     void SetLoopPointsSeconds(VoiceId voice, double startSeconds, double endSeconds);
     void FadeTo(VoiceId voice, float volume, float seconds, FadeShape shape = FadeShape::Linear);
@@ -296,6 +310,10 @@ private:
     struct Voice {
         VoiceId id{kInvalidVoice};
         const AudioClip* clip{nullptr};
+        // A stream voice's track (null for a clip), of which `clip` is only the header. `streamOffset` is what is added to the cursor's whole
+        // frame to have its place in the stream's play order.
+        std::shared_ptr<AudioStreamSource> stream;
+        int64_t streamOffset{0};
 
         // In source frames. Fractional because pitch and sample-rate conversion
         // are the same operation: step through the source faster or slower and
@@ -355,6 +373,18 @@ private:
     float pauseChainAt(uint8_t group, uint32_t p) const;
     bool groupFrozenAt(uint8_t group, uint32_t p) const;
 
+    // Both Adds. `frames` is the track's length, `loopStart`/`loopEnd` the loop its file names (equal for none).
+    VoiceId addVoice(const AudioClip& clip, size_t frames, uint64_t loopStart, uint64_t loopEnd, std::shared_ptr<AudioStreamSource> stream,
+                     const AudioPlayParams& params, AudioPlayStatus* status);
+    static size_t lengthOf(const Voice& voice);
+    static uint64_t streamPosition(const Voice& voice);
+    static void restartStream(Voice& voice);
+    static float sampleOfFrame(const uint8_t* frame, uint16_t bitsPerSample, uint16_t channels, uint16_t channel);
+    // The bytes of the frame under a stream voice's cursor and of the one after it. False when they are not there to be heard: the voice has
+    // ended, or has to wait.
+    bool streamFrames(Voice& voice, const uint8_t*& here, const uint8_t*& next);
+    AudioStreamSource::At awaitFrame(AudioStreamSource& stream, uint64_t keep, uint64_t position, const uint8_t*& frame);
+
     void mixVoice(Voice& voice, float* out, size_t frames);
     // The limiter's stage (HK17), between the sum of the voices and the clamp; with the mutex held. Makes a NaN silence before it works
     // out a gain, so that one cannot poison it.
@@ -397,6 +427,8 @@ private:
     uint16_t m_outputChannels;
 
     mutable std::mutex m_mutex;
+    bool m_inlineStreamFill{false};
+    uint64_t m_streamUnderruns{0};
     std::vector<Voice> m_voices;   // in id order, always
     VoiceId m_nextId{1};
 

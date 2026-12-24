@@ -56,8 +56,9 @@ struct AudioStreamConfig {
 // position 0 is the frame the voice was started (or last moved) at, the next is the frame after it, and past a loop's end comes its start again.
 //
 // TWO SIDES, and each is one thread at a time. The CONSUMER is the mixer, under its own lock: it asks for frames by play position, says which it
-// has finished with, and starts the order again (Restart) when the voice is moved or its loop changes. It never waits for the producer and the
-// producer never takes the mixer's lock. The PRODUCER (the engine's worker thread, or the pumping thread of a headless engine) calls Fill.
+// has finished with, and starts the order again (Restart) when the voice is moved or its loop changes. It takes no lock here, so it never waits for
+// the producer; the producer never takes the mixer's lock. The PRODUCER (the engine's worker thread, or the pumping thread of a headless engine)
+// calls Fill.
 class AudioStreamSource {
 public:
     // `length` is the track's length in frames (AudioClip::ProbeLength's), `loopStart` and `loopEnd` the loop its file names, (0, 0) for none.
@@ -123,10 +124,13 @@ private:
     std::atomic<uint32_t> m_head{0};   // chunks ever published: the producer's to write
     std::atomic<uint32_t> m_tail{0};   // chunks ever released: the consumer's to write
 
-    // The consumer's request to the producer. The generation says which request a chunk belongs to; the consumer ignores older ones.
-    std::mutex m_requestMutex;
-    Request m_request;
-    std::atomic<uint32_t> m_generation{0};
+    // The consumer's request to the producer, written under a sequence number: odd while it is being written, and each even value is one
+    // request. A chunk carries the number of the request it was made for, and the consumer ignores older ones.
+    std::atomic<uint64_t> m_startFrame{0};
+    std::atomic<bool> m_loop{false};
+    std::atomic<uint64_t> m_requestLoopStart{0};
+    std::atomic<uint64_t> m_requestLoopEnd{0};
+    std::atomic<uint32_t> m_generation{2};
     bool m_priming{true};   // the consumer's
 
     // The producer's own state, guarded by m_produceMutex (never taken by the consumer).

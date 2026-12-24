@@ -5,8 +5,11 @@
 #include "core/Log.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <locale>
 #include <sstream>
 #include <vector>
@@ -901,11 +904,55 @@ void AudioEngine::streamHealth(AudioStreamHealth&) const {}
 
 // --- Shared across every backend ---------------------------------------------
 
+std::shared_ptr<AudioStreamSource> AudioEngine::openStream(const std::string& path) {
+    std::string extension;
+    if (const size_t dot = path.find_last_of('.'); dot != std::string::npos) {
+        for (size_t i = dot; i < path.size(); ++i) extension += static_cast<char>(std::tolower(static_cast<unsigned char>(path[i])));
+    }
+    // A .wav is its samples already, and nothing else streams.
+    if (extension != ".ogg" && extension != ".mp3" && extension != ".flac") return nullptr;
+
+    const auto cannot = [&path](const std::string& why) -> std::shared_ptr<AudioStreamSource> {
+        SUPERSONIC_LOG_WARN("AudioEngine") << "'" << path << "' is not streamed: " << why << ". It is played as a whole clip." << std::endl;
+        return nullptr;
+    };
+    std::string error;
+    AudioLength length;
+    if (const auto known = m_streamLengths.find(path); known != m_streamLengths.end()) {
+        length = known->second;
+    } else if (AudioClip::ProbeLength(path, length, error)) {
+        m_streamLengths.emplace(path, length);
+    } else {
+        return cannot(error);
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return cannot("it cannot be opened");
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    auto reader = AudioStreamReader::Open(std::move(bytes), extension, error);
+    if (!reader) return cannot("it " + error);
+    if (reader->Channels() != length.channels || reader->SampleRate() != length.sampleRate) return cannot("it changed while it was being opened");
+    return std::make_shared<AudioStreamSource>(std::move(reader), length.frames, length.loopStart, length.loopEnd, path, m_streamConfig);
+}
+
+void AudioEngine::fillStreams() {
+    dropEndedStreams();
+    for (const std::shared_ptr<AudioStreamSource>& stream : m_streams) stream->Fill(stream->ChunkPlaces());
+}
+
+void AudioEngine::dropEndedStreams() {
+    // A stream the mixer no longer holds has no voice. Only this thread adds a reference, so a count of one stays one.
+    m_streams.erase(std::remove_if(m_streams.begin(), m_streams.end(),
+                                   [](const std::shared_ptr<AudioStreamSource>& stream) { return stream.use_count() == 1; }),
+                    m_streams.end());
+}
+
 void AudioEngine::initHeadless(const AudioEngineOptions& options) {
     // No device and no thread: the mixer is built at once, at the rate asked for, and the caller pumps it.
     m_headless = true;
     m_autoPump = options.autoPump;
+    m_streamConfig = options.stream;
     m_mixer = std::make_unique<AudioMixer>(options.sampleRate ? options.sampleRate : 48000u, uint16_t{2});
+    m_mixer->SetInlineStreamFill(true);
     m_available = true;
     m_status = "headless (no device)";
     SUPERSONIC_LOG_INFO("AudioEngine") << m_status << "." << std::endl;
@@ -920,6 +967,7 @@ size_t AudioEngine::PumpHeadless(size_t frames, float* interleavedOut) {
     if (frames == 0) return 0;
 
     if (interleavedOut) {
+        fillStreams();
         m_mixer->Mix(interleavedOut, frames);
     } else {
         // Rendered and thrown away, in blocks, so a long pump does not allocate its whole length. A ramp runs
@@ -928,6 +976,7 @@ size_t AudioEngine::PumpHeadless(size_t frames, float* interleavedOut) {
         if (m_pumpScratch.size() < kBlockFrames * 2) m_pumpScratch.resize(kBlockFrames * 2);
         for (size_t left = frames; left > 0;) {
             const size_t block = std::min(left, kBlockFrames);
+            fillStreams();
             m_mixer->Mix(m_pumpScratch.data(), block);
             left -= block;
         }
@@ -966,6 +1015,16 @@ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioP
     if (!m_available) return kInvalidVoice;
 
     status = AudioPlayStatus::ClipUnavailable;
+    // A stream, if one is wanted and the file makes one. A name already held whole is played from memory: there is nothing left to save.
+    if (canStream() && (params.stream || AudioClipInfo::IsStreamed(path)) && m_clips.find(path) == m_clips.end()) {
+        if (std::shared_ptr<AudioStreamSource> stream = openStream(path)) {
+            dropEndedStreams();
+            status = AudioPlayStatus::Started;
+            const VoiceId id = m_mixer->AddStream(stream, params, &status);
+            if (id != kInvalidVoice) m_streams.push_back(std::move(stream));
+            return id;
+        }
+    }
     const AudioClip* clip = LoadClip(path);
     if (!clip) return kInvalidVoice;
 
@@ -1339,6 +1398,7 @@ std::size_t AudioEngine::ReapFinishedVoices() {
     // from AudioSystem::Update, which runs on simulated frames: a game paused through PlayMode does not heal here.
     if (m_available) m_impl->maintain();
 #endif
+    dropEndedStreams();
     std::size_t freed = 0;
     for (auto it = m_voicePaths.begin(); it != m_voicePaths.end();) {
         // A looping voice always has a buffer queued, so it is never finished
@@ -1380,6 +1440,7 @@ std::vector<AudioEngine::VoiceId> AudioEngine::StopVoicesUsing(const std::string
 
 bool AudioEngine::UnloadClip(const std::string& path) {
     AssetPrefetch::Get().Forget(PrefetchKind::Clip, AssetPrefetch::ClipKey(path));   // a decode of the old bytes is stale once the file is reloaded
+    m_streamLengths.erase(path);
     const auto clip = m_clips.find(path);
     if (clip == m_clips.end()) return false;
     // The same, for a caller that unloads without stopping first (the contract says it must, and the fading voice is the

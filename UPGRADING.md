@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A voice that streams its file (additive; headless engines so far)    HK19 step 4, 24 December 2026
+Level:      Additive (Compile: `AudioPlayParams::stream`, `AudioStats::streamUnderruns`, `AudioEngineOptions::stream`, `AudioMixer::AddStream` and `SetInlineStreamFill`, `core/AudioStream.hpp` included by `AudioEngine.hpp` and `AudioMixer.hpp`).
+Changed:    `Play` with `params.stream`, or of a name declared with `AudioClipInfo::Declare`, reads an .ogg, .mp3 or .flac a piece at a time: the voice pauses, seeks, loops, fades, reports its place and ends as the whole clip would, and at pitch 1 gives the same samples. At any other pitch the last frame of a loop interpolates toward the loop's first (the whole clip interpolates toward the frame past the loop end). Loop points of a stream are whole frames. `AssetPrefetch::RequestClip` answers false for a declared name. A streamed track is not a clip the engine holds: `HasClip`, `UnloadClip` and `clipCount` mean what they meant for a name never loaded. A .wav, a name already held whole, or a file whose length its headers cannot settle is played whole (the last says so in the log).
+Affects:    Nothing that does not ask to stream. A device engine does not stream yet (step 5): it plays whole.
+To do:      Nothing. To stream music: `params.stream = true`, or declare the name once.
+Fallout:    `AudioPlayParams`, `AudioStats` and `AudioEngineOptions` grew at the end, so code that builds them by position still compiles; code that compares their size does not exist in the engine.
+Migrator:   none.
+Switch:     `AudioPlayParams::stream` (false) and `AudioClipInfo::Declare`.
+Verified:   `test_audio`: for every format streamed output is the whole clip's sample for sample (once and looped, any ring size, any block split), through seeks, loop changes, pause, fade, silence and a group change; a ring nobody fills leaves silence, holds its place and is counted.
+
 ### A compressed track read a piece at a time (additive)    HK19 step 3, 24 December 2026
 Level:      Additive (Compile: `AudioStreamReader`, `AudioStreamSource`, `AudioStreamConfig` in `core/AudioStream.hpp`; `detail::SkipId3` and `detail::FlacSamplesToBytes` in `core/FlacDecode.hpp`).
 Changed:    Ogg Vorbis, MP3 (dr_mp3) and FLAC can be read in pieces with the decoder calls of the whole decode, so the samples are the same ones, and seeks land on the frame asked for. A ring of decoded chunks holds a track in play order, a loop unrolled into it. Nothing plays through it yet.
