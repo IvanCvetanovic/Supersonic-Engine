@@ -1028,6 +1028,20 @@ reproducible, and it is not — three runs of the same binary on the same scene
 give three different images, because the simulation clock is the wall-clock
 frame delta.
 
+### 4e. Levels of detail (HK3)
+
+An entity may carry `LodComponent { levels, hysteresis }`: each level is a mesh file and the distance it is drawn from. Level 0 is not listed, it is the entity's own `MeshComponent`, so an entity without the component is exactly what it was. The component is scene data (codec key `"Lod"`, written only when there are levels; its level files are a row of `AssetRefs::Table()`, so they are watched, fetched and re-pointed); what it resolves to is runtime state on `LodStateComponent`, never saved and never hashed, because the camera is not part of the simulation.
+
+Three places, in this order in a frame:
+
+1. `RenderSystem::SyncResources` resolves each level's file to a mesh id, once, until the file, the list or the registry's generation changes, sorted by distance, and resolves its surfaces' textures. A file that does not load is refused with one log line. On a rigged unit a level must have the unit's rig, joint for joint by name, parent and inverse bind (`Lod::RigMatches`), because the palette is built from the unit's inverse binds and a level's vertices index into it; a level marked `unskinned` is drawn rigid and needs no rig. A caller that passes no `AnimationLibrary` cannot compare, so a skinned entity takes only unskinned levels.
+2. `Lod::Update`, in `VulkanRenderer::DrawFrame`, once a frame before the palette and the gathers: distance from the camera to the centre of the entity's bounds, `Lod::Select` with hysteresis (up at the distance, down only below distance x (1 - hysteresis)). Choosing once means the scene pass and the shadow passes cannot disagree, and nothing switches twice in a frame.
+3. `GatherDraws` and `GatherShadowCasters` draw the chosen mesh. The shadow of a unit is the shadow of what the CAMERA sees it as, whichever light is looking: a unit never casts one shape and shows another.
+
+What stays level 0's: the bounds culled (a level that is larger than its unit is culled by the unit's box, so levels should fill the same box), picking, physics and the cascade fit, and the entity's material. A level's own surface colours apply as a multi-surface mesh's do; a single-surface level takes the entity's material and its textures.
+
+There is no cross-fade, no simplifier and no per-section choice: a level is authored, and it pops where the distance says.
+
 ### 5. Colour pipeline
 
 There is exactly **one** sRGB encode in the chain. It used to happen at the end of

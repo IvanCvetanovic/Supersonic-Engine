@@ -64,6 +64,14 @@ public:
         // the crowd is larger than the palette (GameManifest::skinPaletteMatrices).
         uint32_t skinnedDropped{0};
 
+        // Levels of detail (HK3): the units with levels that the camera pass drew, by the level drawn, and the triangles of EVERY
+        // drawable it drew, so that what the levels save can be read. All zero, and no [Counts] row, in a scene with no levels.
+        uint32_t lodDrawn0{0};
+        uint32_t lodDrawn1{0};
+        uint32_t lodDrawn2{0};
+        uint32_t lodDrawnFar{0};    // level 3 and beyond
+        uint32_t lodTriangles{0};
+
         // Depth passes that were not recorded because their shadow map would
         // have come out identical. Out of eighteen.
         uint32_t shadowPassesSkipped{0};

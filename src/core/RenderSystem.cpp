@@ -202,6 +202,16 @@ void refuseLevel(entt::registry& registry, const std::string& path, const char* 
     }
 }
 
+// What a drawn entity adds to the level of detail counts, in a scene that has levels.
+void countLevel(const entt::registry& registry, entt::entity entity, const GpuMesh& mesh, RenderSystem::Stats& stats) {
+    stats.lodTriangles += mesh.indexCount / 3;
+    const auto* state = registry.try_get<LodStateComponent>(entity);
+    if (state == nullptr || state->levels.empty()) return;
+    const uint32_t level = state->Current() != nullptr ? state->level : 0u;
+    uint32_t& counter = level == 0 ? stats.lodDrawn0 : level == 1 ? stats.lodDrawn1 : level == 2 ? stats.lodDrawn2 : stats.lodDrawnFar;
+    ++counter;
+}
+
 // The mesh an entity is drawn with this frame: its level of detail's, when Lod::Update chose one (HK3), else its own.
 uint32_t drawnMesh(const entt::registry& registry, entt::entity entity, const RenderableComponent& renderable, bool anyLevels) {
     if (anyLevels) {
@@ -1350,6 +1360,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
             continue;
         }
         ++stats.drawn;
+        if (anyLevels) countLevel(registry, entity, *mesh, stats);
 
         // Diverted AFTER culling, so an off-screen pane costs nothing and the
         // culled count stays honest.

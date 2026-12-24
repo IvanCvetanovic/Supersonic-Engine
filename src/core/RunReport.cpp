@@ -118,6 +118,12 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         // And the skinned models left out of the joint palette (HK1), which draw in the bind pose. After the others for the same
         // reason, and printed only when a frame had one.
         {"Skinned dropped", &Stats::skinnedDropped},
+        // Levels of detail (HK3), last, and only in a scene with levels: what was drawn at each level, and every drawable's triangles.
+        {"LOD 0 drawn", &Stats::lodDrawn0},
+        {"LOD 1 drawn", &Stats::lodDrawn1},
+        {"LOD 2 drawn", &Stats::lodDrawn2},
+        {"LOD 3+ drawn", &Stats::lodDrawnFar},
+        {"Triangles drawn", &Stats::lodTriangles},
     };
 
     std::ostringstream out = makeStream();

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK3, step 3: `[Counts]` says what was drawn at each level of detail    the commit that carries this entry, 24 December 2026
+Level:      Additive (five `RenderSystem::Stats` fields, five `[Counts]` rows)
+Changed:    In a scene with levels of detail, `[Counts]` ends with `LOD 0 drawn`, `LOD 1 drawn`, `LOD 2 drawn`, `LOD 3+ drawn` (the units with levels that the camera pass drew, by level) and `Triangles drawn` (the triangles of every drawable it drew). A row that was zero all run is left out, as every row is, so a scene with no levels prints what it printed. `tools/speed.py`'s row list has the five and `tools/speed/counts.json` records them as 0 for the four speed scenes (added rows only).
+Affects:    a parser that reads `[Counts]` and refuses a row it does not know, in a scene with levels.
+To do:      nothing.
+Fallout:    none: no existing number moved.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_speed` (the rows and their order), `test_device` (the counts of a gather), `tools/speed.py record --counts` (the diff is the added zero rows).
+
 ### HK3, step 2: levels of detail are drawn (the camera's distance chooses the mesh, and the shadow is its)    the commit that carries this entry, 24 December 2026
 Level:      Additive (an optional argument to `RenderSystem::SyncResources`); changed only for entities with a `LodComponent`
 Changed:    Each level's file is loaded once and resolved to a mesh (a file that does not load is refused with one log line, and on a rigged unit a level whose rig is not the unit's, joint for joint and bind pose for bind pose, is refused the same way unless it is `unskinned`). Every frame `Lod::Update` chooses a level from the camera's distance to the centre of the entity's bounds, with hysteresis, and the scene draws and the shadow casters use that level's mesh and its surfaces' colours; the entity's material, its bounds for culling and picking, physics and the cascade fit stay its own mesh's.

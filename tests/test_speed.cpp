@@ -404,6 +404,24 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(RunReport::FormatCountsBlock(refused).find("Skinned dropped") == std::string::npos,
               "a run that left no skin out prints no 'Skinned dropped' row");
 
+    // Levels of detail (HK3): a row per level drawn and the triangles drawn, after every other, only when a frame had a level.
+    std::vector<RenderSystem::Stats> levelled = frozen;
+    for (RenderSystem::Stats& frame : levelled) {
+        frame.lodDrawn0 = 1;
+        frame.lodDrawn1 = 3;
+        frame.lodDrawn2 = 2;
+        frame.lodDrawnFar = 4;
+        frame.lodTriangles = 1234;
+    }
+    const std::string levels = RunReport::FormatCountsBlock(levelled);
+    for (const char* row : {"  LOD 0 drawn: 1 (worst 1)\n", "  LOD 1 drawn: 3 (worst 3)\n", "  LOD 2 drawn: 2 (worst 2)\n",
+                            "  LOD 3+ drawn: 4 (worst 4)\n", "  Triangles drawn: 1234 (worst 1234)\n"}) {
+        CHECK_MSG(levels.find(row) != std::string::npos, levels);
+    }
+    CHECK_MSG(levels.rfind("  LOD 0 drawn") > levels.rfind("  Skinned dropped") && levels.rfind("  Triangles drawn") > levels.rfind("  LOD 3+ drawn"),
+              "the newest rows are the last");
+    CHECK_MSG(left.find("LOD ") == std::string::npos && left.find("Triangles drawn") == std::string::npos, "a run with no level prints none");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 }
 

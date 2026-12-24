@@ -39,7 +39,8 @@ std::string FormatProfilerBlock(const std::vector<ZoneSample>& frames, const cha
 // "[Counts] Per frame over N frame(s), median and worst:" then "  Name: <median> (worst <worst>)" for each RenderSystem::Stats
 // counter that was not zero all run: Drawables drawn, culled, Blended, Draw calls, Pipeline binds, Mesh binds, Material binds,
 // Particles, Shadow casters, Shadow culled, Skinned matrices, Shadow passes saved, Dropped draws (the draws the renderer
-// refused because an instance buffer was full) and last Skinned dropped (the skinned models the joint palette had no room for).
+// refused because an instance buffer was full), Skinned dropped (the skinned models the joint palette had no room for), and last,
+// only in a scene with levels of detail, LOD 0 drawn, LOD 1 drawn, LOD 2 drawn, LOD 3+ drawn and Triangles drawn.
 // An absent row is zero, which a reader may assume only after it has seen a row that is never absent in a run that drew
 // something ("Drawables drawn").
 std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames);

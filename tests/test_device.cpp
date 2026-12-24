@@ -1465,8 +1465,9 @@ static void testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(
         const glm::vec3 eye(0.0f, 0.0f, 10.0f);
         const Frustum frustum = Frustum::FromMatrix(glm::orthoRH_ZO(-40.0f, 40.0f, -40.0f, 40.0f, 0.1f, 100.0f) *
                                                     glm::lookAt(eye, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+        RenderSystem::Stats stats;   // of the last gather
         const auto drawn = [&](std::vector<RenderSystem::OpaqueDraw>& opaque, std::vector<RenderSystem::TransparentDraw>& blended) {
-            RenderSystem::Stats stats;
+            stats = {};
             RenderSystem::GatherDraws(registry, meshes, frustum, eye, stats, opaque, blended);
             std::map<entt::entity, uint32_t> ids;
             for (const auto& draw : opaque) ids[draw.entity] = draw.meshID;
@@ -1484,12 +1485,21 @@ static void testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(
 
         std::map<entt::entity, uint32_t> ids = drawn(opaque, blended);
         CHECK_MSG(ids[near] == highId && ids[middle] == highId && ids[far] == highId && ids[broken] == highId, "before a choice every unit draws its own mesh");
+        CHECK_MSG(stats.lodDrawn0 == 6 && stats.lodDrawn1 == 0 && stats.lodDrawn2 == 0 && stats.lodDrawnFar == 0, "every unit with levels is counted at level 0");
 
         Lod::Update(registry, glm::vec3(0.0f));
         ids = drawn(opaque, blended);
         CHECK_MSG(ids[near] == highId && ids[middle] == midId && ids[far] == lowId, "three distances, three meshes");
         CHECK_MSG(ids[broken] == midId, "the one usable level of the broken unit");
         CHECK_MSG(blended.size() == 1 && blended[0].mesh == meshes.Get(midId), "the blended pass draws the level's mesh too");
+        // Counted by level, blended and opaque: the near unit; the middle, the pane and the broken one; the far one and the rigged one. And the
+        // triangles of everything drawn, so what the levels save can be read.
+        CHECK_MSG(stats.lodDrawn0 == 1 && stats.lodDrawn1 == 3 && stats.lodDrawn2 == 2 && stats.lodDrawnFar == 0,
+                  "levels drawn: " + std::to_string(stats.lodDrawn0) + " " + std::to_string(stats.lodDrawn1) + " " + std::to_string(stats.lodDrawn2));
+        uint32_t triangles = blended.empty() ? 0u : blended[0].mesh->indexCount / 3;
+        for (const auto& draw : opaque) triangles += draw.indexCount / 3;
+        CHECK_MSG(meshes.Get(highId)->indexCount == 768 && meshes.Get(lowId)->indexCount == 18 && stats.lodTriangles == triangles,
+                  "the triangles of the meshes drawn: " + std::to_string(stats.lodTriangles));
         for (const auto& draw : opaque) {
             const GpuMesh* mesh = meshes.Get(draw.meshID);
             CHECK_MSG(mesh != nullptr && draw.indexCount == mesh->indexCount && draw.vertexBuffer == mesh->vertexBuffer->GetBuffer(),
@@ -1513,6 +1523,9 @@ static void testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(
         Lod::Update(registry, glm::vec3(0.0f));
         ids = drawn(opaque, blended);
         CHECK_MSG(ids[far] == highId && ids[middle] == highId, "and the entity draws its own mesh");
+        registry.clear<LodStateComponent>();
+        drawn(opaque, blended);
+        CHECK_MSG(stats.lodDrawn0 == 0 && stats.lodDrawn1 == 0 && stats.lodDrawn2 == 0 && stats.lodTriangles == 0, "a scene with no levels counts none");
 
         // A caller with no rig library cannot compare rigs: a rigged unit then takes only its unskinned levels.
         registry.remove<LodStateComponent>(rigged);
