@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK9, step 2: the scene passes' record builder is `RenderSystem::BuildRecord`    the commit that carries this entry, 24 December 2026
+Level:      Additive (one new public static function)
+Changed:    The function that writes a draw's 128-byte record is public, `RenderSystem::BuildRecord(registry, entity, matrix, surface)`; it was a file-local function.
+Affects:    nothing.
+To do:      nothing.
+Fallout:    none: the body is the one there was.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_device` holds the records of every draw of AllPasses and MainScene to digests taken with the builder unchanged.
+
 ### HK9, step 1: the contract a game's own surface shader is written against    the commit that carries this entry, 24 December 2026
 Level:      Additive (a GLSL include and a header; nothing includes them yet)
 Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member the scene block gets with a later shader batch: until then a shader that uses them does not compile.

@@ -32,6 +32,8 @@
 #include "core/Profiler.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/TransformSystem.hpp"
 #include "renderer/BloomPass.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
@@ -614,6 +616,80 @@ static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceF
     }
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
+}
+
+// HK9: A DRAW THAT NAMES NO SURFACE SHADER WRITES THE RECORD IT WROTE BEFORE. The digests were taken with the gather and the record builder as they stood
+// before this item (the builder only moved, out of RenderSystem.cpp's anonymous namespace), over every draw of the two reference scenes, expanded by
+// section as the pass expands them. A digest covers what the material decides (colour, factors, emission, flags, probe, skin); the model matrix is
+// held equal to the draw's own, since its bits come from the C library's trigonometry and differ between compilers.
+static void testTheReferenceScenesWriteTheRecordsTheyWroteBefore(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        const Frustum everything = Frustum::FromMatrix(glm::orthoRH_ZO(-1000.0f, 1000.0f, -1000.0f, 1000.0f, -1000.0f, 1000.0f));
+
+        struct Expected {
+            const char* scene;
+            size_t draws;
+            uint64_t digest;
+        };
+        for (const Expected& expected : {Expected{"assets/scenes/AllPasses.scene", 14, 0x864c097631537a82ull},
+                                         Expected{"assets/scenes/MainScene.scene", 10, 0x943d9859ac52e072ull}}) {
+            entt::registry registry;
+            const SerializationResult loaded = SceneSerializer::Deserialize(registry, expected.scene);
+            CHECK_MSG(loaded.ok, std::string(expected.scene) + " loads: " + loaded.message);
+            TransformSystem::UpdateWorldTransforms(registry);
+            RenderSystem::SyncResources(registry, meshes, textures);
+
+            RenderSystem::Stats stats;
+            std::vector<RenderSystem::OpaqueDraw> opaque;
+            std::vector<RenderSystem::TransparentDraw> blended;
+            RenderSystem::GatherDraws(registry, meshes, everything, glm::vec3(0.0f), stats, opaque, blended);
+
+            // Keyed by entity and section, so that the order a sort puts draws in is not part of the digest.
+            std::map<std::pair<uint32_t, uint32_t>, PushConstantData> records;
+            bool matrices = true;
+            const auto add = [&](entt::entity entity, uint32_t section, const glm::mat4& matrix, const MeshMaterial* surface) {
+                const PushConstantData record = RenderSystem::BuildRecord(registry, entity, matrix, surface);
+                matrices = matrices && std::memcmp(&record.model, &matrix, sizeof(glm::mat4)) == 0;
+                records[{entt::to_integral(entity), section}] = record;
+            };
+            for (const auto& draw : opaque) {
+                const GpuMesh* mesh = meshes.Get(draw.meshID);
+                if (mesh != nullptr && mesh->sections.size() > 1) {
+                    for (uint32_t i = 0; i < mesh->sections.size(); ++i) add(draw.entity, i, draw.matrix, &mesh->sections[i].material);
+                } else {
+                    add(draw.entity, 0, draw.matrix, nullptr);
+                }
+            }
+            for (const auto& draw : blended) add(draw.entity, 0, draw.matrix, nullptr);
+
+            uint64_t digest = 1469598103934665603ull;
+            const auto mix = [&](const void* bytes, size_t size) {
+                const auto* at = static_cast<const unsigned char*>(bytes);
+                for (size_t i = 0; i < size; ++i) digest = (digest ^ at[i]) * 1099511628211ull;
+            };
+            for (const auto& [key, record] : records) {
+                mix(&key.first, sizeof(key.first));
+                mix(&key.second, sizeof(key.second));
+                mix(&record.albedoColor, sizeof(record.albedoColor));
+                mix(&record.material, sizeof(record.material));
+                mix(&record.emissive, sizeof(record.emissive));
+                mix(&record.skinPaletteBase, sizeof(record.skinPaletteBase));
+                mix(&record.skinJointCount, sizeof(record.skinJointCount));
+                mix(&record.probeIndex, sizeof(record.probeIndex));
+                mix(&record.flags, sizeof(record.flags));
+            }
+            CHECK_MSG(matrices, std::string(expected.scene) + ": every record carries its draw's own matrix");
+            std::printf("  records of %s: %zu draws, digest 0x%016llx\n", expected.scene, records.size(), static_cast<unsigned long long>(digest));
+            CHECK_EQ(records.size(), expected.draws);
+            CHECK_MSG(digest == expected.digest, std::string(expected.scene) + ": the records are the ones written before surface shaders");
+        }
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
 }
 
 static void testARefusedUploadDoesNotStealTheFallbackImage(DeviceFixture& f) {
@@ -1642,6 +1718,7 @@ int main() {
     testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(*fixture);
     testAHeightmapTerrainKeepsItsOwnMeshAndHandsBackWhatItDrawsWithoutOne(*fixture);
     testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
+    testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);

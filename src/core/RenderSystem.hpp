@@ -544,8 +544,16 @@ public:
     //
     // Anything else is left exactly as it was, so every existing draw writes
     // the record it wrote before. Static and pure so a suite can read the
-    // packing; the draw loop's buildPushConstants calls it last.
+    // packing; BuildRecord calls it last of the material's say.
     static void ApplySprite2D(const MaterialComponent& material, PushConstantData& push);
+
+    // The 128 bytes one draw writes into the instance buffer: the model matrix,
+    // the probe, the material (or its defaults), an imported surface when
+    // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's
+    // place in the palette. The scene passes' one record builder, public so
+    // that a suite can hold what a draw writes.
+    static PushConstantData BuildRecord(const entt::registry& registry, entt::entity entity, const glm::mat4& model,
+                                        const MeshMaterial* surface = nullptr);
 
     // One live particle, gathered from every emitter before any of them is
     // recorded. Out here beside TransparentDraw for the same reason: the

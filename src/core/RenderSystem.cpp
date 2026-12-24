@@ -38,127 +38,6 @@ uint64_t HandleKey(Handle handle) {
     return HandleToU64(handle);
 }
 
-// `surface` is the mesh section being drawn, or nullptr for a mesh that has
-// only one - in which case the entity's own material describes it, exactly as
-// it did before sections existed.
-//
-// WHAT A SURFACE OVERRIDES AND WHAT IT DOES NOT is the whole question here, and
-// it is decided per field rather than wholesale:
-//
-//   albedo    MULTIPLIED by the entity's, because the entity's default is white
-//             and white is the identity. That is what keeps a script tinting a
-//             unit red, or flashing it past white on a hit, working across a
-//             model with eight surfaces - it dims or brightens all of them
-//             instead of replacing one.
-//   roughness,
-//   metallic  REPLACED, because the entity's defaults are 0.4 and 0.1 and
-//             neither is an identity for a multiply. Multiplying would make
-//             every surface of every imported model rougher and less metallic
-//             than the file said, which reads as the lighting being wrong.
-//   emissive  REPLACED, so a surface a file marked as glowing glows and its
-//             neighbours do not.
-//   cutoff    the SURFACE's when it names one, the entity's otherwise. It was
-//             the entity's always, and the entity's is copied from the first
-//             surface on import - so a MASK leaf packed behind an opaque
-//             surface was cut at zero and drew as a solid rectangle. A widening
-//             rather than a replacement, so the inspector's Alpha Cutoff slider
-//             still reaches a surface that says nothing about alpha.
-PushConstantData buildPushConstants(const entt::registry& registry, entt::entity entity,
-                                    const glm::mat4& model,
-                                    const MeshMaterial* surface = nullptr) {
-    PushConstantData push{};
-    push.model = model;
-
-    // Which environment lights this draw. Resolved once per frame by the
-    // renderer; zero - the scene-wide environment - when nothing resolved it,
-    // which is also what PushConstantData defaults to.
-    if (const auto* renderable = registry.try_get<RenderableComponent>(entity)) {
-        push.probeIndex = renderable->probeSlot;
-    }
-
-    if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
-        if (material->unlit) push.flags |= PushConstantData::kUnlit;
-        push.albedoColor = material->albedoColor;
-        // w is the alpha cutoff. Zero is no cutout, which is also what every
-        // caller that builds a push constant by hand leaves it at.
-        push.material = glm::vec4(material->roughness, material->metallic, material->ao,
-                                  material->alphaCutoff);
-        push.emissive = glm::vec4(material->emissiveColor * material->emissiveStrength,
-                                  material->occlusionStrength);
-
-        // Which texture coordinate transform this draw samples through.
-        // Resolved once per frame by MaterialSystem::GatherUvTransforms, and
-        // zero - the identity slot - when nothing resolved it, which is also
-        // what an ungathered material and a hand-built push constant both
-        // leave it at.
-        push.SetUvSlot(material->uvSlot);
-    } else {
-        push.albedoColor = glm::vec4(1.0f);
-        push.material = glm::vec4(0.4f, 0.1f, 1.0f, 0.0f);
-        // No material means no map either, and the neutral map's red is 1 -
-        // so a strength of 1 over it still resolves to no occlusion at all.
-        push.emissive = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-    }
-
-    // AFTER both branches, deliberately. An entity that has never been given a
-    // MaterialComponent is exactly the case a freshly imported multi-surface
-    // model is in, and folding this into the branch above would leave those
-    // drawing every surface in the same default grey - which is the bug this
-    // whole change exists to fix, reintroduced one level down.
-    if (surface != nullptr && surface->present) {
-        // Re-materialised first, if the entity named this surface. HUSK tells
-        // its teams apart exactly this way: one model, BODY and DARK swapped
-        // for a teal set or a rust set depending on who owns the unit.
-        const MeshMaterial resolved =
-            RenderSystem::ResolveSurface(*surface,
-                                         registry.try_get<SurfaceOverridesComponent>(entity));
-
-        // MULTIPLIED, not replaced, and this is the line that keeps a hit flash
-        // working: the entity's albedo defaults to white, so an un-tinted unit
-        // shows its team colour exactly, and one flashed past white blooms in
-        // its team colour rather than losing it.
-        push.albedoColor *= resolved.baseColor;
-        push.material.x = resolved.roughness;
-        push.material.y = resolved.metallic;
-        push.emissive = glm::vec4(resolved.emissiveColor * resolved.emissiveStrength,
-                                  resolved.occlusionStrength);
-
-        // The cutoff, WHEN THIS SURFACE NAMES ONE. It used to be the entity's
-        // always, and the entity's is copied from the FIRST surface on import -
-        // so a leaf card packed as the fourth surface of a model whose first is
-        // opaque was cut at zero, which is not cut at all. A fence, a grate or a
-        // leaf behind any opaque surface drew as a solid rectangle, and there
-        // was no authoring mistake to find: the file said MASK and the engine
-        // read it and dropped it one surface later.
-        //
-        // Only when it names one, so this is a widening rather than a
-        // replacement. A surface that says nothing about alpha leaves the
-        // entity's cutoff standing, which is what keeps the inspector's Alpha
-        // Cutoff slider working on an imported model - a straight replacement
-        // would make that control silently inert on everything multi-material.
-        if (resolved.alphaCutoff > 0.0f) {
-            push.material.w = resolved.alphaCutoff;
-        }
-    }
-
-    // LAST of the material's say, after the surface branch too: a 2D sprite
-    // repurposes albedoColor, material and emissive, and either branch above
-    // writing one of them afterwards would undo its packing. A sprite is a
-    // single-surface quad, so today the surface branch never runs for one; the
-    // order is what keeps that from mattering.
-    if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
-        RenderSystem::ApplySprite2D(*material, push);
-    }
-
-    // Both passes go through this one function, so the shadow pass skins with
-    // no further change. The -1 default stands for everything else.
-    if (const auto* skin = registry.try_get<SkinnedMeshComponent>(entity)) {
-        push.skinPaletteBase = skin->paletteBase;
-        push.skinJointCount = static_cast<int32_t>(skin->jointMatrices.size());
-    }
-    return push;
-}
-
 // Every SURFACE of a mesh, its textures resolved once per mesh (see the call in SyncResources).
 void resolveSectionTextures(MeshRegistry& meshes, TextureRegistry& textures, uint32_t meshID, uint64_t textureGeneration,
                             bool decodeColour) {
@@ -291,6 +170,126 @@ BlendEquation RenderSystem::EquationFor(MaterialComponent::BlendMode blend) {
     case MaterialComponent::BlendMode::Alpha:
     default: return BlendEquation::Mix;
     }
+}
+
+// `surface` is the mesh section being drawn, or nullptr for a mesh that has
+// only one - in which case the entity's own material describes it, exactly as
+// it did before sections existed.
+//
+// WHAT A SURFACE OVERRIDES AND WHAT IT DOES NOT is the whole question here, and
+// it is decided per field rather than wholesale:
+//
+//   albedo    MULTIPLIED by the entity's, because the entity's default is white
+//             and white is the identity. That is what keeps a script tinting a
+//             unit red, or flashing it past white on a hit, working across a
+//             model with eight surfaces - it dims or brightens all of them
+//             instead of replacing one.
+//   roughness,
+//   metallic  REPLACED, because the entity's defaults are 0.4 and 0.1 and
+//             neither is an identity for a multiply. Multiplying would make
+//             every surface of every imported model rougher and less metallic
+//             than the file said, which reads as the lighting being wrong.
+//   emissive  REPLACED, so a surface a file marked as glowing glows and its
+//             neighbours do not.
+//   cutoff    the SURFACE's when it names one, the entity's otherwise. It was
+//             the entity's always, and the entity's is copied from the first
+//             surface on import - so a MASK leaf packed behind an opaque
+//             surface was cut at zero and drew as a solid rectangle. A widening
+//             rather than a replacement, so the inspector's Alpha Cutoff slider
+//             still reaches a surface that says nothing about alpha.
+PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt::entity entity,
+                                           const glm::mat4& model, const MeshMaterial* surface) {
+    PushConstantData push{};
+    push.model = model;
+
+    // Which environment lights this draw. Resolved once per frame by the
+    // renderer; zero - the scene-wide environment - when nothing resolved it,
+    // which is also what PushConstantData defaults to.
+    if (const auto* renderable = registry.try_get<RenderableComponent>(entity)) {
+        push.probeIndex = renderable->probeSlot;
+    }
+
+    if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
+        if (material->unlit) push.flags |= PushConstantData::kUnlit;
+        push.albedoColor = material->albedoColor;
+        // w is the alpha cutoff. Zero is no cutout, which is also what every
+        // caller that builds a push constant by hand leaves it at.
+        push.material = glm::vec4(material->roughness, material->metallic, material->ao,
+                                  material->alphaCutoff);
+        push.emissive = glm::vec4(material->emissiveColor * material->emissiveStrength,
+                                  material->occlusionStrength);
+
+        // Which texture coordinate transform this draw samples through.
+        // Resolved once per frame by MaterialSystem::GatherUvTransforms, and
+        // zero - the identity slot - when nothing resolved it, which is also
+        // what an ungathered material and a hand-built push constant both
+        // leave it at.
+        push.SetUvSlot(material->uvSlot);
+    } else {
+        push.albedoColor = glm::vec4(1.0f);
+        push.material = glm::vec4(0.4f, 0.1f, 1.0f, 0.0f);
+        // No material means no map either, and the neutral map's red is 1 -
+        // so a strength of 1 over it still resolves to no occlusion at all.
+        push.emissive = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+
+    // AFTER both branches, deliberately. An entity that has never been given a
+    // MaterialComponent is exactly the case a freshly imported multi-surface
+    // model is in, and folding this into the branch above would leave those
+    // drawing every surface in the same default grey - which is the bug this
+    // whole change exists to fix, reintroduced one level down.
+    if (surface != nullptr && surface->present) {
+        // Re-materialised first, if the entity named this surface. HUSK tells
+        // its teams apart exactly this way: one model, BODY and DARK swapped
+        // for a teal set or a rust set depending on who owns the unit.
+        const MeshMaterial resolved =
+            RenderSystem::ResolveSurface(*surface,
+                                         registry.try_get<SurfaceOverridesComponent>(entity));
+
+        // MULTIPLIED, not replaced, and this is the line that keeps a hit flash
+        // working: the entity's albedo defaults to white, so an un-tinted unit
+        // shows its team colour exactly, and one flashed past white blooms in
+        // its team colour rather than losing it.
+        push.albedoColor *= resolved.baseColor;
+        push.material.x = resolved.roughness;
+        push.material.y = resolved.metallic;
+        push.emissive = glm::vec4(resolved.emissiveColor * resolved.emissiveStrength,
+                                  resolved.occlusionStrength);
+
+        // The cutoff, WHEN THIS SURFACE NAMES ONE. It used to be the entity's
+        // always, and the entity's is copied from the FIRST surface on import -
+        // so a leaf card packed as the fourth surface of a model whose first is
+        // opaque was cut at zero, which is not cut at all. A fence, a grate or a
+        // leaf behind any opaque surface drew as a solid rectangle, and there
+        // was no authoring mistake to find: the file said MASK and the engine
+        // read it and dropped it one surface later.
+        //
+        // Only when it names one, so this is a widening rather than a
+        // replacement. A surface that says nothing about alpha leaves the
+        // entity's cutoff standing, which is what keeps the inspector's Alpha
+        // Cutoff slider working on an imported model - a straight replacement
+        // would make that control silently inert on everything multi-material.
+        if (resolved.alphaCutoff > 0.0f) {
+            push.material.w = resolved.alphaCutoff;
+        }
+    }
+
+    // LAST of the material's say, after the surface branch too: a 2D sprite
+    // repurposes albedoColor, material and emissive, and either branch above
+    // writing one of them afterwards would undo its packing. A sprite is a
+    // single-surface quad, so today the surface branch never runs for one; the
+    // order is what keeps that from mattering.
+    if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
+        RenderSystem::ApplySprite2D(*material, push);
+    }
+
+    // Both passes go through this one function, so the shadow pass skins with
+    // no further change. The -1 default stands for everything else.
+    if (const auto* skin = registry.try_get<SkinnedMeshComponent>(entity)) {
+        push.skinPaletteBase = skin->paletteBase;
+        push.skinJointCount = static_cast<int32_t>(skin->jointMatrices.size());
+    }
+    return push;
 }
 
 void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstantData& push) {
@@ -1567,7 +1566,7 @@ void RenderSystem::Render(
             }
 
             const int32_t slot =
-                record(buildPushConstants(registry, item.entity, *item.matrix, item.surface));
+                record(BuildRecord(registry, item.entity, *item.matrix, item.surface));
 
             // The plan stopped at the same capacity `record` enforces, so a
             // refusal here means the two disagree about how full the buffer
