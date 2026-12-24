@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A file's length from its headers, and names declared streamed (additive)    HK19 step 2, 24 December 2026
+Level:      Additive (Compile: `AudioLength`, `AudioClip::ProbeLength`, `AudioClipInfo::Declare` / `IsStreamed`).
+Changed:    `AudioClip::ProbeLength` reads frames, rate, channels and loop from a WAV, Ogg, MP3 or FLAC without synthesising its samples, or says it cannot tell. A name declared streamed (`AudioClipInfo::Declare(path, true)`) is measured that way by the length service, so the ledger's first ask costs no whole decode; a file the headers cannot prove is decoded for its length as before. Every other name is decoded as before.
+Affects:    Nothing that does not call `Declare`. Lengths are the decode's own numbers, checked on the fixtures and on damaged copies, with one known exception: an MP3 damaged inside a frame's data with its headers intact can probe a frame or two longer than it decodes (the same on every machine).
+To do:      Nothing. A game that streams a track declares it where it declares its names, before any tick plays it: `AudioClipInfo::Declare("music/theme.ogg", true);`.
+Fallout:    None.
+Migrator:   none.
+Switch:     not declaring the name.
+Verified:   `test_audio` (every fixture and its cut, extended and doubled copies: the probe equals the whole decode or says it cannot tell; an Ogg with a page missing, a flipped bit, a shifted start, no end or bytes between pages, and a FLAC damaged or lying about its total, are refused) and `test_audiotransport` (a declared long file is not decoded; an unprovable one is). No game suite (neither game is on this box).
+
 ### The engine says what its whole clips take in memory (additive)    HK19 step 1, 24 December 2026
 Level:      Additive (Compile: `AudioStats` gains `clipCount` and `clipBytes`; `DescribeResidentClips(stats)` in `core/AudioEngine.hpp`; `AudioClipInfo::WholeDecodes()`; `audio_bench` prints `decode` rows and takes `--decode <file>`).
 Changed:    `AudioEngine::GetStats()` (and `Diagnostics().stats`) answers how many clips it holds decoded and how many bytes their samples take. A run that held more than 1 MiB of samples says so once in the log when the engine is torn down ("The engine held N clip(s) decoded whole, X MiB of samples"). Nothing else changes.

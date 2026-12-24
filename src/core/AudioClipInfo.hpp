@@ -58,6 +58,14 @@ void Forget(const std::string& name);
 // it unloads or reloads a file, which is a fact about the file and not about a name a game made.
 void ForgetDecoded(const std::string& name);
 
+// A STREAMED TRACK (card HK19): a name a game plays with AudioPlayParams::stream, whose length is read from the file's headers
+// (AudioClip::ProbeLength) and not by decoding it, so that the ledger's first ask costs no decode of a long song. A file the headers cannot prove
+// is decoded for its length, as any other. Declare says it (and, with false, takes it back); it is configuration and not an answer, so Forget and
+// ForgetDecoded keep it, and Clear drops it. Say it where a game says its names, before any tick plays them: declaring a name whose length is
+// already known keeps the answer (the probe's answer is the decode's). AudioEngine also reads it: a Play of a declared name streams.
+void Declare(const std::string& path, bool stream);
+bool IsStreamed(const std::string& path);
+
 // How many files Get has decoded WHOLE, since the process started (Clear does not reset it): what a first ask costs, as a number a test can read.
 uint64_t WholeDecodes();
 

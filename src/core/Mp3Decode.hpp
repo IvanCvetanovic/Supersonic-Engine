@@ -65,4 +65,10 @@ struct Mp3Pcm {
 bool DecodeMp3(const uint8_t* data, std::size_t size, Mp3Pcm& out, std::string& reason,
                std::size_t maxPcmBytes = kMp3MaxPcmBytes);
 
+// The frame count DecodeMp3 would produce, found by walking the frame headers and side information and synthesising nothing (card HK19):
+// the same stream walk dr_mp3 makes (its Xing/LAME delay and padding trimmed the same way). False when it cannot say: what DecodeMp3 refuses,
+// and a stream whose frames change format (DecodeMp3 decides that one).
+bool ProbeMp3(const uint8_t* data, std::size_t size, uint64_t& frames, uint16_t& channels, uint32_t& sampleRate, std::string& reason,
+              std::size_t maxPcmBytes = kMp3MaxPcmBytes);
+
 } // namespace Supersonic::detail

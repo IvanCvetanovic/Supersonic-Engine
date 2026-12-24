@@ -6,6 +6,7 @@
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Supersonic::AudioClipInfo {
 
@@ -33,6 +34,12 @@ constexpr size_t kWarnAtNames = 4096;
 bool g_warnedGrowth = false;
 std::atomic<uint64_t> g_wholeDecodes{0};
 
+// The names declared streamed. Guarded by mutex(), as the cache is.
+std::unordered_set<std::string>& streamed() {
+    static std::unordered_set<std::string> instance;
+    return instance;
+}
+
 // Called with the lock held, after a name was added.
 void noteGrowth() {
     if (g_warnedGrowth || cache().size() <= kWarnAtNames) return;
@@ -55,10 +62,24 @@ bool Get(const std::string& path, Info& info) {
     }
 
     Entry entry;
-    AudioClip clip;
     std::string error;
-    g_wholeDecodes.fetch_add(1);
-    if (AudioClip::LoadForLength(path, clip, error) && clip.valid()) {
+    bool measured = false;
+    if (streamed().count(path) != 0) {
+        AudioLength length;
+        if (AudioClip::ProbeLength(path, length, error) && length.frames > 0) {
+            entry.info = Info{length.frames, length.sampleRate, length.channels, length.loopStart, length.loopEnd};
+            entry.known = true;
+            measured = true;
+        } else {
+            SUPERSONIC_LOG_INFO("AudioClipInfo") << "'" << path << "' is declared streamed and its length cannot be read from its headers ("
+                                                 << error << "): it is decoded whole, for its length only." << std::endl;
+        }
+    }
+    AudioClip clip;
+    if (!measured) {
+        g_wholeDecodes.fetch_add(1);
+    }
+    if (!measured && AudioClip::LoadForLength(path, clip, error) && clip.valid()) {
         entry.info.frames = clip.frames();
         entry.info.sampleRate = clip.sampleRate;
         entry.info.channels = clip.channels;
@@ -127,6 +148,17 @@ void ForgetDecoded(const std::string& name) {
     if (found != cache().end() && !found->second.told) cache().erase(found);
 }
 
+void Declare(const std::string& path, bool stream) {
+    std::lock_guard<std::mutex> lock(mutex());
+    if (stream) streamed().insert(path);
+    else streamed().erase(path);
+}
+
+bool IsStreamed(const std::string& path) {
+    std::lock_guard<std::mutex> lock(mutex());
+    return streamed().count(path) != 0;
+}
+
 uint64_t WholeDecodes() {
     return g_wholeDecodes.load();
 }
@@ -134,6 +166,7 @@ uint64_t WholeDecodes() {
 void Clear() {
     std::lock_guard<std::mutex> lock(mutex());
     cache().clear();
+    streamed().clear();
     g_warnedGrowth = false;
 }
 

@@ -17,6 +17,7 @@
 #include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
 #include "AudioFixtures.hpp"
+#include "AudioStreamFixtures.hpp"
 #include "Mp3Fixtures.hpp"
 
 #include <algorithm>
@@ -3314,6 +3315,23 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
             continue;
         }
         ++decoded;
+        // The header probe a streamed track's length comes from (card HK19), against the decode it must equal (dr_mp3's, on every platform).
+        {
+            AudioClip whole;
+            AudioLength length;
+            std::string wholeError;
+            std::string probeError;
+            if (AudioClip::LoadForLength(path, whole, wholeError)) {
+                if (!AudioClip::ProbeLength(path, length, probeError)) {
+                    std::fprintf(out, "note %-44s the length cannot be probed, so a streamed track of it is decoded whole for its length: %s\n",
+                                 name.c_str(), probeError.c_str());
+                } else if (length.frames != whole.frames() || length.sampleRate != whole.sampleRate || length.channels != whole.channels) {
+                    std::fprintf(out, "FAIL %-44s the probe says %llu frames, the decode %llu\n", name.c_str(),
+                                 static_cast<unsigned long long>(length.frames), static_cast<unsigned long long>(whole.frames()));
+                    ++failures;
+                }
+            }
+        }
         const size_t frames = r.clip.pcm.size() / (2u * r.clip.channels);
         totalMs += r.loadMs;
         totalSeconds += static_cast<double>(frames) / r.clip.sampleRate;
@@ -3928,9 +3946,217 @@ static void testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte() {
     CHECK_MSG(DescribeResidentClips(stats).find("37.5 MiB") != std::string::npos, DescribeResidentClips(stats));
 }
 
+// ---- the header length probes (card HK19 step 2) ----
+
+struct ProbeCase {
+    const char* extension;
+    Bytes bytes;
+    std::string what;
+};
+
+static std::vector<ProbeCase> probeCases() {
+    const auto of = [](const char* extension, const uint8_t* first, size_t count, const char* what) {
+        return ProbeCase{extension, bytesOf(first, count), what};
+    };
+#define CASE(ext, name) of(ext, AudioFixtures::name, sizeof(AudioFixtures::name), #name)
+    std::vector<ProbeCase> cases = {
+        CASE(".wav", kMono16Wav), CASE(".wav", kSmplWav), CASE(".wav", kMono24Wav), CASE(".flac", kMono16Flac), CASE(".flac", kStereo16Flac),
+        CASE(".flac", kMono24Flac), CASE(".ogg", kLoopOgg), CASE(".ogg", kLoopStartOgg),
+    };
+#undef CASE
+    cases.push_back(of(".ogg", AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg), "kPagesOgg"));
+    cases.push_back(of(".flac", AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac), "kMultiFrameFlac"));
+    cases.push_back({".mp3", stereoTagged(), "kStereo44k"});
+    cases.push_back({".mp3", monoTagged(), "kMono22k"});
+    cases.push_back({".mp3", stereoUntagged(), "kStereo44k without its Info frame"});
+    cases.push_back({".mp3", monoUntagged(), "kMono22k without its Info frame"});
+    cases.push_back({".mp3", bytesOf(Mp3Fixtures::kMono24k, sizeof(Mp3Fixtures::kMono24k)), "kMono24k"});
+    return cases;
+}
+
+// Writes the bytes to a file, asks both ways, and removes it. `decoded` is what LoadForLength made of it.
+struct Asked {
+    bool decoded{false};
+    bool probed{false};
+    AudioClip clip;
+    AudioLength length;
+    std::string decodeError;
+    std::string probeError;
+};
+
+static Asked askBothWays(const char* extension, const Bytes& bytes) {
+    const std::string path = std::string("test_audio_probe_tmp") + extension;
+    writeBinary(path, bytes);
+    Asked a;
+    a.decoded = AudioClip::LoadForLength(path, a.clip, a.decodeError);
+    a.probed = AudioClip::ProbeLength(path, a.length, a.probeError);
+    std::remove(path.c_str());
+    return a;
+}
+
+// The probe is what the whole decode says, or it says it cannot tell. It never says a number the decode would not.
+static void checkTheProbeAgreesOrDeclines(const std::string& what, const Asked& a, bool mustAnswer) {
+    if (mustAnswer) CHECK_MSG(a.probed, what + ": " + a.probeError);
+    if (!a.probed) return;
+    CHECK_MSG(a.decoded, what + ": the probe answered for a file that does not decode (" + a.decodeError + ")");
+    if (!a.decoded) return;
+    CHECK_MSG(a.length.frames == a.clip.frames(),
+              what + ": frames " + std::to_string(a.length.frames) + " probed, " + std::to_string(a.clip.frames()) + " decoded");
+    CHECK_MSG(a.length.sampleRate == a.clip.sampleRate, what);
+    CHECK_MSG(a.length.channels == a.clip.channels, what);
+    CHECK_MSG(a.length.loopStart == a.clip.loopStartFrame && a.length.loopEnd == a.clip.loopEndFrame,
+              what + ": loop [" + std::to_string(a.length.loopStart) + ", " + std::to_string(a.length.loopEnd) + ") probed, [" +
+                  std::to_string(a.clip.loopStartFrame) + ", " + std::to_string(a.clip.loopEndFrame) + ") decoded");
+}
+
+static void testTheProbeSaysWhatTheWholeDecodeSays() {
+    for (const ProbeCase& c : probeCases()) {
+        const Asked a = askBothWays(c.extension, c.bytes);
+        CHECK_MSG(a.decoded, c.what + ": " + a.decodeError);
+        checkTheProbeAgreesOrDeclines(c.what, a, true);
+    }
+    // A refused clip is not a length: three channels are refused by both.
+    const Asked three = askBothWays(".flac", bytesOf(AudioFixtures::kThreeChannelFlac, sizeof(AudioFixtures::kThreeChannelFlac)));
+    CHECK(!three.decoded);
+    CHECK(!three.probed);
+    // A format the engine does not read, and a file that is not there.
+    AudioLength length;
+    std::string error;
+    CHECK(!AudioClip::ProbeLength("test_audio/there/is/no/such/file.ogg", length, error));
+    CHECK(!error.empty());
+    CHECK(!AudioClip::ProbeLength("test_audio.cpp", length, error));
+}
+
+// A file cut short, or with bytes after it: whatever the probe answers, it is what the decode says.
+static void testTheProbeOfADamagedFileAgreesWithTheDecodeOrDeclines() {
+    for (const ProbeCase& c : probeCases()) {
+        for (const size_t part : {size_t{3}, size_t{30}, size_t{50}, size_t{70}, size_t{90}, size_t{99}}) {
+            Bytes cut(c.bytes.begin(), c.bytes.begin() + static_cast<std::ptrdiff_t>(c.bytes.size() * part / 100));
+            checkTheProbeAgreesOrDeclines(c.what + " cut to " + std::to_string(part) + "%", askBothWays(c.extension, cut), false);
+        }
+        Bytes shortByOne(c.bytes.begin(), c.bytes.end() - 1);
+        checkTheProbeAgreesOrDeclines(c.what + " less its last byte", askBothWays(c.extension, shortByOne), false);
+        Bytes junk = c.bytes;
+        for (int i = 0; i < 200; ++i) junk.push_back(static_cast<uint8_t>(i * 29 + 7));
+        checkTheProbeAgreesOrDeclines(c.what + " with 200 bytes after it", askBothWays(c.extension, junk), false);
+        Bytes twice = c.bytes;
+        twice.insert(twice.end(), c.bytes.begin(), c.bytes.end());
+        checkTheProbeAgreesOrDeclines(c.what + " twice over", askBothWays(c.extension, twice), false);
+    }
+}
+
+// The Ogg pages of a file, as (offset, length) pairs, and the CRC of one, for the cases that rebuild a stream.
+static std::vector<std::pair<size_t, size_t>> oggPages(const Bytes& b) {
+    std::vector<std::pair<size_t, size_t>> pages;
+    size_t at = 0;
+    while (at + 27 <= b.size() && std::memcmp(b.data() + at, "OggS", 4) == 0) {
+        const size_t segments = b[at + 26];
+        size_t length = 27 + segments;
+        for (size_t i = 0; i < segments; ++i) length += b[at + 27 + i];
+        if (at + length > b.size()) break;
+        pages.emplace_back(at, length);
+        at += length;
+    }
+    return pages;
+}
+
+static uint32_t oggCrcOf(const uint8_t* first, size_t count) {
+    uint32_t crc = 0;
+    for (size_t i = 0; i < count; ++i) {
+        crc ^= static_cast<uint32_t>(first[i]) << 24;
+        for (int k = 0; k < 8; ++k) crc = (crc & 0x80000000u) != 0 ? (crc << 1) ^ 0x04c11db7u : crc << 1;
+    }
+    return crc;
+}
+
+static void setOggPageCrc(Bytes& b, size_t at, size_t length) {
+    for (int i = 0; i < 4; ++i) b[at + 22 + static_cast<size_t>(i)] = 0;
+    const uint32_t crc = oggCrcOf(b.data() + at, length);
+    for (int i = 0; i < 4; ++i) b[at + 22 + static_cast<size_t>(i)] = static_cast<uint8_t>(crc >> (8 * i));
+}
+
+static uint64_t oggGranuleAt(const Bytes& b, size_t at) {
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; --i) v = (v << 8) | b[at + 6 + static_cast<size_t>(i)];
+    return v;
+}
+
+static void testAnOggTheProbeCannotProveIsNotAnswered() {
+    const Bytes whole = bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg));
+    const auto pages = oggPages(whole);
+    CHECK_MSG(pages.size() >= 8, "the fixture has many pages");
+    if (pages.size() < 8) return;
+    // A page dropped from the middle: the last page's granule still says the whole length, and the decode gives less.
+    Bytes dropped = whole;
+    dropped.erase(dropped.begin() + static_cast<std::ptrdiff_t>(pages[5].first),
+                  dropped.begin() + static_cast<std::ptrdiff_t>(pages[5].first + pages[5].second));
+    const Asked d = askBothWays(".ogg", dropped);
+    CHECK_MSG(d.decoded && d.clip.frames() < 33075, "a dropped page makes a shorter clip, or this case tests nothing");
+    CHECK_MSG(!d.probed, "a page dropped from the middle cannot be probed");
+
+    // A stream that does not start at sample zero (cut out of a longer one): every granule carries an offset.
+    Bytes shifted = whole;
+    for (const auto& [at, length] : pages) {
+        const uint64_t granule = oggGranuleAt(shifted, at);
+        if (granule == 0 || granule == UINT64_MAX) continue;
+        const uint64_t moved = granule + 100000;
+        for (int i = 0; i < 8; ++i) shifted[at + 6 + static_cast<size_t>(i)] = static_cast<uint8_t>(moved >> (8 * i));
+        setOggPageCrc(shifted, at, length);
+    }
+    CHECK_MSG(!askBothWays(".ogg", shifted).probed, "a stream that starts past zero cannot be probed");
+
+    // One bit of an audio page flipped, and its CRC left wrong.
+    Bytes flipped = whole;
+    flipped[pages[6].first + pages[6].second - 3] ^= 0x10;
+    CHECK_MSG(!askBothWays(".ogg", flipped).probed, "a page whose CRC is wrong cannot be probed");
+
+    // The same intact stream with its CRCs rewritten by this file's own code is still the file (the helper is right).
+    Bytes rewritten = whole;
+    for (const auto& [at, length] : pages) setOggPageCrc(rewritten, at, length);
+    CHECK_MSG(rewritten == whole, "the CRC this file computes is the encoder's");
+    checkTheProbeAgreesOrDeclines("rewritten CRCs", askBothWays(".ogg", rewritten), true);
+
+    // Without its end-of-stream flag, or with bytes between two pages.
+    Bytes noEnd = whole;
+    noEnd[pages.back().first + 5] &= static_cast<uint8_t>(~0x04);
+    setOggPageCrc(noEnd, pages.back().first, pages.back().second);
+    CHECK_MSG(!askBothWays(".ogg", noEnd).probed, "a stream that does not say it ended cannot be probed");
+    Bytes gap = whole;
+    gap.insert(gap.begin() + static_cast<std::ptrdiff_t>(pages[7].first), size_t{5}, uint8_t{0});
+    CHECK_MSG(!askBothWays(".ogg", gap).probed, "bytes between pages cannot be probed");
+}
+
+static void testAFlacTheProbeCannotProveIsNotAnswered() {
+    const Bytes whole = bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac));
+    const Asked a = askBothWays(".flac", whole);
+    CHECK_EQ(a.length.frames, uint64_t{6000});
+
+    // A frame in the middle damaged: the end is still there, and the decode is short.
+    Bytes damaged = whole;
+    for (size_t i = 0; i < 16; ++i) damaged[whole.size() / 2 + i] ^= 0x5A;
+    const Asked d = askBothWays(".flac", damaged);
+    CHECK_MSG(d.decoded && d.clip.frames() < 6000, "the damage cost the decode frames, or this case tests nothing");
+    CHECK_MSG(!d.probed, "a damaged frame cannot be probed");
+
+    // STREAMINFO's total (36 bits, the low nibble of byte 21 and bytes 22 to 25 of the file) says less, more, or nothing.
+    for (const uint32_t claimed : {uint32_t{0}, uint32_t{5000}, uint32_t{7000}}) {
+        Bytes lied = whole;
+        lied[21] = static_cast<uint8_t>(lied[21] & 0xF0u);
+        for (int i = 0; i < 4; ++i) lied[22 + static_cast<size_t>(i)] = static_cast<uint8_t>(claimed >> (8 * (3 - i)));
+        const Asked l = askBothWays(".flac", lied);
+        CHECK_MSG(l.decoded, "the decode does not believe the total");
+        checkTheProbeAgreesOrDeclines("a STREAMINFO that says " + std::to_string(claimed), l, false);
+        CHECK_MSG(!l.probed, "a total that is not the stream's cannot be probed: " + std::to_string(claimed));
+    }
+}
+
 static void runStreamTests() {
     testStatsCountTheClipsHeld();
     testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte();
+    testTheProbeSaysWhatTheWholeDecodeSays();
+    testTheProbeOfADamagedFileAgreesWithTheDecodeOrDeclines();
+    testAnOggTheProbeCannotProveIsNotAnswered();
+    testAFlacTheProbeCannotProveIsNotAnswered();
 }
 
 static void runDiagnosticsTests() {

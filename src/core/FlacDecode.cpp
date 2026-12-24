@@ -44,28 +44,13 @@ void reserveWithin(std::vector<uint8_t>& pcm, std::size_t needed, std::size_t ca
     pcm.reserve(std::min(grown, cap));
 }
 
-} // namespace
-
-bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string& reason, std::size_t maxPcmBytes) {
-    out = FlacPcm{};
-
-    if (data == nullptr || size == 0) {
-        reason = "is empty";
-        return false;
-    }
-    // LoadOgg and DecodeMp3 refuse the same size for decoders that count in an int; dr_flac counts in size_t, but a file this
-    // large would decode to more than any cap, and is refused before it is read in whole.
-    if (size > static_cast<std::size_t>(INT_MAX)) {
-        reason = "is too large to decode in one piece";
-        return false;
-    }
-
-    // ID3v2 tags in front of the stream (some taggers put them there) are skipped here and not left to dr_flac, whose own skip
-    // does not work on a stream it can seek in: it counts the tag, then seeks to byte 42 of the stream as if STREAMINFO ended
-    // there, and reads the tag's last bytes as a block header (measured on the vendored copy: every tag size fails).
-    // A tag is "ID3", two version bytes, a flags byte (0x10: a ten-byte footer follows the tag) and a size in four
-    // 7-bit bytes; one that claims more than the file holds is refused, and one whose size bytes are not 7-bit is not a tag.
-    std::size_t skipped = 0;
+// ID3v2 tags in front of the stream (some taggers put them there) are skipped here and not left to dr_flac, whose own skip
+// does not work on a stream it can seek in: it counts the tag, then seeks to byte 42 of the stream as if STREAMINFO ended
+// there, and reads the tag's last bytes as a block header (measured on the vendored copy: every tag size fails).
+// A tag is "ID3", two version bytes, a flags byte (0x10: a ten-byte footer follows the tag) and a size in four
+// 7-bit bytes; one that claims more than the file holds is refused, and one whose size bytes are not 7-bit is not a tag.
+bool skipId3(const uint8_t* data, std::size_t size, std::size_t& skipped, std::string& reason) {
+    skipped = 0;
     while (size - skipped >= 10 && std::memcmp(data + skipped, "ID3", 3) == 0) {
         const uint8_t* header = data + skipped;
         if (((header[6] | header[7] | header[8] | header[9]) & 0x80u) != 0) break;
@@ -82,6 +67,75 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
         reason = "is not a FLAC this engine can decode (nothing follows its ID3 tag)";
         return false;
     }
+    return true;
+}
+
+} // namespace
+
+bool ProbeFlac(const uint8_t* data, std::size_t size, uint64_t& frames, uint16_t& channels, uint32_t& sampleRate, std::string& reason,
+               std::size_t maxPcmBytes) {
+    frames = 0;
+    channels = 0;
+    sampleRate = 0;
+    if (data == nullptr || size == 0 || size > static_cast<std::size_t>(INT_MAX)) {
+        reason = "is empty or too large to probe";
+        return false;
+    }
+    std::size_t skipped = 0;
+    if (!skipId3(data, size, skipped, reason)) return false;
+    std::unique_ptr<drflac, FlacCloser> flac;
+    {
+        std::lock_guard<std::mutex> opening(DecoderOpenLock());
+        flac.reset(drflac_open_memory(data + skipped, size - skipped, nullptr));
+    }
+    if (!flac) {
+        reason = "is not a FLAC this engine can decode (no valid native FLAC stream found; FLAC inside Ogg is not read)";
+        return false;
+    }
+    const uint32_t ch = flac->channels;
+    const uint64_t total = flac->totalPCMFrameCount;
+    if (ch == 0 || ch > 2 || flac->sampleRate == 0) {
+        reason = "has a channel count or sample rate the engine does not play";
+        return false;
+    }
+    if (total == 0) {
+        reason = "gives no total in its STREAMINFO";
+        return false;
+    }
+    const std::size_t bytesPerSample = flac->bitsPerSample <= 16 ? 2u : 3u;
+    if (total > maxPcmBytes / (ch * bytesPerSample)) {
+        reason = "decodes to more audio than this engine will hold in one clip";
+        return false;
+    }
+    // A walk to the end with no buffer: dr_flac reads every frame and checks its CRC, and skips the arithmetic that makes samples of it. It counts
+    // the frames it could use, so a damaged one anywhere makes the count short, and one past what STREAMINFO names makes it long.
+    const uint64_t walked = drflac_read_pcm_frames_s32(flac.get(), total + 1, nullptr);
+    if (walked != total) {
+        reason = "does not hold the frames its STREAMINFO says";
+        return false;
+    }
+    frames = total;
+    channels = static_cast<uint16_t>(ch);
+    sampleRate = flac->sampleRate;
+    return true;
+}
+
+bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string& reason, std::size_t maxPcmBytes) {
+    out = FlacPcm{};
+
+    if (data == nullptr || size == 0) {
+        reason = "is empty";
+        return false;
+    }
+    // LoadOgg and DecodeMp3 refuse the same size for decoders that count in an int; dr_flac counts in size_t, but a file this
+    // large would decode to more than any cap, and is refused before it is read in whole.
+    if (size > static_cast<std::size_t>(INT_MAX)) {
+        reason = "is too large to decode in one piece";
+        return false;
+    }
+
+    std::size_t skipped = 0;
+    if (!skipId3(data, size, skipped, reason)) return false;
 
     std::unique_ptr<drflac, FlacCloser> flac;
     {

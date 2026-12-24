@@ -50,4 +50,10 @@ struct FlacPcm {
 bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string& reason,
                 std::size_t maxPcmBytes = kFlacMaxPcmBytes);
 
+// The frame count DecodeFlac would produce, read from STREAMINFO and checked by walking every frame without making samples of it (card HK19):
+// each frame's CRC must hold and they must add up to the total. False when STREAMINFO gives no total, the stream does not agree with it, or
+// DecodeFlac would refuse the file.
+bool ProbeFlac(const uint8_t* data, std::size_t size, uint64_t& frames, uint16_t& channels, uint32_t& sampleRate, std::string& reason,
+               std::size_t maxPcmBytes = kFlacMaxPcmBytes);
+
 } // namespace Supersonic::detail
