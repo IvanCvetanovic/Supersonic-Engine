@@ -290,6 +290,87 @@ void testEachMaterialBlendNamesItsEquation() {
     CHECK_MSG(RenderSystem::TransparentDraw{}.blend == Blend::Mix, "and an unset draw mixes");
 }
 
+// --- the depth bias (HK10) ----------------------------------------------------
+//
+// A groundBias material's draws are bound to a biased variant of their blend's pipeline, so the runs cut on the flag as
+// well as on the blend. The ORDER is not touched: the recipe for a decal is a sorting layer below zero AND the bias, and
+// a flag that moved a draw in the list would be a second meaning on it.
+
+RenderSystem::TransparentDraw biasedAs(float viewDepth, uint32_t gathered, Blend blend, bool biased) {
+    RenderSystem::TransparentDraw draw = blendedAs(viewDepth, gathered, blend);
+    draw.biased = biased;
+    return draw;
+}
+
+void testAListWithNoBiasedDrawGivesTheRunsOfToday() {
+    // The same three blends in the same order as the premultiplied case above, with the flag nowhere set: the runs are
+    // those of today, and every one of them says unbiased.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(8.0f, 0, Blend::Mix, false), biasedAs(4.0f, 1, Blend::Premultiplied, false),
+        biasedAs(1.0f, 2, Blend::Mix, false)};
+    RenderSystem::SortTransparentDraws(draws);
+
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{3});
+    for (const RenderSystem::BlendRun& run : runs) CHECK(!run.biased);
+    CHECK_MSG(!RenderSystem::TransparentDraw{}.biased, "and an unset draw is not biased");
+    CHECK_MSG(!RenderSystem::BlendRun{}.biased, "nor an unset run");
+}
+
+void testABiasedDrawBetweenTwoUnbiasedOnesOfOneBlendIsThreeRuns() {
+    // One blend throughout: only the flag differs, and the run is cut on each side of it.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(8.0f, 0, Blend::Mix, false), biasedAs(4.0f, 1, Blend::Mix, true),
+        biasedAs(1.0f, 2, Blend::Mix, false)};
+    RenderSystem::SortTransparentDraws(draws);
+    CHECK_MSG(draws[0].gathered == 0 && draws[1].gathered == 1 && draws[2].gathered == 2,
+              "the order is by depth, the flag moves nothing");
+
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{3});
+    if (runs.size() == 3) {
+        CHECK(!runs[0].biased && runs[0].first == 0 && runs[0].count == 1 && runs[0].blend == Blend::Mix);
+        CHECK_MSG(runs[1].biased && runs[1].first == 1 && runs[1].count == 1 && runs[1].blend == Blend::Mix,
+                  "one run for the biased draw alone");
+        CHECK(!runs[2].biased && runs[2].first == 2 && runs[2].count == 1 && runs[2].blend == Blend::Mix);
+    }
+}
+
+void testBiasedNeighboursShareARunAndBlendStillCutsIt() {
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(9.0f, 0, Blend::Mix, true),  biasedAs(8.0f, 1, Blend::Mix, true),
+        biasedAs(7.0f, 2, Blend::Add, true),  biasedAs(6.0f, 3, Blend::Add, false),
+        biasedAs(5.0f, 4, Blend::Add, false), biasedAs(4.0f, 5, Blend::Premultiplied, false)};
+    RenderSystem::SortTransparentDraws(draws);
+
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{4});
+    if (runs.size() == 4) {
+        CHECK(runs[0].biased && runs[0].blend == Blend::Mix && runs[0].first == 0 && runs[0].count == 2);
+        CHECK(runs[1].biased && runs[1].blend == Blend::Add && runs[1].first == 2 && runs[1].count == 1);
+        CHECK(!runs[2].biased && runs[2].blend == Blend::Add && runs[2].first == 3 && runs[2].count == 2);
+        CHECK(!runs[3].biased && runs[3].blend == Blend::Premultiplied && runs[3].first == 5 && runs[3].count == 1);
+    }
+}
+
+void testTheBiasDoesNotEnterTheSort() {
+    // A biased decal on a layer below zero stays below everything at layer 0 however near it is, and two lists that
+    // differ only in the flag sort into the same order.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(1.0f, 0, Blend::Mix, false), biasedAs(1.0f, 1, Blend::Mix, false),
+        biasedAs(9.0f, 2, Blend::Mix, false), biasedAs(9.0f, 3, Blend::Mix, false)};
+    draws[0].sortLayer = -1;
+    draws[3].sortKey = -5;
+    std::vector<RenderSystem::TransparentDraw> flagged = draws;
+    for (RenderSystem::TransparentDraw& draw : flagged) draw.biased = true;
+    flagged[1].biased = false;
+
+    RenderSystem::SortTransparentDraws(draws);
+    RenderSystem::SortTransparentDraws(flagged);
+    CHECK_MSG(draws[0].gathered == 0 && flagged[0].gathered == 0, "layer -1 first, biased or not");
+    for (size_t i = 0; i < draws.size(); ++i) CHECK_EQ(draws[i].gathered, flagged[i].gathered);
+}
+
 void testNeighboursThatBlendAlikeShareARun() {
     std::vector<RenderSystem::TransparentDraw> draws{
         blendedAs(9.0f, 0, Blend::Add), blendedAs(8.0f, 1, Blend::Add), blendedAs(7.0f, 2, Blend::Mix),
@@ -979,6 +1060,10 @@ void runTests() {
     testAFrameWithNoGlowIsOneRun();
     testNothingBlendedIsNoRuns();
     testAGlowAddsAndAPaneMixes();
+    testAListWithNoBiasedDrawGivesTheRunsOfToday();
+    testABiasedDrawBetweenTwoUnbiasedOnesOfOneBlendIsThreeRuns();
+    testBiasedNeighboursShareARunAndBlendStillCutsIt();
+    testTheBiasDoesNotEnterTheSort();
     testNoKeysMeansNoReorderAtAll();
     testAHigherKeyIsSubmittedLater();
     testEqualKeysKeepTheOrderTheyArrivedIn();
@@ -1023,4 +1108,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_draworder", 159)
+TEST_MAIN("test_draworder", 180)

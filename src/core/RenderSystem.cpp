@@ -276,8 +276,8 @@ void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
 std::vector<RenderSystem::BlendRun> RenderSystem::BlendRuns(const std::vector<TransparentDraw>& sorted) {
     std::vector<BlendRun> runs;
     for (uint32_t i = 0; i < static_cast<uint32_t>(sorted.size()); ++i) {
-        if (runs.empty() || runs.back().blend != sorted[i].blend) {
-            runs.push_back(BlendRun{i, 0, sorted[i].blend});
+        if (runs.empty() || runs.back().blend != sorted[i].blend || runs.back().biased != sorted[i].biased) {
+            runs.push_back(BlendRun{i, 0, sorted[i].blend, sorted[i].biased});
         }
         ++runs.back().count;
     }
@@ -1429,10 +1429,7 @@ void RenderSystem::CountRefusedParticles(Stats& stats, const ParticleRecordFit& 
 
 void RenderSystem::Render(
     entt::registry& registry,
-    VulkanPipeline& pipeline,
-    VulkanPipeline& transparentPipeline,
-    VulkanPipeline& additivePipeline,
-    VulkanPipeline& premultipliedPipeline,
+    const ScenePipelines& pipelines,
     VulkanPipeline* skyPipeline,
     MeshRegistry& meshes,
     TextureRegistry& textures,
@@ -1444,6 +1441,10 @@ void RenderSystem::Render(
                           std::vector<PushConstantData>& instances,
                           uint32_t maxInstances) {
     instances.clear();
+
+    VulkanPipeline& pipeline = pipelines.Opaque();
+    // The particles': the mixing blended pipeline, never biased.
+    VulkanPipeline& transparentPipeline = pipelines.Pipeline(BlendEquation::Mix, false);
 
     // Appends one per-draw record and returns where it landed, or -1 when the
     // frame has produced more drawables than the buffer can hold.
@@ -1771,9 +1772,7 @@ void RenderSystem::Render(
         // with no additive surface is one run, and records what it did before
         // there was a second blend.
         for (const BlendRun& run : BlendRuns(transparent)) {
-            VulkanPipeline& runPipeline = run.blend == BlendEquation::Add ? additivePipeline
-                                        : run.blend == BlendEquation::Premultiplied ? premultipliedPipeline
-                                        : transparentPipeline;
+            VulkanPipeline& runPipeline = pipelines.Pipeline(run.blend, run.biased);
 
             commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
                                        runPipeline.GetPipeline());

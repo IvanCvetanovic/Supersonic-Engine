@@ -9,6 +9,7 @@
 #include "core/Components.hpp"
 #include "renderer/VulkanDevice.hpp"
 #include "renderer/VulkanPipeline.hpp"
+#include "renderer/ScenePipelines.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/Frustum.hpp"
@@ -165,14 +166,8 @@ public:
     // pass has already run.
     static void Render(
         entt::registry& registry,
-        VulkanPipeline& pipeline,
-        VulkanPipeline& transparentPipeline,
-        // The blended pipeline that adds rather than mixes, for materials
-        // whose blend is Additive. Bound per run - see BlendRun.
-        VulkanPipeline& additivePipeline,
-        // And the one that composites a colour already multiplied by its
-        // alpha, for materials whose blend is Premultiplied.
-        VulkanPipeline& premultipliedPipeline,
+        // The opaque pipeline and the blended ones, one per blend equation and bound per run (see BlendRun).
+        const ScenePipelines& pipelines,
         VulkanPipeline* skyPipeline,
         MeshRegistry& meshes,
         TextureRegistry& textures,
@@ -485,6 +480,10 @@ public:
         // overrules viewDepth; the rank is the fourth, after sortKey.
         int32_t sortLayer{0};
         float yRank{kNoYRank};
+
+        // MaterialComponent::groundBias (HK10): drawn by the biased variant of its blend's pipeline. Not a sort key
+        // either (see BlendRun). Last for the positional constructors.
+        bool biased{false};
     };
 
     // Orders blended draws by sorting layer (ascending, and FIRST: it overrules
@@ -519,6 +518,8 @@ public:
         uint32_t first{0};
         uint32_t count{0};
         BlendEquation blend{BlendEquation::Mix};
+        // Whether the run is drawn with the depth bias of a groundBias material (HK10).
+        bool biased{false};
     };
 
     // The runs of `sorted`, in order. None for an empty list, and one for a
