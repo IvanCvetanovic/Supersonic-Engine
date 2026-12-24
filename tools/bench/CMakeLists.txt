@@ -38,3 +38,5 @@ target_link_libraries(transform_bench PRIVATE Supersonic::TestHarness)
 # The software mixer (card HK17): 64 looping voices for ten seconds, ms per second of audio and an FNV-1a checksum of the output;
 # the default mix's checksum is held by tools/check.sh bench.
 supersonic_add_benchmark(audio_bench)
+# The `decode` rows (card HK19) read the fixtures of the audio suites, so it takes the harness target for the include path like speed_bench.
+target_link_libraries(audio_bench PRIVATE Supersonic::TestHarness)

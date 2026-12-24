@@ -3,6 +3,7 @@
 #include "core/AudioClip.hpp"
 #include "core/Log.hpp"
 
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 
@@ -30,6 +31,7 @@ std::unordered_map<std::string, Entry>& cache() {
 // "step_<n>.wav" for a counter that never stops grows it without bound. Past this many names it says so, once; no answer changes.
 constexpr size_t kWarnAtNames = 4096;
 bool g_warnedGrowth = false;
+std::atomic<uint64_t> g_wholeDecodes{0};
 
 // Called with the lock held, after a name was added.
 void noteGrowth() {
@@ -55,6 +57,7 @@ bool Get(const std::string& path, Info& info) {
     Entry entry;
     AudioClip clip;
     std::string error;
+    g_wholeDecodes.fetch_add(1);
     if (AudioClip::LoadForLength(path, clip, error) && clip.valid()) {
         entry.info.frames = clip.frames();
         entry.info.sampleRate = clip.sampleRate;
@@ -122,6 +125,10 @@ void ForgetDecoded(const std::string& name) {
     std::lock_guard<std::mutex> lock(mutex());
     const auto found = cache().find(name);
     if (found != cache().end() && !found->second.told) cache().erase(found);
+}
+
+uint64_t WholeDecodes() {
+    return g_wholeDecodes.load();
 }
 
 void Clear() {

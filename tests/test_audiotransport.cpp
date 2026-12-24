@@ -7,6 +7,7 @@
 // is exactly as long as the test says and a run is the same on every machine.
 
 #include "AudioFixtures.hpp"
+#include "AudioStreamFixtures.hpp"
 #include "Mp3Fixtures.hpp"
 #include "TestHarness.hpp"
 #include "core/AudioClipInfo.hpp"
@@ -1419,6 +1420,34 @@ fs::path scratchDir() {
     std::error_code ignored;
     fs::create_directories(dir, ignored);
     return dir;
+}
+
+bool writeBytesTo(const fs::path& path, const uint8_t* first, size_t count) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(first), static_cast<std::streamsize>(count));
+    return static_cast<bool>(out);
+}
+
+// Card HK19: the trap a streamed track has to get round. A file nothing declared is DECODED WHOLE by the length service the first time the ledger
+// asks for it (a tick), whatever the engine then does with it.
+void testAPlayThroughTheLedgerDecodesAnUndeclaredLongClipWholeForItsLength() {
+    AudioClipInfo::Clear();
+    const fs::path file = scratchDir() / "long-undeclared.ogg";
+    CHECK(writeBytesTo(file, AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)));
+    const uint64_t before = AudioClipInfo::WholeDecodes();
+    LedgerWorld w;
+    const AudioHandle handle = w.ledger().Play(file.string(), AudioPlayParams{});
+    CHECK(handle != 0);
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), before + 1);
+    AudioClipInfo::Info info;
+    CHECK(AudioClipInfo::Get(file.string(), info));
+    CHECK_EQ(info.frames, uint64_t{33075});
+    CHECK_EQ(info.channels, uint16_t{2});
+    CHECK_EQ(info.loopStart, uint64_t{4000});
+    CHECK_EQ(info.loopEnd, uint64_t{24000});
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), before + 1);   // and keeps the answer
+    std::error_code ignored;
+    fs::remove(file, ignored);
 }
 
 // A 16-bit PCM WAV file of `clip` (mono or stereo), for the paths a clip can come from.
@@ -5075,6 +5104,8 @@ static void runTests() {
     testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt();
     testWhatAGameTellsTheLengthServiceIsNotForgottenByAnUnloadOrAReload();
     testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce();
+    // Card HK19: what the ledger's length service costs
+    testAPlayThroughTheLedgerDecodesAnUndeclaredLongClipWholeForItsLength();
 }
 
 TEST_MAIN("test_audiotransport", 1567)

@@ -19,6 +19,8 @@ class AudioMixer;
 std::string DescribeVoiceCapActivity(const AudioStats& stats);
 // The same for what the mixer's last stage cut (card HK17): empty when nothing was over full scale and nothing was not a number.
 std::string DescribeClipping(const AudioStats& stats);
+// The same for the samples the engine holds whole (card HK19): empty unless they are above one megabyte, so that a game of short effects says nothing.
+std::string DescribeResidentClips(const AudioStats& stats);
 
 // How an AudioEngine is built. Every field defaults to what the engine has always
 // done, so `AudioEngine engine;` is exactly what it was.
@@ -354,6 +356,8 @@ private:
     // What Diagnostics last answered, handed out again (marked stale) while a block is being mixed, and the mixer's copy it is made from,
     // kept so that the room for its rows is made once (S34).
     mutable AudioMixerSnapshot m_snapshot;
+    // The clips held, added to the mixer's own numbers (AudioStats::clipCount, clipBytes).
+    void addClipTotals(AudioStats& stats) const;
     mutable AudioDiagnostics m_lastDiagnostics;
 
     // What the backend knows of its stream (S34): defined by each backend beside its Impl.

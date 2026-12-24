@@ -99,6 +99,11 @@ struct AudioStats {
     // What the limiter did, when it is on (card HK17).
     uint64_t limitedFrames{0};      // frames it turned down
     float maxReductionDb{0.0f};     // the deepest it went, in dB: 0 when it never did
+
+    // WHAT THE ENGINE HOLDS IN MEMORY for whole clips (card HK19), filled by AudioEngine and not by the mixer: the clips it has loaded or been
+    // given with samples in them, and the bytes of those samples. A load that failed (cached as an empty clip) is not a clip held.
+    uint32_t clipCount{0};
+    uint64_t clipBytes{0};
 };
 
 namespace AudioVoiceLimits {

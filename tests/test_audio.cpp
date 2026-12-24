@@ -3880,6 +3880,59 @@ static void testAudioIsWorthReportingOnceAVoiceHasPlayed() {
     CHECK(AudioWorthReporting(engine.Diagnostics()));
 }
 
+// ---- STREAMING OF LONG MUSIC (card HK19) ----
+
+static AudioClip silenceClip(size_t frames, uint16_t channels) {
+    AudioClip clip;
+    clip.channels = channels;
+    clip.sampleRate = 8000;
+    clip.bitsPerSample = 16;
+    clip.pcm.assign(frames * channels * 2, 0);
+    return clip;
+}
+
+static void testStatsCountTheClipsHeld() {
+    AudioEngine engine(headlessEngine(8000));
+    CHECK_EQ(engine.GetStats().clipCount, 0u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{0});
+
+    engine.AddClip("generated:a", silenceClip(1000, 1));
+    engine.AddClip("generated:b", silenceClip(500, 2));
+    CHECK_EQ(engine.GetStats().clipCount, 2u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{4000});
+    CHECK_EQ(engine.Diagnostics().stats.clipCount, 2u);
+    CHECK_EQ(engine.Diagnostics().stats.clipBytes, uint64_t{4000});
+
+    // A load that failed is cached (as an empty clip) and is not a clip held.
+    CHECK(engine.LoadClip("test_audio/there/is/no/such/file.wav") == nullptr);
+    CHECK_EQ(engine.GetStats().clipCount, 2u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{4000});
+
+    engine.UnloadClip("generated:a");
+    CHECK_EQ(engine.GetStats().clipCount, 1u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{2000});
+}
+
+static void testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte() {
+    AudioStats stats;
+    CHECK(DescribeResidentClips(stats).empty());
+    stats.clipCount = 3;
+    stats.clipBytes = 1024 * 1024;
+    CHECK_MSG(DescribeResidentClips(stats).empty(), "a megabyte is not above a megabyte");
+    stats.clipBytes = 1024 * 1024 + 1;
+    const std::string line = DescribeResidentClips(stats);
+    CHECK_MSG(!line.empty(), "above a megabyte the line is printed");
+    CHECK_MSG(line.find("3 clip(s)") != std::string::npos, line);
+    CHECK_MSG(line.find("1.0 MiB") != std::string::npos, line);
+    stats.clipBytes = 37 * 1024 * 1024 + 512 * 1024;
+    CHECK_MSG(DescribeResidentClips(stats).find("37.5 MiB") != std::string::npos, DescribeResidentClips(stats));
+}
+
+static void runStreamTests() {
+    testStatsCountTheClipsHeld();
+    testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte();
+}
+
 static void runDiagnosticsTests() {
     testTheDiagnosticsSayWhatAHeadlessEngineIsDoing();
     testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo();
@@ -3950,6 +4003,7 @@ int main(int argc, char** argv) {
     std::printf("  %d checks in the formats group\n", ::test::g_checks - afterMp3);
     const int afterFormats = ::test::g_checks;
     runDiagnosticsTests();
+    runStreamTests();
     std::printf("  %d checks in the diagnostics group\n", ::test::g_checks - afterFormats);
     return ::test::summary("test_audio", 797);
 }

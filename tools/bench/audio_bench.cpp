@@ -1,13 +1,18 @@
 // The mixer timed and hashed (card HK17): 64 looping voices for ten seconds at 48 kHz in blocks of 1,024 frames.
 //
-//   audio_bench [--seconds <n>]
+//   audio_bench [--seconds <n>] [--decode <file> ...]
 //
 // Prints, for each scene, the milliseconds spent per second of audio and an FNV-1a checksum of the float output. The clips are
 // generated here from integers, so every machine builds the same ones. `default` is the mix as every game has it (no duck rule, the limiter off); its
 // checksum is held by `tools/check.sh bench` (tools/verify-bench-checksums.sh --suite audio), because no feature of the mixer may move it.
 // `limiter` and `duck` are the same voices with the new stage on: printed for their cost, pinned nowhere.
+// Then the `decode` rows (card HK19): what a whole decode of each fixture format costs and how much memory it takes, and the same for every
+// --decode file, which is how the owner measures the tracks of their own game. A file that will not decode is said and is not a failure.
 // A timing has no pass or fail and nothing fails here on one.
 
+#include "AudioFixtures.hpp"
+#include "AudioStreamFixtures.hpp"
+#include "Mp3Fixtures.hpp"
 #include "core/AudioClip.hpp"
 #include "core/AudioMixer.hpp"
 
@@ -16,6 +21,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -96,15 +103,48 @@ Result run(const std::vector<AudioClip>& clips, Scene scene, int seconds) {
     return result;
 }
 
+// One `decode` row: the file at `path`, decoded whole the way the engine does it (AudioClip::Load), timed once.
+void decodeRow(const char* label, const std::string& path) {
+    std::error_code ignored;
+    const auto fileBytes = static_cast<unsigned long long>(std::filesystem::file_size(path, ignored));
+    AudioClip clip;
+    std::string error;
+    const auto start = std::chrono::steady_clock::now();
+    const bool ok = AudioClip::Load(path, clip, error);
+    const auto spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (!ok) {
+        std::printf("decode    %-16s could not be decoded: %s\n", label, error.c_str());
+        return;
+    }
+    std::printf("decode    %-16s %9llu bytes  %8llu frames %u ch %6u Hz  %10llu bytes of PCM  %8.3f ms\n", label, fileBytes,
+                static_cast<unsigned long long>(clip.frames()), static_cast<unsigned>(clip.channels), static_cast<unsigned>(clip.sampleRate),
+                static_cast<unsigned long long>(clip.pcm.size()), spent);
+}
+
+// The same for a fixture built into the program: written beside the temporary files, decoded, and removed.
+void decodeFixture(const char* label, const uint8_t* first, size_t count) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / (std::string("audio_bench_") + label);
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(first), static_cast<std::streamsize>(count));
+    }
+    decodeRow(label, path.string());
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     int seconds = 10;
+    std::vector<std::string> files;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
             seconds = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--decode") == 0 && i + 1 < argc) {
+            files.emplace_back(argv[++i]);
         } else {
-            std::fprintf(stderr, "usage: audio_bench [--seconds <n>]\n");
+            std::fprintf(stderr, "usage: audio_bench [--seconds <n>] [--decode <file> ...]\n");
             return 2;
         }
     }
@@ -121,5 +161,10 @@ int main(int argc, char** argv) {
     report("default", Scene::Default);
     report("limiter", Scene::Limiter);
     report("duck", Scene::Duck);
+    decodeFixture("mono.wav", AudioFixtures::kMono16Wav, sizeof(AudioFixtures::kMono16Wav));
+    decodeFixture("loop.ogg", AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg));
+    decodeFixture("stereo.mp3", Mp3Fixtures::kStereo44k, sizeof(Mp3Fixtures::kStereo44k));
+    decodeFixture("stereo.flac", AudioFixtures::kStereo16Flac, sizeof(AudioFixtures::kStereo16Flac));
+    for (const std::string& file : files) decodeRow(std::filesystem::path(file).filename().string().c_str(), file);
     return 0;
 }

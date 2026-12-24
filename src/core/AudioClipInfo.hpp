@@ -58,6 +58,9 @@ void Forget(const std::string& name);
 // it unloads or reloads a file, which is a fact about the file and not about a name a game made.
 void ForgetDecoded(const std::string& name);
 
+// How many files Get has decoded WHOLE, since the process started (Clear does not reset it): what a first ask costs, as a number a test can read.
+uint64_t WholeDecodes();
+
 // Drops everything. For tests: the cache is process-wide, and a suite that wants a miss starts from here.
 void Clear();
 

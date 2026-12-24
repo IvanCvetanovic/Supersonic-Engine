@@ -1144,7 +1144,19 @@ void AudioEngine::SetMaxVoices(uint32_t maxAudible) {
 }
 
 AudioStats AudioEngine::GetStats() const {
-    return m_mixer ? m_mixer->Stats() : AudioStats{};
+    AudioStats stats = m_mixer ? m_mixer->Stats() : AudioStats{};
+    addClipTotals(stats);
+    return stats;
+}
+
+void AudioEngine::addClipTotals(AudioStats& stats) const {
+    stats.clipCount = 0;
+    stats.clipBytes = 0;
+    for (const auto& [name, clip] : m_clips) {
+        if (clip.pcm.empty()) continue;
+        ++stats.clipCount;
+        stats.clipBytes += clip.pcm.size();
+    }
 }
 
 uint32_t AudioEngine::PeakVoices() const {
@@ -1200,6 +1212,18 @@ std::string DescribeClipping(const AudioStats& stats) {
     return line.str();
 }
 
+std::string DescribeResidentClips(const AudioStats& stats) {
+    constexpr uint64_t kMegabyte = 1024 * 1024;
+    if (stats.clipBytes <= kMegabyte) return {};
+    std::ostringstream line;
+    line.imbue(std::locale::classic());
+    line.setf(std::ios::fixed, std::ios::floatfield);
+    line.precision(1);
+    line << "The engine held " << stats.clipCount << " clip(s) decoded whole, " << static_cast<double>(stats.clipBytes) / static_cast<double>(kMegabyte)
+         << " MiB of samples (AudioPlayParams::stream plays a long track without holding it)";
+    return line.str();
+}
+
 AudioEngine::CapReporter::~CapReporter() {
     if (!engine || !engine->m_mixer) return;
     const AudioStats stats = engine->m_mixer->Stats();
@@ -1207,6 +1231,8 @@ AudioEngine::CapReporter::~CapReporter() {
     if (!line.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << line << "." << std::endl;
     const std::string cut = DescribeClipping(stats);
     if (!cut.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << cut << "." << std::endl;
+    const std::string held = DescribeResidentClips(engine->GetStats());
+    if (!held.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << held << "." << std::endl;
 }
 
 AudioDiagnostics AudioEngine::Diagnostics() const {
@@ -1240,6 +1266,7 @@ AudioDiagnostics AudioEngine::Diagnostics() const {
     }
 
     d.stats = m_snapshot.stats;
+    addClipTotals(d.stats);
     d.master = m_snapshot.master;
     d.cost = m_snapshot.cost;
     stream(d.stream, d.cost.blocks);

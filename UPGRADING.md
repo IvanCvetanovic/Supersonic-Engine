@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The engine says what its whole clips take in memory (additive)    HK19 step 1, 24 December 2026
+Level:      Additive (Compile: `AudioStats` gains `clipCount` and `clipBytes`; `DescribeResidentClips(stats)` in `core/AudioEngine.hpp`; `AudioClipInfo::WholeDecodes()`; `audio_bench` prints `decode` rows and takes `--decode <file>`).
+Changed:    `AudioEngine::GetStats()` (and `Diagnostics().stats`) answers how many clips it holds decoded and how many bytes their samples take. A run that held more than 1 MiB of samples says so once in the log when the engine is torn down ("The engine held N clip(s) decoded whole, X MiB of samples"). Nothing else changes.
+Affects:    A game with more than 1 MiB of samples (any with one long track) sees one more log line at the end of a run. Neither repository is on this box.
+To do:      Nothing. To measure your own tracks: `audio_bench --decode music/theme.ogg`.
+Fallout:    None expected: a suite that compares the whole log of such a run sees one more line.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_audio` (the counts and bytes against clips of known size; a failed load is not counted; the line's threshold) and `test_audiotransport` (a whole decode is what an undeclared long file costs the length service); `audio_bench`'s default checksum unchanged.
+
 ### A master limiter, off by default (additive)    HK17 step 3, 24 December 2026
 Level:      Additive (Compile: `AudioLimiterSettings`, `AudioEngine::SetLimiter` / `GetLimiter` and the same on `AudioMixer`; `AudioStats` gains `limitedFrames` and `maxReductionDb`; the end-of-run log line says what the limiter did).
 Changed:    A game may switch on a limiter on the whole mix (ceiling 1.0, release 0.05 s by default): a frame past the ceiling turns every channel down by one gain, at once (no look-ahead, so no latency), which climbs back by a fixed step a frame to exactly 1.0; the clamp stays behind it. A mix that never passes the ceiling is bit for bit the same with it on. It takes gain from the whole mix, not from one voice. The first rising flank of an over is flattened as a cut would be; after it, only the frames near each peak are, and fewer the higher the tone (about 1 to 2 frames at 1 kHz, 5 to 6 at 440 Hz, about 44 at 100 Hz with the default release, where a cut keeps about 150). Engine configuration: a scene load keeps it; not on the ledger, not in the state hash.
