@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK1, step 2: `skin_bench` and `AnimationLibrary::Insert` (additive)    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new benchmark target behind `SUPERSONIC_BUILD_BENCHMARKS`, and `AnimationLibrary::Insert(key, skeleton, clips)` for a rig built in code); `tools/check.sh bench` builds and checks it too.
+Changed:    `tools/bench/skin_bench` times pose evaluation, the palette gather, the shadow cache's seed and the pass signatures against crowd size and joints per unit, with a checksum `tools/verify-skin-bench.sh` holds. Nothing a run does changes.
+Affects:    nothing that does not call it. Neither game is on this machine.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `tools/verify-skin-bench.sh --selftest` (GCC 13.3); no game suite run.
+
 ### HK1, step 1: the skinned models the joint palette leaves out are counted and said (`Skinned dropped`)    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (only when the joint palette overflows), additive Compile (`RenderSystem::Stats::skinnedDropped`, a defaulted last argument on `AnimationSystem::GatherPalettes`)
 Changed:    A skinned model for which the joint palette has no room drew in the bind pose (on screen, a unit standing frozen) and nothing said so. It is now counted: `Stats::skinnedDropped`, a `Skinned dropped` row at the end of the `[Counts]` block (printed only when non-zero), and a warning `The joint palette is full: N skinned model(s) draw in the bind pose ...`, said again when the number changes. Which models are left out has not changed.

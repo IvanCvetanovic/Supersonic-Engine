@@ -34,3 +34,7 @@ target_link_libraries(spawn_bench PRIVATE Supersonic::TestHarness)
 # Includes tests/LegacyTransform.hpp, so it takes the harness target for the include path like speed_bench.
 supersonic_add_benchmark(transform_bench)
 target_link_libraries(transform_bench PRIVATE Supersonic::TestHarness)
+
+# Crowd-scale skinning (HK1, step 2): pose evaluation, the palette gather, the shadow seed and the eighteen pass signatures against the crowd
+# size and the joints of a unit, with a bitwise checksum (tools/verify-skin-bench.sh).
+supersonic_add_benchmark(skin_bench)
