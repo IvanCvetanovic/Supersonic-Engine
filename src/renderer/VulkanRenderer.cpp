@@ -5,6 +5,7 @@
 #include "core/UIFonts.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/SurfaceClock.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/Log.hpp"
 
@@ -1782,6 +1783,11 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     ubo.clusterParams = glm::vec4(static_cast<float>(offscreen.GetWidth()),
                                   static_cast<float>(offscreen.GetHeight()),
                                   camera.nearPlane, camera.farPlane);
+
+    // The surface shaders' time (HK9), as the app advanced it; zero in a scene nobody has run.
+    if (const auto* clock = registry.ctx().find<SurfaceClock>()) {
+        ubo.surfaceClock = glm::vec4(static_cast<float>(clock->world), static_cast<float>(clock->real), 0.0f, 0.0f);
+    }
 
     const auto directionalCount = static_cast<uint32_t>(ubo.lightCount.y);
 

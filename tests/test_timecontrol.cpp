@@ -25,6 +25,7 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
+#include "core/SurfaceClock.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
 #include "editor/EditorLayer.hpp"
@@ -1387,6 +1388,64 @@ static void testTheToolbarSliderTakesATypedValueUpToTheDialsTop() {
     CHECK_MSG(!sliderFrame(registry, centre) && dial.scale == 16.0f, "a 16 the dial holds is shown, not pulled back to 4");
 }
 
+// --- the surface shaders' clock (HK9) ------------------------------------
+
+static void testTheSurfaceClockFollowsTheWorldAndTheFrame() {
+    PacerPump pump;
+    SurfaceClock clock;
+    const float step = 1.0f / 60.0f;
+    for (int i = 0; i < 600; ++i) {
+        pump.Frame(step, step);
+        clock.Advance(pump.time.worldDelta, step);
+    }
+    CHECK_MSG(clock.world == 600.0 * static_cast<double>(step), "a fixed step: world time is exactly N steps");
+    CHECK_MSG(clock.real == 600.0 * static_cast<double>(step), "and so is real time");
+
+    pump.time.SetPaused(true);
+    const double worldAtPause = clock.world;
+    for (int i = 0; i < 60; ++i) {
+        pump.Frame(step, step);
+        clock.Advance(pump.time.worldDelta, step);
+    }
+    CHECK_MSG(clock.world == worldAtPause, "paused: the world's time stands still");
+    CHECK_MSG(clock.real == 660.0 * static_cast<double>(step), "and real time goes on");
+
+    SurfaceClock wrapping;
+    wrapping.Advance(4095.5, 4095.0);
+    wrapping.Advance(1.0, 1.0);
+    CHECK_MSG(wrapping.world == 0.5 && wrapping.real == 0.0, "both wrap at 4096, keeping what is past it");
+
+    wrapping.Advance(-1.0, std::numeric_limits<double>::quiet_NaN());
+    wrapping.Advance(std::numeric_limits<double>::infinity(), -0.25);
+    CHECK_MSG(wrapping.world == 0.5 && wrapping.real == 0.0, "a negative or non-finite delta advances nothing");
+
+    entt::registry registry;
+    SurfaceClock::Get(registry).Advance(1.0, 2.0);
+    CHECK_MSG(SurfaceClock::Get(registry).world == 1.0 && SurfaceClock::Get(registry).real == 2.0, "one clock a registry");
+}
+
+// No suite constructs the app, so its one line is held as text: the world's seconds then the frame's, beside the animation advance.
+static void testTheAppAdvancesTheSurfaceClockAsItDoesAnimation() {
+    std::ifstream file("src/core/SupersonicApp.cpp", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const size_t animation = text.find("AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta)");
+    const size_t clock = text.find("SurfaceClock::Get(m_registry).Advance(timeControl.worldDelta, deltaTime);");
+    CHECK_MSG(animation != std::string::npos && clock != std::string::npos && clock > animation && clock - animation < 400,
+              "the app advances the surface clock by the world's and the frame's seconds");
+}
+
+// A frame clock a tick could read would make a hash depend on the frame rate.
+static void testNothingATickRunsNamesTheSurfaceClock() {
+    for (const char* path : {"src/core/StateHash.cpp", "src/core/StateHash.hpp", "src/core/RecordingSession.cpp", "src/core/RecordingSession.hpp",
+                             "src/core/ScriptPluginApi.h", "src/core/ScriptEngine.cpp", "src/core/SimulationDriver.cpp"}) {
+        std::ifstream file(path, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        CHECK_MSG(!text.empty(), std::string(path) + " is read (the suite runs from the repository root)");
+        CHECK_MSG(text.find("SurfaceClock") == std::string::npos && text.find("surfaceClock") == std::string::npos,
+                  std::string(path) + " does not name the frame's surface clock");
+    }
+}
+
 static void runTests() {
     testDefaultsFeedTheAccumulatorBitForBit();
     testAFrameAbandonedMidTickIsNeitherPaidForNorCounted();
@@ -1414,6 +1473,9 @@ static void runTests() {
     testTheTimeStutterSceneLoadsWithItsConductorAndResavesToTheSameBytes();
     testTimeControlNeverChangesWhatATickDoes();
     testTheToolbarSliderTakesATypedValueUpToTheDialsTop();
+    testTheSurfaceClockFollowsTheWorldAndTheFrame();
+    testTheAppAdvancesTheSurfaceClockAsItDoesAnimation();
+    testNothingATickRunsNamesTheSurfaceClock();
 }
 
 TEST_MAIN("test_timecontrol", 200)

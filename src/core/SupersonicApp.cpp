@@ -48,6 +48,7 @@
 #include "core/EcsUtils.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SurfaceClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/StateHash.hpp"
@@ -1996,6 +1997,8 @@ void SupersonicApp::Run() {
             // world, freeze when it is paused, hit-stopped or held, and are not run ahead of it. Audio does not
             // follow: it ignores its delta, and pitching or pausing sound is a separate piece of work.
             { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta); }
+            // The surface shaders' time (HK9): the world's and the frame's, as animation is fed.
+            SurfaceClock::Get(m_registry).Advance(timeControl.worldDelta, deltaTime);
             // A clip's `cue:<path>` events become requests for the audio system's NEXT update (a clip's `fx:` events are refused: S27).
             AnimationFeedback::DispatchSkeletal(m_registry);
             { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }

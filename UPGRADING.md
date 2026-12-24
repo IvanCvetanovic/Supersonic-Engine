@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK9, step 3: the surface shaders' clock    the commit that carries this entry, 24 December 2026
+Level:      Additive (one new header, one registry context value, one member at the end of `UniformBufferObject`)
+Changed:    `SurfaceClock` (`core/SurfaceClock.hpp`) in the registry context holds world and real seconds, both wrapped at 4096; the app advances it beside animation and the renderer writes it into `UniformBufferObject::surfaceClock`. World seconds stop when the game is paused or held and follow the time scale. As animation, it advances only while the game runs, so in the editor a shader's time stands still in Edit mode.
+Affects:    nothing that draws today: no committed shader reads the new member (`scene_ubo.glsl` gets it with the Wave 6 shader batch). It is in no state hash, recording or script call.
+To do:      nothing.
+Fallout:    none. A game that fills `UniformBufferObject` itself (none does) would see it grow by 16 bytes.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_timecontrol` (fixed step, pause, wrap, bad deltas, the app's line, no tick names it), `test_materials` (the C++ struct begins with the include's members in order).
+
 ### HK9, step 2: a material names a surface shader and gives it twelve numbers    the commit that carries this entry, 24 December 2026
 Level:      Additive (two `MaterialComponent` fields, two optional scene keys, one `AssetKind`, one content browser drag type)
 Changed:    `MaterialComponent::surfaceShaderPath` (empty) and `surfaceParams` (three `vec4`, zero). Scene keys `SurfaceShader` and `SurfaceParams`, written only when set. The inspector has a Surface Shader box (a `.spv` can be dragged onto it) and three Param rows. `AssetRefs` lists the path as `AssetKind::SurfaceShader`, so it follows a rename, is watched and is collected. Nothing draws with a named shader yet: that is the registry of step 4.

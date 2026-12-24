@@ -32,6 +32,7 @@
 #include <bit>
 #include <chrono>
 #include <concepts>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -1121,6 +1122,30 @@ static std::string instanceRecord(const std::string& source) {
     if (std::regex_search(text, match, record)) out += match.str();
     if (std::regex_search(text, match, buffer)) out += " " + match.str();
     return out;
+}
+
+// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order. The C++ struct has one more at its END, the surface
+// shaders' clock (HK9), which the include gets with the Wave 6 shader batch: every committed blob reads its members at the offsets they had.
+static void testTheSceneBlockAndTheUniformStructAgree() {
+    const auto members = [](const std::string& text, const std::string& opens, const std::string& closes, const std::regex& member) {
+        const size_t from = text.find(opens);
+        const size_t to = from == std::string::npos ? std::string::npos : text.find(closes, from);
+        std::vector<std::string> names;
+        if (to == std::string::npos) return names;
+        const std::string block = text.substr(from + opens.size(), to - from - opens.size());
+        for (auto it = std::sregex_iterator(block.begin(), block.end(), member); it != std::sregex_iterator(); ++it) names.push_back((*it)[1].str());
+        return names;
+    };
+    const std::vector<std::string> glsl = members(withoutComments("assets/shaders/scene_ubo.glsl"), "uniform UniformBufferObject {", "} ubo;",
+                                                  std::regex("\\b(\\w+)\\s*(\\[[^\\]]*\\])?\\s*;"));
+    std::vector<std::string> cpp = members(withoutComments("src/renderer/VulkanPipeline.hpp"), "struct UniformBufferObject {", "\n};",
+                                           std::regex("alignas\\(16\\)\\s+[\\w:]+\\s+(\\w+)(\\[[^\\]]*\\])?(\\{[^}]*\\})?\\s*;"));
+    CHECK_MSG(glsl.size() >= 13, "the include's block was read: " + std::to_string(glsl.size()));
+    CHECK_MSG((!cpp.empty() && cpp.back() == "surfaceClock") || cpp == glsl, "the clock is the last member");
+    if (cpp.size() > glsl.size()) cpp.resize(glsl.size());
+    CHECK_MSG(cpp == glsl, "the members before it are the include's, in order");
+    static_assert(offsetof(UniformBufferObject, surfaceClock) == offsetof(UniformBufferObject, environmentParams) + sizeof(glm::vec4));
+    static_assert(sizeof(UniformBufferObject) == offsetof(UniformBufferObject, surfaceClock) + sizeof(glm::vec4));
 }
 
 static void testTheSurfaceInterfaceMatchesTheSceneShader() {
@@ -2634,6 +2659,7 @@ static void runTests() {
     testOverridesSurviveASaveAndLoad();
     testTheShaderAgreesAboutWhereTheSlotLives();
     testTheSurfaceInterfaceMatchesTheSceneShader();
+    testTheSceneBlockAndTheUniformStructAgree();
     testAUvTransformSurvivesASaveAndLoad();
     testAMaterialWrittenBeforeThisExistedLoadsUntransformed();
     testTheBlendSurvivesASaveAndLoad();

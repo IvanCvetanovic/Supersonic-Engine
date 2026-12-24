@@ -107,6 +107,11 @@ struct UniformBufferObject {
     // sixteen bytes either way.
     alignas(16) glm::vec4 environmentParams{0.0f, 1.0f, 0.0f, 0.0f};
 
+    // The time a game's surface shader reads (HK9, core/SurfaceClock.hpp): x = world seconds, y = real seconds, both
+    // wrapped at 4096; z and w unused. At the END, so no member an existing shader reads has moved; scene_ubo.glsl
+    // declares it with the Wave 6 shader batch, and until then no shader reads it.
+    alignas(16) glm::vec4 surfaceClock{0.0f};
+
     // The light array USED to live here, a fixed eight of them. It is a storage
     // buffer now (set 0, binding 5) so a scene may hold as many as it likes,
     // and lightCount.y says how many of the leading entries are directional -
