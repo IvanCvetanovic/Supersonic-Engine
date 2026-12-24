@@ -410,6 +410,8 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(IdComponent, "Id", Carry::Scene, ""),
         SS_STORAGE(MeshComponent, "Mesh", Carry::Scene, ""),
         SS_STORAGE(RenderableComponent, "Renderable", Carry::Scene, ""),
+        SS_STORAGE(LodComponent, "Lod", Carry::Scene, ""),
+        SS_STORAGE(LodStateComponent, "LodState", Carry::Presentation, "which level is drawn, chosen from the camera every frame"),
         SS_STORAGE(MaterialComponent, "Material", Carry::Scene, ""),
         SS_STORAGE(SurfaceOverridesComponent, "SurfaceOverrides", Carry::Scene, ""),
         SS_STORAGE(LightComponent, "Light", Carry::Scene, ""),

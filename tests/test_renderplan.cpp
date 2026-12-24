@@ -26,12 +26,15 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Lod.hpp"
 #include "core/RenderSystem.hpp"
 #include "renderer/MaterialSetLedger.hpp"
 #include "renderer/MeshRegistry.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -68,6 +71,127 @@ std::string describe(const PassPlan& p) {
 }
 
 } // namespace
+
+// --- level of detail (HK3): which mesh a unit is drawn with ----------------
+
+using Level = LodStateComponent::Level;
+
+// Two levels beyond the entity's own mesh: the second mesh from 10 units, the third from 30.
+const std::vector<Level> kLevels = {{10.0f, 7u, false}, {30.0f, 8u, false}};
+
+static void testADistanceSweepingOutAndBackSwitchesOnceEachWayPerBoundary() {
+    uint32_t level = 0;
+    std::vector<std::pair<uint32_t, float>> switches;
+    const auto step = [&](float distance) {
+        const uint32_t next = Lod::Select(distance, level, kLevels, 0.1f);
+        if (next != level) switches.push_back({next, distance});
+        level = next;
+    };
+    for (int i = 0; i <= 400; ++i) step(static_cast<float>(i) * 0.1f);
+    for (int i = 400; i >= 0; --i) step(static_cast<float>(i) * 0.1f);
+
+    CHECK_EQ(switches.size(), size_t{4});
+    if (switches.size() != 4) return;
+    CHECK_MSG(switches[0].first == 1 && std::fabs(switches[0].second - 10.0f) < 0.05f, "up at 10");
+    CHECK_MSG(switches[1].first == 2 && std::fabs(switches[1].second - 30.0f) < 0.05f, "up at 30");
+    CHECK_MSG(switches[2].first == 1 && switches[2].second < 27.0f && switches[2].second > 26.8f, "down below 30 x 0.9");
+    CHECK_MSG(switches[3].first == 0 && switches[3].second < 9.0f && switches[3].second > 8.8f, "down below 10 x 0.9");
+}
+
+static void testAUnitOnABoundaryDoesNotFlickerAndTheHysteresisIsWhatStopsIt() {
+    // Plus and minus one percent around the first boundary, a hundred times.
+    const auto switchesWith = [](float hysteresis, uint32_t from) {
+        uint32_t level = from;
+        int count = 0;
+        for (int i = 0; i < 200; ++i) {
+            const float distance = (i % 2 == 0) ? 10.1f : 9.9f;
+            const uint32_t next = Lod::Select(distance, level, kLevels, hysteresis);
+            if (next != level) ++count;
+            level = next;
+        }
+        return count;
+    };
+    CHECK_EQ(switchesWith(0.1f, 1), 0);
+    CHECK_EQ(switchesWith(0.1f, 0), 1);   // once, up, and it stays up
+    // THE CONTROL: with no hysteresis the same oscillation switches every time, so the zero above is the hysteresis' doing.
+    CHECK_EQ(switchesWith(0.0f, 1), 199);
+}
+
+static void testTheChoiceIsOneAnswerAndReadsItsInputs() {
+    // A camera cut: two boundaries in one call, both ways.
+    CHECK_EQ(Lod::Select(100.0f, 0, kLevels, 0.1f), 2u);
+    CHECK_EQ(Lod::Select(1.0f, 2, kLevels, 0.1f), 0u);
+    // At the boundary is past it; a level with nothing beyond is the entity's own mesh.
+    CHECK_EQ(Lod::Select(10.0f, 0, kLevels, 0.0f), 1u);
+    CHECK_EQ(Lod::Select(9.999f, 0, kLevels, 0.0f), 0u);
+    CHECK_EQ(Lod::Select(500.0f, 0, {}, 0.1f), 0u);
+    CHECK_EQ(Lod::Select(500.0f, 3, {}, 0.1f), 0u);   // a level that no longer exists is not kept
+    CHECK_EQ(Lod::Select(5.0f, 9, kLevels, 0.1f), 0u);
+    // A distance that is not a number keeps what it was; an infinite one is the farthest.
+    CHECK_EQ(Lod::Select(std::numeric_limits<float>::quiet_NaN(), 1, kLevels, 0.1f), 1u);
+    CHECK_EQ(Lod::Select(std::numeric_limits<float>::infinity(), 0, kLevels, 0.1f), 2u);
+    // A hysteresis outside [0, 1) is pinned into it: never a level that cannot come back.
+    CHECK_EQ(Lod::Select(5.0f, 1, kLevels, 5.0f), 1u);
+    CHECK_EQ(Lod::Select(0.0f, 1, kLevels, 5.0f), 0u);
+    CHECK_EQ(Lod::Select(9.99f, 1, kLevels, -1.0f), 0u);
+    CHECK_EQ(Lod::Select(9.99f, 1, kLevels, std::numeric_limits<float>::quiet_NaN()), 0u);
+}
+
+// One entity with resolved levels at `x`, its box centred `offset` away from its origin.
+entt::entity lodEntity(entt::registry& registry, float x, const glm::vec3& offset = glm::vec3(0.0f)) {
+    const entt::entity entity = registry.create();
+    registry.emplace<LodComponent>(entity);
+    auto& state = registry.emplace<LodStateComponent>(entity);
+    state.levels = kLevels;
+    auto& renderable = registry.emplace<RenderableComponent>(entity);
+    renderable.localBoundsMin = offset - glm::vec3(1.0f);
+    renderable.localBoundsMax = offset + glm::vec3(1.0f);
+    registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f));
+    return entity;
+}
+
+static void testTheFramesSelectionMeasuresFromTheCameraToTheCentreOfTheBox() {
+    entt::registry registry;
+    const entt::entity near = lodEntity(registry, 5.0f);
+    const entt::entity middle = lodEntity(registry, 20.0f);
+    const entt::entity far = lodEntity(registry, 40.0f);
+    // Origin at 40, box centred at -35 from it: 5 units from the camera, so it is the near one.
+    const entt::entity offset = lodEntity(registry, 40.0f, glm::vec3(-35.0f, 0.0f, 0.0f));
+    // A scaled world matrix moves the centre: local (3, 0, 0) times 5 is 15 away.
+    const entt::entity scaled = lodEntity(registry, 0.0f, glm::vec3(3.0f, 0.0f, 0.0f));
+    registry.get<WorldTransformComponent>(scaled).matrix = glm::scale(glm::mat4(1.0f), glm::vec3(5.0f));
+    const entt::entity off = lodEntity(registry, 40.0f);
+    registry.emplace<InactiveComponent>(off);
+    registry.get<LodStateComponent>(off).level = 1;
+
+    Lod::Update(registry, glm::vec3(0.0f));
+    CHECK_EQ(registry.get<LodStateComponent>(near).level, 0u);
+    CHECK_EQ(registry.get<LodStateComponent>(middle).level, 1u);
+    CHECK_EQ(registry.get<LodStateComponent>(far).level, 2u);
+    CHECK_EQ(registry.get<LodStateComponent>(offset).level, 0u);
+    CHECK_EQ(registry.get<LodStateComponent>(scaled).level, 1u);
+    CHECK_MSG(registry.get<LodStateComponent>(off).level == 1u, "a switched-off entity keeps the level it had");
+
+    // The camera moves and the choice follows it, through the same hysteresis as Select's.
+    Lod::Update(registry, glm::vec3(20.0f, 0.0f, 0.0f));
+    CHECK_EQ(registry.get<LodStateComponent>(middle).level, 0u);
+    CHECK_EQ(registry.get<LodStateComponent>(near).level, 1u);
+    CHECK_EQ(registry.get<LodStateComponent>(far).level, 1u);
+
+    // The hysteresis is the component's own.
+    registry.get<LodComponent>(far).hysteresis = 0.0f;
+    registry.get<LodStateComponent>(far).level = 2;
+    Lod::Update(registry, glm::vec3(10.5f, 0.0f, 0.0f));
+    CHECK_EQ(registry.get<LodStateComponent>(far).level, 1u);
+    CHECK(registry.get<LodStateComponent>(far).Current() != nullptr && registry.get<LodStateComponent>(far).Current()->meshID == 7u);
+    CHECK(registry.get<LodStateComponent>(middle).Current() == nullptr);
+
+    // A component taken away is not chosen for again (its state is the resolver's to remove).
+    registry.remove<LodComponent>(middle);
+    registry.get<LodStateComponent>(middle).level = 2;
+    Lod::Update(registry, glm::vec3(20.0f, 0.0f, 0.0f));
+    CHECK_EQ(registry.get<LodStateComponent>(middle).level, 2u);
+}
 
 // --- the run-length rule ---------------------------------------------------
 
@@ -464,5 +588,11 @@ int main() {
     testTheClampFlagIsAMaterialSetOfItsOwn();
     testThePoolIsFullAtAThousandAndTwentyFourPicturesAndTheRestShareTheFallback();
 
-    return test::summary("test_renderplan", 148);
+    // HK3.
+    testADistanceSweepingOutAndBackSwitchesOnceEachWayPerBoundary();
+    testAUnitOnABoundaryDoesNotFlickerAndTheHysteresisIsWhatStopsIt();
+    testTheChoiceIsOneAnswerAndReadsItsInputs();
+    testTheFramesSelectionMeasuresFromTheCameraToTheCentreOfTheBox();
+
+    return test::summary("test_renderplan", 182);
 }

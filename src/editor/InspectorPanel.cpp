@@ -843,6 +843,61 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 2c. LodComponent (HK3): meshes the entity is drawn with further away. Level 0 is the Mesh above. A level takes a model DROPPED on it, like
+    // the Mesh does, so that a half-typed path is never loaded.
+    if (registry.all_of<LodComponent>(entity)) {
+        if (removableHeader<LodComponent>("Level of Detail", registry, entity)) {
+            auto& lod = registry.get<LodComponent>(entity);
+            const auto* state = registry.try_get<LodStateComponent>(entity);
+
+            size_t named = 0;
+            int remove = -1;
+            for (size_t i = 0; i < lod.levels.size(); ++i) {
+                LodLevel& level = lod.levels[i];
+                ImGui::PushID(static_cast<int>(i));
+                if (level.filePath.empty()) {
+                    ImGui::TextDisabled("Level %zu: <none>   (drop a model here)", i + 1);
+                } else {
+                    ImGui::TextDisabled("Level %zu: %s", i + 1, level.filePath.c_str());
+                    ++named;
+                }
+                std::string dropped;
+                if (acceptAssetDrop("SUPERSONIC_MESH", dropped)) level.filePath = dropped;
+
+                ImGui::DragFloat("From distance", &level.distance, 0.25f, 0.0f, 100000.0f, "%.2f");
+                level.distance = std::max(level.distance, 0.0f);
+                ImGui::Checkbox("Unskinned", &level.unskinned);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Draw this level as a rigid mesh in its bind pose, and give it no room in the joint palette.\n"
+                                      "For a unit too far away to see move.");
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove level")) remove = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (remove >= 0) lod.levels.erase(lod.levels.begin() + remove);
+
+            if (ImGui::SmallButton("Add level")) {
+                const float next = lod.levels.empty() ? 20.0f : std::max(lod.levels.back().distance * 2.0f, 1.0f);
+                lod.levels.push_back({"", next, false});
+            }
+
+            ImGui::SliderFloat("Hysteresis", &lod.hysteresis, 0.0f, 0.5f, "%.2f");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("How much nearer than a level's distance the camera must come before the unit goes back\n"
+                                  "to the nearer mesh, as a fraction of it. 0 flickers on a boundary.");
+            }
+
+            if (state != nullptr) {
+                ImGui::TextDisabled("Drawn now: level %u of %zu", state->level, state->levels.size());
+                if (state->levels.size() < named) {
+                    textDisabledWrapped("A level with a mesh is not being used: it did not load, or its rig is not this mesh's rig. The log says which.");
+                }
+            }
+            textDisabledWrapped("Culling, picking, physics and the material stay the Mesh's, so a level should fill about the same box.");
+        }
+    }
+
     // RenderableComponent
     //
     // Both flags have been serialized and read since the day they existed, and
@@ -3102,6 +3157,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<AnimatorComponent>(entity) && ImGui::MenuItem("Animator")) {
             registry.emplace<AnimatorComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        // One empty level, so that the component is in the scene (and is an undo step) as soon as it is added.
+        if (!registry.all_of<LodComponent>(entity) && ImGui::MenuItem("Level of Detail")) {
+            registry.emplace<LodComponent>(entity).levels.push_back({"", 20.0f, false});
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<BoneAttachComponent>(entity) && ImGui::MenuItem("Bone Attach")) {

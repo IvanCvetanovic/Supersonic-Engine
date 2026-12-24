@@ -1144,6 +1144,51 @@ struct MeshComponent {
     bool importMaterialOnResolve{false};
 };
 
+// ---- Level of detail (HK3) ----------------------------------------------------------------------------------------------------------------------
+//
+// A second mesh with a switch distance. Level 0 is the entity's own MeshComponent; each LodLevel is the mesh drawn from `distance` world units
+// (camera to the centre of level 0's bounds) on. Only the DRAWN mesh changes: culling, picking, physics, the cascade fit and the entity's
+// material all stay level 0's, so a level should roughly fill the same box.
+struct LodLevel {
+    std::string filePath;
+    float distance{0.0f};
+
+    // Drawn as a rigid mesh, in its bind pose, and given no slot in the joint palette (step 4): for a unit too far away to see move.
+    bool unskinned{false};
+};
+
+struct LodComponent {
+    std::vector<LodLevel> levels;
+
+    // How much nearer than a level's distance the camera must come before it goes back down, as a fraction of it: 0.1 comes back at 90% of
+    // the distance, so a unit standing on a boundary does not flicker between two meshes.
+    float hysteresis{0.1f};
+};
+
+// RUNTIME: what the levels resolved to (RenderSystem::SyncResources) and which one Lod::Update chose this frame. Never serialised and never
+// hashed; present only while the entity has a LodComponent with levels.
+struct LodStateComponent {
+    struct Level {
+        float distance{0.0f};
+        uint32_t meshID{0};
+        bool unskinned{false};
+    };
+
+    // The levels whose files loaded (and, on a rigged unit, share its rig), nearest switch distance first.
+    std::vector<Level> levels;
+
+    // What `levels` was resolved from, as RenderableComponent::resourceSignature is for the entity's own mesh. Zero is never resolved.
+    uint64_t signature{0};
+
+    // 0 is the entity's own mesh, k is levels[k - 1].
+    uint32_t level{0};
+
+    // The level being drawn, or nullptr for the entity's own mesh.
+    const Level* Current() const {
+        return (level > 0 && level <= levels.size()) ? &levels[level - 1] : nullptr;
+    }
+};
+
 struct RenderableComponent {
     // What the ids below were last resolved from: the mesh and texture paths,
     // and the registries' generation counters.

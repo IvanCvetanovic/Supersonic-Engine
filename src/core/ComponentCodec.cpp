@@ -321,6 +321,26 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // HK3. Written only when there are levels, so every other scene, prefab and snapshot keeps its text; the hysteresis only when it is
+    // not the default, and Unskinned only on a level that says it. The levels keep the author's order: the resolver sorts them.
+    if (const auto* lod = registry.try_get<LodComponent>(entity); lod != nullptr && !lod->levels.empty()) {
+        out << indent << "\"Lod\": {\n";
+        if (lod->hysteresis != LodComponent{}.hysteresis) {
+            out << indent << "  \"Hysteresis\": " << jsonSafe(lod->hysteresis, "LodComponent.hysteresis") << ",\n";
+        }
+        out << indent << "  \"Levels\": [\n";
+        for (size_t i = 0; i < lod->levels.size(); ++i) {
+            const LodLevel& level = lod->levels[i];
+            out << indent << "    {\n";
+            writeAssetRef(out, indent + "    ", "Mesh", level.filePath, ",\n");
+            out << indent << "      \"Distance\": " << jsonSafe(level.distance, "LodComponent.levels.distance");
+            if (level.unskinned) out << ",\n" << indent << "      \"Unskinned\": true";
+            out << "\n" << indent << "    }" << (i + 1 < lod->levels.size() ? "," : "") << "\n";
+        }
+        out << indent << "  ]\n";
+        out << indent << "},\n";
+    }
+
     if (const auto* light = registry.try_get<LightComponent>(entity)) {
         out << indent << "\"Light\": {\n";
         out << indent << "  \"Type\": " << light->type << ",\n";
@@ -1299,6 +1319,27 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         const auto& m = node["Mesh"];
         registry.emplace_or_replace<MeshComponent>(entity,
             m["Primitive"].AsString("Cube"), readAssetRef(m, "Path"), 0u, 0u);
+    }
+
+    // HK3. A block that is not an object, or names no level, is no level of detail; an entry that is not an object is skipped. A distance
+    // is never negative and never infinite, the hysteresis is pinned into [0, 0.99] (Lod::Select's own range).
+    if (node.Has("Lod") && node["Lod"].IsObject() && node["Lod"]["Levels"].IsArray()) {
+        const auto& block = node["Lod"];
+        LodComponent lod;
+        if (block["Hysteresis"].IsNumber()) {
+            const float h = block["Hysteresis"].AsFloat(lod.hysteresis);
+            lod.hysteresis = h > 0.0f ? std::min(h, 0.99f) : 0.0f;
+        }
+        for (const auto& entry : block["Levels"].AsArray()) {
+            if (!entry.IsObject()) continue;
+            LodLevel level;
+            level.filePath = readAssetRef(entry, "Mesh");
+            const float distance = entry["Distance"].AsFloat(0.0f);
+            level.distance = distance > 0.0f ? std::min(distance, std::numeric_limits<float>::max()) : 0.0f;
+            level.unskinned = entry["Unskinned"].AsBool(false);
+            lod.levels.push_back(std::move(level));
+        }
+        if (!lod.levels.empty()) registry.emplace_or_replace<LodComponent>(entity, std::move(lod));
     }
 
     if (node.Has("Light")) {

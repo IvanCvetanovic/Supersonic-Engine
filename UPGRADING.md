@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK3, step 1: a level of detail component (`LodComponent`), chosen and saved but not yet drawn    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new component, a new scene key, a new table row)
+Changed:    An entity can carry `LodComponent { levels, hysteresis }`: a mesh file per level with the distance (camera to the centre of the entity's bounds) from which it is drawn. Level 0 is the entity's own `MeshComponent`. Scenes, prefabs, undo and Play/Stop carry it under the key `"Lod"`, written only when there are levels. `Lod::Select` chooses a level with hysteresis and `AssetRefs::Table()` has a row for the level meshes (26 rows where there were 25), so they are watched, fetched and re-pointed like any other mesh. Drawing them is step 2.
+Affects:    code that lists every asset row or every component (the table is one row longer; `RuntimeState::EngineStorages()` has two more rules).
+To do:      nothing. A game that adds a level names files that roughly fill the same box as the mesh.
+Fallout:    none; a scene without the component saves the bytes it always did.
+Migrator:   none.
+Switch:     absent is off.
+Verified:   `test_renderplan` (the selection as pure cases, hysteresis and its control), `test_serialize` (round trip, byte identity without it, hand-edited blocks), `test_undo`, `test_assetwatcher`, `test_checkpoint`.
+
 ### HK1, step 5 (part): the shadow caches' palette seed is hashed a word at a time (`RenderSystem::DigestPalette`)    the commit that carries this entry, 24 December 2026
 Level:      Additive (a new static function); nothing a run shows changes
 Changed:    Every frame the whole joint palette is folded into the signature that decides which shadow passes to record again. It was a byte-serial FNV; it is now eight bytes at a time, about six times faster (0.11 ms for 9,200 matrices where it was 0.76 ms on the cloud box, `skin_bench`). Which passes are recorded is unchanged: any change of any palette byte still changes every pass' signature. Signature values are held in memory only and were never pinned.

@@ -62,6 +62,8 @@ constexpr AssetRefRow kRows[] = {
     {#Comp, #expr, #DeclStruct, #declField, AssetKind::kind, AssetTier::tier, TextureSpace::space, false, true},
     SUPERSONIC_ASSET_CONTEXT_ROWS(SUPERSONIC_ROW)
 #undef SUPERSONIC_ROW
+    // A level of detail's meshes (HK3): a LIST, which no macro row can name, so the two visits below walk it themselves.
+    {"LodComponent", "levels[].filePath", "LodLevel", "filePath", AssetKind::Mesh, AssetTier::Standard, TextureSpace::None, false, false},
     // The clips a cue names. Read out of the cue file, so nothing here declares them and nothing may rewrite them: the cue's author moves a clip.
     {"AudioSourceComponent", "cue->clips", "", "", AssetKind::Audio, AssetTier::Standard, TextureSpace::None, true, false},
 };
@@ -129,6 +131,16 @@ void ForEach(entt::registry& registry, const std::function<void(const AssetRef&)
     SUPERSONIC_ASSET_CONTEXT_ROWS(SUPERSONIC_VISIT)
 #undef SUPERSONIC_VISIT
 
+    // The list row: every level of every LodComponent.
+    const AssetRefRow& lodRow = kRows[index++];
+    if (wants(lodRow, options)) {
+        for (auto [entity, lod] : registry.view<LodComponent>().each()) {
+            for (const LodLevel& level : lod.levels) {
+                if (!level.filePath.empty()) fn(AssetRef{lodRow, entity, level.filePath});
+            }
+        }
+    }
+
     // The derived row: each cue source's cue file names the clips it plays, so those are watched and fetched too.
     const AssetRefRow& clipsRow = kRows[index++];
     if (wants(clipsRow, options)) {
@@ -168,6 +180,14 @@ void ForEachMutable(entt::registry& registry, const std::function<void(AssetRefE
     }
     SUPERSONIC_ASSET_CONTEXT_ROWS(SUPERSONIC_VISIT)
 #undef SUPERSONIC_VISIT
+    const AssetRefRow& lodRow = kRows[index++];
+    for (auto [entity, lod] : registry.view<LodComponent>().each()) {
+        for (LodLevel& level : lod.levels) {
+            if (level.filePath.empty()) continue;
+            AssetRefEdit edit{lodRow, entity, level.filePath};
+            fn(edit);
+        }
+    }
     // The derived row has no visit here: it is read out of an asset this does not own.
 }
 
