@@ -19,9 +19,18 @@ ShadowMapSizes Resolve(uint32_t all, uint32_t lamps) {
     return sizes;
 }
 
-uint64_t MemoryBytes(const ShadowMapSizes& sizes) {
+uint32_t MapCount(uint32_t budget) {
+    return budget == 0u ? 1u : budget;
+}
+
+uint32_t MapSide(uint32_t size, uint32_t budget) {
+    return budget == 0u ? kMinMapSize : size;
+}
+
+uint64_t MemoryBytes(const ShadowMapSizes& sizes, const ShadowCasterBudget& budget) {
     const auto square = [](uint32_t side) { return static_cast<uint64_t>(side) * side * 4u; };
-    return square(sizes.sun) * kSunLayers + square(sizes.point) * kPointFaces + square(sizes.spot) * kSpotMaps;
+    return square(sizes.sun) * kSunLayers + square(MapSide(sizes.point, budget.point)) * 6u * MapCount(budget.point) +
+           square(MapSide(sizes.spot, budget.spot)) * MapCount(budget.spot);
 }
 
 ShadowCasterBudget ClampBudget(ShadowCasterBudget budget) {

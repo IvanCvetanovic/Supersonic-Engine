@@ -33,6 +33,7 @@ public:
 
         vk::Device device{nullptr};
         uint32_t resolution{0};
+        uint32_t layers{0};
         std::unique_ptr<VulkanImage> depth;
         std::vector<vk::Framebuffer> framebuffers;
     };
@@ -41,7 +42,8 @@ public:
     // cascade count and the reason this class exists; a spot light wants one
     // layer per caster and needs nothing else this class does differently, so
     // it borrows the same render pass, format selection and per-layer
-    // framebuffers rather than duplicating them.
+    // framebuffers rather than duplicating them. The view over them is a
+    // 2D_ARRAY view even of one layer, which is what a sampler2DArray asks for.
     explicit ShadowMap(VulkanDevice& device, uint32_t resolution = 2048,
                        uint32_t layerCount = kShadowCascadeCount);
     ~ShadowMap();
@@ -51,9 +53,9 @@ public:
 
     vk::RenderPass GetRenderPass() const { return m_renderPass; }
 
-    // Replacements at another resolution against the same render pass, so no pipeline is rebuilt. Throws, leaving nothing behind, when the device cannot make them;
+    // Replacements at another resolution and layer count against the same render pass, so no pipeline is rebuilt. Throws, leaving nothing behind, when the device cannot make them;
     // what is drawn from is untouched either way until Adopt.
-    Images Build(uint32_t resolution) const;
+    Images Build(uint32_t resolution, uint32_t layerCount) const;
     // Takes them and destroys the old ones: the GPU must be idle, and every descriptor that named the old view written again.
     void Adopt(Images&& images) noexcept;
 
@@ -61,7 +63,7 @@ public:
     vk::Framebuffer GetFramebuffer(uint32_t layer) const {
         return layer < m_images.framebuffers.size() ? m_images.framebuffers[layer] : nullptr;
     }
-    uint32_t GetLayerCount() const { return m_layerCount; }
+    uint32_t GetLayerCount() const { return m_images.layers; }
 
     // The 2D_ARRAY view covering every layer, which is what the scene pass
     // samples.
@@ -73,7 +75,6 @@ private:
     void createRenderPass();
 
     VulkanDevice& m_deviceRef;
-    uint32_t m_layerCount;
 
     // Chosen at construction: must be both a depth attachment and sampleable,
     // which the generic depth-format query does not guarantee.

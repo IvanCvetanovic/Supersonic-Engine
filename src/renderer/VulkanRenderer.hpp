@@ -95,7 +95,8 @@ public:
 
     // How many point lamps and spot lamps may cast, now.
     ShadowCasterBudget GetShadowCasterBudget() const { return m_shadowBudget; }
-    // HK8. Another budget (clamped to the capacity), between frames: the lamps past it stop casting from the next frame.
+    // HK8. Another budget (clamped to the capacity), between frames: the lamps past it stop casting from the next frame. Lowering keeps the maps; raising past what they have
+    // room for replaces them (waiting for the GPU, as a new size does), and a device that cannot keeps the old maps and budget, says so, and this is false.
     bool ApplyShadowCasterBudget(const ShadowCasterBudget& budget);
 
     // What the shadow maps are allocated at, now.
@@ -103,10 +104,20 @@ public:
 
     // HK5 step 4. The maps at other sizes (clamped to 16 to 4096), between frames: the replacements are made first, then the GPU is waited for (a Queue Drain in the
     // profiler), they are swapped in against the same render passes, the three descriptors are written again and every shadow pass is recorded afresh. Sizes the maps have
-    // already are nothing at all. A device that cannot make them keeps the old ones, says so in the log, and this is false.
+    // already are nothing at all. A device that cannot make them keeps the old ones, says so in the log, and this is false. (HK8's budget replaces the lamps' maps the same way
+    // when it is raised past what they have room for.)
     bool ApplyShadowResolution(const ShadowMapSizes& sizes);
     // What a game asked of its shadows (core/ShadowQualityControl.hpp), taken at the top of a frame: new sizes, the cap on the sun's reach, and the sizes published back.
     void ApplyShadowQuality(ShadowQualityControl& control);
+    // What the lamps' maps are made as, now (HK8 step 4): the cubes there are and their side, the spot array's layers and their side. Not what was asked for: a budget of 0 keeps
+    // a minimum-size placeholder.
+    struct ShadowImageShape {
+        uint32_t cubes;
+        uint32_t cubeSide;
+        uint32_t spotLayers;
+        uint32_t spotSide;
+    };
+    ShadowImageShape GetShadowImageShape() const;
     // How many times the maps have been replaced.
     uint64_t ShadowRebuilds() const { return m_shadowRebuilds; }
     // Test seam, not for a game: the next replacement fails after it has made its first map.
@@ -442,6 +453,10 @@ private:
     bool m_shadowClampReported{false};   // the far plane capping a scene's shadow distance is said once
     ShadowMapSizes m_launchShadowSizes;  // what a request of 0 means
     ShadowCasterBudget m_shadowBudget;   // HK8: how many lamps of each kind may cast
+    ShadowCasterBudget m_shadowRoom;     // and how many the lamps' maps were last made for (at least the budget)
+    ShadowMapSizes m_shadowSizes;        // the sizes stated, which GetShadowMapSizes reports
+    // The maps for these sizes and this budget, between frames: see ApplyShadowResolution. False when the device could not make them.
+    bool replaceShadowMaps(const ShadowMapSizes& sizes, const ShadowCasterBudget& budget);
     float m_shadowDistanceCap{0.0f};     // ShadowQualityControl's, as last taken
     uint64_t m_shadowRebuilds{0};
     bool m_failNextShadowRebuild{false};

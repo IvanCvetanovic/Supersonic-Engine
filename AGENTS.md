@@ -345,7 +345,8 @@ a side (one number: every map), for measuring what a size costs with `--gpu-time
 runs (`ShadowQualityControl`), so measure with a game that applies no saved ones.
 
 `--shadow-casters <points>[,<spots>]` (HK8) is the manifest's `shadowCasterBudget` for one run, 0 to 2 each (one number: both kinds): how many
-point lamps and spot lamps may cast a shadow, a lamp past the number shining without one. The sun's four cascades are not part of it.
+point lamps and spot lamps may cast a shadow, a lamp past the number shining without one. The sun's four cascades are not part of it. The lamps'
+maps are made for the number (none: a 16-texel placeholder), so a smaller budget costs less memory and fewer depth passes.
 
 ```bash
 # Where the GPU's time went, per pass, and names for a capture tool. Both are off unless asked.

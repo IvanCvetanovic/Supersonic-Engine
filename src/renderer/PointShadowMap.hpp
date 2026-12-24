@@ -14,7 +14,7 @@ namespace Supersonic {
 
 // Cube shadow maps for point lights.
 //
-// Fixed count, allocated once at startup rather than per light. A scene can
+// A count fixed by the budget of lamps that may cast, allocated at startup (and again only when the budget is raised or the size changes), rather than per light. A scene can
 // create and destroy lights at any moment, including during play, and tying
 // image lifetime to that would put allocation on the same code path as the
 // swapchain rebuild - which is where the awkward synchronisation bugs live and
@@ -33,12 +33,14 @@ public:
 
         vk::Device device{nullptr};
         uint32_t resolution{0};
+        uint32_t casters{0};   // the cubes made, the first `casters` of the array
         std::array<std::unique_ptr<VulkanImage>, PointShadow::kMaxShadowCasters> cubes{};
         std::vector<vk::Framebuffer> framebuffers;
         std::vector<vk::DescriptorImageInfo> descriptorInfos;
     };
 
-    explicit PointShadowMap(VulkanDevice& device, uint32_t resolution = 1024);
+    // `casters` cubes are made (1 to Capacity(); 0 is 1): the number of point lamps that may cast, at least one so that every descriptor names an image.
+    explicit PointShadowMap(VulkanDevice& device, uint32_t resolution = 1024, uint32_t casters = PointShadow::kMaxShadowCasters);
     ~PointShadowMap();
 
     PointShadowMap(const PointShadowMap&) = delete;
@@ -49,18 +51,21 @@ public:
     // One framebuffer per face of each cube.
     vk::Framebuffer GetFramebuffer(uint32_t caster, uint32_t face) const;
 
-    // CUBE views, one per caster, in the order the descriptor array expects.
+    // CUBE views, one per element of the shader's array, in the order it expects.
     // Always fully populated, so every descriptor is valid whether the scene
-    // has that many shadow-casting lights or none at all.
+    // has that many shadow-casting lights or none at all: an element past the
+    // cubes there are names the first one, and no light reads it.
     const std::vector<vk::DescriptorImageInfo>& GetDescriptorInfos() const {
         return m_images.descriptorInfos;
     }
 
     // As ShadowMap::Build and Adopt: replacements against the same render pass, and the swap once the GPU is idle.
-    Images Build(uint32_t resolution) const;
+    Images Build(uint32_t resolution, uint32_t casters) const;
     void Adopt(Images&& images) noexcept;
 
     uint32_t GetResolution() const { return m_images.resolution; }
+    // The cubes there are (1 to Capacity()); the descriptors past them name the first.
+    uint32_t CasterCount() const { return m_images.casters; }
     static constexpr uint32_t Capacity() { return PointShadow::kMaxShadowCasters; }
 
 private:

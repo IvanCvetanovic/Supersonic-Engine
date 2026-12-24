@@ -32,10 +32,8 @@ namespace ShadowSettings {
 inline constexpr uint32_t kMinMapSize = 16;
 inline constexpr uint32_t kMaxMapSize = 4096;
 
-// How many square D32 images of each size the renderer allocates, whatever a scene casts.
-inline constexpr uint32_t kSunLayers = 4;    // ShadowCascades' cascades
-inline constexpr uint32_t kPointFaces = 12;  // two cubes of six faces
-inline constexpr uint32_t kSpotMaps = 2;
+// The layers of the sun's shadow map array, ShadowCascades' cascades; the lamps' images are counted by the budget (MapCount, below).
+inline constexpr uint32_t kSunLayers = 4;
 
 // How many lamps of each kind can cast at all: PointShadow::kMaxShadowCasters and SpotLight::kMaxShadowCasters, which VulkanRenderer.cpp holds them to.
 inline constexpr uint32_t kPointCasters = 2;
@@ -56,8 +54,14 @@ uint32_t ClampMapSize(uint32_t texels);
 //   lamps M   sun as the first says, the point and spot lamps at M
 ShadowMapSizes Resolve(uint32_t all, uint32_t lamps);
 
-// Bytes of depth memory the three sizes allocate (four bytes a texel). The default is 120 MiB; 3072 all round is 648 MiB.
-uint64_t MemoryBytes(const ShadowMapSizes& sizes);
+// What the lamps' maps are made as for a budget (HK8 step 4): one image of each kind of lamp per lamp that may cast, and, where none may, one of the smallest size, since the shader's
+// descriptors must name an image whether or not anything is drawn into it.
+uint32_t MapCount(uint32_t budget);                 // max(budget, 1)
+uint32_t MapSide(uint32_t size, uint32_t budget);   // `size`, or kMinMapSize for a budget of 0
+
+// Bytes of depth memory the sizes and budget allocate (four bytes a texel). The default is 120 MiB (64 for the sun's four cascades, 48 for two cubes, 8 for two spot maps); 3072 all round is
+// 648 MiB. Arithmetic for whatever budget is asked: the renderer's budget is clamped to its capacity first.
+uint64_t MemoryBytes(const ShadowMapSizes& sizes, const ShadowCasterBudget& budget = {});
 
 // How far the sun casts this frame: the scene's distance (a number that is not finite is the default 60), shortened to a cap that is a positive number.
 float EffectiveDistance(float sceneDistance, float cap);

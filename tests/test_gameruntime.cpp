@@ -3286,6 +3286,27 @@ static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManif
     CHECK(control.CurrentBudget() == (ShadowCasterBudget{1, 0}));
 }
 
+// HK8 step 4: the memory function takes the lamp budget: a budget of 2 and 2 is what the renderer has always allocated (48 MiB of cube faces and 8 of spot maps at 1024), one of 0 is a placeholder
+// (a minimum-size cube and a layer: an image the shader's descriptor can name), and the arithmetic says what more lamps would cost, which only a shader edit can offer (HK8 steps 2 and 3).
+static void testTheShadowMemoryIsTheBudgets() {
+    const ShadowMapSizes sizes{};   // 2048, 1024, 1024
+    const uint64_t MiB = 1024 * 1024;
+    const uint64_t sun = 64 * MiB;
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes), 120 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{2, 2}), sun + 48 * MiB + 8 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{4, 4}), sun + 96 * MiB + 16 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{1, 1}), sun + 24 * MiB + 4 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{2, 1}), sun + 48 * MiB + 4 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{1, 2}), sun + 24 * MiB + 8 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{0, 2}), sun + 6 * 16 * 16 * 4 + 8 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{2, 0}), sun + 48 * MiB + 16 * 16 * 4);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{0, 0}), sun + 6 * 16 * 16 * 4 + 16 * 16 * 4);
+    CHECK_EQ(ShadowSettings::MapCount(0), 1u);
+    CHECK_EQ(ShadowSettings::MapCount(2), 2u);
+    CHECK_EQ(ShadowSettings::MapSide(1024, 0), 16u);
+    CHECK_EQ(ShadowSettings::MapSide(1024, 1), 1024u);
+}
+
 static void testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens() {
     ShadowQualityControl control;
     uint32_t sun = 7, lamps = 7;
@@ -4624,6 +4645,7 @@ static void runTests() {
     testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun();
     testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens();
     testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText();
+    testTheShadowMemoryIsTheBudgets();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
     testTheSceneLimitsAreNamedWhenShort();
@@ -4658,5 +4680,5 @@ static void runTests() {
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
 // (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, and the --shadow-maps override four, 4131 to 4166.)
-// (HK8 step 1: the lamp shadow budget, twenty-two; 4188.)
-TEST_MAIN("test_gameruntime", 4188)
+// (HK8 steps 1 and 4: the lamp shadow budget and the memory it takes, thirty-five; 4201.)
+TEST_MAIN("test_gameruntime", 4201)

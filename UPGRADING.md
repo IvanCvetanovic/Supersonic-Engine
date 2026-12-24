@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK8, step 4: the lamps' shadow maps are made for the budget (a smaller budget costs less memory)    HK8 step 4, 24 December 2026
+Level:      Compile (`ShadowSettings::MemoryBytes` takes the budget, with the default two and two; `ShadowSettings::kPointFaces` and `kSpotMaps` are gone (`kPointCasters`, `kSpotCasters`, `MapCount`, `MapSide`); `ShadowMap::Build` takes a layer count and `PointShadowMap::Build` a cube count; `VulkanImage`'s constructor has a trailing `arrayView`; new `VulkanRenderer::GetShadowImageShape`).
+Changed:    One cube and one layer of a spot array are made per lamp that may cast, instead of two of each whatever the scene does. A budget of 0 keeps one image of the smallest size (16), which nothing draws into but the one clear. Memory at the default sizes: 2,2 is 120 MiB as before, 1,1 is 92, 0,0 is 64 (the sun's). Raising the budget past what there is room for replaces the maps between frames (waiting for the GPU, as a change of size does: one hitch, nothing remade when lowering), and a device that cannot make them keeps the old maps and budget and says so.
+Affects:    Nothing at the default budget: the maps, the picture and the memory are as before.
+To do:      Nothing, unless a game used `ShadowSettings::kPointFaces` or `kSpotMaps` for its own memory figure: use `MemoryBytes(sizes, budget)`.
+Fallout:    None at the default.
+Migrator:   none.
+Switch:     do not state a budget.
+Verified:   `test_gameruntime` (the memory figures), `test_gpupass` (the images, the raise, the failed raise, the lowering, a new size, the control, and the same pictures), the same suite with the Khronos validation layer forced on (no message); no game suite run.
+
 ### HK8, step 1: how many point lamps and spot lamps cast a shadow is a budget (`shadowCasterBudget`, `--shadow-casters`; two and two by default; additive)    HK8 step 1, 24 December 2026
 Level:      Compile (new members: `GameManifest::shadowCasterBudget`, `LaunchOptions::shadowCasters`, `RenderSystem::Stats::shadowPasses`, `ShadowQualityControl::{RequestCasterBudget, CurrentBudget, PublishBudget, TakeBudgetRequest}`; a `VulkanRenderer` constructor with a budget; `GameRuntime::ResolveShadowCasterBudget`).
 Changed:    A game may let 0, 1 or 2 point lamps and 0, 1 or 2 spot lamps cast (two and two, what every game had, by default; more is two). Lamps past the number shine without a shadow, given out in the same order as ever (`SelectLights`). `--shadow-casters <points>[,<spots>]` does it for one run and is refused beside `--headless`. The editor's statistics say "of N passes skipped" with N from the budget (18 at the default).

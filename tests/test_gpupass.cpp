@@ -2617,10 +2617,80 @@ void guarded(const char* name, const std::function<void()>& body) {
 }
 
 
-// HK8 step 1: a budget below the capacity turns the lamps past it into non-casters, for point lamps and for spot lamps. Two lamps of one kind, each with a slab of its own between it and the
-// floor: two shadows at the default, only the first lamp's (SelectLights' order, which is what gives the slots) at one, none at zero. The passes are counted two ways: by the labels the
-// renderer records around each depth pass when every lamp has moved (six for a point lamp that may cast, one for a spot lamp, none for a lamp past the budget), and by the statistics, whose
-// total is the budget's and whose "saved" in a still frame is that total (a map outside the budget is not a pass saved).
+// HK8's scene: a floor, and two lamps of one kind, each with a slab of its own between it and the floor and its own shadow on it (at x = -2 and 2), and a picture of it with neither slab casting.
+struct TwoLamps {
+    CameraComponent camera;
+    std::vector<entt::entity> slabs, lamps;   // left, then right
+    bool leftFirst{false};                    // the left lamp is the one SelectLights gives the first slot
+    ImageF open;
+};
+
+TwoLamps twoLamps(FrameHarness& h, LightType kind) {
+    TwoLamps made;
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    made.camera = sceneCamera();
+    made.camera.orthoHeight = 8.0f;   // the picture is x and y from -4 to 4
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+    registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+    for (const float side : {-1.0f, 1.0f}) {
+        // 0.6 wide at z = 2, between a lamp at (-3 or 3, 0, 4) and the floor: the shadow's middle is at x = -2 or 2.
+        const entt::entity slab = addQuad(registry, glm::vec2(2.5f * side, 0.0f), glm::vec2(0.6f, 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+        made.slabs.push_back(slab);
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = glm::vec3(3.0f * side, 0.0f, 4.0f);
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(kind);
+        light.direction = glm::vec3(-side * 0.25f, 0.0f, -1.0f);   // a spot's aim, inward; a point lamp has none
+        light.innerAngle = 0.7f;
+        light.outerAngle = 0.85f;
+        light.color = glm::vec3(1.0f);
+        light.intensity = 40.0f;
+        light.range = 30.0f;
+        light.castsShadow = true;
+        made.lamps.push_back(lamp);
+        // A speck of a caster in each of the six directions, well clear of the floor spots looked at: a cube face no caster reaches is not recorded at all, however the lamp moves, and
+        // the pass counts are of faces that are.
+        for (const glm::vec3 away : {glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1), glm::vec3(0, 0, -1)}) {
+            const entt::entity speck = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.05f), matte);
+            registry.get<MeshComponent>(speck).primitiveType = "Cube";
+            registry.get<TransformComponent>(speck).position = glm::vec3(3.0f * side, 0.0f, 4.0f) + 0.5f * away;
+            registry.get<TransformComponent>(speck).scale.z = 0.05f;
+        }
+    }
+    const std::vector<entt::entity> order = SelectLights(registry, made.camera.position, 256);
+    CHECK_EQ(order.size(), size_t{2});
+    made.leftFirst = order.front() == made.lamps[0];
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = false;
+    h.Render(made.camera);
+    made.open = h.SceneHdr();
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = true;
+    return made;
+}
+
+// Each shadow's middle, against the picture with nothing casting: dark where `left` and `right` say it is there, as lit as the open floor where they say it is not.
+void shadowsAre(FrameHarness& h, const TwoLamps& scene, const std::string& what, bool left, bool right) {
+    h.Render(scene.camera);
+    const ImageF now = h.SceneHdr();
+    const uint32_t sample[2] = {18, 45};   // x = -1.69 and 1.69, clear of the slabs' own pixels
+    for (size_t which = 0; which < 2; ++which) {
+        const bool wanted = which == 0 ? left : right;
+        const float ratio = now.At(sample[which], 31, 1) / std::max(scene.open.At(sample[which], 31, 1), 1e-4f);
+        CHECK_MSG(wanted ? ratio < 0.6f : ratio > 0.9f, what + ": " + (which == 0 ? "left" : "right") + (wanted ? " is shadowed" : " is lit") + ", ratio " + std::to_string(ratio));
+    }
+}
+
+// HK8 step 1: a budget below the capacity turns the lamps past it into non-casters, for point lamps and for spot lamps: two shadows at the default, only the first lamp's (SelectLights'
+// order, which is what gives the slots) at one, none at zero. The passes are counted two ways: by the labels the renderer records around each depth pass when every lamp has moved (six
+// for a point lamp that may cast, one for a spot lamp, none for a lamp past the budget), and by the statistics, whose total is the budget's and whose "saved" in a still frame is that
+// total (a map outside the budget is not a pass saved).
 void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
     if (f.device->UsesCompactSceneSet()) return;   // no lit surface
     const ShadowMapSizes small{64, 64, 64};
@@ -2629,74 +2699,17 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
         const ShadowCasterBudget two{2, 2}, one{1, 1}, none{0, 0};
         FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
         VulkanRenderer& renderer = h.Renderer();
+        const TwoLamps scene = twoLamps(h, kind);
         entt::registry& registry = h.Registry();
-        linearScene(registry);
-        CameraComponent camera = sceneCamera();
-        camera.orthoHeight = 8.0f;   // the picture is x and y from -4 to 4
-        MaterialComponent matte;
-        matte.albedoColor = glm::vec4(1.0f);
-        matte.roughness = 1.0f;
-        matte.metallic = 0.0f;
-        const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
-        registry.get<RenderableComponent>(floorQuad).castsShadow = false;
-        std::vector<entt::entity> slabs, lamps;
-        for (const float side : {-1.0f, 1.0f}) {
-            // 0.6 wide at z = 2, between a lamp at (-3 or 3, 0, 4) and the floor: the shadow's middle is at x = -2 or 2.
-            const entt::entity slab = addQuad(registry, glm::vec2(2.5f * side, 0.0f), glm::vec2(0.6f, 0.6f), matte);
-            registry.get<MeshComponent>(slab).primitiveType = "Cube";
-            registry.get<TransformComponent>(slab).position.z = 2.0f;
-            registry.get<TransformComponent>(slab).scale.z = 0.01f;
-            slabs.push_back(slab);
-            const entt::entity lamp = registry.create();
-            registry.emplace<TransformComponent>(lamp).position = glm::vec3(3.0f * side, 0.0f, 4.0f);
-            LightComponent& light = registry.emplace<LightComponent>(lamp);
-            light.type = static_cast<int>(kind);
-            light.direction = glm::vec3(-side * 0.25f, 0.0f, -1.0f);   // a spot's aim, inward; a point lamp has none
-            light.innerAngle = 0.7f;
-            light.outerAngle = 0.85f;
-            light.color = glm::vec3(1.0f);
-            light.intensity = 40.0f;
-            light.range = 30.0f;
-            light.castsShadow = true;
-            lamps.push_back(lamp);
-            // A speck of a caster in each of the six directions, well clear of the floor spots looked at: a cube face no caster reaches is not recorded at all, however the lamp moves, and
-            // the pass counts below are of faces that are.
-            for (const glm::vec3 away : {glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1), glm::vec3(0, 0, -1)}) {
-                const entt::entity speck = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.05f), matte);
-                registry.get<MeshComponent>(speck).primitiveType = "Cube";
-                registry.get<TransformComponent>(speck).position = glm::vec3(3.0f * side, 0.0f, 4.0f) + 0.5f * away;
-                registry.get<TransformComponent>(speck).scale.z = 0.05f;
-            }
-        }
-        const std::vector<entt::entity> order = SelectLights(registry, camera.position, 256);
-        CHECK_EQ(order.size(), size_t{2});
-        const size_t first = order.front() == lamps[0] ? 0 : 1;   // 0 is the left lamp, whose shadow is at x = -2
-        const uint32_t sample[2] = {18, 45};                        // x = -1.69 and 1.69, clear of the slabs' own pixels
 
-        for (const entt::entity slab : slabs) registry.get<RenderableComponent>(slab).castsShadow = false;
-        h.Render(camera);
-        const ImageF open = h.SceneHdr();
-        for (const entt::entity slab : slabs) registry.get<RenderableComponent>(slab).castsShadow = true;
-
-        const auto held = [&](const std::string& when, bool left, bool right) {
-            h.Render(camera);
-            const ImageF scene = h.SceneHdr();
-            for (size_t which = 0; which < 2; ++which) {
-                const bool wanted = which == 0 ? left : right;
-                const float ratio = scene.At(sample[which], 31, 1) / std::max(open.At(sample[which], 31, 1), 1e-4f);
-                CHECK_MSG(wanted ? ratio < 0.6f : ratio > 0.9f, name + " " + when + ": " + (which == 0 ? "left" : "right") + (wanted ? " is shadowed" : " is lit") +
-                                                                     ", ratio " + std::to_string(ratio));
-            }
-        };
-        const bool leftFirst = first == 0;
-        held("at two", true, true);
+        shadowsAre(h, scene, name + " at two", true, true);
         CHECK(renderer.ApplyShadowCasterBudget(one));
         CHECK(renderer.GetShadowCasterBudget() == one);
-        held("at one", leftFirst, !leftFirst);
+        shadowsAre(h, scene, name + " at one", scene.leftFirst, !scene.leftFirst);
         CHECK(renderer.ApplyShadowCasterBudget(none));
-        held("at none", false, false);
+        shadowsAre(h, scene, name + " at none", false, false);
         CHECK(renderer.ApplyShadowCasterBudget(two));
-        held("back at two", true, true);
+        shadowsAre(h, scene, name + " back at two", true, true);
 
         // The passes, when every lamp has moved: a lamp's own, six for a cube and one for a spot.
         const std::string mark = kind == LightType::Point ? "Shadow point slot " : "Shadow spot slot ";
@@ -2706,9 +2719,9 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
         counting.end = &countingEnd;
         renderer.UseDebugLabelFunctions(counting);
         const auto recorded = [&]() {
-            for (const entt::entity lamp : lamps) registry.get<TransformComponent>(lamp).position.y += 0.001f;
+            for (const entt::entity lamp : scene.lamps) registry.get<TransformComponent>(lamp).position.y += 0.001f;
             g_labelLog = LabelLog{};
-            h.Render(camera);
+            h.Render(scene.camera);
             size_t passes = 0;
             for (const std::string& label : g_labelLog.begun) passes += label.rfind(mark, 0) == 0 ? 1 : 0;
             return passes;
@@ -2719,10 +2732,87 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
             recorded();   // the frame a lamp loses its slot in also records the clear of its map
             CHECK_EQ(recorded(), row.lamps * perLamp);
             CHECK_EQ(renderer.GetRenderStats().shadowPasses, ShadowSettings::PassCount(row.budget));
-            h.Render(camera);   // nothing moves: every pass of the budget is saved, and no more than that
+            h.Render(scene.camera);   // nothing moves: every pass of the budget is saved, and no more than that
             CHECK_EQ(renderer.GetRenderStats().shadowPassesSkipped, ShadowSettings::PassCount(row.budget));
         }
         renderer.SetDebugLabels(false);
+    }
+}
+
+// HK8 step 4: the lamps' maps are made for the budget. A budget of 1 has one cube and one spot layer, 0 has one minimum-size placeholder of each (the shader's descriptors must name an image),
+// and the sizes a game asked for are still what it is told. A budget raised past what there is room for replaces the maps between frames, one lowered keeps them, a new size makes them for the
+// budget there is, and a replacement that fails keeps the maps and the budget there were.
+void testTheLampShadowMapsAreMadeForTheBudget(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    const ShadowMapSizes small{64, 64, 64};
+    const ShadowCasterBudget two{2, 2}, one{1, 1}, none{0, 0};
+    const auto shaped = [](VulkanRenderer& renderer, uint32_t cubes, uint32_t cubeSide, uint32_t layers, uint32_t spotSide, const std::string& when) {
+        const VulkanRenderer::ShadowImageShape shape = renderer.GetShadowImageShape();
+        CHECK_MSG(shape.cubes == cubes && shape.cubeSide == cubeSide && shape.spotLayers == layers && shape.spotSide == spotSide,
+                  when + ": " + std::to_string(shape.cubes) + " cube(s) of " + std::to_string(shape.cubeSide) + ", " + std::to_string(shape.spotLayers) + " spot layer(s) of " + std::to_string(shape.spotSide));
+    };
+    {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+        shaped(h.Renderer(), 2, 64, 2, 64, "at the default");
+    }
+    {
+        const ShadowCasterBudget uneven{1, 0};
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small, &uneven);
+        shaped(h.Renderer(), 1, 64, 1, 16, "made with one point lamp and no spot");
+        CHECK(h.Renderer().GetShadowMapSizes() == small);
+    }
+    for (const LightType kind : {LightType::Point, LightType::Spot}) {
+        const std::string name = kind == LightType::Point ? "point lamps" : "spot lamps";
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small, &none);
+        VulkanRenderer& renderer = h.Renderer();
+        shaped(renderer, 1, 16, 1, 16, "made for no lamp");
+        CHECK(renderer.GetShadowMapSizes() == small && renderer.GetShadowCasterBudget() == none);
+        const TwoLamps scene = twoLamps(h, kind);
+        shadowsAre(h, scene, name + " made for none", false, false);
+
+        const uint64_t before = renderer.ShadowRebuilds();
+        renderer.FailNextShadowRebuildForTest();
+        std::ostringstream captured;
+        std::streambuf* const previous = std::cerr.rdbuf(captured.rdbuf());
+        const bool raised = renderer.ApplyShadowCasterBudget(two);
+        std::cerr.rdbuf(previous);
+        CHECK(!raised);
+        CHECK_MSG(captured.str().find("could not be replaced") != std::string::npos, captured.str());
+        CHECK(renderer.GetShadowCasterBudget() == none && renderer.ShadowRebuilds() == before);
+        shaped(renderer, 1, 16, 1, 16, "after a raise that failed");
+        shadowsAre(h, scene, name + " after a raise that failed", false, false);
+
+        CHECK(renderer.ApplyShadowCasterBudget(one));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
+        shaped(renderer, 1, 64, 1, 64, "raised to one");
+        shadowsAre(h, scene, name + " raised to one", scene.leftFirst, !scene.leftFirst);
+        CHECK(renderer.ApplyShadowCasterBudget(two));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 2);
+        shaped(renderer, 2, 64, 2, 64, "raised to two");
+        shadowsAre(h, scene, name + " raised to two", true, true);
+
+        // Lowered: the maps are kept, and the lamps past the number stop casting.
+        const ShadowCasterBudget pointOnly{1, 0};
+        CHECK(renderer.ApplyShadowCasterBudget(pointOnly));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 2);
+        shaped(renderer, 2, 64, 2, 64, "lowered");
+        shadowsAre(h, scene, name + " lowered", kind == LightType::Point && scene.leftFirst, kind == LightType::Point && !scene.leftFirst);
+
+        // A new point size makes the cubes again for the budget there is (one), and leaves the spot array, whose size is unchanged.
+        CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{64, 128, 64}));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 3);
+        shaped(renderer, 1, 128, 2, 64, "a new cube size");
+        shadowsAre(h, scene, name + " at a new cube size", kind == LightType::Point && scene.leftFirst, kind == LightType::Point && !scene.leftFirst);
+
+        // And the control's requests reach the same place, two at once as one replacement.
+        ShadowQualityControl control;
+        control.RequestCasterBudget(2, 2);
+        control.RequestMapSizes(64, 64);
+        renderer.ApplyShadowQuality(control);
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 4);
+        CHECK(control.CurrentBudget() == two && control.CurrentSizes() == renderer.GetShadowMapSizes());
+        shaped(renderer, 2, 64, 2, 64, "through the control");
+        shadowsAre(h, scene, name + " through the control", true, true);
     }
 }
 
@@ -2775,6 +2865,7 @@ int main() {
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
+        guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
     });
 
     CheckValidationSilent();

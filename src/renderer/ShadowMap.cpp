@@ -18,13 +18,14 @@ ShadowMap::Images::~Images() {
 ShadowMap::Images& ShadowMap::Images::operator=(Images&& other) noexcept {
     std::swap(device, other.device);
     std::swap(resolution, other.resolution);
+    std::swap(layers, other.layers);
     depth.swap(other.depth);
     framebuffers.swap(other.framebuffers);
     return *this;
 }
 
 ShadowMap::ShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t layerCount)
-    : m_deviceRef(device), m_layerCount(layerCount == 0 ? 1 : layerCount) {
+    : m_deviceRef(device) {
 
     // This image is SAMPLED, not just used as an attachment, so the generic
     // FindDepthFormat is not sufficient: it can return a depth/stencil format,
@@ -58,9 +59,9 @@ ShadowMap::ShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t layerCo
              : vk::Filter::eNearest;
 
     createRenderPass();
-    m_images = Build(resolution == 0 ? 1024 : resolution);
+    m_images = Build(resolution == 0 ? 1024 : resolution, layerCount == 0 ? 1 : layerCount);
 
-    SUPERSONIC_LOG_INFO("ShadowMap") << "Created " << m_layerCount << " x " << m_images.resolution << "x"
+    SUPERSONIC_LOG_INFO("ShadowMap") << "Created " << m_images.layers << " x " << m_images.resolution << "x"
               << m_images.resolution << " shadow map layer(s) (" << vk::to_string(m_format) << ", "
               << (m_filter == vk::Filter::eLinear ? "linear" : "nearest") << " filter)." << std::endl;
 }
@@ -127,15 +128,16 @@ void ShadowMap::createRenderPass() {
     m_renderPass = m_deviceRef.GetDevice().createRenderPass(info);
 }
 
-ShadowMap::Images ShadowMap::Build(uint32_t resolution) const {
+ShadowMap::Images ShadowMap::Build(uint32_t resolution, uint32_t layerCount) const {
     Images images;
     images.device = m_deviceRef.GetDevice();
     images.resolution = resolution;
+    images.layers = layerCount;
     images.depth = std::make_unique<VulkanImage>(
         m_deviceRef, resolution, resolution, m_format,
         vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled,
         vk::ImageAspectFlagBits::eDepth,
-        m_layerCount);
+        layerCount, vk::SampleCountFlagBits::e1, false, false, 0, /*arrayView=*/true);
 
     // Clamp to edge: fragments outside the light frustum sample the border
     // depth rather than wrapping and producing phantom shadows on the far side
@@ -147,8 +149,8 @@ ShadowMap::Images ShadowMap::Build(uint32_t resolution) const {
     // multiview pass: multiview would rasterise every caster into every layer,
     // which throws away exactly the per-cascade culling the depth pass exists
     // to do.
-    images.framebuffers.reserve(m_layerCount);
-    for (uint32_t layer = 0; layer < m_layerCount; ++layer) {
+    images.framebuffers.reserve(layerCount);
+    for (uint32_t layer = 0; layer < layerCount; ++layer) {
         vk::ImageView attachment = images.depth->GetLayerView(layer);
 
         vk::FramebufferCreateInfo info{};

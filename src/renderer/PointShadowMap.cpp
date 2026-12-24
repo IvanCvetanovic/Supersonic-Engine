@@ -19,13 +19,14 @@ PointShadowMap::Images::~Images() {
 PointShadowMap::Images& PointShadowMap::Images::operator=(Images&& other) noexcept {
     std::swap(device, other.device);
     std::swap(resolution, other.resolution);
+    std::swap(casters, other.casters);
     cubes.swap(other.cubes);
     framebuffers.swap(other.framebuffers);
     descriptorInfos.swap(other.descriptorInfos);
     return *this;
 }
 
-PointShadowMap::PointShadowMap(VulkanDevice& device, uint32_t resolution)
+PointShadowMap::PointShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t casters)
     : m_deviceRef(device) {
 
     // Same requirement as the cascaded map: sampled as well as attached, so a
@@ -49,9 +50,9 @@ PointShadowMap::PointShadowMap(VulkanDevice& device, uint32_t resolution)
     }
 
     createRenderPass();
-    m_images = Build(resolution == 0 ? 512 : resolution);
+    m_images = Build(resolution == 0 ? 512 : resolution, casters == 0 ? 1 : casters);
 
-    SUPERSONIC_LOG_INFO("PointShadowMap") << "Created " << PointShadow::kMaxShadowCasters << " x "
+    SUPERSONIC_LOG_INFO("PointShadowMap") << "Created " << m_images.casters << " x "
               << m_images.resolution << "x" << m_images.resolution << " cube shadow map(s) ("
               << vk::to_string(m_format) << ")." << std::endl;
 }
@@ -117,14 +118,15 @@ void PointShadowMap::createRenderPass() {
     m_renderPass = m_deviceRef.GetDevice().createRenderPass(info);
 }
 
-PointShadowMap::Images PointShadowMap::Build(uint32_t resolution) const {
+PointShadowMap::Images PointShadowMap::Build(uint32_t resolution, uint32_t casters) const {
     Images images;
     images.device = m_deviceRef.GetDevice();
     images.resolution = resolution;
-    images.framebuffers.reserve(PointShadow::kMaxShadowCasters * PointShadow::kFaceCount);
+    images.casters = casters;
+    images.framebuffers.reserve(casters * PointShadow::kFaceCount);
     images.descriptorInfos.reserve(PointShadow::kMaxShadowCasters);
 
-    for (uint32_t caster = 0; caster < PointShadow::kMaxShadowCasters; ++caster) {
+    for (uint32_t caster = 0; caster < casters; ++caster) {
         images.cubes[caster] = std::make_unique<VulkanImage>(
             m_deviceRef, resolution, resolution, m_format,
             vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled,
@@ -163,6 +165,8 @@ PointShadowMap::Images PointShadowMap::Build(uint32_t resolution) const {
         descriptor.sampler = images.cubes[caster]->GetSampler();
         images.descriptorInfos.push_back(descriptor);
     }
+    // The shader's array is of the capacity, and an unwritten element is undefined behaviour: the rest name the first cube, which no lamp past the budget reads.
+    while (images.descriptorInfos.size() < PointShadow::kMaxShadowCasters) images.descriptorInfos.push_back(images.descriptorInfos.front());
     return images;
 }
 

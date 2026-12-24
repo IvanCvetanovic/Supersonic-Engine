@@ -42,8 +42,8 @@
 namespace Supersonic {
 
 // The counts core/ShadowSettings.hpp states, so that its memory figure is this renderer's.
-static_assert(ShadowSettings::kSunLayers == kShadowCascadeCount && ShadowSettings::kPointFaces == PointShadow::kMaxShadowCasters * 6 &&
-              ShadowSettings::kSpotMaps == SpotLight::kMaxShadowCasters);
+static_assert(ShadowSettings::kSunLayers == kShadowCascadeCount && ShadowSettings::kPointCasters == PointShadow::kMaxShadowCasters &&
+              ShadowSettings::kSpotCasters == SpotLight::kMaxShadowCasters);
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                                UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath)
@@ -80,18 +80,26 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
         } else {
             SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps: the sun's " << shadowSizes.sun << ", point lamps' " << shadowSizes.point
                                                   << ", spot lamps' " << shadowSizes.spot << " ("
-                                                  << ShadowSettings::MemoryBytes(shadowSizes) / (1024 * 1024) << " MiB).";
+                                                  << ShadowSettings::MemoryBytes(shadowSizes, ShadowSettings::ClampBudget(shadowBudget)) / (1024 * 1024) << " MiB).";
         }
     }
     m_launchShadowSizes = shadowSizes;
     m_shadowBudget = ShadowSettings::ClampBudget(shadowBudget);
     if (!(m_shadowBudget == ShadowCasterBudget{})) {
         SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow casters: " << m_shadowBudget.point << " point lamp(s) and " << m_shadowBudget.spot
-                                              << " spot lamp(s), of " << ShadowSettings::kPointCasters << " each.";
+                                              << " spot lamp(s), of " << ShadowSettings::kPointCasters << " each ("
+                                              << ShadowSettings::MemoryBytes(shadowSizes, m_shadowBudget) / (1024 * 1024) << " MiB of shadow maps).";
     }
-    m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.sun);
-    m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, shadowSizes.point);
-    m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.spot, SpotLight::kMaxShadowCasters);
+    // The sizes as they will be reported (a map stated as 0 is made at its class's own fallback), and the lamps' maps made for the budget: one of each kind of lamp that may
+    // cast, or a minimum-size placeholder where none may (ShadowSettings::MapCount and MapSide).
+    m_shadowSizes = ShadowMapSizes{shadowSizes.sun != 0 ? shadowSizes.sun : 1024u, shadowSizes.point != 0 ? shadowSizes.point : 512u,
+                                   shadowSizes.spot != 0 ? shadowSizes.spot : 1024u};
+    m_shadowRoom = m_shadowBudget;
+    m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, m_shadowSizes.sun);
+    m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, ShadowSettings::MapSide(m_shadowSizes.point, m_shadowRoom.point),
+                                                        ShadowSettings::MapCount(m_shadowRoom.point));
+    m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, ShadowSettings::MapSide(m_shadowSizes.spot, m_shadowRoom.spot),
+                                                  ShadowSettings::MapCount(m_shadowRoom.spot));
 
     // Before the descriptor sets, because they bind it. It starts as a black
     // cube the shader is told to ignore, so a scene that names no environment
@@ -109,23 +117,45 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
 }
 
 ShadowMapSizes VulkanRenderer::GetShadowMapSizes() const {
-    return ShadowMapSizes{m_shadowMap->GetResolution(), m_pointShadowMap->GetResolution(), m_spotShadowMap->GetResolution()};
+    return m_shadowSizes;
 }
 
-bool VulkanRenderer::ApplyShadowResolution(const ShadowMapSizes& asked) {
-    const ShadowMapSizes sizes{ShadowSettings::ClampMapSize(asked.sun), ShadowSettings::ClampMapSize(asked.point), ShadowSettings::ClampMapSize(asked.spot)};
-    const ShadowMapSizes now = GetShadowMapSizes();
-    if (sizes == now) return true;
+VulkanRenderer::ShadowImageShape VulkanRenderer::GetShadowImageShape() const {
+    return ShadowImageShape{m_pointShadowMap->CasterCount(), m_pointShadowMap->GetResolution(), m_spotShadowMap->GetLayerCount(), m_spotShadowMap->GetResolution()};
+}
 
+bool VulkanRenderer::ApplyShadowResolution(const ShadowMapSizes& sizes) {
+    return replaceShadowMaps(sizes, m_shadowBudget);
+}
+
+bool VulkanRenderer::ApplyShadowCasterBudget(const ShadowCasterBudget& budget) {
+    return replaceShadowMaps(m_shadowSizes, budget);
+}
+
+bool VulkanRenderer::replaceShadowMaps(const ShadowMapSizes& askedSizes, const ShadowCasterBudget& askedBudget) {
+    const ShadowMapSizes sizes{ShadowSettings::ClampMapSize(askedSizes.sun), ShadowSettings::ClampMapSize(askedSizes.point), ShadowSettings::ClampMapSize(askedSizes.spot)};
+    const ShadowCasterBudget budget = ShadowSettings::ClampBudget(askedBudget);
+
+    // A map is made again when its size changes, or when more of its lamps may cast than it has room for. A budget lowered keeps the maps: the room is only as large as the most that
+    // was ever asked of it, or what the last new size was made for.
+    const bool sunAgain = sizes.sun != m_shadowSizes.sun;
+    const bool pointAgain = sizes.point != m_shadowSizes.point || budget.point > m_shadowRoom.point;
+    const bool spotAgain = sizes.spot != m_shadowSizes.spot || budget.spot > m_shadowRoom.spot;
+    if (!sunAgain && !pointAgain && !spotAgain) {
+        m_shadowBudget = budget;
+        return true;
+    }
+
+    const ShadowCasterBudget room{pointAgain ? budget.point : m_shadowRoom.point, spotAgain ? budget.spot : m_shadowRoom.spot};
     try {
-        // Only the maps whose size changes, so that the peak is no more than it has to be; all of them made before any is swapped in, so that a failure changes nothing.
+        // All of them made before any is swapped in, so that a failure changes nothing; only those that change, so that the peak is no more than it has to be.
         std::optional<ShadowMap::Images> sun;
         std::optional<PointShadowMap::Images> point;
         std::optional<ShadowMap::Images> spot;
-        if (sizes.sun != now.sun) sun = m_shadowMap->Build(sizes.sun);
+        if (sunAgain) sun = m_shadowMap->Build(sizes.sun, kShadowCascadeCount);
         if (std::exchange(m_failNextShadowRebuild, false)) throw std::runtime_error("a test asked this replacement to fail");
-        if (sizes.point != now.point) point = m_pointShadowMap->Build(sizes.point);
-        if (sizes.spot != now.spot) spot = m_spotShadowMap->Build(sizes.spot);
+        if (pointAgain) point = m_pointShadowMap->Build(ShadowSettings::MapSide(sizes.point, room.point), ShadowSettings::MapCount(room.point));
+        if (spotAgain) spot = m_spotShadowMap->Build(ShadowSettings::MapSide(sizes.spot, room.spot), ShadowSettings::MapCount(room.spot));
 
         // Frames in flight sample the old images through the sets about to be written.
         { Profiler::DrainScope drain; m_deviceRef.GetDevice().waitIdle(); }
@@ -138,29 +168,31 @@ bool VulkanRenderer::ApplyShadowResolution(const ShadowMapSizes& asked) {
         return false;
     }
 
+    m_shadowSizes = sizes;
+    m_shadowBudget = budget;
+    m_shadowRoom = room;
     writeShadowDescriptors();
     // The new images are in no layout until a pass has drawn them, whatever the cache remembers: a lamp's pass does not know the map's size, so nothing else would tell it.
     m_shadowCache.Invalidate();
     ++m_shadowRebuilds;
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps replaced: the sun's " << sizes.sun << ", point lamps' " << sizes.point << ", spot lamps' " << sizes.spot << " ("
-                                          << ShadowSettings::MemoryBytes(sizes) / (1024 * 1024) << " MiB)." << std::endl;
-    return true;
-}
-
-bool VulkanRenderer::ApplyShadowCasterBudget(const ShadowCasterBudget& asked) {
-    m_shadowBudget = ShadowSettings::ClampBudget(asked);
+                                          << ShadowSettings::MemoryBytes(sizes, room) / (1024 * 1024) << " MiB)." << std::endl;
     return true;
 }
 
 void VulkanRenderer::ApplyShadowQuality(ShadowQualityControl& control) {
+    // Everything asked for since the last frame, in one replacement. A size of 0 is the launch's; no request leaves what there is.
     ShadowCasterBudget budget = m_shadowBudget;
-    if (control.TakeBudgetRequest(&budget)) ApplyShadowCasterBudget(budget);
+    bool asked = control.TakeBudgetRequest(&budget);
+    ShadowMapSizes sizes = m_shadowSizes;
     uint32_t sun = 0;
     uint32_t lamps = 0;
     if (control.TakeRequest(&sun, &lamps)) {
-        ApplyShadowResolution(ShadowMapSizes{sun != 0 ? sun : m_launchShadowSizes.sun, lamps != 0 ? lamps : m_launchShadowSizes.point,
-                                             lamps != 0 ? lamps : m_launchShadowSizes.spot});
+        sizes = ShadowMapSizes{sun != 0 ? sun : m_launchShadowSizes.sun, lamps != 0 ? lamps : m_launchShadowSizes.point,
+                               lamps != 0 ? lamps : m_launchShadowSizes.spot};
+        asked = true;
     }
+    if (asked) replaceShadowMaps(sizes, budget);
     m_shadowDistanceCap = control.DistanceCap();
     control.Publish(GetShadowMapSizes());
     control.PublishBudget(m_shadowBudget);
@@ -2173,13 +2205,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // PASS 0b: Cube shadow maps, six faces per shadow-casting point light
     // ---------------------------------------------------------------------
     //
-    // Every slot is visited, not only the ones a light claimed or the budget allows. An unrendered
+    // Every map there is is visited, not only the ones a light claimed or the budget allows. An unrendered
     // slot keeps the layout it was created with while its descriptor says it
     // is ready to sample - and since the cubes are one descriptor array, a
     // single untouched one is enough to make the whole array invalid. Clearing
     // it also discards whatever a previous frame left there, which would
     // otherwise be a shadow cast by a light that has stopped casting.
-    for (uint32_t slot = 0; slot < PointShadow::kMaxShadowCasters; ++slot) {
+    for (uint32_t slot = 0; slot < m_pointShadowMap->CasterCount(); ++slot) {
         const PointShadowCaster* caster = nullptr;
         for (const PointShadowCaster& candidate : m_pointShadowCasters) {
             if (candidate.slot == slot) { caster = &candidate; break; }
@@ -2251,7 +2283,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // PASS 0c: Spot light shadow maps, one frustum each
     // ---------------------------------------------------------------------
     // Every layer, for the same reason as the cubes above.
-    for (uint32_t slot = 0; slot < SpotLight::kMaxShadowCasters; ++slot) {
+    for (uint32_t slot = 0; slot < m_spotShadowMap->GetLayerCount(); ++slot) {
         const SpotShadowCaster* spot = nullptr;
         for (const SpotShadowCaster& candidate : m_spotShadowCasters) {
             if (candidate.slot == slot) { spot = &candidate; break; }

@@ -571,7 +571,10 @@ they are swapped, bindings 1, 3 and 4 are written again and the shadow cache for
 **How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default (the capacity, what the scene shader reads) and
 clamped to it: the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
 given in `SelectLights` order, so a lamp past the number simply does not cast; a map left past the budget is cleared once and its passes are not counted
-as saved. The frame has `ShadowSettings::PassCount(budget)` depth passes (four cascades, six a point lamp, one a spot lamp; 18 by default), which is
+as saved. The lamps' maps are made for the budget (step 4): one cube and one layer of the spot array (a 2D_ARRAY view even of one, which is what the
+shader declares) per lamp that may cast, and one of the smallest size where none may, since the shader's descriptors must name an image; the elements of
+its cube array past the cubes there are name the first. A budget raised past that room replaces them as a change of size does, one lowered keeps them.
+`ShadowSettings::MemoryBytes(sizes, budget)` is the figure: 120 MiB at the default, 92 at one and one, 64 at none. The frame has `ShadowSettings::PassCount(budget)` depth passes (four cascades, six a point lamp, one a spot lamp; 18 by default), which is
 what the statistics panel says "of".
 What filters a shadow does not all scale with its size: the sun's and the spot lamps' 3x3 PCF steps by one texel (`textureSize`) and the sun's
 normal offset follows its texel, so their soft edge shrinks in world units as the map grows; the point lamps' five taps have a fixed angular
