@@ -104,6 +104,13 @@ public:
     static std::optional<glm::mat4> JointWorld(entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
                                                int joint, const glm::mat4& offset = glm::mat4(1.0f));
 
+    // The same two for a LAYER, which holds no library: the rigs are the ones the app published in the registry's context. Nothing where
+    // none are published (a headless host poses nothing).
+    static std::optional<glm::mat4> JointWorld(entt::registry& registry, entt::entity entity, const std::string& joint,
+                                               const glm::mat4& offset = glm::mat4(1.0f));
+    static std::optional<glm::mat4> JointWorld(entt::registry& registry, entt::entity entity, int joint,
+                                               const glm::mat4& offset = glm::mat4(1.0f));
+
     // Where an entity that rides a socket, or hangs under one that does, is placed by it at the last evaluated pose: what the next Apply
     // would write for it if the pose did not move. Nothing for an entity that rides none, or whose socket cannot be placed: the transform
     // pass's answer holds. The particle system asks, so an emitter at a muzzle spawns at the muzzle.

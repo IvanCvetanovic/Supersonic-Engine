@@ -238,6 +238,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     audioOptions.headless = options.noAudio;
     m_audioEngine = std::make_unique<AudioEngine>(audioOptions);
     m_animationLibrary = std::make_unique<AnimationLibrary>();
+    // For a layer that asks where a joint is (SocketSystem::JointWorld): it holds no library of its own.
+    m_registry.ctx().insert_or_assign<const AnimationLibrary*>(m_animationLibrary.get());
     m_materialLibrary = std::make_unique<MaterialLibrary>();
 
     // So saving a material from the inspector does not read itself back as an
@@ -936,6 +938,7 @@ SupersonicApp::~SupersonicApp() {
     m_windowControl.reset();
     m_window.reset();
     m_audioEngine.reset();
+    m_registry.ctx().erase<const AnimationLibrary*>();
     m_animationLibrary.reset();
     m_materialLibrary.reset();
 

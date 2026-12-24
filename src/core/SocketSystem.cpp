@@ -162,6 +162,12 @@ std::optional<glm::mat4> jointWorldOf(const entt::registry& registry, const Anim
     return world;
 }
 
+// The rigs the app published for its layers (const AnimationLibrary* in the registry's context), or none.
+const AnimationLibrary* publishedRigs(const entt::registry& registry) {
+    const AnimationLibrary* const* library = registry.ctx().find<const AnimationLibrary*>();
+    return library != nullptr ? *library : nullptr;
+}
+
 } // namespace
 
 glm::mat4 SocketSystem::OffsetMatrix(const BoneAttachComponent& attach) {
@@ -353,6 +359,17 @@ SocketResult SocketSystem::Apply(entt::registry& registry, const AnimationLibrar
         }
     }
     return result;
+}
+
+std::optional<glm::mat4> SocketSystem::JointWorld(entt::registry& registry, entt::entity entity, const std::string& joint,
+                                                  const glm::mat4& offset) {
+    const AnimationLibrary* const library = publishedRigs(registry);
+    return library != nullptr ? JointWorld(registry, *library, entity, joint, offset) : std::nullopt;
+}
+
+std::optional<glm::mat4> SocketSystem::JointWorld(entt::registry& registry, entt::entity entity, int joint, const glm::mat4& offset) {
+    const AnimationLibrary* const library = publishedRigs(registry);
+    return library != nullptr ? JointWorld(registry, *library, entity, joint, offset) : std::nullopt;
 }
 
 std::optional<glm::mat4> SocketSystem::JointWorld(entt::registry& registry, const AnimationLibrary& library, entt::entity entity,

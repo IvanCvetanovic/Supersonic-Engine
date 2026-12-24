@@ -115,7 +115,8 @@ Level:      Behaviour (an emitter that rides a `BoneAttach` or hangs under one n
 Changed:    An emitter that is a socket prop, or a child of one, takes its spawn origin (and, for a shape or a direction, its orientation) from the joint at the last evaluated pose, so one frame behind, instead
             of from its own transforms (which put it nowhere near the joint). `SocketSystem::JointWorld(registry, library, entity, joint, offset)` answers where a joint of a skinned entity is as a
             layer asks it (FRAME scope, one frame behind; a socket the entity itself rides included; nothing for a switched-off entity, a rig with no pose yet or a joint that is not there, which is
-            logged once). It is never an input to a tick, a hash or a hit. A light on a socket prop already followed the joint (it reads the world matrix the socket pass writes) and still does.
+            logged once). A layer calls `JointWorld(registry, entity, joint, offset)`: the app now publishes its rigs (`const AnimationLibrary*`) in the registry's context, and where none are published
+            (a headless host) the answer is nothing. It is never an input to a tick, a hash or a hit. A light on a socket prop already followed the joint (it reads the world matrix the socket pass writes) and still does.
 Affects:    A game that has an emitter on a socket. One that offset the emitter by hand to make up for the gap now gets the offset twice (the joint, then the offset), and removes it.
             A game that calls `ParticleSystem::Update` itself and passes no library sees no change. Every emitter that rides no socket is placed as it was, to the bit.
 To do:      Remove a hand offset on an emitter under a socket prop.

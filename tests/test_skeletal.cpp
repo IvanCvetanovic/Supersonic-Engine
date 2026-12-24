@@ -3111,6 +3111,25 @@ static void testAnOverrideIsNotStateAndIsNotSaved() {
     CHECK_MSG(t.w.registry.storage<JointOverrideComponent>().size() == 0u, "and gone after a Stop");
 }
 
+static void testALayerAsksWithoutHoldingTheRigs() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(3.0f, 0.0f, 0.0f), 0.2f, "Bend", 0.8f);
+    frameUpToSockets(w);
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, character, "Upper"), "with no rigs published there is no answer");
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, character, 1), "by name or by number");
+    w.registry.ctx().insert_or_assign<const AnimationLibrary*>(&w.library);
+    const glm::mat4 offset = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.3f, 0.0f));
+    const auto byName = SocketSystem::JointWorld(w.registry, character, "Upper", offset);
+    const auto explicitly = SocketSystem::JointWorld(w.registry, w.library, character, "Upper", offset);
+    CHECK_MSG(byName && explicitly && matBits(*byName, *explicitly), "published, a layer gets the same answer");
+    const auto byIndex = SocketSystem::JointWorld(w.registry, character, 1, offset);
+    CHECK_MSG(byIndex && byName && matBits(*byIndex, *byName), "by number too");
+    const auto plain = SocketSystem::JointWorld(w.registry, character, "Upper");
+    CHECK_MSG(plain && byName && !matNear(*plain, *byName, 1e-2f), "the offset is read");
+    w.registry.ctx().insert_or_assign<const AnimationLibrary*>(nullptr);
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, character, "Upper"), "and a null one is none");
+}
+
 static void runTests() {
     testAModelWithClipsIsGivenSomethingToPlayThemWith();
     testAMeshWithNoRigIsLeftAlone();
@@ -3189,6 +3208,7 @@ static void runTests() {
     testAnEmitterOnASocketTakesTheJointsOrientationToo();
     testAnEmitterThatRidesNoSocketIsPlacedAsItWas();
     testALightOnASocketIsWhereTheSocketPutsIt();
+    testALayerAsksWithoutHoldingTheRigs();
     testASocketOnASocketAndACycleOfThemAreAnswered();
     testNoOverrideAndAnEmptyOneAreTheClipBitForBit();
     testAnAdditiveTurnMovesTheJointAndItsChildrenAndNotItsParent();
@@ -3200,5 +3220,5 @@ static void runTests() {
 }
 
 // HK2 step 1: the start phase and keep-phase cases add twenty-two, 465 to 487; step 2: the joint query and the socket emitter add thirty-seven, 487 to 524; step 3: the overrides add
-// fifty-four, 524 to 578.
-TEST_MAIN("test_skeletal", 578)
+// fifty-four, 524 to 578; a layer asking through the published rigs adds six, 578 to 584.
+TEST_MAIN("test_skeletal", 584)
