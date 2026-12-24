@@ -3260,6 +3260,40 @@ static void testAWorldSpaceLabelSurvivesASaveAndALoad() {
     CHECK_MSG(plainText.find(expectedBlock) != std::string::npos, "the UIText block of a screen-space label is the bytes it always was: " + plainText);
 }
 
+// HK15: an image may fill the width or the height, as a panel does. The keys are written only when true, so a scene without them saves byte for byte as it did.
+static void testAUiImageKeepsItsFillOnlyWhenItHasOne() {
+    entt::registry registry;
+    const auto add = [&](const char* name, bool width, bool height) {
+        const auto entity = registry.create();
+        registry.emplace<TagComponent>(entity, name);
+        auto& image = registry.emplace<UIImageComponent>(entity);
+        image.fillWidth = width;
+        image.fillHeight = height;
+        return entity;
+    };
+    add("Plain", false, false);
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("\"UIImage\"") != std::string::npos, "the premise: the image is written");
+    CHECK_MSG(plain.find("Fill") == std::string::npos, "an image that fills nothing writes neither key: " + plain);
+    entt::registry reread;
+    CHECK(SceneSerializer::DeserializeFromString(reread, plain).ok);
+    CHECK_MSG(SceneSerializer::SerializeToString(reread) == plain, "and round trips byte for byte");
+
+    add("Wide", true, false);
+    add("Tall", false, true);
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, saved).ok);
+    int found = 0;
+    for (auto [e, tag, image] : loaded.view<TagComponent, UIImageComponent>().each()) {
+        const bool width = tag.tag == "Wide";
+        const bool height = tag.tag == "Tall";
+        CHECK_MSG(image.fillWidth == width && image.fillHeight == height, "each image keeps its own two flags: " + tag.tag);
+        ++found;
+    }
+    CHECK_MSG(found == 3, "all three came back");
+}
+
 // S13: a HUD image is a saved component. Its path is written as an asset reference (path and identity), its authored fields as numbers, its derived size
 // never (a zero texture size is not written), and the runtime handle and any filter never: how the file is sampled is its .meta's.
 static void testAUiImageKeepsItsPathAndSlices() {
@@ -5508,6 +5542,7 @@ static void runTests() {
     testAFontNameIsSavedOnlyWhenNamed();
     testBlocksGameIsSavedOnlyWhenItIsNotTheDefault();
     testAUiImageKeepsItsPathAndSlices();
+    testAUiImageKeepsItsFillOnlyWhenItHasOne();
     // S14.
     testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
     testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad();
@@ -5538,4 +5573,4 @@ static void runTests() {
 // (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
 // (Wave 4 integration: S20 steps 1 to 3 added 14 checks to the 1446 the base counted and S19 added 67, so the two together are 1446 + 14 + 67 = 1527, measured on the merged tree.)
 // HK18: the low-pass key adds seven, 1527 to 1534.
-TEST_MAIN("test_serialize", 1534)
+TEST_MAIN("test_serialize", 1543)

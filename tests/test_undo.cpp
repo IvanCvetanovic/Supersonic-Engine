@@ -1250,6 +1250,7 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         crest.size = glm::vec2(96.0f, 48.0f);
         crest.border = UIImageComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
         crest.textureSize = glm::vec2(32.0f, 32.0f);
+        crest.fillWidth = true;   // HK15
         crest.tint = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
         crest.texture = 99;   // a runtime handle: not part of the entity's saved state
     }
@@ -1294,8 +1295,8 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         CHECK_MSG(crest != nullptr, when + ": the image is there");
         if (crest == nullptr) return;
         CHECK_MSG(crest->path == "assets/ui/crest.png" && crest->size == glm::vec2(96.0f, 48.0f) && crest->border.left == 4.0f && crest->textureSize == glm::vec2(32.0f, 32.0f) &&
-                      crest->tint == glm::vec4(1.0f, 0.5f, 0.25f, 1.0f),
-                  when + ": the image keeps its path, size, border, texture size and tint");
+                      crest->tint == glm::vec4(1.0f, 0.5f, 0.25f, 1.0f) && crest->fillWidth && !crest->fillHeight,
+                  when + ": the image keeps its path, size, border, texture size, tint and fill");
     };
     check("before the undo");
     CHECK(history.Undo(registry));

@@ -765,8 +765,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         const ClipScope clip(draw, stacked, entity);
 
-        const UIRect rect = placedRect(stacked, entity, image.anchor, image.offset,
-                                       image.size, gameRect, scale);
+        // HK15: filled before the UVs and the tint, exactly as a panel is. The rectangle is stretched and the picture's coordinates are not, so a nine-slice
+        // keeps its corners and a plain image stretches with its box.
+        const UIRect rect = UICanvas::Stretch(placedRect(stacked, entity, image.anchor, image.offset, image.size, gameRect, scale),
+                                              gameRect, image.fillWidth, image.fillHeight);
 
         // Rounded needs the rounded overload, and ImGui only offers that one
         // without UVs - so a rounded image shows the whole texture. Said here

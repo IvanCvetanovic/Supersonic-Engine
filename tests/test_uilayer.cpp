@@ -1352,6 +1352,39 @@ bool hasUv(const ImageDraw& draw, float u, float v) {
     return false;
 }
 
+// HK15: a fill image. Draws one image with the handle 0x1234 on a screen of the given size, and the rectangle and UVs its vertices cover.
+struct DrawnBox {
+    float minX{1e9f}, minY{1e9f}, maxX{-1e9f}, maxY{-1e9f};
+    float minU{1e9f}, minV{1e9f}, maxU{-1e9f}, maxV{-1e9f};
+    int quads{0};
+};
+
+DrawnBox drawImageBox(entt::registry& registry, const glm::vec2& screenSize) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(screenSize.x, screenSize.y));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(-4000.0f);
+    UISystem::Render(registry, UIRect{glm::vec2(0.0f), screenSize}, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+    const ImageDraw draw = imageDrawnWith(static_cast<ImTextureID>(0x1234));
+    DrawnBox box;
+    box.quads = draw.quads;
+    for (const ImDrawVert& v : draw.vertices) {
+        box.minX = std::min(box.minX, v.pos.x);
+        box.maxX = std::max(box.maxX, v.pos.x);
+        box.minY = std::min(box.minY, v.pos.y);
+        box.maxY = std::max(box.maxY, v.pos.y);
+        box.minU = std::min(box.minU, v.uv.x);
+        box.maxU = std::max(box.maxU, v.uv.x);
+        box.minV = std::min(box.minV, v.uv.y);
+        box.maxV = std::max(box.maxV, v.uv.y);
+    }
+    return box;
+}
+
 } // namespace
 
 static void testAnImageByPathUsesTheResolverAndItsSize() {
@@ -2867,6 +2900,62 @@ static void testAHiddenHudLaysNothingOutBeforeTheTick() {
     ImGui::EndFrame();
 }
 
+// HK15: an image may fill the width or the height of the game's rectangle, as a panel does, at any aspect, and the picture is stretched by the rectangle, never by
+// its coordinates: the UVs stay the authored ones.
+static void testAFillImageCoversTheGameRectangle() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = registry.create();
+    auto& image = registry.emplace<UIImageComponent>(entity);
+    image.texture = 0x1234;
+    image.anchor = UIAnchor::TopLeft;
+    image.offset = glm::vec2(100.0f, 200.0f);
+    image.size = glm::vec2(64.0f, 32.0f);
+    image.uvMin = glm::vec2(0.25f, 0.125f);
+    image.uvMax = glm::vec2(0.75f, 0.875f);
+
+    const glm::vec2 wide(2560.0f, 1080.0f);
+    const DrawnBox plain = drawImageBox(registry, wide);
+    CHECK_NEAR(plain.minX, 100.0f);
+    CHECK_NEAR(plain.maxX, 164.0f);
+    CHECK_NEAR(plain.minY, 200.0f);
+    CHECK_NEAR(plain.maxY, 232.0f);
+
+    image.fillWidth = true;
+    for (const glm::vec2 screen : {glm::vec2(2560.0f, 1080.0f), glm::vec2(1440.0f, 1080.0f)}) {
+        const DrawnBox filled = drawImageBox(registry, screen);
+        CHECK_NEAR(filled.minX, 0.0f);
+        CHECK_NEAR(filled.maxX, screen.x);
+        CHECK_NEAR(filled.minY, 200.0f);   // only the width was filled
+        CHECK_NEAR(filled.maxY, 232.0f);
+        CHECK_MSG(filled.quads == 1, "one quad");
+        CHECK_NEAR(filled.minU, 0.25f);
+        CHECK_NEAR(filled.maxU, 0.75f);
+        CHECK_NEAR(filled.minV, 0.125f);
+        CHECK_NEAR(filled.maxV, 0.875f);
+    }
+
+    image.fillWidth = false;
+    image.fillHeight = true;
+    const DrawnBox tall = drawImageBox(registry, wide);
+    CHECK_NEAR(tall.minY, 0.0f);
+    CHECK_NEAR(tall.maxY, 1080.0f);
+    CHECK_NEAR(tall.minX, 100.0f);
+    CHECK_NEAR(tall.maxX, 164.0f);
+
+    // A nine-slice fills the same way, its corners the same size and the same coordinates whatever the width.
+    image.fillHeight = false;
+    image.fillWidth = true;
+    image.uvMin = glm::vec2(0.0f);
+    image.uvMax = glm::vec2(1.0f);
+    image.border = UIImageComponent::Border{8.0f, 8.0f, 8.0f, 8.0f};
+    image.textureSize = glm::vec2(64.0f, 64.0f);
+    const DrawnBox sliced = drawImageBox(registry, wide);
+    CHECK_MSG(sliced.quads == 9, "nine patches");
+    CHECK_NEAR(sliced.minX, 0.0f);
+    CHECK_NEAR(sliced.maxX, 2560.0f);
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -2939,7 +3028,8 @@ static void runTests() {
     // HK15: a hidden HUD.
     testAHiddenHudAddsNothingToTheFrameAndShownItIsWhatItWas();
     testAHiddenHudLaysNothingOutBeforeTheTick();
+    testAFillImageCoversTheGameRectangle();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 256)
+TEST_MAIN("test_uilayer", 285)

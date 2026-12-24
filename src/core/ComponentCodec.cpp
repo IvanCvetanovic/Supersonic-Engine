@@ -941,6 +941,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
             out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
         }
+        // HK15: only when true, so a scene that fills nothing saves byte for byte as before.
+        if (image->fillWidth) out << indent << "  \"FillWidth\": true,\n";
+        if (image->fillHeight) out << indent << "  \"FillHeight\": true,\n";
         out << indent << "  \"Visible\": " << (image->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -1859,6 +1862,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         }
         image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
         image.visible = im["Visible"].AsBool(true);
+        image.fillWidth = im["FillWidth"].AsBool(false);
+        image.fillHeight = im["FillHeight"].AsBool(false);
     }
 
     if (node.Has("UIOrder")) {

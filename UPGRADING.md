@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A HUD image can fill the width or the height    HK15 step 2, 24 December 2026
+Level:      Data (additive: the scene keys `FillWidth` and `FillHeight` on `UIImage`, written only when true) and Compile (`UIImageComponent::fillWidth`, `fillHeight`, appended)
+Changed:    An image may be stretched to the game rectangle's whole width or height, as a panel may: the rectangle is stretched (before the UVs and the tint, so a nine-slice keeps its corners
+            and a plain picture stretches with its box), never the picture's coordinates.
+Affects:    Nothing that does not set it. A scene without the keys loads, draws and saves byte for byte as before; an older engine reading a newer scene ignores them.
+To do:      Nothing. In the inspector: "Fill Width" and "Fill Height" on a HUD Image.
+Fallout:    none.
+Migrator:   none.
+Switch:     both flags false.
+Verified:   `test_serialize` (the keys only when true, round trip), `test_undo`, `test_uilayer` (the drawn box at two aspect ratios, the UVs, a nine-slice).
+
 ### The HUD can be hidden with one flag    HK15 step 1, 24 December 2026
 Level:      Additive (Compile: `UICanvas::UIHudSettings` and `UICanvas::HudVisible`, both in `core/UICanvas.hpp`)
 Changed:    A game's layer can hide the scene's HUD: `registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false})`. While it is false nothing of the UI components is drawn, no button, toggle, slider or

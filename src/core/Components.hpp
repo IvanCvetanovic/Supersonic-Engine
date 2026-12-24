@@ -2871,6 +2871,11 @@ struct UIImageComponent {
     // axes is an authored override and wins, for either kind of image. (For a generated image, which has no file to ask, a zero on either axis still means no slicing.)
     glm::vec2 textureSize{0.0f, 0.0f};
 
+    // HK15: stretched to the game rectangle's whole width or height, as UIPanelComponent's two flags do (UICanvas::Stretch), before the UVs and the tint:
+    // a background bar or a full-screen picture at any aspect. The rectangle is what stretches, never the picture's coordinates.
+    bool fillWidth{false};
+    bool fillHeight{false};
+
     bool visible{true};
 };
 

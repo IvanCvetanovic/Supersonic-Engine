@@ -2747,6 +2747,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             drawAnchorCombo("Anchor##image", image.anchor);
             ImGui::DragFloat2("Offset##image", glm::value_ptr(image.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat2("Size##image", glm::value_ptr(image.size), 1.0f, 0.0f, 8000.0f);
+            ImGui::Checkbox("Fill Width##image", &image.fillWidth);
+            ImGui::SameLine();
+            ImGui::Checkbox("Fill Height##image", &image.fillHeight);
             ImGui::DragFloat2("UV Min##image", glm::value_ptr(image.uvMin), 0.005f, 0.0f, 1.0f);
             ImGui::DragFloat2("UV Max##image", glm::value_ptr(image.uvMax), 0.005f, 0.0f, 1.0f);
             ImGui::ColorEdit4("Tint##image", glm::value_ptr(image.tint));
