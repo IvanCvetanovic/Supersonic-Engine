@@ -4,6 +4,11 @@
 //   audio_listen_host <file> [--headless]
 //   audio_listen_host battle [--headless] [--ceiling <x>] [--limiter-release <s>] [--depth <x>] [--attack <s>] [--hold <s>] [--duck-release <s>] [speech [music]]
 //   audio_listen_host stream <file.ogg|mp3|flac> [--headless] [--whole] [--seconds <s>]
+//   audio_listen_host walk [--headless] [--lowpass <hz>] [file]
+//
+// `walk` (card HK18) is for muffling with distance: a looping clatter (or `file`) starts beside the listener, walks 35 m away and comes back, twice, over 12 s each
+// time, the first time only quieter (no filter) and the second time with AudioSourceComponent::lowPassAtMaxHz (800 unless `--lowpass`). A line a second says the
+// distance and the cutoff (and, headless, the loudness of what was rendered). The question for the ears is whether the second one sounds FAR and not only quiet.
 //
 // `stream` (card HK19) loops a long track streamed from its file for ten minutes (or `--seconds`), says how long the Play took and how much the engine holds
 // decoded, and prints the position and the count of underruns every 30 s. `--whole` plays it decoded whole instead, for the two numbers to compare. Exit 1
@@ -33,6 +38,7 @@
 // Built with the suites and not one: the person at the keyboard runs it (docs/planning/2026-12-12-s11-local-handoff.md, step 6).
 
 #include "core/AudioEngine.hpp"
+#include "core/AudioSystem.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -177,6 +183,64 @@ int battle(AudioEngine& engine, bool headless, const BattleOptions& options) {
     return 0;
 }
 
+// The `walk` mode: see the top of the file. AudioSystem::Update moves the sound, as it does in a game.
+int walk(AudioEngine& engine, bool headless, const std::string& file, float atMax) {
+    std::string clip = file;
+    if (clip.empty()) {
+        // Noise bursts that die away, five a second: the broad, sharp sound a distance takes the edge off.
+        uint32_t state = 7u;
+        clip = "walk:clatter";
+        engine.AddClip(clip, generated(2.0, [&state](double t) {
+                           state = state * 1664525u + 1013904223u;
+                           const float noise = static_cast<float>(static_cast<int32_t>(state >> 16) - 32768) / 32768.0f;
+                           return static_cast<float>(0.6 * noise * std::exp(-25.0 * std::fmod(t, 0.2)));
+                       }));
+    }
+    for (int round = 0; round < 2; ++round) {
+        const float cutoff = round == 0 ? 0.0f : atMax;
+        std::printf(round == 0 ? "1. walking away, no filter (quieter only)\n" : "2. the same with lowPassAtMaxHz = %.0f (muffled as it goes)\n",
+                    static_cast<double>(cutoff));
+        entt::registry registry;
+        const entt::entity ears = registry.create();
+        registry.emplace<TransformComponent>(ears);
+        registry.emplace<AudioListenerComponent>(ears);
+        const entt::entity source = registry.create();
+        registry.emplace<TransformComponent>(source);
+        auto& component = registry.emplace<AudioSourceComponent>(source);
+        component.soundFile = clip;
+        component.lowPassAtMaxHz = cutoff;
+        std::vector<float> block(480 * 2);
+        double energy = 0.0;
+        for (int step = 0; step <= 1200; ++step) {
+            // Out to 35 m over six seconds and back over the other six.
+            const float t = static_cast<float>(step) / 600.0f;
+            const float distance = 1.0f + 34.0f * (t <= 1.0f ? t : 2.0f - t);
+            registry.get<TransformComponent>(source).position = glm::vec3(0.0f, 0.0f, -distance);
+            AudioSystem::Update(registry, engine, 0.01f);
+            if (headless) {
+                engine.PumpHeadless(480, block.data());
+                for (const float v : block) energy += static_cast<double>(v) * v;
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            if (step % 100 != 0) continue;
+            const auto& heard = registry.get<AudioSourceComponent>(source);
+            const AudioSpatialResult now = AudioSystem::ComputeSpatial(AudioSystem::FindListener(registry), registry.get<TransformComponent>(source).position,
+                                                                       heard.spatialBlend, heard.rolloff, heard.rolloffFactor, heard.referenceDistance,
+                                                                       heard.maxDistance, heard.lowPassAtMaxHz);
+            std::printf("t = %4.1f s  %5.1f m  cutoff %7.0f Hz", step / 100.0, static_cast<double>(distance), static_cast<double>(now.lowPassHz));
+            if (headless) {
+                std::printf("  rms %.5f", std::sqrt(energy / (step == 0 ? 960.0 : 96000.0)));
+                energy = 0.0;
+            }
+            std::printf("\n");
+        }
+        engine.Stop(registry.get<AudioSourceComponent>(source).voice);
+    }
+    std::printf("done\n");
+    return 0;
+}
+
 // The `stream` mode: see the top of the file.
 int longRun(AudioEngine& engine, bool headless, const std::string& file, bool whole, int seconds) {
     AudioPlayParams params;
@@ -226,10 +290,12 @@ int main(int argc, char** argv) {
         bool usage = false;
         const bool fight = argc > 1 && std::strcmp(argv[1], "battle") == 0;
         const bool stream = argc > 1 && std::strcmp(argv[1], "stream") == 0;
+        const bool walking = argc > 1 && std::strcmp(argv[1], "walk") == 0;
+        float lowPass = 800.0f;
         bool whole = false;
         int seconds = 600;
         BattleOptions battleOptions;
-        for (int i = fight || stream ? 2 : 1; i < argc; ++i) {
+        for (int i = fight || stream || walking ? 2 : 1; i < argc; ++i) {
             if (stream && std::strcmp(argv[i], "--whole") == 0) {
                 whole = true;
                 continue;
@@ -239,6 +305,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             float* number = nullptr;
+            if (walking && std::strcmp(argv[i], "--lowpass") == 0) number = &lowPass;
             if (fight) {
                 if (std::strcmp(argv[i], "--ceiling") == 0) number = &battleOptions.ceiling;
                 else if (std::strcmp(argv[i], "--limiter-release") == 0) number = &battleOptions.limiterRelease;
@@ -256,9 +323,10 @@ int main(int argc, char** argv) {
             else if (!fight && file.empty()) file = argv[i];
             else usage = true;   // one file too many
         }
-        if ((!fight && file.empty()) || usage) {
+        if ((!fight && !walking && file.empty()) || usage) {
             std::printf("usage: audio_listen_host <file.wav|ogg|mp3|flac> [--headless]\n"
                         "       audio_listen_host stream <file.ogg|mp3|flac> [--headless] [--whole] [--seconds s]\n"
+                        "       audio_listen_host walk [--headless] [--lowpass hz] [file]\n"
                         "       audio_listen_host battle [--headless] [--ceiling x] [--limiter-release s] [--depth x] [--attack s] [--hold s] "
                         "[--duck-release s] [speech [music]]\n");
             return 2;
@@ -275,6 +343,7 @@ int main(int argc, char** argv) {
         }
         if (fight) return battle(engine, headless, battleOptions);
         if (stream) return longRun(engine, headless, file, whole, seconds);
+        if (walking) return walk(engine, headless, file, lowPass);
 
         AudioPlayParams params;
         params.loop = true;

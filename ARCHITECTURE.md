@@ -6101,6 +6101,16 @@ from full volume to 0), and no gain or pan is ever a NaN, for any mix of infinit
 STARTED with; later updates ramp it (the voice core). Still reserved, not done: the forward axis is in the pose and nothing reads it
 (cone attenuation, Doppler, occlusion and reverb zones are not in S10), and `deltaTime` feeds only the headless pump and the retry timer.
 
+**Muffling (HK18).** Each voice has a one-pole low-pass, `y += a (x - y)` with `a = 1 - exp(-2 pi fc / fs)` at the mixer's OUTPUT rate, run
+on the sample after interpolation and before the pan, one state per output channel. It is off until a cutoff is given (`AudioPlayParams::lowPassHz`,
+`AudioEngine::SetVoiceLowPass`; 0, or at or past 0.45 of the rate, is off; below 20 Hz is 20 Hz), and a voice with none is not changed by a bit. A
+new cutoff moves the coefficient over `kRampFrames` frames, indexed by the frame like every ramp, so block splits change nothing; a ramp advances
+while a voice is silent, so it has landed when the voice is heard. A filter starts, and starts again after any frame at a gain of exactly zero (a
+muted voice, a voice the cap silenced), with its state at the sample it finds; a state below 1e-20 is zero, so a decaying tail never sits in the
+subnormals. A source's `lowPassAtMaxHz` closes the cutoff from 20 kHz at `referenceDistance` to that at `maxDistance`, linear in octaves along the
+range the gain uses and scaled by `spatialBlend`, whatever `rolloff` says; `AudioSystem::Update` tells the voice only when the rule is (or was) set,
+so a game's own cutoff on a source without it stays. There is no reverb and no send (the card's step 3 is not built).
+
 Voice lifetime is tied to the entity, not to the sound. `AudioSystem::Attach`
 stores the `AudioEngine*` in the registry context and connects
 `on_destroy<AudioSourceComponent>`, which EnTT fires while the component is
