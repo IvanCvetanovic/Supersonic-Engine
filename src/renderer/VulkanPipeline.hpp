@@ -237,6 +237,12 @@ struct PushConstantData {
     // the low byte's switches.
     static constexpr int32_t kLightShadows2D = 1 << 7;
 
+    // A lit surface whose overlay slot holds its emissive map (HK12): the record's emission is multiplied by that texel. Bits 28 to 30 are the first
+    // above the light mask (core/Components.hpp); HK11 takes 29 and 30. The record says so before the shader can read it: kEmissiveMapSampled says
+    // whether shader.frag samples the map yet, and test_materials holds it to the file, so the commit that adds the GLSL has to change it too.
+    static constexpr int32_t kEmissiveMap = 1 << 28;
+    static constexpr bool kEmissiveMapSampled = false;
+
     // The low byte is switches; the twelve bits above it are a UV transform
     // slot. The packing itself, and the reasons for its shape, are in
     // Components.hpp beside UvTransform - it is a protocol shared with the

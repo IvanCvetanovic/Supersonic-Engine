@@ -92,6 +92,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK12, step 1: a lit material names an emissive map    the commit that carries this entry, 24 December 2026
+Level:      Additive (`MaterialComponent::emissiveTexturePath` and `AssignEmissiveMap`, the scene key `EmissiveTexture`, `RenderableComponent::emissiveMapped`, `PushConstantData::kEmissiveMap`
+            and `kEmissiveMapSampled`)
+Changed:    A lit material may name a picture its emission is multiplied by (written only when set). The engine loads it as colour, puts it in the overlay slot of the material set and sets bit 28 of
+            the draw's flags. THE SHADER DOES NOT SAMPLE IT YET (shader batch W6-1): until then a surface that names a map glows with its colour and strength all over, as it did with none. A lit
+            material that names both a map and an overlay gets one warning line and the map (a lit surface never read the overlay). Unlit materials, sprites, surface-shader draws and
+            meshes with several surfaces ignore it.
+Affects:    nothing at the default. A game whose own surface shader reads the overlay slot of a lit material is unaffected (that draw keeps its overlay).
+To do:      nothing.
+Fallout:    none: the records of `AllPasses`, `MainScene` and the twelve fixtures are pinned and did not move.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_materials`, `test_resourcesync`, `test_assetwatcher`, `test_device`. Game suites not run.
+
 ### HK14, step 7: a sample textured spark effect    the commit that carries this entry, 24 December 2026
 Level:      Additive (new files `assets/prefabs/TexturedSpark.prefab`, `assets/textures/spark.png` and its `.meta`)
 Changed:    `Effects::Play(registry, "assets/prefabs/TexturedSpark.prefab", position)` is a textured, additive, unlit burst that ends itself after a second.

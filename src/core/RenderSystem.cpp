@@ -276,6 +276,13 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
         }
     }
 
+    // The emissive map (HK12), where the sync put it in the overlay slot. Not for a surface of a mesh with several, which draws the file's own maps with
+    // a black overlay: the switch there would multiply the section's glow by nothing. Nor for a surface shader's draw, which the sync gave no map.
+    if (surface == nullptr && surfaceShader == 0) {
+        const auto* renderable = registry.try_get<RenderableComponent>(entity);
+        if (renderable && renderable->emissiveMapped) push.flags |= PushConstantData::kEmissiveMap;
+    }
+
     // LAST of the material's say, after the surface branch too: a 2D sprite
     // repurposes albedoColor, material and emissive, and either branch above
     // writing one of them afterwards would undo its packing. A sprite is a
@@ -302,6 +309,10 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
         push.skinJointCount = static_cast<int32_t>(skin->jointMatrices.size());
     }
     return push;
+}
+
+bool RenderSystem::UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader) {
+    return !material.unlit && surfaceShader == 0 && !material.emissiveTexturePath.empty();
 }
 
 void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstantData& push) {
@@ -580,6 +591,14 @@ uint64_t RenderSystem::ResourceSignature(const MeshComponent* mesh,
         signature = MixSignature(signature, &present, 1);
         signature = MixSignature(signature, material->glossTexturePath.data(),
                                  material->glossTexturePath.size());
+        // And the emissive map (HK12), which takes the overlay slot of a LIT surface: the path selects a texture, and the unlit switch decides whether
+        // it is used. Mixed only when one is named, so a surface without one signs as it always did.
+        if (!material->emissiveTexturePath.empty()) {
+            const unsigned char unlit = material->unlit ? 1 : 0;
+            signature = MixSignature(signature, &present, 1);
+            signature = MixSignature(signature, material->emissiveTexturePath.data(), material->emissiveTexturePath.size());
+            signature = MixSignature(signature, &unlit, 1);
+        }
         // A surface shader is a pipeline the sync resolves for the surface's blend (HK9). Mixed only when one is named, so a
         // surface without one signs as it always did.
         if (!material->surfaceShaderPath.empty()) {
@@ -893,6 +912,18 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
                                         ? textures.GetBlackTexture()
                                         : textures.Acquire(material->overlayTexturePath, decodeColour,
                                                            textures.GetBlackTexture());
+            // An emissive map (HK12) takes that slot on a lit surface, over whatever overlay it names (which a lit surface never read). Colour, and
+            // black when unreadable, so that a missing file adds no glow it never had.
+            renderable.emissiveMapped = UsesEmissiveMap(*material, renderable.surfaceShaderID);
+            if (renderable.emissiveMapped) {
+                static bool warnedOverlayLost = false;
+                if (!material->overlayTexturePath.empty() && !warnedOverlayLost) {
+                    warnedOverlayLost = true;
+                    SUPERSONIC_LOG_WARN("RenderSystem") << "a lit material names both an emissive map and an overlay map; the emissive map takes the slot and the overlay ("
+                                                           << material->overlayTexturePath << ") is not used." << std::endl;
+                }
+                renderable.overlayTextureID = textures.Acquire(material->emissiveTexturePath, decodeColour, textures.GetBlackTexture());
+            }
             // DATA, like the ORM map: a gloss is a multiplier, and a transfer
             // function applied on read would bend it. White when unnamed, so a
             // strength alone is a uniform gloss; black when named and
@@ -908,6 +939,7 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
             renderable.ormTextureID = textures.GetNeutralOrmTexture();
             renderable.overlayTextureID = textures.GetBlackTexture();
             renderable.glossTextureID = textures.GetWhiteTexture();
+            renderable.emissiveMapped = false;
         }
     }
 

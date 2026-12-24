@@ -570,6 +570,10 @@ public:
     // packing; BuildRecord calls it last of the material's say.
     static void ApplySprite2D(const MaterialComponent& material, PushConstantData& push);
 
+    // Whether a draw of `material`, made with the surface shader `surfaceShader` (0 for the stock one), takes the emissive map into its overlay slot
+    // (HK12): a lit material that names one and is drawn by the stock shader. The gather's one rule, and pure so that a suite can hold it.
+    static bool UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader);
+
     // The 128 bytes one draw writes into the instance buffer: the model matrix,
     // the probe, the material (or its defaults), an imported surface when
     // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's

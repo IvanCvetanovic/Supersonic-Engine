@@ -988,6 +988,25 @@ struct MaterialComponent {
     glm::vec3 emissiveColor{0.0f};
     float emissiveStrength{0.0f};
 
+    // Where the surface glows (HK12): a picture, colour like the albedo, that the emission above is multiplied by, texel by texel, so that the glow is
+    // texel x emissiveColor x emissiveStrength and nothing else. Read by LIT surfaces only, and it takes the overlay slot of the material set (no new
+    // sampler): on a lit material that names both, this wins. An unlit material, a sprite included, ignores it, as does a draw made with a surface
+    // shader (which owns its pixel and its overlay slot) and a surface of a mesh with several surfaces (which draws the file's maps). Per entity, like the
+    // overlay, and not on a shared MaterialAsset. The shader samples it from shader batch W6-1 (PushConstantData::kEmissiveMapSampled): until then a
+    // surface that names one glows with the colour and strength alone.
+    std::string emissiveTexturePath;
+
+    // Names the map (empty takes it away). The FIRST map given to a surface whose emission would show nothing turns the colour white and the strength to
+    // one, whichever of the two was zero, since a map beside a black emission shows nothing; a colour or strength already chosen is left alone, and so is
+    // every later replacement. The editor's path box calls it once the shader samples the map.
+    void AssignEmissiveMap(const std::string& path) {
+        const bool first = emissiveTexturePath.empty() && !path.empty();
+        emissiveTexturePath = path;
+        if (!first) return;
+        if (emissiveColor == glm::vec3(0.0f)) emissiveColor = glm::vec3(1.0f);
+        if (emissiveStrength <= 0.0f) emissiveStrength = 1.0f;
+    }
+
     bool transparent{false};
 
     // How the blended pass composites a transparent surface: mixed over what is
@@ -1238,7 +1257,8 @@ struct RenderableComponent {
     uint32_t ormTextureID{2};
 
     // The additive overlay (MaterialComponent::overlayTexturePath), 1x1 black
-    // when the material names none. The literal is TextureRegistry's fifth
+    // when the material names none. A lit material with an emissive map puts
+    // that map here instead (MaterialComponent::emissiveTexturePath). The literal is TextureRegistry's fifth
     // built-in, uploaded after the checker so the three above did not move.
     uint32_t overlayTextureID{4};
 
@@ -1250,6 +1270,10 @@ struct RenderableComponent {
     // SurfaceShaders' id of the material's own shader (MaterialComponent::surfaceShaderPath), as the sync built it: 0 for
     // none, or for one that could not be built. Never saved.
     uint32_t surfaceShaderID{0};
+
+    // Whether the overlay slot above holds the material's emissive map (HK12), as the sync found: it is the record's kEmissiveMap switch, so that the
+    // switch and the picture it reads can never disagree for a frame. Never saved.
+    bool emissiveMapped{false};
 
     bool isVisible{true};
     bool castsShadow{true};

@@ -415,6 +415,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (!mat->glossTexturePath.empty()) {
             writeAssetRef(out, indent, "GlossTexture", mat->glossTexturePath, ",\n");
         }
+        // HK12: only when named, so a scene that never used one saves to the bytes it did.
+        if (!mat->emissiveTexturePath.empty()) {
+            writeAssetRef(out, indent, "EmissiveTexture", mat->emissiveTexturePath, ",\n");
+        }
         // Only when set, like the maps above: a scene that never clamped saves
         // to the bytes it saved before the switch existed.
         if (mat->clampToEdge) {
@@ -1444,6 +1448,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         material.overlayTexturePath = readAssetRef(m, "OverlayTexture");
         // The same for the gloss map: absent is none, a uniform gloss of one.
         material.glossTexturePath = readAssetRef(m, "GlossTexture");
+        // Absent from every scene written before a surface could glow by a picture: none.
+        material.emissiveTexturePath = readAssetRef(m, "EmissiveTexture");
         // Absent from every scene written before the switch, and from every
         // one since that did not set it: each map read with its own wrap.
         material.clampToEdge = m["ClampToEdge"].AsBool(false);

@@ -1073,6 +1073,24 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Emissive Strength", &material.emissiveStrength,
                              0.05f, 0.0f, 50.0f, "%.2f");
 
+            // Where it glows (HK12): a picture the emission above is multiplied by. Lit surfaces only, since an unlit one adds no emission.
+            if (!material.unlit) {
+                std::string mapPath = material.emissiveTexturePath;
+                if (drawImagePathField("Emissive Map", mapPath)) {
+                    // Only once the shader samples the map: before that, turning a black emission white would light the whole surface.
+                    if constexpr (PushConstantData::kEmissiveMapSampled) material.AssignEmissiveMap(mapPath);
+                    else material.emissiveTexturePath = mapPath;
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("The glow is this picture's colour x Emissive x Emissive Strength, texel by texel.\n"
+                                      "It takes the Overlay Map's slot, and is ignored on a surface with a shader of its\n"
+                                      "own and on a mesh with several surfaces (each draws the file's maps).");
+                }
+                if (!material.emissiveTexturePath.empty() && !PushConstantData::kEmissiveMapSampled) {
+                    ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
+                }
+            }
+
             ImGui::Checkbox("Transparent", &material.transparent);
             if (material.transparent) {
                 ImGui::SameLine();
@@ -1176,7 +1194,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Added after everything that multiplies the albedo, and not\n"
                                   "dimmed by the tint: a baked light. Read only by an unlit\n"
-                                  "material drawn as a 2D sprite (sprite2D.enabled).");
+                                  "material drawn as a 2D sprite (sprite2D.enabled). A lit\n"
+                                  "surface with an Emissive Map puts that in this slot.");
             }
 
             // The fifth, for the same reason: saved, so it must be seen.

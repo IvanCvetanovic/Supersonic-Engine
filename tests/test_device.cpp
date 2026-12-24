@@ -618,6 +618,74 @@ static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceF
     f.device->FlushDeferredDestroys();
 }
 
+// HK12: the sync puts a lit surface's emissive map in the overlay slot and says so on the renderable, which the record reads. Which id is in the slot, and
+// whether the switch says so, is what a mistake here would get wrong without any record test noticing: the map is resolved on a real texture registry.
+static void testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshComponent>(entity).primitiveType = "Cube";
+        registry.emplace<RenderableComponent>(entity);
+        registry.emplace<MaterialComponent>(entity);
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        const std::string glow = "assets/textures/uv_grid.png";
+        const std::string other = "assets/textures/floor_tiles.png";
+        const auto sync = [&] { RenderSystem::SyncResources(registry, meshes, textures); };
+        const auto slot = [&] { return registry.get<RenderableComponent>(entity).overlayTextureID; };
+        const auto mapped = [&] { return registry.get<RenderableComponent>(entity).emissiveMapped; };
+        const auto bit = [&] { return (RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f)).flags & PushConstantData::kEmissiveMap) != 0; };
+
+        sync();
+        CHECK_MSG(slot() == textures.GetBlackTexture() && !mapped() && !bit(), "a surface that names neither has black in the slot and no switch");
+
+        auto& material = registry.get<MaterialComponent>(entity);
+        material.emissiveTexturePath = glow;
+        sync();
+        const uint32_t glowID = textures.Acquire(glow, true, textures.GetBlackTexture());
+        CHECK_MSG(glowID != textures.GetBlackTexture(), "the map itself was loaded, so the checks below can tell it from the fallback");
+        CHECK_MSG(slot() == glowID && mapped() && bit(), "a lit surface's map takes the overlay slot, and the record says so");
+
+        // The overlay it also names is not read by a lit surface, so the map wins it.
+        material.overlayTexturePath = other;
+        sync();
+        CHECK_MSG(slot() == glowID, "over the overlay the material names too");
+
+        // Another map is another texture, which the sync only sees because the path is in the signature.
+        material.overlayTexturePath.clear();
+        material.emissiveTexturePath = other;
+        sync();
+        CHECK_MSG(slot() == textures.Acquire(other, true, textures.GetBlackTexture()) && slot() != glowID && mapped(), "a changed path re-resolves");
+
+        // A missing file glows nowhere: the slot holds black, not the checkerboard and not white.
+        material.emissiveTexturePath = "assets/textures/no_such_glow.png";
+        sync();
+        CHECK_MSG(slot() == textures.GetBlackTexture() && mapped() && bit(), "an unreadable map is black");
+
+        // Unlit, the surface adds no emission, so it takes its overlay back and drops the switch.
+        material.emissiveTexturePath = glow;
+        material.overlayTexturePath = other;
+        material.unlit = true;
+        sync();
+        CHECK_MSG(slot() == textures.Acquire(other, true, textures.GetBlackTexture()) && !mapped() && !bit(), "an unlit surface uses its overlay and sets nothing");
+        material.unlit = false;
+        sync();
+        CHECK_MSG(slot() == glowID && mapped(), "lit again, the map is back");
+
+        // With no material at all nothing is left behind.
+        registry.remove<MaterialComponent>(entity);
+        sync();
+        CHECK_MSG(slot() == textures.GetBlackTexture() && !mapped() && !bit(), "a surface that lost its material holds black and no switch");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
 // HK9: A DRAW THAT NAMES NO SURFACE SHADER WRITES THE RECORD IT WROTE BEFORE. The digests were taken with the gather and the record builder as they stood
 // before this item (the builder only moved, out of RenderSystem.cpp's anonymous namespace), over every draw of the two reference scenes, expanded by
 // section as the pass expands them. A digest covers what the material decides (colour, factors, emission, flags, probe, skin); the model matrix is
@@ -1736,6 +1804,7 @@ int main() {
     testAHeightmapTerrainKeepsItsOwnMeshAndHandsBackWhatItDrawsWithoutOne(*fixture);
     testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
     testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
+    testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);

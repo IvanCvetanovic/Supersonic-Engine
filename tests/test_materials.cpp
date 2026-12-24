@@ -2658,6 +2658,139 @@ static void testAnOverlayAndA2DSpriteSurviveASaveAndLoad() {
     cleanup();
 }
 
+// HK12: an emissive map is a switch in the record and a picture in the overlay slot. What the draw asks of the material is this function's.
+static void testOnlyALitMaterialWithAMapUsesItAsAnEmissiveMap() {
+    MaterialComponent material;
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 0), "a material that names no map uses none");
+    material.emissiveTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(RenderSystem::UsesEmissiveMap(material, 0), "a lit material with a map does");
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 3u), "a draw made with a game's surface shader owns its pixel, and its overlay slot");
+
+    material.unlit = true;
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 0), "an unlit material adds no emission, so it has no map for one");
+    material.sprite2D.enabled = true;
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 0), "a sprite ignores it: its overlay slot is the baked light's");
+    material.unlit = false;
+    CHECK_MSG(RenderSystem::UsesEmissiveMap(material, 0), "a sprite block on a lit material draws it lit");
+}
+
+// The switch is one bit of the flags word, set only where the overlay slot holds the map, and nothing else of the record moves.
+static void testAnEmissiveMapIsOneBitOfTheRecord() {
+    CHECK_EQ(PushConstantData::kEmissiveMap, 1 << 28);
+    // Clear of every other use of the word: the eight switches, the UV slot and the 2D light mask.
+    const int32_t switches = PushConstantData::kUnlit | PushConstantData::kSprite2D | PushConstantData::kNormalYDown |
+                             PushConstantData::kPremultiplied | PushConstantData::kVertical2D | PushConstantData::kBakedEye2D |
+                             PushConstantData::kLightAlphaTest2D | PushConstantData::kLightShadows2D;
+    const int32_t everything = PackLightMask(PackUvSlot(switches | PushConstantData::kEmissiveMap, 4095), 0xFF);
+    CHECK_MSG((everything & PushConstantData::kEmissiveMap) != 0 && UnpackUvSlot(everything) == 4095 &&
+                  int(UnpackLightMask(everything)) == 0xFF && (everything & 0xFF) == switches,
+              "the emissive switch, the eight switches, the slot and the mask share the word without touching");
+    CHECK_MSG((PackLightMask(PackUvSlot(switches, 4095), 0xFF) & PushConstantData::kEmissiveMap) == 0, "and none of the others sets it");
+
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Lamp");
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.emissiveColor = glm::vec3(1.0f, 0.5f, 0.25f);
+    material.emissiveStrength = 3.0f;
+    material.emissiveTexturePath = "textures/lamp_glow.png";
+    auto& renderable = registry.emplace<RenderableComponent>(entity);
+    const glm::mat4 model(1.0f);
+
+    // Before the sync has put the map in the overlay slot, the record is the one it always was.
+    const PushConstantData before = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((before.flags & PushConstantData::kEmissiveMap) == 0, "a map the sync has not resolved sets nothing");
+
+    renderable.emissiveMapped = true;
+    PushConstantData mapped = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((mapped.flags & PushConstantData::kEmissiveMap) != 0, "resolved, it sets the switch");
+    CHECK_MSG(glm::vec3(mapped.emissive) == glm::vec3(3.0f, 1.5f, 0.75f), "and the emission in the record is still colour times strength");
+    mapped.flags &= ~PushConstantData::kEmissiveMap;
+    CHECK_MSG(std::memcmp(&mapped, &before, sizeof(mapped)) == 0, "the switch is the only byte it changes");
+
+    // A surface of a mesh with several draws its own maps, and the overlay slot then holds black: the switch there would take the glow away.
+    MeshMaterial section{};
+    section.present = true;
+    section.emissiveColor = glm::vec3(1.0f);
+    section.emissiveStrength = 1.0f;
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, &section).flags & PushConstantData::kEmissiveMap) == 0,
+              "not on a surface of a mesh with several");
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u).flags & PushConstantData::kEmissiveMap) == 0,
+              "nor on a draw made with a game's surface shader");
+}
+
+// The record says the map is there before the shader can read it. The constant says whether shader.frag does, and this holds it to the text of the file,
+// so that the commit that adds the GLSL (batch W6-1) cannot leave the constant behind.
+static void testTheShaderSideOfTheEmissiveMap() {
+    const std::string frag = withoutComments("assets/shaders/shader.frag");
+    const bool declared = frag.find("FLAG_EMISSIVE_MAP") != std::string::npos;
+    CHECK_MSG(declared == PushConstantData::kEmissiveMapSampled, "kEmissiveMapSampled says whether shader.frag samples the map");
+    if (declared) {
+        CHECK_MSG(squeezed(frag).find("const int FLAG_EMISSIVE_MAP = 1 << 28;") != std::string::npos, "and at the same bit");
+    }
+}
+
+// What the inspector does when a map is assigned: a map beside a black emission shows nothing, so the first one turns it white.
+static void testTheFirstMapAssignedTurnsABlackEmissionWhite() {
+    MaterialComponent fresh;
+    fresh.AssignEmissiveMap("a.png");
+    CHECK(fresh.emissiveTexturePath == "a.png");
+    CHECK_MSG(fresh.emissiveColor == glm::vec3(1.0f) && fresh.emissiveStrength == 1.0f, "white at strength one");
+
+    fresh.emissiveColor = glm::vec3(1.0f, 0.0f, 0.0f);
+    fresh.emissiveStrength = 5.0f;
+    fresh.AssignEmissiveMap("b.png");
+    CHECK_MSG(fresh.emissiveTexturePath == "b.png" && fresh.emissiveColor == glm::vec3(1.0f, 0.0f, 0.0f) && fresh.emissiveStrength == 5.0f,
+              "replacing a map keeps what the surface was given since");
+    fresh.AssignEmissiveMap("");
+    CHECK_MSG(fresh.emissiveTexturePath.empty() && fresh.emissiveColor == glm::vec3(1.0f, 0.0f, 0.0f) && fresh.emissiveStrength == 5.0f,
+              "clearing it clears the path alone");
+
+    MaterialComponent authored;
+    authored.emissiveColor = glm::vec3(0.0f, 1.0f, 0.0f);
+    authored.emissiveStrength = 3.0f;
+    authored.AssignEmissiveMap("a.png");
+    CHECK_MSG(authored.emissiveColor == glm::vec3(0.0f, 1.0f, 0.0f) && authored.emissiveStrength == 3.0f, "an emission already chosen is not repainted");
+
+    MaterialComponent off;
+    off.emissiveColor = glm::vec3(0.0f, 1.0f, 0.0f);
+    off.AssignEmissiveMap("a.png");
+    CHECK_MSG(off.emissiveColor == glm::vec3(0.0f, 1.0f, 0.0f) && off.emissiveStrength == 1.0f, "a colour with no strength gets the strength");
+
+    MaterialComponent black;
+    black.emissiveStrength = 2.0f;
+    black.AssignEmissiveMap("a.png");
+    CHECK_MSG(black.emissiveColor == glm::vec3(1.0f) && black.emissiveStrength == 2.0f, "and a black colour with one gets the white");
+}
+
+static void testAnEmissiveMapSurvivesASaveAndLoad() {
+    cleanup();
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Lamp");
+    registry.get<MaterialComponent>(entity).emissiveTexturePath = "assets/textures/uv_grid.png";
+    makeEntity(registry, "Plain");
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    const size_t first = text.find("\"EmissiveTexture\"");
+    CHECK_MSG(first != std::string::npos, "the map was written");
+    CHECK_MSG(text.find("\"EmissiveTexture\"", first + 1) == std::string::npos, "for the material that names one, and no other");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int lamps = 0, plains = 0;
+    for (auto e : loaded.view<TagComponent, MaterialComponent>()) {
+        const auto& m = loaded.get<MaterialComponent>(e);
+        if (loaded.get<TagComponent>(e).tag == "Lamp") lamps += m.emissiveTexturePath == "assets/textures/uv_grid.png" ? 1 : 0;
+        else plains += m.emissiveTexturePath.empty() ? 1 : 0;
+    }
+    CHECK_MSG(lamps == 1 && plains == 1, "and came back, on the one and not the other");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+
+    // A scene that never names one saves to the bytes it saved before there was such a key.
+    registry.get<MaterialComponent>(entity).emissiveTexturePath.clear();
+    CHECK(SceneSerializer::SerializeToString(registry).find("EmissiveTexture") == std::string::npos);
+    cleanup();
+}
+
 static void testAMaterialThatNeverUsedThemWritesNeither() {
     // Omitted at the default, so every scene saved before this saves to the
     // same text - and one saved since, that uses neither, reads as before.
@@ -2728,6 +2861,11 @@ static void runTests() {
     testOnlyABlendedPremultipliedMaterialSaysSo();
     testAnOverlayAndA2DSpriteSurviveASaveAndLoad();
     testAMaterialThatNeverUsedThemWritesNeither();
+    testOnlyALitMaterialWithAMapUsesItAsAnEmissiveMap();
+    testAnEmissiveMapIsOneBitOfTheRecord();
+    testTheShaderSideOfTheEmissiveMap();
+    testTheFirstMapAssignedTurnsABlackEmissionWhite();
+    testAnEmissiveMapSurvivesASaveAndLoad();
     testABlendThisBuildDoesNotKnowMixes();
     testASetDroppedFromTheCacheStillFillsThePool();
     testGivingBackWhatWasNeverTakenChangesNothing();

@@ -29,6 +29,7 @@ namespace Supersonic {
     X(MaterialComponent, ormTexturePath, MaterialComponent, ormTexturePath, Texture, Standard, Data)                  \
     X(MaterialComponent, overlayTexturePath, MaterialComponent, overlayTexturePath, Texture, Bulk, Color)             \
     X(MaterialComponent, glossTexturePath, MaterialComponent, glossTexturePath, Texture, Standard, Data)              \
+    X(MaterialComponent, emissiveTexturePath, MaterialComponent, emissiveTexturePath, Texture, Standard, Color)       \
     X(MaterialComponent, materialPath, MaterialComponent, materialPath, Material, Standard, None)                     \
     X(MaterialComponent, surfaceShaderPath, MaterialComponent, surfaceShaderPath, SurfaceShader, Standard, None)     \
     X(ParticleEmitterComponent, texturePath, ParticleEmitterComponent, texturePath, Texture, Standard, Color)         \

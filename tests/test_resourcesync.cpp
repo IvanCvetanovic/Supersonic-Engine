@@ -268,6 +268,38 @@ static void testTheOverlayIsInTheSignatureToo() {
               "a sprite's light settings are not a resource, so they do not re-resolve it");
 }
 
+static void testTheEmissiveMapIsInTheSignatureToo() {
+    // HK12: the sixth path that selects a texture, into the overlay slot. Missed here, the resolve is skipped and the surface keeps whatever it held.
+    const MeshComponent m = mesh("Quad");
+
+    MaterialComponent none = material("wall.png");
+    MaterialComponent glowing = material("wall.png");
+    glowing.emissiveTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(sig(&m, &none) != sig(&m, &glowing), "gaining an emissive map must re-resolve the entity");
+
+    MaterialComponent other = glowing;
+    other.emissiveTexturePath = "textures/sign_glow.png";
+    CHECK_MSG(sig(&m, &glowing) != sig(&m, &other), "and so must swapping it for another");
+
+    MaterialComponent again = material("wall.png");
+    again.emissiveTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(sig(&m, &glowing) == sig(&m, &again), "an unchanged map must keep its signature");
+
+    // The same file as the overlay is the same slot and another meaning.
+    MaterialComponent asOverlay = material("wall.png");
+    asOverlay.overlayTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(sig(&m, &glowing) != sig(&m, &asOverlay), "the emissive map's path is not the overlay's");
+
+    // Whether the map takes the slot depends on the material being lit, so with a map that switch re-resolves...
+    MaterialComponent unlit = glowing;
+    unlit.unlit = true;
+    CHECK_MSG(sig(&m, &glowing) != sig(&m, &unlit), "a lit surface gone unlit gives the slot back to the overlay");
+    // ...and without one it is what it was, and re-resolves nothing.
+    MaterialComponent unlitPlain = none;
+    unlitPlain.unlit = true;
+    CHECK_MSG(sig(&m, &none) == sig(&m, &unlitPlain), "without a map the unlit switch selects no texture");
+}
+
 static void testTheGlossMapIsInTheSignatureToo() {
     // The fifth path, and one a sprite gains when its definition says <Gloss>.
     // Missed here, the resolve is skipped and the highlight keeps the white
@@ -313,6 +345,7 @@ static void runTests() {
     testThePackedMapIsInTheSignatureToo();
     testTheSceneColourSpaceIsInTheSignature();
     testTheOverlayIsInTheSignatureToo();
+    testTheEmissiveMapIsInTheSignatureToo();
     testTheGlossMapIsInTheSignatureToo();
 }
 
