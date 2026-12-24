@@ -116,6 +116,7 @@ public:
         uint32_t cubeSide;
         uint32_t spotLayers;
         uint32_t spotSide;
+        uint32_t cubeDescriptors;   // the elements of the shader's cube array the descriptor writes cover: all of them, whatever the cubes
     };
     ShadowImageShape GetShadowImageShape() const;
     // How many times the maps have been replaced.

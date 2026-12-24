@@ -2750,6 +2750,8 @@ void testTheLampShadowMapsAreMadeForTheBudget(DeviceFixture& f) {
         const VulkanRenderer::ShadowImageShape shape = renderer.GetShadowImageShape();
         CHECK_MSG(shape.cubes == cubes && shape.cubeSide == cubeSide && shape.spotLayers == layers && shape.spotSide == spotSide,
                   when + ": " + std::to_string(shape.cubes) + " cube(s) of " + std::to_string(shape.cubeSide) + ", " + std::to_string(shape.spotLayers) + " spot layer(s) of " + std::to_string(shape.spotSide));
+        // Every element of the shader's cube array is written whatever the cubes: an unwritten one is undefined behaviour, which validation does not see through a computed index.
+        CHECK_MSG(shape.cubeDescriptors == ShadowSettings::kPointCasters, when + ": " + std::to_string(shape.cubeDescriptors) + " cube descriptor(s) written");
     };
     {
         FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
