@@ -96,6 +96,44 @@ double secondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
+// A PROGRAM TREE THAT IS CANCELLED, held by what it does and never by how long anything took: a loaded machine can freeze a test for seconds at any point of it.
+// child.cmake takes a file lock (held for as long as it lives), says it has started, and waits for a file called `release` that only the test makes, after the cancel;
+// let go, it writes `survived`. So a cancel that reaches the whole tree leaves the lock free and no `survived`, and nothing here has to beat a sleep. parent.cmake runs it,
+// so that only ending the WHOLE tree stops it, and gone.cmake waits for the lock. The counts below are guards against a hang, not allowances: a child nobody ends
+// gives up after at least two minutes, and the lock is waited for as long.
+void writeWaitingTree(const fs::path& folder) {
+    std::ofstream(folder / "child.cmake") << "file(LOCK \"${CMAKE_CURRENT_LIST_DIR}/alive.lock\")\n"
+                                              "file(WRITE \"${CMAKE_CURRENT_LIST_DIR}/started\" \"x\")\n"
+                                              "set(rounds 0)\n"
+                                              "while(NOT EXISTS \"${CMAKE_CURRENT_LIST_DIR}/release\" AND rounds LESS 1200)\n"
+                                              "  execute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 0.1)\n"
+                                              "  math(EXPR rounds \"${rounds} + 1\")\n"
+                                              "endwhile()\n"
+                                              "file(WRITE \"${CMAKE_CURRENT_LIST_DIR}/survived\" \"x\")\n";
+    std::ofstream(folder / "parent.cmake") << "execute_process(COMMAND \"${CMAKE_COMMAND}\" -P \"${CMAKE_CURRENT_LIST_DIR}/child.cmake\")\n";
+    std::ofstream(folder / "gone.cmake") << "file(LOCK \"${CMAKE_CURRENT_LIST_DIR}/alive.lock\" TIMEOUT 120 RESULT_VARIABLE result)\n"
+                                             "if(NOT result STREQUAL \"0\")\n"
+                                             "  message(FATAL_ERROR \"the child still holds the lock: ${result}\")\n"
+                                             "endif()\n";
+}
+
+// Waits for the file the child writes once the tree is up. False when `over` was set first (what would have started it has ended), or after the guard.
+bool waitForStart(const fs::path& folder, const std::atomic<bool>* over = nullptr) {
+    const auto start = std::chrono::steady_clock::now();
+    while (!fs::exists(folder / "started")) {
+        if ((over && over->load()) || secondsSince(start) > 120.0) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+
+// The child is gone (its lock is free). Then it is let go, so that one a broken cancel had left behind ends now rather than at its guard.
+bool endedAndReleased(const fs::path& folder) {
+    const Ran gone = run({kCMake, "-P", "gone.cmake"}, folder);
+    std::ofstream(folder / "release") << "x";
+    return gone.result.started && gone.result.exitCode == 0;
+}
+
 size_t buildLines(Log::Level level, const std::string& needle) {
     size_t found = 0;
     for (const Log::Entry& entry : Log::Snapshot()) {
@@ -141,22 +179,23 @@ static void testBothStreamsArriveAndTheFolderIsTheOneAsked() {
 }
 
 static void testCancellingEndsTheProgramAndEverythingItStarted() {
-    // A parent that runs a child that runs a sleep, then writes a file: the file may never be written, which only ending the WHOLE tree gives.
     const fs::path folder = freshFolder("tree");
-    std::ofstream(folder / "child.cmake") << "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 4)\nfile(WRITE \"${CMAKE_CURRENT_LIST_DIR}/survived\" \"x\")\n";
-    std::ofstream(folder / "parent.cmake") << "execute_process(COMMAND \"${CMAKE_COMMAND}\" -P \"${CMAKE_CURRENT_LIST_DIR}/child.cmake\")\n";
+    writeWaitingTree(folder);
     std::atomic<bool> cancel{false};
-    const auto start = std::chrono::steady_clock::now();
+    std::atomic<bool> over{false};
+    bool wasUp = false;
     std::thread canceller([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        wasUp = waitForStart(folder, &over);
         cancel = true;
     });
     const Ran cancelled = run({kCMake, "-P", "parent.cmake"}, folder, &cancel);
-    const double took = secondsSince(start);
+    const bool askedFirst = cancel.load();
+    over = true;
     canceller.join();
+    CHECK_MSG(wasUp, "the whole tree was running when the cancel was asked for");
+    CHECK_MSG(askedFirst, "and it ended after that, not by itself before");
     CHECK_MSG(cancelled.result.started && cancelled.result.exitCode != 0, "it was started and did not finish");
-    CHECK_MSG(took >= 1.4 && took < 3.9, "and ended soon after the cancel, not with the sleep: " + std::to_string(took) + " s");
-    std::this_thread::sleep_for(std::chrono::duration<double>(took < 6.0 ? 6.0 - took : 0.0));
+    CHECK_MSG(endedAndReleased(folder), "everything it started is gone");
     CHECK_MSG(!fs::exists(folder / "survived"), "nothing it started went on to write");
 }
 
@@ -218,15 +257,18 @@ static void testARebuildRunsOnItsOwnThreadAndSaysWhatItCameTo() {
     rebuild.Wait();
     CHECK_MSG(!rebuild.LastSucceeded() && rebuild.LastResult().find("could not start") != std::string::npos, "and the job says the program could not: " + rebuild.LastResult());
 
+    const fs::path folder = freshFolder("rebuild");
+    writeWaitingTree(folder);
     PluginBuild slow;
-    slow.argv = {kCMake, "-E", "sleep", "30"};
-    const auto start = std::chrono::steady_clock::now();
+    slow.argv = {kCMake, "-P", text(folder / "parent.cmake")};
     {
         ScriptRebuild other;
         CHECK_MSG(other.Start(slow) && other.IsBuilding(), "a long build is running");
+        CHECK_MSG(waitForStart(folder), "and its whole tree is up");
         CHECK_MSG(!other.Start(works), "and a second is refused while it does");
     }
-    CHECK_MSG(secondsSince(start) < 10.0, "destroying it ended the build and did not wait thirty seconds: " + std::to_string(secondsSince(start)));
+    CHECK_MSG(endedAndReleased(folder), "destroying it ended the build and everything it started");
+    CHECK_MSG(!fs::exists(folder / "survived"), "and did not wait for it to finish");
 }
 
 // With --log-level above Info (S29) the streamed output is filtered and only the result line used to show: a failed build's own lines then come out as errors.
@@ -292,4 +334,4 @@ static void runTests() {
     testAFailedBuildsOutputReachesAFilteredLog();
 }
 
-TEST_MAIN("test_platform", 158)
+TEST_MAIN("test_platform", 162)
