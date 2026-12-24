@@ -52,11 +52,13 @@ protected:
 };
 
 // How big a stream's ring is (card HK19): `chunkFrames` decoded at a time, and as many chunks as hold `ringSeconds` of the track. A stream
-// prepares `primeChunks` of them before its voice is heard.
+// prepares `primeChunks` of them before its voice is heard. A loop of `loopKeepSeconds` or less is decoded once and kept beside the ring, so
+// that going round it costs no seek; a longer one is moved back to once each time round.
 struct AudioStreamConfig {
     uint32_t chunkFrames{4096};
     double ringSeconds{2.0};
     uint32_t primeChunks{2};
+    double loopKeepSeconds{10.0};
 };
 
 // ONE STREAM VOICE'S TRACK: a reader and a ring of decoded chunks in PLAY ORDER, which is the order a voice hears the frames, a loop unrolled:
@@ -80,7 +82,7 @@ public:
     uint64_t LoopEnd() const { return m_loopEnd; }
     const std::string& Name() const { return m_name; }
     uint32_t PrimeChunks() const { return m_config.primeChunks; }
-    // What the stream holds in memory: the file and the ring.
+    // What the stream holds in memory: the file, the ring and a short loop once it has one.
     uint64_t BytesHeld() const;
 
     // ---- the consumer (the mixer, under its lock) ----
@@ -120,6 +122,7 @@ private:
     };
 
     bool produceChunk(Chunk& chunk);
+    void keepLoop(uint64_t first, const uint8_t* pcm, size_t frames);
 
     std::unique_ptr<AudioStreamReader> m_reader;   // the producer's
     uint64_t m_length{0};
@@ -149,6 +152,13 @@ private:
     uint64_t m_readerFrame{0};      // where the reader is
     uint64_t m_playPosition{0};     // the play position of the next frame
     Request m_order;
+    // A short loop's frames, kept as they are first read: [m_keptStart, m_keptStart + m_keptFrames) of the loop [m_keptStart, m_keptEnd), and
+    // nothing when the two are equal. It outlives the order that read it, for another in the same loop.
+    std::vector<uint8_t> m_kept;
+    uint64_t m_keptStart{0};
+    uint64_t m_keptEnd{0};
+    uint64_t m_keptFrames{0};
+    std::atomic<uint64_t> m_keptBytes{0};   // the size of m_kept, for BytesHeld
     bool m_ended{false};
     bool m_saidBroken{false};
     std::function<void()> m_produceProbe;

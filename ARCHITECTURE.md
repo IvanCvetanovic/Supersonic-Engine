@@ -6277,6 +6277,9 @@ the whole decode's, so at pitch 1 a stream voice gives the whole clip's samples 
 interpolates its last frame toward the loop's first). Loop points of a stream are whole frames. A .wav, a name already held whole and a file whose length
 cannot be settled are played whole, the last saying so in the log. An MP3 stream is dr_mp3's on every platform, Windows included, where a whole MP3 is
 Media Foundation's. A streamed track is not in the clip cache: `HasClip`, `UnloadClip` and `AudioStats::clipCount` do not see it.
+An MP3 is moved by decoding forward to the frame (from the start when going back), which costs about a quarter of a second five minutes in: a `Play`
+with a late start offset pays it on the calling thread (less than decoding the file whole would), and a move or a loop change on a device is silent
+that long.
 
 TWO SCHEDULERS decode, one per engine. A device engine has ONE thread of its own (`AudioStreamWorker`, not a job of the JobSystem, whose workers a long
 frame can starve), started with the first stream and joined at shutdown, which tops up every ring a chunk at a time and sleeps 10 ms when all are full.
@@ -6289,7 +6292,7 @@ number. A block that finds nothing decoded is silence for that voice, which hold
 |---|---|
 | `Play` (offset, delay, fade-in) | decodes two chunks before the voice exists for the mixer |
 | pause, volume, pitch, pan, group, fades, stop | nothing: the voice's own, as for a clip |
-| loop wrap | nothing: the decoder seeks to the loop start behind the ring, ahead of time |
+| loop wrap | nothing: a loop of ten seconds or less is decoded once and kept beside the ring (`AudioStreamConfig::loopKeepSeconds`), so going round it moves nothing; a longer one is moved back to behind the ring, ahead of time |
 | `SeekVoice`, a loop flag or loop point change | the ring is thrown away and refilled: on a device, silence for the refill |
 | silent or held by the voice cap | keeps decoding under it, so that it comes back where it would be |
 

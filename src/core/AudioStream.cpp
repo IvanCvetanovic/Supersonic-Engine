@@ -251,7 +251,7 @@ AudioStreamSource::AudioStreamSource(std::unique_ptr<AudioStreamReader> reader, 
 }
 
 uint64_t AudioStreamSource::BytesHeld() const {
-    uint64_t held = m_reader->BytesHeld();
+    uint64_t held = m_reader->BytesHeld() + m_keptBytes.load(std::memory_order_relaxed);
     for (const Chunk& chunk : m_slots) held += chunk.pcm.size();
     return held;
 }
@@ -326,6 +326,17 @@ uint32_t AudioStreamSource::Fill(uint32_t maxChunks) {
             }
             m_playPosition = 0;
             m_ended = false;
+            // A loop short enough to keep, and not the one already kept: its frames are kept from the next read of its start.
+            const uint64_t loopFrames = m_order.loopEnd - m_order.loopStart;
+            if (m_order.loop && (m_order.loopStart != m_keptStart || m_order.loopEnd != m_keptEnd)) {
+                const auto most = static_cast<uint64_t>(std::max(m_config.loopKeepSeconds, 0.0) * static_cast<double>(m_header.sampleRate));
+                const bool keep = loopFrames <= most;
+                m_keptStart = keep ? m_order.loopStart : 0;
+                m_keptEnd = keep ? m_order.loopEnd : 0;
+                m_keptFrames = 0;
+                std::vector<uint8_t>(keep ? static_cast<size_t>(loopFrames) * m_reader->BytesPerFrame() : 0).swap(m_kept);
+                m_keptBytes.store(m_kept.size(), std::memory_order_relaxed);
+            }
         }
         if (m_ended) break;
         const uint32_t head = m_head.load(std::memory_order_relaxed);
@@ -352,6 +363,15 @@ bool AudioStreamSource::produceChunk(Chunk& chunk) {
             break;
         }
         const uint64_t limit = m_order.loop ? m_order.loopEnd : m_length;
+        // Out of what is kept of this loop, with the reader left where it is.
+        if (m_order.loop && m_keptEnd > m_keptStart && m_clipFrame >= m_keptStart && m_clipFrame - m_keptStart < m_keptFrames) {
+            const uint64_t offset = m_clipFrame - m_keptStart;
+            const auto have = static_cast<size_t>(std::min<uint64_t>(m_config.chunkFrames - filled, m_keptFrames - offset));
+            std::memcpy(chunk.pcm.data() + filled * bytesPerFrame, m_kept.data() + static_cast<size_t>(offset) * bytesPerFrame, have * bytesPerFrame);
+            filled += static_cast<uint32_t>(have);
+            m_clipFrame += have;
+            continue;
+        }
         if (m_readerFrame != m_clipFrame) {
             if (!m_reader->Seek(m_clipFrame)) {
                 broken = true;
@@ -361,6 +381,7 @@ bool AudioStreamSource::produceChunk(Chunk& chunk) {
         }
         const auto want = static_cast<size_t>(std::min<uint64_t>(m_config.chunkFrames - filled, limit - m_clipFrame));
         const size_t got = m_reader->Read(chunk.pcm.data() + filled * bytesPerFrame, want);
+        if (m_order.loop) keepLoop(m_clipFrame, chunk.pcm.data() + filled * bytesPerFrame, got);
         filled += static_cast<uint32_t>(got);
         m_clipFrame += got;
         m_readerFrame = m_clipFrame;
@@ -386,6 +407,17 @@ bool AudioStreamSource::produceChunk(Chunk& chunk) {
         m_ended = true;
     }
     return !broken;
+}
+
+// Adds to what is kept of the loop whatever `frames` frames read from clip frame `first` hold of the part that comes next.
+void AudioStreamSource::keepLoop(uint64_t first, const uint8_t* pcm, size_t frames) {
+    const uint64_t next = m_keptStart + m_keptFrames;
+    if (next >= m_keptEnd || first > next || first + frames <= next) return;
+    const size_t bytesPerFrame = m_reader->BytesPerFrame();
+    const auto add = static_cast<size_t>(std::min<uint64_t>(first + frames, m_keptEnd) - next);
+    std::memcpy(m_kept.data() + static_cast<size_t>(m_keptFrames) * bytesPerFrame, pcm + static_cast<size_t>(next - first) * bytesPerFrame,
+                add * bytesPerFrame);
+    m_keptFrames += add;
 }
 
 void AudioStreamSource::SetProduceProbeForTest(std::function<void()> probe) {

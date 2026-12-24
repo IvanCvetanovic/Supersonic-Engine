@@ -4382,6 +4382,101 @@ static void testARingHoldsNoMoreThanItsPlacesAndStartsAgainWhenToldTo() {
     CHECK_EQ(source->BytesHeld(), c.bytes.size() + 5u * 1000u * 4u);
 }
 
+// Passes everything to a real reader and counts what it was asked for.
+class CountingReader final : public AudioStreamReader {
+public:
+    explicit CountingReader(std::unique_ptr<AudioStreamReader> inner) : m_inner(std::move(inner)) {
+        m_channels = m_inner->Channels();
+        m_sampleRate = m_inner->SampleRate();
+        m_bits = m_inner->BitsPerSample();
+        m_headerLength = m_inner->HeaderLength();
+    }
+    size_t Read(uint8_t* pcm, size_t frames) override {
+        const size_t got = m_inner->Read(pcm, frames);
+        framesRead += got;
+        return got;
+    }
+    bool Seek(uint64_t frame) override {
+        ++seeks;
+        return m_inner->Seek(frame);
+    }
+    uint64_t framesRead{0};
+    uint32_t seeks{0};
+
+private:
+    std::unique_ptr<AudioStreamReader> m_inner;
+};
+
+// A short loop is decoded once and kept, so that going round costs no seek: an MP3's is a decode from the start of the file, and a short loop late in a
+// long track never caught up.
+static void testAShortLoopOfAStreamIsDecodedOnce() {
+    size_t tried = 0;
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        const uint64_t n = whole.frames();
+        if (n < 400) continue;
+        ++tried;
+        const uint64_t start = n / 2;
+        const uint64_t length = 101;
+        const uint64_t end = start + length;
+        const auto looped = [](uint64_t first, uint64_t from, uint64_t to) {
+            return [first, from, to](uint64_t p) {
+                const uint64_t raw = first + p;
+                return raw < to ? raw : from + (raw - from) % (to - from);
+            };
+        };
+        const auto counting = [&](const AudioStreamConfig& config, CountingReader*& reader) -> std::unique_ptr<AudioStreamSource> {
+            std::string error;
+            auto inner = AudioStreamReader::Open(c.bytes, c.extension, error);
+            CHECK_MSG(inner != nullptr, c.what + ": " + error);
+            if (!inner) return nullptr;
+            auto counted = std::make_unique<CountingReader>(std::move(inner));
+            reader = counted.get();
+            return std::make_unique<AudioStreamSource>(std::move(counted), n, 0, 0, c.what, config);
+        };
+        CountingReader* reader = nullptr;
+        auto source = counting(tinyRing(), reader);
+        if (!source) continue;
+
+        // Through the intro and twenty times round: the file is read up to the loop's end once, and never moved in.
+        source->Restart(0, true, start, end);
+        consume(*source, whole, 0, end + 20 * length, looped(0, start, end), c.what + " kept");
+        CHECK_MSG(reader->framesRead == end && reader->seeks == 0u,
+                  c.what + ": " + std::to_string(reader->framesRead) + " frames read, " + std::to_string(reader->seeks) + " seeks");
+        // Told to start again inside the same loop, it has it all.
+        source->Restart(start + 40, true, start, end);
+        consume(*source, whole, 0, 5 * length, looped(start + 40, start, end), c.what + " kept, started inside");
+        CHECK_MSG(reader->framesRead == end && reader->seeks == 0u, c.what + ": read again after a restart");
+        // Other loop points are another loop: what was kept is not it. Both moved, then only the end (nearer), then only the start.
+        for (const auto& [from, to] : {std::pair{start - 30, end + 7}, std::pair{start - 30, end}, std::pair{start - 10, end}}) {
+            const uint64_t before = reader->framesRead;
+            source->Restart(0, true, from, to);
+            consume(*source, whole, 0, to + 5 * (to - from), looped(0, from, to), c.what + " loop from " + std::to_string(from));
+            // Read once from the file's start to the loop's end, and not again.
+            CHECK_MSG(reader->framesRead - before == to, c.what + " loop from " + std::to_string(from) + ": " + std::to_string(reader->framesRead - before) + " read");
+        }
+
+        // Started inside a loop that is not kept yet: what it starts with is not the whole of it, so the loop is read from its own start the next time.
+        CountingReader* second = nullptr;
+        auto middle = counting(tinyRing(), second);
+        if (!middle) continue;
+        middle->Restart(start + 40, true, start, end);
+        consume(*middle, whole, 0, 20 * length, looped(start + 40, start, end), c.what + " from inside");
+        CHECK_MSG(second->framesRead == (length - 40) + length, c.what + ": " + std::to_string(second->framesRead) + " frames read from inside");
+
+        // A loop longer than what may be kept is read each time round, and gives the same frames.
+        AudioStreamConfig small = tinyRing();
+        small.loopKeepSeconds = (static_cast<double>(length) - 0.5) / static_cast<double>(whole.sampleRate);
+        CountingReader* third = nullptr;
+        auto unkept = counting(small, third);
+        if (!unkept) continue;
+        unkept->Restart(0, true, start, end);
+        consume(*unkept, whole, 0, end + 4 * length, looped(0, start, end), c.what + " too long to keep");
+        CHECK_MSG(third->framesRead >= end + 4 * length, c.what + ": a loop over the limit was kept");
+    }
+    CHECK(tried >= 6u);
+}
+
 // The end of the data is the end of the stream: a length that promised more, a file cut short.
 static void testAStreamThatRunsOutBeforeItsLengthEndsThere() {
     const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
@@ -5068,6 +5163,7 @@ static void runStreamTests() {
     testAStreamReaderSeeksToTheFrameAskedFor();
     testARingGivesThePlayOrderOfAOneShotAndOfALoop();
     testARingHoldsNoMoreThanItsPlacesAndStartsAgainWhenToldTo();
+    testAShortLoopOfAStreamIsDecodedOnce();
     testAStreamThatRunsOutBeforeItsLengthEndsThere();
     testAStreamedVoiceIsTheWholeClipSampleForSample();
     testAStreamedVoiceDoesNotCareHowTheBlocksAreCut();
