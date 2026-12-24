@@ -1706,23 +1706,27 @@ void testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(DeviceFixtur
     };
     const uint32_t left = 13, middle = 32, right = 51;
 
+    // A compact scene set offers no surface shaders (SurfaceShaders::Acquire says so): such a material is drawn with the stock shader and counted.
+    const bool offered = !f.device->UsesCompactSceneSet();
+    const size_t built = offered ? 2u : 0u;
     for (const bool transparent : {false, true}) {
         const std::string label = transparent ? "blended" : "opaque";
         const Image8 picture = scene(good, transparent);
-        CHECK_MSG(isColor(picture, middle, 51, 102, 153), label + ": the shader's colour: " + describePixel(picture, middle, kSize / 2));
+        const bool shaded = offered ? isColor(picture, middle, 51, 102, 153) : isColor(picture, middle, 128, 128, 128);
+        CHECK_MSG(shaded, label + ": the shader's colour, or the stock one where none is offered: " + describePixel(picture, middle, kSize / 2));
         CHECK_MSG(isColor(picture, left, 128, 128, 128) && isColor(picture, right, 128, 128, 128),
                   label + ": the stock quads beside it are the stock colour: " + describePixel(picture, left, kSize / 2) +
                       describePixel(picture, right, kSize / 2));
-        CHECK_EQ(h.Renderer().GetRenderStats().surfaceFallbacks, 0u);
+        CHECK_EQ(h.Renderer().GetRenderStats().surfaceFallbacks, offered ? 0u : 1u);
     }
-    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == 2, "one pipeline a state: opaque and blended");
+    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == built, "one pipeline a state: opaque and blended");
 
     for (const std::string& bad : {dir + "/missing.spv", dir + "/odd.spv", dir + "/cut.spv"}) {
         const Image8 picture = scene(bad, false);
         CHECK_MSG(isColor(picture, middle, 128, 128, 128), bad + ": drawn with the stock shader: " + describePixel(picture, middle, kSize / 2));
         CHECK_MSG(h.Renderer().GetRenderStats().surfaceFallbacks == 1, bad + ": one fallback counted");
     }
-    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == 2, "nothing was built for them");
+    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == built, "nothing was built for them");
 
     // Ids stand across a rebuild of the passes' pipelines, which this renderer does when its render pass is replaced.
     SurfaceShaders registry(
