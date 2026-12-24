@@ -3690,6 +3690,37 @@ static void testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo() {
               "and nothing about the mixer is made up: no group reads at a gain of zero");
 }
 
+// The editor asks this every frame, header open or not: it must not wait for a block being mixed.
+static void testThePeakVoiceCountIsReadWithoutWaitingForTheMix() {
+    AudioEngine engine(headlessEngine(48000));
+    CHECK_EQ(engine.PeakVoices(), 0u);
+    engine.AddClip("generated:diag-tone", toneClip(48000));
+    engine.Play("generated:diag-tone", true, 1.0f, 1.0f);
+    engine.Play("generated:diag-tone", true, 1.0f, 1.0f);
+    engine.PumpHeadless(480);
+    CHECK_EQ(engine.PeakVoices(), 2u);
+    CHECK_EQ(engine.PeakVoices(), engine.GetStats().peakVoices);
+
+    std::atomic<bool> answered{false};
+    bool answeredWhileMixing = false;
+    uint32_t during = 0;
+    std::thread asker;
+    engine.MixerForTest()->SetBlockProbeForTest([&] {
+        if (asker.joinable()) return;
+        asker = std::thread([&] {
+            during = engine.PeakVoices();
+            answered.store(true);
+        });
+        for (int i = 0; i < 2000 && !answered.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        answeredWhileMixing = answered.load();
+    });
+    engine.PumpHeadless(480);
+    if (asker.joinable()) asker.join();
+    engine.MixerForTest()->SetBlockProbeForTest(nullptr);
+    CHECK_MSG(answeredWhileMixing, "PeakVoices never waits for the audio thread");
+    CHECK_EQ(during, 2u);
+}
+
 static void testDiagnosticsOfAnEngineWithNoDeviceSayOnlyWhy() {
     AudioEngine device;   // the machine's own output, which this box may not have
     const AudioDiagnostics d = device.Diagnostics();
@@ -3847,6 +3878,7 @@ static void testAudioIsWorthReportingOnceAVoiceHasPlayed() {
 static void runDiagnosticsTests() {
     testTheDiagnosticsSayWhatAHeadlessEngineIsDoing();
     testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo();
+    testThePeakVoiceCountIsReadWithoutWaitingForTheMix();
     testDiagnosticsOfAnEngineWithNoDeviceSayOnlyWhy();
     testTheReadoutIsTheseStrings();
     testAudioIsWorthReportingOnceAVoiceHasPlayed();

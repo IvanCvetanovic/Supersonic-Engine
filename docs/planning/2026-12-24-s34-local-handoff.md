@@ -6,7 +6,7 @@ The rules of the earlier handoffs apply unchanged: a failing check is a finding 
 
 ## What the cloud ran
 
-- `test_mixer` (745 checks), `test_audio` (800), `test_gameruntime` (4119), `test_launchoptions` (6568), `tools/verify-no-audio.sh` (four legs and their stand-ins), eight planted faults
+- `test_mixer` (745 checks), `test_audio` (805), `test_gameruntime` (4119), `test_launchoptions` (6568), `tools/verify-no-audio.sh` (four legs and their stand-ins), eight planted faults
   ([2026-12-24-s34-mutants](2026-12-24-s34-mutants/README.md)), `tools/check.sh mingw` (syntax of the Windows branches, not a build).
 - `test_audio --alsa-probe` against `pcm.!default { type null }`: backend alsa, 4848 callbacks, 0 underruns, latency 0.0 ms (a null device has no latency).
 - The editor's SOUND section and the perf overlay were looked at in screenshots under Xvfb.

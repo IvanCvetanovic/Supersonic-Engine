@@ -247,7 +247,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
 
     voice.id = m_nextId++;
     m_voices.push_back(voice);
-    m_peakVoices = std::max<uint32_t>(m_peakVoices, static_cast<uint32_t>(liveCount()));
+    m_peakVoices = std::max<uint32_t>(m_peakVoices.load(), static_cast<uint32_t>(liveCount()));
     return voice.id;
 }
 
@@ -363,6 +363,10 @@ AudioStats AudioMixer::Stats() const {
     return statsLocked();
 }
 
+uint32_t AudioMixer::PeakVoices() const {
+    return m_peakVoices.load(std::memory_order_relaxed);
+}
+
 AudioStats AudioMixer::statsLocked() const {
     AudioStats stats;
     for (const Voice& voice : m_voices) {
@@ -374,7 +378,7 @@ AudioStats AudioMixer::statsLocked() const {
         ++stats.voices;
         if (voice.capHeld || targetGain(voice) <= 0.0f) ++stats.virtualVoices;
     }
-    stats.peakVoices = m_peakVoices;
+    stats.peakVoices = m_peakVoices.load();
     stats.stolen = m_stolenCount;
     stats.refused = m_refusedCount;
     stats.virtualised = m_virtualisedCount;

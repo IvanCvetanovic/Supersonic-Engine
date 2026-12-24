@@ -163,6 +163,8 @@ public:
     // tie the oldest voice is the one taken from, and among held loops the best-ranked, then the oldest, comes back first.
     void SetMaxVoices(uint32_t maxAudible);
     AudioStats GetStats() const;
+    // GetStats().peakVoices, and it never waits for the audio thread. 0 for an engine with no device.
+    uint32_t PeakVoices() const;
 
     // WHAT THE ENGINE CAN SAY ABOUT ITSELF (S34): the meters, the mix time, the groups, the voices with their clips' names and what the
     // device reports of its stream. A copy; the game thread's, like every other call here. It never waits for the audio thread: while a

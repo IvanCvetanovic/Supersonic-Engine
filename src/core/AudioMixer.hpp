@@ -90,6 +90,8 @@ public:
     void SetMaxVoices(uint32_t maxAudible);
     uint32_t MaxVoices() const;
     AudioStats Stats() const;
+    // The most voices that have sounded at once: Stats().peakVoices without the lock, for a caller that asks every frame and must not wait for a block being mixed.
+    uint32_t PeakVoices() const;
     // The ids of the one-shots the cap took the slot of since the last call, oldest first: the voices that were
     // removed behind their owner's back, whose owner (AudioEngine) forgets what they were reading.
     std::vector<VoiceId> TakeStolen();
@@ -370,7 +372,7 @@ private:
     uint64_t m_framesRendered{0};
 
     uint32_t m_maxAudible{AudioVoiceLimits::kDefaultAudible};
-    uint32_t m_peakVoices{0};
+    std::atomic<uint32_t> m_peakVoices{0};   // written under m_mutex, read without it (PeakVoices)
     uint64_t m_stolenCount{0};
     uint64_t m_refusedCount{0};
     uint64_t m_virtualisedCount{0};

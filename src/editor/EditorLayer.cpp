@@ -1721,7 +1721,7 @@ void EditorLayer::drawSoundSection() {
     if (!m_audioEngine) return;
     ImGui::Separator();
     // Open by itself once something has been heard (and left as the person left it after that).
-    if (!Theme::SectionHeader(ICON_FA_VOLUME "  SOUND", m_audioEngine->GetStats().peakVoices > 0)) return;
+    if (!Theme::SectionHeader(ICON_FA_VOLUME "  SOUND", m_audioEngine->PeakVoices() > 0)) return;
 
     if (const double now = ImGui::GetTime(); now >= m_audioDue) {
         m_audioDue = now + 0.1;

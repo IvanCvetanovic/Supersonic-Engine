@@ -1125,6 +1125,10 @@ AudioStats AudioEngine::GetStats() const {
     return m_mixer ? m_mixer->Stats() : AudioStats{};
 }
 
+uint32_t AudioEngine::PeakVoices() const {
+    return m_mixer ? m_mixer->PeakVoices() : 0;
+}
+
 namespace {
 // What the engine-independent length service (core/AudioClipInfo.hpp) is told about a clip the engine holds: TOLD for one a game made (AddClip,
 // which no file stands behind), and DECODED for one the engine read from a file (LoadClip), which the service forgets when the file is unloaded
