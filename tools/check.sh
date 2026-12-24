@@ -488,9 +488,20 @@ EXTERNAL
         fail=1
     fi
 
+    # The third-party notices (S33): licences/ is what a package ships, so each file there is held to the lines of the source licences/index.tsv names, and the
+    # list in THIRD_PARTY_LICENSES.md to both. Its own controls run with it. Plain bash, awk, sed and grep.
+    if ! bash tools/verify-notices.sh; then
+        fail_msg licences/index.tsv "licences/ and THIRD_PARTY_LICENSES.md disagree with their sources (the lines above say where)"
+        fail=1
+    fi
+    if ! bash tools/verify-notices.sh --selftest; then
+        fail_msg tools/verify-notices.sh "a control of the notices check is broken (the lines above say which)"
+        fail=1
+    fi
+
     if [ "$fail" -eq 0 ]; then
         # Say only what ran: the last line must not claim a check agreed when the check for it did not run.
-        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths" "the tick's step names")
+        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths" "the tick's step names" "the third-party notices")
         local missing=""
         if [ "$pin_checked" -eq 1 ]; then agreed+=("the shader pin"); else missing="the shader pin was NOT checked: no cmake"; fi
         if [ "$golden_checked" -eq 1 ]; then agreed+=("the golden tables"); else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi

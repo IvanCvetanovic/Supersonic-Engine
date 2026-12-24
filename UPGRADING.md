@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The third-party notices travel as files: `licences/`, two rows in `THIRD_PARTY_LICENSES.md`, tinygltf's version    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Build (additive).
+Changed:    New folder `licences/`: the texts of what is compiled into the engine, each held to the lines of its source by `licences/index.tsv` and `tools/verify-notices.sh` (part of `tools/check.sh docs`). `THIRD_PARTY_LICENSES.md` gains the rows "Android NDK" and "MoltenVK", tinygltf's version, and names nlohmann/json, Hedley, the Wayland protocol files and the MinGW headers in its text.
+Affects:    Penumbra copies `engine/THIRD_PARTY_LICENSES.md` into its package, so that file's text changes; adding `engine/licences` to its three packaging scripts is where its missing texts would close. Magic Portals' `tools/ci/test_notice.py` requires every `| [Name](` row of the engine's list in its `NOTICE.md`: the two new names are in its table by the plan item's reading. Neither game is on this machine; not run.
+To do:      Magic Portals: run `tools/ci/test_notice.py` at the new pin.
+Fallout:    None in the engine.
+Migrator:   none.
+Switch:     none.
+Verified:   `tools/verify-notices.sh` and its selftest; no game suite run. Nothing here says the texts are legally sufficient.
+
 ### Export presets: a new file, a new packager entry point, `File > Export...` (`export_presets.json`, `core/ExportPreset.hpp`, `PackageOptions`, `PackageReport`, `GamePackager::Package`, `UIFonts::ReadTable`)    the X5 commits recorded in the tracker row, 24 December 2026
 Level:      Data (a new, optional file `export_presets.json` and a new file an export writes in its output, `package.manifest.json`), Build (two new editor translation units, `src/editor/ExportRunner.cpp` and `ExportDialog.cpp`, and one in `SupersonicCore`, `src/core/ExportPreset.cpp`; a new suite, `test_exportpreset`), Compile (additive only).
 Changed:    A project may describe its exports in `export_presets.json`; *File > Export...* runs one, strictly (refused, with nothing written, when the result would be broken) and removes what the last export of that folder wrote and this one does not. `GamePackager` gains `Package(const PackageOptions&)`; `PackageStandaloneGame` keeps its signature and ships exactly what it shipped. `UIFonts::ReadTable` reads a font table without defining its faces.
