@@ -491,6 +491,7 @@ struct CharacterLayer final : EngineLayer {
         if (camera != entt::null) {
             if (tick == 1 && !registry.all_of<InterpolatedCameraComponent>(camera)) registry.emplace<InterpolatedCameraComponent>(camera);
             if (tick % 40 == 20) CameraFollowSystem::AddTrauma(registry, camera, 0.8f);
+            if (tick == 15) registry.get<CameraFollowComponent>(camera).zoomTarget = 6.0f;   // a zoom the rig is still making at the save
         }
         const entt::entity tweened = EntityLookup::FindByName(registry, "Tweened");
         if (tweened != entt::null && tick == 10) {
@@ -662,6 +663,37 @@ static Game memoryGame(const fs::path& extra, float step = 1.0f / 60.0f) {
     return game;
 }
 
+// A WORLD HELD BY NAME (SetWorldHeld, the pause menu's hold, not the counted one): the crates wait, the layer goes on spawning, and the release comes from the tick.
+struct PauseLayer final : EngineLayer {
+    const char* Name() const override { return "Pause"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const std::uint64_t tick = tickOf(registry);
+        if (tick == 20) TimeControl::Get(registry).SetWorldHeld(true);
+        if (tick == 50) TimeControl::Get(registry).SetWorldHeld(false);
+    }
+};
+
+static Game pausedGame() {
+    Game game = churnGame();
+    game.setUp = [](SimulationHost& host) {
+        host.PushLayer(std::make_unique<ChurnLayer>());
+        host.PushLayer(std::make_unique<PauseLayer>());
+    };
+    return game;
+}
+
+// A SLOT TAKEN BEFORE THE FIRST TICK AFTER A LOAD (an autosave at level start): the SCENE_LOADED that tick owes travels with it.
+struct ArrivalLayer final : EngineLayer {
+    const char* Name() const override { return "Arrival"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const entt::entity recorder = EntityLookup::FindByName(registry, "Recorder");
+        if (recorder == entt::null) return;
+        for (const EventQueue::Event& event : EventQueue::Current(registry)) {
+            if (event.kind == EventQueue::kSceneLoaded) registry.get<TransformComponent>(recorder).position.y += 1000.0f;
+        }
+    }
+};
+
 // ---- the contract ---------------------------------------------------------------------------------------------------------------------
 
 static void testHandlesAndPoolOrdersComeBack() {
@@ -678,6 +710,7 @@ static void testComponentRunningStateComesBack() {
         CHECK(TweenSystem::IsActive(r, find(r, "Tweened"), 1));
         CHECK(!broken(r));
         CHECK(r.get<CameraFollowComponent>(find(r, "Camera")).trauma > 0.0f);
+        CHECK_MSG(r.get<CameraFollowComponent>(find(r, "Camera")).zoomVelocity != 0.0f, "not mid zoom");
         CHECK(r.get<CharacterControllerComponent>(find(r, "Walker")).state.grounded);
         CHECK(r.all_of<InterpolatedCameraComponent>(find(r, "Camera")));
         CHECK(r.ctx().get<SimulationClock>().tick >= 20);
@@ -695,6 +728,42 @@ static void testComponentRunningStateComesBack() {
 
     Game uneven = componentGame(1.0f / 50.0f);   // a frame that leaves a remainder in the accumulator
     checkResumes("components-50hz", uneven, 33, 90);
+}
+
+static void testAnIndefiniteWorldHoldComesBack() {
+    Game game = pausedGame();
+    game.atSave = [](entt::registry& r) { CHECK_MSG(TimeControl::Get(r).worldHeld && TimeControl::Get(r).holdTicksRemaining == 0, "not held by name"); };
+    checkResumes("paused", game, 35, 60);
+}
+
+static void testAnOwedSceneLoadedComesBack() {
+    const fs::path root = scratch("arrival");
+    const fs::path world = root / "world.scene";
+    Game game;
+    game.write = [](const fs::path& full, const fs::path& start) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        box(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), false, glm::vec3(30.0f, 1.0f, 30.0f));
+        named(registry, "Recorder", glm::vec3(0.0f, 30.0f, 0.0f));
+        writeScene(registry, full);
+        writeFloorOnly(start);
+    };
+    game.setUp = [](SimulationHost& host) { host.PushLayer(std::make_unique<ArrivalLayer>()); };
+    const auto seenOnce = [](entt::registry& r) {
+        const float y = r.get<TransformComponent>(EntityLookup::FindByName(r, "Recorder")).position.y;
+        CHECK_MSG(y == 1030.0f, "SCENE_LOADED seen once: " + std::to_string(y));   // the recorder stands at 30
+    };
+    game.atEnd = seenOnce;
+    game.write(world, root / "start.scene");
+    const Run original = runOriginal(game, world, root / "slot", 0, 10);
+    CHECK(contains(slurp(root / "slot" / "checkpoint.sav"), "\"SceneLoadedOwed\": true"));
+    const Run restored = runRestored(game, root / "start.scene", root / "slot", 10, runtimeRestore(), [](SimulationHost&) {});
+    const Comparison same = compare(original.trail, restored.trail);
+    CHECK_MSG(same.compared == 11 && same.differing == 0, std::to_string(same.differing) + " of " + std::to_string(same.compared) + " hashes differ, the first at " + std::to_string(same.first));
+    CHECK_MSG(original.end.scene == restored.end.scene, "the scene at the end differs");
+    CHECK_MSG(original.end.block == restored.end.block, "the block at the end differs:\n" + original.end.block + "\n" + restored.end.block);
+    std::error_code ec;
+    fs::remove_all(root, ec);
 }
 
 static void testWorldAndDriverMemoryComesBack() {
@@ -1250,6 +1319,8 @@ static void runTests() {
     testHandlesAndPoolOrdersComeBack();
     testComponentRunningStateComesBack();
     testWorldAndDriverMemoryComesBack();
+    testAnIndefiniteWorldHoldComesBack();
+    testAnOwedSceneLoadedComesBack();
     testARestoreIntoTheWorldThatWroteItRewinds();
     testAGamesOwnStateTravelsThroughItsHooks();
     testEveryPartOfTheBlockIsUsed();
