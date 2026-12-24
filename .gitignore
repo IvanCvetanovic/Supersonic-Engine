@@ -38,3 +38,6 @@ __pycache__/
 
 # Heightmaps tools/make_heightmap.py writes for the laptops (S25): 1025 and 2049 squares, megabytes each.
 /heightmap_out/
+
+# Crowds tools/make_lod_fixture.py --crowd writes to time levels of detail on a real GPU (HK3).
+/lod_crowd_out/

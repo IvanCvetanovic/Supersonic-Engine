@@ -8,11 +8,20 @@ about 15. `test_device` also reads the three models. The bytes depend on nothing
 `tools/fixtures.py` renders the scene.
 
     python3 tools/make_lod_fixture.py          (from the repository root)
+
+With --crowd it writes nothing of that: it makes a scene to TIME on a real GPU (the card HK3's local rows), <out>/crowd_lod.scene and
+<out>/crowd_nolod.scene, the same N units in a grid with and without their levels (mid from 15 units, low from 30), the sphere with 2*R*2R
+triangles. The paths in the scenes are relative to the repository root, so <out> is inside it.
+
+    python3 tools/make_lod_fixture.py --crowd 2000 --rings 8 --out lod_crowd_out
+    ./build/SupersonicEngine --hidden --fixed-step --frames 300 --window 1920x1080 --gpu-timers --scene lod_crowd_out/crowd_lod.scene
 """
 
+import argparse
 import base64
 import json
 import math
+import os
 import struct
 
 RINGS = 8
@@ -168,7 +177,46 @@ def scene():
     }
 
 
+def crowd(count, rings, out):
+    global RINGS, SLICES
+    RINGS, SLICES = rings, 2 * rings
+    os.makedirs(out, exist_ok=True)
+    high = "%s/sphere_%d.gltf" % (out, rings)
+    with open(high, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(gltf(sphere(), ((0.85, 0.10, 0.08), (0.95, 0.55, 0.08))), handle, separators=(",", ":"))
+        handle.write("\n")
+    columns = int(math.ceil(math.sqrt(count)))
+    base = scene()
+    # The camera above the near edge of the grid, looking down it, so the units spread over every level; the floor covers the grid.
+    camera, sun, floor = base["Entities"][:3]
+    for where in (camera["Transform"], camera["Camera"]):
+        where["Position"] = [0, 8.0, 6.0]
+    camera["Camera"]["FarPlane"] = 200
+    floor["Transform"]["Scale"] = [columns * 2.0, 1, columns * 4.0]
+    for name, levels in (("crowd_lod", True), ("crowd_nolod", False)):
+        units = []
+        for i in range(count):
+            node = unit("Unit%d" % i, [(i % columns - (columns - 1) / 2.0) * 1.5, 0, -1.5 * (i // columns)])
+            node["Mesh"]["Path"] = high
+            node["Lod"]["Levels"][0]["Distance"] = 15
+            node["Lod"]["Levels"][1]["Distance"] = 30
+            if not levels:
+                del node["Lod"]
+            units.append(node)
+        with open("%s/%s.scene" % (out, name), "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(dict(base, Scene=name, Entities=[camera, sun, floor] + units), handle, indent=1)
+            handle.write("\n")
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Writes the lod fixture, or with --crowd a scene to time.")
+    parser.add_argument("--crowd", type=int, metavar="N", help="write a crowd of N units instead of the fixture")
+    parser.add_argument("--rings", type=int, default=RINGS, help="the crowd's sphere: an even number of rings (default %(default)s)")
+    parser.add_argument("--out", default="lod_crowd_out", help="where the crowd goes, inside the repository (default %(default)s)")
+    args = parser.parse_args()
+    if args.crowd is not None:
+        crowd(args.crowd, args.rings, args.out.replace("\\", "/").rstrip("/"))
+        return
     models = (
         ("lod_high", sphere(), ((0.85, 0.10, 0.08), (0.95, 0.55, 0.08))),
         ("lod_mid", cube(), ((0.08, 0.65, 0.12), (0.80, 0.85, 0.10))),
