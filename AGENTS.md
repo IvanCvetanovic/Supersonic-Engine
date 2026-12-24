@@ -513,6 +513,15 @@ read or whose face file is missing stops at startup naming it; the editor logs i
 and `ui_text.scene` are the run above: subsets of DejaVu Sans Bold and IPAGothic (`THIRD_PARTY_LICENSES.md`), so Arabic there is drawn unjoined and left to right until the engine shapes it.
 `tools/verify-ui-fonts.sh --exe build-check/release/SupersonicEngine` runs that scene through the real app seven ways (with the table twice and the same picture, without it and a different one, by the manifest key, a game whose table or face file is missing stopping at startup naming it, the editor logging and going on) with controls that must fail; `tools/check.sh frames` runs it.
 
+### Exporting a game: `export_presets.json` (X5)
+
+*File > Export...* in the editor runs a preset of `export_presets.json`, a file at the project root that a game commits (the
+dialog writes a default one when there is none). A preset names its output folder and may set the program and library folder, the
+startup scene, title, window, input map, UI font table, asset trees, excludes and whether a missing tree is an error. The export
+is strict: it is refused, writing nothing, when it can see the result would be broken, and it removes what the previous export
+of that folder wrote and this one does not (`ARCHITECTURE.md` section 9). "Package Standalone Game" is unchanged and reads no
+preset.
+
 ### Running with no window, device or audio at all: `--headless`
 
 ```bash

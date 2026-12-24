@@ -636,4 +636,4 @@ static void runTests() {
     testTheDialogDrawsEveryState();
 }
 
-TEST_MAIN("test_exportpreset", 420)
+TEST_MAIN("test_exportpreset", 480)

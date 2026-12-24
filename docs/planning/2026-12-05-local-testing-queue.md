@@ -3330,3 +3330,17 @@ Built in the cloud on 24 December 2026 from three lanes and one fix found by the
 
 HS15 and HP17 are now "in review" as covered by HU17's gates; they can move to done when the HU17 handoff has been run on a Windows laptop (Phase 12).
 
+
+### Round B, lane b1 (export presets X5; export from the command line and third-party notices S33)
+
+Built in the cloud on 24 December 2026 (Linux x64, GCC 13.3). These rows are what a cloud box cannot say about it. The steps and their expectations for X5 are in
+`docs/planning/2026-12-24-x5-local-handoff.md`.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | one laptop | agent | LT.01 (X5) MSVC Release build with `SUPERSONIC_WERROR=ON`; run `test_exportpreset` and `test_packaging` | 0 failures. The cloud counted 504 and 330; without Developer Mode the symlink cases are NOT CHECKED and `test_packaging` counts fewer (floor 300) |
+| [ ] | one laptop | agent | LT.02 (X5) Export a preset whose `Output` is `dist/Ünicode folder é` | A folder with exactly that name; `package.manifest.json` lists as many files as are on disk beside it |
+| [ ] | one laptop | agent | LT.03 (X5) Presets with `Output` `C:/x` and `dist\\x` | Each refused on reading, the message naming `Output` |
+| [ ] | one laptop | agent | LT.04 (X5) An output deep enough to pass 260 characters | Success with every listed file present, or a partial or refused status that says so; never success with files missing. Record which |
+| [ ] | one laptop | agent | LT.05 (X5) A junction inside an earlier export folder, pointing outside it; export again | The junction and what it points to survive |
+| [ ] | one laptop | person | LT.06 (X5) *File > Export...*: create the default preset, export it, then break the file and open the dialog again | It lists name, platform and output; the status bar reports the result; a broken file shows its error, offers only Close and is left alone; wording and layout are acceptable |
