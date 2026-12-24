@@ -28,6 +28,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SimCounts.hpp"
 #include "core/TransformSystem.hpp"
+#include "renderer/VulkanRenderer.hpp"
 
 #include <cctype>
 #include <chrono>
@@ -545,7 +546,7 @@ void testTheRingReturnsFrameNMinusTwoAndNeverTwiceAndNeverAnUnwrittenSlot() {
 // compiler or the machine, which is the whole claim: the first run on the owner's MSVC laptop is the first cross-compiler check of it.
 
 constexpr const char* kCountsFile = "tools/speed/counts.json";
-constexpr uint32_t kPaletteCapacity = 1024;   // VulkanRenderer::kMaxPaletteMatrices, which is private
+constexpr uint32_t kPaletteCapacity = VulkanRenderer::kDefaultSkinPaletteMatrices;
 
 struct Ran {
     std::vector<SpeedCounts::SceneRun> runs;
@@ -684,7 +685,7 @@ void testTheFourScenesHoldTheirCounts() {
     }
     for (const SpeedCounts::SceneRun& run : ran.runs) {
         if (run.name != "characters_300") continue;
-        CHECK_EQ(ran.characterMatrices, 600u);             // three hundred characters of two joints, under the 1024 palette
+        CHECK_EQ(ran.characterMatrices, 600u);             // three hundred characters of two joints, under the palette
         CHECK_MSG(ran.characterMatrices < kPaletteCapacity, "the palette holds them all");
         CHECK_EQ(ran.charactersUnskinned, 0u);             // a character past the palette would silently draw unskinned
         CHECK_EQ(ran.charactersDropped, 0u);               // and the engine's own count of those says the same

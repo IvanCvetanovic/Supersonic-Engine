@@ -401,7 +401,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             EditorFonts::Load(dpiScale);
             Theme::ApplyEngineDarkTheme(dpiScale);
         },
-        GameRuntime::ResolveShadowMapResolution(m_manifest));
+        GameRuntime::ResolveShadowMapResolution(m_manifest), "cache/pipeline_cache.bin", m_manifest.skinPaletteMatrices);
     // The pipelines are compiled below, one by one, by the driver: the longest
     // single wait of a cold start on a slow GPU. Cleared once they are built:
     // the hook captures this, and startup is over.

@@ -9,6 +9,7 @@
 #include "core/LaunchOptions.hpp"
 #include "core/PresentChoice.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/SkinPalette.hpp"
 
 namespace Supersonic {
 
@@ -73,6 +74,11 @@ struct GameManifest {
     // there, and no table (the ImGui default font for every label) if it is not. Read from and written to game.manifest's "Fonts" key, which is written only
     // when this is set, so every existing manifest serialises byte for byte as before. `--fonts <path>` is the same for one run and wins over it.
     std::string fontTable;
+
+    // How many joint matrices the renderer's palette holds for a frame (core/SkinPalette.hpp): 64 bytes each and two buffers, so the default
+    // of 8,192 costs 1 MiB of device memory. Read from and written to "SkinPaletteMatrices", which is written only when it is not the default.
+    // The device clamps it (never under 1,024, never over what a storage buffer may hold) and the renderer's log line says so.
+    uint32_t skinPaletteMatrices{SkinPalette::kDefaultMatrices};
 
     // Whether this game loads the script plugin (GameScripts) beside it (S30). The editor and every run that is not a game load one when it is there; a GAME
     // loads it only when its manifest says so, so a plugin left in a packaged folder, or a build tree a game runs from, is not run by accident. Read from and

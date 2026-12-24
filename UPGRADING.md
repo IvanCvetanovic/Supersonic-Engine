@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK1, step 4: the joint palette holds 8,192 matrices and a game can ask for another number (`GameManifest::skinPaletteMatrices`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (a changed default), additive Compile (`core/SkinPalette.hpp`, `VulkanRenderer::kDefaultSkinPaletteMatrices`, a defaulted last argument on the renderer's constructor, `GameManifest::skinPaletteMatrices`)
+Changed:    The palette was 1,024 joint matrices for a frame; it is 8,192 unless `game.manifest` says `"SkinPaletteMatrices": N` (written only when not the default; 0, a missing key or a nonsense value is the default; never under 1,024, never over what the device's storage buffer may hold, and the log says so when the number was changed). A skin past the old 1,024 now animates instead of standing in its bind pose. A game whose skins never passed 1,024 draws the same picture, byte for byte.
+Affects:    A game with more than 1,024 skinned matrices on screen: units that stood frozen move. A game with no skinned mesh pays about 0.9 MiB more device memory (two buffers of 512 KiB where there were two of 64 KiB); a phone game that minds sets a smaller number. Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh, so neither picture moves. The editor's one-click and preset packagers write a manifest of their own, so a hand-set key in a project's manifest is not carried into a package they write.
+To do:      Nothing. A game that wants the old memory: `"SkinPaletteMatrices": 1024`.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     `"SkinPaletteMatrices"`, default 8192.
+Verified:   `test_gameruntime`, `test_device` (lavapipe: a crowd of 1,500 matrices, fitting and not, and the probe drawn from a base past 1,024, plus a planted fault in the descriptor range), `test_speed`; no game suite run.
+
 ### HK1, step 3: a full joint palette serves the skins on screen first (`AnimationSystem::GatherPalettes`)    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (only when the joint palette overflows), additive Compile (a defaulted last argument, the camera's `Frustum`)
 Changed:    When the active skinned models together need more matrices than the palette holds, the ones whose posed bounds meet the camera's frustum are served first and the others fill what room is left, each group in registry order; before, registry order alone decided, so units in the middle of the screen could stand frozen while unseen ones moved. It is priority, never exclusion, and by membership of the view, never by distance, so a palette base moves (and a shadow pass records again) only when a skin enters or leaves the view. Over capacity, a unit out of view whose shadow falls into it can cast a bind-pose shadow. When everything fits, the assignment and the palette bytes are exactly what they were.

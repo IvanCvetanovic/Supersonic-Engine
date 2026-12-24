@@ -1404,6 +1404,68 @@ static void testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(D
     fs::remove_all(folder, ec);
 }
 
+// HK1. A crowd of 750 two-joint skins is 1,500 matrices, past the 1,024 the palette used to hold. With a budget that fits them the probe (made
+// first, so packed LAST) is drawn from a base past 1,024, which only a buffer and a descriptor range of the new size can serve: its two matrices
+// move it two units to the right, and the picture must show it there. With the old size the on-screen probe is served first and the others are
+// left out, counted.
+static void testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(DeviceFixture& f) {
+    for (const uint32_t budget : {2048u, 1024u}) {
+        Supersonic::test::FrameHarness harness(f, 64, 64, vk::SampleCountFlagBits::e1, true, 64, false, budget);
+        entt::registry& registry = harness.Registry();
+
+        const entt::entity probe = registry.create();
+        registry.emplace<TransformComponent>(probe);
+        registry.emplace<MeshComponent>(probe).filePath = "assets/models/bender.gltf";
+        MaterialComponent& material = registry.emplace<MaterialComponent>(probe);
+        material.unlit = true;
+        material.albedoColor = glm::vec4(1.0f, 0.2f, 0.2f, 1.0f);
+        registry.emplace<RenderableComponent>(probe);
+        registry.emplace<SkinnedMeshComponent>(probe).jointMatrices.assign(2, glm::mat4(1.0f));
+        for (int i = 0; i < 749; ++i) {   // nothing to draw: they only ask for their two matrices
+            registry.emplace<SkinnedMeshComponent>(registry.create()).jointMatrices.assign(2, glm::mat4(1.0f));
+        }
+
+        CameraComponent camera;
+        camera.aspect = 1.0f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        camera.position = glm::vec3(0.0f, 1.0f, 10.0f);
+        camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+        camera.up = glm::vec3(0.0f, 1.0f, 0.0f);
+        camera.right = glm::vec3(1.0f, 0.0f, 0.0f);
+
+        // The red channel in the middle (where the probe stands) and at x = +2 (where the matrices will carry it).
+        const auto look = [&](double& middle, double& right) {
+            harness.Render(camera);
+            const Supersonic::test::ImageF picture = harness.SceneHdr();
+            middle = Supersonic::test::RegionMean(picture, 31, 28, 33, 36, 0);
+            right = Supersonic::test::RegionMean(picture, 46, 28, 48, 36, 0);
+        };
+
+        double inPlace = 0.0, away = 0.0;
+        look(inPlace, away);
+        CHECK_MSG(inPlace > 0.5 && inPlace > away + 0.3, "the model is drawn in the middle, and nothing is at its right");
+
+        registry.get<SkinnedMeshComponent>(probe).jointMatrices.assign(2, glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f)));
+        double middle = 0.0, right = 0.0;
+        look(middle, right);
+        CHECK_MSG(right > 0.5 && right > middle + 0.3, "its matrices carry it to the right, so the palette it was served from is the one it reads");
+
+        const RenderSystem::Stats& stats = harness.Renderer().GetRenderStats();
+        const int32_t base = registry.get<SkinnedMeshComponent>(probe).paletteBase;
+        if (budget == 2048u) {
+            CHECK_EQ(stats.skinnedMatrices, 1500u);
+            CHECK_EQ(stats.skinnedDropped, 0u);
+            CHECK_EQ(base, 1498);
+        } else {
+            CHECK_EQ(stats.skinnedMatrices, 1024u);
+            CHECK_EQ(stats.skinnedDropped, 238u);
+            CHECK_EQ(base, 0);   // on screen, so served first
+        }
+        f.device->GetDevice().waitIdle();
+    }
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -1432,6 +1494,7 @@ int main() {
     testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
     testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(*fixture);
     testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
+    testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the

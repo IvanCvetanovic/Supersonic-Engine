@@ -39,9 +39,18 @@
 namespace Supersonic {
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
-                               UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath)
+                               UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath,
+                               uint32_t skinPaletteMatrices)
     : m_styleUi(std::move(styleUi)), m_deviceRef(device), m_swapchainRef(swapchain),
       m_windowRef(window), m_pipelineCachePath(std::move(pipelineCachePath)) {
+
+    const SkinPalette::Capacity palette = SkinPalette::Resolve(
+        skinPaletteMatrices, m_deviceRef.GetPhysicalDevice().getProperties().limits.maxStorageBufferRange);
+    m_paletteCapacity = palette.matrices;
+    if (palette.clamped != nullptr) {
+        SUPERSONIC_LOG_WARN("VulkanRenderer") << "The joint palette of " << skinPaletteMatrices << " matrices was " << palette.clamped
+                                             << ": " << m_paletteCapacity << "." << std::endl;
+    }
 
     // The first thing, so that every pipeline built from here on can use it: the scene target (made by the editor layer
     // before the scene pipelines exist) hands this cache to its bloom chain, which until now got a null one and compiled
@@ -780,7 +789,7 @@ void VulkanRenderer::createUniformBuffers() {
     // capacity: a storage buffer descriptor has to be valid every frame whether
     // or not the scene has anything skinned in it.
     m_jointPaletteBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    const vk::DeviceSize paletteSize = sizeof(glm::mat4) * kMaxPaletteMatrices;
+    const vk::DeviceSize paletteSize = static_cast<vk::DeviceSize>(sizeof(glm::mat4)) * m_paletteCapacity;
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         m_jointPaletteBuffers[i] = std::make_unique<VulkanBuffer>(
             m_deviceRef.GetAllocator(),
@@ -866,7 +875,7 @@ void VulkanRenderer::createUniformBuffers() {
 
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Created " << m_uniformBuffers.size() << " VMA Uniform Buffers, "
               << m_jointPaletteBuffers.size() << " joint palettes ("
-              << kMaxPaletteMatrices << " matrices each) and "
+              << m_paletteCapacity << " matrices each) and "
               << ClusterGrid::kClusterCount << " light clusters per frame." << std::endl;
 }
 
@@ -1112,7 +1121,7 @@ void VulkanRenderer::createDescriptorSets() {
         vk::DescriptorBufferInfo paletteInfo{};
         paletteInfo.buffer = m_jointPaletteBuffers[i]->GetBuffer();
         paletteInfo.offset = 0;
-        paletteInfo.range = sizeof(glm::mat4) * kMaxPaletteMatrices;
+        paletteInfo.range = static_cast<vk::DeviceSize>(sizeof(glm::mat4)) * m_paletteCapacity;
 
         const std::vector<vk::DescriptorImageInfo>& pointShadowInfos =
             m_pointShadowMap->GetDescriptorInfos();
@@ -1860,7 +1869,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
     uint32_t skinnedDropped = 0;
-    const uint32_t paletteCount = AnimationSystem::GatherPalettes(registry, m_paletteScratch, kMaxPaletteMatrices,
+    const uint32_t paletteCount = AnimationSystem::GatherPalettes(registry, m_paletteScratch, m_paletteCapacity,
                                                                   &skinnedDropped, &cameraFrustum);
     if (paletteCount > 0) {
         m_jointPaletteBuffers[m_currentFrame]->UploadData(
@@ -1876,8 +1885,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         if (skinnedDropped > 0) {
             SUPERSONIC_LOG_WARN("VulkanRenderer")
                 << "The joint palette is full: " << skinnedDropped
-                << " skinned model(s) draw in the bind pose this frame and stand still. It holds " << kMaxPaletteMatrices
-                << " matrices; raise VulkanRenderer::kMaxPaletteMatrices." << std::endl;
+                << " skinned model(s) draw in the bind pose this frame and stand still. It holds " << m_paletteCapacity
+                << " matrices; a game asks for more with \"SkinPaletteMatrices\" in game.manifest." << std::endl;
         }
     }
 

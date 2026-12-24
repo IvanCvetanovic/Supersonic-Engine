@@ -23,6 +23,7 @@
 #include "core/ClusterGrid.hpp"
 #include "core/Light2D.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/SkinPalette.hpp"
 #include "renderer/ShadowCache.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/TextureRegistry.hpp"
@@ -72,6 +73,10 @@ public:
     // valid and means ImGui's built-in style.
     using UiStyleCallback = std::function<void(float dpiScale)>;
 
+    // How many joint matrices the palette holds unless a game says otherwise (core/SkinPalette.hpp). Public so that the tests that
+    // pack a crowd read the number the renderer uses.
+    static constexpr uint32_t kDefaultSkinPaletteMatrices = SkinPalette::kDefaultMatrices;
+
     // `shadowResolution` 0 is the shadow maps at their default sizes (cascades 2048, point and spot 1024); another number sets
     // all three to it.
     //
@@ -81,7 +86,8 @@ public:
     // developer's editor wrote for another device nor overwrites it.
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                    UiStyleCallback styleUi = {}, uint32_t shadowResolution = 0,
-                   std::string pipelineCachePath = "cache/pipeline_cache.bin");
+                   std::string pipelineCachePath = "cache/pipeline_cache.bin",
+                   uint32_t skinPaletteMatrices = kDefaultSkinPaletteMatrices);
     ~VulkanRenderer();
 
     VulkanRenderer(const VulkanRenderer&) = delete;
@@ -448,7 +454,8 @@ private:
     // Every skinned entity's joint matrices for the frame, back to back. The
     // per-draw push constant holds an index into this rather than the matrices
     // themselves: 128 joints is 8 KB against the 128-byte push constant budget.
-    static constexpr uint32_t kMaxPaletteMatrices = 1024;
+    // HK1: a budget the game sets (GameManifest::skinPaletteMatrices), clamped by the device when the renderer is built.
+    uint32_t m_paletteCapacity{kDefaultSkinPaletteMatrices};
     std::vector<std::unique_ptr<VulkanBuffer>> m_jointPaletteBuffers;
 
     // Every texture coordinate transform in the frame, on the same terms and
