@@ -17,6 +17,8 @@
 
 #include <entt/entt.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -59,7 +61,55 @@ const Particle* firstLive(const ParticleEmitterComponent& emitter) {
     return nullptr;
 }
 
+bool near(const glm::vec3& a, const glm::vec3& b, float tolerance = 1e-5f) {
+    return std::fabs(a.x - b.x) <= tolerance && std::fabs(a.y - b.y) <= tolerance && std::fabs(a.z - b.z) <= tolerance;
+}
+
 } // namespace
+
+// --- the billboard of a textured particle (HK14) ---------------------------------------------------------------------------------------
+
+// A textured particle is the unit quad (XY, facing +Z) placed to face the camera: its X axis the camera's right, its Y axis the camera's up, its +Z toward the
+// eye, sized by the particle. The right and up are read from the frustum the frame culled with, so this checks them against the camera that made it: three
+// cameras (straight down -Z, looking down as a strategy game does, oblique with a roll), perspective and orthographic, with Vulkan's flipped Y and without.
+static void testABillboardFacesTheCameraAndIsSizedByTheParticle() {
+    struct Camera {
+        const char* name;
+        glm::vec3 eye, target, up;
+    };
+    const Camera cameras[] = {
+        {"down -z", glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)},
+        {"down at the ground", glm::vec3(0.0f, 10.0f, 0.001f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f)},
+        {"oblique, rolled", glm::vec3(3.0f, 4.0f, 5.0f), glm::vec3(-1.0f, 0.0f, 0.5f), glm::vec3(0.3f, 1.0f, 0.1f)},
+    };
+    for (const Camera& c : cameras) {
+        const glm::vec3 forward = glm::normalize(c.target - c.eye);
+        const glm::vec3 right = glm::normalize(glm::cross(forward, c.up));
+        const glm::vec3 up = glm::cross(right, forward);
+        for (const bool orthographic : {false, true}) {
+            for (const bool flipY : {false, true}) {
+                const std::string label = std::string(c.name) + (orthographic ? " ortho" : " perspective") + (flipY ? " flipped" : "");
+                glm::mat4 projection = orthographic ? glm::ortho(-4.0f, 4.0f, -3.0f, 3.0f, 0.1f, 100.0f)
+                                                    : glm::perspective(glm::radians(55.0f), 1.6f, 0.1f, 100.0f);
+                if (flipY) projection[1][1] *= -1.0f;
+                const Frustum frustum = Frustum::FromMatrix(projection * glm::lookAt(c.eye, c.target, c.up));
+                CHECK_MSG(near(frustum.RightDirection(), right), label + ": the right direction");
+                CHECK_MSG(near(frustum.UpDirection(), up), label + ": the up direction");
+
+                const glm::vec3 position(1.0f, 2.0f, -3.0f);
+                const float size = 0.5f;
+                const glm::mat4 model = RenderSystem::BillboardModel(position, size, frustum.RightDirection(), frustum.UpDirection());
+                const auto at = [&](float x, float y) { return glm::vec3(model * glm::vec4(x, y, 0.0f, 1.0f)) - position; };
+                CHECK_MSG(near(at(0.0f, 0.0f), glm::vec3(0.0f)), label + ": centred on the particle");
+                CHECK_MSG(near(at(0.5f, 0.0f), right * size * 0.5f), label + ": +x of the quad is the camera's right, half a size out");
+                CHECK_MSG(near(at(0.0f, 0.5f), up * size * 0.5f), label + ": +y of the quad is the camera's up");
+                CHECK_MSG(near(glm::normalize(glm::mat3(model) * glm::vec3(0.0f, 0.0f, 1.0f)), -forward),
+                          label + ": the quad's normal points back at the eye");
+                CHECK_MSG(glm::determinant(glm::mat3(model)) > 0.0f, label + ": the basis is not mirrored");
+            }
+        }
+    }
+}
 
 // --- the spawn origin (step 1) ---------------------------------------------------------------------------------------------------------
 
@@ -1601,6 +1651,7 @@ static void runTests() {
     testAPrewarmIsBoundedInSpanAndInWork();
     testASpawnWithNoFreeSlotIsDroppedAndTheOldestIsNotRecycled();
     testAPreviewOfASwitchedOffEmitterIsNothing();
+    testABillboardFacesTheCameraAndIsSizedByTheParticle();
 }
 
 TEST_MAIN("test_emitters", 474)

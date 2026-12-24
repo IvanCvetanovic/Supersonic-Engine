@@ -395,6 +395,13 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
 
+        ParticleKey key;
+        if (!emitter.texturePath.empty()) {
+            key.textured = true;
+            key.textureID = emitter.textureID;
+            key.meshID = emitter.quadMeshID;
+        }
+
         for (const auto& particle : emitter.particles) {
             if (!particle.active) continue;
 
@@ -405,7 +412,8 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
                 particle.color,
                 emitter.particleSize * glm::clamp(age, 0.15f, 1.0f),
                 glm::dot(particle.position - viewPosition, viewDirection),
-                static_cast<uint32_t>(particles.size())});
+                static_cast<uint32_t>(particles.size()),
+                key});
         }
     }
 }
@@ -423,6 +431,12 @@ void RenderSystem::SortParticleDraws(std::vector<ParticleDraw>& draws) {
                   // spawn position, so equal depths here are the rule.
                   return lhs.gathered < rhs.gathered;
               });
+}
+
+glm::mat4 RenderSystem::BillboardModel(const glm::vec3& position, float size, const glm::vec3& right, const glm::vec3& up) {
+    // right x up points from the quad back at the eye, so the basis keeps the quad's winding.
+    return glm::mat4(glm::vec4(right * size, 0.0f), glm::vec4(up * size, 0.0f), glm::vec4(glm::cross(right, up) * size, 0.0f),
+                     glm::vec4(position, 1.0f));
 }
 
 void RenderSystem::PlanParticleRuns(const std::vector<ParticleDraw>& sorted, std::vector<ParticleRun>& out) {
@@ -639,6 +653,14 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     // uploaded, and the first frame it is drawn pays for them - which is also the frame it is resolved in, because this
     // runs before the draw gather.
     const bool anyInactive = Activation::Any(registry);
+
+    // Textured emitters (HK14): their picture, acquired like a material's albedo, and the unit quad their particles are drawn as. Here because both may upload.
+    for (auto entity : registry.view<ParticleEmitterComponent>()) {
+        ParticleEmitterComponent& emitter = registry.get<ParticleEmitterComponent>(entity);
+        if (emitter.texturePath.empty() || (anyInactive && !Activation::IsActive(registry, entity))) continue;
+        emitter.textureID = textures.Acquire(emitter.texturePath, decodeColour, textures.GetCheckerTexture());
+        emitter.quadMeshID = meshes.Acquire("Quad", "");
+    }
 
     auto view = registry.view<RenderableComponent>();
     for (auto entity : view) {
@@ -1990,6 +2012,10 @@ void RenderSystem::Render(
         textures.GetNeutralOrmTexture(), textures.GetBlackTexture(),
         textures.GetWhiteTexture());
 
+    // A textured particle's quad faces the camera (BillboardModel).
+    const glm::vec3 cameraRight = frustum.RightDirection();
+    const glm::vec3 cameraUp = frustum.UpDirection();
+
     // What is bound, so that a run binds only what it changes. The first run binds all of it: the pass starts with nothing bound, whatever the blended pass
     // left behind.
     vk::Pipeline boundPipeline{};
@@ -2013,7 +2039,12 @@ void RenderSystem::Render(
             boundPipeline = runPipeline.GetPipeline();
         }
 
+        // The quad for a textured run, the cube for the rest.
         const GpuMesh* runMesh = particleMesh;
+        if (run.key.textured) {
+            const GpuMesh* quad = meshes.Get(run.key.meshID);
+            if (quad && quad->indexCount > 0) runMesh = quad;
+        }
         if (runMesh->vertexBuffer->GetBuffer() != boundVertices) {
             const vk::Buffer buffers[] = { runMesh->vertexBuffer->GetBuffer() };
             const vk::DeviceSize offsets[] = { 0 };
@@ -2023,7 +2054,11 @@ void RenderSystem::Render(
             ++stats.meshBinds;
         }
 
-        const vk::DescriptorSet runSet = whiteSet;
+        // The white set, or the run's picture alone in the albedo slot with the other four neutral, clamped to its edges.
+        const vk::DescriptorSet runSet =
+            run.key.textured ? textures.AcquireMaterialSet(run.key.textureID, textures.GetFlatNormalTexture(), textures.GetNeutralOrmTexture(),
+                                                           textures.GetBlackTexture(), textures.GetWhiteTexture(), /*clampToEdge=*/true)
+                             : whiteSet;
         if (runSet && runSet != boundMaterial) {
             commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, runPipeline.GetLayout(),
                                              VulkanPipeline::kMaterialSet, 1, &runSet, 0, nullptr);
@@ -2037,7 +2072,8 @@ void RenderSystem::Render(
         for (size_t drawn = run.first; drawn < end; ++drawn) {
             const auto& draw = particles[drawn];
             PushConstantData push{};
-            push.model = glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
+            push.model = run.key.textured ? BillboardModel(draw.position, draw.size, cameraRight, cameraUp)
+                                          : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
             push.albedoColor = draw.color;
             push.material = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
 

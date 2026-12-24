@@ -2361,7 +2361,19 @@ struct ParticleEmitterComponent {
     bool playOnAwake{true};
     std::vector<EmitterBurst> bursts;
 
+    // ---- HK14: what a particle looks like (saved when not at the value below) -----------------------------------------------------
+
+    // A picture for the particles. With one, a particle is a quad facing the camera (`particleSize` across) with the picture on it, multiplied by the particle's
+    // colour; without one it is the small cube it always was. Read like a material's albedo: sRGB as the scene decodes colour, its .meta's filter and mips, clamped
+    // to the edge.
+    std::string texturePath;
+
     // ---- the pool and what drives it ---------------------------------------------------------------------------------------------
+
+    // Renderer scratch, rewritten by RenderSystem::SyncResources for a textured emitter and read by the particle gather: the texture's id and the unit quad's
+    // mesh id. Not saved, not hashed.
+    uint32_t textureID{0xFFFFFFFFu};
+    uint32_t quadMeshID{0xFFFFFFFFu};
 
     // Each emitter owns its particles. They used to share one 200-entry static
     // pool, so two emitters silently halved each other's throughput and

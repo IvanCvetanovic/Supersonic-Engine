@@ -92,6 +92,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK14, step 3: a particle emitter can draw a picture: camera-facing quads    the commit that carries this entry, 24 December 2026
+Level:      Additive (new `ParticleEmitterComponent::texturePath` and the renderer scratch `textureID`, `quadMeshID`; a `ParticleKey` and `uvSlot` on `RenderSystem::ParticleDraw`, `ParticleRun`,
+            `PlanParticleRuns`, `BillboardModel`, `Stats::particleRuns`; `Frustum::RightDirection` and `UpDirection`; one row in `AssetRefs`)
+Changed:    An emitter with a `texturePath` draws each particle as a quad facing the camera, `particleSize` across, with the picture on it multiplied by the particle's colour (lit like any blended
+            surface), instead of the small cube with rainbow faces. The path is a scene and prefab key `TexturePath` (written only when set), is followed by the asset watcher, repointer, packager and
+            prefetch, and is read with its `.meta` as a material's albedo is, clamped to the edge. The particle pass is one instanced draw per run of consecutive particles with one picture and
+            state in the back-to-front order (`[Counts]` has a `Particle runs` row when a frame needed more than one).
+Affects:    a game that reads `[Counts]` or `AssetRefs::Table()` by position or size (one row more in each). A game that authors no `texturePath`: nothing.
+To do:      nothing.
+Fallout:    none at the default: an emitter without a path draws the cube it drew, in one draw.
+Migrator:   none.
+Switch:     opt-in (`texturePath`).
+Verified:   `test_draworder` (run plan), `test_emitters` (the quad faces the camera), `test_serialize`, `test_assetwatcher`, `test_gpupass` (a textured particle is the picture of a `Quad` mesh of the same size).
+
 ### HK9, step 6: a game builds its own surface shaders    the commit that carries this entry, 24 December 2026
 Level:      Additive (one CMake module and function)
 Changed:    `supersonic_add_surface_shader(<target> <source.frag> <output dir>)`, available to a game that builds the engine as a subproject: compiles the shader with the engine's compiler into the game's folder and makes the target depend on it, with the pin guard of the engine's own shaders.

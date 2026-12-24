@@ -1844,6 +1844,102 @@ void testTheGroundBiasRemovesATieAtAnyDistance(FrameHarness& h) {
     CHECK_MSG(reads(reached, mixed), "and the biased decal reaches it by its slope factor: " + describePixel(reached, 32, 32));
 }
 
+// --- textured particles (HK14) --------------------------------------------------------------------------------------------------------
+
+// A picture of `width` x `height` RGBA texels, row 0 the top, in a file of this process's own.
+fs::path writeTexels(const std::string& stem, uint32_t width, uint32_t height, const std::vector<uint8_t>& rgba) {
+    const fs::path path = scratchFile(stem, ".png");
+    std::string error;
+    if (!ScreenCapture::WriteRgbaPng(rgba.data(), width, height, path.string(), error)) {
+        throw std::runtime_error("could not write " + path.string() + ": " + error);
+    }
+    return path;
+}
+
+// One emitter with one live particle at `position`: `size` across, of `color`, at `remaining` of its life (1 is newborn).
+entt::entity addParticle(entt::registry& registry, const glm::vec3& position, float size, const glm::vec4& color, float remaining = 1.0f) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    ParticleEmitterComponent& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.particleSize = size;
+    Particle particle;
+    particle.position = position;
+    particle.color = color;
+    particle.lifetime = remaining;
+    particle.maxLifetime = 1.0f;
+    particle.active = true;
+    emitter.particles.push_back(particle);
+    return entity;
+}
+
+// The largest difference between two pictures of one size, over every pixel and channel.
+int largestDifference(const Image8& a, const Image8& b) {
+    int largest = 0;
+    for (uint32_t y = 0; y < a.height; ++y) {
+        for (uint32_t x = 0; x < a.width; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                largest = std::max(largest, std::abs(static_cast<int>(a.At(x, y, c)) - static_cast<int>(b.At(x, y, c))));
+            }
+        }
+    }
+    return largest;
+}
+
+// A textured particle is a quad facing the camera with its picture. It must be, to the pixel, what a Quad mesh of the same size at the same place with the same
+// texture, colour and lighting is: two renders of this run, never a recorded one. The footprint and the four texels are held too, so two blank pictures, a picture
+// upside down or a cube would fail.
+void testATexturedParticleIsAQuadFacingTheCamera(FrameHarness& h) {
+    // Red and green on the top row, blue and white below.
+    const fs::path picture = writeTexels("particle4", 2, 2, {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255});
+    const glm::vec3 background(0.1f);
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    const entt::entity emitter = addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f));
+    h.Registry().get<ParticleEmitterComponent>(emitter).texturePath = picture.generic_string();
+    h.Render(sceneCamera());
+    const Image8 particle = h.Composited();
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    MaterialComponent material;
+    material.albedoTexturePath = picture.generic_string();
+    material.transparent = true;
+    material.clampToEdge = true;
+    material.roughness = 1.0f;
+    material.metallic = 0.0f;
+    material.ao = 1.0f;
+    addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), material);
+    h.Render(sceneCamera());
+    const Image8 quad = h.Composited();
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f));
+    h.Render(sceneCamera());
+    const Image8 cube = h.Composited();
+
+    CHECK_MSG(largestDifference(particle, quad) <= 1,
+              "a textured particle is the quad mesh's picture: largest difference " + std::to_string(largestDifference(particle, quad)));
+    // The quad is pixels 16 to 48 (size 2 of a 4 unit, 64 pixel view): outside it, the background; inside, the four texels in their quarters, the right way up.
+    const uint8_t back = particle.At(8, 8, 0);
+    for (uint32_t c = 0; c < 3; ++c) CHECK_MSG(std::abs(static_cast<int>(particle.At(8, 8, c)) - static_cast<int>(background.x * 255.0f)) <= 1, "outside the quad");
+    const auto dominant = [&](uint32_t x, uint32_t y, uint32_t channel) {
+        for (uint32_t c = 0; c < 3; ++c) {
+            if (c != channel && particle.At(x, y, channel) < particle.At(x, y, c) + 20) return false;
+        }
+        return particle.At(x, y, channel) > back + 20;
+    };
+    CHECK_MSG(dominant(18, 18, 0), "the top left quarter is the red texel: " + describePixel(particle, 18, 18));
+    CHECK_MSG(dominant(45, 18, 1), "the top right is the green one: " + describePixel(particle, 45, 18));
+    CHECK_MSG(dominant(18, 45, 2), "the bottom left is the blue one: " + describePixel(particle, 18, 45));
+    CHECK_MSG(particle.At(45, 45, 0) > back + 20 && particle.At(45, 45, 1) > back + 20 && particle.At(45, 45, 2) > back + 20,
+              "and the bottom right the white one: " + describePixel(particle, 45, 45));
+    CHECK_MSG(largestDifference(particle, cube) > 20, "an emitter with no texture draws the cube it always did, not this picture");
+    std::error_code ec;
+    fs::remove(picture, ec);
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -2190,6 +2286,7 @@ int main() {
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
+            guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });

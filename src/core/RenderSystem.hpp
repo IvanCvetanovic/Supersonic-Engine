@@ -637,6 +637,10 @@ public:
     // different textures or blends still interleave as their depths say. None for no particles. Pure, so a suite reads it with no device.
     static void PlanParticleRuns(const std::vector<ParticleDraw>& sorted, std::vector<ParticleRun>& out);
 
+    // Where the unit quad of a textured particle goes (HK14): centred on `position`, `size` wide and high, its +x along `right`, its +y along `up` and its +z
+    // (the quad's normal) toward the eye. Pure, so that it faces the camera in a suite.
+    static glm::mat4 BillboardModel(const glm::vec3& position, float size, const glm::vec3& right, const glm::vec3& up);
+
     // Every live particle of every emitter that is in the world (a switched-off emitter's particles are frozen, not shown:
     // core/Activation.hpp), in emitter order and pool order, with the depth along the view direction and the gather index
     // the tie-break needs. Out here, and static, so that what is gathered can be held without a device.

@@ -1053,6 +1053,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
                 }
                 out << "]";
             }
+            // HK14, what a particle looks like, on the same rule.
+            if (!emitter->texturePath.empty()) { out << ",\n"; writeAssetRef(out, indent, "TexturePath", emitter->texturePath, ""); }
         }
         out << "\n";
         out << indent << "},\n";
@@ -1974,6 +1976,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             emitter.loop = e["Loop"].AsBool(defaults.loop);
             emitter.prewarm = e["Prewarm"].AsBool(defaults.prewarm);
             emitter.playOnAwake = e["PlayOnAwake"].AsBool(defaults.playOnAwake);
+            emitter.texturePath = readAssetRef(e, "TexturePath");
             if (e["Bursts"].IsArray()) {
                 const auto& list = e["Bursts"].AsArray();
                 if (list.size() > kMaxBurstsPerEmitter) {

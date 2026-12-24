@@ -564,6 +564,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     emitter.prewarm = true;
     emitter.playOnAwake = false;
     emitter.bursts = {kLoadedBurstA, kLoadedBurstB};
+    emitter.texturePath = "assets/textures/uv_grid.png";
 
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
@@ -5015,6 +5016,56 @@ static void testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers() {
     }
 }
 
+// What a particle looks like (HK14): written only when it differs, one key at a time, and read back into that one field.
+static void testEveryParticleLookKeyIsWrittenAloneAndOnlyWhenItDiffers() {
+    struct Case {
+        const char* key;
+        void (*set)(ParticleEmitterComponent&);
+    };
+    const Case cases[] = {
+        {"\"TexturePath\": \"a/spark.png\"", [](ParticleEmitterComponent& e) { e.texturePath = "a/spark.png"; }},
+    };
+    const char* const allKeys[] = {"\"TexturePath\""};
+    for (const Case& c : cases) {
+        entt::registry registry;
+        const auto entity = registry.create();
+        c.set(registry.emplace<ParticleEmitterComponent>(entity));
+        const std::string block = emitterBlockOf(registry, entity);
+        CHECK_MSG(block.find(c.key) != std::string::npos, std::string("written when it differs: ") + c.key);
+        int keysSeen = 0;
+        for (const char* key : allKeys) keysSeen += block.find(key) != std::string::npos ? 1 : 0;
+        CHECK_MSG(keysSeen == 1, std::string("and no other look key beside it: ") + c.key);
+        CHECK_MSG(block.find(",\n    },") == std::string::npos && block.find("\n\n") == std::string::npos &&
+                      block.rfind("\n    },\n") == block.size() - 8,
+                  std::string("with no stray comma or blank line: ") + c.key);
+
+        entt::registry loaded;
+        const auto into = loaded.create();
+        Json::Value node;
+        std::string error;
+        CHECK_MSG(Json::Parse("{" + block.substr(0, block.size() - 2) + "}", node, error), "the block parses: " + error);
+        ComponentCodec::Read(loaded, into, node);
+        entt::registry expected;
+        const auto other = expected.create();
+        c.set(expected.emplace<ParticleEmitterComponent>(other));
+        const auto& a = loaded.get<ParticleEmitterComponent>(into);
+        const auto& b = expected.get<ParticleEmitterComponent>(other);
+        CHECK_MSG(a.texturePath == b.texturePath && a.seed == 0u && a.shape == EmitterShape::Point, std::string("reads back: ") + c.key);
+    }
+    // A path with a quote or a backslash is escaped, not broken.
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<ParticleEmitterComponent>(entity).texturePath = "a\\b\"c.png";
+    Json::Value node;
+    std::string error;
+    const std::string block = emitterBlockOf(registry, entity);
+    CHECK_MSG(Json::Parse("{" + block.substr(0, block.size() - 2) + "}", node, error), "the block parses: " + error);
+    entt::registry loaded;
+    const auto into = loaded.create();
+    ComponentCodec::Read(loaded, into, node);
+    CHECK_MSG(loaded.get<ParticleEmitterComponent>(into).texturePath == "a\\b\"c.png", loaded.get<ParticleEmitterComponent>(into).texturePath);
+}
+
 static void testAnEmittersFullSetOfKeysRoundTripsThroughAScene() {
     entt::registry source;
     const auto entity = makeFullyLoadedEntity(source);
@@ -5031,7 +5082,7 @@ static void testAnEmittersFullSetOfKeysRoundTripsThroughAScene() {
                       emitter.shapeShell && emitter.coneAngle == 33.0f && emitter.direction == EmitterDirection::Spread &&
                       emitter.directionAxis == glm::vec3(1.0f, 0.0f, 0.0f) && emitter.speedMin == 0.5f && emitter.speedMax == 4.5f &&
                       emitter.duration == 3.5f && !emitter.loop && emitter.prewarm && !emitter.playOnAwake && emitter.bursts.size() == 2 &&
-                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB,
+                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB && emitter.texturePath == "assets/textures/uv_grid.png",
                   "every key of a fully set emitter comes back");
         CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.systemTime == 0.0f && emitter.pendingBurst == 0 && emitter.spawnCount == 0,
                   "and the runtime state is a fresh one");
@@ -5611,6 +5662,7 @@ static void runTests() {
     // X6.
     testAnEmitterThatUsesNoX6KeyIsSavedAsItAlwaysWas();
     testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers();
+    testEveryParticleLookKeyIsWrittenAloneAndOnlyWhenItDiffers();
     testAnEmittersFullSetOfKeysRoundTripsThroughAScene();
     testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan();
     testABurstsCountAndCyclesNeverWrapAroundTheWrongWay();
