@@ -107,6 +107,13 @@ public:
         // says how many of the drawn were blended. Written by `Render`, which is
         // the only place the refusal is known.
         uint32_t particlesDropped{0};
+
+        // HUD images copied by this frame (UIImageStore::RecordPendingUploads, HK13): how many, their bytes, and how many updates
+        // waited for a later frame because of the upload budget. The renderer writes them; zero in every frame that updated none,
+        // and their rows are printed only when some frame's was not.
+        uint32_t uiUploadsRecorded{0};
+        uint32_t uiUploadBytes{0};
+        uint32_t uiUploadsPending{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for

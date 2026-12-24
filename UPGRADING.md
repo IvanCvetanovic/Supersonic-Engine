@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK13, step 3: the HUD image copies are counted (`UI image uploads`, `UI upload bytes`, `UI uploads waiting`; additive)    HK13 step 3, 24 December 2026
+Level:      Compile (three new `RenderSystem::Stats` members).
+Changed:    `Stats` has `uiUploadsRecorded`, `uiUploadBytes` and `uiUploadsPending`, written by `DrawFrame`, and `[Counts]` prints a row for each, after `Dropped draws`, only when a run updated a HUD image. `tools/speed.py` knows the three names and `tools/speed/counts.json` records zeros for them in the four speed scenes (they draw no HUD image).
+Affects:    A tool that parses the `[Counts]` block and refuses a row it does not know, on a run that updates a HUD image.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_speed` (the rows, and none when nothing was updated), `test_gpupass` (the numbers), `tools/speed.py check` on lavapipe: the four scenes' `[Counts]` and `[Sim]` equal `counts.json` exactly; no game suite run.
+
 ### HK13, step 2: `UIImageStore::Update` returns before the pixels have reached the GPU (no queue wait)    HK13 step 2, 24 December 2026
 Level:      Behaviour (`Update` no longer blocks) and Compile (new `UIImageStore` members).
 Changed:    `Update` copies the pixels and returns; the next frame that is drawn records the copy into its own command buffer, before the UI pass, behind a barrier. It used to submit three times and wait for the whole graphics queue each time (4 to 11 ms a call on one desktop GPU, 340 ms on an integrated one, as measured by a game). The pixels are on screen in the frame that follows the call, which is the same frame when the call is before `DrawFrame` (a game's layers and the editor). The newest call for a handle wins; a size change is still refused; a frame that is not drawn keeps the copy; `Destroy` and `Invalidate` drop it. A frame copies at most 8 MiB (`SetUploadBudget`; what does not fit waits, oldest first, one image always goes; said once in the log). New: `RecordPendingUploads`, `SetUploadBudget`, `UploadBudget`, `PendingUploads`, `UploadResult`, `kDefaultUploadBudget`.

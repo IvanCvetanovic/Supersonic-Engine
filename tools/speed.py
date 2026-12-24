@@ -69,7 +69,7 @@ SIM_SENTINEL = "Transform passes"
 # The rows each block can print, in the order it prints them (src/core/RunReport.cpp). A row a block leaves out was zero all run.
 COUNTS_ROWS = ["Drawables drawn", "Drawables culled", "Blended drawables", "Draw calls", "Pipeline binds", "Mesh binds",
                "Material binds", "Particles", "Shadow casters", "Shadow culled", "Skinned matrices", "Shadow passes saved",
-               "Dropped draws"]
+               "Dropped draws", "UI image uploads", "UI upload bytes", "UI uploads waiting"]
 SIM_ROWS = ["Colliders", "Static bodies", "Kinematic bodies", "Awake bodies", "Sleeping bodies", "Joints", "Particle emitters",
             "Particles live", "Physics steps", "Broadphase pairs", "Contact points", "Trigger overlaps", "Transform passes",
             "Transforms resolved", "Animators advanced", "Poses evaluated", "Scripts run"]

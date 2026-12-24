@@ -221,6 +221,18 @@
           "Dropped draws": {
             "median": 0,
             "worst": 0
+          },
+          "UI image uploads": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI upload bytes": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI uploads waiting": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -346,6 +358,18 @@
             "worst": 15
           },
           "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI image uploads": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI upload bytes": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI uploads waiting": {
             "median": 0,
             "worst": 0
           }
@@ -475,6 +499,18 @@
           "Dropped draws": {
             "median": 0,
             "worst": 0
+          },
+          "UI image uploads": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI upload bytes": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI uploads waiting": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -600,6 +636,18 @@
             "worst": 18
           },
           "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI image uploads": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI upload bytes": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI uploads waiting": {
             "median": 0,
             "worst": 0
           }

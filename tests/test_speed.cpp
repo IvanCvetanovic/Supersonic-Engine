@@ -395,6 +395,17 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
               "the new row comes last, so the rows a parser already reads keep their places");
 
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
+
+    // HK13: the HUD image copies. None, no rows (the four speed scenes draw no UI image, so their counts do not move); some, three rows after "Dropped draws".
+    CHECK_MSG(RunReport::FormatCountsBlock(frames).find("UI ") == std::string::npos, "a run that updated no HUD image prints no UI row");
+    std::vector<RenderSystem::Stats> updated = refused;
+    for (RenderSystem::Stats& frame : updated) {
+        frame.uiUploadsRecorded = 2;
+        frame.uiUploadBytes = 524288;
+    }
+    updated[0].uiUploadsPending = 1;
+    const std::string rows = RunReport::FormatCountsBlock(updated);
+    CHECK_MSG(rows.find("  Dropped draws: 0 (worst 3)\n  UI image uploads: 2 (worst 2)\n  UI upload bytes: 524288 (worst 524288)\n  UI uploads waiting: 0 (worst 1)\n") != std::string::npos, rows);
 }
 
 void testTheSimBlockPrintsMedianAndWorstPerField() {

@@ -29,10 +29,12 @@
 #include "ImGuizmo.h"
 #include "renderer/WindowOverlay.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -2509,7 +2511,10 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // The HUD images a game has changed since the last drawn frame (UIImageStore::Update): copied now, after this slot's fence wait (so its staging buffer is free)
     // and outside any pass, before the one that samples them. Inside the UI zone of [Gpu], which pays for it.
-    m_uiImages->RecordPendingUploads(cmd, m_currentFrame);
+    const UIImageStore::UploadResult uiCopies = m_uiImages->RecordPendingUploads(cmd, m_currentFrame);
+    m_renderStats.uiUploadsRecorded = uiCopies.recorded;
+    m_renderStats.uiUploadBytes = static_cast<uint32_t>(std::min<vk::DeviceSize>(uiCopies.bytes, std::numeric_limits<uint32_t>::max()));
+    m_renderStats.uiUploadsPending = uiCopies.pending;
 
     // ---------------------------------------------------------------------
     // PASS 2: Swapchain (ImGui)

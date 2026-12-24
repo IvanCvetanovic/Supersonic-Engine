@@ -699,7 +699,7 @@ geometry, a multi-surface model, the sky, four blended panes across two
 materials, and particles — and the `[Counts]` block it prints is what a change
 to the draw path is checked against (a `--frames` run also prints a `[Sim]` block after it, what the simulation
 did in quantities — bodies by kind, broad-phase pairs, contact points, matrices composed — and a `Dropped draws` row in
-`[Counts]` when the renderer refused any; like every row it is left out when it was zero all run). It was written because the sample scene
+`[Counts]` when the renderer refused any; after it, three `UI ...` rows when a run updated a HUD image (`UIImageStore::Update`: images copied, their bytes, and those the upload budget left waiting); like every row it is left out when it was zero all run). It was written because the sample scene
 does not: it reaches the blended pass through a shared material asset and
 never with two materials in it, so **no before-and-after in this project had
 ever exercised the blended batcher**, and a refactor of it would have been

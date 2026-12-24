@@ -1144,6 +1144,9 @@ void testUploadsPastTheFramesBudgetWaitForTheNextFrame(DeviceFixture& f) {
     CHECK_EQ(store.PendingUploads(), size_t{2});
 
     const UIPicture one = drawUIImages(f, h, both);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsRecorded, 1u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadBytes, 8u * 8u * 4u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsPending, 1u);
     CHECK_MSG(pixelsThatDiffer(one, newerA, 8, 8, 4, 4) == 0, "the oldest goes first, with the newest pixels it was given");
     CHECK_MSG(pixelsThatDiffer(one, oldB, 8, 8, 20, 4) == 0, "what does not fit waits");
     CHECK_EQ(store.PendingUploads(), size_t{1});
@@ -1159,6 +1162,12 @@ void testUploadsPastTheFramesBudgetWaitForTheNextFrame(DeviceFixture& f) {
     CHECK_MSG(pixelsThatDiffer(three, newA, 8, 8, 4, 4) == 0, "until it too is written");
     CHECK_EQ(store.PendingUploads(), size_t{0});
     CHECK_MSG(saidDeferred() == 1, "the deferral is said once, not every frame it happens");
+
+    // A frame with nothing to copy says nothing.
+    drawUIImages(f, h, both);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsRecorded, 0u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadBytes, 0u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsPending, 0u);
 
     // Larger than the whole budget: it still goes, one a frame.
     store.SetUploadBudget(1);
