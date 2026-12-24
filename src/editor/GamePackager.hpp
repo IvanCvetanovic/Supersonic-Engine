@@ -29,7 +29,14 @@ struct PackageOptions {
     bool requireTrees{false};
     bool strict{false};                       // the refusals below, the marker and package.manifest.json
     std::vector<std::string> trees;           // folders of assets/; empty: the default ten (kDefaultExportTrees)
-    std::vector<std::string> excludes;        // MatchExportPattern on the path inside the package
+    std::vector<std::string> excludes;        // MatchExportPattern on the path inside the package; the notices are never left out by it
+
+    // The licence texts (S33): LICENSE, THIRD_PARTY_LICENSES.md and the files of licences/ go to licenses/ in the package. They come from `noticesRoot`
+    // when it is set, else from the engine checkout the build names (ConfiguredAssetRoot), else from the project root, and only from a folder that
+    // holds licences/index.tsv: a game's own LICENSE never ships as the engine's. No such folder, or a file the index names that is not there, is a
+    // Partial result that says so.
+    bool notices{true};
+    std::filesystem::path noticesRoot;
 };
 
 // One file of a package: its place in the folder ('/' separators), its size and "fnv1a64:<16 hex>" of its bytes.

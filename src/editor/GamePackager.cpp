@@ -305,6 +305,56 @@ PackageReport refuse(PackageReport report, const std::string& reason, const std:
     return report;
 }
 
+// The licence texts (S33): LICENSE, THIRD_PARTY_LICENSES.md and the files of licences/, to licenses/ in the package. They come from the folder
+// named, else the engine checkout the build names, else the project root, and only from one that holds licences/index.tsv, so that a game's own
+// LICENSE is never shipped as the engine's. What is missing is a problem of the group, which makes the package partial.
+Group planNotices(const fs::path& root, const fs::path& named) {
+    Group group;
+    const fs::path index = fs::path("licences") / "index.tsv";
+    std::error_code ec;
+
+    const std::vector<fs::path> candidates = named.empty() ? std::vector<fs::path>{ConfiguredAssetRoot(), root}
+                                                           : std::vector<fs::path>{resolveIn(root, named)};
+    fs::path from;
+    for (const fs::path& candidate : candidates) {
+        if (!candidate.empty() && fs::is_regular_file(candidate / index, ec)) {
+            from = candidate;
+            break;
+        }
+    }
+    if (from.empty()) {
+        group.problems.push_back(" (no third-party notices: there is no licences/index.tsv in " + ExportPathToUtf8(candidates.back()) + ")");
+        return group;
+    }
+    const auto missing = [&](const std::string& name) {
+        group.problems.push_back(" (no third-party notices file " + name + " in " + ExportPathToUtf8(from) + ")");
+    };
+
+    // Every file the index says it makes.
+    std::set<std::string> listed;
+    std::ifstream in(from / index, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line.front() != '#') listed.insert(line.substr(0, line.find('\t')));
+    }
+    for (const std::string& name : listed) {
+        if (!fs::is_regular_file(from / "licences" / ExportPathFromUtf8(name), ec)) missing("licences/" + name);
+    }
+
+    for (const char* top : {"LICENSE", "THIRD_PARTY_LICENSES.md"}) {
+        if (fs::is_regular_file(from / top, ec)) group.files.push_back({from / top, std::string("licenses/") + top});
+        else missing(top);
+    }
+    std::vector<fs::path> texts;
+    for (auto it = fs::directory_iterator(from / "licences", ec); it != fs::directory_iterator() && !ec; it.increment(ec)) {
+        std::error_code entryError;
+        if (it->is_regular_file(entryError) && !entryError) texts.push_back(it->path());
+    }
+    std::sort(texts.begin(), texts.end());
+    for (const fs::path& text : texts) group.files.push_back({text, "licenses/" + ExportPathToUtf8(text.filename())});
+    return group;
+}
+
 } // namespace
 
 PackageReport GamePackager::Package(const PackageOptions& options) {
@@ -432,6 +482,12 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
             return refuse(report, "nothing would be written under assets/shaders/, without which the packaged program does not take the folder for its own",
                           {});
         }
+    }
+
+    // After the refusals: a licence text that is missing makes the package partial, it does not refuse it. No exclude reaches them.
+    if (options.notices) {
+        groups.push_back(planNotices(root, options.noticesRoot));
+        for (const Item& item : groups.back().files) planned.insert(item.to);
     }
 
     // The marker that stops the copied binary from starting the editor. Without it the packaged folder was an editor that happened to have a game's

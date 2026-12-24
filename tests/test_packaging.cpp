@@ -47,6 +47,20 @@ std::string readFile(const fs::path& p) {
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 }
 
+// The licence texts of the engine in a scratch root: what licences/index.tsv names, and the two files at the top.
+static void putNotices(const fs::path& root) {
+    const auto put = [](const fs::path& path, const std::string& text) {
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+        std::ofstream(path, std::ios::binary) << text;
+    };
+    put(root / "LICENSE", "engine licence");
+    put(root / "THIRD_PARTY_LICENSES.md", "the list");
+    put(root / "licences" / "index.tsv", "# comment\nA.txt\tsrc\t-\t-\tOne\nB.txt\tsrc\t1\t2\tTwo\nB.txt\tsrc\t4\t5\tTwo\n");
+    put(root / "licences" / "A.txt", "text a");
+    put(root / "licences" / "B.txt", "text b");
+}
+
 void cleanup() {
     std::error_code ec;
     fs::remove_all(scratchRoot(), ec);
@@ -151,6 +165,15 @@ static void testTheOneClickShipsEveryProjectFileAndNothingElse() {
     expected.startupScene = "assets/scenes/MainScene.scene";
     const std::string written = readFile(out / GameRuntime::kManifestFilename);
     CHECK_MSG(written == GameRuntime::Serialize(expected), "the manifest is what Serialize makes of those keys:\n" + written);
+
+    // The licence texts (S33), from this checkout: the one-click ships them too.
+    CHECK_MSG(readFile(out / "licenses" / "LICENSE") == readFile("LICENSE"), "licenses/LICENSE is the engine's");
+    CHECK_MSG(readFile(out / "licenses" / "THIRD_PARTY_LICENSES.md") == readFile("THIRD_PARTY_LICENSES.md"), "and the list");
+    std::set<std::string> texts = filesUnder("licences", "licences");
+    CHECK_MSG(texts.size() > 10, "licences/ holds the texts");
+    for (const std::string& text : texts) {
+        CHECK_MSG(readFile(out / "licenses" / text) == readFile(fs::path("licences") / text), "licenses/" + text);
+    }
 
     cleanup();
 }
@@ -433,6 +456,7 @@ static void testAPackagedGameCarriesItsFonts() {
     write(project / "assets" / "fonts" / "Fallback.ttf", "fallback-face");
     write(project / "assets" / "ui" / "Odd.ttf", "face-in-another-folder-of-assets");
     write(project / "elsewhere" / "Loose.ttf", "face-outside-assets");
+    putNotices(project);   // the licence texts a complete package carries (testAPackageCarriesTheNotices)
     fs::current_path(project, ec);
     CHECK_MSG(!ec, "the scratch project is entered");
 
@@ -580,6 +604,7 @@ static PackageOptions optionsFor(const fs::path& root) {
     options.executable = "bin/game";
     options.startupScene = "assets/scenes/Main.scene";
     options.strict = true;
+    options.notices = false;   // the licence texts have their own cases (testAPackageCarriesTheNotices)
     return options;
 }
 
@@ -623,6 +648,80 @@ static void refusedPackage(const PackageOptions& options, const std::vector<std:
     }
     CHECK_MSG(report.files.empty(), std::string(what) + ": nothing is listed as written");
     if (!out.empty()) CHECK_MSG(snapshot(out) == before, std::string(what) + ": the output folder is as it was");
+}
+
+static std::set<std::string> manifestPaths(const fs::path& folder);
+
+static void testAPackageCarriesTheNotices() {
+    cleanup();
+    const std::vector<std::string> shipped = {"licenses/A.txt", "licenses/B.txt", "licenses/LICENSE", "licenses/THIRD_PARTY_LICENSES.md", "licenses/index.tsv"};
+    const fs::path root = makeProject("notices");
+    putNotices(root);
+    PackageOptions options = optionsFor(root);
+    options.notices = true;
+    // An exclude never strips a licence text.
+    options.excludes = {"**/*.txt", "**/LICENSE"};
+    options.title = "Notices";   // else the folder's name, which differs between the two exports compared below
+
+    PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const fs::path out = root / "out";
+    CHECK(readFile(out / "licenses" / "LICENSE") == "engine licence");
+    CHECK(readFile(out / "licenses" / "THIRD_PARTY_LICENSES.md") == "the list");
+    CHECK(readFile(out / "licenses" / "A.txt") == "text a" && readFile(out / "licenses" / "B.txt") == "text b");
+    CHECK(readFile(out / "licenses" / "index.tsv") == readFile(root / "licences" / "index.tsv"));
+    for (const std::string& path : shipped) {
+        CHECK_MSG(std::any_of(report.files.begin(), report.files.end(), [&](const PackagedFile& f) { return f.path == path; }),
+                  path + " is in the report");
+        CHECK_MSG(manifestPaths(out).count(path) == 1, path + " is listed in package.manifest.json");
+    }
+
+    // Two exports are identical.
+    PackageOptions second = options;
+    second.outputFolder = "again";
+    CHECK(GamePackager::Package(second).status == PackageReport::Status::Packaged);
+    CHECK(snapshot(out) == snapshot(root / "again"));
+
+    // Opted out: no folder, and success; and the next export of a folder that had them removes them.
+    options.notices = false;
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(!fs::exists(out / "licenses"), "opted out, the last export's licence texts are removed");
+
+    // A file the index names that is not there, or one of the two at the top: partial, naming it.
+    options.notices = true;
+    fs::remove(root / "licences" / "B.txt");
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "B.txt"), describe(report));
+    CHECK_MSG(readFile(out / "licenses" / "A.txt") == "text a", "what is there is still shipped");
+    put(root / "licences" / "B.txt", "text b");
+    fs::remove(root / "LICENSE");
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "LICENSE"), describe(report));
+    put(root / "LICENSE", "engine licence");
+    CHECK(GamePackager::Package(options).status == PackageReport::Status::Packaged);
+
+    // A named root wins over the project root, whose own LICENSE is the game's.
+    const fs::path engine = scratchRoot() / "engine";
+    std::error_code ec;
+    fs::remove_all(engine, ec);
+    putNotices(engine);
+    put(engine / "LICENSE", "the engine's own");
+    put(root / "LICENSE", "the game's own");
+    options.noticesRoot = engine;
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK(readFile(out / "licenses" / "LICENSE") == "the engine's own");
+
+    // A root that holds no index gives nothing: a game's LICENSE never ships as the engine's.
+    options.noticesRoot.clear();
+    fs::remove_all(root / "licences", ec);
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "licences/index.tsv"), describe(report));
+    CHECK_MSG(!fs::exists(out / "licenses"), "no licence text at all, and the game's own LICENSE not among them");
+    options.noticesRoot = root / "nowhere";
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "nowhere"), describe(report));
 }
 
 static void testAnExportHonoursItsExecutableAndLibraries() {
@@ -1159,6 +1258,7 @@ static void runTests() {
     testAFailedRuntimeLibraryCopyIsNotASuccess();
     testScratchHotReloadCopiesAreNotShipped();
     testExtractedGlbTexturesAreShipped();
+    testAPackageCarriesTheNotices();
     testAnExportHonoursItsExecutableAndLibraries();
     testAnExportWithoutAManifestWritesNone();
     testAnExportWritesTheManifestItWasAskedFor();
@@ -1174,4 +1274,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_packaging", 300)
+TEST_MAIN("test_packaging", 350)

@@ -107,7 +107,7 @@ static void testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes() {
         "InputMap": "assets/input/default.inputmap", "Fonts": "assets/fonts/fonts.json",
         "Trees": ["shaders", "scenes", "textures"], "Exclude": ["assets/shaders/**/*.frag", "assets/scenes/Test?.scene"],
         "Executable": "build/Release/MyGame", "Libraries": "build/Release",
-        "CopyLibraries": false, "WriteManifest": false, "RequireTrees": true },
+        "CopyLibraries": false, "WriteManifest": false, "RequireTrees": true, "Notices": false },
       { "Name": "release", "Output": "dist/Ünicode folder é" } ] })";
 
     std::vector<ExportPreset> first;
@@ -124,7 +124,7 @@ static void testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes() {
     CHECK((p.trees == std::vector<std::string>{"shaders", "scenes", "textures"}));
     CHECK((p.exclude == std::vector<std::string>{"assets/shaders/**/*.frag", "assets/scenes/Test?.scene"}));
     CHECK(p.executable == "build/Release/MyGame" && p.libraries == "build/Release");
-    CHECK(!p.copyLibraries && !p.writeManifest && p.requireTrees);
+    CHECK(!p.copyLibraries && !p.writeManifest && p.requireTrees && !p.notices && first[1].notices);
     // Names are compared case-sensitively, so these two are two presets, and a name that is not ASCII is kept as written.
     CHECK(first[1].name == "release" && first[1].output == "dist/\xC3\x9Cnicode folder \xC3\xA9");
 
@@ -138,7 +138,7 @@ static void testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes() {
     const std::string minimal = SerializeExportPresets({first[1]});
     CHECK_MSG(minimal.find("Fullscreen") == std::string::npos && minimal.find("Trees") == std::string::npos &&
                   minimal.find("Width") == std::string::npos && minimal.find("CopyLibraries") == std::string::npos &&
-                  minimal.find("Platform") == std::string::npos,
+                  minimal.find("Platform") == std::string::npos && minimal.find("Notices") == std::string::npos,
               "a default is not written: " + minimal);
 }
 
@@ -163,7 +163,7 @@ static void testEveryKeyRefusesTheWrongType() {
         {"Height", "true"},         {"Fullscreen", "\"true\""}, {"InputMap", "[]"},       {"Fonts", "{}"},
         {"Trees", "\"shaders\""},   {"Trees", "[1]"},           {"Exclude", "{}"},        {"Exclude", "[\"a\", 2]"},
         {"Executable", "false"},    {"Libraries", "0"},         {"CopyLibraries", "0"},   {"WriteManifest", "\"no\""},
-        {"RequireTrees", "1"},      {"Fullscreen", "null"},
+        {"RequireTrees", "1"},      {"Fullscreen", "null"},   {"Notices", "\"yes\""},
     };
     for (const Row& row : rows) {
         std::string members = std::string("\"") + row.key + "\": " + row.value;
@@ -376,7 +376,7 @@ static void testTheDefaultPreset() {
     CHECK(bare.startupScene == "assets/scenes/a.scene");
     CHECK_MSG(bare.inputMap.empty(), "with no default input map there is none to name");
     CHECK(bare.exclude.empty() && bare.platform.empty() && bare.fonts.empty() && bare.executable.empty());
-    CHECK(bare.copyLibraries && bare.writeManifest && !bare.requireTrees && !bare.fullscreen && bare.width == 0);
+    CHECK(bare.copyLibraries && bare.writeManifest && !bare.requireTrees && bare.notices && !bare.fullscreen && bare.width == 0);
     CHECK((bare.trees == std::vector<std::string>{"shaders", "scenes", "textures", "models", "materials", "audio",
                                                   "prefabs", "branding", "input", "fonts"}));
 
@@ -429,6 +429,7 @@ static void testEveryKeyOfAPresetReachesItsOption() {
     p.copyLibraries = false;
     p.writeManifest = false;
     p.requireTrees = true;
+    p.notices = false;
 
     PackageOptions o;
     std::string error;
@@ -443,7 +444,7 @@ static void testEveryKeyOfAPresetReachesItsOption() {
               "the faces are the table's, from the project root");
     CHECK((o.trees == std::vector<std::string>{"shaders", "levels"}) && (o.excludes == std::vector<std::string>{"**/*.frag"}));
     CHECK(o.executable == fs::path("build/game") && o.libraryFolder == fs::path("build/lib"));
-    CHECK(!o.copyLibraries && !o.writeManifest && o.requireTrees);
+    CHECK(!o.copyLibraries && !o.writeManifest && o.requireTrees && !o.notices && o.noticesRoot.empty());
     CHECK_MSG(!UIFonts::Has("body") && UIFonts::TablePath().empty(), "reading a preset's table defines no face");
 
     // A preset that names no scene takes the open one, given from the project root even when it was opened by its whole path.
@@ -454,7 +455,7 @@ static void testEveryKeyOfAPresetReachesItsOption() {
     CHECK_MSG(o.startupScene == "assets/scenes/Open.scene", o.startupScene);
     CHECK(PackageOptionsFor(bare, root, (root / "assets" / "scenes" / "Open.scene").string(), o, error));
     CHECK_MSG(relativeName(o.startupScene) == "assets/scenes/Open.scene", o.startupScene);
-    CHECK(o.executable.empty() && o.libraryFolder.empty() && o.trees.empty() && o.copyLibraries && o.writeManifest && !o.requireTrees);
+    CHECK(o.executable.empty() && o.libraryFolder.empty() && o.trees.empty() && o.copyLibraries && o.writeManifest && !o.requireTrees && o.notices);
     CHECK_MSG(o.fontTable.empty() && o.fontFiles.empty(), "no table anywhere is no table");
 
     // With none named: the table at the conventional path, then the loaded one, which wins over it.
@@ -511,6 +512,11 @@ static fs::path makeGameProject() {
     writeAll(root / "assets" / "scenes" / "Main.scene", "scene");
     writeAll(root / "assets" / "input" / "default.inputmap", "map");
     writeAll(root / "bin" / "game", "program");
+    // The licence texts a complete package carries: what an export of this project takes, since no engine checkout is named.
+    writeAll(root / "LICENSE", "licence");
+    writeAll(root / "THIRD_PARTY_LICENSES.md", "list");
+    writeAll(root / "licences" / "index.tsv", "A.txt\tsrc\t-\t-\tOne\n");
+    writeAll(root / "licences" / "A.txt", "text");
     return root;
 }
 
@@ -545,6 +551,7 @@ static void testTheModelRunsAPresetFromTheFile() {
     const PackageReport report = model.Run(0, "");
     CHECK_MSG(report.status == PackageReport::Status::Packaged, report.message);
     CHECK(readAll(root / "dist" / "Release" / "game") == "program");
+    CHECK(readAll(root / "dist" / "Release" / "licenses" / "A.txt") == "text");
     CHECK(fs::exists(root / "dist" / "Release" / "package.manifest.json"));
     GameManifest expected;
     expected.isGame = true;
@@ -636,4 +643,4 @@ static void runTests() {
     testTheDialogDrawsEveryState();
 }
 
-TEST_MAIN("test_exportpreset", 480)
+TEST_MAIN("test_exportpreset", 495)

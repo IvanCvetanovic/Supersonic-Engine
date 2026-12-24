@@ -15,7 +15,7 @@
 //           "InputMap": "assets/input/default.inputmap", "Fonts": "assets/fonts/fonts.json",
 //           "Trees": ["shaders", "scenes", "textures"], "Exclude": ["assets/shaders/**/*.frag"],
 //           "Executable": "build/Release/MyGame", "Libraries": "build/Release",
-//           "CopyLibraries": true, "WriteManifest": true, "RequireTrees": false } ] }
+//           "CopyLibraries": true, "WriteManifest": true, "RequireTrees": false, "Notices": true } ] }
 //
 // Every path in it is RELATIVE to the project root, with '/' separators, so that the file means the same on every machine
 // that has the project. It holds nothing but data: the editor's Export dialog and the command line read it, and no part of
@@ -56,6 +56,7 @@ struct ExportPreset {
     bool copyLibraries{true};
     bool writeManifest{true};
     bool requireTrees{false};   // a listed tree that is missing refuses the export
+    bool notices{true};         // the licence texts in licenses/ (PackageOptions::notices)
 
     bool operator==(const ExportPreset&) const = default;
 };

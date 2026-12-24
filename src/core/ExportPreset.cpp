@@ -81,7 +81,7 @@ std::vector<PatternToken> tokensOf(const std::u32string& pattern) {
 // The keys a preset may hold. "Notices" is S33's.
 const char* const kPresetKeys[] = {"Name",       "Output",    "Platform",      "StartupScene",  "Title",       "Width",
                                    "Height",     "Fullscreen", "InputMap",     "Fonts",         "Trees",       "Exclude",
-                                   "Executable", "Libraries",  "CopyLibraries", "WriteManifest", "RequireTrees"};
+                                   "Executable", "Libraries",  "CopyLibraries", "WriteManifest", "RequireTrees", "Notices"};
 
 // Reads one preset object into `preset`; false with `error` (without the "preset N: " the caller puts in front).
 bool readPreset(const Json::Value& object, ExportPreset& preset, std::string& error) {
@@ -190,7 +190,7 @@ bool readPreset(const Json::Value& object, ExportPreset& preset, std::string& er
         return false;
     }
     if (!flag("Fullscreen", preset.fullscreen) || !flag("CopyLibraries", preset.copyLibraries) ||
-        !flag("WriteManifest", preset.writeManifest) || !flag("RequireTrees", preset.requireTrees)) {
+        !flag("WriteManifest", preset.writeManifest) || !flag("RequireTrees", preset.requireTrees) || !flag("Notices", preset.notices)) {
         return false;
     }
 
@@ -390,6 +390,7 @@ std::string SerializeExportPresets(const std::vector<ExportPreset>& presets) {
         if (p.copyLibraries != none.copyLibraries) writer.Key("CopyLibraries").Bool(p.copyLibraries);
         if (p.writeManifest != none.writeManifest) writer.Key("WriteManifest").Bool(p.writeManifest);
         if (p.requireTrees != none.requireTrees) writer.Key("RequireTrees").Bool(p.requireTrees);
+        if (p.notices != none.notices) writer.Key("Notices").Bool(p.notices);
         writer.EndObject();
     }
     writer.EndArray();

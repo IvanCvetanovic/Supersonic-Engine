@@ -5471,6 +5471,12 @@ Two callers use it.
   its libraries, the scene, the window, the input map, the UI font table, the trees, the files to leave out (`*`, `?`, `**`), whether a
   manifest is written and whether a missing tree is an error.
 
+**The licence texts** (S33). Every package, one-click included, gets `licenses/`: `LICENSE`, `THIRD_PARTY_LICENSES.md` and the files of
+`licences/` (held to their sources by `tools/verify-notices.sh`). They come from the engine checkout the build names
+(`ConfiguredAssetRoot()`), else the project root, and only from a folder holding `licences/index.tsv`, so that a game's own `LICENSE`
+is never shipped as the engine's; no such folder, or a file the index names that is missing, makes the package partial. No exclude
+removes them; `"Notices": false` in a preset leaves them out.
+
 A strict export is planned whole before the first byte is written, and refused, leaving the disk as it was, when: the program does not
 exist; the output cannot be made, is the project root, is inside `assets/`, `src/` or `cache/gltf`, or is the folder the program or
 its libraries come from; the output holds files and no listing this engine wrote; what the manifest names is not among the files to be

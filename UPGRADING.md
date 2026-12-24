@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A package holds `licenses/`: the engine's licence texts (`PackageOptions::{notices, noticesRoot}`, the preset key `"Notices"`)    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Behaviour (the packager), Compile (additive: two members of `PackageOptions`, one of `ExportPreset`).
+Changed:    "Package Standalone Game" and every preset export now write `licenses/` beside the program: `LICENSE`, `THIRD_PARTY_LICENSES.md` and the files of `licences/`, taken from the engine checkout the build names (`SUPERSONIC_ASSET_ROOT`), else the project root, and only from a folder with `licences/index.tsv`. A package that cannot find them, or misses a file the index names, is **partial** (the status bar says so and why), where the one-click used to report success.
+Affects:    A tool that compares a package's file list; a project that packages from a build with no engine checkout named and no `licences/` of its own. Neither game uses the packager (read from the engine, not run).
+To do:      Nothing in a game built the documented way (`add_subdirectory(engine)` names the checkout).
+Fallout:    None in the engine.
+Migrator:   none.
+Switch:     `"Notices": false` in a preset; the one-click has none.
+Verified:   `test_packaging`, `test_exportpreset`; no game suite run.
+
 ### `--import-assets` runs only on a command line that parses    the S33 commits recorded in the tracker row, 24 December 2026
 Level:      Behaviour (`SupersonicEngine`'s command line only).
 Changed:    The engine used to run the import before it looked at whether the line parsed, so `--import-assets --bogus` imported and exited 0 without a word about `--bogus`. A refused line now prints the error and exits 1 (2 with `--headless` among the arguments) and writes nothing. So `--headless --import-assets` with no `--frames` and no `--replay`, which the parser always refused, is now that usage error.

@@ -519,8 +519,8 @@ and `ui_text.scene` are the run above: subsets of DejaVu Sans Bold and IPAGothic
 dialog writes a default one when there is none). A preset names its output folder and may set the program and library folder, the
 startup scene, title, window, input map, UI font table, asset trees, excludes and whether a missing tree is an error. The export
 is strict: it is refused, writing nothing, when it can see the result would be broken, and it removes what the previous export
-of that folder wrote and this one does not (`ARCHITECTURE.md` section 9). "Package Standalone Game" is unchanged and reads no
-preset.
+of that folder wrote and this one does not (`ARCHITECTURE.md` section 9). "Package Standalone Game" reads no preset. Every
+package also holds `licenses/`, the engine's licence texts (S33; `"Notices": false` leaves them out of a preset's export).
 
 ### Running with no window, device or audio at all: `--headless`
 
