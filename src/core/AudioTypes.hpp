@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace Supersonic {
@@ -145,6 +146,49 @@ struct AudioMixerSnapshot {
     std::array<float, AudioGroups::kSlots> groupGain{};     // the gain each group was set to
     std::array<bool, AudioGroups::kSlots> groupPaused{};
     std::vector<AudioVoiceRow> voices;
+};
+
+// What the output device says of itself (AudioEngine::Diagnostics). Which of these a backend knows differs, and an unknown is -1, never
+// a 0 that would read as healthy.
+struct AudioStreamHealth {
+    const char* backend{"none"};     // none, headless, alsa, xaudio2, aaudio, coreaudio
+    uint64_t callbacks{0};           // blocks asked of the mixer: callbacks, or buffers written or submitted
+    uint64_t framesPulled{0};        // frames of those the device was given
+    int64_t underruns{-1};           // times the device ran out of audio
+    int64_t deviceGlitches{-1};      // the device's own count of glitches
+    uint32_t periodFrames{0};        // the size of a block, 0 if unknown
+    uint32_t periodCount{0};         // how many are queued, 0 if unknown
+    double latencySeconds{-1.0};     // from a sample written to a sample heard
+};
+
+// A volume group as Diagnostics lists it. Master's `voices` is every voice; another group's is the voices in it.
+struct AudioGroupRow {
+    uint8_t group{0};
+    std::string name;
+    float gain{1.0f};
+    bool paused{false};
+    uint32_t voices{0};
+};
+
+struct AudioVoiceInfo {
+    AudioVoiceRow row;
+    std::string path;   // the clip's file or name, empty if the engine does not know it
+};
+
+// Everything the audio engine can say about itself (AudioEngine::Diagnostics), a plain copy: nothing in it points into the engine.
+struct AudioDiagnostics {
+    bool available{false};
+    bool headless{false};
+    bool stale{false};       // the mixer was busy: these are the last numbers it gave
+    std::string status;      // AudioEngine::GetStatus()
+    uint32_t sampleRate{0};
+    uint32_t channels{0};
+    AudioStats stats;
+    AudioMeter master;
+    AudioMixCost cost;
+    AudioStreamHealth stream;
+    std::vector<AudioGroupRow> groups;      // Master, the built-ins, then every DefineGroup name, in slot order
+    std::vector<AudioVoiceInfo> voices;     // id order
 };
 
 } // namespace Supersonic

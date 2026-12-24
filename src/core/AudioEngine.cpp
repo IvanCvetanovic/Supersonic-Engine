@@ -257,6 +257,10 @@ AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_u
 
 AudioEngine::~AudioEngine() = default;
 
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "xaudio2";
+}
+
 #elif defined(SUPERSONIC_AUDIO_ALSA)
 
 // ---------------------------------------------------------------------------
@@ -358,6 +362,10 @@ AudioEngine::~AudioEngine() {
         snd_pcm_drain(m_impl->pcm);
         snd_pcm_close(m_impl->pcm);
     }
+}
+
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "alsa";
 }
 
 #elif defined(SUPERSONIC_AUDIO_AAUDIO)
@@ -631,6 +639,10 @@ AudioEngine::~AudioEngine() {
     m_impl->closeLocked();
 }
 
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "aaudio";
+}
+
 #elif defined(SUPERSONIC_AUDIO_COREAUDIO)
 
 // ---------------------------------------------------------------------------
@@ -815,6 +827,10 @@ AudioEngine::~AudioEngine() {
     }
 }
 
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "coreaudio";
+}
+
 #else
 
 // ---------------------------------------------------------------------------
@@ -832,6 +848,8 @@ AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_u
 }
 
 AudioEngine::~AudioEngine() = default;
+
+void AudioEngine::streamHealth(AudioStreamHealth&) const {}
 
 #endif
 
@@ -1097,6 +1115,70 @@ AudioEngine::CapReporter::~CapReporter() {
     if (!engine || !engine->m_mixer) return;
     const std::string line = DescribeVoiceCapActivity(engine->m_mixer->Stats());
     if (!line.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << line << "." << std::endl;
+}
+
+AudioDiagnostics AudioEngine::Diagnostics() const {
+    AudioDiagnostics d;
+    d.available = m_available;
+    d.headless = m_headless;
+    d.status = m_status;
+    if (!m_available || !m_mixer) return d;   // no output: only that, and why
+
+    const auto stream = [this](AudioStreamHealth& health, uint64_t blocks) {
+        if (!m_headless) {
+            streamHealth(health);
+            return;
+        }
+        // No device: what was pumped by hand is what a device would have pulled, and nothing can run dry.
+        health.backend = "headless";
+        health.callbacks = blocks;
+        health.framesPulled = m_framesPumped;
+        health.underruns = 0;
+    };
+
+    d.sampleRate = m_mixer->SampleRate();
+    d.channels = m_mixer->Channels();
+    if (!m_mixer->TrySnapshot(m_snapshot)) {
+        // A block is being mixed, and this never waits for one: the last answer, said to be old. Before there has been one there is
+        // only what needs no lock.
+        if (m_lastDiagnostics.available) d = m_lastDiagnostics;
+        else stream(d.stream, 0);
+        d.stale = true;
+        return d;
+    }
+
+    d.stats = m_snapshot.stats;
+    d.master = m_snapshot.master;
+    d.cost = m_snapshot.cost;
+    stream(d.stream, d.cost.blocks);
+
+    // The groups a game can name, in slot order. Master's voices are all of them.
+    const auto addGroup = [this, &d](uint8_t slot, const std::string& name) {
+        AudioGroupRow row;
+        row.group = slot;
+        row.name = name;
+        row.gain = m_snapshot.groupGain[slot];
+        row.paused = m_snapshot.groupPaused[slot];
+        row.voices = static_cast<uint32_t>(
+            slot == AudioGroups::Master
+                ? m_snapshot.voices.size()
+                : static_cast<size_t>(std::count_if(m_snapshot.voices.begin(), m_snapshot.voices.end(),
+                                                    [slot](const AudioVoiceRow& voice) { return voice.group == slot; })));
+        d.groups.push_back(std::move(row));
+    };
+    for (size_t i = 0; i < kBuiltinGroupCount; ++i) addGroup(static_cast<uint8_t>(i), kBuiltinGroups[i]);
+    for (size_t i = 0; i < m_userGroups.size(); ++i) addGroup(static_cast<uint8_t>(kBuiltinGroupCount + i), m_userGroups[i]);
+
+    // The clips' names are the engine's, joined here with the mixer's lock already let go.
+    d.voices.reserve(m_snapshot.voices.size());
+    for (const AudioVoiceRow& row : m_snapshot.voices) d.voices.push_back(AudioVoiceInfo{row, PathOf(row.id)});
+
+    m_lastDiagnostics = d;
+    return d;
+}
+
+AudioMixer* AudioEngine::MixerForTest() {
+    return m_mixer.get();
 }
 
 uint8_t AudioEngine::GroupByName(const std::string& name) const {
