@@ -2396,6 +2396,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Speed", &animator.speed, 0.05f, -4.0f, 4.0f);
             ImGui::DragFloat("Blend", &animator.blendDuration, 0.01f, 0.0f, 2.0f, "%.2f s");
             ImGui::TextDisabled("Cross-fade when the clip changes. 0 snaps.");
+            ImGui::DragFloat("Start phase", &animator.startPhase, 0.005f, 0.0f, 1.0f, "%.2f");
+            ImGui::Checkbox("Keep phase", &animator.keepPhase);
+            ImGui::TextDisabled("Where a new clip starts: this fraction of it, or the outgoing clip's.");
             if (animator.blendRemaining > 0.0f) {
                 ImGui::TextDisabled("Blending from '%s' (%.2fs left)",
                                     animator.blendFromClip.c_str(),

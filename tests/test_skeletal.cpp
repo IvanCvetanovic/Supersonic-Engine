@@ -2471,6 +2471,138 @@ static void testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens() {
     CHECK_MSG(inspectorPicture(panel, w.registry, tweened) > noTween, "a tween with numbers no table has still draws");
 }
 
+// --- HK2, step 1: where a switched-to clip starts -------------------------------------------------------------------
+
+// An entity playing `clip` of the fixture (Bend is 2 s, Twist 1.2 s), adopted by one advance so that the next change of clipName is a switch. No cross-fade unless asked.
+static entt::entity playingAt(entt::registry& registry, AnimationLibrary& library, const char* clip, float time) {
+    const auto entity = makeAnimatedAt(registry, library, kFixture);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.clipName = clip;
+    animator.blendDuration = 0.0f;
+    animator.speed = 0.0f; // the clock stands still, so the start time is read exactly
+    animator.time = time;
+    AnimationSystem::Advance(registry, library, 0.1f);
+    return entity;
+}
+
+// Switches to `clip` and advances once (a zero delta returns before a switch is seen, so it is not zero).
+static float switchedTo(entt::registry& registry, AnimationLibrary& library, entt::entity entity, const char* clip) {
+    registry.get<AnimatorComponent>(entity).clipName = clip;
+    AnimationSystem::Advance(registry, library, 0.01f);
+    return registry.get<AnimatorComponent>(entity).time;
+}
+
+static void testASwitchStartsAtThePhaseItIsAskedFor() {
+    {
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        registry.get<AnimatorComponent>(entity).startPhase = 0.5f;
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 1.0f);
+    }
+    {
+        // The control: at the defaults a switch starts at zero, as it always did.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 0.0f);
+    }
+    {
+        // The clock runs on from the phase: with a speed of 1 the same switch reads the phase plus the advance.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.startPhase = 0.5f;
+        animator.speed = 1.0f;
+        CHECK_NEAR(switchedTo(registry, library, entity, "Bend"), 1.01f);
+    }
+    {
+        // A cross-fade starts the incoming clip at the phase and keeps the outgoing one where it was.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.startPhase = 0.25f;
+        animator.blendDuration = 0.5f;
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 0.5f);
+        CHECK_EQ(animator.blendFromTime, 0.3f);
+        CHECK_MSG(animator.blendRemaining > 0.0f && animator.blendFromClip == "Twist", "the fade is running");
+    }
+}
+
+// A switch from Twist to Bend (2 s) with this phase and loop flag.
+static float startOfBendAt(float phase, bool loop) {
+    entt::registry registry;
+    AnimationLibrary library;
+    const auto entity = playingAt(registry, library, "Twist", 0.3f);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.startPhase = phase;
+    animator.loop = loop;
+    return switchedTo(registry, library, entity, "Bend");
+}
+
+static void testAStartPhaseOutsideItsRangeWrapsOrClamps() {
+    CHECK_EQ(startOfBendAt(1.25f, true), 0.5f);
+    CHECK_EQ(startOfBendAt(-0.25f, true), 1.5f);
+    CHECK_EQ(startOfBendAt(1.0f, true), 0.0f); // the end of a loop is its beginning
+    CHECK_EQ(startOfBendAt(1.25f, false), 2.0f);
+    CHECK_EQ(startOfBendAt(-0.25f, false), 0.0f);
+    CHECK_EQ(startOfBendAt(1.0f, false), 2.0f);
+    CHECK_EQ(startOfBendAt(std::numeric_limits<float>::quiet_NaN(), true), 0.0f);
+    CHECK_EQ(startOfBendAt(std::numeric_limits<float>::infinity(), false), 0.0f);
+}
+
+static void testAKeptPhaseCarriesTheOutgoingClipsPhase() {
+    {
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Bend", 1.0f); // half way through 2 s
+        registry.get<AnimatorComponent>(entity).keepPhase = true;
+        CHECK_NEAR(switchedTo(registry, library, entity, "Twist"), 0.6f); // half way through 1.2 s
+        CHECK_NEAR(switchedTo(registry, library, entity, "Bend"), 1.0f);  // and back
+    }
+    {
+        // Kept, it wins over the start phase; and a cross-fade keeps the outgoing time, so both clips start in step.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Bend", 0.5f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.keepPhase = true;
+        animator.startPhase = 0.9f;
+        animator.blendDuration = 0.5f;
+        CHECK_NEAR(switchedTo(registry, library, entity, "Twist"), 0.3f); // a quarter of 1.2 s
+        CHECK_EQ(animator.blendFromTime, 0.5f);
+        // Interrupted while fading, the phase kept is the winning clip's (the incoming one's) own.
+        CHECK_NEAR(switchedTo(registry, library, entity, "Bend"), 0.5f);
+    }
+    {
+        // An outgoing name the rig does not have has no phase to keep: the start phase applies.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Nope", 0.7f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.keepPhase = true;
+        animator.startPhase = 0.5f;
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 1.0f);
+        // And a new name the rig does not have starts at zero (there is no duration to take a phase of).
+        CHECK_EQ(switchedTo(registry, library, entity, "Gone"), 0.0f);
+    }
+}
+
+static void testTheFirstAdoptionKeepsATimeAGameSet() {
+    entt::registry registry;
+    AnimationLibrary library;
+    const auto entity = makeAnimatedAt(registry, library, kFixture);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+    animator.startPhase = 0.5f;
+    animator.keepPhase = true;
+    animator.time = 0.3f;
+    AnimationSystem::Advance(registry, library, 0.1f);
+    CHECK_NEAR(animator.time, 0.4f);
+}
+
 static void runTests() {
     testAModelWithClipsIsGivenSomethingToPlayThemWith();
     testAMeshWithNoRigIsLeftAlone();
@@ -2539,7 +2671,12 @@ static void runTests() {
     testAChildWithNoTransformIsLeftAloneAndTheRestStillFollows();
     testAPickerListsEveryJointAndSaysWhichOnesANameCanReach();
     testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens();
+    testASwitchStartsAtThePhaseItIsAskedFor();
+    testAStartPhaseOutsideItsRangeWrapsOrClamps();
+    testAKeptPhaseCarriesTheOutgoingClipsPhase();
+    testTheFirstAdoptionKeepsATimeAGameSet();
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 465)
+// HK2 step 1: the start phase and keep-phase cases add twenty-two, 465 to 487.
+TEST_MAIN("test_skeletal", 487)

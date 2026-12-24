@@ -2007,6 +2007,13 @@ struct AnimatorComponent {
     // run jumped between two unrelated poses in a single frame.
     float blendDuration{0.25f};
 
+    // Where a clip that has just been switched to starts (HK2): this fraction, 0 to 1, of the NEW clip's duration (a loop wraps it, a
+    // clip that plays once clamps it), or with `keepPhase` the fraction the outgoing clip had reached, which starts the two clips of a
+    // cross-fade in step (a walk into a run without a foot skip). Read at the switch only: the first adoption of a clip (a spawn, a
+    // load, Play, an undo) keeps `time` as it is. A scene holds the two only when they are not the default.
+    float startPhase{0.0f};
+    bool keepPhase{false};
+
     // Rate-limits the "no such clip" diagnostic to once per name change.
     bool warnedMissing{false};
 

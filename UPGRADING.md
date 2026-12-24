@@ -92,6 +92,21 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A switched-to clip can start partway in, or where the last one was    HK2 step 1, 24 December 2026
+Level:      Data (additive: the scene keys `StartPhase` and `KeepPhase` in `Animator`, written only when not default) and Compile (`AnimatorComponent::startPhase`, `keepPhase`, appended after `blendDuration`)
+Changed:    When `clipName` changes to another clip (a switch, faded or snapped), the new clip starts at `startPhase` (0 to 1) of its own duration instead of at 0; with `keepPhase` it starts at the phase the
+            outgoing clip had reached, taken of the new clip's duration (so a walk turns into a run without a foot skip), which wins over `startPhase` when the outgoing clip is one the rig has. A phase
+            outside the range wraps on a looping clip and clamps on one that plays once; a clip the rig does not have starts at 0 as before. The first adoption of a clip (a spawn, a load, Play, an undo)
+            keeps `time` as it is, whatever the two say. Both show in the inspector ("Start phase", "Keep phase").
+Affects:    Nothing that does not set them. A scene without them writes byte for byte what it did, and an older engine reading a scene with them ignores the keys. Code that builds an
+            `AnimatorComponent` with a braced list of its first members is unaffected only up to `blendDuration`.
+To do:      Nothing. To desynchronise a crowd, set `startPhase` per unit from its own id before switching its clip.
+Fallout:    none.
+Migrator:   none.
+Switch:     `startPhase` 0 and `keepPhase` false, the defaults.
+Verified:   `test_skeletal` (the start time of a switch with and without a fade, wrap and clamp, the kept phase, the untouched first adoption), `test_serialize` (the default animator's bytes, the keys alone and
+            together, an older scene), `test_undo` (undo, redo, Play/Stop). No picture moves: the fields are read only at a switch.
+
 ### An order within a HUD layer (`z`)    HK15 step 5, 24 December 2026
 Level:      Data (additive: the scene key `Z` in `UIOrder`, written only when not zero) and Compile (`UIOrderComponent::z`, appended)
 Changed:    Within one layer, an element of a higher `z` is drawn over every element of a lower one whatever their types, and the pointer goes to it first (`UIInput` sorts by layer, then z, then type,

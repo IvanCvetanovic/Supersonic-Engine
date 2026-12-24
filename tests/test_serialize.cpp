@@ -5484,6 +5484,72 @@ static void testAHandEditedGlobalsBlockLoadsWhatItCanAndSaysWhatItSkipped() {
     CHECK_MSG(GlobalState::Of(oddInside).Empty(), "and neither are Floats or Strings that are not objects");
 }
 
+// HK2: an animator's start phase and keep-phase switch are keys a scene holds only when a game asks for them.
+static std::string squeezedAnimatorBlockOf(entt::registry& registry) {
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    const size_t from = text.find("\"Animator\"");
+    if (from == std::string::npos) return "(no animator)";
+    std::string block;
+    for (size_t i = from; i < text.size(); ++i) {
+        if (!std::isspace(static_cast<unsigned char>(text[i]))) block += text[i];
+        if (text[i] == '}') break;
+    }
+    return block;
+}
+
+static void testAnAnimatorsStartPhaseAndKeepPhaseAreWrittenOnlyWhenAskedFor() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& animator = registry.emplace<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+
+    // The bytes the writer made before the two fields existed: a default animator adds nothing to them.
+    CHECK_MSG(squeezedAnimatorBlockOf(registry) ==
+                  "\"Animator\":{\"Clip\":\"Bend\",\"Time\":0,\"Speed\":1,\"Loop\":true,\"BlendDuration\":0.25,\"Playing\":true}",
+              "a default animator writes what it always did: " + squeezedAnimatorBlockOf(registry));
+
+    animator.startPhase = 0.25f;
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("\"StartPhase\":0.25") != std::string::npos, "a start phase is written");
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("KeepPhase") == std::string::npos, "alone");
+    animator.startPhase = 0.0f;
+    animator.keepPhase = true;
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("\"KeepPhase\":true") != std::string::npos, "keep-phase is written");
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("StartPhase") == std::string::npos, "alone");
+    animator.startPhase = 0.625f;
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("\"StartPhase\":0.625,\"KeepPhase\":true,\"Playing\":true}") != std::string::npos,
+              "both, before the last key: " + squeezedAnimatorBlockOf(registry));
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    bool found = false;
+    for (const auto other : loaded.view<AnimatorComponent>()) {
+        const auto& back = loaded.get<AnimatorComponent>(other);
+        CHECK_EQ(back.startPhase, 0.625f);
+        CHECK(back.keepPhase);
+        found = true;
+    }
+    CHECK_MSG(found, "the animator came back");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and writes the same text again");
+
+    // A number that is not one is not written (a scene file that cannot be read back is worse than a lost phase).
+    animator.startPhase = std::numeric_limits<float>::quiet_NaN();
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("StartPhase") == std::string::npos, "a NaN phase writes no key");
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("nan") == std::string::npos, "and no nan");
+
+    // A scene from before the keys existed loads with the defaults, over an entity that had something else.
+    animator.startPhase = 0.0f;
+    animator.keepPhase = false;
+    const std::string old = SceneSerializer::SerializeToString(registry);
+    entt::registry from;
+    CHECK(SceneSerializer::DeserializeFromString(from, old).ok);
+    for (const auto other : from.view<AnimatorComponent>()) {
+        CHECK_EQ(from.get<AnimatorComponent>(other).startPhase, 0.0f);
+        CHECK(!from.get<AnimatorComponent>(other).keepPhase);
+    }
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -5594,10 +5660,13 @@ static void runTests() {
     testTheGlobalsBlockIsInASnapshotAndNowhereElseAndOnlyWhenThereAreAny();
     testASnapshotPutsTheGlobalsBackToTheBitAndABlocklessOneEmptiesTheStore();
     testAHandEditedGlobalsBlockLoadsWhatItCanAndSaysWhatItSkipped();
+    // HK2.
+    testAnAnimatorsStartPhaseAndKeepPhaseAreWrittenOnlyWhenAskedFor();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
 // (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
 // (Wave 4 integration: S20 steps 1 to 3 added 14 checks to the 1446 the base counted and S19 added 67, so the two together are 1446 + 14 + 67 = 1527, measured on the merged tree.)
 // HK18: the low-pass key adds seven, 1527 to 1534.
-TEST_MAIN("test_serialize", 1549)
+// HK2 step 1: the animator keys add sixteen, 1549 to 1565.
+TEST_MAIN("test_serialize", 1565)

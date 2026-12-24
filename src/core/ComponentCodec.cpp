@@ -1185,6 +1185,11 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Speed\": " << animator->speed << ",\n";
         out << indent << "  \"Loop\": " << (animator->loop ? "true" : "false") << ",\n";
         out << indent << "  \"BlendDuration\": " << animator->blendDuration << ",\n";
+        // HK2: only when a game asks, so a scene that does not is written as it always was (a number that is not one is not written).
+        if (std::isfinite(animator->startPhase) && animator->startPhase != 0.0f) {
+            out << indent << "  \"StartPhase\": " << animator->startPhase << ",\n";
+        }
+        if (animator->keepPhase) out << indent << "  \"KeepPhase\": true,\n";
         out << indent << "  \"Playing\": " << (animator->playing ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -2141,6 +2146,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         animator.speed = a["Speed"].AsFloat(1.0f);
         animator.loop = a["Loop"].AsBool(true);
         animator.blendDuration = a["BlendDuration"].AsFloat(0.25f);
+        animator.startPhase = a["StartPhase"].AsFloat(0.0f);
+        animator.keepPhase = a["KeepPhase"].AsBool(false);
         animator.playing = a["Playing"].AsBool(true);
     }
 

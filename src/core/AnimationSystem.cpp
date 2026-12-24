@@ -342,8 +342,19 @@ float advanceClock(float time, float delta, float duration, bool loop) {
     return std::clamp(advanced, 0.0f, duration);
 }
 
+// Where the clip just switched to starts (HK2): `startPhase` of its duration, or with `keepPhase` the phase the outgoing clip had reached
+// taken of the incoming one's. Wrapped or clamped as the clock is, so a loop's end is its beginning. A clip the rig does not have (or one with
+// no duration) has no phase to take, and starts at zero, as a switch always did; an outgoing name it does not have leaves `startPhase`.
+float switchStartTime(const AnimatorComponent& animator, const AnimationClip* incoming, const AnimationClip* outgoing) {
+    if (incoming == nullptr || !(incoming->duration > 0.0f)) return 0.0f;
+    float phase = animator.startPhase;
+    if (animator.keepPhase && outgoing != nullptr && outgoing->duration > 0.0f) phase = animator.time / outgoing->duration;
+    if (!std::isfinite(phase)) return 0.0f;
+    return advanceClock(0.0f, phase * incoming->duration, incoming->duration, animator.loop);
+}
+
 // Starts a cross-fade when the requested clip differs from the one playing.
-void BeginTransitionIfClipChanged(AnimatorComponent& animator) {
+void BeginTransitionIfClipChanged(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID) {
     if (animator.clipName == animator.activeClip) return;
 
     const std::string outgoing = animator.activeClip;
@@ -361,13 +372,15 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator) {
         return;
     }
 
-    // A real switch with blending turned off. The new clip starts from the
-    // beginning, as it always did.
+    // Where the new clip starts: the beginning, unless the animator asks for a phase. Read before `time` is overwritten.
+    const float start = switchStartTime(animator, library.FindClip(skeletonID, animator.clipName), library.FindClip(skeletonID, outgoing));
+
+    // A real switch with blending turned off.
     if (animator.blendDuration <= 0.0f) {
         animator.blendRemaining = 0.0f;
         animator.blendTotal = 0.0f;
         animator.blendFromClip.clear();
-        animator.time = 0.0f;
+        animator.time = start;
         return;
     }
 
@@ -379,7 +392,7 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator) {
     animator.blendFromTime = animator.time;
     animator.blendTotal = animator.blendDuration;
     animator.blendRemaining = animator.blendDuration;
-    animator.time = 0.0f;
+    animator.time = start;
 }
 
 } // namespace
@@ -425,7 +438,7 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
         // Noticed here rather than pushed by whoever assigns the clip, so a
         // change transitions the same way whether it came from the inspector,
         // a script or a scene load.
-        BeginTransitionIfClipChanged(animator);
+        BeginTransitionIfClipChanged(animator, library, skin.skeletonID);
 
         if (!animator.playing) continue;
 

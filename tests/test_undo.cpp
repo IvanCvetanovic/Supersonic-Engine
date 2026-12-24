@@ -1637,6 +1637,47 @@ static void testAHeightfieldsSourceSurvivesAnUndoAndPlayStopAndAnEditOfItIsAStep
     check("after Play and Stop", "assets/terrain/dunes.r16");
 }
 
+// HK2: an animator's start phase and keep-phase switch are authored fields, so an edit of them is a step and Play/Stop keeps them.
+static void testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop() {
+    entt::registry registry;
+    const auto entity = addEntity(registry, "Walker", glm::vec3(0.0f));
+    registry.emplace<AnimatorComponent>(entity).clipName = "Bend";
+
+    EditHistory history;
+    history.Reset(registry);
+
+    const auto check = [&](const char* when, float phase, bool keep) {
+        bool found = false;
+        for (const auto e : registry.view<TagComponent, AnimatorComponent>()) {
+            if (registry.get<TagComponent>(e).tag != "Walker") continue;
+            found = true;
+            CHECK_MSG(registry.get<AnimatorComponent>(e).startPhase == phase, when);
+            CHECK_MSG(registry.get<AnimatorComponent>(e).keepPhase == keep, when);
+        }
+        CHECK_MSG(found, when);
+    };
+    const auto walker = [&]() -> AnimatorComponent& {
+        for (const auto e : registry.view<TagComponent, AnimatorComponent>()) {
+            if (registry.get<TagComponent>(e).tag == "Walker") return registry.get<AnimatorComponent>(e);
+        }
+        return registry.get<AnimatorComponent>(entity);
+    };
+
+    walker().startPhase = 0.375f;
+    walker().keepPhase = true;
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    check("undone", 0.0f, false);
+    CHECK(history.Redo(registry));
+    check("redone", 0.375f, true);
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    walker().startPhase = 0.9f; // live tuning, discarded at Stop
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop", 0.375f, true);
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -1680,9 +1721,12 @@ static void runTests() {
     testTheCameraRigSurvivesAnUndoAndPlayStopAndItsRuntimeIsNotAStep();
     // S25.
     testAHeightfieldsSourceSurvivesAnUndoAndPlayStopAndAnEditOfItIsAStep();
+    // HK2.
+    testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
 // (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; S25: the heightfield source's case adds nineteen, 576 to 595; nothing here depends on the machine)
 // HK18: the restored low-pass adds one, 595 to 596.
-TEST_MAIN("test_undo", 596)
+// HK2 step 1: the start phase case adds fourteen, 596 to 610.
+TEST_MAIN("test_undo", 610)
