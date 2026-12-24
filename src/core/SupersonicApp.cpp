@@ -247,7 +247,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Scripts: built-ins first, then whatever the plugin adds on top.
     ScriptEngine::RegisterBuiltInScripts();
     m_hotReload = std::make_unique<HotReloadEngine>();
-    m_hotReload->WatchPlugin(ScriptPluginPath());
+    // A game loads the plugin only when its manifest asks (S30); one that does not ask watches nothing, so Poll has nothing to stat each frame.
+    const std::filesystem::path plugin = ScriptPluginPath();
+    if (GameRuntime::WantsScriptPlugin(m_manifest)) m_hotReload->WatchPlugin(plugin);
+    else GameRuntime::WarnOfAPluginNotLoaded(plugin);
 
     // THREE SOURCES, ONE ANSWER, and the order is the point: the flag is for
     // one run, the manifest is what the game ships as, and the default is what

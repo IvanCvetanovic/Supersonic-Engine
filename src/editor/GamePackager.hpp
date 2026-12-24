@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 #include "core/SceneSerializer.hpp"
@@ -16,6 +17,9 @@ public:
     // it had succeeded.
     static SerializationResult PackageStandaloneGame(const std::string& outputFolder,
                                                      const std::string& startupScene);
+
+    // Whether a library beside the executable is the script plugin: its stem is exactly GameScripts, so a hot-reload copy of it is not.
+    static bool IsScriptPlugin(const std::filesystem::path& library);
 };
 
 } // namespace Supersonic

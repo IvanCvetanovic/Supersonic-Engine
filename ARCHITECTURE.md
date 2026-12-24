@@ -5400,6 +5400,8 @@ one.
 | `Height` | `720` | The other half. Half a size is not a size, so a manifest naming one without the other gets the default pair rather than that width against somebody else's height. A value outside 64..16384 is refused *and logged* — a size nobody can see is a mistake, and a window they did not ask for with nothing to explain it is worse. |
 | `Fullscreen` | `false` | Open covering the monitor, at its current mode, so the render resolution is the monitor's; `Width` and `Height` are then the size it returns to when the player asks for a window. Written only when true, so a windowed game's manifest is the one it always was. `--fullscreen` and `--windowed` override it for one run, and `GameRuntime::ResolveFullscreen` is that order. `GameRuntime::ResolveStartWindow` is the whole start, `--hidden` (windowed, and fitted to nothing) included. |
 
+| `ScriptPlugin` | `false` | A game loads the script plugin (`GameScripts`) from beside its program only when this is true; a plugin that is there and not asked for is one warning that names the key. A run that is not a game loads it whenever it is there. Written only when true; the packager sets it when it ships the plugin, and a game that declares its manifest in code sets `GameManifest::scriptPlugin`. The rule is `GameRuntime::WantsScriptPlugin`, asked by the app and the headless host alike. |
+
 The `Game` key, not the file's existence, is the switch, so a stray manifest in a
 build tree cannot turn the editor into a game. `Parse` returns immediately when
 it is false, which is why the other keys are never even looked at in the
@@ -5470,7 +5472,7 @@ and writes the manifest. Library copies whose stem contains `.loaded` are
 skipped: hot reload works by loading numbered copies of the script plugin, so a
 build tree with an editor running (or one that crashed) holds
 `GameScripts.loaded4120-1.dll` and friends, and shipping those puts a stale copy
-of the game's scripts in the release folder.
+of the game's scripts in the release folder. When one of the libraries it copies is the plugin itself, the manifest it writes says `"ScriptPlugin": true`.
 
 It is a copy, not a build. What that costs:
 

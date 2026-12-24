@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <filesystem>
 #include <string>
 
 #include "core/DynamicResolution.hpp"
@@ -72,6 +73,12 @@ struct GameManifest {
     // there, and no table (the ImGui default font for every label) if it is not. Read from and written to game.manifest's "Fonts" key, which is written only
     // when this is set, so every existing manifest serialises byte for byte as before. `--fonts <path>` is the same for one run and wins over it.
     std::string fontTable;
+
+    // Whether this game loads the script plugin (GameScripts) beside it (S30). The editor and every run that is not a game load one when it is there; a GAME
+    // loads it only when its manifest says so, so a plugin left in a packaged folder, or a build tree a game runs from, is not run by accident. Read from and
+    // written to "ScriptPlugin", which is written only when true. The editor's packager sets it when it ships the plugin; a game that declares its manifest in
+    // code sets it there.
+    bool scriptPlugin{false};
 
     // Opt-in, for a game whose window should match whatever monitor it opens
     // on: a fraction in (0, 1] opens a windowed start fitted to the monitor
@@ -321,6 +328,11 @@ struct StartLimit {
     Note note{Note::None};
 };
 StartLimit ResolveStartLimit(const GameManifest& manifest, const LaunchOptions& options);
+
+// Whether a run with this manifest loads the script plugin: always when it is not a game, and for a game when it asks (GameManifest::scriptPlugin).
+bool WantsScriptPlugin(const GameManifest& manifest);
+// One Warning naming the key, when a plugin is at `plugin` and a game that does not ask for it leaves it there.
+void WarnOfAPluginNotLoaded(const std::filesystem::path& plugin);
 
 // Whether a limit the game asks for WHILE the run is live (WindowControl::SetFrameRateLimit) takes hold: always, over both starts
 // (a settings row has to work, and --max-fps is a start and not a pin), except under --fixed-step, where it is ignored for the

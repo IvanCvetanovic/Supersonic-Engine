@@ -6797,7 +6797,8 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
 
     // The calls, in the order the constructor makes them. Each marker is searched AFTER the one before it.
     static const Phase startup[] = {
-        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload = std::make_unique<HotReloadEngine>(); m_hotReload->WatchPlugin(ScriptPluginPath());", "the built-in scripts, then the plugin at the shared path"},
+        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload = std::make_unique<HotReloadEngine>(); const std::filesystem::path plugin = ScriptPluginPath(); "
+         "if (GameRuntime::WantsScriptPlugin(m_manifest)) m_hotReload->WatchPlugin(plugin); else GameRuntime::WarnOfAPluginNotLoaded(plugin);", "the built-in scripts, then the plugin at the shared path"},
         {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
         {"m_registry.ctx().insert_or_assign<WindowControl*>(", "the window's pointer, which stays the app's"},
         {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
@@ -6894,7 +6895,8 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
         {"if (m_manifest.isGame) { const AssetRootChoice anchored = AnchorAssetRoot();", "a game anchors its asset root"},
         {"GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight); m_driver.SetVirtualView(", "the virtual view's size"},
         {"Input::LoadDefaultBindings();", "the default bindings, before any layer binds its own"},
-        {"ScriptEngine::RegisterBuiltInScripts(); if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(ScriptPluginPath());", "the built-in scripts, then the plugin IN PLACE at the shared path (not again by a host beside one that has its scripts in the registry)"},
+        {"ScriptEngine::RegisterBuiltInScripts(); const std::filesystem::path plugin = ScriptPluginPath(); if (!GameRuntime::WantsScriptPlugin(m_manifest)) GameRuntime::WarnOfAPluginNotLoaded(plugin); "
+         "else if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(plugin);", "the built-in scripts, then the plugin IN PLACE at the shared path (not again by a host beside one that has its scripts in the registry)"},
         {"Input::IgnoreLiveDevices(true); Input::SetWindowFocused(false);", "answer as a hidden window does: no live devices, no focus"},
         {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
         {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
@@ -7234,7 +7236,7 @@ bool pluginBesideTheTest() {
 // `NOT CHECKED` line and no checks of its own), so they are NOT in the exact driver-only count; testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where
 // it could, and that the list still names both.
 int g_pluginCasesRun = 0;
-constexpr int kPluginCases = 4;
+constexpr int kPluginCases = 5;
 
 constexpr const char* kMainScenePin = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0";
 
@@ -9017,6 +9019,27 @@ struct EnsureFromUpdate final : EngineLayer {
     void OnUpdate(entt::registry&, float) override { (void)SUPERSONIC_ENSURE(!"provoked by the suite"); }
 };
 
+// A packaged game loads the script plugin only when its manifest asks (S30). The refusal of a scene whose scripts are not registered says which key is missing, plugin
+// beside the test or not; with the key the same game runs its plugin's scripts.
+void testAGameLoadsTheScriptPluginOnlyWhenItsManifestAsks() {
+    GameManifest game = editorManifest();
+    game.isGame = true;
+    game.title = "script plugin";
+    constexpr const char* kWalk = "assets/scenes/RandomWalk.scene";
+    const HeadlessOutcome refused = runHeadlessCapturing(headlessOptions(kWalk, 5), {}, &game);
+    CHECK_MSG(refused.code == 2 && refused.err.find("No script named '") != std::string::npos, "a game that does not ask runs no plugin script, and is refused: " + refused.err);
+    CHECK_MSG(refused.err.find("\"ScriptPlugin\": true") != std::string::npos, "and is told what its game.manifest needs: " + refused.err);
+
+    if (!pluginBesideTheTest()) {
+        ::test::notChecked("a game asking for the plugin needs GameScripts beside the test binary");
+        return;
+    }
+    ++g_pluginCasesRun;
+    game.scriptPlugin = true;
+    const HeadlessOutcome ran = runHeadlessCapturing(headlessOptions(kWalk, 5), {}, &game);
+    CHECK_MSG(ran.code == 0 && ran.out.find("result=ok") != std::string::npos, "a game that asks loads it and runs: " + ran.err);
+}
+
 void testAFailedEnsureFailsAHeadlessRunOnlyWhenAskedTo() {
     const Assert::Handler harness = Assert::SetHandler([](const Assert::Failure&) {});
     const HeadlessAttach failing = [](SimulationHost& host) { host.PushLayer(std::make_unique<EnsureFromUpdate>()); };
@@ -9846,6 +9869,7 @@ static void runTests() {
     testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost();
     testASolverRateSetInsideATickAppliesFromTheNextTickWhateverTheFrameHolds();
     testAFailedEnsureFailsAHeadlessRunOnlyWhenAskedTo();
+    testAGameLoadsTheScriptPluginOnlyWhenItsManifestAsks();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
@@ -9910,4 +9934,6 @@ static void runTests() {
 // S26 round 2's review pass: the case that runs a real host through six stall histories (refused ticks, frames of other lengths, bursts) against the unstalled run: MainScene's hash at every tick equal, H3 and H1
 // measured as the limits they are (75 checks, none needing the plugin): 4186 with no plugin beside the binary and 4224 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
 // S29: the case that shows --fail-on-ensure failing a headless run only when asked (5 checks): 4191 with no plugin beside the binary and 4229 where there is one.
-TEST_MAIN("test_simdriver", 4191)
+// S30: a game asking for the script plugin (two checks that need no plugin, and one more, a fifth plugin case, where there is one): 4194 with no plugin beside the binary (measured by copying the
+// binary to a folder of its own) and 4232 where there is one, and the floor is the first.
+TEST_MAIN("test_simdriver", 4194)

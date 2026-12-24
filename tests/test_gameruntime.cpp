@@ -217,6 +217,37 @@ static void testTheInputMapKeyIsReadAndWrittenOnlyWhenSet() {
     CHECK_MSG(GameRuntime::Parse(R"({ "Game": false, "InputMap": "x" })").inputMap.empty(), "no game, no map");
 }
 
+static void testTheScriptPluginKeyIsReadForAGameAndWrittenOnlyWhenSet() {
+    CHECK_MSG(!GameRuntime::Parse(R"({ "Game": true })").scriptPlugin, "a game that says nothing does not ask for the plugin");
+    CHECK_MSG(GameRuntime::Parse(R"({ "Game": true, "ScriptPlugin": true })").scriptPlugin, "the key is read");
+    CHECK(!GameRuntime::Parse(R"({ "Game": true, "ScriptPlugin": false })").scriptPlugin);
+    CHECK_MSG(!GameRuntime::Parse(R"({ "Game": true, "ScriptPlugin": "yes" })").scriptPlugin, "a value that is not true or false says nothing");
+    CHECK_MSG(!GameRuntime::Parse(R"({ "Game": false, "ScriptPlugin": true })").scriptPlugin, "no game, no key");
+
+    GameManifest plain;
+    plain.isGame = true;
+    plain.title = "Plain";
+    const std::string before = GameRuntime::Serialize(plain);
+    CHECK_MSG(before == "{\n  \"Game\": true,\n  \"Title\": \"Plain\",\n  \"StartupScene\": \"assets/scenes/MainScene.scene\"\n}\n",
+              "a manifest that asks for nothing is written as it always was: " + before);
+    GameManifest asks = plain;
+    asks.scriptPlugin = true;
+    const std::string text = GameRuntime::Serialize(asks);
+    CHECK_MSG(text.find("\"ScriptPlugin\": true") != std::string::npos, "a set key is written: " + text);
+    CHECK_MSG(GameRuntime::Parse(text).scriptPlugin, "and reads back");
+
+    // Everything that is not a game loads a plugin that is there; a game only when it asks.
+    for (const bool isGame : {false, true}) {
+        for (const bool asked : {false, true}) {
+            GameManifest manifest;
+            manifest.isGame = isGame;
+            manifest.scriptPlugin = asked;
+            CHECK_MSG(GameRuntime::WantsScriptPlugin(manifest) == (!isGame || asked),
+                      std::string(isGame ? "a game" : "not a game") + (asked ? " that asks" : " that does not ask"));
+        }
+    }
+}
+
 // --- Which of the three answers wins --------------------------------------
 
 static void testTheFlagBeatsTheManifestWhichBeatsTheDefault() {
@@ -4444,6 +4475,7 @@ static void runTests() {
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();
 
     testTheInputMapKeyIsReadAndWrittenOnlyWhenSet();
+    testTheScriptPluginKeyIsReadForAGameAndWrittenOnlyWhenSet();
 
     testAPackagedFolderOutranksEverything();
     testARunFromTheEnginesRootIsLeftAsItWas();
@@ -4453,4 +4485,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_gameruntime", 4114)
+TEST_MAIN("test_gameruntime", 4126)

@@ -55,6 +55,10 @@ bool copyAssetFile(const std::string& named, const fs::path& out, std::string& n
 
 } // namespace
 
+bool GamePackager::IsScriptPlugin(const std::filesystem::path& library) {
+    return library.stem() == "GameScripts";
+}
+
 SerializationResult GamePackager::PackageStandaloneGame(const std::string& outputFolder,
                                                         const std::string& startupScene) {
     std::error_code ec;
@@ -83,6 +87,7 @@ SerializationResult GamePackager::PackageStandaloneGame(const std::string& outpu
     // Any runtime libraries sitting next to the executable. Stepped with the
     // error_code overload: the range-for increments through the throwing one,
     // so the `if (ec) break` inside it could never see an error the step made.
+    bool shipsScriptPlugin = false; // the manifest asks for the plugin when it is one of the libraries (S30)
     for (auto it = fs::directory_iterator(exe.parent_path(), ec);
          it != fs::directory_iterator() && !ec; it.increment(ec)) {
         const auto& entry = *it;
@@ -112,6 +117,8 @@ SerializationResult GamePackager::PackageStandaloneGame(const std::string& outpu
             // on; a successful-looking one is not.
             ok = false;
             note += " (failed copying " + p.filename().string() + ": " + copyError.message() + ")";
+        } else if (IsScriptPlugin(p)) {
+            shipsScriptPlugin = true;
         }
     }
 
@@ -154,6 +161,7 @@ SerializationResult GamePackager::PackageStandaloneGame(const std::string& outpu
     manifest.title = out.filename().empty() ? std::string("Supersonic Game")
                                             : out.filename().string();
     manifest.startupScene = startupScene;
+    manifest.scriptPlugin = shipsScriptPlugin;
 
     // S13: the UI font table the editor loaded and the faces it names go with the game, or a packaged game starts without them and every label falls back to
     // the default font (and the folder would look right to anyone who never saw the original). assets/fonts is copied above; a table or a face anywhere

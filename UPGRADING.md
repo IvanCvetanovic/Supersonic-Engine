@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### S30: a packaged game loads the script plugin only when its manifest asks (`GameManifest::scriptPlugin`, `"ScriptPlugin"`)    the commit that carries this entry, 24 December 2026
+
+Level:      Behaviour
+Changed:    a game (`"Game": true`) used to load `GameScripts` from beside its program whenever the file was there, so a plugin left in a shipped folder or a build tree ran by accident. It now loads it only when `game.manifest` has `"ScriptPlugin": true` (`GameManifest::scriptPlugin`; `GameRuntime::WantsScriptPlugin`), in the windowed app and in the headless host alike. A plugin that is there and not asked for is one Warning naming the key; the headless host's refusal of a scene whose scripts are not registered names it too. Runs that are not a game (the editor, `--scene` on an unpackaged tree) load it as before.
+Affects:    a game that ships `GameScripts` with a hand-written or code-declared manifest. A game packaged by the editor's "Package Standalone Game" from this commit on is written with the key. Penumbra and Magic Portals build with the plugin off and ship none.
+To do:      add `"ScriptPlugin": true` to `game.manifest` (or set `scriptPlugin` on the declared `GameManifest`), or package the game again from the editor.
+Fallout:    a game that ships a plugin and does not add the key runs without its plugin scripts (the windowed app warns once per name; the headless host refuses the scene).
+Migrator:   none; packaging again writes it.
+Switch:     none.
+Verified:   not run against a game.
+
 ### S29: on Android, engine log lines reach logcat at their own priority (`Log::Submit`, `Log::AndroidPriority`)    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (Android only).
 Changed:    An engine log line is written to logcat with `__android_log_write` (tag `Supersonic`) at its own priority (Trace VERBOSE, Info INFO, Warning WARN, Error ERROR) instead of to stdout or stderr, which the app pumps into logcat as INFO and WARN: errors arrived as warnings and Trace as info. A game's own `std::cout` and `std::cerr` still arrive through the pump as before.

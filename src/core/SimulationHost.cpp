@@ -143,8 +143,11 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
     // into one module, so there is nothing for a second load to add, and a host that loaded it would take every plugin script of the process away when it went, including a
     // host that failed to build after this line (a scene that did not load, a replay that could not be read), which would end the live host's world. Only the host that loaded the
     // plugin takes the scripts with it when it goes (core/SimulationHost.hpp, "A SECOND HOST"). If the live host has none (no plugin there, or it went first) a peer loads as any host does.
+    // And a GAME loads it only when its manifest asks (S30), the app's gate.
     ScriptEngine::RegisterBuiltInScripts();
-    if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(ScriptPluginPath());
+    const std::filesystem::path plugin = ScriptPluginPath();
+    if (!GameRuntime::WantsScriptPlugin(m_manifest)) GameRuntime::WarnOfAPluginNotLoaded(plugin);
+    else if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(plugin);
 
     // Answer as a hidden window does (the app's `if (m_options.hidden) Input::IgnoreLiveDevices(true)` and the polling layer's focus from the window each frame): no live
     // pointer, no pad, and a window that never has focus, so the cursor mode never takes hold.
@@ -208,8 +211,10 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
                 }
                 others = " (the scene names " + names + ")";
             }
-            throw HeadlessRefusal("No script named '" + *unresolved.begin() + "' is registered" + others +
-                                  ", so that behaviour would not run: build the plugin (GameScripts) beside this program");
+            const char* remedy = GameRuntime::WantsScriptPlugin(m_manifest)
+                                     ? "build the plugin (GameScripts) beside this program"
+                                     : "a game loads the plugin (GameScripts) only when game.manifest has \"ScriptPlugin\": true";
+            throw HeadlessRefusal("No script named '" + *unresolved.begin() + "' is registered" + others + ", so that behaviour would not run: " + remedy);
         }
     }
 

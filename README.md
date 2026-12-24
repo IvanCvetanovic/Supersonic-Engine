@@ -538,6 +538,11 @@ empty when it is built for itself. The rule and its reasons are in
 thing it costs is that a relative `--screenshot`, `--record` or `--replay` path
 then resolves from the engine's root, so pass those as absolute paths.
 
+**A game's script plugin.** A packaged game (`game.manifest` with `"Game": true`)
+loads `GameScripts` from beside its program only when the manifest also says
+`"ScriptPlugin": true`; the editor's packager writes it when it ships the plugin,
+and a game that declares its manifest in code sets `GameManifest::scriptPlugin`.
+
 **Moving a game to a newer engine.** The engine may change what a game sees, and
 [UPGRADING.md](UPGRADING.md) is the ledger of every such change: what differs, what
 the game has to do, and which of its tests are expected to move. Read it from the
