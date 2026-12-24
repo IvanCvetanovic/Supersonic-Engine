@@ -2671,6 +2671,15 @@ static void testTwoRulesOnOneTargetTakeTheDeeper() {
     renderOnto(mixer, out, 3000, {40});
     CHECK_MSG(std::abs(out[4000 + 960 + 960] - kMusic * line(0.5f, 1.0f, 960, 1920)) <= 1e-6f, "and the other releases over its own time");
     CHECK(out.back() == kMusic);
+
+    // Which slot holds the deeper rule does not matter.
+    AudioMixer swapped(48000, 1);
+    swapped.SetDuck(0, deep);
+    swapped.SetDuck(1, shallow);
+    swapped.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    swapped.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    swapped.Add(speechClip(50000), inGroup(AudioGroups::Ui, true, 0.0005f * 10.0f));
+    CHECK(std::abs(render(swapped, 1000, {40}, 1).back() - (kMusic * 0.2f + kSpeech + ui)) <= 1e-6f);
 }
 
 static void testClearingARuleReleasesItAndGettersAnswerWhatWasSet() {
@@ -2838,7 +2847,9 @@ static void testTheLimiterHoldsOversAtTheCeilingAndCountsThem() {
     bool bounded = true;
     for (const float x : wild) bounded = bounded && std::isfinite(x) && std::abs(x) <= 0.5f;
     CHECK_MSG(bounded, "no sample exceeds the ceiling, whatever went in");
-    CHECK_MSG(low.Stats().nanSamples > 0, "a NaN is silence before the gain is worked out, so it does not poison it");
+    // Frame 0 sums to inf + NaN, a NaN; frames 1 and 2 to inf.
+    CHECK_MSG(low.Stats().nanSamples == 1 && low.Stats().clippedSamples == 2, "each is counted once: " + std::to_string(low.Stats().nanSamples) + " NaN, " +
+                                                                               std::to_string(low.Stats().clippedSamples) + " cut");
     CHECK_MSG(wild[3] != 0.0f, "and the mix is heard again after an infinity: it is not left at a gain of zero");
 
     // The clip that is half a level over in one channel turns the other down by the same gain.
@@ -2854,6 +2865,14 @@ static void testTheLimiterHoldsOversAtTheCeilingAndCountsThem() {
     stereo.Add(quarter, right);
     const std::vector<float> both = render(stereo, 100, {100}, 2);
     CHECK_MSG(std::abs(both[100] - 1.0f) <= 1e-6f && std::abs(both[101] - 0.125f) <= 1e-6f, "one gain for both channels");
+
+    // And the same the other way round: it is the loudest channel of the frame, not the first.
+    AudioMixer mirrored(48000, 2);
+    mirrored.SetLimiter(limiterOn());
+    mirrored.Add(quarter, left);
+    mirrored.Add(two, right);
+    const std::vector<float> swappedSides = render(mirrored, 100, {100}, 2);
+    CHECK(std::abs(swappedSides[100] - 0.125f) <= 1e-6f && std::abs(swappedSides[101] - 1.0f) <= 1e-6f);
 }
 
 // The gain comes back by exactly 1/release frames a frame: 1024 frames of release, a dip to 0.5, so exactly 512 frames to 1.0.
@@ -3038,6 +3057,6 @@ static void runTests() {
 }
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's
-// clip-lifetime, live-mode and block-granular promotion cases, 640 after S11, 745 with S34's meters, mix time and snapshot, 870 with
+// clip-lifetime, live-mode and block-granular promotion cases, 640 after S11, 745 with S34's meters, mix time and snapshot, 872 with
 // HK17's counters, duck rule and limiter), so a case that stops running is seen.
-TEST_MAIN("test_mixer", 870)
+TEST_MAIN("test_mixer", 872)
