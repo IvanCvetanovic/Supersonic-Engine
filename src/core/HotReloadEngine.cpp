@@ -19,16 +19,17 @@ namespace Supersonic {
 
 namespace {
 
-void* openLibrary(const std::string& path) {
+// How a path is printed, in a status or a log line: its UTF-8 bytes. NOT path::string(), which under MSVC converts through the ANSI code page and THROWS for a
+// character outside it, and not the path streamed into a line, which quotes it. On Linux a path is bytes and this is what was printed before.
+std::string displayPath(const fs::path& path) {
+    const std::u8string utf8 = path.u8string();
+    return std::string(utf8.begin(), utf8.end());
+}
+
+// The path stays a std::filesystem::path all the way to the loader: on Windows it is wide there, so a folder outside the ANSI code page is not lost on the way.
+void* openLibrary(const fs::path& path) {
 #if defined(_WIN32)
-    // The ANSI entry point, and a known limit rather than an oversight: the path
-    // arrives here as a narrow string (ScriptPluginPath, in core/ScriptPluginPath.cpp, builds it
-    // with path::string(), which converts through the ANSI code page), so a project
-    // folder named outside that code page is already lost before this line, and
-    // LoadLibraryW over a narrow string would decode it through the same page.
-    // Fixing it means the plugin path staying a wide std::filesystem::path from
-    // the executable's own path to here; see the README's roadmap.
-    return reinterpret_cast<void*>(LoadLibraryA(path.c_str()));
+    return reinterpret_cast<void*>(LoadLibraryW(path.c_str()));
 #else
     return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -96,17 +97,19 @@ HotReloadEngine::~HotReloadEngine() {
 // alternated, as they used to be, are reused every second reload; a serial is not.
 // The packager skips anything whose stem contains ".loaded", which this keeps.
 std::filesystem::path HotReloadEngine::shadowPathFor(uint32_t serial) const {
-    const fs::path source(m_pluginPath);
-    return source.parent_path() /
-           (source.stem().string() + ".loaded" + std::to_string(serial) + source.extension().string());
+    // Built with path operations only: a stem outside the ANSI code page stays as it is.
+    fs::path name = m_pluginPath.stem();
+    name += ".loaded" + std::to_string(serial);
+    name += m_pluginPath.extension();
+    return m_pluginPath.parent_path() / name;
 }
 
-void HotReloadEngine::WatchPlugin(const std::string& pluginPath) {
+void HotReloadEngine::WatchPlugin(const fs::path& pluginPath) {
     m_pluginPath = pluginPath;
 
     std::error_code ec;
     if (!fs::exists(m_pluginPath, ec)) {
-        m_status = "plugin not present (" + m_pluginPath + "); built-in scripts only";
+        m_status = "plugin not present (" + displayPath(m_pluginPath) + "); built-in scripts only";
         SUPERSONIC_LOG_INFO("HotReload") << m_status << "." << std::endl;
         return;
     }
@@ -131,13 +134,13 @@ void HotReloadEngine::WatchPlugin(const std::string& pluginPath) {
     }
 }
 
-bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+bool HotReloadEngine::LoadInPlace(const fs::path& pluginPath) {
     m_pluginPath = pluginPath;
     m_inPlace = true;
 
     std::error_code ec;
     if (!fs::exists(m_pluginPath, ec)) {
-        m_status = "plugin not present (" + m_pluginPath + "); built-in scripts only";
+        m_status = "plugin not present (" + displayPath(m_pluginPath) + "); built-in scripts only";
         SUPERSONIC_LOG_INFO("HotReload") << m_status << "." << std::endl;
         return false;
     }
@@ -148,7 +151,7 @@ bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
     // From the plugin's own path: no copy, so nothing here is written and there is nothing to delete if it does not load.
     void* handle = openLibrary(m_pluginPath);
     if (!handle) {
-        m_status = "failed to load " + m_pluginPath + ": " + lastLibraryError();
+        m_status = "failed to load " + displayPath(m_pluginPath) + ": " + lastLibraryError();
         SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
         return false;
     }
@@ -190,7 +193,7 @@ void HotReloadEngine::Poll() {
         }
 
         if (!m_reloadPending) {
-            SUPERSONIC_LOG_INFO("HotReload") << "Detected change in " << m_pluginPath << "; reloading." << std::endl;
+            SUPERSONIC_LOG_INFO("HotReload") << "Detected change in " << displayPath(m_pluginPath) << "; reloading." << std::endl;
             m_reloadPending = true;
             m_reportedFailure = false;
         }
@@ -271,7 +274,7 @@ void HotReloadEngine::announceLoaded(SupersonicScriptPluginRegisterFn registerFn
     registerFn(&host);
 
     ++m_reloadCount;
-    m_status = "loaded " + fs::path(m_pluginPath).filename().string() + " with " +
+    m_status = "loaded " + displayPath(m_pluginPath.filename()) + " with " +
                std::to_string(ScriptRegistry::Get().PluginScriptCount()) + " script(s)";
     SUPERSONIC_LOG_INFO("HotReload") << m_status << " (reload #" << m_reloadCount << ")." << std::endl;
 }
@@ -282,7 +285,7 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
     std::error_code ec;
 
     if (!fs::exists(m_pluginPath, ec)) {
-        m_status = "plugin not found: " + m_pluginPath;
+        m_status = "plugin not found: " + displayPath(m_pluginPath);
         return false;
     }
 
@@ -298,7 +301,8 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
     // Staged and renamed, so a copy that dies part-way is never a file a later
     // load could open half written.
     const fs::path shadow = shadowPathFor(serial);
-    const fs::path staged = shadow.string() + ".staged";
+    fs::path staged = shadow;
+    staged += ".staged";
     fs::remove(staged, ec);
     ec.clear();
     fs::copy_file(m_pluginPath, staged, fs::copy_options::overwrite_existing, ec);
@@ -317,9 +321,9 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
         fs::remove(shadow, removeError);
     };
 
-    void* handle = openLibrary(shadow.string());
+    void* handle = openLibrary(shadow);
     if (!handle) {
-        m_status = "failed to load " + shadow.string() + ": " + lastLibraryError();
+        m_status = "failed to load " + displayPath(shadow) + ": " + lastLibraryError();
         discard();
         return false;
     }

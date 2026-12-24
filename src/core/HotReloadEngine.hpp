@@ -25,7 +25,7 @@ public:
 
     // Sets the plugin to watch. Attempts an immediate load; a missing plugin is
     // not an error, the engine simply runs with built-in scripts only.
-    void WatchPlugin(const std::string& pluginPath);
+    void WatchPlugin(const std::filesystem::path& pluginPath);
 
     // Loads the plugin FROM ITS OWN PATH, for a run that has no window and no one rebuilding the plugin (HU17, C6: the headless host). WatchPlugin
     // copies it to `<stem>.loaded<serial><ext>` beside it, staged as `<shadow>.staged`, under a serial that is unique only inside ONE process, and
@@ -38,7 +38,7 @@ public:
     // since reloading is the copy this path exists to avoid. On Windows the loaded DLL stays locked for the run, which a headless run accepts. A plugin that
     // is not there is not an error (built-in scripts only, logged); a plugin the gate refuses is logged as an error, once, and is a permanent failure.
     // True when the plugin is loaded.
-    bool LoadInPlace(const std::string& pluginPath);
+    bool LoadInPlace(const std::filesystem::path& pluginPath);
 
     // Cheap: stats the file and reloads only when the write time moved. Call
     // once per frame.
@@ -46,7 +46,7 @@ public:
 
     bool IsLoaded() const { return m_library != nullptr; }
     const std::string& GetStatus() const { return m_status; }
-    const std::string& GetPluginPath() const { return m_pluginPath; }
+    const std::filesystem::path& GetPluginPath() const { return m_pluginPath; }
     uint32_t GetReloadCount() const { return m_reloadCount; }
 
     // How many times a load has been ATTEMPTED, successful or not. A failed attempt
@@ -110,7 +110,7 @@ private:
     // first), and is deleted when its module is.
     std::filesystem::path shadowPathFor(uint32_t serial) const;
 
-    std::string m_pluginPath;
+    std::filesystem::path m_pluginPath;
     std::string m_status{"no plugin configured"};
 
     void* m_library{nullptr};

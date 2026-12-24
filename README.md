@@ -1622,13 +1622,12 @@ HUSK's nineteen animated models. What is left is here.
   `BounceBurial`, `SleepLinearVelocity`, `SleepAngularVelocity`, `SleepTime`,
   `SleepWakeDistance`, `DefaultFriction`, `DefaultRestitution` and `StepHz`: each key
   is written only when it is not its default, and ARCHITECTURE.md 7b has what each is).
-- **A project folder named outside the Windows ANSI code page cannot load the
-  script plugin.** The plugin's path travels as a narrow string from
-  `ScriptPluginPath()` (`core/ScriptPluginPath.cpp`) to `HotReloadEngine`, and `path::string()` converts
-  through the ANSI code page, so the name is lost (or the conversion throws)
-  before the loader is reached. Loading with `LoadLibraryW` alone changes
-  nothing; the path has to stay a wide `std::filesystem::path` from the
-  executable's own path to the loader. Not done, and not testable off Windows.
+- **A script plugin in a folder outside the Windows ANSI code page is written for,
+  and not yet built on Windows.** The plugin's path is a `std::filesystem::path`
+  from `ScriptPluginPath()` (`core/ScriptPluginPath.cpp`) to the loader, which is
+  `LoadLibraryW` there, so nothing converts it through the ANSI code page. The
+  Linux suite loads from a folder with letters outside ASCII; the Windows branch
+  has been checked for syntax only.
 - **Determinism crosses compilers and C runtimes, measured on x64.**
   `test_determinism` pins the hash of four seconds of the fixture scene as one
   constant: `9336017844395371136`. At its previous value, `6794834318059694172`,

@@ -5969,7 +5969,7 @@ void testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheNa
     std::string wrong;
     const auto leg = [&](const std::string& want, const std::string& what) {
         ++legsReached;
-        const std::string got = ScriptPluginPath();
+        const std::string got = ScriptPluginPath().string();
         if (got != want) wrong += "\n    " + what + "\n      got  " + got + "\n      want " + want;
     };
     {
@@ -6823,7 +6823,7 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
         CHECK_MSG(statement && close != std::string::npos && ctor.compare(close, 3, "); ") == 0, "LoadStartupWorld is a statement whose answer nothing reads");
     }
     for (const char* moved : {"insert_or_assign<ContactTracker*>", "insert_or_assign<SceneManager*>", "AdoptLoaded(", "SceneSerializer::Deserialize(", "Falling back to the built-in scene",
-                              "m_playMode.Play(", "scriptPluginPath", "std::string ScriptPluginPath("}) {
+                              "m_playMode.Play(", "scriptPluginPath", "std::filesystem::path ScriptPluginPath("}) {
         CHECK_MSG(all.find(moved) == std::string::npos, std::string("the statement `") + moved + "` is not in SupersonicApp.cpp any more: it moved to the driver, the startup or the plugin's path");
     }
 
@@ -6862,19 +6862,19 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
     const std::string pluginSource = withoutComments(readFile("src/core/ScriptPluginPath.cpp"));
     CHECK_MSG(!pluginSource.empty(), "src/core/ScriptPluginPath.cpp is read");
     static const Phase legs[] = {
-        {"std::string ScriptPluginPath() {", "the function, in namespace Supersonic and not in an anonymous one"},
+        {"std::filesystem::path ScriptPluginPath() {", "the function, in namespace Supersonic and not in an anonymous one"},
         {"#if defined(_WIN32) constexpr const char* name = \"GameScripts.dll\"; #elif defined(__APPLE__) constexpr const char* name = \"GameScripts.dylib\"; #else constexpr const char* name = \"GameScripts.so\"; #endif",
          "the plugin's name on each platform (the lines this platform does not compile are read here)"},
         {"const std::filesystem::path exePath = ExecutablePath();", "the running executable"},
-        {"const std::filesystem::path beside = exePath.parent_path() / name; if (std::filesystem::exists(beside, ec)) return beside.string();", "beside it, first"},
+        {"const std::filesystem::path beside = exePath.parent_path() / name; if (std::filesystem::exists(beside, ec)) return beside;", "beside it, first"},
         {"for (const char* config : {\"build/Release/\", \"build/Debug/\"}) {", "then Release, then Debug, under the working directory"},
-        {"if (std::filesystem::exists(candidate, ec)) return candidate;", "the first that exists"},
+        {"const std::filesystem::path candidate = std::filesystem::path(config) / name; if (std::filesystem::exists(candidate, ec)) return candidate;", "the first that exists"},
         {"return name;", "and the bare name last"},
     };
     std::string legsFound;
     CHECK_MSG(phasesInOrder(pluginSource, 0, std::vector<Phase>(std::begin(legs), std::end(legs)), legsFound), "ScriptPluginPath's legs are in the order they were\n" + legsFound);
     const std::string pluginHeader = withoutComments(readFile("src/core/ScriptPluginPath.hpp"));
-    CHECK_MSG(pluginHeader.find("std::string ScriptPluginPath();") != std::string::npos, "and the header declares it");
+    CHECK_MSG(pluginHeader.find("std::filesystem::path ScriptPluginPath();") != std::string::npos, "and the header declares it");
 }
 
 void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {

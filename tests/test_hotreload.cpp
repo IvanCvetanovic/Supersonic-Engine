@@ -281,6 +281,51 @@ static void testAPluginOfThisVersionLoadsAndItsScriptSeesTheLayoutItWasBuiltWith
               "unloading takes the plugin's scripts with it");
 }
 
+static void testARefusedReloadLeavesTheRunningPluginAlone() {
+    // The plugin is rebuilt against the wrong version while the engine is running: the one
+    // that works must keep working. (The new module is opened before the old one is let go.)
+    const std::string plugin = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_GOOD, "swap_plugin.so");
+    const std::string stale = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_OLD, "swap_stale_plugin.so");
+    CHECK_MSG(!plugin.empty() && !stale.empty(), "the test plugins were built and can be copied");
+    if (plugin.empty() || stale.empty()) return;
+
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    CHECK_MSG(engine.IsLoaded(), "the good plugin is loaded first: " + engine.GetStatus());
+
+    std::error_code ec;
+    fs::copy_file(stale, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test can overwrite the watched file");
+    fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    for (int frame = 0; frame < 50; ++frame) engine.Poll();
+
+    CHECK_MSG(engine.IsLoaded(), "the plugin that worked is still the live one");
+    CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") != nullptr, "and its script is still registered");
+    CHECK_MSG(mentions(engine.GetStatus(), "13") && mentions(engine.GetStatus(), "14"),
+              "while the refusal is what the status says: " + engine.GetStatus());
+}
+
+namespace {
+
+// The engine's lines of one level in the HotReload category that mention every one of `needles`.
+size_t hotReloadLines(Log::Level level, std::initializer_list<const char*> needles) {
+    size_t found = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level != level || entry.category != "HotReload") continue;
+        bool all = true;
+        for (const char* needle : needles) all = all && mentions(entry.message, needle);
+        if (all) ++found;
+    }
+    return found;
+}
+
+// The engine's error lines in the HotReload category that mention every one of `needles`.
+size_t hotReloadErrors(std::initializer_list<const char*> needles) {
+    return hotReloadLines(Log::Level::Error, needles);
+}
+
+} // namespace
+
 static void testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap() {
     // THE SUCCESSFUL SWAP (S30): the whole point of hot reload, and no case held it. The plugin is rebuilt (here: replaced by the other half of the swap) while the
     // engine runs, the second load is the one the scripts run in, what a script kept in its state is still there, the copy the old module was opened from is gone, and
@@ -329,6 +374,8 @@ static void testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap() 
     fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
     for (int frame = 0; frame < 50 && engine.GetReloadCount() < 2; ++frame) engine.Poll();
     CHECK_MSG(engine.GetReloadCount() == 2, "the changed file was loaded: " + engine.GetStatus());
+    // The line that says a change was seen names the file as it is written, without the quotes a std::filesystem::path streams itself in.
+    CHECK_MSG(hotReloadLines(Log::Level::Info, {("Detected change in " + plugin + "; reloading.").c_str()}) == 1, "the change is said once, naming the file plainly");
 
     ScriptEngine::Update(registry, 1.0f / 60.0f);
     CHECK_MSG(registry.get<TransformComponent>(counter).position.x == 103.0f, "the second build runs and found the first's three in the state");
@@ -338,51 +385,6 @@ static void testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap() 
     for (int pass = 0; pass < 2; ++pass) ScriptEngine::Update(registry, 1.0f / 60.0f);
     CHECK_MSG(goneWarnings() == warnedBefore + 1, "the script the new build lacks is said to be missing once (" + std::to_string(goneWarnings() - warnedBefore) + " warnings)");
 }
-
-static void testARefusedReloadLeavesTheRunningPluginAlone() {
-    // The plugin is rebuilt against the wrong version while the engine is running: the one
-    // that works must keep working. (The new module is opened before the old one is let go.)
-    const std::string plugin = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_GOOD, "swap_plugin.so");
-    const std::string stale = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_OLD, "swap_stale_plugin.so");
-    CHECK_MSG(!plugin.empty() && !stale.empty(), "the test plugins were built and can be copied");
-    if (plugin.empty() || stale.empty()) return;
-
-    HotReloadEngine engine;
-    engine.WatchPlugin(plugin);
-    CHECK_MSG(engine.IsLoaded(), "the good plugin is loaded first: " + engine.GetStatus());
-
-    std::error_code ec;
-    fs::copy_file(stale, plugin, fs::copy_options::overwrite_existing, ec);
-    CHECK_MSG(!ec, "the test can overwrite the watched file");
-    fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
-    for (int frame = 0; frame < 50; ++frame) engine.Poll();
-
-    CHECK_MSG(engine.IsLoaded(), "the plugin that worked is still the live one");
-    CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") != nullptr, "and its script is still registered");
-    CHECK_MSG(mentions(engine.GetStatus(), "13") && mentions(engine.GetStatus(), "14"),
-              "while the refusal is what the status says: " + engine.GetStatus());
-}
-
-namespace {
-
-// The engine's lines of one level in the HotReload category that mention every one of `needles`.
-size_t hotReloadLines(Log::Level level, std::initializer_list<const char*> needles) {
-    size_t found = 0;
-    for (const Log::Entry& entry : Log::Snapshot()) {
-        if (entry.level != level || entry.category != "HotReload") continue;
-        bool all = true;
-        for (const char* needle : needles) all = all && mentions(entry.message, needle);
-        if (all) ++found;
-    }
-    return found;
-}
-
-// The engine's error lines in the HotReload category that mention every one of `needles`.
-size_t hotReloadErrors(std::initializer_list<const char*> needles) {
-    return hotReloadLines(Log::Level::Error, needles);
-}
-
-} // namespace
 
 static void testAPluginRefusedAtLaunchIsReportedInTheLogOnce() {
     // THE PATH EVERY USER WITH A PRE-14 GameScripts TAKES AFTER THE BUMP. The refusal used to be
@@ -685,6 +687,36 @@ static void testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened() {
     }
 }
 
+static void testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly() {
+    // S30: the plugin's path stays a std::filesystem::path to the loader (LoadLibraryW on Windows, where a narrow string could not name such a folder at all).
+    // On Linux a path is bytes and this passed before: it is the guard, and the Windows run is what it is for.
+    const fs::path folder = scratch() / fs::path(u8"plug-\u00e9\u0142-\u3042");
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const fs::path plugin = folder / "GameScripts.so";
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin can be copied into the folder: " + ec.message());
+    if (ec) return;
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(plugin);
+        CHECK_MSG(engine.IsLoaded(), "it loads from its shadow copy: " + engine.GetStatus());
+        CHECK_MSG(engine.GetPluginPath() == plugin, "and the path it watches is the one given");
+    }
+    {
+        HotReloadEngine engine;
+        CHECK_MSG(engine.LoadInPlace(plugin), "and in place: " + engine.GetStatus());
+    }
+    fs::remove(plugin, ec);
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    const std::u8string spelled = plugin.u8string();
+    CHECK_MSG(engine.GetStatus() == "plugin not present (" + std::string(spelled.begin(), spelled.end()) + "); built-in scripts only",
+              "a missing one is named as it is written, in UTF-8 and without quotes: " + engine.GetStatus());
+    fs::remove_all(folder, ec);
+}
+
 static void runTests() {
     testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
@@ -702,8 +734,9 @@ static void runTests() {
     testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath();
     testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot();
     testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
+    testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly();
 }
 
-// The floor is the count (126, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
+// The floor is the count (132, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
 // of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 126)
+TEST_MAIN("test_hotreload", 132)
