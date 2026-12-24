@@ -41,7 +41,10 @@ Wave 6, lane w1 | UPGRADING entries: "HK7, step 2" and "HK7, step 3" | Built in 
 - Planted faults, each caught: the crossing case's two parts swapped; the series used for large rises; the wrong end of the segment above the layer; a crossing ray taken as below; the mean
   density without its falloff guard (the first run missed it and got a check); keys written at falloff 0; the base not read; a base alone writing keys; the lanes swapped; the lanes not
   sanitised; the new member moved ahead of older ones.
-- `tools/fixtures.py diff` against the tree before this wave: every picture identical.
+- `tools/fixtures.py diff` against the tree before this wave: 11 of 11 identical. `test_gpupass` with the Khronos validation layer forced on (shown to be loaded by a deliberate hazard in
+  `test_device`): no VUID. The renderer, serializer and test files compile under Clang 18 (syntax only, no link).
+- Gates: full ctest 109 of 109 with `SUPERSONIC_REQUIRE_DEVICE=1` (`test_json`, `test_inputmap`, `test_savegame`, `test_hotreload` Skipped by their own lines: root, no comma locale);
+  `tools/check.sh docs`.
 
 ## Local
 
