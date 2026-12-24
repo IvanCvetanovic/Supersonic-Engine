@@ -3,9 +3,9 @@
 //   audio_bench [--seconds <n>]
 //
 // Prints, for each scene, the milliseconds spent per second of audio and an FNV-1a checksum of the float output. The clips are
-// generated here from integers, so every machine builds the same ones. `default` is the mix as every game has it (no duck rule); its checksum is
-// held by `tools/check.sh bench` (tools/verify-bench-checksums.sh --suite audio), because no feature of the mixer may move it. `duck` is
-// the same voices with a duck rule on: printed for its cost, pinned nowhere.
+// generated here from integers, so every machine builds the same ones. `default` is the mix as every game has it (no duck rule, the limiter off); its
+// checksum is held by `tools/check.sh bench` (tools/verify-bench-checksums.sh --suite audio), because no feature of the mixer may move it.
+// `limiter` and `duck` are the same voices with the new stage on: printed for their cost, pinned nowhere.
 // A timing has no pass or fail and nothing fails here on one.
 
 #include "core/AudioClip.hpp"
@@ -45,7 +45,7 @@ AudioClip makeClip(int index) {
     return clip;
 }
 
-enum class Scene { Default, Duck };
+enum class Scene { Default, Limiter, Duck };
 
 struct Result {
     double msPerSecond{0.0};
@@ -54,6 +54,11 @@ struct Result {
 
 Result run(const std::vector<AudioClip>& clips, Scene scene, int seconds) {
     AudioMixer mixer(kRate, 2);
+    if (scene == Scene::Limiter) {
+        AudioLimiterSettings settings;
+        settings.enabled = true;
+        mixer.SetLimiter(settings);
+    }
     if (scene == Scene::Duck) {
         // The voices of the Voice group (every fifth) duck the rest.
         AudioDuckRule rule;
@@ -114,6 +119,7 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long long>(result.checksum));
     };
     report("default", Scene::Default);
+    report("limiter", Scene::Limiter);
     report("duck", Scene::Duck);
     return 0;
 }

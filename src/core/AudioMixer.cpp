@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace Supersonic {
 
@@ -387,6 +388,8 @@ AudioStats AudioMixer::statsLocked() const {
     stats.clippedSamples = m_clippedSamples;
     stats.nanSamples = m_nanSamples;
     stats.peakBeforeClamp = m_peakBeforeClamp;
+    stats.limitedFrames = m_limitedFrames;
+    stats.maxReductionDb = m_limiterMinGain < 1.0f ? -20.0f * std::log10(m_limiterMinGain) : 0.0f;
     return stats;
 }
 
@@ -954,6 +957,63 @@ void AudioMixer::applyDucking(size_t frames) {
     }
 }
 
+// ---- THE MASTER LIMITER (HK17) ----
+
+bool AudioMixer::SetLimiter(const AudioLimiterSettings& settings) {
+    if (std::isnan(settings.ceiling) || std::isnan(settings.releaseSeconds)) return false;
+    AudioLimiterSettings stored = settings;
+    stored.ceiling = std::clamp(settings.ceiling, AudioLimiterSettings::kMinCeiling, 1.0f);
+    stored.releaseSeconds = settings.releaseSeconds > 0.0f ? settings.releaseSeconds : 0.0f;
+    // A gain climbing by 1/frames has to move a float near 1.0: past about 4 million frames (87 s at 48 kHz) a step would not.
+    const uint64_t frames = std::min<uint64_t>(outputFramesOf(static_cast<double>(stored.releaseSeconds), m_outputSampleRate), uint64_t{1} << 22);
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_limiter = stored;
+    m_limiterStep = frames > 0 ? 1.0f / static_cast<float>(frames) : 1.0f;
+    return true;
+}
+
+AudioLimiterSettings AudioMixer::Limiter() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_limiter;
+}
+
+void AudioMixer::limitLocked(float* out, size_t frames) {
+    const size_t channels = m_outputChannels;
+    const float ceiling = m_limiter.ceiling;
+    float gain = m_limiterGain;
+    for (size_t frame = 0; frame < frames; ++frame) {
+        float* sample = out + frame * channels;
+        float peak = 0.0f;
+        for (size_t channel = 0; channel < channels; ++channel) {
+            float& value = sample[channel];
+            if (value != value) {
+                value = 0.0f;
+                ++m_nanSamples;
+            } else if (m_limiter.enabled && std::isinf(value)) {
+                // A sum that overflowed: cut to the ceiling as the clamp would have, so it cannot turn the whole mix to nothing.
+                ++m_clippedSamples;
+                m_peakBeforeClamp = std::numeric_limits<float>::infinity();
+                value = std::copysign(ceiling, value);
+            }
+            peak = std::max(peak, std::abs(value));
+        }
+        const float needed = m_limiter.enabled && peak > ceiling ? ceiling / peak : 1.0f;
+        // Down at once to what this frame needs, otherwise up a step: min of the two is exactly 1.0 once it gets there.
+        gain = std::min(needed, gain + m_limiterStep);
+        if (gain < 1.0f) {
+            for (size_t channel = 0; channel < channels; ++channel) sample[channel] *= gain;
+            ++m_limitedFrames;
+            m_limiterMinGain = std::min(m_limiterMinGain, gain);
+        }
+        // value * (ceiling / value) can be an ulp past the ceiling, and a lower ceiling than 1.0 has no clamp behind it.
+        if (m_limiter.enabled) {
+            for (size_t channel = 0; channel < channels; ++channel) sample[channel] = std::clamp(sample[channel], -ceiling, ceiling);
+        }
+    }
+    m_limiterGain = gain;
+}
+
 bool AudioMixer::TrySnapshot(AudioMixerSnapshot& out) const {
     // The room is made before the lock is tried: an allocation while it is held is time the audio thread may be waiting for. The ceiling
     // counts exactly the voices listed below (not finished, not dying), so it is the most rows there can be.
@@ -1065,12 +1125,16 @@ void AudioMixer::Mix(float* out, size_t frames) {
     for (Ramp& duck : m_groupDuck) duck.advance(frames);
     m_framesRendered += frames;
 
-    if (m_voices.empty()) {
-        // The buffer is silence, and the meter says this block and not the last one.
+    if (m_voices.empty() && m_limiterGain == 1.0f) {
+        // The buffer is silence, and the meter says this block and not the last one. (A limiter still releasing runs on through the
+        // silence, so that the next voice does not meet a gain left over.)
         meterLocked(out, frames);
         costLocked(began, clock, frames);
         return;
     }
+
+    // The limiter, when it is on or has not yet finished releasing (HK17); the clamp below stays behind it.
+    if (m_limiter.enabled || m_limiterGain < 1.0f) limitLocked(out, frames);
 
     // Clamp after summing, not per voice: two half-volume sounds must be able
     // to add up to full scale.

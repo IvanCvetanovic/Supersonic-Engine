@@ -1648,6 +1648,12 @@ static void testTheEngineCountsWhatItCutsAndSaysSoOnce() {
     cut.peakBeforeClamp = 1.5f;
     const std::string line = DescribeClipping(cut);
     CHECK_MSG(line.find("33") != std::string::npos && line.find("1.5") != std::string::npos, "it names the count and the peak: " + line);
+    AudioStats limited;
+    limited.limitedFrames = 12;
+    limited.maxReductionDb = 3.5f;
+    const std::string turned = DescribeClipping(limited);
+    CHECK_MSG(turned.find("12") != std::string::npos && turned.find("3.5") != std::string::npos, "the limiter's work is said too: " + turned);
+    CHECK_MSG(turned.find("cut") == std::string::npos, "and a limiter that left nothing to cut does not speak of cuts: " + turned);
     AudioStats broken;
     broken.nanSamples = 7;
     CHECK_MSG(DescribeClipping(broken).find("7") != std::string::npos, "a mix that held only NaN is worth saying too");
@@ -1680,6 +1686,34 @@ static void testTheEngineCountsWhatItCutsAndSaysSoOnce() {
         engine.PumpHeadless(480);
     }
     CHECK_MSG(!logHas("full scale"), "an engine that never cut a sample says nothing about it");
+}
+
+// Card HK17, step 3: the limiter through the engine, on a headless one.
+static void testTheEnginesLimiterTurnsDownWhatWouldBeCut() {
+    AudioClip loud = sawClip(480);
+    for (size_t i = 0; i < 480; ++i) {
+        const int16_t value = 24000;
+        std::memcpy(loud.pcm.data() + i * sizeof(int16_t), &value, sizeof(value));
+    }
+    Log::Clear();
+    {
+        AudioEngine engine(headless(48000));
+        CHECK(!engine.GetLimiter().enabled && engine.GetLimiter().ceiling == 1.0f);
+        AudioLimiterSettings settings;
+        settings.enabled = true;
+        CHECK(engine.SetLimiter(settings));
+        CHECK(engine.GetLimiter().enabled);
+        engine.AddClip("generated:loud", loud);
+        for (int i = 0; i < 3; ++i) engine.Play("generated:loud", false, 1.0f, 1.0f);
+        std::vector<float> out(480 * 2, 0.0f);
+        engine.PumpHeadless(480, out.data());
+        bool within = true;
+        for (const float x : out) within = within && x <= 1.0f && x >= -1.0f;
+        CHECK(within && out[0] > 0.999f);
+        const AudioStats stats = engine.GetStats();
+        CHECK_MSG(stats.clippedSamples == 0 && stats.limitedFrames == 480, "turned down on every frame, cut on none");
+    }
+    CHECK_MSG(logHas("limiter"), "and the end of the run says the limiter worked");
 }
 
 static void testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed() {
@@ -1766,6 +1800,7 @@ static void runTests() {
     testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed();
     testTheEngineCountsWhatItCutsAndSaysSoOnce();
     testTheEnginesDuckRuleTurnsTheMusicDownForSpeech();
+    testTheEnginesLimiterTurnsDownWhatWouldBeCut();
     testPumpingIsForTheHeadlessEngineOnly();
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }

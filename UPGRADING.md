@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A master limiter, off by default (additive)    HK17 step 3, 24 December 2026
+Level:      Additive (Compile: `AudioLimiterSettings`, `AudioEngine::SetLimiter` / `GetLimiter` and the same on `AudioMixer`; `AudioStats` gains `limitedFrames` and `maxReductionDb`; the end-of-run log line says what the limiter did).
+Changed:    A game may switch on a limiter on the whole mix (ceiling 1.0, release 0.05 s by default): a frame past the ceiling turns every channel down by one gain, at once (no look-ahead, so no latency), which climbs back by a fixed step a frame to exactly 1.0; the clamp stays behind it. A mix that never passes the ceiling is bit for bit the same with it on. It takes gain from the whole mix, not from one voice. The first rising flank of an over is flattened as a cut would be; after it, only the frames near each peak are, and fewer the higher the tone (about 1 to 2 frames at 1 kHz, 5 to 6 at 440 Hz, about 44 at 100 Hz with the default release, where a cut keeps about 150). Engine configuration: a scene load keeps it; not on the ledger, not in the state hash.
+Affects:    Nothing that does not call `SetLimiter`: off, the last stage is the hard clip it was. Neither game calls it.
+To do:      Nothing. To replace the cut: `AudioLimiterSettings settings; settings.enabled = true; engine.SetLimiter(settings);`.
+Fallout:    None.
+Migrator:   none.
+Switch:     `enabled = false` (the default). Switched off while it is turning down, it releases to 1.0 and then stops.
+Verified:   `test_mixer` and `test_audiospatial` (closed-form gains, the same bits in any block split, the ceiling held against NaN and overflow); `audio_bench`'s default checksum unchanged. No game suite (neither game is on this box). Not listened to: the owner's laptops (docs/planning/2026-12-05-local-testing-queue.md, Wave 6), where the defaults are to be judged by ear.
+
 ### A duck rule: one group steps back while another sounds (additive; no rule is set)    HK17 step 2, 24 December 2026
 Level:      Additive (Compile: `AudioDuckRule`, `AudioDuckLimits`, `AudioEngine::SetDuck` / `ClearDuck` / `GetDuck`, and the same on `AudioMixer`).
 Changed:    A game may set up to four rules: while any voice of the sidechain group is sounding, the target group (Master ducks everything) is turned down to a depth with an attack, a hold and a release, by the mixer. Its factor is beside the group's gain, so `GetGroupGain` still answers the game's number and a settings store (S20) never persists a duck. It is presence, not loudness: a voice counts when it is playing, unpaused, not silenced by the voice cap, above volume 0.001 and in a group not at 0. The decision is made once a block: a sidechain that starts at once ducks from its first frame, a delayed one from the start of the block its first frame falls in (up to one device period early, never late), and the hold is counted from the block start after it stops (so a release can begin up to a period late). Not on the audio ledger, not in the state hash, not cleared by a scene load.

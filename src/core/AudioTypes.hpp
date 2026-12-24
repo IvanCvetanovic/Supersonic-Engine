@@ -96,6 +96,9 @@ struct AudioStats {
     uint64_t clippedSamples{0};     // samples whose |value| was above 1.0 (exactly 1.0 is not one)
     uint64_t nanSamples{0};         // samples that were not a number and were made silence, counted apart
     float peakBeforeClamp{0.0f};    // the largest |value| the clamp was given (a NaN is never it)
+    // What the limiter did, when it is on (card HK17).
+    uint64_t limitedFrames{0};      // frames it turned down
+    float maxReductionDb{0.0f};     // the deepest it went, in dB: 0 when it never did
 };
 
 namespace AudioVoiceLimits {
@@ -128,6 +131,20 @@ namespace AudioDuckLimits {
 constexpr uint32_t kRules = 4;                // the slots AudioEngine::SetDuck writes
 constexpr float kPresentVolume = 0.001f;      // a voice at or below this is not sounding, for a duck
 } // namespace AudioDuckLimits
+
+// ---- THE MASTER LIMITER (card HK17) ----
+//
+// Off by default, and then the last stage is the hard clamp it always was. On, a frame whose loudest channel is past `ceiling` turns every
+// channel of that frame down by one gain, at once (no look-ahead, so no latency and nothing to flush), and the gain comes back by a fixed
+// step a frame, reaching exactly 1.0 again; the clamp stays behind it. A run that never goes past the ceiling is bit for bit the same with
+// it on or off. The first rise of an over is as flat as a cut would make it (the gain falls as fast as the signal grows): what the
+// limiter keeps is the shape of what follows. It is engine configuration, not on the ledger or in the hash, and a scene load keeps it.
+struct AudioLimiterSettings {
+    static constexpr float kMinCeiling = 0.01f;
+    bool enabled{false};
+    float ceiling{1.0f};           // no output sample is past it while the limiter is on; clamped to [kMinCeiling, 1]
+    float releaseSeconds{0.05f};   // from a gain of 0 back to 1: a dip to g takes (1 - g) of it. 0 or less is at once
+};
 
 // ---- WHAT THE MIXER SAYS ABOUT ITSELF (S34) ----
 //

@@ -2764,6 +2764,211 @@ static void testARuleNobodyMeetsChangesNoBit() {
     CHECK(sameBits(run(2), none));
 }
 
+// ---- THE LIMITER (card HK17, step 3) --------------------------------------------------------------------------
+//
+// Off by default. On, one gain for every channel of a frame drops at once to what keeps the frame at the ceiling and comes back by 1/release
+// frames a frame: a float advanced frame by frame, so no block size enters it. The clamp stays behind it.
+
+AudioLimiterSettings limiterOn(float ceiling = 1.0f, float releaseSeconds = 0.05f) {
+    AudioLimiterSettings settings;
+    settings.enabled = true;
+    settings.ceiling = ceiling;
+    settings.releaseSeconds = releaseSeconds;
+    return settings;
+}
+
+// Frames of samples `a` then frames of samples `b`, as one mono float clip.
+AudioClip twoLevels(size_t first, float a, size_t second, float b) {
+    std::vector<float> samples(first, a);
+    samples.insert(samples.end(), second, b);
+    return floatClip(samples);
+}
+
+static void testADisabledOrIdleLimiterChangesNoBit() {
+    const AudioClip saw = sawClip16(3000, 2);
+    const AudioClip loud = constantClip(500, 0.9f);
+    const auto run = [&](int which) {
+        AudioMixer mixer(48000, 2);
+        if (which == 1) CHECK(mixer.SetLimiter(AudioLimiterSettings{}));   // the default: off
+        if (which == 2) CHECK(mixer.SetLimiter(limiterOn()));
+        mixer.Add(saw, true, 0.6f, 1.1f);
+        if (which != 2) { mixer.Add(loud, false, 1.0f, 1.0f); mixer.Add(loud, false, 1.0f, 1.0f); mixer.Add(loud, false, 1.0f, 1.0f); }
+        return render(mixer, 4096, {100, 333});
+    };
+    CHECK_MSG(sameBits(run(1), run(0)), "a disabled limiter is the hard clip, sample for sample");
+    // Under the ceiling an enabled limiter never leaves a gain of exactly 1.0.
+    AudioMixer plain(48000, 2);
+    AudioMixer limited(48000, 2);
+    limited.SetLimiter(limiterOn());
+    plain.Add(saw, true, 0.6f, 1.1f);
+    limited.Add(saw, true, 0.6f, 1.1f);
+    CHECK(sameBits(render(plain, 4096, {100, 333}), render(limited, 4096, {1024})));
+    CHECK(limited.Stats().limitedFrames == 0 && limited.Stats().maxReductionDb == 0.0f);
+    CHECK_MSG(plain.Stats().limitedFrames == 0 && plain.Stats().maxReductionDb == 0.0f, "nothing is counted without it");
+}
+
+static void testTheLimiterHoldsOversAtTheCeilingAndCountsThem() {
+    constexpr size_t N = 1000;
+    const AudioClip clip = constantClip(N, 0.6f);
+    const float v = static_cast<float>(static_cast<int16_t>(0.6f * 32767.0f)) / 32768.0f;
+    const float sum = ((0.0f + v) + v) + v;
+
+    AudioMixer mixer(48000, 1);
+    mixer.SetLimiter(limiterOn());
+    for (int i = 0; i < 3; ++i) mixer.Add(clip, true, 1.0f, 1.0f);
+    const std::vector<float> out = render(mixer, N, {256, 1, 37}, 1);
+    bool within = true;
+    for (const float x : out) within = within && x <= 1.0f && x >= 1.0f - 1e-6f;
+    CHECK_MSG(within, "every over comes out at the ceiling and none above it");
+    const AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.clippedSamples == 0, "nothing is left for the clamp to cut");
+    CHECK_EQ(stats.limitedFrames, uint64_t{N});
+    CHECK_MSG(std::abs(stats.maxReductionDb - 20.0f * std::log10(sum)) < 1e-3f, "the deepest reduction, in dB: " + std::to_string(stats.maxReductionDb));
+
+    // A lower ceiling, against NaNs and sums that overflow: finite, never past the ceiling, and counted apart.
+    const AudioClip huge = floatClip({3e38f, 3e38f, 3e38f, 0.25f, 0.25f});
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const AudioClip broken = floatClip({nan, 0.25f, 0.25f, 0.25f, 0.25f});
+    AudioMixer low(48000, 1);
+    low.SetLimiter(limiterOn(0.5f));
+    low.Add(huge, false, 1.0f, 1.0f);
+    low.Add(huge, false, 1.0f, 1.0f);
+    low.Add(broken, false, 1.0f, 1.0f);
+    const std::vector<float> wild = render(low, 5, {5}, 1);
+    bool bounded = true;
+    for (const float x : wild) bounded = bounded && std::isfinite(x) && std::abs(x) <= 0.5f;
+    CHECK_MSG(bounded, "no sample exceeds the ceiling, whatever went in");
+    CHECK_MSG(low.Stats().nanSamples > 0, "a NaN is silence before the gain is worked out, so it does not poison it");
+    CHECK_MSG(wild[3] != 0.0f, "and the mix is heard again after an infinity: it is not left at a gain of zero");
+
+    // The clip that is half a level over in one channel turns the other down by the same gain.
+    AudioMixer stereo(48000, 2);
+    stereo.SetLimiter(limiterOn());
+    AudioPlayParams left;
+    left.pan = -1.0f;
+    AudioPlayParams right;
+    right.pan = 1.0f;
+    const AudioClip two = floatClip(std::vector<float>(100, 2.0f));
+    const AudioClip quarter = floatClip(std::vector<float>(100, 0.25f));
+    stereo.Add(two, left);
+    stereo.Add(quarter, right);
+    const std::vector<float> both = render(stereo, 100, {100}, 2);
+    CHECK_MSG(std::abs(both[100] - 1.0f) <= 1e-6f && std::abs(both[101] - 0.125f) <= 1e-6f, "one gain for both channels");
+}
+
+// The gain comes back by exactly 1/release frames a frame: 1024 frames of release, a dip to 0.5, so exactly 512 frames to 1.0.
+static void testTheReleaseEndsAtExactlyOne() {
+    const AudioClip clip = twoLevels(100, 2.0f, 2000, 0.25f);
+    const auto run = [&](const std::vector<size_t>& blocks) {
+        AudioMixer mixer(48000, 1);
+        mixer.SetLimiter(limiterOn(1.0f, 1024.0f / 48000.0f));
+        mixer.Add(clip, false, 1.0f, 1.0f);
+        std::vector<float> out = render(mixer, 2100, blocks, 1);
+        CHECK_EQ(mixer.Stats().limitedFrames, uint64_t{100 + 511});
+        CHECK(std::abs(mixer.Stats().maxReductionDb - 20.0f * std::log10(2.0f)) < 1e-4f);
+        return out;
+    };
+    const std::vector<float> out = run({1000});
+    CHECK(out[0] == 1.0f && out[99] == 1.0f);
+    CHECK_MSG(out[100] == 0.25f * (0.5f + 1.0f / 1024.0f), "the first frame after the over has recovered one step");
+    CHECK_MSG(out[610] == 0.25f * (1.0f - 1.0f / 1024.0f), "one step short after 511");
+    CHECK_MSG(out[611] == 0.25f && out[2099] == 0.25f, "and exactly 1.0 from the 512th on");
+    CHECK(sameBits(run({1}), out));
+    CHECK(sameBits(run({4096}), out));
+    CHECK(sameBits(run({7, 333}), out));
+}
+
+// The release runs on through silence, to the same frame whatever the blocks, so no later voice meets a gain left over.
+static void testTheReleaseRunsOnWhenTheVoicesHaveEnded() {
+    const AudioClip over = floatClip(std::vector<float>(100, 2.0f));
+    const AudioClip quiet = floatClip(std::vector<float>(100, 0.25f));
+    const auto run = [&](const std::vector<size_t>& blocks) {
+        AudioMixer mixer(48000, 1);
+        mixer.SetLimiter(limiterOn(1.0f, 1024.0f / 48000.0f));
+        const AudioMixer::VoiceId loud = mixer.Add(over, false, 1.0f, 1.0f);
+        std::vector<float> out;
+        renderOnto(mixer, out, 100, blocks);
+        mixer.Remove(loud);   // the engine reaps a finished voice; the mixer holds none now
+        renderOnto(mixer, out, 400, blocks);
+        mixer.Add(quiet, false, 1.0f, 1.0f);
+        renderOnto(mixer, out, 100, blocks);
+        return out;
+    };
+    const std::vector<float> out = run({64});
+    // 0.5 + (400 + 1) steps at the first frame of the quiet voice.
+    CHECK_MSG(out[500] == 0.25f * (0.5f + 401.0f / 1024.0f), "400 silent frames recovered 400 steps, got " + std::to_string(out[500]));
+    CHECK(sameBits(run({1}), out));
+    CHECK(sameBits(run({1000}), out));
+    CHECK(sameBits(run({33}), out));
+}
+
+// The shape of the over: the hard clip flattens a sine at 1.8 for a third of every half-cycle. The limiter flattens the FIRST rising flank
+// (the gain drops as fast as the signal grows, and there is no look-ahead to drop it sooner) and then only the last frames to each peak.
+static void testTheLimiterKeepsTheShapeAHardClipFlattens() {
+    std::vector<float> sine(4800);
+    for (size_t i = 0; i < sine.size(); ++i) sine[i] = 1.8f * static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * 1000.0 * static_cast<double>(i) / 48000.0));
+    const AudioClip clip = floatClip(sine);
+    const auto longestRun = [](const std::vector<float>& out, size_t from, size_t to) {
+        size_t longest = 0, run = 0;
+        for (size_t i = from; i < to; ++i) {
+            run = std::abs(out[i]) >= 1.0f - 1e-6f ? run + 1 : 0;
+            longest = std::max(longest, run);
+        }
+        return longest;
+    };
+    AudioMixer hard(48000, 1);
+    hard.Add(clip, false, 1.0f, 1.0f);
+    const std::vector<float> clipped = render(hard, 4800, {512}, 1);
+    AudioMixer soft(48000, 1);
+    soft.SetLimiter(limiterOn());
+    soft.Add(clip, false, 1.0f, 1.0f);
+    const std::vector<float> limited = render(soft, 4800, {512}, 1);
+    CHECK_MSG(longestRun(clipped, 0, 4800) >= 14, "the hard clip's flat tops, " + std::to_string(longestRun(clipped, 0, 4800)) + " frames");
+    CHECK_MSG(longestRun(limited, 24, 4800) <= 3, "after the first peak the limiter's are a few frames, " + std::to_string(longestRun(limited, 24, 4800)));
+    CHECK_MSG(longestRun(limited, 0, 24) >= 5, "the first rising flank is flat, as an instant attack makes it: " + std::to_string(longestRun(limited, 0, 24)));
+}
+
+static void testTheLimiterCanBeSwitchedOffWhileItIsTurningDown() {
+    const AudioClip clip = twoLevels(100, 2.0f, 2000, 0.25f);
+    AudioMixer mixer(48000, 1);
+    mixer.SetLimiter(limiterOn(1.0f, 1024.0f / 48000.0f));
+    mixer.Add(clip, false, 1.0f, 1.0f);
+    std::vector<float> out;
+    renderOnto(mixer, out, 300, {100});   // 200 steps into the release
+    AudioLimiterSettings off = limiterOn(1.0f, 1024.0f / 48000.0f);
+    off.enabled = false;
+    CHECK(mixer.SetLimiter(off));
+    renderOnto(mixer, out, 600, {100});
+    CHECK_MSG(out[300] == 0.25f * (0.5f + 201.0f / 1024.0f), "switched off, it keeps releasing from where it was");
+    CHECK_MSG(out[611] == 0.25f && out[899] == 0.25f, "to exactly 1.0, on the same frame");
+    CHECK_EQ(mixer.Stats().limitedFrames, uint64_t{611});
+
+    // And once it is back at 1.0 it no longer runs: an over is cut by the clamp.
+    const AudioClip over = floatClip(std::vector<float>(100, 2.0f));
+    mixer.Add(over, false, 1.0f, 1.0f);
+    std::vector<float> after = render(mixer, 100, {100}, 1);
+    CHECK_MSG(after[50] == 1.0f && mixer.Stats().clippedSamples > 0 && mixer.Stats().limitedFrames == 611, "off is off");
+}
+
+static void testTheLimiterSettingsAreClampedAndANaNRefused() {
+    AudioMixer mixer(48000, 1);
+    CHECK(!mixer.Limiter().enabled && mixer.Limiter().ceiling == 1.0f && mixer.Limiter().releaseSeconds == 0.05f);
+    CHECK(mixer.SetLimiter(limiterOn(2.0f, -1.0f)));
+    CHECK(mixer.Limiter().enabled && mixer.Limiter().ceiling == 1.0f && mixer.Limiter().releaseSeconds == 0.0f);
+    CHECK(mixer.SetLimiter(limiterOn(0.0f, 0.1f)));
+    CHECK(mixer.Limiter().ceiling == AudioLimiterSettings::kMinCeiling && mixer.Limiter().releaseSeconds == 0.1f);
+    CHECK(!mixer.SetLimiter(limiterOn(std::nanf(""), 0.2f)));
+    CHECK(!mixer.SetLimiter(limiterOn(0.5f, std::nanf(""))));
+    CHECK(mixer.Limiter().ceiling == AudioLimiterSettings::kMinCeiling && mixer.Limiter().releaseSeconds == 0.1f);
+
+    // No release at all: the gain is back on the very next frame.
+    mixer.SetLimiter(limiterOn(1.0f, 0.0f));
+    const AudioClip clip = twoLevels(10, 2.0f, 10, 0.25f);
+    mixer.Add(clip, false, 1.0f, 1.0f);
+    const std::vector<float> out = render(mixer, 20, {20}, 1);
+    CHECK(out[9] == 1.0f && out[10] == 0.25f);
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -2823,6 +3028,13 @@ static void runTests() {
     testClearingARuleReleasesItAndGettersAnswerWhatWasSet();
     testAVoiceDuckedToNothingKeepsItsPlace();
     testARuleNobodyMeetsChangesNoBit();
+    testADisabledOrIdleLimiterChangesNoBit();
+    testTheLimiterHoldsOversAtTheCeilingAndCountsThem();
+    testTheReleaseEndsAtExactlyOne();
+    testTheReleaseRunsOnWhenTheVoicesHaveEnded();
+    testTheLimiterKeepsTheShapeAHardClipFlattens();
+    testTheLimiterCanBeSwitchedOffWhileItIsTurningDown();
+    testTheLimiterSettingsAreClampedAndANaNRefused();
 }
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's

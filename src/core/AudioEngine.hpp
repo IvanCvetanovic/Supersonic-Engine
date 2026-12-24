@@ -201,6 +201,11 @@ public:
     void ClearDuck(uint32_t slot);
     std::optional<AudioDuckRule> GetDuck(uint32_t slot) const;
 
+    // THE MASTER LIMITER (card HK17; see AudioLimiterSettings). Engine configuration: a scene load keeps it. SetLimiter is false for a NaN
+    // and for an engine with no device; GetLimiter is what is set, or the default (off).
+    bool SetLimiter(const AudioLimiterSettings& settings);
+    AudioLimiterSettings GetLimiter() const;
+
     void Stop(VoiceId voice) override;
 
     // Frees every voice that has finished playing by itself. Returns how many.

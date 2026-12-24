@@ -210,6 +210,13 @@ public:
     // The rule in the slot (depth clamped, a bad time 0), or nothing.
     std::optional<AudioDuckRule> GetDuck(uint32_t slot) const;
 
+    // ---- THE MASTER LIMITER (card HK17; AudioLimiterSettings says what it does) ----------------------------------
+    //
+    // SetLimiter is false, and changes nothing, for a NaN. Switched off while it is turning down, it releases to exactly 1.0 and then
+    // stops; the release also runs on through silence after the voices have ended, so no later voice meets a gain left over.
+    bool SetLimiter(const AudioLimiterSettings& settings);
+    AudioLimiterSettings Limiter() const;
+
     // ---- WHAT A DEBUG PANEL READS (S34) ----------------------------------------------------------------------------
     //
     // A copy of the meters, the mix time, the groups and the voices, WITHOUT waiting for the audio thread: false, with `out` left as it
@@ -348,6 +355,9 @@ private:
     bool groupFrozenAt(uint8_t group, uint32_t p) const;
 
     void mixVoice(Voice& voice, float* out, size_t frames);
+    // The limiter's stage (HK17), between the sum of the voices and the clamp; with the mutex held. Makes a NaN silence before it works
+    // out a gain, so that one cannot poison it.
+    void limitLocked(float* out, size_t frames);
 
     // --- ducking (HK17); both called with the mutex held, before the voices of a block are mixed ---
     // Whether any voice of `group` is sounding in the block of `frames` frames about to be rendered (AudioDuckRule says what that is).
@@ -406,6 +416,14 @@ private:
     DuckSlot m_ducks[AudioDuckLimits::kRules];
     Ramp m_groupDuck[AudioGroups::kSlots];
     uint32_t m_duckRelease[AudioGroups::kSlots]{};   // the release of the rule that took the group as far down as it is
+
+    // The limiter (HK17): its settings, the gain a frame may recover by, the gain now (exactly 1.0 when it has nothing to do) and what
+    // it has done.
+    AudioLimiterSettings m_limiter;
+    float m_limiterStep{1.0f};
+    float m_limiterGain{1.0f};
+    float m_limiterMinGain{1.0f};
+    uint64_t m_limitedFrames{0};
     uint64_t m_framesRendered{0};
 
     uint32_t m_maxAudible{AudioVoiceLimits::kDefaultAudible};

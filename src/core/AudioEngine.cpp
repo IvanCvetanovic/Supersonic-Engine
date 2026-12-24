@@ -1131,6 +1131,14 @@ std::optional<AudioDuckRule> AudioEngine::GetDuck(uint32_t slot) const {
     return m_mixer ? m_mixer->GetDuck(slot) : std::nullopt;
 }
 
+bool AudioEngine::SetLimiter(const AudioLimiterSettings& settings) {
+    return m_mixer && m_mixer->SetLimiter(settings);
+}
+
+AudioLimiterSettings AudioEngine::GetLimiter() const {
+    return m_mixer ? m_mixer->Limiter() : AudioLimiterSettings{};
+}
+
 void AudioEngine::SetMaxVoices(uint32_t maxAudible) {
     if (m_mixer) m_mixer->SetMaxVoices(maxAudible);
 }
@@ -1174,13 +1182,21 @@ std::string DescribeVoiceCapActivity(const AudioStats& stats) {
 }
 
 std::string DescribeClipping(const AudioStats& stats) {
-    if (stats.clippedSamples == 0 && stats.nanSamples == 0) return {};
+    if (stats.clippedSamples == 0 && stats.nanSamples == 0 && stats.limitedFrames == 0) return {};
     // A point, whatever the locale says.
     std::ostringstream line;
     line.imbue(std::locale::classic());
     line.precision(3);
-    line << "The mix went past full scale: " << stats.clippedSamples << " sample(s) cut, peak " << stats.peakBeforeClamp;
-    if (stats.nanSamples != 0) line << "; " << stats.nanSamples << " sample(s) that were not numbers made silent";
+    const char* separator = "";
+    if (stats.clippedSamples != 0) {
+        line << "The mix went past full scale: " << stats.clippedSamples << " sample(s) cut, peak " << stats.peakBeforeClamp;
+        separator = "; ";
+    }
+    if (stats.limitedFrames != 0) {
+        line << separator << (*separator ? "the" : "The") << " limiter turned " << stats.limitedFrames << " frame(s) down, by up to " << stats.maxReductionDb << " dB";
+        separator = "; ";
+    }
+    if (stats.nanSamples != 0) line << separator << stats.nanSamples << " sample(s) that were not numbers made silent";
     return line.str();
 }
 
