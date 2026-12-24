@@ -22,6 +22,7 @@
 #include "core/UICanvas.hpp"
 #include "core/DetMath.hpp"
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <vulkan/vulkan.hpp>
 
@@ -2035,6 +2036,30 @@ struct AnimatorComponent {
     // clip change or a loop switched on clears it by itself; unserialised and unhashed like the transition state (skeletal
     // animation runs on the frame clock). `playing` is left alone: a finished clip holds its last pose, as it always did.
     bool finished{false};
+};
+
+// A rotation laid over one joint on top of the clip (HK2): a turret or a torso aimed while the walk plays. In the joint's LOCAL space,
+// that is about the axes the clip has turned the joint to.
+struct JointOverride {
+    enum class Mode : uint8_t {
+        Additive,  // the clip's rotation, then this one about the joint's own axes
+        Replace,   // this one instead of the clip's
+    };
+
+    std::string joint;                           // the joint's name, the first of it (as a socket's)
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    Mode mode{Mode::Additive};
+    float weight{1.0f};                          // 0 (or less) is as if it were not there, 1 (or more) is all of it
+};
+
+// What a layer turns a skinned entity's joints with. RUNTIME ONLY, on purpose: it is not in a scene, not in the state hash (it is written
+// from the frame, not from a tick), and gone after a Stop or a load. A layer writes it in OnUpdate, which runs before the poses of the
+// same frame; AnimationSystem::EvaluatePoses applies it after the clip and its cross-fade and before anything reads the pose, so the
+// palette, the sockets and the render bounds follow. The first `count` entries apply, in order.
+struct JointOverrideComponent {
+    static constexpr uint32_t kMax = 8;
+    std::array<JointOverride, kMax> overrides{};
+    uint32_t count{0};
 };
 
 // Resolved rig for an entity. Entirely derived - AnimationSystem rebuilds it

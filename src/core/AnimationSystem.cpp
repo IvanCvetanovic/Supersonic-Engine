@@ -4,11 +4,16 @@
 #include "core/ClipEvents.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Log.hpp"
+#include "core/SocketSystem.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -395,6 +400,59 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator, const AnimationLi
     animator.time = start;
 }
 
+// What a pass keeps between frames for the joint overrides (HK2), in the registry's context, made by the first pass that meets one: where each
+// entry's name was found last (for one rig at one generation), and the names a rig does not have, each said once.
+struct OverrideState {
+    struct Slot {
+        uint32_t skeleton{0};
+        uint32_t generation{0};
+        std::string joint;
+        int index{-1};
+    };
+    std::unordered_map<entt::entity, std::array<Slot, JointOverrideComponent::kMax>> slots;
+    std::unordered_set<std::string> missing;   // "<skeleton id>/<name>"
+};
+
+// Lays `turn` over one joint's sampled pose: nothing for a weight of 0 or less (or not a number) or a rotation that is none, so that
+// such an entry is as if it were not there.
+void applyOverride(const JointOverride& turn, JointPose& joint) {
+    if (!(turn.weight > 0.0f)) return;
+    const float length2 = glm::dot(turn.rotation, turn.rotation);
+    if (!std::isfinite(length2) || !(length2 > 1.0e-12f)) return;
+    const glm::quat rotation = glm::normalize(turn.rotation);
+    if (turn.mode == JointOverride::Mode::Replace) {
+        joint.rotation = turn.weight >= 1.0f ? rotation : glm::normalize(glm::slerp(joint.rotation, rotation, turn.weight));
+    } else {
+        const glm::quat part = turn.weight >= 1.0f ? rotation : glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), rotation, turn.weight);
+        joint.rotation = glm::normalize(joint.rotation * part);
+    }
+}
+
+// The overrides of one entity applied to its pose, in order, each to the joint its name finds. The name is looked up once per (rig,
+// generation, name) and kept; a name the rig does not have is logged once and turns nothing.
+void applyOverrides(entt::registry& registry, entt::entity entity, const JointOverrideComponent& overrides, const Skeleton& skeleton,
+                    uint32_t skeletonID, uint32_t generation, std::vector<JointPose>& pose) {
+    OverrideState* state = registry.ctx().find<OverrideState>();
+    if (state == nullptr) state = &registry.ctx().emplace<OverrideState>();
+    auto& slots = state->slots[entity];
+    const uint32_t count = std::min(overrides.count, JointOverrideComponent::kMax);
+    for (uint32_t i = 0; i < count; ++i) {
+        const JointOverride& turn = overrides.overrides[i];
+        OverrideState::Slot& slot = slots[i];
+        if (slot.skeleton != skeletonID || slot.generation != generation || slot.joint != turn.joint) {
+            slot.skeleton = skeletonID;
+            slot.generation = generation;
+            slot.joint = turn.joint;
+            slot.index = SocketSystem::FindJoint(skeleton, turn.joint);
+            if (slot.index < 0 && state->missing.insert(std::to_string(skeletonID) + "/" + turn.joint).second) {
+                SUPERSONIC_LOG_WARN("AnimationSystem") << "No joint named '" << turn.joint << "' in the skeleton; its override turns nothing." << std::endl;
+            }
+        }
+        if (slot.index < 0 || static_cast<size_t>(slot.index) >= pose.size()) continue;
+        applyOverride(turn, pose[static_cast<size_t>(slot.index)]);
+    }
+}
+
 } // namespace
 
 namespace {
@@ -514,6 +572,13 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
     const bool anyInactive = Activation::Any(registry);
 
+    // Entries for entities that are gone, or no longer turned, are forgotten (a context lookup when no override was ever met).
+    if (OverrideState* state = registry.ctx().find<OverrideState>()) {
+        std::erase_if(state->slots, [&](const auto& entry) {
+            return !registry.valid(entry.first) || !registry.all_of<JointOverrideComponent>(entry.first);
+        });
+    }
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         // Nothing is drawn from a switched-off model, so no pose is built for it.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
@@ -550,6 +615,12 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
                 BlendPoses(previousPose, pose, weight, blended);
                 pose.swap(blended);
             }
+        }
+
+        // A layer's joint rotations (HK2), over the clip and its cross-fade and before anything reads the pose: the palette, the sockets
+        // and the bounds below follow. An entity with none takes the path it always did (one try_get).
+        if (const auto* turned = registry.try_get<JointOverrideComponent>(entity)) {
+            applyOverrides(registry, entity, *turned, *skeleton, skin.skeletonID, library.GenerationOf(skin.skeletonID), pose);
         }
 
         PoseToLocals(pose, locals);

@@ -23,16 +23,20 @@
 #include "core/EventQueue.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/ComponentCodec.hpp"
+#include "core/Easing.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
 #include "core/LightSelection.hpp"
 #include "core/Log.hpp"
 #include "core/ParticleSystem.hpp"
+#include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/SpriteEvents.hpp"
+#include "core/StateHash.hpp"
 #include "core/TweenComponent.hpp"
+#include "core/TweenSystem.hpp"
 #include "editor/InspectorPanel.hpp"
 
 #include <glm/gtc/epsilon.hpp>
@@ -2808,6 +2812,305 @@ static void testASocketOnASocketAndACycleOfThemAreAnswered() {
     CHECK_MSG(vecNear(bornAt(c, a, &c.library), glm::vec3(0.0f)), "the emitter is where its transform puts it");
 }
 
+// --- HK2, step 3: joint rotation overrides --------------------------------------------------------------------------
+
+// The fixture posed by `clip` at `time` with rotations laid over it by name, composed here from the clip's own keys: what EvaluatePoses should make,
+// built without it.
+struct Turn {
+    const char* joint;
+    glm::quat rotation;
+    bool replace;
+    float weight;
+};
+
+static std::vector<glm::mat4> referencePose(const Skeleton& rig, const AnimationClip& clip, float time, const std::vector<Turn>& turns,
+                                            std::vector<glm::mat4>* outLocals = nullptr) {
+    std::vector<JointPose> pose;
+    AnimationSystem::SamplePose(rig, clip, time, pose);
+    for (const Turn& turn : turns) {
+        const int i = SocketSystem::FindJoint(rig, turn.joint);
+        if (i < 0) continue;
+        JointPose& joint = pose[static_cast<size_t>(i)];
+        const glm::quat q = glm::normalize(turn.rotation);
+        if (turn.replace) joint.rotation = turn.weight >= 1.0f ? q : glm::normalize(glm::slerp(joint.rotation, q, turn.weight));
+        else joint.rotation = glm::normalize(joint.rotation * (turn.weight >= 1.0f ? q : glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q, turn.weight)));
+    }
+    std::vector<glm::mat4> locals;
+    std::vector<glm::mat4> matrices;
+    AnimationSystem::PoseToLocals(pose, locals);
+    AnimationSystem::ComposePose(rig, locals, matrices);
+    if (outLocals) *outLocals = locals;
+    return matrices;
+}
+
+struct Turned {
+    SocketWorld w;
+    entt::entity character{entt::null};
+    const Skeleton* rig{nullptr};
+    const AnimationClip* clip{nullptr};
+    int lower{-1};
+    int upper{-1};
+
+    explicit Turned(float time = 0.7f) {
+        character = makeSkinnedAt(w, kFixture, glm::vec3(2.0f, 0.0f, 1.0f), 0.4f, "Bend", time);
+        frameUpToSockets(w);
+        const auto& skin = w.registry.get<SkinnedMeshComponent>(character);
+        rig = w.library.GetSkeleton(skin.skeletonID);
+        clip = w.library.FindClip(skin.skeletonID, "Bend");
+        lower = SocketSystem::FindJoint(*rig, "Lower");
+        upper = SocketSystem::FindJoint(*rig, "Upper");
+    }
+    const std::vector<glm::mat4>& pose() {
+        AnimationSystem::EvaluatePoses(w.registry, w.library);
+        return w.registry.get<SkinnedMeshComponent>(character).jointMatrices;
+    }
+    float time() { return w.registry.get<AnimatorComponent>(character).time; }
+    JointOverrideComponent& override1(const char* joint, const glm::quat& q, JointOverride::Mode mode = JointOverride::Mode::Additive, float weight = 1.0f) {
+        auto& overrides = w.registry.get_or_emplace<JointOverrideComponent>(character);
+        overrides = JointOverrideComponent{};
+        overrides.overrides[0] = JointOverride{joint, q, mode, weight};
+        overrides.count = 1;
+        return overrides;
+    }
+};
+
+static bool posesEqualBits(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (!matBits(a[i], b[i])) return false;
+    return true;
+}
+
+static bool posesNear(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b, float epsilon = 1e-4f) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (!matNear(a[i], b[i], epsilon)) return false;
+    return true;
+}
+
+static void testNoOverrideAndAnEmptyOneAreTheClipBitForBit() {
+    Turned t;
+    CHECK_MSG(t.rig != nullptr && t.clip != nullptr && t.lower == 0 && t.upper == 1, "the fixture's chain is Lower then Upper");
+    if (!t.rig || !t.clip) return;
+    const auto reference = referencePose(*t.rig, *t.clip, t.time(), {});
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "with no component the pose is the clip's, to the bit");
+
+    t.w.registry.emplace<JointOverrideComponent>(t.character);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "an empty list changes nothing");
+
+    const glm::quat quarter = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0, 0, 1));
+    t.override1("Upper", quarter, JointOverride::Mode::Additive, 0.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "weight 0 is as if it were not there");
+    t.override1("Upper", quarter, JointOverride::Mode::Replace, -1.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "so is a weight below 0");
+    t.override1("Upper", quarter, JointOverride::Mode::Additive, std::numeric_limits<float>::quiet_NaN());
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "and one that is not a number");
+    t.override1("Upper", glm::quat(0.0f, 0.0f, 0.0f, 0.0f), JointOverride::Mode::Replace, 1.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "and a rotation that is none");
+    t.override1("Upper", glm::quat(std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 0.0f), JointOverride::Mode::Replace, 1.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "nor an infinite one");
+    auto& overrides = t.override1("Upper", quarter);
+    overrides.count = 0;
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "entries past the count are not read");
+}
+
+static void testAnAdditiveTurnMovesTheJointAndItsChildrenAndNotItsParent() {
+    Turned t;
+    if (!t.rig || !t.clip) return;
+    const std::vector<glm::mat4> plain = t.pose();
+    const glm::quat quarter = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0, 0, 1));
+
+    // On the child only.
+    t.override1("Upper", quarter);
+    const std::vector<glm::mat4> upper = t.pose();
+    CHECK_MSG(matBits(upper[0], plain[0]), "the parent does not move");
+    CHECK_MSG(!matNear(upper[1], plain[1], 1e-2f), "the joint does");
+    CHECK_MSG(posesNear(upper, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", quarter, false, 1.0f}})), "by the clip's rotation then this one");
+
+    // On the parent: the child goes with it, and the offset to it turns by exactly a quarter turn about the parent's own z.
+    t.override1("Lower", quarter);
+    const std::vector<glm::mat4> lower = t.pose();
+    const glm::mat4 lowerBefore = AnimationSystem::JointModelMatrix(*t.rig, plain, 0);
+    const glm::mat4 lowerAfter = AnimationSystem::JointModelMatrix(*t.rig, lower, 0);
+    const glm::vec3 offsetBefore = glm::vec3(AnimationSystem::JointModelMatrix(*t.rig, plain, 1)[3] - lowerBefore[3]);
+    const glm::vec3 offsetAfter = glm::vec3(AnimationSystem::JointModelMatrix(*t.rig, lower, 1)[3] - lowerAfter[3]);
+    const glm::vec3 axis = glm::normalize(glm::vec3(lowerBefore[2]));
+    const glm::vec3 wantOffset = glm::vec3(glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), axis) * glm::vec4(offsetBefore, 0.0f));
+    CHECK_MSG(glm::length(offsetAfter - wantOffset) < 1e-3f, "the child turns about the joint's z by a quarter turn: got " + std::to_string(offsetAfter.x) + "," +
+                                                               std::to_string(offsetAfter.y) + "," + std::to_string(offsetAfter.z));
+    CHECK_MSG(glm::length(offsetAfter - offsetBefore) > 0.5f, "which is a real move");
+    CHECK_MSG(glm::length(glm::vec3(lowerAfter[3] - lowerBefore[3])) < 1e-5f, "the joint turns about its own origin");
+
+    // ABOUT ITS OWN AXES: after the clip's rotation, not before it. An x turn over a clip that turns about z tells the two apart.
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    t.override1("Upper", tip);
+    const std::vector<glm::mat4> tipped = t.pose();
+    CHECK_MSG(posesNear(tipped, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, false, 1.0f}})), "clip then turn");
+    std::vector<JointPose> pose;
+    std::vector<glm::mat4> locals;
+    std::vector<glm::mat4> other;
+    AnimationSystem::SamplePose(*t.rig, *t.clip, t.time(), pose);
+    pose[1].rotation = glm::normalize(tip * pose[1].rotation);
+    AnimationSystem::PoseToLocals(pose, locals);
+    AnimationSystem::ComposePose(*t.rig, locals, other);
+    CHECK_MSG(!matNear(tipped[1], other[1], 1e-2f), "not the turn then the clip");
+}
+
+static void testReplaceDropsTheClipsRotationAndWeightsBlend() {
+    Turned t;
+    if (!t.rig || !t.clip) return;
+    const std::vector<glm::mat4> plain = t.pose();
+    const glm::quat none(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    t.override1("Upper", none, JointOverride::Mode::Replace);
+    CHECK_MSG(posesNear(t.pose(), referencePose(*t.rig, *t.clip, t.time(), {{"Upper", none, true, 1.0f}})), "replaced by the identity");
+    CHECK_MSG(!matNear(t.pose()[1], plain[1], 1e-2f), "which drops the clip's bend");
+    t.override1("Upper", tip, JointOverride::Mode::Replace);
+    const std::vector<glm::mat4> replaced = t.pose();
+    CHECK_MSG(posesNear(replaced, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, true, 1.0f}})), "replaced by a turn");
+    t.override1("Upper", tip, JointOverride::Mode::Additive);
+    CHECK_MSG(!matNear(t.pose()[1], replaced[1], 1e-2f), "which is not the additive one");
+    for (const bool replace : {false, true}) {
+        const auto mode = replace ? JointOverride::Mode::Replace : JointOverride::Mode::Additive;
+        t.override1("Upper", tip, mode, 0.5f);
+        const std::vector<glm::mat4> half = t.pose();
+        CHECK_MSG(posesNear(half, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, replace, 0.5f}})), "half way");
+        CHECK_MSG(!matNear(half[1], plain[1], 1e-2f), "and it moved");
+        t.override1("Upper", tip, mode, 1.0f);
+        CHECK_MSG(!matNear(half[1], t.pose()[1], 1e-2f), "and not all the way");
+        t.override1("Upper", tip, mode, 7.0f);
+        CHECK_MSG(posesEqualBits(t.pose(), referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, replace, 1.0f}})), "more than all of it is all of it");
+    }
+
+    // Two on one joint apply in the order listed.
+    auto& overrides = t.w.registry.get_or_emplace<JointOverrideComponent>(t.character);
+    overrides = JointOverrideComponent{};
+    overrides.overrides[0] = JointOverride{"Upper", tip, JointOverride::Mode::Replace, 1.0f};
+    overrides.overrides[1] = JointOverride{"Upper", glm::angleAxis(0.5f, glm::vec3(0, 1, 0)), JointOverride::Mode::Additive, 1.0f};
+    overrides.count = 2;
+    CHECK_MSG(posesNear(t.pose(), referencePose(*t.rig, *t.clip, t.time(),
+                                                {{"Upper", tip, true, 1.0f}, {"Upper", glm::angleAxis(0.5f, glm::vec3(0, 1, 0)), false, 1.0f}})),
+              "replace then add");
+    // A count past the list is the whole list and no more.
+    overrides.count = 1000;
+    CHECK_MSG(!t.pose().empty(), "and does not read past it");
+}
+
+static void testAnOverrideAppliesAfterTheCrossFadeAndTheSocketsAndBoundsFollow() {
+    {
+        Turned t;
+        if (!t.rig) return;
+        auto& animator = t.w.registry.get<AnimatorComponent>(t.character);
+        AnimationSystem::Advance(t.w.registry, t.w.library, 0.001f);   // adopt Bend, so the change below is a switch
+        animator.clipName = "Twist";
+        animator.blendDuration = 1.0f;
+        AnimationSystem::Advance(t.w.registry, t.w.library, 0.4f);
+        CHECK_MSG(animator.blendRemaining > 0.0f, "a fade is running");
+        const std::vector<glm::mat4> fading = t.pose();
+        const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+        t.override1("Upper", tip);
+        const std::vector<glm::mat4> turned = t.pose();
+        std::vector<JointPose> from, to, blended;
+        const AnimationClip* bend = t.w.library.FindClip(t.w.registry.get<SkinnedMeshComponent>(t.character).skeletonID, "Bend");
+        const AnimationClip* twist = t.w.library.FindClip(t.w.registry.get<SkinnedMeshComponent>(t.character).skeletonID, "Twist");
+        AnimationSystem::SamplePose(*t.rig, *twist, animator.time, to);
+        AnimationSystem::SamplePose(*t.rig, *bend, animator.blendFromTime, from);
+        AnimationSystem::BlendPoses(from, to, 1.0f - animator.blendRemaining / animator.blendTotal, blended);
+        blended[1].rotation = glm::normalize(blended[1].rotation * tip);
+        std::vector<glm::mat4> locals, want;
+        AnimationSystem::PoseToLocals(blended, locals);
+        AnimationSystem::ComposePose(*t.rig, locals, want);
+        CHECK_MSG(posesNear(turned, want), "the turn is over the blended pose");
+        CHECK_MSG(!posesNear(turned, fading, 1e-2f), "and it shows");
+    }
+    {
+        Turned t;
+        if (!t.rig) return;
+        const auto prop = makeProp(t.w, t.character, "Upper", glm::vec3(0.0f, 0.6f, 0.0f));
+        TransformSystem::UpdateWorldTransforms(t.w.registry);
+        t.pose();
+        SocketSystem::Apply(t.w.registry, t.w.library);
+        const glm::mat4 before = worldOf(t.w.registry, prop);
+        SocketSystem::Restore(t.w.registry);
+        auto& renderable = t.w.registry.get<RenderableComponent>(t.character);
+        const glm::vec3 boundsMin = renderable.localBoundsMin, boundsMax = renderable.localBoundsMax;
+
+        t.override1("Upper", glm::angleAxis(2.2f, glm::vec3(0, 0, 1)));
+        const std::vector<glm::mat4> turned = t.pose();
+        SocketSystem::Apply(t.w.registry, t.w.library);
+        const glm::mat4 after = worldOf(t.w.registry, prop);
+        CHECK_MSG(!matNear(before, after, 1e-2f), "a prop on the joint moves with it");
+        CHECK_MSG(matNear(after, worldOf(t.w.registry, t.character) * AnimationSystem::JointModelMatrix(*t.rig, turned, 1) *
+                              SocketSystem::OffsetMatrix(t.w.registry.get<BoneAttachComponent>(prop))),
+                  "to where the turned joint is");
+        SocketSystem::Restore(t.w.registry);
+        CHECK_MSG(renderable.localBoundsMin != boundsMin || renderable.localBoundsMax != boundsMax, "and the render bounds follow the turned pose");
+    }
+}
+
+static void testAnOverrideIsResolvedByNameAndOneThatIsNoJointIsNamedOnce() {
+    Turned t;
+    if (!t.rig) return;
+    const std::vector<glm::mat4> plain = t.pose();
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    const auto logged = [](const std::string& what) {
+        size_t count = 0;
+        for (const auto& entry : Log::Snapshot())
+            if (entry.category == "AnimationSystem" && entry.message.find(what) != std::string::npos) ++count;
+        return count;
+    };
+    Log::Clear();
+    t.override1("Elbow", tip);
+    for (int i = 0; i < 3; ++i) CHECK_MSG(posesEqualBits(t.pose(), plain), "a name that is no joint turns nothing");
+    CHECK_MSG(logged("Elbow") == 1u, "and is named once: " + std::to_string(logged("Elbow")));
+    // The layer rewrites the list: a new name is looked up, an old one is still not named again.
+    t.override1("Upper", tip);
+    CHECK_MSG(!matNear(t.pose()[1], plain[1], 1e-2f), "a changed name is resolved");
+    t.override1("Elbow", tip);
+    t.pose();
+    CHECK_MSG(logged("Elbow") == 1u, "and the bad one is not said again");
+    t.override1("Lower", tip);
+    CHECK_MSG(!matNear(t.pose()[0], plain[0], 1e-2f), "a name moved to the other joint turns that one");
+
+    // A reloaded rig (a new generation) is looked up again.
+    clearReloadDir();
+    installRig(kFixture, "assets/models/bender.bin");
+    const auto other = makeAnimatedAt(t.w.registry, t.w.library, kReloadRig);
+    t.w.registry.get<AnimatorComponent>(other).clipName = "Bend";
+    t.w.registry.emplace<JointOverrideComponent>(other).overrides[0] = JointOverride{"Upper", tip, JointOverride::Mode::Additive, 1.0f};
+    t.w.registry.get<JointOverrideComponent>(other).count = 1;
+    AnimationSystem::EvaluatePoses(t.w.registry, t.w.library);
+    CHECK(t.w.library.Reload(kReloadRig));
+    AnimationSystem::SyncSkeletons(t.w.registry, t.w.library);
+    AnimationSystem::EvaluatePoses(t.w.registry, t.w.library);
+    CHECK_MSG(!matNear(t.w.registry.get<SkinnedMeshComponent>(other).jointMatrices[1], plain[1], 1e-2f), "still turned after a reload");
+    // Taken off, the entity is the clip's again.
+    t.w.registry.remove<JointOverrideComponent>(t.character);
+    CHECK_MSG(posesEqualBits(t.pose(), plain), "with the component off the pose is the clip's again");
+}
+
+static void testAnOverrideIsNotStateAndIsNotSaved() {
+    Turned t;
+    if (!t.rig) return;
+    const std::string saved = SceneSerializer::SerializeToString(t.w.registry);
+    const uint64_t bare = StateHash::Compute(t.w.registry);
+    t.override1("Upper", glm::angleAxis(0.9f, glm::vec3(1, 0, 0)));
+    t.pose();
+    CHECK_MSG(StateHash::Compute(t.w.registry) == bare, "an override is not state: the hash does not see it");
+    CHECK_MSG(SceneSerializer::SerializeToString(t.w.registry) == saved, "and a scene does not hold it");
+    // The control: a running tween on the same entity is state, so the hash can see such a thing.
+    const float from[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float to[4] = {5.0f, 0.0f, 0.0f, 0.0f};
+    TweenSystem::Start(t.w.registry, t.character, TweenTarget::Position, Easing::kLinear, from, to, 1.0f, TweenLoop::Once);
+    CHECK_MSG(StateHash::Compute(t.w.registry) != bare, "(control) a tween is");
+
+    PlayMode play;
+    CHECK(play.Play(t.w.registry).ok);
+    CHECK_MSG(t.w.registry.storage<JointOverrideComponent>().size() == 1u, "(the override is on while playing)");
+    CHECK(play.Stop(t.w.registry).ok);
+    CHECK_MSG(t.w.registry.storage<JointOverrideComponent>().size() == 0u, "and gone after a Stop");
+}
+
 static void runTests() {
     testAModelWithClipsIsGivenSomethingToPlayThemWith();
     testAMeshWithNoRigIsLeftAlone();
@@ -2887,8 +3190,15 @@ static void runTests() {
     testAnEmitterThatRidesNoSocketIsPlacedAsItWas();
     testALightOnASocketIsWhereTheSocketPutsIt();
     testASocketOnASocketAndACycleOfThemAreAnswered();
+    testNoOverrideAndAnEmptyOneAreTheClipBitForBit();
+    testAnAdditiveTurnMovesTheJointAndItsChildrenAndNotItsParent();
+    testReplaceDropsTheClipsRotationAndWeightsBlend();
+    testAnOverrideAppliesAfterTheCrossFadeAndTheSocketsAndBoundsFollow();
+    testAnOverrideIsResolvedByNameAndOneThatIsNoJointIsNamedOnce();
+    testAnOverrideIsNotStateAndIsNotSaved();
     clearReloadDir();
 }
 
-// HK2 step 1: the start phase and keep-phase cases add twenty-two, 465 to 487; step 2: the joint query and the socket emitter add thirty-seven, 487 to 524.
-TEST_MAIN("test_skeletal", 524)
+// HK2 step 1: the start phase and keep-phase cases add twenty-two, 465 to 487; step 2: the joint query and the socket emitter add thirty-seven, 487 to 524; step 3: the overrides add
+// fifty-four, 524 to 578.
+TEST_MAIN("test_skeletal", 578)

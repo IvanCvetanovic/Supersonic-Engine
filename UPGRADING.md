@@ -92,6 +92,23 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A layer can turn a joint over the clip (joint rotation overrides)    HK2 step 3, 24 December 2026
+Level:      Additive (Compile: the new component `JointOverrideComponent` and `JointOverride` in `core/Components.hpp`) and Data (nothing: it is in no scene)
+Changed:    A layer puts `JointOverrideComponent` on a skinned entity (up to 8 of {joint name, rotation, Additive or Replace, weight}, `count` of them read) and `AnimationSystem::EvaluatePoses`
+            applies it to the pose after the clip and its cross-fade and before anything reads it, so the drawn mesh, the sockets on those joints and the render bounds follow. The rotation is
+            in the joint's LOCAL space: Additive is the clip's rotation then this one (about the joint's own axes), Replace is this one instead of the clip's, weight 0 (or less, or not a number, or a
+            zero rotation) is as if the entry were absent. A name the rig does not have is logged once and turns nothing. It applies only over a clip the rig has (a rig with no clip stays in
+            bind pose, override or not). RUNTIME ONLY: not in a scene, not in the state hash, gone after a Stop or a load; a Runtime checkpoint carries it as presentation (nothing), so a
+            layer that writes it every frame in `OnUpdate` is how it is used.
+Affects:    Nothing without the component: the pose is the clip's to the bit.
+To do:      Nothing. To aim a part of a model, write the component from your layer's `OnUpdate` (which runs before the poses of the same frame). If the aim must be the same in every run (it
+            decides a hit), keep the angle in gameplay state and copy it into the override; never read the pose back.
+Fallout:    none.
+Migrator:   none.
+Switch:     the component.
+Verified:   `test_skeletal` (bit for bit without it, the turn of a joint and its child, the order about its own axes, Replace and weights, after the cross-fade, sockets and bounds, names, not in the
+            hash (with a tween as the control) or the saved scene, gone after Stop), `test_checkpoint` (the storage rule). A picture on lavapipe: see the card.
+
 ### An emitter on a socket spawns at the joint, and a joint can be asked where it is    HK2 step 2, 24 December 2026
 Level:      Behaviour (an emitter that rides a `BoneAttach` or hangs under one now spawns at the joint) and Compile (`SocketSystem::JointWorld`, `SocketSystem::SocketedWorld`;
             `ParticleSystem::Update` and `Preview` take an optional `const AnimationLibrary*`, appended)
