@@ -3387,3 +3387,19 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 | [ ] | PC | agent | B3.07 S20R: build the tip with MSVC and run `test_checkpoint` in Release and in Debug | 0 failures. A differing hash is a finding about floating point or container order on MSVC (the contact tracker's walk order is the likeliest), never a value to adjust |
 | [ ] | PC and a laptop | agent | B3.08 S20R: `$env:SUPERSONIC_CHECKPOINT_SLOT="write:<folder>"; test_checkpoint` on one machine, carry the folder, `check:<folder>` on the other | Information only: record the two `N of 61 hashes differ` lines. The promise is the same build only |
 | [ ] | owner | owner | B3.09 S20R: read the ARCHITECTURE section "The checkpoint mode (S20R)" and decide whether a game (HUSK, Penumbra, Magic Portals) adopts `SnapshotMode::Runtime`, and which of its own state it must register | A yes per game with its contributors named, or no |
+
+### Wave 6
+
+Built in the cloud after the Wave 5 rows; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU. The W6.L codes are section 6 of [2026-11-27-plan/items-wave-6.md](2026-11-27-plan/items-wave-6.md).
+
+#### HK5, shadow settings (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK5.md](2026-11-27-plan/cards/HK5.md).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L05a HK5: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cascades`, `test_serialize`, `test_undo`, `test_gameruntime`, `test_launchoptions`, `test_savegame`, `test_gpupass` | No warning, 0 failures |
+| [ ] | RTX 3060 laptop and the R9700 | agent | W6.L05b A validation tree on the real driver: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` (the resize cases are in it) | No validation message and no hazard, 0 failures |
+| [ ] | four machines | agent | W6.L05c Per-kind shadow cost: `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers` on a scene with a sun, a point lamp and a spot lamp, with `--shadow-maps 1024,1024`, `2048,1024`, `3072,1024`, `2048,512`, `2048,2048`, `2048,3072` | Six `[Gpu]` Shadow rows per machine, recorded and never gated; HUSK's small chip was 172 ms a frame at 3072 and 52 ms at 1024 with every map one size |
+| [ ] | one laptop | person | W6.L05d Eyes: the sun's shadow edges with `--shadow-maps 1024`, `2048`, `3072`; a point lamp's at `2048,512` and `2048,3072` | The sun's edges sharpen as the map grows; a lamp's stay about as wide (its PCF radius is an angle) and stable; anything else is a finding |
+| [ ] | one laptop | person | W6.L05e A game with a graphics row asking `ShadowQualityControl` for sizes mid-play (HUSK when it adopts) | One hitch of a frame or a few at the pick, a `Shadow maps replaced:` line, shadows right from the next frame; the choice outlasts a level change |
