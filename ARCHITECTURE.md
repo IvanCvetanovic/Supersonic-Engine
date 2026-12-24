@@ -1358,6 +1358,15 @@ different material set and merging the two lists would cost a rebind per draw at
 the point in the frame with the most draws in it. A particle behind a pane
 composites in the wrong order.
 
+**What a particle looks like (HK14).** An emitter with no `texturePath` draws the small rainbow cube. With one, a particle is the unit `Quad` turned to
+face the camera (`RenderSystem::BillboardModel`, the right and up read from the frustum, so no shader changes), with the picture in the albedo slot
+of the material set, clamped, and the other four neutral. `atlasColumns` x `atlasRows` cut the picture into cells; `GatherParticleUvTransforms`
+appends one block of UV-table slots per grid after the materials' (`kMaxUvTransforms`, 4,096 entries; what does not fit draws the whole picture and is
+in the table's full warning), and `frameOverLife` steps a particle through them by its age alone, so no random draw moves. `blend` and `unlit` choose
+the run's pipeline and push flags (a premultiplied run sets `kPremultiplied`). The particles stay ONE sorted list: `PlanParticleRuns` cuts it where
+the texture, mesh, blend or unlit switch changes and never regroups, so emitters of different looks interleave by depth; at the default the plan is
+the one draw it was. Soft edges against the scene depth wait for the depth prepass and a shader batch.
+
 The per-entity override, `RenderableComponent::castsShadow`, is authored beside
 `isVisible` in the inspector's Renderable section. Both were serialized and read
 from the day they existed and neither had a control, because every "Casts Shadow"
