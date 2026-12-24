@@ -565,6 +565,9 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     emitter.playOnAwake = false;
     emitter.bursts = {kLoadedBurstA, kLoadedBurstB};
     emitter.texturePath = "assets/textures/uv_grid.png";
+    emitter.atlasColumns = 8;
+    emitter.atlasRows = 4;
+    emitter.frameOverLife = true;
 
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
@@ -5024,8 +5027,11 @@ static void testEveryParticleLookKeyIsWrittenAloneAndOnlyWhenItDiffers() {
     };
     const Case cases[] = {
         {"\"TexturePath\": \"a/spark.png\"", [](ParticleEmitterComponent& e) { e.texturePath = "a/spark.png"; }},
+        {"\"AtlasColumns\": 4", [](ParticleEmitterComponent& e) { e.atlasColumns = 4; }},
+        {"\"AtlasRows\": 2", [](ParticleEmitterComponent& e) { e.atlasRows = 2; }},
+        {"\"FrameOverLife\": true", [](ParticleEmitterComponent& e) { e.frameOverLife = true; }},
     };
-    const char* const allKeys[] = {"\"TexturePath\""};
+    const char* const allKeys[] = {"\"TexturePath\"", "\"AtlasColumns\"", "\"AtlasRows\"", "\"FrameOverLife\""};
     for (const Case& c : cases) {
         entt::registry registry;
         const auto entity = registry.create();
@@ -5050,7 +5056,9 @@ static void testEveryParticleLookKeyIsWrittenAloneAndOnlyWhenItDiffers() {
         c.set(expected.emplace<ParticleEmitterComponent>(other));
         const auto& a = loaded.get<ParticleEmitterComponent>(into);
         const auto& b = expected.get<ParticleEmitterComponent>(other);
-        CHECK_MSG(a.texturePath == b.texturePath && a.seed == 0u && a.shape == EmitterShape::Point, std::string("reads back: ") + c.key);
+        CHECK_MSG(a.texturePath == b.texturePath && a.atlasColumns == b.atlasColumns && a.atlasRows == b.atlasRows && a.frameOverLife == b.frameOverLife &&
+                      a.seed == 0u && a.shape == EmitterShape::Point,
+                  std::string("reads back: ") + c.key);
     }
     // A path with a quote or a backslash is escaped, not broken.
     entt::registry registry;
@@ -5082,7 +5090,8 @@ static void testAnEmittersFullSetOfKeysRoundTripsThroughAScene() {
                       emitter.shapeShell && emitter.coneAngle == 33.0f && emitter.direction == EmitterDirection::Spread &&
                       emitter.directionAxis == glm::vec3(1.0f, 0.0f, 0.0f) && emitter.speedMin == 0.5f && emitter.speedMax == 4.5f &&
                       emitter.duration == 3.5f && !emitter.loop && emitter.prewarm && !emitter.playOnAwake && emitter.bursts.size() == 2 &&
-                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB && emitter.texturePath == "assets/textures/uv_grid.png",
+                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB && emitter.texturePath == "assets/textures/uv_grid.png" &&
+                      emitter.atlasColumns == 8u && emitter.atlasRows == 4u && emitter.frameOverLife,
                   "every key of a fully set emitter comes back");
         CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.systemTime == 0.0f && emitter.pendingBurst == 0 && emitter.spawnCount == 0,
                   "and the runtime state is a fresh one");

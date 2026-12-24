@@ -92,6 +92,19 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK14, step 4: a textured emitter's picture can be a flipbook sheet    the commit that carries this entry, 24 December 2026
+Level:      Additive (`ParticleEmitterComponent::atlasColumns`, `atlasRows`, `frameOverLife` and renderer scratch `uvSlotBase`, `uvSlotCount`; `RenderSystem::GatherParticleUvTransforms`)
+Changed:    A particle's picture is cut into `atlasColumns` x `atlasRows` cells (scene keys `AtlasColumns`, `AtlasRows`, `FrameOverLife`, written only when not default). A particle shows the first cell, or with
+            `frameOverLife` the cell its age says (floor of the lived part times the cells, the last at the end of its life). The cells are slots of the UV transform table after the materials' (one
+            block per grid, shared by emitters with that grid: 16 x 16 takes 256 of 4,095); cells past the table draw the whole picture and are in the renderer's full-table warning, whose words are now
+            "material(s) or particle atlas cell(s) draw untransformed". The inspector has a Look section (texture, columns, rows, frame over life).
+Affects:    a game that matches the old words of that warning in a log (none known).
+To do:      nothing. A sheet's cells want a margin, as a sprite sheet's do: the sampler blends a cell's edge with its neighbour's.
+Fallout:    none at the default.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_emitters` (slot blocks, sharing, overflow, the frame from the age), `test_emitterui`, `test_serialize`, `test_gpupass` (newborn and dying particle of a four-cell sheet).
+
 ### HK14, step 3: a particle emitter can draw a picture: camera-facing quads    the commit that carries this entry, 24 December 2026
 Level:      Additive (new `ParticleEmitterComponent::texturePath` and the renderer scratch `textureID`, `quadMeshID`; a `ParticleKey` and `uvSlot` on `RenderSystem::ParticleDraw`, `ParticleRun`,
             `PlanParticleRuns`, `BillboardModel`, `Stats::particleRuns`; `Frustum::RightDirection` and `UpDirection`; one row in `AssetRefs`)

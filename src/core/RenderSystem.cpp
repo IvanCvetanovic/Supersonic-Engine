@@ -6,6 +6,7 @@
 #include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/SpriteAnimationSystem.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -407,13 +408,27 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
 
             const float age = particle.maxLifetime > 0.0f ? particle.lifetime / particle.maxLifetime : 0.0f;
 
+            // The atlas cell the particle shows (GatherParticleUvTransforms): the first, or floor(lived x cells), the last at the very end. A cell past the
+            // block is the identity. `age` above is the part of the life still to come.
+            int32_t uvSlot = 0;
+            if (emitter.uvSlotCount > 0) {
+                uint64_t cell = 0;
+                if (emitter.frameOverLife) {
+                    const uint64_t cells = std::min<uint64_t>(static_cast<uint64_t>(emitter.atlasColumns) * emitter.atlasRows, uint64_t{1} << 32);
+                    const double lived = particle.maxLifetime > 0.0f ? glm::clamp(1.0 - static_cast<double>(age), 0.0, 1.0) : 0.0;
+                    cell = std::min(static_cast<uint64_t>(lived * static_cast<double>(cells)), cells - 1);
+                }
+                if (cell < emitter.uvSlotCount) uvSlot = emitter.uvSlotBase + static_cast<int32_t>(cell);
+            }
+
             particles.push_back(ParticleDraw{
                 particle.position,
                 particle.color,
                 emitter.particleSize * glm::clamp(age, 0.15f, 1.0f),
                 glm::dot(particle.position - viewPosition, viewDirection),
                 static_cast<uint32_t>(particles.size()),
-                key});
+                key,
+                uvSlot});
         }
     }
 }
@@ -431,6 +446,65 @@ void RenderSystem::SortParticleDraws(std::vector<ParticleDraw>& draws) {
                   // spawn position, so equal depths here are the rule.
                   return lhs.gathered < rhs.gathered;
               });
+}
+
+uint32_t RenderSystem::GatherParticleUvTransforms(entt::registry& registry, std::vector<UvTransform>& table, uint32_t capacity) {
+    // One block per grid, found by the grid: few emitters share a frame, so a linear search, which allocates nothing after the first frame.
+    struct Grid {
+        uint32_t columns;
+        uint32_t rows;
+        bool flips;
+        int32_t base;
+        uint32_t count;
+    };
+    static thread_local std::vector<Grid> grids;
+    static thread_local std::vector<ParticleEmitterComponent*> takers;
+    grids.clear();
+    takers.clear();
+    const auto gridOf = [](const ParticleEmitterComponent& emitter) {
+        size_t i = 0;
+        while (i < grids.size() && (grids[i].columns != emitter.atlasColumns || grids[i].rows != emitter.atlasRows)) ++i;
+        return i;
+    };
+
+    const bool anyInactive = Activation::Any(registry);
+    for (auto entity : registry.view<ParticleEmitterComponent>()) {
+        ParticleEmitterComponent& emitter = registry.get<ParticleEmitterComponent>(entity);
+        emitter.uvSlotBase = 0;
+        emitter.uvSlotCount = 0;
+        // A picture cut into more than one cell, on an emitter that is drawn.
+        if (emitter.texturePath.empty() || static_cast<uint64_t>(emitter.atlasColumns) * emitter.atlasRows <= 1) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (std::none_of(emitter.particles.begin(), emitter.particles.end(), [](const Particle& p) { return p.active; })) continue;
+
+        const size_t grid = gridOf(emitter);
+        if (grid == grids.size()) grids.push_back(Grid{emitter.atlasColumns, emitter.atlasRows, false, 0, 0});
+        grids[grid].flips = grids[grid].flips || emitter.frameOverLife;
+        takers.push_back(&emitter);
+    }
+
+    uint64_t dropped = 0;
+    for (Grid& grid : grids) {
+        // Every cell where one of the grid's emitters flips through them, else the first.
+        const uint64_t cells = grid.flips ? static_cast<uint64_t>(grid.columns) * grid.rows : 1;
+        const uint64_t room = table.size() < capacity ? capacity - table.size() : 0;
+        grid.base = static_cast<int32_t>(table.size());
+        grid.count = static_cast<uint32_t>(std::min(cells, room));
+        dropped += cells - grid.count;
+        for (uint32_t cell = 0; cell < grid.count; ++cell) {
+            glm::vec2 scale(1.0f);
+            glm::vec2 offset(0.0f);
+            SpriteAnimationSystem::CellTransform(grid.columns, grid.rows, cell, scale, offset);
+            table.push_back(MakeUvTransform(scale, 0.0f, offset));
+        }
+    }
+
+    for (ParticleEmitterComponent* emitter : takers) {
+        const Grid& grid = grids[gridOf(*emitter)];
+        emitter->uvSlotBase = grid.base;
+        emitter->uvSlotCount = grid.count;
+    }
+    return static_cast<uint32_t>(std::min<uint64_t>(dropped, std::numeric_limits<uint32_t>::max()));
 }
 
 glm::mat4 RenderSystem::BillboardModel(const glm::vec3& position, float size, const glm::vec3& right, const glm::vec3& up) {
@@ -2075,6 +2149,7 @@ void RenderSystem::Render(
             push.model = run.key.textured ? BillboardModel(draw.position, draw.size, cameraRight, cameraUp)
                                           : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
             push.albedoColor = draw.color;
+            push.SetUvSlot(draw.uvSlot);
             push.material = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
 
             const int32_t slot = record(push);

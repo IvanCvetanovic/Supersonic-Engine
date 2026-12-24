@@ -12,6 +12,7 @@
 #include "core/RandomService.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SimCounts.hpp"
+#include "core/SpriteAnimationSystem.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -65,7 +66,160 @@ bool near(const glm::vec3& a, const glm::vec3& b, float tolerance = 1e-5f) {
     return std::fabs(a.x - b.x) <= tolerance && std::fabs(a.y - b.y) <= tolerance && std::fabs(a.z - b.z) <= tolerance;
 }
 
+// An emitter with a picture, an atlas and one live particle at `remaining` of its life (1 is newborn, 0 is about to die).
+entt::entity texturedEmitter(entt::registry& registry, uint32_t columns, uint32_t rows, bool flip, float remaining = 1.0f) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.texturePath = "sheet.png";
+    emitter.atlasColumns = columns;
+    emitter.atlasRows = rows;
+    emitter.frameOverLife = flip;
+    Particle particle;
+    particle.lifetime = remaining;
+    particle.maxLifetime = 1.0f;
+    particle.active = true;
+    emitter.particles.push_back(particle);
+    return entity;
+}
+
+// The slot each live particle would be drawn with, in gather order.
+std::vector<int32_t> gatheredSlots(const entt::registry& registry) {
+    std::vector<RenderSystem::ParticleDraw> draws;
+    RenderSystem::GatherParticleDraws(registry, glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), draws);
+    std::vector<int32_t> slots;
+    for (const auto& draw : draws) slots.push_back(draw.uvSlot);
+    return slots;
+}
+
+bool sameTransform(const UvTransform& a, const UvTransform& b) {
+    return a.axes == b.axes && a.offset == b.offset;
+}
+
+UvTransform cellTransform(uint32_t columns, uint32_t rows, uint32_t cell) {
+    glm::vec2 scale(1.0f);
+    glm::vec2 offset(0.0f);
+    SpriteAnimationSystem::CellTransform(columns, rows, cell, scale, offset);
+    return MakeUvTransform(scale, 0.0f, offset);
+}
+
 } // namespace
+
+// --- the atlas cells of textured particles (HK14) ------------------------------------------------------------------------------------
+
+// The atlas cells are UV-table slots, after the materials' (the identity is slot 0). One block per grid, so emitters that share a grid share it: a 16 x 16 flipbook
+// and an 8 x 8 one ask for 256 + 64 = 320 slots, and every cell of a block is the cell SpriteAnimationSystem cuts.
+static void testAnAtlasAsksForItsCellsAndOneGridIsAskedOnce() {
+    entt::registry registry;
+    const entt::entity big = texturedEmitter(registry, 16, 16, true);
+    const entt::entity small = texturedEmitter(registry, 8, 8, true);
+    std::vector<UvTransform> table{UvTransform{}};
+    CHECK_EQ(RenderSystem::GatherParticleUvTransforms(registry, table, 4096), 0u);
+    CHECK_EQ(table.size(), size_t(1 + 320));
+
+    const auto& a = registry.get<ParticleEmitterComponent>(big);
+    const auto& b = registry.get<ParticleEmitterComponent>(small);
+    CHECK_EQ(a.uvSlotCount, 256u);
+    CHECK_EQ(b.uvSlotCount, 64u);
+    CHECK_MSG(a.uvSlotBase > 0 && b.uvSlotBase > 0, "no block sits on the identity");
+    CHECK_MSG(a.uvSlotBase + 256 <= b.uvSlotBase || b.uvSlotBase + 64 <= a.uvSlotBase, "the blocks do not overlap");
+    for (const uint32_t cell : {0u, 1u, 17u, 255u}) {
+        CHECK_MSG(sameTransform(table[size_t(a.uvSlotBase) + cell], cellTransform(16, 16, cell)), "cell " + std::to_string(cell) + " of the 16 x 16 block");
+    }
+    CHECK_MSG(sameTransform(table[size_t(b.uvSlotBase) + 9], cellTransform(8, 8, 9)), "cell 9 of the 8 x 8 one");
+
+    // A second emitter with a grid that is there already asks for nothing.
+    const entt::entity again = texturedEmitter(registry, 16, 16, true);
+    table.assign(1, UvTransform{});
+    CHECK_EQ(RenderSystem::GatherParticleUvTransforms(registry, table, 4096), 0u);
+    CHECK_EQ(table.size(), size_t(1 + 320));
+    CHECK_EQ(registry.get<ParticleEmitterComponent>(again).uvSlotBase, registry.get<ParticleEmitterComponent>(big).uvSlotBase);
+}
+
+// What takes no slot: an emitter with no flipbook (its cell is 0, one slot when the sheet has more than one cell), no atlas, no picture, no live particle, or
+// switched off.
+static void testOnlyWhatIsDrawnTakesASlot() {
+    entt::registry registry;
+    const entt::entity still = texturedEmitter(registry, 4, 4, false);
+    std::vector<UvTransform> table{UvTransform{}};
+    RenderSystem::GatherParticleUvTransforms(registry, table, 4096);
+    CHECK_EQ(table.size(), size_t(2));
+    CHECK_MSG(sameTransform(table[1], cellTransform(4, 4, 0)), "the first cell, not the whole sheet");
+    CHECK_EQ(registry.get<ParticleEmitterComponent>(still).uvSlotCount, 1u);
+
+    registry.clear();
+    const entt::entity whole = texturedEmitter(registry, 1, 1, true);
+    const entt::entity degenerate = texturedEmitter(registry, 0, 4, true);
+    const entt::entity plain = texturedEmitter(registry, 4, 4, true);
+    registry.get<ParticleEmitterComponent>(plain).texturePath.clear();
+    const entt::entity dead = texturedEmitter(registry, 4, 4, true);
+    registry.get<ParticleEmitterComponent>(dead).particles.front().active = false;
+    const entt::entity off = texturedEmitter(registry, 4, 4, true);
+    Activation::SetActive(registry, off, false);
+    table.assign(1, UvTransform{});
+    RenderSystem::GatherParticleUvTransforms(registry, table, 4096);
+    CHECK_EQ(table.size(), size_t(1));
+    for (const entt::entity entity : {whole, degenerate, plain, dead, off}) {
+        CHECK_EQ(registry.get<ParticleEmitterComponent>(entity).uvSlotCount, 0u);
+    }
+    CHECK_MSG(gatheredSlots(registry) == std::vector<int32_t>({0, 0, 0}), "what has no block is drawn with the identity");
+
+    // What a block stops being: an emitter that held one and now takes none forgets it, so it cannot point into another's.
+    registry.get<ParticleEmitterComponent>(whole).uvSlotBase = 7;
+    registry.get<ParticleEmitterComponent>(whole).uvSlotCount = 3;
+    table.assign(1, UvTransform{});
+    RenderSystem::GatherParticleUvTransforms(registry, table, 4096);
+    CHECK_EQ(registry.get<ParticleEmitterComponent>(whole).uvSlotCount, 0u);
+}
+
+// A table that is full gives the surplus cells the identity and counts them, so that the renderer says so (its own warning, once per change).
+static void testCellsPastTheTableDropToTheIdentityAndAreCounted() {
+    entt::registry registry;
+    const entt::entity huge = texturedEmitter(registry, 64, 64, true);
+    std::vector<UvTransform> table{UvTransform{}};
+    CHECK_EQ(RenderSystem::GatherParticleUvTransforms(registry, table, 4096), 1u);
+    CHECK_EQ(table.size(), size_t(4096));
+    CHECK_EQ(registry.get<ParticleEmitterComponent>(huge).uvSlotCount, 4095u);
+
+    const entt::entity late = texturedEmitter(registry, 8, 8, true);
+    table.assign(1, UvTransform{});
+    const uint32_t dropped = RenderSystem::GatherParticleUvTransforms(registry, table, 4096);
+    CHECK_EQ(table.size(), size_t(4096));
+    const auto& a = registry.get<ParticleEmitterComponent>(huge);
+    const auto& b = registry.get<ParticleEmitterComponent>(late);
+    CHECK_EQ(a.uvSlotCount + b.uvSlotCount, 4095u);
+    CHECK_EQ(dropped, 4096u + 64u - 4095u);
+
+    // A grid a scene can write that has more cells than a uint32 holds does not wrap to none.
+    registry.clear();
+    texturedEmitter(registry, 65536, 65536, true);
+    table.assign(1, UvTransform{});
+    CHECK_EQ(RenderSystem::GatherParticleUvTransforms(registry, table, 16), 0xFFFFFFF1u);   // 2^32 cells, 15 of them placed
+    CHECK_EQ(table.size(), size_t(16));
+    registry.clear();
+    texturedEmitter(registry, 100000, 100000, true);
+    table.assign(1, UvTransform{});
+    CHECK_EQ(RenderSystem::GatherParticleUvTransforms(registry, table, 16), 0xFFFFFFFFu);   // and more dropped than a count holds says the most it can
+}
+
+// The frame is floor(age x cells), the age being the part of the particle's life already lived (lifetime counts down). No flipbook: cell 0.
+static void testTheFrameFollowsTheAge() {
+    entt::registry registry;
+    for (const float remaining : {1.0f, 0.75f, 0.5f, 0.1f, 0.0f}) texturedEmitter(registry, 4, 1, true, remaining);
+    std::vector<UvTransform> table{UvTransform{}};
+    RenderSystem::GatherParticleUvTransforms(registry, table, 4096);
+    std::vector<int32_t> slots = gatheredSlots(registry);
+    CHECK_EQ(slots.size(), size_t(5));
+    std::sort(slots.begin(), slots.end());
+    const int32_t base = registry.get<ParticleEmitterComponent>(*registry.view<ParticleEmitterComponent>().begin()).uvSlotBase;
+    CHECK_MSG(slots == std::vector<int32_t>({base, base + 1, base + 2, base + 3, base + 3}), "frames 0, 1, 2, 3 and the last at the very end");
+
+    registry.clear();
+    texturedEmitter(registry, 4, 1, false, 0.1f);
+    table.assign(1, UvTransform{});
+    RenderSystem::GatherParticleUvTransforms(registry, table, 4096);
+    CHECK_MSG(gatheredSlots(registry) == std::vector<int32_t>({1}), "without a flipbook the particle keeps the first cell");
+}
 
 // --- the billboard of a textured particle (HK14) ---------------------------------------------------------------------------------------
 
@@ -1652,6 +1806,10 @@ static void runTests() {
     testASpawnWithNoFreeSlotIsDroppedAndTheOldestIsNotRecycled();
     testAPreviewOfASwitchedOffEmitterIsNothing();
     testABillboardFacesTheCameraAndIsSizedByTheParticle();
+    testAnAtlasAsksForItsCellsAndOneGridIsAskedOnce();
+    testOnlyWhatIsDrawnTakesASlot();
+    testCellsPastTheTableDropToTheIdentityAndAreCounted();
+    testTheFrameFollowsTheAge();
 }
 
 TEST_MAIN("test_emitters", 474)

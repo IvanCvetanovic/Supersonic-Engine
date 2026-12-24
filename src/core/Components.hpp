@@ -2368,12 +2368,22 @@ struct ParticleEmitterComponent {
     // to the edge.
     std::string texturePath;
 
+    // The picture as a sheet of `atlasColumns` x `atlasRows` cells, left to right and top to bottom as a sprite sheet's; 1 x 1 is the whole picture. A particle
+    // shows cell 0, or with `frameOverLife` the cell its age says: floor(age x cells), the last cell at the end of its life. The cells take slots of the UV
+    // transform table (4,095 usable, shared with every material's transform): 16 x 16 takes 256.
+    uint32_t atlasColumns{1};
+    uint32_t atlasRows{1};
+    bool frameOverLife{false};
+
     // ---- the pool and what drives it ---------------------------------------------------------------------------------------------
 
     // Renderer scratch, rewritten by RenderSystem::SyncResources for a textured emitter and read by the particle gather: the texture's id and the unit quad's
     // mesh id. Not saved, not hashed.
     uint32_t textureID{0xFFFFFFFFu};
     uint32_t quadMeshID{0xFFFFFFFFu};
+    // The block of UV transform slots this frame's atlas cells are in (RenderSystem::GatherParticleUvTransforms); 0 cells when there is none.
+    int32_t uvSlotBase{0};
+    uint32_t uvSlotCount{0};
 
     // Each emitter owns its particles. They used to share one 200-entry static
     // pool, so two emitters silently halved each other's throughput and

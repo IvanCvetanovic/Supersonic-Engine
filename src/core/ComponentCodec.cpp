@@ -1055,6 +1055,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             }
             // HK14, what a particle looks like, on the same rule.
             if (!emitter->texturePath.empty()) { out << ",\n"; writeAssetRef(out, indent, "TexturePath", emitter->texturePath, ""); }
+            if (emitter->atlasColumns != defaults.atlasColumns) key("AtlasColumns") << emitter->atlasColumns;
+            if (emitter->atlasRows != defaults.atlasRows) key("AtlasRows") << emitter->atlasRows;
+            if (emitter->frameOverLife != defaults.frameOverLife) key("FrameOverLife") << (emitter->frameOverLife ? "true" : "false");
         }
         out << "\n";
         out << indent << "},\n";
@@ -1977,6 +1980,9 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             emitter.prewarm = e["Prewarm"].AsBool(defaults.prewarm);
             emitter.playOnAwake = e["PlayOnAwake"].AsBool(defaults.playOnAwake);
             emitter.texturePath = readAssetRef(e, "TexturePath");
+            emitter.atlasColumns = asU32(e["AtlasColumns"].AsNumber(double(defaults.atlasColumns)));
+            emitter.atlasRows = asU32(e["AtlasRows"].AsNumber(double(defaults.atlasRows)));
+            emitter.frameOverLife = e["FrameOverLife"].AsBool(defaults.frameOverLife);
             if (e["Bursts"].IsArray()) {
                 const auto& list = e["Bursts"].AsArray();
                 if (list.size() > kMaxBurstsPerEmitter) {

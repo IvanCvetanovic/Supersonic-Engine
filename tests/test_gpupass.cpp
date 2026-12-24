@@ -1940,6 +1940,62 @@ void testATexturedParticleIsAQuadFacingTheCamera(FrameHarness& h) {
     fs::remove(picture, ec);
 }
 
+// The largest difference between two pictures over the pixels [x0, x1) x [y0, y1).
+int largestDifferenceIn(const Image8& a, const Image8& b, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
+    int largest = 0;
+    for (uint32_t y = y0; y < y1; ++y) {
+        for (uint32_t x = x0; x < x1; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                largest = std::max(largest, std::abs(static_cast<int>(a.At(x, y, c)) - static_cast<int>(b.At(x, y, c))));
+            }
+        }
+    }
+    return largest;
+}
+
+// A sheet of four cells played over a particle's life: newborn it shows the first (red), near its end the last (white). A flipbook that never advanced, or cells
+// cut wrong, fails; so does one that shows the whole sheet. The oracle is this run's own: the same particle with a picture of the cell's colour alone. Only the
+// inside of the quad is held: the sampler blends a cell's edge with its neighbour's, as any sheet's cells must be padded against.
+void testAParticleAtlasPlaysOverItsLife(FrameHarness& h) {
+    std::vector<uint8_t> texels(32 * 32 * 4, 255);
+    const std::array<std::array<uint8_t, 3>, 4> cellColours = {{{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}}};
+    for (uint32_t y = 0; y < 32; ++y) {
+        for (uint32_t x = 0; x < 32; ++x) {
+            const auto& colour = cellColours[(y / 16) * 2 + x / 16];
+            for (uint32_t c = 0; c < 3; ++c) texels[(y * 32 + x) * 4 + c] = colour[c];
+        }
+    }
+    const fs::path sheet = writeTexels("sheet4", 32, 32, texels);
+    const fs::path red = writeTexels("red1", 1, 1, {255, 0, 0, 255});
+    const fs::path white = writeTexels("white1", 1, 1, {255, 255, 255, 255});
+    const auto render = [&](const fs::path& picture, uint32_t cells, float remaining, bool flip) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.1f));
+        const entt::entity emitter = addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f), remaining);
+        auto& e = h.Registry().get<ParticleEmitterComponent>(emitter);
+        e.texturePath = picture.generic_string();
+        e.atlasColumns = cells;
+        e.atlasRows = cells;
+        e.frameOverLife = flip;
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+
+    // Newborn: the first cell, over the quad (pixels 16 to 48): its inner half.
+    const Image8 born = render(sheet, 2, 1.0f, true);
+    CHECK_MSG(largestDifferenceIn(born, render(red, 1, 1.0f, false), 24, 24, 40, 40) <= 2, "newborn is the red cell: " + describePixel(born, 30, 30));
+    CHECK_MSG(largestDifferenceIn(born, render(white, 1, 1.0f, false), 24, 24, 40, 40) > 20, "and not the white one");
+    // Near the end the particle is 0.15 of its size (the gather's floor), 4.8 pixels across: its middle pixel.
+    const Image8 dying = render(sheet, 2, 0.1f, true);
+    CHECK_MSG(largestDifferenceIn(dying, render(white, 1, 0.1f, false), 31, 31, 33, 33) <= 2, "at the end the last cell: " + describePixel(dying, 32, 32));
+    CHECK_MSG(largestDifferenceIn(dying, render(red, 1, 0.1f, false), 31, 31, 33, 33) > 20, "which is not the first");
+    const Image8 still = render(sheet, 2, 0.1f, false);
+    CHECK_MSG(largestDifferenceIn(still, render(red, 1, 0.1f, false), 31, 31, 33, 33) <= 2,
+              "with no flipbook every particle shows the first cell: " + describePixel(still, 32, 32));
+    std::error_code ec;
+    for (const fs::path& path : {sheet, red, white}) fs::remove(path, ec);
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -2287,6 +2343,7 @@ int main() {
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
+            guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });

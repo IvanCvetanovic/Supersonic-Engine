@@ -637,6 +637,12 @@ public:
     // different textures or blends still interleave as their depths say. None for no particles. Pure, so a suite reads it with no device.
     static void PlanParticleRuns(const std::vector<ParticleDraw>& sorted, std::vector<ParticleRun>& out);
 
+    // The UV transform slots of the textured emitters' atlas cells (HK14), appended to `table` (which holds the materials' entries, slot 0 the identity), up to
+    // `capacity` entries in all. One block per (columns, rows) grid among the emitters that are active, have a picture and a live particle, and have more than one
+    // cell; a block holds every cell where one of its emitters flips through them, else the first. Records each emitter's block in uvSlotBase and uvSlotCount.
+    // Returns the cells that did not fit (they draw with the identity, the whole picture).
+    static uint32_t GatherParticleUvTransforms(entt::registry& registry, std::vector<UvTransform>& table, uint32_t capacity);
+
     // Where the unit quad of a textured particle goes (HK14): centred on `position`, `size` wide and high, its +x along `right`, its +y along `up` and its +z
     // (the quad's normal) toward the eye. Pure, so that it faces the camera in a suite.
     static glm::mat4 BillboardModel(const glm::vec3& position, float size, const glm::vec3& right, const glm::vec3& up);

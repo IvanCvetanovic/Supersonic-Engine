@@ -30,10 +30,12 @@
 #include "ImGuizmo.h"
 #include "renderer/WindowOverlay.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -1949,8 +1951,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // reading a buffer nobody wrote - undefined even though the answer would
     // have been discarded, and undefined differently on every driver.
     uint32_t uvTransformsDropped = 0;
-    const uint32_t uvTransformCount = MaterialSystem::GatherUvTransforms(
+    MaterialSystem::GatherUvTransforms(
         registry, m_uvTransformScratch, kMaxUvTransforms, &uvTransformsDropped);
+    // The atlas cells of textured particles take the slots after the materials' (HK14).
+    const uint32_t particleCellsDropped =
+        RenderSystem::GatherParticleUvTransforms(registry, m_uvTransformScratch, kMaxUvTransforms);
+    uvTransformsDropped += std::min(particleCellsDropped, std::numeric_limits<uint32_t>::max() - uvTransformsDropped);
+    const uint32_t uvTransformCount = static_cast<uint32_t>(m_uvTransformScratch.size());
 
     // Said out loud, which it was not. Running out of slots does not fail - it
     // hands the material the identity, and the identity is the WHOLE texture -
@@ -1968,7 +1975,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
             SUPERSONIC_LOG_WARN("VulkanRenderer")
                 << "The texture coordinate transform buffer is full: "
                 << uvTransformsDropped
-                << " material(s) draw untransformed this frame, which for an atlas "
+                << " material(s) or particle atlas cell(s) draw untransformed this frame, which for an atlas "
                    "means the whole sheet rather than one cell. Raise "
                    "VulkanRenderer::kMaxUvTransforms, which the twelve-bit slot "
                    "field in Components.hpp bounds at 4096." << std::endl;
