@@ -4714,4 +4714,5 @@ static void runTests() {
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
 // (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, and the --shadow-maps override four, 4131 to 4166.)
 // (HK8 steps 1 and 4: the lamp shadow budget and the memory it takes, thirty-five; 4201.)
-TEST_MAIN("test_gameruntime", 4201)
+// (Wave 6 integration: with the gather lane's twenty-seven cases, 4201 to 4228.)
+TEST_MAIN("test_gameruntime", 4228)
