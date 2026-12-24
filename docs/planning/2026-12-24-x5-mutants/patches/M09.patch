@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -193,7 +193,7 @@
+     for (auto part = relative.begin(); part != relative.end(); ++part) {
+         at /= *part;
+         if (std::next(part) == relative.end()) break;
+-        if (fs::symlink_status(at, ec).type() != fs::file_type::directory) return true;
++        if (fs::status(at, ec).type() != fs::file_type::directory) return true;
+         folders.push_back(at);
+     }
+     if (fs::symlink_status(at, ec).type() != fs::file_type::regular) return true;

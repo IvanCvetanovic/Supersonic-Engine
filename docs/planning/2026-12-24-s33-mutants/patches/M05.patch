@@ -1,0 +1,11 @@
+--- a/src/editor/ExportCommand.cpp
++++ b/src/editor/ExportCommand.cpp
+@@ -175,7 +175,7 @@
+     std::string error;
+     if (!PackageOptionsFor(preset, projectRoot, scene, options, error)) return refused(error, folder);
+     // No scene is open here, and a guess once shipped the wrong one.
+-    if (options.writeManifest && options.startupScene.empty()) {
++    if (false) {
+         return refused("there is no startup scene: give --package-scene, or name StartupScene in the preset", folder);
+     }
+     options.outputFolder = out;

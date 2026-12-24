@@ -16,13 +16,21 @@
 #include "TestHarness.hpp"
 
 #include "editor/GamePackager.hpp"
+#include "core/AssetDatabase.hpp"
+#include "core/ExportPreset.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/Json.hpp"
 #include "core/UIFonts.hpp"
 #include "platform/ExecutablePath.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace Supersonic;
@@ -37,6 +45,20 @@ std::string readFile(const fs::path& p) {
     std::ifstream file(p, std::ios::binary);
     if (!file.is_open()) return {};
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+}
+
+// The licence texts of the engine in a scratch root: what licences/index.tsv names, and the two files at the top.
+static void putNotices(const fs::path& root) {
+    const auto put = [](const fs::path& path, const std::string& text) {
+        std::error_code ec;
+        fs::create_directories(path.parent_path(), ec);
+        std::ofstream(path, std::ios::binary) << text;
+    };
+    put(root / "LICENSE", "engine licence");
+    put(root / "THIRD_PARTY_LICENSES.md", "the list");
+    put(root / "licences" / "index.tsv", "# comment\nA.txt\tsrc\t-\t-\tOne\nB.txt\tsrc\t1\t2\tTwo\nB.txt\tsrc\t4\t5\tTwo\n");
+    put(root / "licences" / "A.txt", "text a");
+    put(root / "licences" / "B.txt", "text b");
 }
 
 void cleanup() {
@@ -72,6 +94,90 @@ static void testTheManifestNamesTheSceneItWasGiven() {
     cleanup();
 }
 
+// ---- What the one-click package holds (X5, step 1) ------------------------------------------------------------------------
+//
+// Written against the packager as it was, BEFORE export presets rebuilt it, so that "the one-click ships what it shipped" is
+// held by the files themselves and not by a list copied out of the packager. The trees are named HERE, on purpose: an edit
+// that drops one from the packager's list is exactly what this must see.
+
+static const char* const kShippedTrees[] = {"shaders", "scenes", "textures", "models", "materials",
+                                            "audio",   "prefabs", "branding", "input",   "fonts"};
+
+// Every regular file under `folder`, named relative to `base` with '/', following links as a copy does.
+static std::set<std::string> filesUnder(const fs::path& base, const fs::path& folder) {
+    std::set<std::string> found;
+    std::error_code ec;
+    if (!fs::is_directory(folder, ec)) return found;
+    for (auto it = fs::recursive_directory_iterator(folder, fs::directory_options::follow_directory_symlink, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code entry;
+        if (it->is_regular_file(entry)) found.insert(it->path().lexically_relative(base).generic_string());
+    }
+    return found;
+}
+
+// The project's files a package is made of: the ten asset trees and the textures extracted out of .glb files.
+static std::set<std::string> projectFilesShipped() {
+    std::set<std::string> files;
+    for (const char* tree : kShippedTrees) {
+        const std::set<std::string> in = filesUnder(".", fs::path("assets") / tree);
+        files.insert(in.begin(), in.end());
+    }
+    const std::set<std::string> cache = filesUnder(".", fs::path("cache") / "gltf");
+    files.insert(cache.begin(), cache.end());
+    return files;
+}
+
+static void testTheOneClickShipsEveryProjectFileAndNothingElse() {
+    cleanup();
+    const fs::path out = scratchRoot() / "GameRelease";
+
+    // Taken before AND after: other suites write scratch into cache/gltf while this one runs, so a file that was there
+    // throughout must be in the package and a file in the package must have been there at some point.
+    const std::set<std::string> before = projectFilesShipped();
+    const auto result = GamePackager::PackageStandaloneGame(out.string(), "assets/scenes/MainScene.scene");
+    CHECK_MSG(result.ok, result.message);
+    const std::set<std::string> after = projectFilesShipped();
+
+    std::set<std::string> shipped = filesUnder(out, out / "assets");
+    const std::set<std::string> shippedCache = filesUnder(out, out / "cache");
+    shipped.insert(shippedCache.begin(), shippedCache.end());
+
+    std::string missing, extra;
+    size_t compared = 0;
+    for (const std::string& file : before) {
+        if (after.count(file) == 0) continue;
+        ++compared;
+        if (shipped.count(file) == 0) missing += " " + file;
+        else if (readFile(out / file) != readFile(file)) missing += " " + file + "(changed)";
+    }
+    for (const std::string& file : shipped) {
+        if (before.count(file) == 0 && after.count(file) == 0) extra += " " + file;
+    }
+    CHECK_MSG(missing.empty(), "every file of the ten trees and cache/gltf is in the package, unchanged; missing:" + missing);
+    CHECK_MSG(extra.empty(), "and nothing else is under the package's assets and cache:" + extra);
+    CHECK_MSG(compared > 20, "and there were files to compare (this project has shaders, scenes, textures and models)");
+
+    // The manifest, byte for byte: what a game that shipped before presets existed reads.
+    GameManifest expected;
+    expected.isGame = true;
+    expected.title = "GameRelease";
+    expected.startupScene = "assets/scenes/MainScene.scene";
+    const std::string written = readFile(out / GameRuntime::kManifestFilename);
+    CHECK_MSG(written == GameRuntime::Serialize(expected), "the manifest is what Serialize makes of those keys:\n" + written);
+
+    // The licence texts (S33), from this checkout: the one-click ships them too.
+    CHECK_MSG(readFile(out / "licenses" / "LICENSE") == readFile("LICENSE"), "licenses/LICENSE is the engine's");
+    CHECK_MSG(readFile(out / "licenses" / "THIRD_PARTY_LICENSES.md") == readFile("THIRD_PARTY_LICENSES.md"), "and the list");
+    std::set<std::string> texts = filesUnder("licences", "licences");
+    CHECK_MSG(texts.size() > 10, "licences/ holds the texts");
+    for (const std::string& text : texts) {
+        CHECK_MSG(readFile(out / "licenses" / text) == readFile(fs::path("licences") / text), "licenses/" + text);
+    }
+
+    cleanup();
+}
+
 // The other bug: SUCCESS printed over a folder with no executable in it.
 static void testTheBinaryIsActuallyThere() {
     cleanup();
@@ -93,6 +199,9 @@ static void testTheBinaryIsActuallyThere() {
         foundExecutable = true;
     }
     CHECK_MSG(foundExecutable, "a package with no binary in it is not a package");
+    // Named, so that any other top-level file cannot stand in for the executable.
+    const fs::path running = fs::path(ExecutablePath()).filename();
+    CHECK_MSG(fs::is_regular_file(out / running), "the running executable's own file is in the package: " + running.string());
 
     cleanup();
 }
@@ -347,6 +456,7 @@ static void testAPackagedGameCarriesItsFonts() {
     write(project / "assets" / "fonts" / "Fallback.ttf", "fallback-face");
     write(project / "assets" / "ui" / "Odd.ttf", "face-in-another-folder-of-assets");
     write(project / "elsewhere" / "Loose.ttf", "face-outside-assets");
+    putNotices(project);   // the licence texts a complete package carries (testAPackageCarriesTheNotices)
     fs::current_path(project, ec);
     CHECK_MSG(!ec, "the scratch project is entered");
 
@@ -453,12 +563,746 @@ static void testAPackagedFolderIsOneTheRuntimeWillAnchorTo() {
     cleanup();
 }
 
+
+// ---- Options, plan and execute (X5, step 3) --------------------------------------------------------------------------------
+//
+// Every case below packages a small project of its own, in the scratch folder, with a made-up executable and libraries: never
+// the repository's cache/, which four suites share under a lock.
+
+static void put(const fs::path& path, const std::string& text) {
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+// A project with two shader folders (sources and .spv), a scene, a texture, an input map, an extracted texture, a program and
+// two libraries beside it (one of them a hot-reload copy) and a second library folder.
+static fs::path makeProject(const std::string& name) {
+    const fs::path root = scratchRoot() / name;
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    put(root / "assets" / "shaders" / "basic.frag", "frag-source");
+    put(root / "assets" / "shaders" / "basic.frag.spv", "frag-binary");
+    put(root / "assets" / "shaders" / "sub" / "deep.frag", "deep-source");
+    put(root / "assets" / "shaders" / "sub" / "deep.spv", "deep-binary");
+    put(root / "assets" / "scenes" / "Main.scene", "scene");
+    put(root / "assets" / "textures" / "t.png", "texture");
+    put(root / "assets" / "input" / "default.inputmap", "map");
+    put(root / "cache" / "gltf" / "emb.png", "extracted");
+    put(root / "bin" / "game", "program");
+    put(root / "bin" / "libplug.so", "library");
+    put(root / "bin" / "GameScripts.loaded1.so", "stale");
+    put(root / "bin" / "notes.txt", "not a library");
+    put(root / "libs" / "libother.so", "other library");
+    return root;
+}
+
+static PackageOptions optionsFor(const fs::path& root) {
+    PackageOptions options;
+    options.projectRoot = root;
+    options.outputFolder = "out";
+    options.executable = "bin/game";
+    options.startupScene = "assets/scenes/Main.scene";
+    options.strict = true;
+    options.notices = false;   // the licence texts have their own cases (testAPackageCarriesTheNotices)
+    return options;
+}
+
+// Everything under `folder`, folders and files, with the files' bytes; a folder that is not there says so.
+static std::map<std::string, std::string> snapshot(const fs::path& folder) {
+    std::map<std::string, std::string> all;
+    std::error_code ec;
+    if (!fs::exists(folder, ec)) return {{"<absent>", ""}};
+    if (!fs::is_directory(folder, ec)) return {{"<file>", readFile(folder)}};
+    for (auto it = fs::recursive_directory_iterator(folder, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code entry;
+        all[it->path().lexically_relative(folder).generic_string()] = it->is_regular_file(entry) ? readFile(it->path()) : "<dir>";
+    }
+    return all;
+}
+
+static std::set<std::string> listed(const PackageReport& report) {
+    std::set<std::string> paths;
+    for (const PackagedFile& file : report.files) paths.insert(file.path);
+    return paths;
+}
+
+static std::string describe(const PackageReport& report) {
+    std::string text = report.message;
+    for (const std::string& note : report.notes) text += " | " + note;
+    return text;
+}
+
+static bool mentions(const PackageReport& report, const std::string& word) {
+    return describe(report).find(word) != std::string::npos;
+}
+
+// The export is refused, says `words`, and leaves the output folder as it was (absent stays absent).
+static void refusedPackage(const PackageOptions& options, const std::vector<std::string>& words, const char* what) {
+    const fs::path out = options.outputFolder.empty() ? fs::path() : options.projectRoot / options.outputFolder;
+    const std::map<std::string, std::string> before = out.empty() ? std::map<std::string, std::string>() : snapshot(out);
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Refused, std::string(what) + " is refused: " + describe(report));
+    for (const std::string& word : words) {
+        CHECK_MSG(mentions(report, word), std::string(what) + ": the message says \"" + word + "\": " + describe(report));
+    }
+    CHECK_MSG(report.files.empty(), std::string(what) + ": nothing is listed as written");
+    if (!out.empty()) CHECK_MSG(snapshot(out) == before, std::string(what) + ": the output folder is as it was");
+}
+
+static std::set<std::string> manifestPaths(const fs::path& folder);
+
+static void testAPackageCarriesTheNotices() {
+    cleanup();
+    const std::vector<std::string> shipped = {"licenses/A.txt", "licenses/B.txt", "licenses/LICENSE", "licenses/THIRD_PARTY_LICENSES.md", "licenses/index.tsv"};
+    const fs::path root = makeProject("notices");
+    putNotices(root);
+    PackageOptions options = optionsFor(root);
+    options.notices = true;
+    // An exclude never strips a licence text.
+    options.excludes = {"**/*.txt", "**/LICENSE"};
+    options.title = "Notices";   // else the folder's name, which differs between the two exports compared below
+
+    PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const fs::path out = root / "out";
+    CHECK(readFile(out / "licenses" / "LICENSE") == "engine licence");
+    CHECK(readFile(out / "licenses" / "THIRD_PARTY_LICENSES.md") == "the list");
+    CHECK(readFile(out / "licenses" / "A.txt") == "text a" && readFile(out / "licenses" / "B.txt") == "text b");
+    CHECK(readFile(out / "licenses" / "index.tsv") == readFile(root / "licences" / "index.tsv"));
+    for (const std::string& path : shipped) {
+        CHECK_MSG(std::any_of(report.files.begin(), report.files.end(), [&](const PackagedFile& f) { return f.path == path; }),
+                  path + " is in the report");
+        CHECK_MSG(manifestPaths(out).count(path) == 1, path + " is listed in package.manifest.json");
+    }
+
+    // Two exports are identical.
+    PackageOptions second = options;
+    second.outputFolder = "again";
+    CHECK(GamePackager::Package(second).status == PackageReport::Status::Packaged);
+    CHECK(snapshot(out) == snapshot(root / "again"));
+
+    // Opted out: no folder, and success; and the next export of a folder that had them removes them.
+    options.notices = false;
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(!fs::exists(out / "licenses"), "opted out, the last export's licence texts are removed");
+
+    // A file the index names that is not there, or one of the two at the top: partial, naming it.
+    options.notices = true;
+    fs::remove(root / "licences" / "B.txt");
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "B.txt"), describe(report));
+    CHECK_MSG(readFile(out / "licenses" / "A.txt") == "text a", "what is there is still shipped");
+    put(root / "licences" / "B.txt", "text b");
+    fs::remove(root / "LICENSE");
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "LICENSE"), describe(report));
+    put(root / "LICENSE", "engine licence");
+    CHECK(GamePackager::Package(options).status == PackageReport::Status::Packaged);
+
+    // A named root wins over the project root, whose own LICENSE is the game's.
+    const fs::path engine = scratchRoot() / "engine";
+    std::error_code ec;
+    fs::remove_all(engine, ec);
+    putNotices(engine);
+    put(engine / "LICENSE", "the engine's own");
+    put(root / "LICENSE", "the game's own");
+    options.noticesRoot = engine;
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK(readFile(out / "licenses" / "LICENSE") == "the engine's own");
+
+    // A root that holds no index gives nothing: a game's LICENSE never ships as the engine's.
+    options.noticesRoot.clear();
+    fs::remove_all(root / "licences", ec);
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "licences/index.tsv"), describe(report));
+    CHECK_MSG(!fs::exists(out / "licenses"), "no licence text at all, and the game's own LICENSE not among them");
+    options.noticesRoot = root / "nowhere";
+    report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "nowhere"), describe(report));
+}
+
+static void testAnExportHonoursItsExecutableAndLibraries() {
+    cleanup();
+    const fs::path root = makeProject("libs");
+
+    const PackageReport report = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const fs::path out = root / "out";
+    CHECK(readFile(out / "game") == "program");
+    CHECK_MSG(fs::exists(out / "libplug.so"), "the libraries beside the named program are copied");
+    CHECK_MSG(!fs::exists(out / "GameScripts.loaded1.so"), "and not the hot-reload copy");
+    CHECK_MSG(!fs::exists(out / "notes.txt") && !fs::exists(out / "libother.so"), "nothing else, and not another folder's");
+    CHECK_MSG(report.folder == ExportPathToUtf8(fs::absolute(out)), report.folder);
+
+    // A named library folder wins over the executable's.
+    PackageOptions other = optionsFor(root);
+    other.outputFolder = "out2";
+    other.libraryFolder = "libs";
+    const PackageReport second = GamePackager::Package(other);
+    CHECK_MSG(second.status == PackageReport::Status::Packaged, describe(second));
+    CHECK_MSG(fs::exists(root / "out2" / "libother.so") && !fs::exists(root / "out2" / "libplug.so"),
+              "the library folder that was named is the one copied");
+
+    // And no library at all when asked.
+    PackageOptions none = optionsFor(root);
+    none.outputFolder = "out3";
+    none.copyLibraries = false;
+    const PackageReport third = GamePackager::Package(none);
+    CHECK_MSG(third.status == PackageReport::Status::Packaged, describe(third));
+    CHECK_MSG(!fs::exists(root / "out3" / "libplug.so") && fs::exists(root / "out3" / "game"), "CopyLibraries false copies none");
+    cleanup();
+}
+
+static void testAnExportWithoutAManifestWritesNone() {
+    cleanup();
+    const fs::path root = makeProject("bare");
+    PackageOptions options = optionsFor(root);
+    options.writeManifest = false;
+    options.startupScene.clear();   // nothing would name it
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(!fs::exists(root / "out" / GameRuntime::kManifestFilename), "no game.manifest");
+    CHECK_MSG(listed(report).count(GameRuntime::kManifestFilename) == 0, "and none listed");
+    cleanup();
+}
+
+static void testAnExportWritesTheManifestItWasAskedFor() {
+    cleanup();
+    const fs::path root = makeProject("manifest");
+    PackageOptions options = optionsFor(root);
+    options.title = "My \"Game\"";
+    options.width = 1280;
+    options.height = 720;
+    options.fullscreen = true;
+    options.inputMap = "assets/input/default.inputmap";
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+
+    GameManifest expected;
+    expected.isGame = true;
+    expected.title = "My \"Game\"";
+    expected.startupScene = "assets/scenes/Main.scene";
+    expected.width = 1280;
+    expected.height = 720;
+    expected.fullscreen = true;
+    expected.inputMap = "assets/input/default.inputmap";
+    const std::string written = readFile(root / "out" / GameRuntime::kManifestFilename);
+    CHECK_MSG(written == GameRuntime::Serialize(expected), written);
+    CHECK_MSG(readFile(root / "out" / "assets" / "input" / "default.inputmap") == "map", "and the map it names is in the package");
+
+    // A map in a folder of assets/ that is not one of the trees is copied by itself.
+    put(root / "assets" / "controls" / "pad.inputmap", "pad");
+    PackageOptions elsewhere = optionsFor(root);
+    elsewhere.outputFolder = "out2";
+    elsewhere.inputMap = "assets/controls/pad.inputmap";
+    const PackageReport second = GamePackager::Package(elsewhere);
+    CHECK_MSG(second.status == PackageReport::Status::Packaged, describe(second));
+    CHECK_MSG(readFile(root / "out2" / "assets" / "controls" / "pad.inputmap") == "pad", "the map is carried");
+    CHECK_MSG(listed(second).count("assets/controls/pad.inputmap") == 1, "and listed");
+    // With no title it is the output folder's name.
+    CHECK_MSG(readFile(root / "out2" / GameRuntime::kManifestFilename).find("\"Title\": \"out2\"") != std::string::npos,
+              readFile(root / "out2" / GameRuntime::kManifestFilename));
+    cleanup();
+}
+
+static void testExcludesDropFilesFromTheTrees() {
+    cleanup();
+    const fs::path root = makeProject("exclude");
+
+    PackageOptions options = optionsFor(root);
+    options.excludes = {"**/*.frag"};
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const fs::path out = root / "out";
+    CHECK_MSG(!fs::exists(out / "assets" / "shaders" / "basic.frag") && !fs::exists(out / "assets" / "shaders" / "sub" / "deep.frag"),
+              "the sources are dropped, at every depth");
+    CHECK_MSG(fs::exists(out / "assets" / "shaders" / "basic.frag.spv") && fs::exists(out / "assets" / "shaders" / "sub" / "deep.spv"),
+              "and the binaries kept");
+
+    // '*' stops at '/': this drops the top source and not the one below.
+    PackageOptions shallow = optionsFor(root);
+    shallow.outputFolder = "out2";
+    shallow.excludes = {"assets/shaders/*.frag", "assets/*.png"};
+    const PackageReport second = GamePackager::Package(shallow);
+    CHECK_MSG(second.status == PackageReport::Status::Packaged, describe(second));
+    CHECK_MSG(!fs::exists(root / "out2" / "assets" / "shaders" / "basic.frag"), "the top source is dropped");
+    CHECK_MSG(fs::exists(root / "out2" / "assets" / "shaders" / "sub" / "deep.frag") && fs::exists(root / "out2" / "assets" / "textures" / "t.png"),
+              "and nothing a folder further down");
+
+    // The extracted textures are filtered too, and the program, the libraries and the manifest never are.
+    PackageOptions all = optionsFor(root);
+    all.outputFolder = "out3";
+    all.excludes = {"cache/**", "bin/**", "game", "*.so", "game.manifest"};
+    const PackageReport third = GamePackager::Package(all);
+    CHECK_MSG(third.status == PackageReport::Status::Packaged, describe(third));
+    CHECK_MSG(!fs::exists(root / "out3" / "cache" / "gltf" / "emb.png"), "cache/gltf is filtered");
+    CHECK_MSG(fs::exists(root / "out3" / "game") && fs::exists(root / "out3" / "libplug.so") &&
+                  fs::exists(root / "out3" / GameRuntime::kManifestFilename),
+              "the program, the libraries and the manifest are not");
+    cleanup();
+}
+
+static void testAMissingTreeIsSkippedOrRefused() {
+    cleanup();
+    const fs::path root = makeProject("trees");
+    PackageOptions options = optionsFor(root);
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(std::find(report.skipped.begin(), report.skipped.end(), "assets/audio") != report.skipped.end(),
+              "a tree that is not there is said to be skipped");
+    CHECK_MSG(report.message.find("(skipped missing assets/audio)") != std::string::npos, report.message);
+
+    PackageOptions strictTrees = optionsFor(root);
+    strictTrees.outputFolder = "out2";
+    strictTrees.requireTrees = true;
+    refusedPackage(strictTrees, {"assets/models"}, "a required tree that is missing");
+
+    strictTrees.trees = {"shaders", "scenes", "textures"};
+    const PackageReport named = GamePackager::Package(strictTrees);
+    CHECK_MSG(named.status == PackageReport::Status::Packaged, describe(named));
+    CHECK_MSG(!fs::exists(root / "out2" / "assets" / "input"), "only the named trees are copied");
+    cleanup();
+}
+
+static void testTheReportListsWhatWasWritten() {
+    cleanup();
+    const fs::path root = makeProject("list");
+    const PackageReport report = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+
+    std::vector<std::string> paths;
+    for (const PackagedFile& file : report.files) paths.push_back(file.path);
+    std::vector<std::string> sorted = paths;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK_MSG(paths == sorted && !paths.empty(), "the list is sorted by path");
+
+    std::set<std::string> onDisk = filesUnder(root / "out", root / "out");
+    onDisk.erase("package.manifest.json");
+    CHECK_MSG(listed(report) == onDisk, "and it is every file that was written");
+
+    std::uint64_t total = 0;
+    for (const PackagedFile& file : report.files) {
+        const fs::path written = root / "out" / file.path;
+        std::error_code ec;
+        CHECK_MSG(file.bytes == fs::file_size(written, ec), file.path + " has its size");
+        char expected[32];
+        std::snprintf(expected, sizeof(expected), "fnv1a64:%016llx",
+                      static_cast<unsigned long long>(AssetDatabase::HashFile(written.string())));
+        CHECK_MSG(file.hash == expected, file.path + " has its hash: " + file.hash + " against " + expected);
+        total += file.bytes;
+    }
+    CHECK_EQ(report.bytes, total);
+    cleanup();
+}
+
+static void testAStrictExportRefusesWhatItCanSee() {
+    cleanup();
+    const fs::path root = makeProject("refusals");
+    put(root / "src" / "main.cpp", "source");
+
+    // 1. No program.
+    PackageOptions missing = optionsFor(root);
+    missing.executable = "bin/nothing";
+    refusedPackage(missing, {"nothing"}, "a missing executable");
+
+    // 2. An output that cannot be made.
+    put(root / "blocker", "a file");
+    PackageOptions blocked = optionsFor(root);
+    blocked.outputFolder = "blocker/inside";
+    refusedPackage(blocked, {"blocker"}, "an output under a file");
+    PackageOptions onAFile = optionsFor(root);
+    onAFile.outputFolder = "blocker";
+    refusedPackage(onAFile, {"blocker"}, "an output that is a file");
+    // The plain package refuses it the same way, having written nothing: not a partial one.
+    PackageOptions plainBlocked = blocked;
+    plainBlocked.strict = false;
+    refusedPackage(plainBlocked, {"Could not create", "blocker"}, "an output under a file, for the plain package");
+
+    // 3. An output where nothing may be written.
+    for (const char* output : {".", "assets", "assets/out", "assets/scenes", "src/out", "cache/gltf/out", "bin"}) {
+        PackageOptions options = optionsFor(root);
+        options.outputFolder = output;
+        refusedPackage(options, {"output"}, output);
+    }
+    PackageOptions libraries = optionsFor(root);
+    libraries.libraryFolder = "libs";
+    libraries.outputFolder = "libs";
+    refusedPackage(libraries, {"output"}, "the library folder as the output");
+    PackageOptions empty = optionsFor(root);
+    empty.outputFolder.clear();
+    refusedPackage(empty, {"output"}, "an empty output");
+    // Not a prefix of a name: assets2 is not inside assets/.
+    PackageOptions neighbour = optionsFor(root);
+    neighbour.outputFolder = "assets2";
+    const PackageReport allowed = GamePackager::Package(neighbour);
+    CHECK_MSG(allowed.status == PackageReport::Status::Packaged, "assets2 is not assets: " + describe(allowed));
+    std::error_code ec;
+    fs::create_directory_symlink(root / "assets", root / "link", ec);
+    if (ec) {
+        ::test::notChecked("a symlink cannot be made here: an output reached through a link into assets/");
+    } else {
+        PackageOptions linked = optionsFor(root);
+        linked.outputFolder = "link/out";
+        refusedPackage(linked, {"output"}, "an output reached through a link into assets/");
+    }
+    PackageOptions gone = optionsFor(root);
+    gone.libraryFolder = "nowhere";
+    refusedPackage(gone, {"nowhere"}, "a named library folder that is not there");
+
+    // 4. A folder that is somebody's.
+    put(root / "theirs" / "letter.txt", "do not touch");
+    PackageOptions foreign = optionsFor(root);
+    foreign.outputFolder = "theirs";
+    refusedPackage(foreign, {"theirs", "delete"}, "a folder that is not ours and not empty");
+    put(root / "marked" / "package.manifest.json", "{\"Generator\":\"someone else\"}");
+    PackageOptions otherTool = optionsFor(root);
+    otherTool.outputFolder = "marked";
+    refusedPackage(otherTool, {"marked"}, "a folder with another tool's manifest");
+    fs::create_directories(root / "empty", ec);
+    PackageOptions intoEmpty = optionsFor(root);
+    intoEmpty.outputFolder = "empty";
+    const PackageReport fine = GamePackager::Package(intoEmpty);
+    CHECK_MSG(fine.status == PackageReport::Status::Packaged, "an empty folder is free: " + describe(fine));
+
+    // 5. What the manifest names must be in the package.
+    PackageOptions noScene = optionsFor(root);
+    noScene.startupScene.clear();
+    refusedPackage(noScene, {"startup scene"}, "no startup scene");
+    PackageOptions wrongScene = optionsFor(root);
+    wrongScene.startupScene = "assets/scenes/Gone.scene";
+    refusedPackage(wrongScene, {"Gone.scene"}, "a startup scene that is not there");
+    PackageOptions excluded = optionsFor(root);
+    excluded.excludes = {"assets/scenes/**"};
+    refusedPackage(excluded, {"Main.scene"}, "a startup scene an exclude drops");
+    PackageOptions noMap = optionsFor(root);
+    noMap.inputMap = "assets/input/absent.inputmap";
+    refusedPackage(noMap, {"absent.inputmap"}, "an input map that is not there");
+    PackageOptions droppedMap = optionsFor(root);
+    droppedMap.inputMap = "assets/input/default.inputmap";
+    droppedMap.excludes = {"**/*.inputmap"};
+    refusedPackage(droppedMap, {"default.inputmap"}, "an input map an exclude drops");
+    PackageOptions noTable = optionsFor(root);
+    noTable.fontTable = "assets/fonts/fonts.json";
+    refusedPackage(noTable, {"fonts.json"}, "a font table that is not there");
+    put(root / "assets" / "ui" / "fonts.json", "{}");
+    PackageOptions noFace = optionsFor(root);
+    noFace.fontTable = "assets/ui/fonts.json";
+    noFace.fontFiles = {"assets/ui/Absent.ttf"};
+    refusedPackage(noFace, {"Absent.ttf"}, "a face that is not there");
+    PackageOptions looseFace = optionsFor(root);
+    looseFace.fontTable = "assets/ui/fonts.json";
+    put(root / "elsewhere" / "Loose.ttf", "face");
+    looseFace.fontFiles = {"elsewhere/Loose.ttf"};
+    refusedPackage(looseFace, {"Loose.ttf"}, "a face outside assets/");
+
+    // 7. Without assets/shaders/ the packaged program would not take the folder for its own.
+    PackageOptions noShaders = optionsFor(root);
+    noShaders.trees = {"scenes", "textures"};
+    refusedPackage(noShaders, {"assets/shaders"}, "no shaders among the trees");
+    PackageOptions allShaders = optionsFor(root);
+    allShaders.excludes = {"assets/shaders/**"};
+    refusedPackage(allShaders, {"assets/shaders"}, "every shader excluded");
+
+    // And none of 3 to 7 applies to the one-click's way of packaging.
+    PackageOptions loose = optionsFor(root);
+    loose.strict = false;
+    loose.trees = {"textures"};
+    loose.startupScene = "assets/scenes/Gone.scene";
+    const PackageReport anyway = GamePackager::Package(loose);
+    CHECK_MSG(anyway.status == PackageReport::Status::Packaged, "the plain package takes it as it is: " + describe(anyway));
+    CHECK_MSG(!fs::exists(root / "out" / "package.manifest.json"), "and writes no package manifest");
+    cleanup();
+}
+
+static void testLinksInsideATreeAreCopiedAsContents() {
+    cleanup();
+    const fs::path root = makeProject("links");
+    put(root / "elsewhere" / "real.png", "real contents");
+    put(root / "elsewhere" / "folder" / "inner.png", "inner contents");
+    std::error_code file, folder;
+    fs::create_symlink(root / "elsewhere" / "real.png", root / "assets" / "textures" / "linked.png", file);
+    fs::create_directory_symlink(root / "elsewhere" / "folder", root / "assets" / "textures" / "linkedFolder", folder);
+    if (file || folder) {
+        ::test::notChecked("a symlink cannot be made here: links inside an asset tree");
+        cleanup();
+        return;
+    }
+    const PackageReport report = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const fs::path textures = root / "out" / "assets" / "textures";
+    CHECK_MSG(!fs::is_symlink(textures / "linked.png") && readFile(textures / "linked.png") == "real contents", "the link's file is copied");
+    CHECK_MSG(!fs::is_symlink(textures / "linkedFolder") && readFile(textures / "linkedFolder" / "inner.png") == "inner contents",
+              "and the linked folder's files");
+
+    // A link that leads back to a folder it is in ends in a refusal, not in a hang.
+    std::error_code loop;
+    fs::create_directory_symlink(root / "assets" / "textures", root / "assets" / "textures" / "loop", loop);
+    CHECK(!loop);
+    PackageOptions looping = optionsFor(root);
+    looping.outputFolder = "out2";
+    refusedPackage(looping, {"loop"}, "a link loop");
+    // Two links into each other, which would grow without bound if only the depth were watched.
+    fs::remove(root / "assets" / "textures" / "loop", loop);
+    fs::create_directories(root / "assets" / "textures" / "a", loop);
+    fs::create_directories(root / "assets" / "textures" / "b", loop);
+    fs::create_directory_symlink(root / "assets" / "textures" / "b", root / "assets" / "textures" / "a" / "toB", loop);
+    fs::create_directory_symlink(root / "assets" / "textures" / "a", root / "assets" / "textures" / "b" / "toA", loop);
+    refusedPackage(looping, {"loop"}, "two folders linked into each other");
+
+    // The plain package reports it and goes on, as a failed copy does.
+    PackageOptions plain = optionsFor(root);
+    plain.outputFolder = "out3";
+    plain.strict = false;
+    const PackageReport partial = GamePackager::Package(plain);
+    CHECK_MSG(partial.status == PackageReport::Status::Partial && mentions(partial, "loop"), describe(partial));
+    CHECK_MSG(fs::exists(root / "out3" / "assets" / "scenes" / "Main.scene"), "and the rest is packaged");
+
+    // Nothing is followed without end.
+    fs::remove_all(root / "assets" / "textures" / "a", loop);
+    fs::remove_all(root / "assets" / "textures" / "b", loop);
+    fs::path deep = root / "assets" / "textures";
+    for (int i = 0; i < 40; ++i) deep /= "d";
+    put(deep / "bottom.png", "deep");
+    refusedPackage(looping, {"deep"}, "folders nested past the limit");
+    cleanup();
+}
+
+// ---- The package manifest and the clean-up (X5, step 4) --------------------------------------------------------------------
+
+static Json::Value parsedManifest(const fs::path& folder) {
+    const std::string text = readFile(folder / "package.manifest.json");
+    Json::Parser parser(text);
+    Json::Value root;
+    CHECK_MSG(parser.Parse(root), "package.manifest.json parses: " + text);
+    return root;
+}
+
+static std::set<std::string> manifestPaths(const fs::path& folder) {
+    const Json::Value root = parsedManifest(folder);
+    std::set<std::string> paths;
+    for (const Json::Value& file : root["Files"].AsArray()) paths.insert(file["Path"].AsString());
+    return paths;
+}
+
+static std::string fnvOf(const fs::path& file) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "fnv1a64:%016llx", static_cast<unsigned long long>(AssetDatabase::HashFile(file.string())));
+    return text;
+}
+
+static void testTwoExportsAreByteForByteTheSame() {
+    cleanup();
+    const fs::path root = makeProject("twins");
+    PackageOptions first = optionsFor(root);
+    first.title = "Twins";
+    PackageOptions second = first;
+    second.outputFolder = "out2";
+    CHECK(GamePackager::Package(first).status == PackageReport::Status::Packaged);
+    const PackageReport report = GamePackager::Package(second);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const std::string one = readFile(root / "out" / "package.manifest.json");
+    CHECK_MSG(!one.empty() && one == readFile(root / "out2" / "package.manifest.json"), "the two package manifests are identical:\n" + one);
+    CHECK_MSG(one.find('\r') == std::string::npos && one.find(root.string()) == std::string::npos,
+              "binary, and no absolute path in it:\n" + one);
+
+    const Json::Value manifest = parsedManifest(root / "out");
+    CHECK(manifest["Generator"].AsString() == "SupersonicEngine");
+    CHECK(manifest["Version"].AsNumber() == 1.0);
+    CHECK_MSG(manifest["Complete"].IsBool() && manifest["Complete"].AsBool(), "complete");
+    CHECK_EQ(manifest["Files"].AsArray().size(), report.files.size());
+    for (std::size_t i = 0; i < report.files.size() && i < manifest["Files"].AsArray().size(); ++i) {
+        const Json::Value& entry = manifest["Files"].AsArray()[i];
+        const fs::path file = root / "out" / entry["Path"].AsString();
+        std::error_code ec;
+        CHECK_MSG(entry["Path"].AsString() == report.files[i].path, "in the report's order: " + entry["Path"].AsString());
+        CHECK_MSG(entry["Size"].AsNumber() == static_cast<double>(fs::file_size(file, ec)), entry["Path"].AsString() + " size");
+        CHECK_MSG(entry["Hash"].AsString() == fnvOf(file), entry["Path"].AsString() + " hash");
+    }
+    CHECK_MSG(manifestPaths(root / "out").count("package.manifest.json") == 0, "it does not list itself");
+
+    // Into the same folder again: it is ours, and the same bytes come out.
+    const PackageReport again = GamePackager::Package(first);
+    CHECK_MSG(again.status == PackageReport::Status::Packaged, "a folder this packager filled is exported into again: " + describe(again));
+    CHECK_MSG(readFile(root / "out" / "package.manifest.json") == one, "and the manifest is the same");
+    cleanup();
+}
+
+static void testAnExportRemovesWhatTheLastOneWroteAndThisOneDoesNot() {
+    cleanup();
+    const fs::path root = makeProject("stale");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const fs::path out = root / "out";
+    // Files nobody listed: a log, a save, a hot-reload copy a run of the package made.
+    put(out / "supersonic.log", "log");
+    put(out / "saves" / "one.sav", "save");
+    put(out / "assets" / "scenes" / "Made.scene", "made in the package");
+    put(out / "GameScripts.loaded3.so", "reload");
+
+    PackageOptions fewer = optionsFor(root);
+    fewer.excludes = {"**/*.frag"};
+    fewer.writeManifest = false;
+    const PackageReport report = GamePackager::Package(fewer);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(!fs::exists(out / "assets" / "shaders" / "basic.frag") && !fs::exists(out / "assets" / "shaders" / "sub" / "deep.frag"),
+              "what an earlier export wrote and this one does not is gone");
+    CHECK_MSG(!fs::exists(out / GameRuntime::kManifestFilename), "the manifest too, when it is not written now");
+    CHECK_MSG(readFile(out / "supersonic.log") == "log" && readFile(out / "saves" / "one.sav") == "save" &&
+                  readFile(out / "assets" / "scenes" / "Made.scene") == "made in the package" &&
+                  readFile(out / "GameScripts.loaded3.so") == "reload",
+              "and a file that was never listed is left alone");
+    CHECK_MSG(manifestPaths(out).count("assets/shaders/basic.frag") == 0, "and no longer listed");
+
+    // A file that became a folder, and a folder that became a file, are exported as they are now.
+    fs::remove(root / "assets" / "textures" / "t.png");
+    put(root / "assets" / "textures" / "t.png" / "inside.png", "now a folder");
+    const PackageReport turned = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(turned.status == PackageReport::Status::Packaged, describe(turned));
+    CHECK(readFile(out / "assets" / "textures" / "t.png" / "inside.png") == "now a folder");
+    fs::remove_all(root / "assets" / "textures" / "t.png");
+    put(root / "assets" / "textures" / "t.png", "a file again");
+    const PackageReport back = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(back.status == PackageReport::Status::Packaged, describe(back));
+    CHECK(readFile(out / "assets" / "textures" / "t.png") == "a file again");
+    cleanup();
+}
+
+static void testAFailedCopyIsPartialAndARetryFinishesIt() {
+    cleanup();
+    const fs::path root = makeProject("retry");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const fs::path out = root / "out";
+
+    // A directory where a file is to go, which copy_file cannot write over, and a file that is no longer part of the export.
+    fs::remove(out / "libplug.so");
+    put(out / "libplug.so" / "occupant", "in the way");
+    PackageOptions fewer = optionsFor(root);
+    fewer.excludes = {"**/*.frag"};
+    const PackageReport report = GamePackager::Package(fewer);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "libplug.so"), describe(report));
+    const Json::Value manifest = parsedManifest(out);
+    CHECK_MSG(manifest["Complete"].IsBool() && !manifest["Complete"].AsBool(), "an export that did not finish says so");
+    CHECK_MSG(manifestPaths(out).count("assets/shaders/basic.frag") == 1 && manifestPaths(out).count("libplug.so") == 1,
+              "and lists what the last one wrote and what this one meant to");
+
+    // The obstacle gone, the same export goes through: the folder is still ours.
+    fs::remove_all(out / "libplug.so");
+    const PackageReport retry = GamePackager::Package(fewer);
+    CHECK_MSG(retry.status == PackageReport::Status::Packaged, describe(retry));
+    CHECK_MSG(parsedManifest(out)["Complete"].AsBool() && !fs::exists(out / "assets" / "shaders" / "basic.frag") &&
+                  readFile(out / "libplug.so") == "library",
+              "complete, with the stale file gone");
+    cleanup();
+}
+
+// An export that stops at the manifest has written everything before it, and the report says so: the files and their size, which a --package line prints.
+static void testAManifestThatCannotBeWrittenStillListsWhatWasWritten() {
+    cleanup();
+    const fs::path root = makeProject("nomanifest");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const std::set<std::string> everything = listed(GamePackager::Package(optionsFor(root)));
+
+    // A directory where the manifest is to go: the last thing an export writes. Strict into a folder of ours, and plain into a new one.
+    PackageOptions plain = optionsFor(root);
+    plain.strict = false;
+    plain.outputFolder = "plain";
+    for (const PackageOptions& options : {optionsFor(root), plain}) {
+        const fs::path out = root / options.outputFolder;
+        fs::remove(out / "game.manifest");
+        put(out / "game.manifest" / "occupant", "in the way");
+        const PackageReport report = GamePackager::Package(options);
+        CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "game.manifest"), describe(report));
+        std::set<std::string> expected = everything;
+        expected.erase("game.manifest");
+        CHECK_MSG(listed(report) == expected, "every file that was written: " + std::to_string(report.files.size()));
+        std::uint64_t total = 0;
+        for (const PackagedFile& file : report.files) {
+            CHECK_MSG(file.bytes == fs::file_size(out / fs::path(file.path)) && !file.hash.empty(), file.path);
+            total += file.bytes;
+        }
+        CHECK_MSG(total > 0 && report.bytes == total, std::to_string(report.bytes));
+    }
+    cleanup();
+}
+
+// A file the project names that a tree holds as well (the input map in assets/input, a font table and its face in assets/fonts) is copied and listed once.
+static void testANamedFileATreeHoldsIsPackagedOnce() {
+    cleanup();
+    const fs::path root = makeProject("once");
+    put(root / "assets" / "fonts" / "fonts.json", "{}");
+    put(root / "assets" / "fonts" / "A.ttf", "face");
+    PackageOptions options = optionsFor(root);
+    options.inputMap = "assets/input/default.inputmap";
+    options.fontTable = "assets/fonts/fonts.json";
+    options.fontFiles = {"assets/fonts/A.ttf", "assets/fonts/A.ttf"};
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const Json::Value manifest = parsedManifest(root / "out");
+    for (const char* path : {"assets/input/default.inputmap", "assets/fonts/fonts.json", "assets/fonts/A.ttf"}) {
+        const auto inReport = std::count_if(report.files.begin(), report.files.end(), [&](const PackagedFile& file) { return file.path == path; });
+        std::size_t inManifest = 0;
+        for (const Json::Value& file : manifest["Files"].AsArray()) inManifest += file["Path"].AsString() == path ? 1 : 0;
+        CHECK_MSG(inReport == 1 && inManifest == 1, std::string(path) + " once: " + std::to_string(inReport) + ", " + std::to_string(inManifest));
+    }
+    cleanup();
+}
+
+static void testTheCleanUpStaysInsideItsOwnFolder() {
+    cleanup();
+    const fs::path root = makeProject("inside");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const fs::path out = root / "out";
+
+    // Listed paths that are not paths in the folder delete nothing.
+    put(root / "sentinel", "outside");
+    put(out / "keep.txt", "inside");
+    std::error_code link, fileLink;
+    put(root / "elsewhere" / "inner.txt", "behind a link");
+    fs::create_directory_symlink(root / "elsewhere", out / "linked", link);
+    put(root / "elsewhere" / "other.txt", "a link's target");
+    fs::create_symlink(root / "elsewhere" / "other.txt", out / "pointer.txt", fileLink);
+    fs::create_directories(out / "listedFolder" / "inner");
+    std::string list = "{\"Generator\":\"SupersonicEngine\",\"Version\":1,\"Complete\":true,\"Files\":[";
+    for (const char* path : {"../sentinel", "assets/../../sentinel", "/etc/passwd", "linked/inner.txt", "pointer.txt",
+                             "listedFolder", "package.manifest.json"}) {
+        list += std::string("{\"Path\":\"") + path + "\"},";
+    }
+    list += "{\"Path\":" + std::string("\"") + (root / "sentinel").generic_string() + "\"}]}";
+    put(out / "package.manifest.json", list);
+
+    const PackageReport report = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(readFile(root / "sentinel") == "outside", "nothing above the folder is deleted");
+    CHECK_MSG(readFile(out / "keep.txt") == "inside", "nor what is not listed");
+    CHECK_MSG(fs::exists(out / "listedFolder" / "inner"), "a listed folder is not a file, and stays");
+    if (link) {
+        ::test::notChecked("a symlink cannot be made here: a folder link in the output");
+    } else {
+        CHECK_MSG(readFile(root / "elsewhere" / "inner.txt") == "behind a link" && fs::is_symlink(out / "linked"),
+                  "a link in the output is not followed");
+    }
+    if (fileLink) {
+        ::test::notChecked("a symlink cannot be made here: a file link in the output");
+    } else {
+        CHECK_MSG(fs::is_symlink(out / "pointer.txt") && readFile(root / "elsewhere" / "other.txt") == "a link's target",
+                  "and a listed link is not a file to delete");
+    }
+
+    // A manifest from a newer engine is not one this packager may work from.
+    put(out / "package.manifest.json", "{\"Generator\":\"SupersonicEngine\",\"Version\":2,\"Files\":[]}");
+    refusedPackage(optionsFor(root), {"newer"}, "a newer package manifest");
+    cleanup();
+}
+
 static void runTests() {
     testAPackagedGameCarriesItsFonts();
     testAPackagedFolderIsOneTheRuntimeWillAnchorTo();
     testTheManifestNamesTheSceneItWasGiven();
     testAPackagedGameShipsAssetIdentities();
     testTheBinaryIsActuallyThere();
+    testTheOneClickShipsEveryProjectFileAndNothingElse();
     testTheManifestRoundTripsThroughTheLoader();
     testPackagingIsRepeatable();
     testAnImpossibleDestinationFails();
@@ -466,7 +1310,22 @@ static void runTests() {
     testAFailedRuntimeLibraryCopyIsNotASuccess();
     testScratchHotReloadCopiesAreNotShipped();
     testExtractedGlbTexturesAreShipped();
+    testAPackageCarriesTheNotices();
+    testAnExportHonoursItsExecutableAndLibraries();
+    testAnExportWithoutAManifestWritesNone();
+    testAnExportWritesTheManifestItWasAskedFor();
+    testExcludesDropFilesFromTheTrees();
+    testAMissingTreeIsSkippedOrRefused();
+    testTheReportListsWhatWasWritten();
+    testAStrictExportRefusesWhatItCanSee();
+    testLinksInsideATreeAreCopiedAsContents();
+    testTwoExportsAreByteForByteTheSame();
+    testAnExportRemovesWhatTheLastOneWroteAndThisOneDoesNot();
+    testAFailedCopyIsPartialAndARetryFinishesIt();
+    testAManifestThatCannotBeWrittenStillListsWhatWasWritten();
+    testANamedFileATreeHoldsIsPackagedOnce();
+    testTheCleanUpStaysInsideItsOwnFolder();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_packaging", 51)
+TEST_MAIN("test_packaging", 350)

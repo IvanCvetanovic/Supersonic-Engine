@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -317,7 +317,7 @@
+                                                            : std::vector<fs::path>{resolveIn(root, named)};
+     fs::path from;
+     for (const fs::path& candidate : candidates) {
+-        if (!candidate.empty() && fs::is_regular_file(candidate / index, ec)) {
++        if (!candidate.empty()) {
+             from = candidate;
+             break;
+         }

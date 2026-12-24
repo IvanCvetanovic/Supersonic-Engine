@@ -1,0 +1,42 @@
+# Where every byte of licences/ comes from (S33). tools/verify-notices.sh holds it; a packaged game gets a copy of this folder.
+# <output file> <TAB> <source> <TAB> <first line> <TAB> <last line> <TAB> <row name in THIRD_PARTY_LICENSES.md>; - - is the whole file.
+EnTT.txt	third_party/entt-3.13.2/LICENSE	-	-	EnTT
+GLFW.txt	third_party/glfw-3.4/LICENSE.md	-	-	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/wayland.xml	4	29	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/viewporter.xml	4	25	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/xdg-shell.xml	4	30	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/idle-inhibit-unstable-v1.xml	4	25	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/pointer-constraints-unstable-v1.xml	4	26	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/relative-pointer-unstable-v1.xml	4	26	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/fractional-scale-v1.xml	3	24	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/xdg-activation-v1.xml	4	26	GLFW
+GLFW-wayland-protocols.txt	third_party/glfw-3.4/deps/wayland/xdg-decoration-unstable-v1.xml	3	24	GLFW
+GLM.txt	third_party/glm/copying.txt	-	-	GLM
+DearImGui.txt	third_party/imgui/LICENSE.txt	-	-	Dear ImGui
+ImGuizmo.txt	third_party/imguizmo/ImGuizmo.h	1	24	ImGuizmo
+stb.txt	third_party/stb/stb_image.h	7948	7988	stb
+stb.txt	third_party/stb/stb_image_write.h	1684	1724	stb
+stb.txt	third_party/stb/stb_vorbis.c	5557	5597	stb
+dr_mp3.txt	third_party/dr_libs/dr_mp3.h	5375	5430	dr_mp3
+dr_flac.txt	third_party/dr_libs/dr_flac.h	12680	12728	dr_flac
+tinygltf.txt	third_party/tinygltf/tiny_gltf.h	1	26	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/json.hpp	1	7	tinygltf
+tinygltf-bundled.txt	LICENSE	5	21	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/json.hpp	340	346	tinygltf
+tinygltf-bundled.txt	LICENSE	5	21	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/json.hpp	17625	17627	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/json.hpp	17653	17653	tinygltf
+tinygltf-bundled.txt	LICENSE	5	21	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/json.hpp	17600	17602	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/json.hpp	19618	19619	tinygltf
+tinygltf-bundled.txt	LICENSE	5	21	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/tiny_gltf.h	2269	2294	tinygltf
+tinygltf-bundled.txt	third_party/tinygltf/tiny_gltf.h	2409	2434	tinygltf
+VulkanMemoryAllocator.txt	third_party/VulkanMemoryAllocator-3.1.0/LICENSE.txt	-	-	Vulkan Memory Allocator
+Vulkan-Headers.md	third_party/Vulkan-Headers-1.3.290/LICENSE.md	-	-	Vulkan-Headers
+Apache-2.0.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/Apache-2.0.txt	-	-	Vulkan-Headers
+MIT.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/MIT.txt	-	-	Vulkan-Headers
+Android-NDK.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/Apache-2.0.txt	-	-	Android NDK
+MoltenVK.txt	third_party/Vulkan-Headers-1.3.290/LICENSES/Apache-2.0.txt	-	-	MoltenVK
+Inter-OFL.txt	src/editor/fonts/Inter-OFL.txt	-	-	Inter
+FontAwesome.txt	src/editor/fonts/FontAwesome-LICENSE.txt	-	-	Font Awesome Free

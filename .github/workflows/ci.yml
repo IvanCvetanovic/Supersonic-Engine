@@ -311,6 +311,44 @@ jobs:
         run: xvfb-run -a ctest --test-dir build -L device --no-tests=error --output-on-failure
 
   # ---------------------------------------------------------------------------
+  # The command-line export (S33): the engine's own project packaged, the
+  # package checked, and the packaged game run from an empty folder. The same
+  # `tools/check.sh package` a person runs.
+  package:
+    name: Command-line export (Linux)
+    if: ${{ inputs.legs != 'quick' && inputs.legs != 'arm64' }}
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies and a software Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libvulkan-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libxkbcommon-dev pkg-config \
+            libasound2-dev mesa-vulkan-drivers vulkan-tools xvfb
+
+      - name: Locate the software Vulkan driver
+        run: |
+          icd="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -n "$icd" || { echo "no lavapipe ICD under /usr/share/vulkan/icd.d" >&2; exit 1; }
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+
+      - name: Install Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.357.0
+          cache: true
+
+      - name: Package and launch
+        env:
+          SUPERSONIC_REQUIRE_DISPLAY: "1"
+          JOBS: "2"
+        run: bash tools/check.sh package
+
+  # ---------------------------------------------------------------------------
   # Sanitizers over the existing suites.
   #
   # Not speculative coverage: the suites already feed malformed input to the

@@ -18,15 +18,22 @@ what you may build with the engine beyond keeping the notices below.
 | [stb](https://github.com/nothings/stb) (`stb_image`, `stb_image_write`, `stb_vorbis` 1.22) | `stb_image` 2.30, `stb_image_write` 1.16 | Public domain (Unlicense) **or** MIT, at your option | Sean Barrett |
 | [dr_mp3](https://github.com/mackron/dr_libs) (`dr_libs`) | 0.7.4 | Public domain (Unlicense) **or** MIT No Attribution (MIT-0), at your option; its minimp3 core is CC0 | David Reid; minimp3 by Lion (lieff) |
 | [dr_flac](https://github.com/mackron/dr_libs) (`dr_libs`) | 0.13.4 | Public domain (Unlicense) **or** MIT No Attribution (MIT-0), at your option | David Reid |
-| [tinygltf](https://github.com/syoyo/tinygltf) | — | MIT | © 2015–present Syoyo Fujita, Aurélien Chatelain and contributors |
+| [tinygltf](https://github.com/syoyo/tinygltf) | v2.8.10 | MIT | © 2015–present Syoyo Fujita, Aurélien Chatelain and contributors |
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | 3.1.0 | MIT | © 2017–2024 Advanced Micro Devices, Inc. |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | 1.3.290 | Apache-2.0 **or** MIT, at your option | © 2015–2023 The Khronos Group Inc. |
 | [Inter](https://github.com/rsms/inter) | 4.0 | SIL Open Font License 1.1 | © 2016 The Inter Project Authors |
 | [Font Awesome Free](https://fontawesome.com) (Solid) | 6.x | SIL Open Font License 1.1 (fonts) | © Fonticons, Inc. |
+| [Android NDK](https://developer.android.com/ndk) (`native_app_glue`, Android builds only) | the NDK the game is built with | Apache-2.0 | © The Android Open Source Project |
+| [MoltenVK](https://github.com/KhronosGroup/MoltenVK) (Apple builds, only when `SUPERSONIC_MOLTENVK_LIBRARY` names it) | the one linked | Apache-2.0 | © The Brenwill Workshop Ltd. |
 
 ## Full texts
 
-Each dependency ships its own licence text in the tree:
+A folder that ships a built program carries no `third_party/`, so the texts travel as files of their own: in a packaged game they are the files
+beside this one, and in this repository they are in `licences/`. `licences/index.tsv` names the lines each was taken from, and
+`tools/verify-notices.sh` (part of `tools/check.sh docs`) holds them to it. The Android NDK and MoltenVK have no source in this tree: their
+files are the Apache-2.0 text, and their copyright holders are the ones the table names.
+
+Each dependency in the tree ships its own licence text there:
 
 ```
 third_party/entt-3.13.2/LICENSE
@@ -189,9 +196,9 @@ file copy and a line of `fonts.json` (the handoff of S13 says how).
 `tinygltf` vendors further components of its own, each under its own notice
 inside the file:
 
-- `third_party/tinygltf/json.hpp` — [nlohmann/json](https://github.com/nlohmann/json), MIT,
-  which itself incorporates the Grisu2 float printer (MIT, © 2009 Florian Loitsch)
-  and a UTF-8 decoder (MIT, © 2008–2009 Björn Höhrmann).
+- `third_party/tinygltf/json.hpp` — [nlohmann/json](https://github.com/nlohmann/json) 3.12.0, MIT, © 2013–2025 Niels Lohmann,
+  which itself incorporates Hedley (MIT, © 2016–2021 Evan Nemerson), the Grisu2 float printer (MIT, © 2009 Florian Loitsch)
+  and a UTF-8 decoder (MIT, © 2008–2009 Björn Höhrmann). Their notices are `licences/tinygltf-bundled.txt`.
 - Base64 decoding by René Nyffenegger, and a portion adapted from
   [dlib](http://dlib.net) (Boost Software License, © 2003 Davis E. King) — both
   noted inline in `tiny_gltf.h`.
@@ -215,6 +222,11 @@ Marked `SUPERSONIC PATCH` in the source, so an upgrade can find and re-apply or 
 
 Dear ImGui embeds the ProggyClean bitmap font by Tristan Grimmer, covered by
 ImGui's own MIT licence.
+
+GLFW's `third_party/glfw-3.4/deps/` holds two things a build can compile. A Wayland build generates C from the nine protocol files
+of `third_party/glfw-3.4/deps/wayland/`, each with an MIT-style notice (`licences/GLFW-wayland-protocols.txt`, shipped from every
+build). The headers of `third_party/glfw-3.4/deps/mingw/` (from Wine, LGPL 2.1 or later, and from mingw-w64, public domain) are on
+the include path only of a MinGW build whose toolchain has no XInput or DirectInput headers of its own.
 
 `third_party/imgui/misc/fonts/` also holds five example typefaces that ImGui
 ships beside its sources. Nothing in this engine's build or its packaged output

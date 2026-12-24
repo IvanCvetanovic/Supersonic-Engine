@@ -5451,33 +5451,54 @@ which it does not. `SetGameMode` changes what `BuildUI` submits, nothing more.
 
 #### What packaging actually is
 
-`GamePackager::PackageStandaloneGame` copies the running executable — located
-through `ExecutablePath()` rather than guessed from a build layout — into the
-folder it is given, copies the shared libraries beside it, copies the asset trees
-and writes the manifest. Library copies whose stem contains `.loaded` are
-skipped: hot reload works by loading numbered copies of the script plugin, so a
-build tree accumulates `GameScripts.loaded1.dll` and friends, and shipping those
-puts a stale copy of the game's scripts in the release folder.
+It is a copy, not a build. `GamePackager::Package(const PackageOptions&)` (`src/editor/GamePackager.hpp`) puts the program, the shared
+libraries beside it, the chosen asset trees, the files the manifest names and a `game.manifest` into an output folder, and returns a
+`PackageReport`: `Packaged`, `Partial` (some file could not be written; it is named) or `Refused` (nothing was written), with every
+file's path, size and content hash. Libraries whose name holds `.loaded` are skipped: hot reload works by loading numbered copies of the
+script plugin, so a build tree gathers `GameScripts.loaded1.dll` and friends, and shipping them would put a stale copy of the game's
+scripts in the release.
 
-It is a copy, not a build. What that costs:
+Three callers use it.
 
-- **The shipped binary is the editor.** ImGui, the dockspace, the inspector, the
-  content browser and the packager itself are still linked into it. The branch in
-  `BuildUI` is the only thing that stops them being drawn, and a boolean in a
-  text file beside the executable is the only thing that sets that branch.
-- **`StartupScene` is hardcoded** in the packager to
-  `assets/scenes/MainScene.scene`, rather than being the scene currently open.
-  The output folder is a parameter, but its one caller — the File menu's
-  *Package Standalone Game* — always passes `dist/GameRelease`. The `Title` is
-  just that folder's name.
-- **A missing asset tree is not a failure.** `copyTreeIfPresent` appends a note
-  to the result message and returns success. The list — shaders, scenes,
-  textures, models, materials, audio, prefabs, branding — is explicit because a
-  packaged game once started with no textures, no models, no audio, no materials
-  and no prefabs, every one of which a scene file names by path and expects to
-  find.
-- **A failed library copy is discarded.** The error code is cleared inside the
-  loop, so a game missing a runtime library still reports that it packaged.
+- **File > Package Standalone Game** is `PackageStandaloneGame("dist/GameRelease", <open scene>)`, not strict: the running program and
+  the libraries beside it, ten trees (shaders, scenes, textures, models, materials, audio, prefabs, branding, input, fonts),
+  `cache/gltf`, the UI font table and its faces, and a manifest with the folder's name as `Title` and the open scene as `StartupScene`
+  (the hardcoded `MainScene` only when no scene is open). A tree that is not there is noted and skipped, and a file that will not copy
+  is a note: the same as it always was.
+- **Export presets** (X5) are `export_presets.json` at the project root, read strictly (`core/ExportPreset.hpp`: an unknown or repeated
+  key or a wrong type is an error naming the preset and the key, and a broken file is never written over). *File > Export...* lists
+  them; `editor/ExportRunner` turns one into options and runs it **strict**. A preset chooses the output folder, another program and
+  its libraries, the scene, the window, the input map, the UI font table, the trees, the files to leave out (`*`, `?`, `**`), whether a
+  manifest is written and whether a missing tree is an error.
+- **`SupersonicEngine --package <dir>`** (S33, `editor/ExportCommand`) is the same strict export from a command line, with no window and
+  no Vulkan instance: its own grammar (a line with `--package` takes `--preset`, `--package-scene` and `--help` and nothing else),
+  one JSON line on stdout, and an exit status of 0 packaged, 1 partial or 2 refused. There is no open scene, so one must be named.
+
+**The licence texts** (S33). Every package, one-click included, gets `licenses/`: `LICENSE`, `THIRD_PARTY_LICENSES.md` and the files of
+`licences/` (held to their sources by `tools/verify-notices.sh`). They come from the engine checkout the build names
+(`ConfiguredAssetRoot()`), else the project root, and only from a folder holding `licences/index.tsv`, so that a game's own `LICENSE`
+is never shipped as the engine's; no such folder, or a file the index names that is missing, makes the package partial. No exclude
+removes them; `"Notices": false` in a preset leaves them out.
+
+A strict export is planned whole before the first byte is written, and refused, leaving the disk as it was, when: the program does not
+exist; the output cannot be made, is the project root, is inside `assets/`, `src/` or `cache/gltf`, or is the folder the program or
+its libraries come from; the output holds files and no listing this engine wrote; what the manifest names is not among the files to be
+packaged (a startup scene left out by an exclude, one outside the chosen trees); `assets/shaders` ships nothing; or `RequireTrees` is
+set and a tree is missing.
+
+**The listing and the clean-up.** A strict export writes `package.manifest.json` in the output: the files it wrote, with sizes and
+hashes, and `Complete`. It is written with `Complete: false` before the first file and `Complete: true` after the last, so an export
+that stopped half way says so. The next export removes what the last listing names and this one does not ship, before copying, and
+never anything it did not write itself: a file somebody added beside the game stays, a link is never followed, and a listed path
+that is not a plain relative one is ignored. Two exports of one unchanged project give identical folders.
+
+What the copy costs:
+
+- **The shipped binary is the editor.** ImGui, the dockspace, the inspector, the content browser and the packager itself are still
+  linked into it. The branch in `BuildUI` is the only thing that stops them being drawn, and a boolean in a text file beside the
+  executable is the only thing that sets that branch. A player program without them is a separate item (S34).
+- **A plain (not strict) package reports a failed copy only in its message**, and an export for another platform needs that platform's
+  program named in the preset: nothing here cross-compiles.
 
 #### Two anchors that do not agree
 

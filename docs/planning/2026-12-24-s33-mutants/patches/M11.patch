@@ -1,0 +1,11 @@
+--- a/src/editor/ExportRunner.cpp
++++ b/src/editor/ExportRunner.cpp
+@@ -60,7 +60,7 @@
+         return false;
+     }
+     try {
+-        out.strict = true;
++        out.strict = false;
+         out.projectRoot = projectRoot;
+         out.outputFolder = ExportPathFromUtf8(preset.output);
+         out.executable = ExportPathFromUtf8(preset.executable);

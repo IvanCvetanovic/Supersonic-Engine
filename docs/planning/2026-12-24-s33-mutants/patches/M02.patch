@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -338,7 +338,7 @@
+         if (!line.empty() && line.front() != '#') listed.insert(line.substr(0, line.find('\t')));
+     }
+     for (const std::string& name : listed) {
+-        if (!fs::is_regular_file(from / "licences" / ExportPathFromUtf8(name), ec)) missing("licences/" + name);
++        if (name.empty()) missing(name);
+     }
+ 
+     for (const char* top : {"LICENSE", "THIRD_PARTY_LICENSES.md"}) {

@@ -137,7 +137,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-104 suites. Rather than repeat the list here - the copy that used to
+105 suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -169,7 +169,7 @@ not use `TEST_MAIN` (the editor, a game's own `main`) still shows the dialog. Th
 sanitizer build compiles with `-D_GLIBCXX_ASSERTIONS` for the same reason: an out-of-range
 subscript is an abort there too, not silence.
 
-Beside those, `test_simdriver`, `test_hotreload`, `test_inputmap`, `test_json`, `test_netsock`, `test_netproof`, `test_savegame` and `test_userdata` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree (`test_activation` was one more until S10: its leg that watches a switched-off source's voice stop now runs on a headless audio engine, so it passes on a machine with no sound card, and keeps `SKIP_RETURN_CODE 77` for a leg that cannot run): `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none; `test_savegame` too, for its camera-demo case), `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs), `test_userdata` where a fault it injects cannot be made (its own header says which), and `test_inputmap`, `test_json` and `test_savegame` on a machine with no locale whose decimal point is a comma (the leg of each that shows its writer or reader says a point whatever the locale says: `localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8` and `LOCPATH=<dir>` make one without installing anything). `test_netsock` and `test_netproof` where no UDP socket can be had on 127.0.0.1 or the loopback does not carry a datagram (a network namespace with it down; each says so on its own `NOT CHECKED` line, and a leg that needs the socket is the only one skipped). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
+Beside those, `test_simdriver`, `test_hotreload`, `test_inputmap`, `test_json`, `test_netsock`, `test_netproof`, `test_savegame`, `test_userdata`, `test_packaging` and `test_exportpreset` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree (`test_activation` was one more until S10: its leg that watches a switched-off source's voice stop now runs on a headless audio engine, so it passes on a machine with no sound card, and keeps `SKIP_RETURN_CODE 77` for a leg that cannot run): `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none; `test_savegame` too, for its camera-demo case), `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs), `test_userdata` where a fault it injects cannot be made (its own header says which), `test_packaging` and `test_exportpreset` where a symlink cannot be made (Windows without Developer Mode), and `test_inputmap`, `test_json` and `test_savegame` on a machine with no locale whose decimal point is a comma (the leg of each that shows its writer or reader says a point whatever the locale says: `localedef -i de_DE -f UTF-8 <dir>/de_DE.UTF-8` and `LOCPATH=<dir>` make one without installing anything). `test_netsock` and `test_netproof` where no UDP socket can be had on 127.0.0.1 or the loopback does not carry a datagram (a network namespace with it down; each says so on its own `NOT CHECKED` line, and a leg that needs the socket is the only one skipped). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
 
 Two more tests are listed beside them and are not suites. `test_shaderlock` holds the shader build path's tool to what it
 promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderlock_test.cmake`, that needs neither a GPU
@@ -513,6 +513,25 @@ read or whose face file is missing stops at startup naming it; the editor logs i
 and `ui_text.scene` are the run above: subsets of DejaVu Sans Bold and IPAGothic (`THIRD_PARTY_LICENSES.md`), so Arabic there is drawn unjoined and left to right until the engine shapes it.
 `tools/verify-ui-fonts.sh --exe build-check/release/SupersonicEngine` runs that scene through the real app seven ways (with the table twice and the same picture, without it and a different one, by the manifest key, a game whose table or face file is missing stopping at startup naming it, the editor logging and going on) with controls that must fail; `tools/check.sh frames` runs it.
 
+### Exporting a game: `export_presets.json` (X5)
+
+*File > Export...* in the editor runs a preset of `export_presets.json`, a file at the project root that a game commits (the
+dialog writes a default one when there is none). A preset names its output folder and may set the program and library folder, the
+startup scene, title, window, input map, UI font table, asset trees, excludes and whether a missing tree is an error. The export
+is strict: it is refused, writing nothing, when it can see the result would be broken, and it removes what the previous export
+of that folder wrote and this one does not (`ARCHITECTURE.md` section 9). "Package Standalone Game" reads no preset. Every
+package also holds `licenses/`, the engine's licence texts (S33; `"Notices": false` leaves them out of a preset's export).
+
+```bash
+# The same export from a command line, with no window or Vulkan instance (the binary still needs the loader to start).
+./build/SupersonicEngine --package dist/MainGame --package-scene assets/scenes/MainScene.scene
+./build/SupersonicEngine --package dist/Release --preset Release     # export_presets.json in the working directory
+```
+
+A line with `--package` takes `--preset`, `--package-scene` and `--help` and nothing else (any other word is refused). stdout is one JSON
+line (`ok`, `folder`, `files`, `bytes`, `skipped`, `notes`), the reason for a failure also on stderr; exit 0 packaged, 1 partial
+(something was written), 2 refused (nothing was written). Without `--preset` it is the default preset, and needs `--package-scene`.
+
 ### Running with no window, device or audio at all: `--headless`
 
 ```bash
@@ -527,7 +546,7 @@ and `ui_text.scene` are the run above: subsets of DejaVu Sans Bold and IPAGothic
 `--fixed-step` 1/60 unless a step is given, needs `--frames <n>` or `--replay <file>` (nobody is there to close a window), `--record` needs `--frames`, and
 `--window WxH` is accepted and is the virtual view a layer's `ViewportInfo` reports. It is refused, naming both flags, beside `--hidden`, `--fullscreen`,
 `--windowed`, `--screenshot`, `--screenshot-ui`, `--screenshot-every`, `--vulkan-1-0`, `--compact-scene`, `--gpu-timers`, `--debug-labels`, `--debug-draw`,
-`--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused by the parser (`SupersonicEngine`'s `main` runs it first and exits; `SupersonicHeadless` refuses it with exit 2, since it runs a scene). It prints no `[Profiler]`, `[Counts]`,
+`--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused by the parser (`SupersonicEngine`'s `main` runs the import on a line that parses and exits, so `--headless --import-assets` with no `--frames` or `--replay` is the usage error, exit 2; `SupersonicHeadless` refuses it with exit 2, since it runs a scene). It prints no `[Profiler]`, `[Counts]`,
 `[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its animators and particles do not run, so its exact counts would
 not hold).
 
@@ -600,9 +619,10 @@ CLAIMED, taken once on the first recorded tick, not the root a game derived from
 
 ```bash
 tools/check.sh                # docs, shaders, build + every suite
-tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables and the tick's twenty step names (tools/verify-tick-steps.sh)
+tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables, the tick's twenty step names (tools/verify-tick-steps.sh) and the third-party notices (tools/verify-notices.sh)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
-tools/check.sh --help         # all of them: tsan, tidy, options, terrain, mingw, all
+tools/check.sh --help         # all of them: tsan, tidy, options, terrain, mingw, package, all
+tools/check.sh package        # the engine's own project packaged by `SupersonicEngine --package` (S33, tools/verify-package.sh): refusals that write nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run from an empty folder (NOT CHECKED without a display), with controls that must fail
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them), and the decode cache's windowed path (`tools/verify-prefetch-host.sh`, X4, below)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject

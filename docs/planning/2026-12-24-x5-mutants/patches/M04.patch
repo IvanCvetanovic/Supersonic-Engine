@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -258,7 +258,7 @@
+     if (fs::is_directory(out, ec) && !fs::is_empty(out, ec)) {
+         const Previous found = readPreviousExport(out, previous);
+         if (found == Previous::Newer) return ExportPathToUtf8(out / kPackageManifest) + " was written by a newer engine";
+-        if (found == Previous::NotOurs) {
++        if (false) {
+             return ExportPathToUtf8(out) + " is not empty and holds no package.manifest.json of ours: delete it or choose another folder";
+         }
+     }

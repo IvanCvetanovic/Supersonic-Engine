@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -405,7 +405,7 @@
+     for (Group& group : groups) {
+         std::erase_if(group.files, [&](const Item& item) {
+             return std::any_of(options.excludes.begin(), options.excludes.end(),
+-                               [&](const std::string& pattern) { return MatchExportPattern(pattern, item.to); });
++                               [&](const std::string& pattern) { return false && MatchExportPattern(pattern, item.to); });
+         });
+         // A named file a tree already holds is copied once.
+         std::erase_if(group.files, [&](const Item& item) { return !planned.insert(item.to).second; });

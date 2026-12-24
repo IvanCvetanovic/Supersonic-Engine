@@ -176,9 +176,9 @@ const char* LaunchOptions::Usage() {
            "                  --window WxH is the virtual view. Refused beside --hidden, --fullscreen,\n"
            "                  --windowed, --screenshot, --screenshot-ui, --screenshot-every, --vulkan-1-0,\n"
            "                  --compact-scene, --gpu-timers, --debug-labels, --debug-draw, --present,\n"
-           "                  --max-fps and --cursor-mode; --import-assets is not refused: it runs first\n"
-           "                  and exits. SupersonicHeadless links no Vulkan loader; SupersonicEngine\n"
-           "                  --headless needs one to start\n"
+           "                  --max-fps and --cursor-mode; --import-assets is not refused: the import runs\n"
+           "                  and the program exits. SupersonicHeadless links no Vulkan loader;\n"
+           "                  SupersonicEngine --headless needs one to start\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
            "                  writing a .meta beside each, then exit\n"
            "  --help          print this message\n";

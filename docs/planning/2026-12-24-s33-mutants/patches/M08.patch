@@ -1,0 +1,11 @@
+--- a/src/editor/ExportCommand.cpp
++++ b/src/editor/ExportCommand.cpp
+@@ -113,7 +113,7 @@
+             error = "'" + argument + "' cannot be given with --package";
+             return false;
+         }
+-        if (option->given) {
++        if (false) {
+             error = argument + " is given twice";
+             return false;
+         }

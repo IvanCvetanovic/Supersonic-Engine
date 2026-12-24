@@ -1,0 +1,11 @@
+--- a/src/editor/ExportRunner.cpp
++++ b/src/editor/ExportRunner.cpp
+@@ -76,7 +76,7 @@
+         out.copyLibraries = preset.copyLibraries;
+         out.writeManifest = preset.writeManifest;
+         out.requireTrees = preset.requireTrees;
+-        out.notices = preset.notices;
++        
+         for (const std::string& tree : preset.trees) out.trees.push_back(nativeName(tree));
+         out.excludes = preset.exclude;
+ 

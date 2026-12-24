@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct ImFont;
@@ -49,6 +50,18 @@ bool Define(const std::string& name, const std::vector<std::string>& files);
 // there, is not JSON, has no "Fonts" object, has a face with no name or has a face that is not a non-empty array of strings is refused with the reason, and defines nothing from the
 // part it refused (a face before the bad one is kept: the file is read once and each face is its own thing).
 TableResult LoadTable(const std::string& path);
+
+// What a font table says, read without defining a face: the same file, checks and messages as LoadTable, and the same face files (joined to the table's
+// folder). `hasFonts` false is a file that is not a font table at all; with it true and `ok` false, `faces` holds the ones before the first bad one.
+struct Table {
+    bool ok{false};
+    bool hasFonts{false};
+    std::string message;
+    std::vector<std::pair<std::string, std::vector<std::string>>> faces;
+    // Every file a face names, once each, in the faces' order.
+    std::vector<std::string> Files() const;
+};
+Table ReadTable(const std::string& path);
 
 // Builds every queued face into the current ImGui context. Does nothing without a context. Safe to call every frame (nothing queued: nothing done).
 // A file that cannot be used is logged ONCE, by name, and the face is built from the files that can be; a face with none stays unbuilt and `Resolve` answers nothing

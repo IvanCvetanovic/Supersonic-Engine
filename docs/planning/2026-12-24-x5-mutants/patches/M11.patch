@@ -1,0 +1,13 @@
+--- a/src/core/ExportPreset.cpp
++++ b/src/core/ExportPreset.cpp
+@@ -87,9 +87,7 @@
+ bool readPreset(const Json::Value& object, ExportPreset& preset, std::string& error) {
+     for (const std::string& key : object.OrderedKeys()) {
+         if (std::none_of(std::begin(kPresetKeys), std::end(kPresetKeys), [&](const char* known) { return key == known; })) {
+-            error = "unknown key \"" + key + "\"";
+-            return false;
+-        }
++                    }
+     }
+ 
+     // A value of the wrong type is an error here: AsString, AsNumber and AsBool answer their fallback for one, silently.

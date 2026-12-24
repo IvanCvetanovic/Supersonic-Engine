@@ -132,8 +132,8 @@ struct LaunchOptions {
     // stalled or ended short) or 2 (it never ran or died). It implies --fixed-step 1/60 unless a step is given, in either order. It is
     // refused beside every flag that asks for a window, a device, a capture or the present path (Parse says which, naming both flags),
     // needs --frames or --replay (nobody is there to close a window), and --record needs --frames. `--window WxH` is accepted and is the
-    // size of the virtual view a layer's ViewportInfo reports; `--import-assets` is not refused: main() runs it before anything else and
-    // exits, as it does beside every flag it ignores.
+    // size of the virtual view a layer's ViewportInfo reports; `--import-assets` is not refused: main() runs it, on a line that parses,
+    // before anything else and exits, as it does beside every flag it ignores (without --frames or --replay the line does not parse).
     //
     // A SupersonicApp REFUSES it (AppRefusal, below) by throwing from its constructor: a program that constructs one has a window.
     bool headless = false;

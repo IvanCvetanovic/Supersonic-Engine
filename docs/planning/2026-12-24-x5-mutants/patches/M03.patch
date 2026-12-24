@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -249,7 +249,7 @@
+ 
+     if (isWithin(out, root, true)) return where + " is the project root";
+     for (const char* source : {"assets", "src", "cache/gltf"}) {
+-        if (isWithin(out, root / source, false)) return where + " is inside the project's " + source + "/";
++        if (isWithin(out, root / source, true)) return where + " is inside the project's " + source + "/";
+     }
+     const fs::path programFolder = executable.parent_path().empty() ? fs::path(".") : executable.parent_path();
+     if (isWithin(out, programFolder, true)) return where + " is the program's own folder";

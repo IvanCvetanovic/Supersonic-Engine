@@ -47,6 +47,9 @@
 #                                 and the UI font table through the real app (S13: tools/verify-ui-fonts.sh: loaded, built into a real atlas, drawn, a game that lost its fonts stopped),
 #                                 and the decode cache's windowed path (X4: tools/verify-prefetch-host.sh: a level prepared in the window and a level not prepared, the cache's
 #                                 line, and the same last frame, with controls)
+#   tools/check.sh package        the engine's own project packaged by `SupersonicEngine --package` in a scratch copy (S33, tools/verify-package.sh): refusals that write
+#                                 nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run
+#                                 from an empty folder (NOT CHECKED without a display, a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1), with controls that must fail
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
@@ -488,9 +491,20 @@ EXTERNAL
         fail=1
     fi
 
+    # The third-party notices (S33): licences/ is what a package ships, so each file there is held to the lines of the source licences/index.tsv names, and the
+    # list in THIRD_PARTY_LICENSES.md to both. Its own controls run with it. Plain bash, awk, sed and grep.
+    if ! bash tools/verify-notices.sh; then
+        fail_msg licences/index.tsv "licences/ and THIRD_PARTY_LICENSES.md disagree with their sources (the lines above say where)"
+        fail=1
+    fi
+    if ! bash tools/verify-notices.sh --selftest; then
+        fail_msg tools/verify-notices.sh "a control of the notices check is broken (the lines above say which)"
+        fail=1
+    fi
+
     if [ "$fail" -eq 0 ]; then
         # Say only what ran: the last line must not claim a check agreed when the check for it did not run.
-        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths" "the tick's step names")
+        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths" "the tick's step names" "the third-party notices")
         local missing=""
         if [ "$pin_checked" -eq 1 ]; then agreed+=("the shader pin"); else missing="the shader pin was NOT checked: no cmake"; fi
         if [ "$golden_checked" -eq 1 ]; then agreed+=("the golden tables"); else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi
@@ -865,6 +879,18 @@ check_frames() {
         0)  ;;
         77) echo "frames: the decode cache's windowed path is NOT CHECKED (above). This is not a pass."
             if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$code" ;;
+    esac
+}
+
+check_package() {
+    step "package: the command line packages the engine's own project, and the packaged game runs from an empty folder"
+    build_release_tree
+    local code=0
+    bash tools/verify-package.sh --exe "$BUILD_ROOT/release/SupersonicEngine" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "package: the launch is NOT CHECKED (above). This is not a pass." ;;
         *)  return "$code" ;;
     esac
 }
@@ -1577,6 +1603,7 @@ run() {
         headless) check_headless ;;
         corpus)  check_corpus ;;
         frames)  check_frames ;;
+        package) check_package ;;
         device)  check_device ;;
         validation) check_validation ;;
         fixtures)   check_fixtures ;;
@@ -1585,9 +1612,9 @@ run() {
         net)        check_net ;;
         terrain)    check_terrain ;;
         mingw)      check_mingw ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain mingw; do run "$s"; done ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames package device validation fixtures speed bench net terrain mingw; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain mingw all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames package device validation fixtures speed bench net terrain mingw all)" >&2; return 2 ;;
     esac
 }
 

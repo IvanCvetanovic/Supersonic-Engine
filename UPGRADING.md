@@ -92,6 +92,56 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### `SupersonicEngine --package <dir>`: a package from a command line (`editor/ExportCommand`)    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Compile (additive: `src/editor/ExportCommand.{hpp,cpp}`, compiled into `SupersonicCore`, the library a game links; an archive member nothing references, and only the editor program's `main` references it), Behaviour (the editor program's command line only: a new flag; `--help` prints its usage too).
+Changed:    A line with `--package` packages the project in the working directory (`--preset <name>`, `--package-scene <scene>`) with no window or Vulkan instance, printing one JSON line and exiting 0 packaged, 1 partial or 2 refused. A game's `LaunchOptions` does not know the flag and refuses it as before.
+Affects:    Neither game builds the editor program (read from the engine, not run).
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none (additive).
+Verified:   `test_exportpreset` and `tools/check.sh package`; no game suite run.
+
+### A package holds `licenses/`: the engine's licence texts (`PackageOptions::{notices, noticesRoot}`, the preset key `"Notices"`)    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Behaviour (the packager), Compile (additive: two members of `PackageOptions`, one of `ExportPreset`).
+Changed:    "Package Standalone Game" and every preset export now write `licenses/` beside the program: `LICENSE`, `THIRD_PARTY_LICENSES.md` and the files of `licences/`, taken from the engine checkout the build names (`SUPERSONIC_ASSET_ROOT`), else the project root, and only from a folder with `licences/index.tsv`. A package that cannot find them, or misses a file the index names, is **partial** (the status bar says so and why), where the one-click used to report success.
+Affects:    A tool that compares a package's file list; a project that packages from a build with no engine checkout named and no `licences/` of its own. Neither game uses the packager (read from the engine, not run).
+To do:      Nothing in a game built the documented way (`add_subdirectory(engine)` names the checkout).
+Fallout:    None in the engine.
+Migrator:   none.
+Switch:     `"Notices": false` in a preset; the one-click has none.
+Verified:   `test_packaging`, `test_exportpreset`; no game suite run.
+
+### `--import-assets` runs only on a command line that parses    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Behaviour (`SupersonicEngine`'s command line only).
+Changed:    The engine used to run the import before it looked at whether the line parsed, so `--import-assets --bogus` imported and exited 0 without a word about `--bogus`. A refused line now prints the error and exits 1 (2 with `--headless` among the arguments) and writes nothing. So `--headless --import-assets` with no `--frames` and no `--replay`, which the parser always refused, is now that usage error.
+Affects:    A script that passed `--import-assets` with another flag the program does not accept, or `--headless --import-assets` alone. Neither game builds the editor program (read from the engine, not run).
+To do:      Remove the word the error names.
+Fallout:    None in the engine.
+Migrator:   none.
+Switch:     none.
+Verified:   `tools/verify-package.sh`, `test_launchoptions`; no game suite run.
+
+### The third-party notices travel as files: `licences/`, two rows in `THIRD_PARTY_LICENSES.md`, tinygltf's version    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Build (additive).
+Changed:    New folder `licences/`: the texts of what is compiled into the engine, each held to the lines of its source by `licences/index.tsv` and `tools/verify-notices.sh` (part of `tools/check.sh docs`). `THIRD_PARTY_LICENSES.md` gains the rows "Android NDK" and "MoltenVK", tinygltf's version, and names nlohmann/json, Hedley, the Wayland protocol files and the MinGW headers in its text.
+Affects:    Penumbra copies `engine/THIRD_PARTY_LICENSES.md` into its package, so that file's text changes; adding `engine/licences` to its three packaging scripts is where its missing texts would close. Magic Portals' `tools/ci/test_notice.py` requires every `| [Name](` row of the engine's list in its `NOTICE.md`: the two new names are in its table by the plan item's reading. Neither game is on this machine; not run.
+To do:      Magic Portals: run `tools/ci/test_notice.py` at the new pin.
+Fallout:    None in the engine.
+Migrator:   none.
+Switch:     none.
+Verified:   `tools/verify-notices.sh` and its selftest; no game suite run. Nothing here says the texts are legally sufficient.
+
+### Export presets: a new file, a new packager entry point, `File > Export...` (`export_presets.json`, `core/ExportPreset.hpp`, `PackageOptions`, `PackageReport`, `GamePackager::Package`, `UIFonts::ReadTable`)    the X5 commits recorded in the tracker row, 24 December 2026
+Level:      Data (a new, optional file `export_presets.json` and a new file an export writes in its output, `package.manifest.json`), Build (three new translation units of `SupersonicCore`, the library a game links: `src/editor/ExportRunner.cpp`, `src/editor/ExportDialog.cpp` and `src/core/ExportPreset.cpp`; a game that runs `SupersonicApp` links the first two, through the editor layer the app holds, as it already linked the packager; a new suite, `test_exportpreset`), Compile (additive only).
+Changed:    A project may describe its exports in `export_presets.json`; *File > Export...* runs one, strictly (refused, with nothing written, when the result would be broken) and removes what the last export of that folder wrote and this one does not. `GamePackager` gains `Package(const PackageOptions&)`; `PackageStandaloneGame` keeps its signature and ships exactly what it shipped. `UIFonts::ReadTable` reads a font table without defining its faces.
+Affects:    No game on this machine (Penumbra and Magic Portals are not here); read from the engine, not run. Nothing that exists changes behaviour: "Package Standalone Game" writes the same folder.
+To do:      Nothing. A game that wants repeatable exports commits an `export_presets.json` (the dialog's "Create default preset" writes a start).
+Fallout:    None: no pinned value, hash, picture or replay is near this; it is the editor's.
+Migrator:   none.
+Switch:     none (additive).
+Verified:   `test_exportpreset` and `test_packaging`; the dialog drawn headless in the suite and not yet seen by a person (the hand-off); no game suite run.
+
 ### The physics debug view no longer counts as a step of the heightfield cache (`HeightfieldCache::{View, TrimViews, ViewedCount}`, `DebugDraw::EmitColliders`, `DebugDraw::EmitColliderOf`, `DebugDraw::Emit`)    7340355, 8ff174a    23 December 2026
 Level:      Behaviour (only while the debug view is drawn over a scene with a heightfield collider, and only in the cache's memory and rebuild counts: no surface, no hash, no picture and no replay moves).
 Changed:    `HeightfieldCache::Trim` lets go, past its caps (32 grids or 128 MiB), of the grids nobody asked for since the `Trim` before it. The debug view called `Trim` and `Get` once a frame, so a frame with it on was a step of the solver's: over the caps, grids the step before had asked for and the view had not were built again (about 160 ms each for a 2049 x 2049 map), and a grid the view showed stayed after the solver stopped asking for it. The view now asks through `View`, which returns a grid the solver holds without stamping it and otherwise keeps it in a set of the view's own, trimmed by `TrimViews` under the same caps. `Trim` is as it was. Since the view no longer calls `Trim`, `TrimViews` also lets go of decoded pictures: past 8, those nobody (solver, state hash, mesh sync, view) asked for in either of the two view passes before (in edit mode nothing else would, and every file a Source field passed through would stay). It keeps what was looked at in either of the two passes before for grids too, because the debug view and the Collider tool can both run in one frame; with both on and more than 32 terrains the old code, and the first version of `TrimViews`, rebuilt every grid the tool did not show on every frame.

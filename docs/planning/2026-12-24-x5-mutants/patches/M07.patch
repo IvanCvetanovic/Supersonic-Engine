@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -435,7 +435,7 @@
+             if (name.empty() || planned.count(nameOf(name)) != 0) continue;
+             return refuse(report, std::string("the ") + what + " " + name + " is not among the files to be packaged", {});
+         }
+-        if (std::none_of(planned.begin(), planned.end(), [](const std::string& path) { return path.rfind("assets/shaders/", 0) == 0; })) {
++        if (std::none_of(planned.begin(), planned.end(), [](const std::string& path) { return !path.empty(); })) {
+             return refuse(report, "nothing would be written under assets/shaders/, without which the packaged program does not take the folder for its own",
+                           {});
+         }

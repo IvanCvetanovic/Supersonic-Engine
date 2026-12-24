@@ -17,6 +17,7 @@
 
 #include "TestHarness.hpp"
 #include "core/AssetWatcher.hpp"
+#include "core/ExportPreset.hpp"
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
 #include "core/InputNames.hpp"
@@ -25,6 +26,7 @@
 #include "editor/InputMapPanel.hpp"
 #include "imgui.h"
 
+#include <algorithm>
 #include <chrono>
 #include <clocale>
 #include <cmath>
@@ -35,6 +37,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -966,17 +969,17 @@ static void testAnAppliedMapDrivesTheAxesLikeTheBindCallsDo() {
 }
 
 // A packaged game is the folders of assets/ the packager lists: a map the manifest names lives in assets/input, so a folder
-// list that forgot it would ship a game whose map is missing. Read from the source because the packager's copy needs a built
-// engine and an output folder; this holds the one line.
+// list that forgot it would ship a game whose map is missing. The list is kDefaultExportTrees, one for the packager and the
+// export preset; that the packager takes it when told no trees is read from the source, because its copy needs a built
+// engine and an output folder (test_packaging holds the files a package really gets).
 static void testThePackagerCopiesTheInputFolder() {
+    CHECK_MSG(std::any_of(std::begin(kDefaultExportTrees), std::end(kDefaultExportTrees),
+                          [](const char* tree) { return std::string(tree) == "input"; }),
+              "the packager's list of asset folders names input, where a manifest's InputMap lives");
     const std::string packager = readFile("src/editor/GamePackager.cpp");
     CHECK_MSG(!packager.empty(), "src/editor/GamePackager.cpp is read from the repository root");
-    // The list's tail is read as a whole, not as one fixed string: another card's folder (fonts, S13) is appended after this one's.
-    const size_t listStart = packager.find("\"prefabs\", \"branding\"");
-    const size_t listEnd = listStart == std::string::npos ? std::string::npos : packager.find('}', listStart);
-    CHECK_MSG(listStart != std::string::npos && listEnd != std::string::npos, "the packager's list of asset folders is found");
-    CHECK_MSG(listEnd != std::string::npos && packager.substr(listStart, listEnd - listStart).find("\"input\"") != std::string::npos,
-              "the packager's list of asset folders names input, where a manifest's InputMap lives");
+    CHECK_MSG(packager.find("std::begin(kDefaultExportTrees), std::end(kDefaultExportTrees)") != std::string::npos,
+              "with no trees named, the packager copies that list");
 }
 
 // ---- Rebinding (stage C) ------------------------------------------------------------------------------------------

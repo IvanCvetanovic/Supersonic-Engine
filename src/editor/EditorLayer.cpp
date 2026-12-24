@@ -688,6 +688,9 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 }
             }
             ImGui::Separator();
+            if (ImGui::MenuItem("Export...")) {
+                m_exportDialog.Open();
+            }
             if (ImGui::MenuItem("Package Standalone Game")) {
                 const auto result = GamePackager::PackageStandaloneGame(
                     "dist/GameRelease", m_sceneManager->CurrentPath());
@@ -1651,6 +1654,13 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
+    }
+
+    // Export (X5): a preset of export_presets.json, run over the open scene. What happened goes to the status line.
+    {
+        bool exportError = false;
+        const std::string said = m_exportDialog.OnImGuiRender(m_sceneManager ? m_sceneManager->CurrentPath() : std::string(), exportError);
+        if (!said.empty()) SetStatus(said, exportError);
     }
 
     // Import Tiled Map (S35). A path to a Tiled JSON map, relative to the project root; the tilesets and images it names are looked for beside it. The importer is the only
