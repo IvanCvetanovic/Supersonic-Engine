@@ -5814,6 +5814,18 @@ as with a device: `Play` returns a real voice, `IsVoicePlaying` turns false, `Re
 and reads no clock, so what it renders is bit-reproducible; it is how `test_audio` and `test_audiospatial` hold voice-level
 behaviour on a machine with no sound card, and what `--no-audio` gives a hidden capture on a desk somebody is using.
 
+**What is measured, and where (S34).** The mixer is where the numbers are, since every backend pulls from it: the peak and RMS of the
+last block after the clamp and the highest peak so far (`meterLocked`, reading only), the blocks, frames and time of `Mix` (the clock is read
+before the lock is waited for, so a block the game thread made wait costs what it waited), and the voices and groups. `AudioMixer::TrySnapshot`
+reads them **without ever waiting for the audio thread**: it makes room for the rows, `try_lock`s, and answers false when a block is being
+mixed; `AudioEngine::Diagnostics()` then returns its last whole answer with `stale` set (before the first one, only the facts that need no
+lock). Each backend adds what it knows of its stream in `streamHealth`: headless, the blocks pumped; ALSA, callbacks, frames, underruns
+(`-EPIPE`, counted before the recover) and `snd_pcm_delay`'s latency; XAudio2, submissions, buffers that ran dry, and the engine's own glitch
+count and latency (written from the documentation, not built); AAudio and CoreAudio, only their callbacks and frames. The surfaces are
+`--audio-stats`, the perf overlay, report and log line (once a voice has played; made at most once a second) and the editor's SOUND section
+(ten times a second, only while it is open). None of it is state: nothing is hashed or recorded, and a run that asks reads the same
+samples as one that does not.
+
 **The Android sound across a minimise.** Reported on 2026-11-08 (an Android 17
 phone): "when I minimize the app and come back to it, it loses the sound". The
 cause is NOT CONFIRMED; the pause and the restart of the stream were only ever

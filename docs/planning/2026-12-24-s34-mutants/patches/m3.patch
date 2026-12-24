@@ -1,0 +1,12 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 5587923..48fcdc8 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -924,7 +924,6 @@ void AudioMixer::costLocked(uint64_t began, ClockFn clock, size_t frames) {
+     ++m_cost.blocks;
+     m_cost.frames += frames;
+     m_cost.lastNanos = nanos;
+-    m_cost.maxNanos = std::max(m_cost.maxNanos, nanos);
+     m_cost.totalNanos += nanos;
+ }
+ 

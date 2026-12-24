@@ -1,0 +1,13 @@
+diff --git a/src/core/PerfOverlay.cpp b/src/core/PerfOverlay.cpp
+index 8abb6fe..345e876 100644
+--- a/src/core/PerfOverlay.cpp
++++ b/src/core/PerfOverlay.cpp
+@@ -156,7 +156,7 @@ std::string PerfOverlay::BuildReport(const Environment& environment) const {
+         for (const std::string& line : m_recentLines) report += line + "\n";
+     }
+     // Last, so that a report without sound is the report it always was.
+-    if (!environment.audio.empty()) {
++    if (true) {
+         report += "\nSound:\n";
+         for (const std::string& line : environment.audio) report += "  " + line + "\n";
+     }

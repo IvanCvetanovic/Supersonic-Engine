@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 5587923..d8abf6d 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -874,7 +874,7 @@ bool AudioMixer::TrySnapshot(AudioMixerSnapshot& out) const {
+         row.group = voice.group;
+         row.priority = voice.priority;
+         row.loop = voice.loop;
+-        row.paused = voice.pause.to == 0.0f || m_groupPause[voice.group].to == 0.0f || m_groupPause[AudioGroups::Master].to == 0.0f;
++        row.paused = voice.pause.to == 0.0f;
+         row.isVirtual = voice.capHeld || targetGain(voice) <= 0.0f;
+         row.volume = currentVolume(voice);
+         row.left = voice.left.now();

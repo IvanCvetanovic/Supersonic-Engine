@@ -500,6 +500,14 @@ A game's own executable built as a console program - a port's - is launched
 the same way.
 
 ```bash
+# What the sound did: an [Audio] block at the end of a --frames run (backend, voices, master peak and RMS, mix time, stream counters).
+./build/Debug/SupersonicEngine.exe --hidden --frames 600 --fixed-step --scene assets/scenes/MainScene.scene --audio-stats
+```
+
+`--audio-stats` (S34) is refused beside `--headless`, which has no audio. With `--no-audio` the block says `backend headless`, so it is a
+check of the plumbing and not of a device; `tools/verify-no-audio.sh` holds that. Without the flag nothing new is printed.
+
+```bash
 # The UI's named font faces (S13): a table of faces, each a list of font files, merged so a later file fills in what an earlier one lacks.
 ./build/Debug/SupersonicEngine.exe --hidden --frames 12 --fixed-step --window 1280x720 --fonts tests/fixtures/ui/fonts.json \
     --scene tests/fixtures/ui/ui_text.scene --screenshot-ui shot_ui.png

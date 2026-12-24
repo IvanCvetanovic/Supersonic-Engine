@@ -3330,3 +3330,17 @@ Built in the cloud on 24 December 2026 from three lanes and one fix found by the
 
 HS15 and HP17 are now "in review" as covered by HU17's gates; they can move to done when the HU17 handoff has been run on a Windows laptop (Phase 12).
 
+
+### Round B (lane b3: audio diagnostics and runtime snapshots), on branch `cloud/b3`
+
+Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 December 2026. They add to the rows above and replace none. The commands and what the cloud already ran are in
+[2026-12-24-s34-local-handoff.md](2026-12-24-s34-local-handoff.md).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | B3.01 S34: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_audio`, `test_mixer`, `test_gameruntime`, `test_launchoptions` | No warning, 0 failures (the XAudio2 counters compile for the first time) |
+| [ ] | PC | person | B3.02 S34: `SupersonicEngine --frames 600 --scene assets/scenes/MainScene.scene --audio-stats` | `backend xaudio2`, 1 voice, underruns 0, latency tens of ms, mix max far under 10 ms, no click or gap in the sound |
+| [ ] | PC | person | B3.03 S34: the editor on MainScene in Play, Engine Statistics, SOUND header | It opens by itself once a sound has played; meters follow the sound; the tables are readable; say whether it should be a panel of its own |
+| [ ] | Linux laptop with a sound card | agent and person | B3.04 S34: B3.02's command | `backend alsa`, latency about 0.1 s, underruns 0 at rest (note any while a heavy scene loads) |
+| [ ] | Android phone, a game build | person | B3.05 S34: perf overlay on, play a sound, Share | Sound lines in the overlay and the report; callbacks grow between two shares |
+| [ ] | Mac or iPhone | agent | B3.06 S34: build and run with the overlay on | It compiles (CoreAudio's counters have never been compiled) and callbacks grow |

@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 5587923..b0a7cf1 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -957,8 +957,6 @@ void AudioMixer::Mix(float* out, size_t frames) {
+     m_framesRendered += frames;
+ 
+     if (m_voices.empty()) {
+-        // The buffer is silence, and the meter says this block and not the last one.
+-        meterLocked(out, frames);
+         costLocked(began, clock, frames);
+         return;
+     }
