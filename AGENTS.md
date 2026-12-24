@@ -2,6 +2,8 @@
 
 Exact commands for building, testing and running **Supersonic Engine**.
 
+**An agent on the owner's own machines starts at [LOCAL_AGENT.md](LOCAL_AGENT.md).**
+
 ## Requirements
 
 - **Compiler**: C++20 (MSVC 2022, GCC 11+, Clang 13+). What has actually been
