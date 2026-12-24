@@ -9,17 +9,30 @@ namespace Supersonic {
 
 namespace {
 
+thread_local SubstitutionWatch* t_watch = nullptr;
+
 // The same policy as ComponentCodec's jsonSafe: NaN to zero, and infinity to the
 // largest finite float of its sign.
 template <typename T>
 T finiteOrSubstitute(T value, size_t& replaced) {
     if (std::isfinite(value)) return value;
     ++replaced;
+    NoteSubstitution();
     if (std::isnan(value)) return T(0);
     return std::copysign(static_cast<T>(std::numeric_limits<float>::max()), value);
 }
 
 } // namespace
+
+SubstitutionWatch::SubstitutionWatch() : m_outer(t_watch) { t_watch = this; }
+
+SubstitutionWatch::~SubstitutionWatch() { t_watch = m_outer; }
+
+void NoteSubstitution(const char* field) {
+    if (t_watch == nullptr) return;
+    ++t_watch->m_count;
+    if (field != nullptr && t_watch->m_named.empty()) t_watch->m_named = field;
+}
 
 FiniteNumPut::iter_type FiniteNumPut::do_put(iter_type out, std::ios_base& flags, char fill,
                                              double value) const {

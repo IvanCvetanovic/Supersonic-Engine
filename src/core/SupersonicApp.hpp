@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -234,6 +235,8 @@ private:
     SimCounts m_lastSteppedSimCounts{};
     // What the overlay needs to know about where the numbers are taken: the strings once, the numbers each frame.
     PerfOverlay::Environment m_perfEnv;
+    // When the sound's lines in it are next made (S34): once a second, not once a frame.
+    std::chrono::steady_clock::time_point m_audioReadoutDue{};
     void RefreshPerfEnvironment();
 
     // Real output device. Degrades to a documented no-op where no backend is

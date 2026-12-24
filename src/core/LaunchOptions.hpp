@@ -153,6 +153,10 @@ struct LaunchOptions {
     // GameManifest::gpuTimers. Off, no query pool exists.
     bool gpuTimers = false;
 
+    // --audio-stats: print what the audio engine did (an [Audio] block, core/AudioReadout.hpp) at the end of a --frames run. Off, a
+    // run prints what it always did. Refused beside --headless, which has no audio.
+    bool audioStats = false;
+
     // --debug-labels: name every pass for a capture tool (RenderDoc, Nsight, AGI) with VK_EXT_debug_utils labels, asking the
     // instance for the extension if the loader offers it. The same as GameManifest::debugLabels. Off, the instance asks for
     // nothing the validation layers do not.

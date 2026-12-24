@@ -6322,8 +6322,10 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     };
     const std::string pre = functionText("void SimulationDriver::PreSimulate(bool discard) {");
     CHECK_MSG(!pre.empty(), "SimulationDriver::PreSimulate is found");
-    has(pre, "if (discard) { Input::DiscardPendingTickInput(); } m_p.layers.SyncScene(m_p.registry); ClearFramePaused(); }",
-        "PreSimulate: the discard when told to, then SyncScene, then the paused flag's clear, in the order they stood (M14, X35)");
+    has(pre,
+        "if (discard) { Input::DiscardPendingTickInput(); } m_p.layers.SyncScene(m_p.registry); "
+        "if (m_restored != nullptr) { RuntimeState::ApplyContributors(m_p.registry, *m_restored); m_restored.reset(); } ClearFramePaused(); }",
+        "PreSimulate: the discard when told to, then SyncScene, then a restored checkpoint's contributors (S20R: a deliberate edit of this marker), then the paused flag's clear (M14, X35)");
     const std::string interpolate = functionText("void SimulationDriver::Interpolate() {");
     has(interpolate, "InterpolationSystem::Apply(m_p.registry, m_p.pacer.Alpha()); }", "Interpolate: Apply, handed the pacer's alpha (X39: zero)");
     const std::string layers = functionText("void SimulationDriver::UpdateLayers(float deltaTime) {");
@@ -6335,9 +6337,12 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     has(load,
         "if (!m_p.sceneManager.HasPending()) return; SerializationResult result{}; if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) { applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording); return; } "
         "if (result.ok) { SUPERSONIC_LOG_INFO(\"SupersonicApp\") << result.message; m_p.contactTracker.Clear(); ClearDebugContacts(); UIInput::ResetNavigation(m_p.registry); m_p.recording.NoteSceneLoaded(m_p.registry); } else { "
-        "SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << result.message; } if (m_onSceneLoaded) { m_onSceneLoaded(result); } m_p.pacer.Reset(); applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording); }",
+        "SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << result.message; } if (m_onSceneLoaded) { m_onSceneLoaded(result); } m_p.pacer.Reset(); "
+        "if (std::shared_ptr<const RuntimeState::Block> restored = m_p.sceneManager.TakeRestoredRuntime()) { const RuntimeState::DriverState& driver = RuntimeState::Driver(*restored); "
+        "m_p.contactTracker.Restore(driver.contacts); m_p.pacer.RestoreAccumulator(driver.accumulator); InterpolationSystem::Apply(m_p.registry, RuntimeState::Alpha(*restored)); m_restored = std::move(restored); } "
+        "applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording); }",
         "ApplyPendingSceneLoad: nothing pending and an unapplied request return before anything, a success clears the tracker and the held list and forgets the navigation focus "
-        "(S14, stage 4: a deliberate edit of this marker) and tells the recording session of the load, last of the success branch (S19, step 2: the same), a failure only logs, the hook is called once with the result either way, and the pacer is reset (X46, M19), with the additive loads and unloads asked for beside it applied after it, and alone when no load was due (X4, step 1: a deliberate edit of this marker, neither of them resets anything)");
+        "(S14, stage 4: a deliberate edit of this marker) and tells the recording session of the load, last of the success branch (S19, step 2: the same), a failure only logs, the hook is called once with the result either way, and the pacer is reset (X46, M19), with the additive loads and unloads asked for beside it applied after it, and alone when no load was due (X4, step 1: a deliberate edit of this marker, neither of them resets anything). A restored checkpoint's driver half is put back after that reset (S20R: a deliberate edit of this marker)");
     const std::string close = functionText("void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {");
     has(close,
         "if (!shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_p.registry); } "

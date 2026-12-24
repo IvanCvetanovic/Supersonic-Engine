@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -88,6 +90,8 @@ public:
     void SetMaxVoices(uint32_t maxAudible);
     uint32_t MaxVoices() const;
     AudioStats Stats() const;
+    // The most voices that have sounded at once: Stats().peakVoices without the lock, for a caller that asks every frame and must not wait for a block being mixed.
+    uint32_t PeakVoices() const;
     // The ids of the one-shots the cap took the slot of since the last call, oldest first: the voices that were
     // removed behind their owner's back, whose owner (AudioEngine) forgets what they were reading.
     std::vector<VoiceId> TakeStolen();
@@ -189,6 +193,22 @@ public:
     bool IsGroupPaused(uint8_t group) const;
     void SetGroupGain(uint8_t group, float gain, float seconds);
     size_t TakeEvents(std::vector<AudioEvent>& out);
+
+    // ---- WHAT A DEBUG PANEL READS (S34) ----------------------------------------------------------------------------
+    //
+    // A copy of the meters, the mix time, the groups and the voices, WITHOUT waiting for the audio thread: false, with `out` left as it
+    // was, when the lock is held (a block is being mixed, or another call is in). The room for every voice is reserved before the lock is
+    // tried, so nothing is allocated while it is held. The meters are of the last block and the mix time is read on the audio thread; neither
+    // is ever an input to a sample.
+    bool TrySnapshot(AudioMixerSnapshot& out) const;
+    uint16_t Channels() const { return m_outputChannels; }
+
+    // TEST SEAMS, not for a game. SetClockForTest replaces the clock the mix time is read from (two reads a block, in nanoseconds);
+    // nullptr restores std::chrono::steady_clock. SetBlockProbeForTest is called inside Mix with the lock held, which is how a test asks
+    // for a snapshot during a mix without a sleep.
+    using ClockFn = uint64_t (*)();
+    void SetClockForTest(ClockFn clock);
+    void SetBlockProbeForTest(std::function<void()> probe);
 
     // Writes `frames` interleaved output frames, overwriting whatever was in
     // the buffer. Called from the audio thread; every other method may be
@@ -352,7 +372,7 @@ private:
     uint64_t m_framesRendered{0};
 
     uint32_t m_maxAudible{AudioVoiceLimits::kDefaultAudible};
-    uint32_t m_peakVoices{0};
+    std::atomic<uint32_t> m_peakVoices{0};   // written under m_mutex, read without it (PeakVoices)
     uint64_t m_stolenCount{0};
     uint64_t m_refusedCount{0};
     uint64_t m_virtualisedCount{0};
@@ -361,6 +381,18 @@ private:
     uint64_t m_eventsDropped{0};
 
     std::vector<float> m_scratch;
+
+    // --- diagnostics (S34); everything but the clock pointer is under the mutex ---
+    // The counts of Stats(), taken with the lock held.
+    AudioStats statsLocked() const;
+    // Peak, RMS and highest of the block just written, and the block's time. `out` is read and never written.
+    void meterLocked(const float* out, size_t frames);
+    void costLocked(uint64_t began, ClockFn clock, size_t frames);
+
+    AudioMeter m_meter;
+    AudioMixCost m_cost;
+    std::atomic<ClockFn> m_clock;
+    std::function<void()> m_blockProbe;
 };
 
 } // namespace Supersonic

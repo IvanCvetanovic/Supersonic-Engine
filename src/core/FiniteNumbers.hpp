@@ -3,8 +3,33 @@
 #include <cstddef>
 #include <locale>
 #include <ostream>
+#include <string>
 
 namespace Supersonic {
+
+// EVERY SUBSTITUTION, COUNTED. A writer that must not lose a value (a Runtime checkpoint, SaveGame.cpp) holds one of these around its write and asks afterwards whether anything
+// was written as something else than it holds: this facet's numbers, ComponentCodec's jsonSafe and CameraRigCodec's defaults all call NoteSubstitution. Per thread; the innermost
+// watch counts.
+class SubstitutionWatch {
+public:
+    SubstitutionWatch();
+    ~SubstitutionWatch();
+    SubstitutionWatch(const SubstitutionWatch&) = delete;
+    SubstitutionWatch& operator=(const SubstitutionWatch&) = delete;
+
+    size_t Count() const { return m_count; }
+    // The first field a site could name ("RigidBody MaxFallSpeed"), or empty: the facet knows no names.
+    const std::string& Named() const { return m_named; }
+
+private:
+    friend void NoteSubstitution(const char* field);
+    SubstitutionWatch* m_outer{nullptr};
+    size_t m_count{0};
+    std::string m_named;
+};
+
+// A number was written as another one. Costs nothing when nobody is watching.
+void NoteSubstitution(const char* field = nullptr);
 
 // A number facet that cannot write a number a JSON reader refuses.
 //

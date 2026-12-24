@@ -26,6 +26,7 @@
 #include <alsa/asoundlib.h>
 
 #include <atomic>
+#include <cerrno>
 #include <thread>
 #elif defined(SUPERSONIC_AUDIO_AAUDIO)
 #include <aaudio/AAudio.h>
@@ -99,6 +100,8 @@ struct AudioEngine::Impl final : public IXAudio2VoiceCallback {
     std::thread thread;
     std::atomic<bool> running{false};
     std::atomic<uint32_t> ranDry{0};   // refills that found no buffer queued at all: the device heard silence
+    std::atomic<uint64_t> submitted{0};   // blocks handed to the voice (S34)
+    uint32_t masterRate{0};               // the mastering voice's rate, which the device's latency is counted at
 
     // --- IXAudio2VoiceCallback: only the end of a buffer matters, and all it does is wake the feeder. ---
     void STDMETHODCALLTYPE OnBufferEnd(void*) override { SetEvent(bufferEnded); }
@@ -121,6 +124,7 @@ struct AudioEngine::Impl final : public IXAudio2VoiceCallback {
         buffer.pAudioData = reinterpret_cast<const BYTE*>(block);
         // No END_OF_STREAM: the voice is never meant to end, and one marked so would stop when it ran dry.
         if (FAILED(source->SubmitSourceBuffer(&buffer))) return false;
+        submitted.fetch_add(1, std::memory_order_relaxed);
 
         nextPeriod = (nextPeriod + 1) % kPeriodCount;
         return true;
@@ -237,6 +241,7 @@ AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_u
     // device is fed mono, and anything with more channels is fed stereo and routed by XAudio2.
     XAUDIO2_VOICE_DETAILS masterDetails{};
     m_impl->master->GetVoiceDetails(&masterDetails);
+    m_impl->masterRate = masterDetails.InputSampleRate;
     const uint16_t channels = masterDetails.InputChannels == 1 ? uint16_t{1} : uint16_t{2};
 
     m_mixer = std::make_unique<AudioMixer>(kOutputRate, channels);
@@ -256,6 +261,23 @@ AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_u
 }
 
 AudioEngine::~AudioEngine() = default;
+
+// Written from the documentation, like the backend itself, and syntax-checked only (tools/check.sh mingw).
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "xaudio2";
+    health.callbacks = m_impl->submitted.load(std::memory_order_relaxed);
+    health.framesPulled = health.callbacks * kPeriodFrames;
+    health.underruns = static_cast<int64_t>(m_impl->ranDry.load(std::memory_order_relaxed));
+    health.periodFrames = kPeriodFrames;
+    health.periodCount = kPeriodCount;
+    XAUDIO2_PERFORMANCE_DATA performance{};
+    m_impl->xaudio->GetPerformanceData(&performance);
+    health.deviceGlitches = static_cast<int64_t>(performance.GlitchesSinceEngineStarted);
+    // In samples at the mastering voice's rate; 0 is an engine that has not measured one yet, which is unknown and not instant.
+    if (performance.CurrentLatencyInSamples > 0 && m_impl->masterRate > 0) {
+        health.latencySeconds = static_cast<double>(performance.CurrentLatencyInSamples) / static_cast<double>(m_impl->masterRate);
+    }
+}
 
 #elif defined(SUPERSONIC_AUDIO_ALSA)
 
@@ -284,14 +306,27 @@ struct AudioEngine::Impl {
     std::thread thread;
     std::atomic<bool> running{false};
 
+    // Counted on the device's thread and read by the game's (S34). The delay is asked for on this thread too: an ALSA handle is not for two.
+    std::atomic<uint64_t> callbacks{0};
+    std::atomic<uint64_t> framesPulled{0};
+    std::atomic<uint64_t> underruns{0};
+    std::atomic<int64_t> delayFrames{-1};
+
     void run() {
         std::vector<int16_t> buffer(kPeriodFrames * kOutputChannels);
 
         while (running.load(std::memory_order_relaxed)) {
             mixer->MixInt16(buffer.data(), kPeriodFrames);
+            callbacks.fetch_add(1, std::memory_order_relaxed);
 
             snd_pcm_sframes_t written = snd_pcm_writei(pcm, buffer.data(), kPeriodFrames);
-            if (written < 0) {
+            if (written >= 0) {
+                framesPulled.fetch_add(static_cast<uint64_t>(written), std::memory_order_relaxed);
+                snd_pcm_sframes_t delay = 0;
+                if (snd_pcm_delay(pcm, &delay) == 0 && delay >= 0) delayFrames.store(delay, std::memory_order_relaxed);
+            } else {
+                // -EPIPE is the device having run out: counted before the recovery takes it away.
+                if (written == -EPIPE) underruns.fetch_add(1, std::memory_order_relaxed);
                 // An underrun is normal under load and is recoverable; anything
                 // it cannot recover from means the device is gone, and spinning
                 // on a dead device would peg a core forever.
@@ -358,6 +393,17 @@ AudioEngine::~AudioEngine() {
         snd_pcm_drain(m_impl->pcm);
         snd_pcm_close(m_impl->pcm);
     }
+}
+
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "alsa";
+    health.callbacks = m_impl->callbacks.load(std::memory_order_relaxed);
+    health.framesPulled = m_impl->framesPulled.load(std::memory_order_relaxed);
+    health.underruns = static_cast<int64_t>(m_impl->underruns.load(std::memory_order_relaxed));
+    health.periodFrames = static_cast<uint32_t>(kPeriodFrames);
+    // What is queued ahead of the sample written last, at the rate the device was opened at.
+    const int64_t delay = m_impl->delayFrames.load(std::memory_order_relaxed);
+    if (delay >= 0) health.latencySeconds = static_cast<double>(delay) / static_cast<double>(kOutputRate);
 }
 
 #elif defined(SUPERSONIC_AUDIO_AAUDIO)
@@ -631,6 +677,13 @@ AudioEngine::~AudioEngine() {
     m_impl->closeLocked();
 }
 
+// Only the counters the backend already keeps: an xrun count and a burst size are further platform calls, not made here.
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "aaudio";
+    health.callbacks = m_impl->callbacks.load(std::memory_order_relaxed);
+    health.framesPulled = m_impl->framesPulled.load(std::memory_order_relaxed);
+}
+
 #elif defined(SUPERSONIC_AUDIO_COREAUDIO)
 
 // ---------------------------------------------------------------------------
@@ -815,6 +868,13 @@ AudioEngine::~AudioEngine() {
     }
 }
 
+// Only the counters the backend already keeps.
+void AudioEngine::streamHealth(AudioStreamHealth& health) const {
+    health.backend = "coreaudio";
+    health.callbacks = m_impl->callbacks.load(std::memory_order_relaxed);
+    health.framesPulled = m_impl->framesPulled.load(std::memory_order_relaxed);
+}
+
 #else
 
 // ---------------------------------------------------------------------------
@@ -832,6 +892,8 @@ AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_u
 }
 
 AudioEngine::~AudioEngine() = default;
+
+void AudioEngine::streamHealth(AudioStreamHealth&) const {}
 
 #endif
 
@@ -1063,6 +1125,10 @@ AudioStats AudioEngine::GetStats() const {
     return m_mixer ? m_mixer->Stats() : AudioStats{};
 }
 
+uint32_t AudioEngine::PeakVoices() const {
+    return m_mixer ? m_mixer->PeakVoices() : 0;
+}
+
 namespace {
 // What the engine-independent length service (core/AudioClipInfo.hpp) is told about a clip the engine holds: TOLD for one a game made (AddClip,
 // which no file stands behind), and DECODED for one the engine read from a file (LoadClip), which the service forgets when the file is unloaded
@@ -1097,6 +1163,70 @@ AudioEngine::CapReporter::~CapReporter() {
     if (!engine || !engine->m_mixer) return;
     const std::string line = DescribeVoiceCapActivity(engine->m_mixer->Stats());
     if (!line.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << line << "." << std::endl;
+}
+
+AudioDiagnostics AudioEngine::Diagnostics() const {
+    AudioDiagnostics d;
+    d.available = m_available;
+    d.headless = m_headless;
+    d.status = m_status;
+    if (!m_available || !m_mixer) return d;   // no output: only that, and why
+
+    const auto stream = [this](AudioStreamHealth& health, uint64_t blocks) {
+        if (!m_headless) {
+            streamHealth(health);
+            return;
+        }
+        // No device: what was pumped by hand is what a device would have pulled, and nothing can run dry.
+        health.backend = "headless";
+        health.callbacks = blocks;
+        health.framesPulled = m_framesPumped;
+        health.underruns = 0;
+    };
+
+    d.sampleRate = m_mixer->SampleRate();
+    d.channels = m_mixer->Channels();
+    if (!m_mixer->TrySnapshot(m_snapshot)) {
+        // A block is being mixed, and this never waits for one: the last answer, said to be old. Before there has been one there is
+        // only what needs no lock.
+        if (m_lastDiagnostics.available) d = m_lastDiagnostics;
+        else stream(d.stream, 0);
+        d.stale = true;
+        return d;
+    }
+
+    d.stats = m_snapshot.stats;
+    d.master = m_snapshot.master;
+    d.cost = m_snapshot.cost;
+    stream(d.stream, d.cost.blocks);
+
+    // The groups a game can name, in slot order. Master's voices are all of them.
+    const auto addGroup = [this, &d](uint8_t slot, const std::string& name) {
+        AudioGroupRow row;
+        row.group = slot;
+        row.name = name;
+        row.gain = m_snapshot.groupGain[slot];
+        row.paused = m_snapshot.groupPaused[slot];
+        row.voices = static_cast<uint32_t>(
+            slot == AudioGroups::Master
+                ? m_snapshot.voices.size()
+                : static_cast<size_t>(std::count_if(m_snapshot.voices.begin(), m_snapshot.voices.end(),
+                                                    [slot](const AudioVoiceRow& voice) { return voice.group == slot; })));
+        d.groups.push_back(std::move(row));
+    };
+    for (size_t i = 0; i < kBuiltinGroupCount; ++i) addGroup(static_cast<uint8_t>(i), kBuiltinGroups[i]);
+    for (size_t i = 0; i < m_userGroups.size(); ++i) addGroup(static_cast<uint8_t>(kBuiltinGroupCount + i), m_userGroups[i]);
+
+    // The clips' names are the engine's, joined here with the mixer's lock already let go.
+    d.voices.reserve(m_snapshot.voices.size());
+    for (const AudioVoiceRow& row : m_snapshot.voices) d.voices.push_back(AudioVoiceInfo{row, PathOf(row.id)});
+
+    m_lastDiagnostics = d;
+    return d;
+}
+
+AudioMixer* AudioEngine::MixerForTest() {
+    return m_mixer.get();
 }
 
 uint8_t AudioEngine::GroupByName(const std::string& name) const {

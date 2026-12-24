@@ -1,6 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace Supersonic {
 
@@ -95,5 +98,97 @@ constexpr uint32_t kMaxAudible = 256;      // and its largest
 constexpr uint32_t kCeiling = 256;         // voices of every kind, silent ones included; a newcomer past it is refused
 constexpr uint32_t kEventQueue = 256;      // AudioEvents waiting for PollEvents; past it the OLDEST is dropped and counted
 } // namespace AudioVoiceLimits
+
+// ---- WHAT THE MIXER SAYS ABOUT ITSELF (S34) ----
+//
+// Diagnostics only: nothing here is read back into a sample, and nothing of it is state a replay or a hash sees. It is filled from what the
+// mixer has already written (the meters) and copied from its bookkeeping (the voice table).
+
+// The LAST block's level on the master, measured after the clamp: what the device was given. [0] is left (or mono), [1] right.
+struct AudioMeter {
+    float peak[2]{};      // the largest |sample| of the block
+    float rms[2]{};       // sqrt(mean of the squares) over the block
+    float highest[2]{};   // the largest peak since the mixer was made
+};
+
+// What a mix block costs, timed on the audio thread with std::chrono::steady_clock and measured from before the lock is waited for, so
+// a block the game thread made wait counts its wait.
+struct AudioMixCost {
+    uint64_t blocks{0};
+    uint64_t frames{0};
+    uint64_t lastNanos{0};
+    uint64_t maxNanos{0};
+    uint64_t totalNanos{0};
+};
+
+// One voice, with no strings in it: the mixer fills these while it holds its lock. The engine joins the clip's name outside it.
+struct AudioVoiceRow {
+    uint32_t id{0};
+    uint8_t group{0};
+    uint8_t priority{0};
+    bool loop{false};
+    bool paused{false};        // by its own pause or its group's (or Master's)
+    bool isVirtual{false};     // silent: held by the voice cap, or at a gain of exactly zero
+    float volume{0.0f};        // what the voice is at now, a fade or a ramp included (not times its group's gain)
+    float left{0.0f};          // the two pan gains
+    float right{0.0f};
+    float pitch{1.0f};
+    double positionSeconds{0.0};   // of the clip
+    double durationSeconds{0.0};
+};
+
+// A copy of the mixer's state at one moment (AudioMixer::TrySnapshot). `voices` is in id order and leaves out the voices that have
+// finished and the ones the cap took the place of that are still fading out: no call that takes an id reaches them.
+struct AudioMixerSnapshot {
+    AudioStats stats;
+    AudioMeter master;
+    AudioMixCost cost;
+    std::array<float, AudioGroups::kSlots> groupGain{};     // the gain each group was set to
+    std::array<bool, AudioGroups::kSlots> groupPaused{};
+    std::vector<AudioVoiceRow> voices;
+};
+
+// What the output device says of itself (AudioEngine::Diagnostics). Which of these a backend knows differs, and an unknown is -1, never
+// a 0 that would read as healthy.
+struct AudioStreamHealth {
+    const char* backend{"none"};     // none, headless, alsa, xaudio2, aaudio, coreaudio
+    uint64_t callbacks{0};           // blocks asked of the mixer: callbacks, or buffers written or submitted
+    uint64_t framesPulled{0};        // frames of those the device was given
+    int64_t underruns{-1};           // times the device ran out of audio
+    int64_t deviceGlitches{-1};      // the device's own count of glitches
+    uint32_t periodFrames{0};        // the size of a block, 0 if unknown
+    uint32_t periodCount{0};         // how many are queued, 0 if unknown
+    double latencySeconds{-1.0};     // from a sample written to a sample heard
+};
+
+// A volume group as Diagnostics lists it. Master's `voices` is every voice; another group's is the voices in it.
+struct AudioGroupRow {
+    uint8_t group{0};
+    std::string name;
+    float gain{1.0f};
+    bool paused{false};
+    uint32_t voices{0};
+};
+
+struct AudioVoiceInfo {
+    AudioVoiceRow row;
+    std::string path;   // the clip's file or name, empty if the engine does not know it
+};
+
+// Everything the audio engine can say about itself (AudioEngine::Diagnostics), a plain copy: nothing in it points into the engine.
+struct AudioDiagnostics {
+    bool available{false};
+    bool headless{false};
+    bool stale{false};       // the mixer was busy: these are the last numbers it gave
+    std::string status;      // AudioEngine::GetStatus()
+    uint32_t sampleRate{0};
+    uint32_t channels{0};
+    AudioStats stats;
+    AudioMeter master;
+    AudioMixCost cost;
+    AudioStreamHealth stream;
+    std::vector<AudioGroupRow> groups;      // Master, the built-ins, then every DefineGroup name, in slot order
+    std::vector<AudioVoiceInfo> voices;     // id order
+};
 
 } // namespace Supersonic

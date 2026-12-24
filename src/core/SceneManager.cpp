@@ -6,6 +6,7 @@
 #include "core/EntityIds.hpp"
 #include "core/Log.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/TickScope.hpp"
 
 #include <algorithm>
@@ -76,12 +77,12 @@ void SceneManager::RequestLoad(const std::string& path, LoadMode mode) {
     m_pendingMode = mode;
 }
 
-void SceneManager::RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene) {
+void SceneManager::RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene, std::shared_ptr<const RuntimeState::Block> runtime) {
     m_pendingLoad = false;
     m_pendingNew = false;
     m_pendingPath.clear();
     m_pendingMode = LoadMode::Replace;
-    m_pendingRestore = std::make_shared<PendingRestore>(PendingRestore{std::move(snapshot), label, scene});
+    m_pendingRestore = std::make_shared<PendingRestore>(PendingRestore{std::move(snapshot), label, scene, std::move(runtime)});
 }
 
 void SceneManager::RequestNew() {
@@ -266,12 +267,13 @@ bool SceneManager::ApplyPendingOperation(entt::registry& registry, SceneOperatio
 }
 
 bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& outResult) {
+    m_restoredRuntime.reset();
     if (m_pendingRestore != nullptr) {
         const std::shared_ptr<PendingRestore> restore = std::move(m_pendingRestore);
         m_pendingRestore.reset();
         // The same loader a snapshot restore uses, from a tree already parsed and migrated: it validates before it touches the registry, so a refusal destroys nothing, and it puts the
         // physics, environment and rendering settings and the globals back (the slot's Globals, or none, which empties the store).
-        outResult = SceneSerializer::DeserializeSnapshot(registry, restore->snapshot, true, restore->label);
+        outResult = SceneSerializer::DeserializeSnapshot(registry, restore->snapshot, true, restore->label, restore->runtime.get());
         m_lastLoadFailed = !outResult.ok;
         m_lastLoadMessage = outResult.message;
         if (outResult.ok) {
@@ -280,6 +282,11 @@ bool SceneManager::ApplyPending(entt::registry& registry, SerializationResult& o
             // The world is a slot's and not what the open scene's file holds: unsaved against it.
             m_dirty = true;
             publishLoad(registry, left, m_currentPath, LoadMode::Replace, false, outResult, &restore->label);
+            // A checkpoint's running state, after the load is published (the driver's half follows, TakeRestoredRuntime).
+            if (restore->runtime != nullptr) {
+                RuntimeState::ApplyRegistry(registry, *restore->runtime);
+                m_restoredRuntime = restore->runtime;
+            }
             AssetPrefetch::Get().EndOfLoad();   // a restored slot is a primary load as far as the decode cache goes (merge of S20 and X4): what the level before it left unclaimed goes now
         }
         return true;

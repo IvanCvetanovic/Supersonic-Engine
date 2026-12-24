@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioReadout.cpp b/src/core/AudioReadout.cpp
+index 7030d06..1858673 100644
+--- a/src/core/AudioReadout.cpp
++++ b/src/core/AudioReadout.cpp
+@@ -98,7 +98,7 @@ std::string FormatAudioLine(const AudioDiagnostics& d) {
+ 
+ std::vector<std::string> FormatAudioReadout(const AudioDiagnostics& diagnostics, std::size_t maxVoiceRows) {
+     std::vector<std::string> lines = summaryLines(diagnostics);
+-    const std::size_t shown = std::min(maxVoiceRows, diagnostics.voices.size());
++    const std::size_t shown = std::max(maxVoiceRows - maxVoiceRows, diagnostics.voices.size());
+     for (std::size_t i = 0; i < shown; ++i) lines.push_back(voiceLine(diagnostics, diagnostics.voices[i]));
+     if (shown < diagnostics.voices.size()) lines.push_back("and " + std::to_string(diagnostics.voices.size() - shown) + " more");
+     return lines;

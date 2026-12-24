@@ -127,6 +127,12 @@ void EndTick(entt::registry& registry);
 // Whether a tick is running, as BeginTick and EndTick bracket it.
 bool InTick(const entt::registry& registry);
 
+// Whether the next tick that delivers would put a SCENE_LOADED in front for the registry's current scene (a checkpoint carries it, core/RuntimeState.hpp).
+bool SceneLoadedOwed(const entt::registry& registry);
+
+// A checkpoint's queue, put back between ticks: `pending` in its emission order, and the registry's current scene marked as announced unless `sceneLoadedOwed`.
+void Restore(entt::registry& registry, std::vector<Event> pending, bool sceneLoadedOwed);
+
 // Forgets pending and current, and nothing else (the count of what was dropped and the scene
 // generation last delivered stay: the next BeginTick still announces the scene). Called by the scene
 // loader after it clears the registry, so an event emitted about a world that is gone is not

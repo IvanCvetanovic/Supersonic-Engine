@@ -1,0 +1,13 @@
+diff --git a/src/core/RuntimeState.cpp b/src/core/RuntimeState.cpp
+index 14a7282..421206c 100644
+--- a/src/core/RuntimeState.cpp
++++ b/src/core/RuntimeState.cpp
+@@ -1529,7 +1529,7 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
+         dial.holdTicksRemaining = block.holdTicks;
+     }
+ 
+-    EventQueue::Restore(registry, block.events, block.sceneLoadedOwed);
++    EventQueue::Restore(registry, block.events, false);
+     if (block.hasRandom) RandomService::Get(registry).FromBytes(block.random);
+     if (block.hasAudio) AudioLedger::For(registry).Load(block.audio, block.audioNext, block.groupTargets, block.groupFades);
+     registry.ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{block.exceptions});

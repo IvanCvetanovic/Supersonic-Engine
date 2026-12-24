@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 2e060c7..4687e5c 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1441,7 +1441,7 @@ void SupersonicApp::Run() {
+             }
+             // What the sound did, only when asked (--audio-stats). A device's thread may be mixing at this very moment, and the
+             // answer is then the last one the engine had: asked again for a moment.
+-            if (m_options.audioStats) {
++            if (false && m_options.audioStats) {
+                 AudioDiagnostics audio = m_audioEngine->Diagnostics();
+                 for (int attempt = 0; audio.stale && attempt < 100; ++attempt) {
+                     std::this_thread::sleep_for(std::chrono::milliseconds(1));

@@ -2036,6 +2036,288 @@ static void testASlotAFreeingCallMakesIsGivenAtOnce() {
     }
 }
 
+// ---- What a mixer says about itself (S34) ------------------------------------------------------------------
+//
+// The meters, the mix time and the voice table a debug panel reads. They are all computed from the output the mixer
+// wrote, or copied from its state, so the numbers below come from the returned buffer and the calls this file made.
+
+static void testTheMasterMeterReadsWhatTheReturnedBufferHolds() {
+    const AudioClip saw = sawClip16(4000);
+    const AudioClip level = levelClip(12000, 4000);
+    AudioMixer mixer(48000, 2);
+    mixer.Add(saw, capVoice(0.9f, 128));
+    AudioPlayParams sided = capVoice(0.5f, 128);
+    sided.pan = 0.7f;   // the two channels must not read the same number
+    mixer.Add(level, sided);
+
+    float highest[2] = {0.0f, 0.0f};
+    for (const size_t frames : {size_t{480}, size_t{64}, size_t{300}}) {
+        std::vector<float> out(frames * 2, 0.0f);
+        mixer.Mix(out.data(), frames);
+        float blockPeak[2] = {0.0f, 0.0f};
+        double squares[2] = {0.0, 0.0};
+        for (size_t f = 0; f < frames; ++f) {
+            for (size_t ch = 0; ch < 2; ++ch) {
+                const float v = out[2 * f + ch];
+                blockPeak[ch] = std::max(blockPeak[ch], std::abs(v));
+                squares[ch] += static_cast<double>(v) * static_cast<double>(v);
+            }
+        }
+        AudioMixerSnapshot snapshot;
+        CHECK(mixer.TrySnapshot(snapshot));
+        for (size_t ch = 0; ch < 2; ++ch) {
+            highest[ch] = std::max(highest[ch], blockPeak[ch]);
+            CHECK_MSG(snapshot.master.peak[ch] == blockPeak[ch], "the peak is the largest sample of this block, after the clamp");
+            CHECK_NEAR(snapshot.master.rms[ch], static_cast<float>(std::sqrt(squares[ch] / static_cast<double>(frames))));
+            CHECK_MSG(snapshot.master.highest[ch] == highest[ch], "highest is the largest peak since the mixer was made");
+        }
+        CHECK_MSG(blockPeak[0] != blockPeak[1], "the case would not notice a channel copied to the other");
+    }
+}
+
+static void testTheMeterReadsExactlyOneAtFullScaleAndZeroForNotANumber() {
+    {   // Two voices at full scale sum to 2.0 and the output is clamped to 1.0: the meter is of the output.
+        const AudioClip full = constantClip(1000, 1.0f, 1);
+        AudioMixer mixer(48000, 1);
+        mixer.Add(full, false, 1.0f, 1.0f);
+        mixer.Add(full, false, 1.0f, 1.0f);
+        std::vector<float> out(128, 0.0f);
+        mixer.Mix(out.data(), 128);
+        AudioMixerSnapshot snapshot;
+        CHECK(mixer.TrySnapshot(snapshot));
+        CHECK_MSG(snapshot.master.peak[0] == 1.0f, "a clipped mix peaks at exactly 1.0, never above it");
+        CHECK_MSG(snapshot.master.highest[0] == 1.0f, "and so does the highest seen");
+        CHECK_NEAR(snapshot.master.rms[0], 1.0f);
+        CHECK_MSG(snapshot.master.peak[1] == 0.0f && snapshot.master.rms[1] == 0.0f, "a mono mixer has no second channel to meter");
+    }
+    {   // A NaN sample is silence in the output (the clamp's rule), and the meter reads that.
+        AudioClip clip;
+        clip.channels = 1;
+        clip.sampleRate = 48000;
+        clip.bitsPerSample = 32;
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float samples[] = {nan, nan, nan, nan};
+        clip.pcm.resize(sizeof(samples));
+        std::memcpy(clip.pcm.data(), samples, sizeof(samples));
+        AudioMixer mixer(48000, 1);
+        mixer.Add(clip, false, 1.0f, 1.0f);
+        std::vector<float> out(4, 0.5f);
+        mixer.Mix(out.data(), 4);
+        AudioMixerSnapshot snapshot;
+        CHECK(mixer.TrySnapshot(snapshot));
+        CHECK_MSG(snapshot.master.peak[0] == 0.0f && snapshot.master.rms[0] == 0.0f, "a NaN never reaches the meter");
+    }
+}
+
+static void testTheMeterReadsZeroOnceNothingPlaysAndHighestStays() {
+    const AudioClip clip = levelClip(16000, 100);
+    AudioMixer mixer(48000, 2);
+    const auto voice = mixer.Add(clip, capVoice(1.0f, 128));
+    oneBlock(mixer, 100);   // renders the whole one-shot
+    AudioMixerSnapshot played;
+    CHECK(mixer.TrySnapshot(played));
+    CHECK(played.master.peak[0] > 0.0f && played.master.rms[0] > 0.0f);
+
+    oneBlock(mixer, 64);   // the finished voice is still in the list (nobody reaped it) and renders nothing
+    AudioMixerSnapshot ended;
+    CHECK(mixer.TrySnapshot(ended));
+    CHECK_MSG(ended.master.peak[0] == 0.0f && ended.master.rms[0] == 0.0f, "a block of silence reads zero");
+    CHECK_MSG(ended.master.highest[0] == played.master.highest[0], "the highest peak stays");
+
+    // With no voice at all the mix returns early, and the meter must still read this block and not the last one.
+    const auto other = mixer.Add(clip, capVoice(1.0f, 128));
+    oneBlock(mixer, 8);
+    mixer.Remove(voice);
+    mixer.Remove(other);
+    AudioMixerSnapshot before;
+    CHECK(mixer.TrySnapshot(before));
+    CHECK_MSG(before.master.peak[0] > 0.0f, "precondition: the meter reads the block that was just mixed");
+    oneBlock(mixer, 8);
+    AudioMixerSnapshot empty;
+    CHECK(mixer.TrySnapshot(empty));
+    CHECK_MSG(empty.master.peak[0] == 0.0f && empty.master.peak[1] == 0.0f && empty.master.rms[0] == 0.0f && empty.master.rms[1] == 0.0f,
+              "an empty mixer's block reads zero");
+    CHECK_MSG(empty.master.highest[0] == before.master.highest[0], "the highest peak stays");
+}
+
+// The clock the mix time is read from in this case: each call hands out the next of the times the test chose.
+static std::vector<uint64_t> g_mixClockTimes;
+static size_t g_mixClockNext = 0;
+static uint64_t scriptedMixClock() {
+    return g_mixClockNext < g_mixClockTimes.size() ? g_mixClockTimes[g_mixClockNext++] : uint64_t{0};
+}
+
+static void testTheMixCostIsWhatTheClockSays() {
+    g_mixClockTimes = {1000, 1500, 2000, 2100, 3000, 3900, 4000, 4050};
+    g_mixClockNext = 0;
+    const AudioClip clip = levelClip(9000, 48000);
+    AudioMixer mixer(48000, 2);
+    AudioMixerSnapshot snapshot;
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK(snapshot.cost.blocks == 0 && snapshot.cost.frames == 0 && snapshot.cost.totalNanos == 0 && snapshot.cost.maxNanos == 0);
+    mixer.SetClockForTest(&scriptedMixClock);
+    mixer.Add(clip, true, 0.5f, 1.0f);
+    oneBlock(mixer, 64);
+    oneBlock(mixer, 32);
+    oneBlock(mixer, 128);
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_EQ(snapshot.cost.blocks, uint64_t{3});
+    CHECK_EQ(snapshot.cost.frames, uint64_t{224});
+    CHECK_EQ(snapshot.cost.lastNanos, uint64_t{900});
+    CHECK_EQ(snapshot.cost.maxNanos, uint64_t{900});
+    CHECK_EQ(snapshot.cost.totalNanos, uint64_t{1500});
+
+    // Nothing to write into, or nothing to write: nothing is counted.
+    std::vector<float> out(8, 0.0f);
+    mixer.Mix(out.data(), 0);
+    mixer.Mix(nullptr, 64);
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_EQ(snapshot.cost.blocks, uint64_t{3});
+    CHECK_EQ(snapshot.cost.frames, uint64_t{224});
+    CHECK_EQ(snapshot.cost.totalNanos, uint64_t{1500});
+
+    oneBlock(mixer, 16);   // a faster block: the last one changes and the maximum stays
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_EQ(snapshot.cost.lastNanos, uint64_t{50});
+    CHECK_EQ(snapshot.cost.maxNanos, uint64_t{900});
+    CHECK_EQ(snapshot.cost.blocks, uint64_t{4});
+
+    // nullptr restores the machine's own clock, which only ever goes forward.
+    mixer.SetClockForTest(nullptr);
+    oneBlock(mixer, 16);
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_EQ(snapshot.cost.blocks, uint64_t{5});
+    CHECK_MSG(snapshot.cost.totalNanos >= 1550 && snapshot.cost.lastNanos < 1'000'000'000ull, "the real clock is read after the test clock is taken away");
+}
+
+static void testASnapshotListsTheVoicesAsTheyAre() {
+    const AudioClip longClip = levelClip(8000, 48000);             // 1 s at 48000 Hz
+    const AudioClip halfRate = levelClip(8000, 12000, 24000);      // 0.5 s at 24000 Hz
+    AudioMixer mixer(48000, 2);
+    CHECK_EQ(mixer.Channels(), uint16_t{2});
+
+    AudioPlayParams music = capVoice(0.5f, 200, true, AudioGroups::Music);
+    music.pan = -1.0f;
+    const auto a = mixer.Add(longClip, music);
+    AudioPlayParams fast = capVoice(0.8f, 128, false, AudioGroups::Sfx);
+    fast.pitch = 2.0f;
+    const auto b = mixer.Add(halfRate, fast);
+    oneBlock(mixer, 480);
+    mixer.SetGroupGain(AudioGroups::Sfx, 0.25f);
+
+    AudioMixerSnapshot snapshot;
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_EQ(snapshot.voices.size(), size_t{2});
+    if (snapshot.voices.size() != 2) return;
+    const AudioVoiceRow& first = snapshot.voices[0];
+    const AudioVoiceRow& second = snapshot.voices[1];
+    CHECK_MSG(first.id == a && second.id == b, "rows are in id order");
+    CHECK(first.group == AudioGroups::Music && first.priority == 200 && first.loop && !first.paused && !first.isVirtual);
+    CHECK(second.group == AudioGroups::Sfx && second.priority == 128 && !second.loop && !second.paused && !second.isVirtual);
+    CHECK_NEAR(first.volume, 0.5f);
+    CHECK_NEAR(first.left, leftSide(-1.0f));
+    CHECK_NEAR(first.right, rightSide(-1.0f));
+    CHECK_NEAR(second.volume, 0.8f);
+    CHECK_NEAR(second.left, leftSide(0.0f));
+    CHECK_NEAR(second.right, rightSide(0.0f));
+    CHECK_NEAR(first.pitch, 1.0f);
+    CHECK_NEAR(second.pitch, 2.0f);   // step 1.0 source frame a frame of a 24000 Hz clip in a 48000 Hz mixer
+    CHECK(std::abs(first.positionSeconds - 0.01) < 1e-9);
+    CHECK(std::abs(second.positionSeconds - 0.02) < 1e-9);
+    CHECK(std::abs(first.durationSeconds - 1.0) < 1e-9);
+    CHECK(std::abs(second.durationSeconds - 0.5) < 1e-9);
+    CHECK_NEAR(snapshot.groupGain[AudioGroups::Sfx], 0.25f);
+    CHECK_NEAR(snapshot.groupGain[AudioGroups::Music], 1.0f);
+    CHECK(!snapshot.groupPaused[AudioGroups::Music]);
+    CHECK_EQ(snapshot.stats.voices, 2u);
+    CHECK_EQ(snapshot.stats.peakVoices, 2u);
+
+    // A paused group and a paused voice read paused; a voice of another group does not.
+    mixer.SetGroupPaused(AudioGroups::Music, true, 0.0f);
+    oneBlock(mixer, 8);
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_MSG(snapshot.groupPaused[AudioGroups::Music] && snapshot.voices[0].paused && !snapshot.voices[1].paused, "a voice of a paused group reads paused");
+    mixer.SetGroupPaused(AudioGroups::Music, false, 0.0f);
+    mixer.Pause(b);
+    oneBlock(mixer, 256);
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_MSG(!snapshot.voices[0].paused && snapshot.voices[1].paused, "a voice paused on its own reads paused");
+    mixer.Resume(b);
+    mixer.SetGroupPaused(AudioGroups::Master, true, 0.0f);
+    oneBlock(mixer, 8);
+    CHECK(mixer.TrySnapshot(snapshot));
+    CHECK_MSG(snapshot.voices[0].paused && snapshot.voices[1].paused && snapshot.groupPaused[AudioGroups::Master], "Master's pause pauses everything");
+
+    // A voice at volume zero is virtual, and so is one the cap holds silent.
+    AudioMixer capped(48000, 2);
+    capped.SetMaxVoices(1);
+    const auto loud = capped.Add(longClip, capVoice(0.5f, 200, true));
+    const auto held = capped.Add(longClip, capVoice(0.4f, 10, true));
+    const auto silent = capped.Add(longClip, capVoice(0.0f, 128, true));
+    AudioMixerSnapshot capSnapshot;
+    CHECK(capped.TrySnapshot(capSnapshot));
+    CHECK_EQ(capSnapshot.voices.size(), size_t{3});
+    if (capSnapshot.voices.size() == 3) {
+        CHECK(capSnapshot.voices[0].id == loud && !capSnapshot.voices[0].isVirtual);
+        CHECK_MSG(capSnapshot.voices[1].id == held && capSnapshot.voices[1].isVirtual, "a voice the cap holds silent is virtual");
+        CHECK_MSG(capSnapshot.voices[2].id == silent && capSnapshot.voices[2].isVirtual, "a voice at volume zero is virtual");
+    }
+
+    // A one-shot the cap took the place of is fading out: it is not a voice any caller has, and it is not listed. A finished one is not listed either.
+    AudioMixer stealing(48000, 2);
+    stealing.SetMaxVoices(1);
+    const auto old = stealing.Add(longClip, capVoice(0.5f, 128));
+    oneBlock(stealing, 8);
+    const auto newer = stealing.Add(longClip, capVoice(0.5f, 200));
+    AudioMixerSnapshot stolen;
+    CHECK(stealing.TrySnapshot(stolen));
+    CHECK_EQ(stolen.voices.size(), size_t{1});
+    if (stolen.voices.size() == 1) CHECK_MSG(stolen.voices[0].id == newer && stolen.voices[0].id != old, "the stolen voice is left out");
+    const AudioClip tiny = levelClip(100, 16);
+    AudioMixer finishing(48000, 2);
+    finishing.Add(tiny, capVoice(0.5f, 128));
+    oneBlock(finishing, 64);
+    AudioMixerSnapshot done;
+    CHECK(finishing.TrySnapshot(done));
+    CHECK_MSG(done.voices.empty(), "a finished voice is left out");
+}
+
+static void testASnapshotNeverWaitsForTheMix() {
+    const AudioClip clip = levelClip(8000, 48000);
+    AudioMixer mixer(48000, 2);
+    mixer.Add(clip, true, 0.5f, 1.0f);
+
+    std::atomic<int> answer{-1};   // -1 no answer yet, 0 refused, 1 given
+    AudioMixerSnapshot seen;
+    seen.stats.voices = 777;
+    seen.voices.push_back(AudioVoiceRow{});
+    seen.voices[0].id = 42;
+    AudioMixerSnapshot fresh;
+    std::thread asker;
+    bool answeredWhileMixing = false;
+    mixer.SetBlockProbeForTest([&] {
+        if (asker.joinable()) return;
+        asker = std::thread([&] {
+            AudioMixerSnapshot other;
+            const bool untouched = !mixer.TrySnapshot(fresh);
+            answer.store(mixer.TrySnapshot(seen) || !untouched ? 1 : 0);
+        });
+        for (int i = 0; i < 2000 && answer.load() < 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        answeredWhileMixing = answer.load() >= 0;
+    });
+    oneBlock(mixer, 64);
+    if (asker.joinable()) asker.join();
+    CHECK_MSG(answeredWhileMixing, "a snapshot asked for during a mix is answered during it: it never waits for the audio thread");
+    CHECK_EQ(answer.load(), 0);
+    CHECK_MSG(seen.stats.voices == 777 && seen.voices.size() == 1 && seen.voices[0].id == 42, "a refused snapshot leaves the caller's untouched");
+    CHECK_MSG(fresh.voices.capacity() >= AudioVoiceLimits::kCeiling, "the room for every voice is made before the lock is tried, never while it is held");
+
+    mixer.SetBlockProbeForTest(nullptr);
+    AudioMixerSnapshot after;
+    CHECK_MSG(mixer.TrySnapshot(after), "and once the mix is over it is given");
+    CHECK_EQ(after.voices.size(), size_t{1});
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -2077,8 +2359,15 @@ static void runTests() {
     testAHeldLoopComesBackAtTheEndOfTheBlockThatFreedItsSlotAndNothingElseDependsOnTheSplit();
     testALiveVoiceTakesANewGroupByACrossfadeAndANewLoopAndPriorityAtOnce();
     testAnInvalidOrEmptyClipIsRefusedAndSaysSo();
+    testTheMasterMeterReadsWhatTheReturnedBufferHolds();
+    testTheMeterReadsExactlyOneAtFullScaleAndZeroForNotANumber();
+    testTheMeterReadsZeroOnceNothingPlaysAndHighestStays();
+    testTheMixCostIsWhatTheClockSays();
+    testASnapshotListsTheVoicesAsTheyAre();
+    testASnapshotNeverWaitsForTheMix();
 }
 
-// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580: S10's mutation pass and the review's
-// clip-lifetime, live-mode and block-granular promotion cases included), so a case that stops running is seen.
-TEST_MAIN("test_mixer", 640)
+// 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's
+// clip-lifetime, live-mode and block-granular promotion cases, 640 after S11, 745 with S34's meters, mix time and snapshot), so a case
+// that stops running is seen.
+TEST_MAIN("test_mixer", 745)

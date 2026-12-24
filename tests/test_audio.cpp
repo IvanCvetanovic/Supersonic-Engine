@@ -13,12 +13,14 @@
 #include <entt/entt.hpp>
 #include "core/AudioClip.hpp"
 #include "core/AudioMixer.hpp"
+#include "core/AudioReadout.hpp"
 #include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
 #include "AudioFixtures.hpp"
 #include "Mp3Fixtures.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <climits>
@@ -3557,10 +3559,364 @@ static int runPlay(const char* file, const char* secondsText, const char* panTex
 // a loop started by its parameters turned off by one edit, a priority raised and put back, a voice started in a muted group
 // moved out of it, a group that does not exist taken for Sfx): 12 checks, 160 before the MP3 group and 207 in it.
 //
+// ---- What the engine says about itself (S34) ------------------------------------------------------------------
+//
+// Diagnostics on a headless engine (a mixer with no device) and the text made from it. The text is checked against
+// strings written out here, so a change of the format is a change somebody made on purpose.
+
+static void testTheDiagnosticsSayWhatAHeadlessEngineIsDoing() {
+    AudioEngine engine(headlessEngine(48000));
+    engine.AddClip("generated:diag-tone", toneClip(48000));
+    engine.AddClip("generated:diag-other", toneClip(48000));
+    const uint8_t dialog = engine.DefineGroup("Dialog");
+    AudioPlayParams music;
+    music.group = AudioGroups::Music;
+    music.loop = true;
+    AudioPlayParams voiced;
+    voiced.group = dialog;
+    voiced.volume = 0.5f;
+    const AudioEngine::VoiceId a = engine.Play("generated:diag-tone", music);
+    const AudioEngine::VoiceId b = engine.Play("generated:diag-other", voiced);
+    engine.PumpHeadless(480);
+
+    AudioDiagnostics d = engine.Diagnostics();
+    CHECK(d.available && d.headless && !d.stale);
+    CHECK_MSG(d.status == engine.GetStatus() && !d.status.empty(), "the status is the engine's own sentence");
+    CHECK_EQ(d.sampleRate, 48000u);
+    CHECK_EQ(d.channels, 2u);
+    CHECK_MSG(std::string(d.stream.backend) == "headless", "a headless engine says so");
+    CHECK_EQ(d.cost.blocks, uint64_t{1});
+    CHECK_EQ(d.cost.frames, uint64_t{480});
+    CHECK_EQ(d.stream.callbacks, uint64_t{1});
+    CHECK_EQ(d.stream.framesPulled, uint64_t{480});
+    CHECK_EQ(d.stream.underruns, int64_t{0});
+    CHECK_EQ(d.stream.deviceGlitches, int64_t{-1});
+    CHECK(d.stream.latencySeconds < 0.0 && d.stream.periodFrames == 0 && d.stream.periodCount == 0);
+    CHECK(d.master.peak[0] > 0.0f && d.master.rms[0] > 0.0f && d.master.highest[0] > 0.0f);
+    CHECK_EQ(d.stats.voices, 2u);
+    CHECK_EQ(d.stats.peakVoices, 2u);
+
+    CHECK_EQ(d.voices.size(), size_t{2});
+    if (d.voices.size() == 2) {
+        CHECK_MSG(d.voices[0].row.id == a && d.voices[0].path == "generated:diag-tone", "the path is the clip's name");
+        CHECK(d.voices[1].row.id == b && d.voices[1].path == "generated:diag-other");
+        CHECK(d.voices[0].row.group == AudioGroups::Music && d.voices[0].row.loop);
+        CHECK(d.voices[1].row.group == dialog && !d.voices[1].row.loop);
+    }
+
+    const std::vector<std::string> expectedNames = {"Master", "Music", "Sfx", "Ui", "Voice", "Ambient", "Dialog"};
+    CHECK_EQ(d.groups.size(), expectedNames.size());
+    if (d.groups.size() == expectedNames.size()) {
+        bool named = true;
+        for (size_t i = 0; i < expectedNames.size(); ++i) named = named && d.groups[i].name == expectedNames[i] && d.groups[i].group == i && d.groups[i].gain == 1.0f && !d.groups[i].paused;
+        CHECK_MSG(named, "Master, the five built-ins and every group a game defined, in slot order, at gain 1 and not paused");
+        CHECK_EQ(d.groups[0].voices, 2u);   // Master's is the total
+        CHECK_EQ(d.groups[1].voices, 1u);
+        CHECK_EQ(d.groups[2].voices, 0u);
+        CHECK_EQ(d.groups[6].voices, 1u);
+    }
+
+    engine.SetGroupGain(AudioGroups::Music, 0.5f);
+    engine.SetGroupPaused(dialog, true, 0.0f);
+    engine.PumpHeadless(480);
+    d = engine.Diagnostics();
+    CHECK(d.groups.size() == 7 && d.groups[1].gain == 0.5f);
+    CHECK_MSG(d.groups.size() == 7 && d.groups[6].paused && !d.groups[1].paused, "a paused group reads paused");
+    CHECK(d.voices.size() == 2 && d.voices[1].row.paused && !d.voices[0].row.paused);
+
+    engine.Stop(a);
+    engine.PumpHeadless(480);
+    d = engine.Diagnostics();
+    CHECK_EQ(d.voices.size(), size_t{1});
+    CHECK_MSG(d.voices.size() == 1 && d.voices[0].row.id == b, "a stopped voice is gone");
+    CHECK(d.groups.size() == 7 && d.groups[0].voices == 1 && d.groups[1].voices == 0);
+}
+
+static void testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo() {
+    AudioEngine engine(headlessEngine(48000));
+    engine.AddClip("generated:diag-tone", toneClip(48000));
+    engine.Play("generated:diag-tone", true, 1.0f, 1.0f);
+    engine.PumpHeadless(480);
+    const AudioDiagnostics before = engine.Diagnostics();
+    CHECK(!before.stale && before.cost.blocks == 1);
+
+    AudioMixer* mixer = engine.MixerForTest();
+    CHECK(mixer != nullptr);
+    if (mixer == nullptr) return;
+    std::atomic<bool> answered{false};
+    bool answeredWhileMixing = false;
+    AudioDiagnostics during;
+    std::thread asker;
+    mixer->SetBlockProbeForTest([&] {
+        if (asker.joinable()) return;
+        asker = std::thread([&] {
+            during = engine.Diagnostics();
+            answered.store(true);
+        });
+        for (int i = 0; i < 2000 && !answered.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        answeredWhileMixing = answered.load();
+    });
+    engine.PumpHeadless(480);
+    if (asker.joinable()) asker.join();
+    mixer->SetBlockProbeForTest(nullptr);
+
+    CHECK_MSG(answeredWhileMixing, "Diagnostics never waits for the audio thread");
+    CHECK_MSG(during.stale, "and says its numbers are old");
+    CHECK_EQ(during.cost.blocks, before.cost.blocks);
+    CHECK_EQ(during.voices.size(), before.voices.size());
+    CHECK(during.master.peak[0] == before.master.peak[0]);
+    CHECK_MSG(during.stream.callbacks == before.cost.blocks, "the stream's numbers go with the snapshot they are read with");
+
+    const AudioDiagnostics after = engine.Diagnostics();
+    CHECK(!after.stale);
+    CHECK_EQ(after.cost.blocks, before.cost.blocks + 1);
+
+    // Asked during a mix before there was ever a good answer: it says what it can without the mixer, and nothing it would have to invent.
+    AudioEngine young(headlessEngine(48000));
+    young.AddClip("generated:diag-tone", toneClip(48000));
+    young.Play("generated:diag-tone", true, 1.0f, 1.0f);
+    AudioDiagnostics first;
+    std::atomic<bool> asked{false};
+    std::thread other;
+    young.MixerForTest()->SetBlockProbeForTest([&] {
+        if (other.joinable()) return;
+        other = std::thread([&] {
+            first = young.Diagnostics();
+            asked.store(true);
+        });
+        for (int i = 0; i < 2000 && !asked.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    young.PumpHeadless(480);
+    if (other.joinable()) other.join();
+    young.MixerForTest()->SetBlockProbeForTest(nullptr);
+    CHECK(first.stale && first.available && first.headless && first.sampleRate == 48000 && first.channels == 2);
+    CHECK_MSG(std::string(first.stream.backend) == "headless", "the backend is known without the mixer");
+    CHECK_MSG(first.groups.empty() && first.voices.empty() && first.stats.peakVoices == 0,
+              "and nothing about the mixer is made up: no group reads at a gain of zero");
+}
+
+// The editor asks this every frame, header open or not: it must not wait for a block being mixed.
+static void testThePeakVoiceCountIsReadWithoutWaitingForTheMix() {
+    AudioEngine engine(headlessEngine(48000));
+    CHECK_EQ(engine.PeakVoices(), 0u);
+    engine.AddClip("generated:diag-tone", toneClip(48000));
+    engine.Play("generated:diag-tone", true, 1.0f, 1.0f);
+    engine.Play("generated:diag-tone", true, 1.0f, 1.0f);
+    engine.PumpHeadless(480);
+    CHECK_EQ(engine.PeakVoices(), 2u);
+    CHECK_EQ(engine.PeakVoices(), engine.GetStats().peakVoices);
+
+    std::atomic<bool> answered{false};
+    bool answeredWhileMixing = false;
+    uint32_t during = 0;
+    std::thread asker;
+    engine.MixerForTest()->SetBlockProbeForTest([&] {
+        if (asker.joinable()) return;
+        asker = std::thread([&] {
+            during = engine.PeakVoices();
+            answered.store(true);
+        });
+        for (int i = 0; i < 2000 && !answered.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        answeredWhileMixing = answered.load();
+    });
+    engine.PumpHeadless(480);
+    if (asker.joinable()) asker.join();
+    engine.MixerForTest()->SetBlockProbeForTest(nullptr);
+    CHECK_MSG(answeredWhileMixing, "PeakVoices never waits for the audio thread");
+    CHECK_EQ(during, 2u);
+}
+
+static void testDiagnosticsOfAnEngineWithNoDeviceSayOnlyWhy() {
+    AudioEngine device;   // the machine's own output, which this box may not have
+    const AudioDiagnostics d = device.Diagnostics();
+    if (!device.IsAvailable()) {
+        CHECK(!d.available && !d.headless);
+        CHECK_MSG(!d.status.empty() && d.status == device.GetStatus(), "why there is no sound");
+        CHECK(d.voices.empty() && d.groups.empty() && d.stats.peakVoices == 0);
+        CHECK(std::string(d.stream.backend) == "none");
+    } else {
+        CHECK(d.available && !d.headless);
+        CHECK_MSG(!d.status.empty() && d.status == device.GetStatus(), "the status of the device");
+        CHECK(d.voices.empty() && d.groups.size() == 6 && d.stats.peakVoices == 0);
+        CHECK(std::string(d.stream.backend) != "none" && std::string(d.stream.backend) != "headless");
+    }
+}
+
+// A hand-made diagnostics, every number different from every other, for the text.
+static AudioDiagnostics sampleDiagnostics() {
+    AudioDiagnostics d;
+    d.available = true;
+    d.headless = true;
+    d.status = "headless (no device).";
+    d.sampleRate = 48000;
+    d.channels = 2;
+    d.stats.voices = 2;
+    d.stats.peakVoices = 3;
+    d.stats.virtualVoices = 1;
+    d.stats.stolen = 4;
+    d.stats.refused = 5;
+    d.stats.virtualised = 6;
+    d.stats.eventsDropped = 7;
+    d.master.peak[0] = 0.5f;
+    d.master.peak[1] = 0.25f;
+    d.master.rms[0] = 0.125f;
+    d.master.rms[1] = 0.06f;
+    d.master.highest[0] = 0.75f;
+    d.master.highest[1] = 0.25f;
+    d.cost.blocks = 10;
+    d.cost.frames = 4800;
+    d.cost.totalNanos = 120000;
+    d.cost.maxNanos = 100000;
+    d.cost.lastNanos = 5000;
+    d.stream.backend = "headless";
+    d.stream.callbacks = 10;
+    d.stream.framesPulled = 4800;
+    d.stream.underruns = 0;
+    d.groups = {{0, "Master", 1.0f, false, 3}, {1, "Music", 1.0f, false, 1}, {6, "Dialog", 0.5f, true, 1}};
+    AudioVoiceInfo first;
+    first.row.id = 1;
+    first.row.group = 1;
+    first.row.loop = true;
+    first.row.volume = 0.5f;
+    first.row.positionSeconds = 1.27;
+    first.row.durationSeconds = 3.0;
+    first.path = "assets/audio/ambient.wav";
+    AudioVoiceInfo second;
+    second.row.id = 2;
+    second.row.group = 6;
+    second.row.volume = 0.25f;
+    second.row.isVirtual = true;
+    second.row.paused = true;
+    second.row.positionSeconds = 0.5;
+    second.row.durationSeconds = 2.0;
+    second.path = "C:\\game\\talk.ogg";
+    AudioVoiceInfo third;
+    third.row.id = 3;
+    third.row.group = 9;
+    third.row.volume = 1.0f;
+    third.row.positionSeconds = -1.0;
+    third.row.durationSeconds = -1.0;
+    d.voices = {first, second, third};
+    return d;
+}
+
+static void testTheReadoutIsTheseStrings() {
+    AudioDiagnostics d = sampleDiagnostics();
+    const std::string block =
+        "[Audio]\n"
+        "  backend headless, 48000 Hz, 2 channel(s)\n"
+        "  voices 2, peak 3 (virtual 1), stolen 4, refused 5, virtualised 6, events dropped 7\n"
+        "  master peak 0.500 0.250, rms 0.125 0.060, highest 0.750 0.250\n"
+        "  mix 10 blocks, 4800 frames, mean 0.012 ms, max 0.100 ms\n"
+        "  stream 10 callbacks, underruns 0, glitches unknown, latency unknown\n";
+    CHECK_MSG(FormatAudioBlock(d) == block, "the block, got\n" + FormatAudioBlock(d));
+
+    const std::vector<std::string> summary = {
+        "backend headless, 48000 Hz, 2 channel(s)",
+        "voices 2, peak 3 (virtual 1), stolen 4, refused 5, virtualised 6, events dropped 7",
+        "master peak 0.500 0.250, rms 0.125 0.060, highest 0.750 0.250",
+        "mix 10 blocks, 4800 frames, mean 0.012 ms, max 0.100 ms",
+        "stream 10 callbacks, underruns 0, glitches unknown, latency unknown",
+    };
+    const std::vector<std::string> voices = {
+        "ambient.wav (Music) vol 0.50, 1.3 of 3.0 s",
+        "talk.ogg (Dialog) vol 0.25, 0.5 of 2.0 s, virtual, paused",
+        "(unnamed) (group 9) vol 1.00, ? of ? s",
+    };
+    std::vector<std::string> all = summary;
+    all.insert(all.end(), voices.begin(), voices.end());
+    CHECK_MSG(FormatAudioReadout(d) == all, "the readout is the summary and one line a voice");
+    CHECK_MSG(FormatAudioReadout(d, 3) == all, "exactly the limit needs no 'more' line");
+    std::vector<std::string> cut = summary;
+    cut.push_back(voices[0]);
+    cut.push_back(voices[1]);
+    cut.push_back("and 1 more");
+    CHECK_MSG(FormatAudioReadout(d, 2) == cut, "one over the limit says how many are not shown");
+    std::vector<std::string> none = summary;
+    none.push_back("and 3 more");
+    CHECK(FormatAudioReadout(d, 0) == none);
+
+    CHECK_MSG(FormatAudioLine(d) == "audio headless: 2 voices (peak 3), master 0.500, mix max 0.100 ms, underruns 0", "the log line's segment, got " + FormatAudioLine(d));
+
+    // The unknown values and the measured ones.
+    d.stale = true;
+    d.stream.underruns = -1;
+    CHECK(FormatAudioReadout(d, 0)[0] == "backend headless, 48000 Hz, 2 channel(s), stale");
+    CHECK(FormatAudioLine(d) == "audio headless: 2 voices (peak 3), master 0.500, mix max 0.100 ms, underruns unknown");
+    d.stale = false;
+    d.stream.underruns = 3;
+    d.stream.deviceGlitches = 2;
+    d.stream.latencySeconds = 0.1;
+    CHECK(FormatAudioReadout(d, 0)[4] == "stream 10 callbacks, underruns 3, glitches 2, latency 100.0 ms");
+    d.channels = 1;
+    CHECK(FormatAudioReadout(d, 0)[2] == "master peak 0.500, rms 0.125, highest 0.750");
+    d.cost = AudioMixCost{};
+    CHECK(FormatAudioReadout(d, 0)[3] == "mix 0 blocks, 0 frames, mean 0.000 ms, max 0.000 ms");
+
+    AudioDiagnostics off;
+    off.status = "no sound card";
+    CHECK_MSG(FormatAudioBlock(off) == "[Audio]\n  unavailable: no sound card\n", "got\n" + FormatAudioBlock(off));
+    CHECK(FormatAudioReadout(off) == std::vector<std::string>{"unavailable: no sound card"});
+    CHECK(FormatAudioLine(off) == "audio unavailable");
+}
+
+static void testAudioIsWorthReportingOnceAVoiceHasPlayed() {
+    AudioDiagnostics d;
+    CHECK_MSG(!AudioWorthReporting(d), "no device: nothing to report");
+    d.stats.peakVoices = 4;
+    CHECK_MSG(!AudioWorthReporting(d), "no device, whatever the counts say");
+    d.available = true;
+    CHECK(AudioWorthReporting(d));
+    d.stats.peakVoices = 0;
+    CHECK_MSG(!AudioWorthReporting(d), "a run that never played a sound says nothing");
+    d.stats.peakVoices = 1;
+    d.stats.voices = 0;
+    CHECK_MSG(AudioWorthReporting(d), "and one that played and stopped still does");
+
+    AudioEngine engine(headlessEngine(48000));
+    CHECK(!AudioWorthReporting(engine.Diagnostics()));
+    engine.AddClip("generated:diag-tone", toneClip(64));
+    engine.Play("generated:diag-tone", false, 1.0f, 1.0f);
+    CHECK(AudioWorthReporting(engine.Diagnostics()));
+}
+
+static void runDiagnosticsTests() {
+    testTheDiagnosticsSayWhatAHeadlessEngineIsDoing();
+    testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo();
+    testThePeakVoiceCountIsReadWithoutWaitingForTheMix();
+    testDiagnosticsOfAnEngineWithNoDeviceSayOnlyWhy();
+    testTheReadoutIsTheseStrings();
+    testAudioIsWorthReportingOnceAVoiceHasPlayed();
+}
+
 // Raised from 682 to 727 with S11's review pass, so that the floor is again the count this executable prints from the build folder on a machine with
 // no sound card (730 from the repository root, which is where three checks that read the working directory find their files): the folder tool's
 // self-test, which reads what the tool printed back from a file, and the damaged Ogg comment headers (eight cases, three checks each).
+// 797 with S34's diagnostics group (70), counted the same way.
 //
+// The third manual mode (S34): the real device for a moment, and what the engine says about it. Not a ctest case - a box with no sound has nothing to
+// open (it says so and exits 77). A scratch ALSA configuration (`pcm.!default { type null }`, ALSA_CONFIG_PATH) opens a device that goes nowhere.
+static int runDeviceProbe() {
+    AudioEngine engine;
+    if (!engine.IsAvailable()) {
+        std::printf("no device here: %s\n", engine.GetStatus().c_str());
+        return 77;
+    }
+    AudioClip tone = toneClip(48000);
+    engine.AddClip("generated:probe", std::move(tone));
+    engine.Play("generated:probe", true, 0.25f, 1.0f);
+    // Asked every few milliseconds, and the last answer that was not stale is printed: a device that does not pace (the null one) holds the
+    // mixer's lock nearly all the time.
+    AudioDiagnostics said = engine.Diagnostics();
+    for (int i = 0; i < 100; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const AudioDiagnostics now = engine.Diagnostics();
+        if (!now.stale) said = now;
+    }
+    std::printf("%s", FormatAudioBlock(said).c_str());
+    return 0;
+}
+
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
 // runs it) nothing extra happens. `--play <file> <seconds> [pan] [loop]` is the second manual mode (S10 step 5): one
@@ -3578,9 +3934,11 @@ int main(int argc, char** argv) {
             }
             return runPlay(argv[2], argv[3], pan, loop);
         }
+        if (argc == 2 && std::strcmp(argv[1], "--alsa-probe") == 0) return runDeviceProbe();
         std::printf("usage: test_audio                  run the suite\n"
                     "       test_audio --mp3-dir <dir>  decode every .mp3 in <dir> and report\n"
-                    "       test_audio --play <file> <seconds> [pan] [loop]  play one file on the real device (the Windows A/B)\n");
+                    "       test_audio --play <file> <seconds> [pan] [loop]  play one file on the real device (the Windows A/B)\n"
+                    "       test_audio --alsa-probe     open the real device, play a tone for 200 ms and print the [Audio] block\n");
         return 2;
     }
     runTests();
@@ -3590,5 +3948,8 @@ int main(int argc, char** argv) {
     std::printf("  %d checks before the MP3 group, %d in it\n", before, afterMp3 - before);
     runFormatTests();
     std::printf("  %d checks in the formats group\n", ::test::g_checks - afterMp3);
-    return ::test::summary("test_audio", 727);
+    const int afterFormats = ::test::g_checks;
+    runDiagnosticsTests();
+    std::printf("  %d checks in the diagnostics group\n", ::test::g_checks - afterFormats);
+    return ::test::summary("test_audio", 797);
 }

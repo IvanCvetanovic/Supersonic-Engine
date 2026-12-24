@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index a853631..223a8e7 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -651,7 +651,6 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
+     EventQueue::Clear(registry);
+ 
+     // A checkpoint's entities come back under the handles they had (core/RuntimeState.hpp), so the entity storage is made the saved one first.
+-    if (runtime != nullptr) RuntimeState::ResetEntities(registry, *runtime);
+ 
+     // Created up front, so a Parent reference resolves even when the parent appears later in the array, and linked
+     // by EntityListCodec (the one reader of Parent and JointConnectedBody). What the scene adds is the id: every id

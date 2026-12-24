@@ -1,0 +1,18 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 5587923..1dc7d2f 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -970,12 +970,11 @@ void AudioMixer::Mix(float* out, size_t frames) {
+     // are false for NaN, so it hands NaN straight back - and a float WAV can hold
+     // one. MixInt16 then took lround() of it, a domain error, and one bad sample
+     // poisons everything summed with it.
++    meterLocked(out, frames);
+     for (size_t i = 0; i < samples; ++i) {
+         const float sample = out[i];
+         out[i] = (sample != sample) ? 0.0f : std::clamp(sample, -1.0f, 1.0f);
+     }
+-    // Of the output as it stands, after the clamp (S34). Reading only: no sample is changed.
+-    meterLocked(out, frames);
+     costLocked(began, clock, frames);
+ }
+ 

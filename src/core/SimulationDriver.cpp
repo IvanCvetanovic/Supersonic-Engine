@@ -16,6 +16,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/Profiler.hpp"
 #include "core/RecordingSession.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
@@ -444,6 +445,12 @@ void SimulationDriver::PreSimulate(bool discard) {
     // scene load both run after the tick loop) and the first tick that could read a stale handle.
     m_p.layers.SyncScene(m_p.registry);
 
+    // A restored checkpoint's contributors, after the layers have been told of the new scene (a layer that rebuilds its own state there is overwritten by what was saved).
+    if (m_restored != nullptr) {
+        RuntimeState::ApplyContributors(m_p.registry, *m_restored);
+        m_restored.reset();
+    }
+
     // Whether the game's dial was paused when this frame's ticks were paced (the driver's, set by Simulate): read again
     // after the layers, which may have resumed it, by the discard of clicks below. Cleared HERE, where it used to be
     // declared, so a frame whose simulate block does not run reads not paused.
@@ -491,6 +498,14 @@ void applyPendingSceneOperations(SceneManager& sceneManager, entt::registry& reg
 }
 
 } // namespace
+
+SimulationDriver::SimulationDriver(const Parts& parts, SceneLoadedHook onSceneLoaded) : m_p(parts), m_onSceneLoaded(std::move(onSceneLoaded)) {
+    // What a Runtime save takes from this driver: the tracker's memory and the pacer's remainder, which no registry holds.
+    RuntimeState::DriverHooks hooks;
+    hooks.capture = [this] { return RuntimeState::DriverState{m_p.pacer.Accumulator(), m_p.contactTracker.Save()}; };
+    hooks.restoring = [this] { return m_restored != nullptr; };
+    m_p.registry.ctx().insert_or_assign<RuntimeState::DriverHooks>(std::move(hooks));
+}
 
 void SimulationDriver::ApplyPendingSceneLoad() {
     if (!m_p.sceneManager.HasPending()) return;
@@ -544,6 +559,16 @@ void SimulationDriver::ApplyPendingSceneLoad() {
     // change is not that, and folding it in would make every level transition
     // look like a performance problem.
     m_p.pacer.Reset();
+
+    // A restored checkpoint (core/RuntimeState.hpp): what the driver holds, after the two resets above, which is what a plain load leaves behind, and then the picture the saved
+    // run was drawing (the frame's resolve below is what reads it).
+    if (std::shared_ptr<const RuntimeState::Block> restored = m_p.sceneManager.TakeRestoredRuntime()) {
+        const RuntimeState::DriverState& driver = RuntimeState::Driver(*restored);
+        m_p.contactTracker.Restore(driver.contacts);
+        m_p.pacer.RestoreAccumulator(driver.accumulator);
+        InterpolationSystem::Apply(m_p.registry, RuntimeState::Alpha(*restored));
+        m_restored = std::move(restored);
+    }
 
     // What was asked beside the load, in the same frame: it runs in the world the load made.
     applyPendingSceneOperations(m_p.sceneManager, m_p.registry, m_p.recording);

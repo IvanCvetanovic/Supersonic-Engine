@@ -1,0 +1,12 @@
+diff --git a/src/core/RuntimeState.cpp b/src/core/RuntimeState.cpp
+index 14a7282..e5161dd 100644
+--- a/src/core/RuntimeState.cpp
++++ b/src/core/RuntimeState.cpp
+@@ -1514,7 +1514,6 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
+     for (const auto& [e, id] : block.members) registry.emplace_or_replace<SceneMember>(e, SceneMember{id});
+ 
+     // Pools last of the components, after everything that adds one.
+-    restoreOrder(registry, block, false);
+ 
+     auto* clock = registry.ctx().find<SimulationClock>();
+     if (clock == nullptr) clock = &registry.ctx().emplace<SimulationClock>();

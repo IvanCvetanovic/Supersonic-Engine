@@ -25,6 +25,7 @@
 #include "core/Components.hpp"
 #include "core/CameraSystem.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/AudioReadout.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
@@ -80,6 +81,7 @@
 #include <cmath>
 #include <array>
 #include <chrono>
+#include <thread>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -1238,6 +1240,16 @@ void SupersonicApp::RefreshPerfEnvironment() {
     const SafeAreaInsets safe = SafeArea::Get();
     env.safeLeft = safe.left;
     env.safeTop = safe.top;
+    // The sound's lines, at most once a second and only once a voice has played: making them allocates, and this runs every frame.
+    // A game that never played one sees no `Sound:` in its report and no audio on its log line (S34).
+    if (const auto now = std::chrono::steady_clock::now(); now >= m_audioReadoutDue) {
+        m_audioReadoutDue = now + std::chrono::seconds(1);
+        const AudioDiagnostics audio = m_audioEngine->Diagnostics();
+        if (AudioWorthReporting(audio)) {
+            env.audio = FormatAudioReadout(audio);
+            env.audioLine = FormatAudioLine(audio);
+        }
+    }
 #if defined(__ANDROID__)
     const Android::InputDiagnostics input = Android::GetInputDiagnostics();
     env.hasInput = true;
@@ -1432,6 +1444,16 @@ void SupersonicApp::Run() {
             // Last, and only when a switch of the debug view is on: a run that did not ask prints what it always did.
             if (const auto* debugView = m_registry.ctx().find<DebugDrawSettings>()) {
                 std::cout << DebugDraw::FormatDebugDrawBlock(debugDrawSamples, *debugView);
+            }
+            // What the sound did, only when asked (--audio-stats). A device's thread may be mixing at this very moment, and the
+            // answer is then the last one the engine had: asked again for a moment.
+            if (m_options.audioStats) {
+                AudioDiagnostics audio = m_audioEngine->Diagnostics();
+                for (int attempt = 0; audio.stale && attempt < 100; ++attempt) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    audio = m_audioEngine->Diagnostics();
+                }
+                std::cout << FormatAudioBlock(audio);
             }
             std::cout << std::flush;
             // One line, only when a limit timed frames: what the limiter achieved, for a script that holds it to (frames - 1) / limit.
@@ -2021,6 +2043,7 @@ void SupersonicApp::Run() {
         // would flicker on any frame that ran more than one.
         m_editorLayer->SetContacts(m_driver.FrameContacts());
         m_editorLayer->SetGpuTimings(m_gpuTimersAsked ? &m_renderer->GetGpuTimings() : nullptr);
+        m_editorLayer->SetAudioEngine(m_audioEngine.get());
         if (const auto* sim = m_registry.ctx().find<SimCounts>()) {
             if (sim->physicsSteps > 0) m_lastSteppedSimCounts = *sim;
             m_editorLayer->SetSimCounts(&m_lastSteppedSimCounts);

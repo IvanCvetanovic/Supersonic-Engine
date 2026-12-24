@@ -1,6 +1,7 @@
 #include "core/AudioMixer.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -12,6 +13,12 @@ size_t frameCount(const AudioClip& clip) {
     const uint32_t bytesPerFrame = clip.channels * (clip.bitsPerSample / 8u);
     if (bytesPerFrame == 0) return 0;
     return clip.pcm.size() / bytesPerFrame;
+}
+
+// The clock the mix time is read from, in nanoseconds (S34). Monotonic: only differences of it are ever used.
+uint64_t steadyNanos() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 // Constant-power pan, matching the XAudio2 output matrix. Centre gives both sides 1/sqrt(2), so panning does not
@@ -48,7 +55,8 @@ float AudioMixer::Fade::valueAt(uint64_t p) const {
 
 AudioMixer::AudioMixer(uint32_t outputSampleRate, uint16_t outputChannels)
     : m_outputSampleRate(outputSampleRate ? outputSampleRate : 48000u),
-      m_outputChannels(outputChannels ? outputChannels : uint16_t{2}) {
+      m_outputChannels(outputChannels ? outputChannels : uint16_t{2}),
+      m_clock(&steadyNanos) {
     for (Ramp& group : m_groups) group.setNow(1.0f);
     for (Ramp& pause : m_groupPause) pause.setNow(1.0f);
 }
@@ -239,7 +247,7 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
 
     voice.id = m_nextId++;
     m_voices.push_back(voice);
-    m_peakVoices = std::max<uint32_t>(m_peakVoices, static_cast<uint32_t>(liveCount()));
+    m_peakVoices = std::max<uint32_t>(m_peakVoices.load(), static_cast<uint32_t>(liveCount()));
     return voice.id;
 }
 
@@ -352,6 +360,14 @@ uint32_t AudioMixer::MaxVoices() const {
 
 AudioStats AudioMixer::Stats() const {
     std::lock_guard<std::mutex> lock(m_mutex);
+    return statsLocked();
+}
+
+uint32_t AudioMixer::PeakVoices() const {
+    return m_peakVoices.load(std::memory_order_relaxed);
+}
+
+AudioStats AudioMixer::statsLocked() const {
     AudioStats stats;
     for (const Voice& voice : m_voices) {
         if (voice.dying) {
@@ -362,7 +378,7 @@ AudioStats AudioMixer::Stats() const {
         ++stats.voices;
         if (voice.capHeld || targetGain(voice) <= 0.0f) ++stats.virtualVoices;
     }
-    stats.peakVoices = m_peakVoices;
+    stats.peakVoices = m_peakVoices.load();
     stats.stolen = m_stolenCount;
     stats.refused = m_refusedCount;
     stats.virtualised = m_virtualisedCount;
@@ -837,13 +853,97 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     if (progressed) voice.mixed = true;
 }
 
+bool AudioMixer::TrySnapshot(AudioMixerSnapshot& out) const {
+    // The room is made before the lock is tried: an allocation while it is held is time the audio thread may be waiting for. The ceiling
+    // counts exactly the voices listed below (not finished, not dying), so it is the most rows there can be.
+    out.voices.reserve(AudioVoiceLimits::kCeiling);
+
+    std::unique_lock<std::mutex> lock(m_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return false;
+
+    out.stats = statsLocked();
+    out.master = m_meter;
+    out.cost = m_cost;
+    for (size_t slot = 0; slot < AudioGroups::kSlots; ++slot) {
+        out.groupGain[slot] = m_groups[slot].to;
+        out.groupPaused[slot] = m_groupPause[slot].to == 0.0f;
+    }
+
+    out.voices.clear();
+    for (const Voice& voice : m_voices) {
+        // What Stats counts as a voice: one that has finished is not reaped yet and one that is dying is out of every call's reach.
+        if (voice.finished || voice.dying || !voice.clip) continue;
+        AudioVoiceRow row;
+        row.id = voice.id;
+        row.group = voice.group;
+        row.priority = voice.priority;
+        row.loop = voice.loop;
+        row.paused = voice.pause.to == 0.0f || m_groupPause[voice.group].to == 0.0f || m_groupPause[AudioGroups::Master].to == 0.0f;
+        row.isVirtual = voice.capHeld || targetGain(voice) <= 0.0f;
+        row.volume = currentVolume(voice);
+        row.left = voice.left.now();
+        row.right = voice.right.now();
+        const AudioClip& clip = *voice.clip;
+        if (clip.sampleRate != 0) {
+            row.pitch = static_cast<float>(voice.step * static_cast<double>(m_outputSampleRate) / static_cast<double>(clip.sampleRate));
+            const double length = static_cast<double>(frameCount(clip));
+            row.positionSeconds = std::min(voice.cursor, length) / static_cast<double>(clip.sampleRate);
+            row.durationSeconds = length / static_cast<double>(clip.sampleRate);
+        }
+        out.voices.push_back(row);
+    }
+    return true;
+}
+
+void AudioMixer::SetClockForTest(ClockFn clock) {
+    m_clock.store(clock ? clock : &steadyNanos, std::memory_order_relaxed);
+}
+
+void AudioMixer::SetBlockProbeForTest(std::function<void()> probe) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_blockProbe = std::move(probe);
+}
+
+void AudioMixer::meterLocked(const float* out, size_t frames) {
+    float peak[2]{};
+    double squares[2]{};
+    const uint16_t metered = std::min<uint16_t>(m_outputChannels, 2);
+    for (size_t frame = 0; frame < frames; ++frame) {
+        for (uint16_t channel = 0; channel < metered; ++channel) {
+            const float sample = out[frame * m_outputChannels + channel];
+            peak[channel] = std::max(peak[channel], std::abs(sample));
+            squares[channel] += static_cast<double>(sample) * static_cast<double>(sample);
+        }
+    }
+    for (int side = 0; side < 2; ++side) {
+        m_meter.peak[side] = peak[side];
+        m_meter.rms[side] = static_cast<float>(std::sqrt(squares[side] / static_cast<double>(frames)));
+        m_meter.highest[side] = std::max(m_meter.highest[side], peak[side]);
+    }
+}
+
+void AudioMixer::costLocked(uint64_t began, ClockFn clock, size_t frames) {
+    const uint64_t ended = clock();
+    const uint64_t nanos = ended > began ? ended - began : 0;
+    ++m_cost.blocks;
+    m_cost.frames += frames;
+    m_cost.lastNanos = nanos;
+    m_cost.maxNanos = std::max(m_cost.maxNanos, nanos);
+    m_cost.totalNanos += nanos;
+}
+
 void AudioMixer::Mix(float* out, size_t frames) {
     if (!out || frames == 0) return;
 
     const size_t samples = frames * m_outputChannels;
     std::fill(out, out + samples, 0.0f);
 
+    // Read before the lock is waited for: a block the game thread made wait is a block that cost that long (S34).
+    const ClockFn clock = m_clock.load(std::memory_order_relaxed);
+    const uint64_t began = clock();
+
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_blockProbe) m_blockProbe();
 
     // In id order, so the float sum does not depend on the order voices came and went in.
     for (Voice& voice : m_voices) {
@@ -860,7 +960,12 @@ void AudioMixer::Mix(float* out, size_t frames) {
     for (Ramp& pause : m_groupPause) pause.advance(frames);
     m_framesRendered += frames;
 
-    if (m_voices.empty()) return;
+    if (m_voices.empty()) {
+        // The buffer is silence, and the meter says this block and not the last one.
+        meterLocked(out, frames);
+        costLocked(began, clock, frames);
+        return;
+    }
 
     // Clamp after summing, not per voice: two half-volume sounds must be able
     // to add up to full scale.
@@ -873,6 +978,9 @@ void AudioMixer::Mix(float* out, size_t frames) {
         const float sample = out[i];
         out[i] = (sample != sample) ? 0.0f : std::clamp(sample, -1.0f, 1.0f);
     }
+    // Of the output as it stands, after the clamp (S34). Reading only: no sample is changed.
+    meterLocked(out, frames);
+    costLocked(began, clock, frames);
 }
 
 void AudioMixer::MixInt16(int16_t* out, size_t frames) {

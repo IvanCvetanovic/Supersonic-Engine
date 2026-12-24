@@ -502,6 +502,18 @@ static void testTheVulkanOneZeroFlagIsRead() {
     CHECK_EQ(compact.maxFrames, 5);
 }
 
+static void testAudioStatsIsAskedForByItsFlag() {
+    // --audio-stats (S34): an [Audio] block at the end of a --frames run. Off unless asked, takes no value.
+    const auto plain = parse({"--frames", "60"});
+    CHECK(plain.ok && !plain.audioStats);
+    const auto asked = parse({"--audio-stats", "--frames", "30", "--no-audio"});
+    CHECK_MSG(asked.ok, asked.error);
+    CHECK(asked.audioStats && asked.noAudio);
+    CHECK_EQ(asked.maxFrames, 30);
+    CHECK(!asked.gpuTimers && !asked.debugLabels);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--audio-stats") != std::string::npos, "and the usage text names it");
+}
+
 static void testTheTwoPerformanceFlagsAreOffUnlessAsked() {
     // --gpu-timers (timestamp queries between the passes) and --debug-labels (names for a capture tool). Neither takes a value,
     // both are off in every ordinary run, and they are independent of each other and of the testing flags.
@@ -1090,6 +1102,7 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--vulkan-1-0", {"--vulkan-1-0"}},
         {"--compact-scene", {"--compact-scene"}},
         {"--gpu-timers", {"--gpu-timers"}},
+        {"--audio-stats", {"--audio-stats"}},
         {"--debug-labels", {"--debug-labels"}},
         {"--debug-draw", {"--debug-draw", "contacts"}},
         {"--debug-draw", {"--debug-draw", "colliders"}},   // each of the three switches alone is a reason, not only the last one tested
@@ -1526,6 +1539,7 @@ static void runTests() {
     testTheModeFlagsAreRead();
     testFullscreenAndWindowedTogetherAreRefused();
     testTheVulkanOneZeroFlagIsRead();
+    testAudioStatsIsAskedForByItsFlag();
     testTheTwoPerformanceFlagsAreOffUnlessAsked();
     testTheDebugDrawFlagNamesWhatToDraw();
     testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould();

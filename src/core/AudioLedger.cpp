@@ -96,6 +96,21 @@ void AudioLedger::Reset(entt::registry& registry) {
     ledger->m_warnedQueueFull = false;
 }
 
+void AudioLedger::Load(std::vector<Entry> entries, AudioHandle next, const float* targets, const float* fades) {
+    m_entries = std::move(entries);
+    m_next = next;
+    for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
+        m_groupTarget[g] = targets[g];
+        m_groupFade[g] = fades[g];
+        if (targets[g] == 1.0f) continue;
+        Command command;
+        command.kind = Command::Kind::SetGroupVolume;
+        command.group = g;
+        command.value = targets[g];
+        queue(std::move(command));
+    }
+}
+
 void AudioLedger::HoldGroup(AudioEngine& engine, uint8_t group, float applied) {
     if (group >= AudioGroups::kSlots) return;
     AudioVoiceControl& control = engine;   // through the interface: no symbol of AudioEngine.cpp (see AudioVoiceControl)

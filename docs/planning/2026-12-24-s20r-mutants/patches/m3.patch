@@ -1,0 +1,14 @@
+diff --git a/src/core/EventQueue.cpp b/src/core/EventQueue.cpp
+index 0d0b4bb..be6502b 100644
+--- a/src/core/EventQueue.cpp
++++ b/src/core/EventQueue.cpp
+@@ -166,7 +166,8 @@ void Restore(entt::registry& registry, std::vector<Event> pending, bool sceneLoa
+     state.current.clear();
+     const auto* generation = registry.ctx().find<const SceneGeneration>();
+     const uint64_t now = generation != nullptr ? generation->value : 0;
+-    state.deliveredGeneration = sceneLoadedOwed ? 0 : now;   // a loaded scene's generation is at least 1, so 0 is never it
++    state.deliveredGeneration = sceneLoadedOwed ? 0 : 0;
++    (void)now;   // a loaded scene's generation is at least 1, so 0 is never it
+ }
+ 
+ void Clear(entt::registry& registry) {

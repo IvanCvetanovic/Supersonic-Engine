@@ -22,6 +22,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SceneSwitch.hpp"
 
@@ -580,7 +581,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
 // - a snapshot restore (undo, redo, Play, Stop), a New scene, a plain load - is a Replace, which is the function as it was and ignores the tag. A Switch of a
 // registry in which nothing carries the tag is a Replace too.
 SerializationResult applyScene(entt::registry& registry, const Json::Value& root,
-                               const std::string& source, LoadMode mode = LoadMode::Replace) {
+                               const std::string& source, LoadMode mode = LoadMode::Replace, const RuntimeState::Block* runtime = nullptr) {
     const Json::Array& entities = root["Entities"].AsArray();
 
     std::string error;
@@ -649,6 +650,9 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     // told once, by a SCENE_LOADED derived from the scene generation bumped below (EventQueue.hpp).
     EventQueue::Clear(registry);
 
+    // A checkpoint's entities come back under the handles they had (core/RuntimeState.hpp), so the entity storage is made the saved one first.
+    if (runtime != nullptr) RuntimeState::ResetEntities(registry, *runtime);
+
     // Created up front, so a Parent reference resolves even when the parent appears later in the array, and linked
     // by EntityListCodec (the one reader of Parent and JointConnectedBody). What the scene adds is the id: every id
     // the file carries is placed before any is minted, so an entity without one can never take an id that a later
@@ -668,7 +672,9 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
                     EntityIds::AssignExact(registry, entity, fileId);
                 }
             }
-        });
+        },
+        runtime != nullptr ? std::function<entt::entity(std::size_t)>([runtime](std::size_t i) { return RuntimeState::EntityFor(*runtime, i); })
+                           : std::function<entt::entity(std::size_t)>{});
 
     if (mint) {
         // The counter is what the file says it was, or one past its highest id if the file
@@ -677,7 +683,8 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
         // gives one set of ids whatever the registry did before it. (A Switch's counter is
         // the larger of the file's and the one it already had: RaiseNext never lowers it.)
         EntityIds::RaiseNext(registry, declaredNext);
-        for (const entt::entity entity : created) {
+        // A checkpoint puts back the world it was taken from, in which an entity with no id had none: giving it one would change the hash.
+        for (const entt::entity entity : runtime != nullptr ? std::vector<entt::entity>{} : created) {
             if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
         }
     }
@@ -773,11 +780,12 @@ SerializationResult SceneSerializer::DeserializeFromString(entt::registry& regis
     return DeserializeSnapshot(registry, root, restoreGlobals, "snapshot");
 }
 
-SerializationResult SceneSerializer::DeserializeSnapshot(entt::registry& registry, const Json::Value& root, bool restoreGlobals, const std::string& source) {
+SerializationResult SceneSerializer::DeserializeSnapshot(entt::registry& registry, const Json::Value& root, bool restoreGlobals, const std::string& source,
+                                                         const RuntimeState::Block* runtime) {
     if (!root.IsObject() || !root["Entities"].IsArray()) {
         return { false, source + " has no Entities array" };
     }
-    const SerializationResult result = applyScene(registry, root, source);
+    const SerializationResult result = applyScene(registry, root, source, LoadMode::Replace, runtime);
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
     if (result.ok && restoreGlobals) applyGlobals(registry, root);

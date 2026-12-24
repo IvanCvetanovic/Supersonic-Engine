@@ -2,8 +2,10 @@
 
 #include "core/AssetVersion.hpp"
 #include "core/EntityListCodec.hpp"
+#include "core/FiniteNumbers.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/JsonWriter.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptPluginApi.h"
@@ -310,7 +312,10 @@ double RunSeconds(const entt::registry& registry) {
 
 // ---- the envelope --------------------------------------------------------------------------------------------------------------------
 
-Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const std::string& slotName) {
+// The version words a slot of this build says unless the game says its own.
+static std::string abiVersion() { return std::to_string(SUPERSONIC_SCRIPT_API_VERSION) + "." + std::to_string(SUPERSONIC_SCRIPT_API_MINOR); }
+
+Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const std::string& slotName, const std::string& runtimeText) {
     Composed composed;
     try {
         Json::Value snapshot;
@@ -329,8 +334,7 @@ Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const st
         if (cut) addWarning(composed.warning, "the slot's name was cut to " + std::to_string(kMaxDisplayNameBytes) + " bytes");
         std::string scene = capText(slot.scene, kMaxSceneBytes, &cut);
         if (cut) addWarning(composed.warning, "the scene's path was cut to " + std::to_string(kMaxSceneBytes) + " bytes");
-        const std::string abi = std::to_string(SUPERSONIC_SCRIPT_API_VERSION) + "." + std::to_string(SUPERSONIC_SCRIPT_API_MINOR);
-        std::string engineVersion = capText(slot.engineVersion.empty() ? abi : slot.engineVersion, kMaxEngineVersionBytes, &cut);
+        std::string engineVersion = capText(slot.engineVersion.empty() ? abiVersion() : slot.engineVersion, kMaxEngineVersionBytes, &cut);
         if (cut) addWarning(composed.warning, "the engine version was cut to " + std::to_string(kMaxEngineVersionBytes) + " bytes");
         double playTime = slot.playTime;
         if (!std::isfinite(playTime) || playTime < 0.0) {
@@ -358,6 +362,14 @@ Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const st
         if (snapshot.Has("Globals")) {
             const Json::Value& globals = snapshot["Globals"];
             if (globals.IsObject() && (!globals["Floats"].AsObject().empty() || !globals["Strings"].AsObject().empty())) writer.Key("Globals").Tree(globals);
+        }
+        if (!runtimeText.empty()) {
+            Json::Value runtime;
+            if (!Json::Parse(runtimeText, runtime, parseError) || !runtime.IsObject()) {
+                composed.error = "the checkpoint block is not a JSON object: " + parseError;
+                return composed;
+            }
+            writer.Key("Runtime").Tree(runtime);
         }
         writer.Key("Snapshot").BeginObject();
         for (const std::string& key : snapshot.OrderedKeys()) {
@@ -710,11 +722,27 @@ WriteResult Write(const fs::path& folder, const std::string& slot, entt::registr
         // The simulation's pose and not the frame's picture (InterpolationSystem::WorldPoseScope): a Write from per-frame code, after Apply drew an interpolated entity or camera at the
         // frame's alpha, must be the file the same state gives inside a tick. The registry is left as the frame drew it.
         std::string snapshotText;
+        std::string runtimeText;
         {
             InterpolationSystem::WorldPoseScope world(registry);
+            if (options.mode == SnapshotMode::Runtime) {
+                // The block and the scene are taken from the same world, and a refusal leaves the old file as it was.
+                runtimeText = RuntimeState::Capture(registry, why);
+                if (runtimeText.empty()) {
+                    result.error = "no checkpoint was written: " + why;
+                    return result;
+                }
+            }
+            // A checkpoint must hold the world: a number the scene text writes as another one (not finite, or one its field does not allow) would be restored as that other one.
+            const SubstitutionWatch substitutions;
             snapshotText = SceneSerializer::SerializeSnapshot(registry);
+            if (options.mode == SnapshotMode::Runtime && substitutions.Count() > 0) {
+                result.error = "no checkpoint was written: the world holds " + std::to_string(substitutions.Count()) + " number(s) a scene cannot hold (not finite, or not ones their field allows)" +
+                               (substitutions.Named().empty() ? std::string() : ", the first named " + substitutions.Named()) + ", so a restore would not be this world";
+                return result;
+            }
         }
-        const Composed composed = Compose(snapshotText, info, clean);
+        const Composed composed = Compose(snapshotText, info, clean, runtimeText);
         if (!composed.ok) {
             result.error = composed.error;
             return result;
@@ -844,6 +872,10 @@ ReadResult ParseEnvelope(const std::string& text, const std::string& label, cons
             } else {
                 result.warnings.push_back(label + ": Globals is not an object and is read as none");
             }
+        }
+        if (root.Has("Runtime")) {
+            envelope.runtime = root.Take("Runtime");
+            envelope.hasRuntime = true;
         }
         if (snapshot.Has("Globals")) {
             // A hand-edited slot with a block of its own inside the snapshot: it is not the envelope's word about the globals, and is left out.
@@ -1203,7 +1235,8 @@ bool PlausibleScenePath(const std::string& scene) {
 namespace {
 
 // What both Queue overloads do once they hold a snapshot of their own to hand on.
-bool queueSnapshot(SceneManager& manager, Json::Value snapshot, const Envelope& envelope, const std::string& label, std::string* why) {
+bool queueSnapshot(SceneManager& manager, Json::Value snapshot, const Envelope& envelope, const std::string& label, std::string* why,
+                   std::shared_ptr<const RuntimeState::Block> runtime = nullptr) {
     try {
         if (!snapshot.IsObject()) {
             if (why != nullptr) *why = "the envelope holds no snapshot to restore";
@@ -1212,7 +1245,7 @@ bool queueSnapshot(SceneManager& manager, Json::Value snapshot, const Envelope& 
         // The slot's globals and nobody else's: the member the snapshot loader reads is set from the envelope, or to null, which it treats as none and so empties the store.
         snapshot.Set("Globals", envelope.hasGlobals ? envelope.globals : Json::Value{});
         // The scene the slot names becomes the open path only when it is one of the game's (PlausibleScenePath); otherwise the open path is left as it is.
-        manager.RequestRestore(std::move(snapshot), label, PlausibleScenePath(envelope.slot.scene) ? envelope.slot.scene : std::string());
+        manager.RequestRestore(std::move(snapshot), label, PlausibleScenePath(envelope.slot.scene) ? envelope.slot.scene : std::string(), std::move(runtime));
         return true;
     } catch (const std::exception& e) {
         if (why != nullptr) *why = std::string("the restore could not be queued: ") + e.what();
@@ -1220,6 +1253,10 @@ bool queueSnapshot(SceneManager& manager, Json::Value snapshot, const Envelope& 
     }
 }
 
+} // namespace
+
+namespace {
+bool queueMoved(SceneManager& manager, Envelope& envelope, const std::string& label, std::string* why, std::shared_ptr<const RuntimeState::Block> runtime);
 } // namespace
 
 bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& label, std::string* why) {
@@ -1233,6 +1270,12 @@ bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& l
 }
 
 bool Queue(SceneManager& manager, Envelope&& envelope, const std::string& label, std::string* why) {
+    return queueMoved(manager, envelope, label, why, nullptr);
+}
+
+namespace {
+
+bool queueMoved(SceneManager& manager, Envelope& envelope, const std::string& label, std::string* why, std::shared_ptr<const RuntimeState::Block> runtime) {
     // The snapshot moves into the request and nothing is left of it in the envelope (the slot's own words and the globals stay). A snapshot that is not an object is refused and stays.
     if (!envelope.snapshot.IsObject()) {
         if (why != nullptr) *why = "the envelope holds no snapshot to restore";
@@ -1241,8 +1284,10 @@ bool Queue(SceneManager& manager, Envelope&& envelope, const std::string& label,
     // A moved-from Json::Value keeps its type (an empty object), so the empty tree is written out and not left to the move.
     Json::Value snapshot = std::move(envelope.snapshot);
     envelope.snapshot = Json::Value{};
-    return queueSnapshot(manager, std::move(snapshot), envelope, label, why);
+    return queueSnapshot(manager, std::move(snapshot), envelope, label, why, std::move(runtime));
 }
+
+} // namespace
 
 RestoreResult Restore(entt::registry& registry, const fs::path& folder, const std::string& slot, const RestoreOptions& options) {
     RestoreResult result;
@@ -1263,7 +1308,26 @@ RestoreResult Restore(entt::registry& registry, const fs::path& folder, const st
             return result;
         }
         std::string why;
-        if (!Queue(**published, std::move(result.read.envelope), result.label, &why)) {
+        std::shared_ptr<const RuntimeState::Block> runtime;
+        if (options.mode == SnapshotMode::Runtime) {
+            const Envelope& saved = result.read.envelope;
+            if (!saved.hasRuntime) {
+                result.error = result.label + " holds no checkpoint (it was written as SnapshotMode::Gameplay); restore it with that mode";
+                return result;
+            }
+            runtime = RuntimeState::Parse(saved.runtime, saved.snapshot, why);
+            if (runtime == nullptr || !RuntimeState::CanApply(registry, *runtime, why)) {
+                result.error = result.label + " cannot be restored as a checkpoint: " + why;
+                return result;
+            }
+            const std::string mine = options.engineVersion.empty() ? abiVersion() : options.engineVersion;
+            if (saved.slot.engineVersion != mine) {
+                result.read.warnings.push_back(result.label + " was written by version " + capText(saved.slot.engineVersion, 40) + " and this run is " + capText(mine, 40) +
+                                               "; a checkpoint continues bit for bit only on the same build");
+            }
+            result.read.envelope.runtime = Json::Value{};   // the block is what Parse made of it
+        }
+        if (!queueMoved(**published, result.read.envelope, result.label, &why, std::move(runtime))) {
             result.error = why;
             return result;
         }

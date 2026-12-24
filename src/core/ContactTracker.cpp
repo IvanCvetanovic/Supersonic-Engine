@@ -126,6 +126,12 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
         }
         std::sort(exited.begin(), exited.end());
         for (const PairKey key : exited) reportExit(key);
+    } else if (!m_resumeOrder.empty()) {
+        // A restored checkpoint's walk, once (Restore): the order the saved run's set would have been walked in.
+        for (const PairKey key : m_resumeOrder) {
+            if (m_current.count(key)) continue;
+            reportExit(key);
+        }
     } else {
         // The order this has always had, which the recordings on disk were made
         // against; see PhysicsSettings::sortedContactExits.
@@ -134,6 +140,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
             reportExit(key);
         }
     }
+    m_resumeOrder.clear();
 
     m_previous = m_current;
     m_previousTriggers = std::move(currentTriggers);
@@ -192,6 +199,40 @@ void ContactTracker::Clear() {
     m_current.clear();
     m_previousTriggers.clear();
     m_pending.clear();
+    m_resumeOrder.clear();
+}
+
+ContactTracker::SavedState ContactTracker::Save() const {
+    SavedState state;
+    for (const auto& [self, events] : m_events) state.events.push_back({self, events});
+    std::sort(state.events.begin(), state.events.end(),
+              [](const SavedState::Entry& a, const SavedState::Entry& b) { return entt::to_integral(a.self) < entt::to_integral(b.self); });
+    if (!m_resumeOrder.empty()) state.previous = m_resumeOrder;
+    else state.previous.assign(m_previous.begin(), m_previous.end());
+    state.previousTriggers.assign(m_previousTriggers.begin(), m_previousTriggers.end());
+    std::sort(state.previousTriggers.begin(), state.previousTriggers.end());
+    for (const auto& [pair, approach] : m_pending) state.pending.push_back({pair, approach.speed, approach.silentTicks});
+    std::sort(state.pending.begin(), state.pending.end(), [](const SavedState::Pending& a, const SavedState::Pending& b) { return a.pair < b.pair; });
+    state.previousBuckets = m_previous.bucket_count();
+    state.currentBuckets = m_current.bucket_count();
+    return state;
+}
+
+void ContactTracker::Restore(const SavedState& state) {
+    Clear();
+    for (const SavedState::Entry& entry : state.events) m_events[entry.self] = entry.events;
+    // NEW sets, so that the bucket count can be put back exactly: MSVC's rehash never shrinks a set, and a set that already has the count is left as it is.
+    const auto sized = [](uint64_t buckets) {
+        std::unordered_set<PairKey> set;
+        if (set.bucket_count() != buckets) set.rehash(static_cast<size_t>(buckets));
+        return set;
+    };
+    m_previous = sized(state.previousBuckets);
+    m_previous.insert(state.previous.begin(), state.previous.end());
+    m_current = sized(state.currentBuckets);
+    m_previousTriggers.insert(state.previousTriggers.begin(), state.previousTriggers.end());
+    for (const SavedState::Pending& pending : state.pending) m_pending[pending.pair] = Approach{pending.speed, pending.silentTicks};
+    m_resumeOrder = state.previous;
 }
 
 } // namespace Supersonic

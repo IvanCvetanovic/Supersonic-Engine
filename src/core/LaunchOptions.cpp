@@ -148,6 +148,8 @@ const char* LaunchOptions::Usage() {
            "                  storage buffers (for testing it: no lit surface, no sky)\n"
            "  --gpu-timers    time every pass on the GPU with timestamp queries and print a\n"
            "                  [Gpu] block (a --frames run), and show it in the perf readout\n"
+           "  --audio-stats   print what the audio engine did (output device, voices, levels,\n"
+           "                  mix time, underruns) as an [Audio] block at the end of a --frames run\n"
            "  --debug-labels  name every pass for RenderDoc, Nsight and AGI (asks the instance\n"
            "                  for VK_EXT_debug_utils if the loader offers it)\n"
            "  --debug-draw <list>  draw the physics world: a comma list of colliders, joints and\n"
@@ -180,8 +182,8 @@ const char* LaunchOptions::Usage() {
            "                  --fixed-step 1/60; needs --frames or --replay; --record needs --frames;\n"
            "                  --window WxH is the virtual view. Refused beside --hidden, --fullscreen,\n"
            "                  --windowed, --screenshot, --screenshot-ui, --screenshot-every, --vulkan-1-0,\n"
-           "                  --compact-scene, --gpu-timers, --debug-labels, --debug-draw, --present,\n"
-           "                  --max-fps and --cursor-mode; --import-assets is not refused: the import runs\n"
+           "                  --compact-scene, --gpu-timers, --audio-stats, --debug-labels, --debug-draw,\n"
+           "                  --present, --max-fps and --cursor-mode; --import-assets is not refused: the import runs\n"
            "                  and the program exits. SupersonicHeadless links no Vulkan loader;\n"
            "                  SupersonicEngine --headless needs one to start\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
@@ -283,6 +285,8 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             options.compactScene = true;
         } else if (arg == "--gpu-timers") {
             options.gpuTimers = true;
+        } else if (arg == "--audio-stats") {
+            options.audioStats = true;
         } else if (arg == "--debug-labels") {
             options.debugLabels = true;
         } else if (arg == "--debug-draw") {
@@ -493,6 +497,7 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             {options.vulkanOneZero, "--vulkan-1-0", "there is no Vulkan instance to ask for 1.0"},
             {options.compactScene, "--compact-scene", "there is no scene set to build"},
             {options.gpuTimers, "--gpu-timers", "there is no GPU to time"},
+            {options.audioStats, "--audio-stats", "there is no audio to report on"},
             {options.debugLabels, "--debug-labels", "there is no pass to name for a capture tool"},
             {options.debugDrawColliders || options.debugDrawJoints || options.debugDrawContacts, "--debug-draw", "nothing is drawn"},
             {options.presentGiven, "--present", "there is no swapchain to present on"},

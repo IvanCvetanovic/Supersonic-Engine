@@ -7,6 +7,8 @@
 #include "core/EntityIds.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/AssetRepointer.hpp"
+#include "core/AudioEngine.hpp"
+#include "core/AudioReadout.hpp"
 #include "core/Log.hpp"
 #include "platform/ExecutablePath.hpp"
 #include "editor/CameraRigGizmo.hpp"
@@ -1484,6 +1486,8 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         }
     }
 
+    drawSoundSection();
+
     ImGui::Separator();
     Theme::SectionLabel(ICON_FA_EYE "  CULLING");
     ImGui::Text("Scene:  %u drawn / %u culled", m_renderStats.drawn, m_renderStats.culled);
@@ -1755,6 +1759,85 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     handleUndoRedo(registry);
 
     ImGui::End(); // End DockSpace
+}
+
+void EditorLayer::drawSoundSection() {
+    if (!m_audioEngine) return;
+    ImGui::Separator();
+    // Open by itself once something has been heard (and left as the person left it after that).
+    if (!Theme::SectionHeader(ICON_FA_VOLUME "  SOUND", m_audioEngine->PeakVoices() > 0)) return;
+
+    if (const double now = ImGui::GetTime(); now >= m_audioDue) {
+        m_audioDue = now + 0.1;
+        m_audioShown = m_audioEngine->Diagnostics();
+    }
+    const AudioDiagnostics& audio = m_audioShown;
+    if (!audio.available) {
+        ImGui::TextWrapped("No output: %s", audio.status.c_str());
+        return;
+    }
+
+    // The master's level, after the clamp: the bar is the peak of the last block, and the words beside it are the peak and the RMS.
+    const int sides = audio.channels >= 2 ? 2 : 1;
+    for (int side = 0; side < sides; ++side) {
+        char said[64];
+        std::snprintf(said, sizeof(said), "%.3f  rms %.3f", static_cast<double>(audio.master.peak[side]),
+                      static_cast<double>(audio.master.rms[side]));
+        ImGui::ProgressBar(audio.master.peak[side], ImVec2(-40.0f, 0.0f), said);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", sides == 1 ? "M" : (side == 0 ? "L" : "R"));
+    }
+
+    ImGui::Text("Voices: %u  (peak %u, %u virtual)", audio.stats.voices, audio.stats.peakVoices, audio.stats.virtualVoices);
+    if (!audio.voices.empty() &&
+        ImGui::BeginTable("##voices", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY,
+                          ImVec2(0.0f, std::min(static_cast<float>(audio.voices.size()) + 1.5f, 10.0f) * ImGui::GetTextLineHeightWithSpacing()))) {
+        ImGui::TableSetupColumn("Clip", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+        ImGui::TableSetupColumn("Group", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("Vol", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+        ImGui::TableHeadersRow();
+        for (const AudioVoiceInfo& voice : audio.voices) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const std::size_t slash = voice.path.find_last_of("/\\");
+            ImGui::TextUnformatted(slash == std::string::npos ? voice.path.c_str() : voice.path.c_str() + slash + 1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", voice.path.c_str());
+            ImGui::TableNextColumn();
+            const char* group = "?";
+            for (const AudioGroupRow& row : audio.groups) {
+                if (row.group == voice.row.group) group = row.name.c_str();
+            }
+            ImGui::TextUnformatted(group);
+            ImGui::TableNextColumn();
+            ImGui::Text("%.2f%s%s", static_cast<double>(voice.row.volume), voice.row.isVirtual ? " (virtual)" : "",
+                        voice.row.paused ? " (paused)" : "");
+            ImGui::TableNextColumn();
+            ImGui::Text("%.1f/%.1f%s", voice.row.positionSeconds, voice.row.durationSeconds, voice.row.loop ? " L" : "");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("seconds of the clip%s", voice.row.loop ? ", looping" : "");
+        }
+        ImGui::EndTable();
+    }
+
+    if (ImGui::BeginTable("##groups", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Group", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+        ImGui::TableSetupColumn("Gain", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("Voices", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableHeadersRow();
+        for (const AudioGroupRow& group : audio.groups) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Text("%s%s", group.name.c_str(), group.paused ? " (paused)" : "");
+            ImGui::TableNextColumn();
+            ImGui::Text("%.2f", static_cast<double>(group.gain));
+            ImGui::TableNextColumn();
+            ImGui::Text("%u", group.voices);
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s%s", FormatAudioStreamLine(audio).c_str(), audio.stale ? " (stale)" : "");
+    ImGui::PopStyleColor();
 }
 
 void EditorLayer::SetContacts(const std::vector<PhysicsSystem::Contact>& contacts) {

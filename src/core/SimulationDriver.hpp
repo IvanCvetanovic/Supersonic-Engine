@@ -6,6 +6,7 @@
 #include <entt/entity/fwd.hpp>
 
 #include <functional>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,9 @@ class RecordingSession;
 class SceneManager;
 class TickPacer;
 struct SerializationResult;
+namespace RuntimeState {
+struct Block;
+}
 
 // THE TICK, AS ONE FUNCTION (HU17, C3).
 //
@@ -88,8 +92,8 @@ public:
     // Called once for every scene load the frame applied, successful or not, with its result (ApplyPendingSceneLoad).
     using SceneLoadedHook = std::function<void(const SerializationResult&)>;
 
-    explicit SimulationDriver(const Parts& parts, SceneLoadedHook onSceneLoaded = {})
-        : m_p(parts), m_onSceneLoaded(std::move(onSceneLoaded)) {}
+    // The hooks a Runtime save reads this driver through (core/RuntimeState.hpp) are published in the registry's context here.
+    explicit SimulationDriver(const Parts& parts, SceneLoadedHook onSceneLoaded = {});
     SimulationDriver(const SimulationDriver&) = delete;
     SimulationDriver& operator=(const SimulationDriver&) = delete;
 
@@ -208,6 +212,8 @@ private:
     // Whether the game's dial was paused when this frame's ticks were paced: read again after the layers, which may have resumed
     // it, by the discard of clicks below the UI.
     bool m_framePaused{false};
+    // A restored checkpoint's block (core/RuntimeState.hpp), kept from the frame that applied it until PreSimulate has given its contributors their state.
+    std::shared_ptr<const RuntimeState::Block> m_restored;
 
     // The virtual view RunFrame publishes (SetVirtualView); 0 by 0 is none.
     int m_viewWidth{0};

@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioMixer.cpp b/src/core/AudioMixer.cpp
+index 5587923..734bfcc 100644
+--- a/src/core/AudioMixer.cpp
++++ b/src/core/AudioMixer.cpp
+@@ -854,8 +854,7 @@ bool AudioMixer::TrySnapshot(AudioMixerSnapshot& out) const {
+     // counts exactly the voices listed below (not finished, not dying), so it is the most rows there can be.
+     out.voices.reserve(AudioVoiceLimits::kCeiling);
+ 
+-    std::unique_lock<std::mutex> lock(m_mutex, std::try_to_lock);
+-    if (!lock.owns_lock()) return false;
++    std::unique_lock<std::mutex> lock(m_mutex);
+ 
+     out.stats = statsLocked();
+     out.master = m_meter;

@@ -92,6 +92,26 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Checkpoint saves: `SnapshotMode::Runtime` (additive; the default writes what it did)    S20R: the commits `S20R step 1` onward, 24 December 2026
+Level:      Additive (Compile: `SaveGame::SnapshotMode`, `WriteOptions::mode`, `RestoreOptions::{mode, engineVersion}`, `Envelope::{runtime, hasRuntime}`, `Compose`'s fourth argument, `core/RuntimeState.hpp`; `SceneManager::RequestRestore` and `SceneSerializer::DeserializeSnapshot` gain a defaulted argument).
+Changed:    A slot can be written as a checkpoint: a `Runtime` block beside the snapshot with what the scene codec leaves out (entity handles and pool order, sleep, controller, platform, camera, script, tween and interpolation state, the clock, a world hold, pending events, random streams, the audio ledger, contact memory, the pacer's remainder and a game's own contributors), so that a restored run continues bit for bit: same build, tick step and per-tick input. `Write` refuses (and leaves the old file) where that could not be: inside a tick, with commands or a load pending, with a non-finite value anywhere in the world (the scene text would write another number in its place; so would a camera rig or parallax value its field does not allow, and that is refused too), with a component storage or `StateHash` contributor that has no checkpoint partner, or without a simulation driver. `Restore` in Runtime mode refuses a slot with no block, a newer or damaged one, or one that names an unregistered contributor, and queues nothing. An EngineVersion that differs is a warning.
+Affects:    Nothing that does not ask for the mode. Neither Penumbra nor Magic Portals is on this machine. A game with simulation state of its own (a `StateHash` contributor) registers a `RuntimeState::RegisterContributor` of the same name before it writes a checkpoint, and `RegisterStorage` for a component pool whose order the simulation reads; a layer's `OnSceneChanged` runs after a restore too (`SceneLoadInfo::isRestore`) and must not spawn or draw a random number on that one.
+To do:      Nothing. A game that adopts checkpoints: `options.mode = SaveGame::SnapshotMode::Runtime` on both `Write` and `Restore`.
+Fallout:    None: the default `Gameplay` mode writes and restores the same bytes (`test_checkpoint` pins an envelope; `tests/settings_host`'s slot has the same md5 and hash). Older builds read a Runtime slot as a Gameplay save.
+Migrator:   none.
+Switch:     `SnapshotMode`, default `Gameplay`.
+Verified:   `test_checkpoint` (GCC 13.3 and Clang 18), `test_savegame`, the full ctest; no game suite run, nothing under MSVC.
+
+### Audio diagnostics: the mixer is measured and can be asked (`AudioEngine::Diagnostics`, `--audio-stats`; the perf line and report gain sound)    S34: the commits `S34 step 1` to `S34 step 5`, 24 December 2026
+Level:      Behaviour (only with the perf overlay or `PerfLogSeconds` on, once a sound has played), and additive Compile (new names only). No sample, hash, replay or file format changes.
+Changed:    The mixer meters what it outputs (peak and RMS of the last block after the clamp, and the highest peak so far), times its blocks and can be asked for its voices and groups without waiting for the audio thread (`AudioMixer::TrySnapshot`), and for its peak voice count the same way (`AudioEngine::PeakVoices`, which is `GetStats().peakVoices` without the mixer lock); each backend reports what it knows of its stream. `AudioEngine::Diagnostics()` returns all of it, `--audio-stats` prints an `[Audio]` block at the end of a `--frames` run (refused beside `--headless`), and the editor's Engine Statistics has a SOUND section. **With the perf overlay or `PerfLogSeconds` on, once a voice has played, the perf log line ends with `, audio <backend>: N voices (peak P), master X.XXX, mix max Y.YYY ms, underruns U`, the shared report ends with a `Sound:` section, and the on-screen overlay shows the same lines.**
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) is on this machine. A game, or a script of its owner's, that parses the perf log line or the shared report must allow the new tail; a run in which no sound plays is byte for byte what it was.
+To do:      Nothing, unless something parses the perf line or report.
+Fallout:    None expected. No pinned value moves: the mixer's existing sample expectations, the replay checkpoints and the pictures are unchanged.
+Migrator:   none.
+Switch:     none (the lines appear only where the perf overlay or log was already asked for).
+Verified:   `test_mixer`, `test_audio`, `test_gameruntime`, `test_launchoptions`, `tools/verify-no-audio.sh`, the planted faults in docs/planning/2026-12-24-s34-mutants; no game suite run.
+
 ### S29, S30 review: MSVC with warnings as errors no longer meets a deprecated CRT call (C4996)    the commit that carries this entry, 24 December 2026
 
 Level:      Build (MSVC with `SUPERSONIC_WERROR=ON`), Compile (additive: `::test::environmentValue` in `tests/TestHarness.hpp`)

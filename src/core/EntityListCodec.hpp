@@ -80,9 +80,10 @@ using BeforeEach = std::function<void(entt::entity entity, const Json::Value& no
 
 // Creates one entity per OBJECT element, all of them first, so a "Parent" or a joint may name an
 // element later in the array, then reads each (links, then components, then the joint's partner).
-// Returns the created entities in array order. Assumes the array was validated.
+// Returns the created entities in array order. Assumes the array was validated. `make`, when given, makes the i-th object's entity instead of registry.create() (a checkpoint restore
+// puts each entity back under the handle it had).
 std::vector<entt::entity> ReadArray(entt::registry& registry, const Json::Array& array,
-                                    const BeforeEach& beforeEach = {});
+                                    const BeforeEach& beforeEach = {}, const std::function<entt::entity(std::size_t)>& make = {});
 
 // Copies the subtree under `root` in memory: WriteArray, parse, ReadArray. Returns the copies in the
 // order TransformSystem::CollectSubtree lists the originals (the root's copy first), or nothing for a

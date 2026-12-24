@@ -163,6 +163,16 @@ public:
     // tie the oldest voice is the one taken from, and among held loops the best-ranked, then the oldest, comes back first.
     void SetMaxVoices(uint32_t maxAudible);
     AudioStats GetStats() const;
+    // GetStats().peakVoices, and it never waits for the audio thread. 0 for an engine with no device.
+    uint32_t PeakVoices() const;
+
+    // WHAT THE ENGINE CAN SAY ABOUT ITSELF (S34): the meters, the mix time, the groups, the voices with their clips' names and what the
+    // device reports of its stream. A copy; the game thread's, like every other call here. It never waits for the audio thread: while a
+    // block is being mixed it answers with the last copy it had, marked `stale`. An engine with no device says only that it has none and
+    // why. Nothing in it is read back into the sound, the state hash or a replay.
+    AudioDiagnostics Diagnostics() const;
+    // TEST SEAM: the mixer, for a test that has to hold a block open to see a stale answer. Null for an engine with no device.
+    AudioMixer* MixerForTest();
 
     // VOLUME GROUPS (S10). Sixteen linear gains kept by the mixer; a voice is heard at its own volume times its
     // group's gain times Master's. Slots 0 to 5 are AudioGroups::Master, Music, Sfx, Ui, Voice and Ambient;
@@ -323,6 +333,14 @@ private:
     bool m_groupFollowsSimulation[AudioGroups::kSlots] = {false, false, true, false, true, true, true, true, true, true, true, true, true, true, true, true};
     bool m_simulationPaused{false};
     void applyGroupPause(uint8_t group, float fadeSeconds);
+
+    // What Diagnostics last answered, handed out again (marked stale) while a block is being mixed, and the mixer's copy it is made from,
+    // kept so that the room for its rows is made once (S34).
+    mutable AudioMixerSnapshot m_snapshot;
+    mutable AudioDiagnostics m_lastDiagnostics;
+
+    // What the backend knows of its stream (S34): defined by each backend beside its Impl.
+    void streamHealth(AudioStreamHealth& health) const;
 
     // Builds the device-less mixer of a headless engine. Called first by every backend's constructor.
     void initHeadless(const AudioEngineOptions& options);
