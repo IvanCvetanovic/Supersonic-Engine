@@ -587,6 +587,58 @@ static void testTheSkinsOnScreenTakeThePaletteFirst() {
     CHECK_EQ(baseOf(registry, onScreen), 8);
 }
 
+// HK3. A unit drawn at an unskinned level of detail is a rigid mesh: it asks for no matrices, is not counted as left out, and leaves the palette
+// to the units that are skinned. The control is the same crowd at the same level with the flag off.
+static void testAUnitAtAnUnskinnedLevelTakesNoMatrices() {
+    entt::registry registry;
+    std::vector<entt::entity> crowd;
+    for (int i = 0; i < 2000; ++i) {
+        const entt::entity entity = registry.create();
+        registry.emplace<SkinnedMeshComponent>(entity).jointMatrices.assign(5, glm::mat4(1.0f));
+        registry.emplace<LodStateComponent>(entity).levels = {{50.0f, 1u, true}};
+        crowd.push_back(entity);
+    }
+    const auto level = [&](uint32_t drawn) {
+        for (const entt::entity entity : crowd) registry.get<LodStateComponent>(entity).level = drawn;
+    };
+    const auto bases = [&](int32_t expected) {
+        return std::all_of(crowd.begin(), crowd.end(), [&](entt::entity e) { return (registry.get<SkinnedMeshComponent>(e).paletteBase >= 0) == (expected >= 0); });
+    };
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 99;
+
+    // Near: every unit is at its own mesh, and skinned.
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 16384, &dropped), uint32_t{10000});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK(bases(0));
+
+    // Past the far level: none of them asks for a matrix, and none is "left out".
+    level(1);
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 16384, &dropped), uint32_t{0});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_MSG(palette.empty() && bases(-1), "every unit is drawn rigid");
+
+    // THE CONTROL: the same level without the flag takes every matrix, so it is the flag that took them away.
+    for (const entt::entity entity : crowd) registry.get<LodStateComponent>(entity).levels[0].unskinned = false;
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 16384, &dropped), uint32_t{10000});
+    CHECK(bases(0));
+
+    // A rigid unit does not count towards the demand that lets a camera choose: with room for the two skinned ones, a camera moves nothing.
+    entt::registry mixed;
+    const entt::entity seen = placedSkin(mixed, 0.0f, 4);        // made first: in the view's order it is served LAST
+    const entt::entity unseen = placedSkin(mixed, 40.0f, 4);
+    const entt::entity rigid = placedSkin(mixed, 0.0f, 100);
+    auto& state = mixed.emplace<LodStateComponent>(rigid);
+    state.levels = {{1.0f, 1u, true}};
+    state.level = 1;
+    const Frustum camera = paletteCamera();
+    CHECK_EQ(AnimationSystem::GatherPalettes(mixed, palette, 8, &dropped, &camera), uint32_t{8});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_EQ(baseOf(mixed, unseen), 0);
+    CHECK_EQ(baseOf(mixed, seen), 4);
+    CHECK_EQ(baseOf(mixed, rigid), -1);
+}
+
 static void testAPaletteThatFitsIsAssignedAsItAlwaysWas() {
     // The default is bit for bit: with every active skin fitting, a camera moves nothing. Off-screen skins are served FIRST by the old rule
     // here, so a rule that sorted them would show; an inactive skin and an empty one are not demand (with them counted the scene would not "fit").
@@ -2696,6 +2748,7 @@ static void runTests() {
     testPoseBoundsDoNotAccumulate();
     testPaletteGatherPacksAndBoundsCheck();
     testTheSkinsOnScreenTakeThePaletteFirst();
+    testAUnitAtAnUnskinnedLevelTakesNoMatrices();
     testAPaletteThatFitsIsAssignedAsItAlwaysWas();
     testAPanOfTheCameraDoesNotMoveABaseAndAnEdgeCrossingMovesExactlyThese();
     testOnlyWhatWouldBeDrawnIsOnScreen();
@@ -2747,4 +2800,4 @@ static void runTests() {
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 465)
+TEST_MAIN("test_skeletal", 478)

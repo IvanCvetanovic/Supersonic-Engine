@@ -56,6 +56,9 @@ public:
     // ones nobody sees. It is priority and not exclusion, and by membership and never by distance, so a base moves only when a skin
     // enters or leaves the view (a moved base re-records the shadow passes holding it). When everything fits, `priority` changes
     // nothing. Over capacity, a skin out of view whose shadow is in it may cast its bind-pose shadow.
+    //
+    // A unit drawn at an unskinned level of detail (LodStateComponent, HK3) is not a skin here: it gets -1, asks for nothing and
+    // is not counted as left out. Its pose is still evaluated.
     static uint32_t GatherPalettes(entt::registry& registry,
                                    std::vector<glm::mat4>& outPalette,
                                    uint32_t capacity,

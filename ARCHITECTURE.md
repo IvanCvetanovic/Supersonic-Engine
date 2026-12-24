@@ -1040,6 +1040,8 @@ Three places, in this order in a frame:
 
 What stays level 0's: the bounds culled (a level that is larger than its unit is culled by the unit's box, so levels should fill the same box), picking, physics and the cascade fit, and the entity's material. A level's own surface colours apply as a multi-surface mesh's do; a single-surface level takes the entity's material and its textures.
 
+A far level marked `unskinned` is also given no room in the joint palette (`AnimationSystem::GatherPalettes` skips it: -1, not counted as dropped, not part of the demand that lets the camera choose), so a distant crowd stops competing with the units on screen. The level mesh is drawn as authored, placed by the entity's transform. Its pose is still EVALUATED every frame; not evaluating it is backlog item HS14.
+
 There is no cross-fade, no simplifier and no per-section choice: a level is authored, and it pops where the distance says.
 
 ### 5. Colour pipeline

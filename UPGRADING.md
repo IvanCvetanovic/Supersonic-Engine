@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK3, step 4: a far level can be drawn rigid, and then takes no room in the joint palette    the commit that carries this entry, 24 December 2026
+Level:      Additive; changed only for a unit whose current level is `unskinned`
+Changed:    A unit drawn at a level marked `"Unskinned": true` is drawn as a rigid mesh placed by its transform (the level mesh as authored, its bind pose), and `AnimationSystem::GatherPalettes` gives it no palette slots: it does not count towards `Skinned dropped` and leaves the room to the skinned units. Its pose is still evaluated every frame (skipping that is backlog HS14).
+Affects:    a game that reads `SkinnedMeshComponent::paletteBase` to mean "dropped for lack of room": -1 is also a unit drawn rigid on purpose.
+To do:      author an unskinned level as a static mesh in the pose it should stand in.
+Fallout:    none without such a level.
+Migrator:   none.
+Switch:     per level, off by default.
+Verified:   `test_skeletal` (2,000 units of 5 joints: none near the palette past the far level, all near it, the flag off as the control, and the camera priority's demand).
+
 ### HK3, step 3: `[Counts]` says what was drawn at each level of detail    the commit that carries this entry, 24 December 2026
 Level:      Additive (five `RenderSystem::Stats` fields, five `[Counts]` rows)
 Changed:    In a scene with levels of detail, `[Counts]` ends with `LOD 0 drawn`, `LOD 1 drawn`, `LOD 2 drawn`, `LOD 3+ drawn` (the units with levels that the camera pass drew, by level) and `Triangles drawn` (the triangles of every drawable it drew). A row that was zero all run is left out, as every row is, so a scene with no levels prints what it printed. `tools/speed.py`'s row list has the five and `tools/speed/counts.json` records them as 0 for the four speed scenes (added rows only).

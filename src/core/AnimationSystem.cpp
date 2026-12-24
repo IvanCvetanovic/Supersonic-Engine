@@ -607,13 +607,21 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
     const bool anyInactive = Activation::Any(registry);
     const auto view = registry.view<SkinnedMeshComponent>();
 
+    // A unit drawn at an unskinned level of detail (HK3) is a rigid mesh: it asks for no matrices and nothing of it is "left out".
+    const bool anyLevels = !registry.view<LodStateComponent>().empty();
+    const auto rigid = [&](entt::entity entity) {
+        if (!anyLevels) return false;
+        const auto* state = registry.try_get<LodStateComponent>(entity);
+        return state != nullptr && state->Current() != nullptr && state->Current()->unskinned;
+    };
+
     const auto serve = [&](entt::entity entity) {
         auto& skin = view.get<SkinnedMeshComponent>(entity);
         const auto count = static_cast<uint32_t>(skin.jointMatrices.size());
 
         // A switched-off skin is not drawn, so it spends none of the palette's capacity (it used to, in pool order, and
         // starved an active skin behind it). -1 draws unskinned, as the over-capacity branch below does.
-        if (anyInactive && !Activation::IsActive(registry, entity)) {
+        if ((anyInactive && !Activation::IsActive(registry, entity)) || rigid(entity)) {
             skin.paletteBase = -1;
             return;
         }
@@ -638,7 +646,7 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
     if (priority != nullptr) {
         uint64_t demand = 0;
         for (auto entity : view) {
-            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            if ((anyInactive && !Activation::IsActive(registry, entity)) || rigid(entity)) continue;
             demand += view.get<SkinnedMeshComponent>(entity).jointMatrices.size();
         }
         choose = demand > capacity;
