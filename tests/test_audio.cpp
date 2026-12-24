@@ -3868,8 +3868,15 @@ static int runDeviceProbe() {
     AudioClip tone = toneClip(48000);
     engine.AddClip("generated:probe", std::move(tone));
     engine.Play("generated:probe", true, 0.25f, 1.0f);
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    std::printf("%s", FormatAudioBlock(engine.Diagnostics()).c_str());
+    // Asked every few milliseconds, and the last answer that was not stale is printed: a device that does not pace (the null one) holds the
+    // mixer's lock nearly all the time.
+    AudioDiagnostics said = engine.Diagnostics();
+    for (int i = 0; i < 100; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const AudioDiagnostics now = engine.Diagnostics();
+        if (!now.stale) said = now;
+    }
+    std::printf("%s", FormatAudioBlock(said).c_str());
     return 0;
 }
 
