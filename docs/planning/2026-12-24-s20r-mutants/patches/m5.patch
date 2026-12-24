@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 7a1665a..1bf6c58 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -126,7 +126,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+         }
+         std::sort(exited.begin(), exited.end());
+         for (const PairKey key : exited) reportExit(key);
+-    } else if (!m_resumeOrder.empty()) {
++    } else if (false) {
+         // A restored checkpoint's walk, once (Restore): the order the saved run's set would have been walked in.
+         for (const PairKey key : m_resumeOrder) {
+             if (m_current.count(key)) continue;

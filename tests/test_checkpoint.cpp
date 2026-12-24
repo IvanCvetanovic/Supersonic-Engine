@@ -582,12 +582,15 @@ struct MemoryLayer final : EngineLayer {
 
         // What the tracker says is touching, in the order it says it: entering and leaving are both counted, and the order folded in.
         if (auto* const* tracker = registry.ctx().find<ContactTracker*>()) {
-            for (const entt::entity self : allNamed(registry, "Probe")) {
+            std::vector<entt::entity> readers = allNamed(registry, "Probe");
+            readers.push_back(EntityLookup::FindByName(registry, "Sensor"));   // every probe leaves it at once: the order of its list is the order the exits were walked in
+            for (const entt::entity self : readers) {
                 const std::vector<ContactTracker::Event>* contacts = (*tracker)->For(self);
                 if (contacts == nullptr) continue;
                 for (const ContactTracker::Event& contact : *contacts) {
                     if (contact.phase == ContactTracker::Phase::Stay) continue;
-                    record.z = std::fmod(record.z * 31.0f + static_cast<float>(entt::to_integral(contact.other) % 997) + 1000.0f * static_cast<float>(contact.phase), 9973.0f);
+                    // Whole numbers below 2^24, so exact; 131 has no short cycle mod 65521 (31 mod 9973 does, and two orders came out the same).
+                    record.z = std::fmod(record.z * 131.0f + static_cast<float>(entt::to_integral(contact.other) % 997) + 1000.0f * static_cast<float>(contact.phase), 65521.0f);
                 }
             }
         }
@@ -718,6 +721,11 @@ static void testWorldAndDriverMemoryComesBack() {
     game.atSave = [](entt::registry& r) { CHECK(TimeControl::Get(r).holdTicksRemaining > 0); };
     game.atEnd = {};
     checkResumes("memory-held", game, 52, 90);   // mid hold
+
+    // Every save around the tick the sensor leaves (twelve pairs exit at once): one of them makes the first tick after the restore the one that reports them, in the order the saved
+    // run's sets were walked.
+    game.atSave = {};
+    for (int saveAt = 76; saveAt <= 92; ++saveAt) checkResumes("memory-exits", game, saveAt, 30);
 
     Game uneven = memoryGame(extra, 1.0f / 50.0f);
     checkResumes("memory-50hz", uneven, 66, 60);   // a parented collider under an interpolated parent at a step with a remainder
@@ -1136,5 +1144,5 @@ static void runTests() {
     testAWriteThatCouldNotBeRestoredIsRefused();
 }
 
-constexpr int kMinChecks = 520;
+constexpr int kMinChecks = 860;
 TEST_MAIN("test_checkpoint", kMinChecks)

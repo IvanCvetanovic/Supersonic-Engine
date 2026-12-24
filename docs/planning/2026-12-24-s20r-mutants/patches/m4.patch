@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 62e4022..e6e7c8d 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -564,7 +564,6 @@ void SimulationDriver::ApplyPendingSceneLoad() {
+     // run was drawing (the frame's resolve below is what reads it).
+     if (std::shared_ptr<const RuntimeState::Block> restored = m_p.sceneManager.TakeRestoredRuntime()) {
+         const RuntimeState::DriverState& driver = RuntimeState::Driver(*restored);
+-        m_p.contactTracker.Restore(driver.contacts);
+         m_p.pacer.RestoreAccumulator(driver.accumulator);
+         InterpolationSystem::Apply(m_p.registry, RuntimeState::Alpha(*restored));
+         m_restored = std::move(restored);

@@ -1,0 +1,12 @@
+diff --git a/src/core/RuntimeState.cpp b/src/core/RuntimeState.cpp
+index 14a7282..b5cc53f 100644
+--- a/src/core/RuntimeState.cpp
++++ b/src/core/RuntimeState.cpp
+@@ -1462,7 +1462,6 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
+     for (const auto& [e, b] : block.bodies) {
+         if (auto* body = registry.try_get<RigidBodyComponent>(e)) {
+             body->isSleeping = b.sleeping;
+-            body->sleepTimer = b.timer;
+             body->sleepPosition = b.sleepPosition;
+             body->stirringAtStepStart = b.stirring;
+         }
