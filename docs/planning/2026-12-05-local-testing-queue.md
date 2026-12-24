@@ -3403,3 +3403,17 @@ Card: [HK5.md](2026-11-27-plan/cards/HK5.md).
 | [ ] | four machines | agent | W6.L05c Per-kind shadow cost: `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers` on a scene with a sun, a point lamp and a spot lamp, with `--shadow-maps 1024,1024`, `2048,1024`, `3072,1024`, `2048,512`, `2048,2048`, `2048,3072` | Six `[Gpu]` Shadow rows per machine, recorded and never gated; HUSK's small chip was 172 ms a frame at 3072 and 52 ms at 1024 with every map one size |
 | [ ] | one laptop | person | W6.L05d Eyes: the sun's shadow edges with `--shadow-maps 1024`, `2048`, `3072`; a point lamp's at `2048,512` and `2048,3072` | The sun's edges sharpen as the map grows; a lamp's stay about as wide (its PCF radius is an angle) and stable; anything else is a finding |
 | [ ] | one laptop | person | W6.L05e A game with a graphics row asking `ShadowQualityControl` for sizes mid-play (HUSK when it adopts) | One hitch of a frame or a few at the pick, a `Shadow maps replaced:` line, shadows right from the next frame; the choice outlasts a level change |
+
+#### HK13, HUD image updates and mips (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK13.md](2026-11-27-plan/cards/HK13.md). `hud_update_host` (tests/) is the real app with HUD pictures rewritten every frame; to measure the "before", copy it and its
+`tests/CMakeLists.txt` entry into a checkout of the tree before HK13 (commit 92a2a09) and build it there.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L16a HK13: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_gpupass`, `test_imagepixels`, `test_assetdatabase`, `test_speed`, and `hud_update_host` built | No warning, 0 failures |
+| [ ] | RTX 3060 laptop and the R9700 | agent | W6.L16b A validation tree on the real driver: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` | No validation message and no hazard, 0 failures |
+| [ ] | R9700, the integrated chip, both laptops | agent | W6.L16c Before and after: `hud_update_host --scene assets/scenes/MainScene.scene --frames 600 --window 1920x1080 --gpu-timers` (the `[HudHost]`, `[Profiler]` and `[Gpu]` lines), with the defaults and with `SUPERSONIC_HUD_HOST_UPDATE=0` | Recorded, never gated: the update's cost (updating minus not updating) falls from HUSK's three queue waits (4 to 11 ms on the R9700, 340 ms on the integrated chip) to a copy; a number that does not fall is a finding |
+| [ ] | the integrated chip | agent | W6.L16d Whether the budget binds: `SUPERSONIC_HUD_HOST_SIZE=1024 SUPERSONIC_HUD_HOST_COUNT=3` (12 MiB a frame) | `[Counts]` shows `UI uploads waiting`, one log line says it deferred, and the pictures still move (each every other frame at worst) |
+| [ ] | one laptop | person | W6.L16e Eyes: `SUPERSONIC_HUD_HOST_DRAW=32`, once with `SUPERSONIC_HUD_HOST_MIPS=0` and once with `1` | Without mips the small picture shimmers and aliases; with them it is a steady, soft average of the stripes |
+| [ ] | PC | agent | W6.L16f Grep Penumbra and Magic Portals at their pins for `UIImageStore` and for `"Mipmaps": true` beside a HUD image | Recorded in the UPGRADING entry; a game that relied on `Update` having reached the GPU on return (none can read it back) is nothing to change |

@@ -436,6 +436,15 @@ SUPERSONIC_LEVEL_HOST_PREPARE=1 xvfb-run -a -s "-screen 0 1600x900x24" build/tes
 `tests/level_change_host.cpp` is built with the suites and is not one, and asserts no time: the suites hold that a prepared level loads at the tick that asked for it, that the registries take a finished decode and that the upload budget is counted (`tests/test_sceneload.cpp`, `tests/test_assetprefetch.cpp`); the host is for the one thing they cannot say, whether the change hitches on a real GPU, which a person looks at with the two runs side by side. The cache is off under `--hidden`, `--headless` and `--replay`, so `Prepare` is a dry run there. Lavapipe's frames are 150 to 250 ms: it shows that the host works, never a hitch.
 
 ```bash
+# HUD images rewritten every frame on the REAL window (HK13): the frame time, the [Gpu] UI row and the [Counts] rows with and without the updates; SUPERSONIC_HUD_HOST_SIZE=256,
+# _COUNT=1, _UPDATE=1 (0: the control), _MIPS=0, _DRAW=0 (32: a shrunk picture, with and without mips). It builds against the tree before HK13 too, for the "before".
+xvfb-run -a -s "-screen 0 1600x900x24" build/tests/hud_update_host --scene assets/scenes/MainScene.scene --frames 600 --window 1280x720 --gpu-timers
+```
+
+`tests/hud_update_host.cpp` is built with the suites and is not one, and asserts no time: `test_gpupass` holds that an update waits on nothing and reaches the screen; the host is for what a
+software device cannot say, what the updates cost a real GPU, and for a person's look at the mips.
+
+```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
 ./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
 ./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60

@@ -447,6 +447,23 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: the host of HK13's measurement (card HK13, Local): the real app with HUD images rewritten every frame, for the frame-time and [Gpu] numbers a software
+# device cannot give and the eyes a suite does not have. It builds against the tree before HK13 too, for the "before".
+add_executable(hud_update_host hud_update_host.cpp)
+target_link_libraries(hud_update_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(hud_update_host PRIVATE /W4)
+else()
+    target_compile_options(hud_update_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(hud_update_host PRIVATE /WX)
+    else()
+        target_compile_options(hud_update_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: the host of S20's checks that only a real machine can make (docs/planning/2026-12-19-s20-local-handoff.md). In its `write` and `check`
 # modes it needs no window: it writes and reads a settings file through PlayerSettings and the user-file layer (and, with a pause, through WriteAtomic's
 # half-written seam, so that a script can kill it there: Windows' TerminateProcess is the leg the cloud box cannot run). In its `apply` mode it runs the
