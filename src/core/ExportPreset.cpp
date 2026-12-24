@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -232,6 +233,14 @@ bool readPreset(const Json::Value& object, ExportPreset& preset, std::string& er
     return true;
 }
 
+// A version as the file has it, where an integer holds it: casting anything larger is undefined.
+std::string versionText(double number) {
+    if (number < 1e15) return std::to_string(static_cast<long long>(number));
+    char text[32];
+    std::snprintf(text, sizeof(text), "%g", number);
+    return text;
+}
+
 } // namespace
 
 bool IsExportRelativePath(std::string_view path, std::string* why) {
@@ -332,7 +341,7 @@ bool ParseExportPresets(const std::string& text, std::vector<ExportPreset>& out,
         return refuse("Version must be the integer " + std::to_string(kExportPresetsVersion));
     }
     if (number > static_cast<double>(kExportPresetsVersion)) {
-        return refuse("Version " + std::to_string(static_cast<long long>(number)) + " was written by a newer engine; this one reads " +
+        return refuse("Version " + versionText(number) + " was written by a newer engine; this one reads " +
                       std::to_string(kExportPresetsVersion));
     }
     for (const std::string& key : root.OrderedKeys()) {

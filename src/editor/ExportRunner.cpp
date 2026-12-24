@@ -20,14 +20,23 @@ std::string nativeName(const std::string& utf8) {
     return ExportPathFromUtf8(utf8).generic_string();
 }
 
-// `file` as named from the project root: an absolute one, or one that begins with the root, loses it. What is outside the root stays as it was, and the
-// packager refuses it.
+// `file` as named from the project root: an absolute one, or one that goes through the root however it is spelled (a link to the folder included, as a
+// shell's $PWD keeps one), loses it. What is outside the root stays as it was, and the packager refuses it.
 std::string fromRoot(const std::string& file, const fs::path& root) {
     std::error_code ec;
-    const fs::path given(file);
-    const fs::path relative = fs::absolute(given, ec).lexically_normal().lexically_relative(fs::absolute(root, ec).lexically_normal());
-    if (relative.empty() || *relative.begin() == fs::path("..")) return file;
-    return relative.generic_string();
+    const fs::path given = fs::absolute(fs::path(file), ec).lexically_normal();
+    if (ec) return file;
+    const fs::path project = root.empty() ? fs::path(".") : root;
+    // Up from the file to the folder that IS the root, by identity; the names passed on the way are its name from the project. A linked folder inside
+    // the project keeps its own name, since only the folders above are asked.
+    fs::path below;
+    for (fs::path at = given; !at.empty(); at = at.parent_path()) {
+        std::error_code same;
+        if (fs::equivalent(at, project, same)) return below.empty() ? file : below.generic_string();
+        if (at == at.parent_path()) break;
+        below = below.empty() ? at.filename() : at.filename() / below;
+    }
+    return file;
 }
 
 PackageReport refused(const std::string& reason) {
@@ -88,8 +97,9 @@ bool PackageOptionsFor(const ExportPreset& preset, const std::filesystem::path& 
         if (!preset.fonts.empty()) {
             table = nativeName(preset.fonts);
         } else if (!UIFonts::TablePath().empty()) {
-            out.fontTable = UIFonts::TablePath();
-            out.fontFiles = UIFonts::Files();
+            // As the editor loaded it, which may be by its whole path (--fonts): named from the project, or the packager refuses it.
+            out.fontTable = fromRoot(UIFonts::TablePath(), projectRoot);
+            for (const std::string& face : UIFonts::Files()) out.fontFiles.push_back(fromRoot(face, projectRoot));
         } else if (fs::is_regular_file(projectRoot / conventional, ec)) {
             table = conventional;
         }

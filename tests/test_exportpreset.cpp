@@ -193,6 +193,9 @@ static void testTheVersionIsOneOrTheFileIsRefused() {
     refused("{\"Presets\": []}", {"Version"}, "no version");
     // A newer file may have keys this reader has never heard of: it is told apart by its version first, not by its keys.
     refused("{\"Version\": 3, \"Presets\": [], \"Targets\": []}", {"newer engine"}, "a newer file with a new key");
+    // A number no integer type holds is named as it is, not as whatever a cast made of it.
+    refused("{\"Version\": 1e300, \"Presets\": []}", {"Version 1e+300", "newer engine"}, "a version past every integer");
+    refused("{\"Version\": 2, \"Presets\": []}", {"Version 2 ", "newer engine"}, "a version from the future, named");
 }
 
 static void testNamesAndOutputs() {
@@ -578,6 +581,64 @@ static void testTheModelRunsAPresetFromTheFile() {
     cleanup();
 }
 
+// The names the editor and the command line give as whole paths (the font table that is loaded, the open scene, --package-scene) are the project's own, also
+// when the project is reached through a link: a shell's $PWD keeps the link while the program's working directory is the folder behind it.
+static void testAWholeNameInsideTheProjectIsTheProjects() {
+    cleanup();
+    UIFonts::Reset();
+    const fs::path root = makeGameProject();
+    writeAll(root / "assets" / "ui" / "table.json", "{\"Fonts\": {\"body\": [\"B.ttf\"]}}");
+    writeAll(root / "assets" / "ui" / "B.ttf", "face");
+    writeAll(root / kExportPresetsFilename,
+             onePreset("\"StartupScene\": \"assets/scenes/Main.scene\", \"Executable\": \"bin/game\""));
+
+    ExportModel model(root);
+    model.Reload();
+    const fs::path out = root / "dist" / "A";
+    const auto manifestSays = [&](const char* text) {
+        return readAll(out / GameRuntime::kManifestFilename).find(text) != std::string::npos;
+    };
+
+    // The table loaded by its whole path (--fonts <project>/assets/ui/table.json) is packaged, and named in the manifest from the project.
+    CHECK(UIFonts::LoadTable((root / "assets" / "ui" / "table.json").string()).ok);
+    PackageReport report = model.Run(0, "");
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, report.message);
+    CHECK(readAll(out / "assets" / "ui" / "B.ttf") == "face");
+    CHECK_MSG(manifestSays("\"Fonts\": \"assets/ui/table.json\""), readAll(out / GameRuntime::kManifestFilename));
+    UIFonts::Reset();
+
+    std::error_code ec;
+    const fs::path link = scratchRoot() / "link";
+    fs::create_directory_symlink(root, link, ec);
+    if (ec) {
+        ::test::notChecked("a symlink cannot be made here: a project reached through a link");
+        cleanup();
+        return;
+    }
+    CHECK(UIFonts::LoadTable((link / "assets" / "ui" / "table.json").string()).ok);
+    report = model.Run(0, "");
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, "a loaded table named through the link: " + report.message);
+    UIFonts::Reset();
+
+    // The scene, named through the link: the command line's and the editor's open one.
+    const std::string linkedScene = (link / "assets" / "scenes" / "Main.scene").string();
+    const ExportCommand::Outcome outcome =
+        ExportCommand::Run(ExportCommand::Line{"dist/l", "", linkedScene, false}, root, root / "bin" / "game");
+    CHECK_MSG(outcome.exitCode == 0, outcome.json);
+    CHECK(readAll(root / "dist" / "l" / GameRuntime::kManifestFilename).find("\"assets/scenes/Main.scene\"") != std::string::npos);
+    writeAll(root / kExportPresetsFilename, onePreset("\"Executable\": \"bin/game\""));
+    model.Reload();
+    report = model.Run(0, linkedScene);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, "the open scene named through the link: " + report.message);
+    CHECK_MSG(manifestSays("\"assets/scenes/Main.scene\""), readAll(out / GameRuntime::kManifestFilename));
+
+    // What is outside the project stays outside it, through a link or not.
+    writeAll(scratchRoot() / "elsewhere.scene", "scene");
+    report = model.Run(0, (link / ".." / "elsewhere.scene").string());
+    CHECK_MSG(report.status == PackageReport::Status::Refused, report.message);
+    cleanup();
+}
+
 // ---- The command line (S33) -----------------------------------------------------------------------------------------
 
 static void testTheCommandsGrammar() {
@@ -791,6 +852,7 @@ static void runTests() {
     testAPresetForAnotherPlatformNeedsItsOwnProgram();
     testReadingAFontTableDefinesNothing();
     testTheModelRunsAPresetFromTheFile();
+    testAWholeNameInsideTheProjectIsTheProjects();
     testTheDialogDrawsEveryState();
     testTheCommandsGrammar();
     testTheCommandPackages();
