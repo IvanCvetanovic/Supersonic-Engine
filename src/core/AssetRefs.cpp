@@ -30,6 +30,11 @@ namespace Supersonic {
     X(MaterialComponent, overlayTexturePath, MaterialComponent, overlayTexturePath, Texture, Bulk, Color)             \
     X(MaterialComponent, glossTexturePath, MaterialComponent, glossTexturePath, Texture, Standard, Data)              \
     X(MaterialComponent, emissiveTexturePath, MaterialComponent, emissiveTexturePath, Texture, Standard, Color)       \
+    X(MaterialComponent, soilBlend.weightMapPath, SoilBlend, weightMapPath, Texture, Standard, Data)                  \
+    X(MaterialComponent, soilBlend.soilAPath, SoilBlend, soilAPath, Texture, Standard, Color)                         \
+    X(MaterialComponent, soilBlend.soilBPath, SoilBlend, soilBPath, Texture, Standard, Color)                         \
+    X(MaterialComponent, soilBlend.soilCPath, SoilBlend, soilCPath, Texture, Standard, Color)                         \
+    X(MaterialComponent, soilBlend.soilDPath, SoilBlend, soilDPath, Texture, Standard, Color)                         \
     X(MaterialComponent, materialPath, MaterialComponent, materialPath, Material, Standard, None)                     \
     X(MaterialComponent, surfaceShaderPath, MaterialComponent, surfaceShaderPath, SurfaceShader, Standard, None)     \
     X(ParticleEmitterComponent, texturePath, ParticleEmitterComponent, texturePath, Texture, Standard, Color)         \

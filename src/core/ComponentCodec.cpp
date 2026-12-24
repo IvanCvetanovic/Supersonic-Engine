@@ -483,6 +483,21 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << "\n";
             out << indent << "  },\n";
         }
+        // HK11: written only when the block differs from the default, so a scene that never used one saves to the bytes it did; a block switched off
+        // keeps what it names, or the next save or undo would lose it.
+        if (mat->soilBlend != MaterialComponent::SoilBlend{}) {
+            const MaterialComponent::SoilBlend& soil = mat->soilBlend;
+            const std::string inner = indent + "  ";
+            out << inner << "\"SoilBlend\": {\n";
+            out << inner << "  \"Enabled\": " << (soil.enabled ? "true" : "false") << ",\n";
+            writeAssetRef(out, inner, "WeightMap", soil.weightMapPath, ",\n");
+            writeAssetRef(out, inner, "SoilA", soil.soilAPath, ",\n");
+            writeAssetRef(out, inner, "SoilB", soil.soilBPath, ",\n");
+            writeAssetRef(out, inner, "SoilC", soil.soilCPath, ",\n");
+            writeAssetRef(out, inner, "SoilD", soil.soilDPath, ",\n");
+            out << inner << "  \"Scale\": " << jsonSafe(soil.scale, "soilBlend.scale") << "\n";
+            out << inner << "},\n";
+        }
         out << indent << "  \"OcclusionStrength\": "
             << jsonSafe(mat->occlusionStrength, "occlusionStrength") << ",\n";
         out << indent << "  \"Roughness\": " << mat->roughness << ",\n";
@@ -1450,6 +1465,19 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         material.glossTexturePath = readAssetRef(m, "GlossTexture");
         // Absent from every scene written before a surface could glow by a picture: none.
         material.emissiveTexturePath = readAssetRef(m, "EmissiveTexture");
+        // Absent from every scene written before a ground could blend soils: a block that is off and names nothing.
+        if (m.Has("SoilBlend")) {
+            const auto& soil = m["SoilBlend"];
+            material.soilBlend.enabled = soil["Enabled"].AsBool(false);
+            material.soilBlend.weightMapPath = readAssetRef(soil, "WeightMap");
+            material.soilBlend.soilAPath = readAssetRef(soil, "SoilA");
+            material.soilBlend.soilBPath = readAssetRef(soil, "SoilB");
+            material.soilBlend.soilCPath = readAssetRef(soil, "SoilC");
+            material.soilBlend.soilDPath = readAssetRef(soil, "SoilD");
+            material.soilBlend.scale = soil["Scale"].AsFloat(1.0f);
+        } else {
+            material.soilBlend = MaterialComponent::SoilBlend{};
+        }
         // Absent from every scene written before the switch, and from every
         // one since that did not set it: each map read with its own wrap.
         material.clampToEdge = m["ClampToEdge"].AsBool(false);

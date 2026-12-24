@@ -43,6 +43,7 @@
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
+#include <bit>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <stb_image_write.h>
@@ -680,6 +681,134 @@ static void testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(DeviceFixture& f) 
         registry.remove<MaterialComponent>(entity);
         sync();
         CHECK_MSG(slot() == textures.GetBlackTexture() && !mapped() && !bit(), "a surface that lost its material holds black and no switch");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+// HK11: where the shader samples it, the sync hands the five map slots to a soil blend in binding order, weight map first and read as data. The shader does
+// not yet (PushConstantData::kSoilBlendSampled), so the same scene with the switch at its default must hold exactly what it held without a block.
+static void testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        const std::string weights = "assets/textures/uv_grid.png";
+        const std::string soilA = "assets/textures/floor_tiles.png";
+        const std::string soilB = "assets/textures/spark.png";
+        const std::string soilC = "assets/textures/tiles_normal.png";
+        const std::string soilD = "assets/textures/uv_grid.png";
+
+        // One ground with every map the material has, and a soil block over them.
+        const auto ground = [&](entt::registry& registry) {
+            const entt::entity entity = registry.create();
+            registry.emplace<TransformComponent>(entity);
+            registry.emplace<MeshComponent>(entity).primitiveType = "Cube";
+            registry.emplace<RenderableComponent>(entity);
+            MaterialComponent& material = registry.emplace<MaterialComponent>(entity);
+            material.albedoTexturePath = "assets/textures/floor_tiles.png";
+            material.normalTexturePath = "assets/textures/tiles_normal.png";
+            material.ormTexturePath = "assets/textures/spark.png";
+            material.overlayTexturePath = "assets/textures/uv_grid.png";
+            material.glossTexturePath = "assets/textures/spark.png";
+            material.emissiveTexturePath = "assets/textures/uv_grid.png";
+            material.clampToEdge = true;
+            material.alphaCutoff = 0.5f;
+            material.soilBlend.enabled = true;
+            material.soilBlend.weightMapPath = weights;
+            material.soilBlend.soilAPath = soilA;
+            material.soilBlend.soilBPath = soilB;
+            material.soilBlend.soilCPath = soilC;
+            material.soilBlend.soilDPath = soilD;
+            material.soilBlend.scale = 8.0f;
+            return entity;
+        };
+        const auto slots = [](const RenderableComponent& r) {
+            return std::array<uint32_t, 5>{r.albedoTextureID, r.normalTextureID, r.ormTextureID, r.overlayTextureID, r.glossTextureID};
+        };
+
+        // At the default the block changes nothing: the same ids as the same ground without it, the emissive map still in the overlay slot.
+        {
+            entt::registry registry;
+            const entt::entity blended = ground(registry);
+            const entt::entity plain = ground(registry);
+            registry.get<MaterialComponent>(plain).soilBlend = {};
+            TransformSystem::UpdateWorldTransforms(registry);
+            RenderSystem::SyncResources(registry, meshes, textures);
+            const auto& a = registry.get<RenderableComponent>(blended);
+            const auto& b = registry.get<RenderableComponent>(plain);
+            CHECK_MSG(slots(a) == slots(b) && !a.soilBlended && a.emissiveMapped && b.emissiveMapped, "until the shader samples it, the block is not there");
+            const PushConstantData one = RenderSystem::BuildRecord(registry, blended, glm::mat4(1.0f));
+            const PushConstantData other = RenderSystem::BuildRecord(registry, plain, glm::mat4(1.0f));
+            CHECK_MSG(std::memcmp(&one, &other, sizeof(one)) == 0, "and the record is the same, byte for byte");
+        }
+
+        entt::registry registry;
+        registry.ctx().emplace<RenderSystem::SoilSampling>().sampled = true;
+        const entt::entity first = ground(registry);
+        const entt::entity second = ground(registry);
+        TransformSystem::UpdateWorldTransforms(registry);
+        RenderSystem::SyncResources(registry, meshes, textures);
+
+        const uint32_t expectedWeights = textures.Acquire(weights, false, textures.GetWhiteTexture());
+        const std::array<uint32_t, 5> expected{expectedWeights, textures.Acquire(soilA, true, textures.GetCheckerTexture()), textures.Acquire(soilB, true, textures.GetCheckerTexture()),
+                                               textures.Acquire(soilC, true, textures.GetCheckerTexture()), textures.Acquire(soilD, true, textures.GetCheckerTexture())};
+        CHECK_MSG(expectedWeights != textures.Acquire(weights, true, textures.GetWhiteTexture()), "the same file as data and as colour are two uploads, so the slot below can tell them apart");
+        const RenderableComponent& renderable = registry.get<RenderableComponent>(first);
+        CHECK_MSG(slots(renderable) == expected, "weight map as data, then soils A to D as colour, in binding order");
+        CHECK_MSG(renderable.soilBlended && !renderable.emissiveMapped, "the block takes the overlay slot too, so the emissive map is not used");
+        const PushConstantData record = RenderSystem::BuildRecord(registry, first, glm::mat4(1.0f));
+        CHECK_MSG((record.flags & PushConstantData::kSoilBlend) != 0 && (record.flags & PushConstantData::kEmissiveMap) == 0 && std::bit_cast<float>(record.skinJointCount) == 8.0f,
+                  "and the record says so, with the scale");
+
+        // Two entities with the same block are one material set, and the set repeats whatever clampToEdge says, as a cut-out caster has none.
+        RenderSystem::Stats stats;
+        std::vector<RenderSystem::OpaqueDraw> opaque;
+        std::vector<RenderSystem::TransparentDraw> blendedDraws;
+        const Frustum everything = Frustum::FromMatrix(glm::orthoRH_ZO(-1000.0f, 1000.0f, -1000.0f, 1000.0f, -1000.0f, 1000.0f));
+        RenderSystem::GatherDraws(registry, meshes, everything, glm::vec3(0.0f), stats, opaque, blendedDraws);
+        CHECK_EQ(opaque.size(), size_t{2});
+        const size_t setsBefore = textures.MaterialSetCount();
+        for (const auto& draw : opaque) {
+            CHECK_MSG(!draw.clampToEdge, "a soil repeats");
+            textures.AcquireMaterialSet(draw.albedoTextureID, draw.normalTextureID, draw.ormTextureID, draw.overlayTextureID, draw.glossTextureID, draw.clampToEdge);
+        }
+        CHECK_EQ(textures.MaterialSetCount(), setsBefore + 1);
+        std::vector<RenderSystem::ShadowCaster> casters;
+        RenderSystem::GatherShadowCasters(registry, meshes, textures, casters);
+        CHECK_EQ(casters.size(), size_t{2});
+        for (const RenderSystem::ShadowCaster& caster : casters) {
+            CHECK_MSG(caster.alphaCutoff == 0.0f && !caster.materialSet, "a blended ground casts solid: its weight map's alpha is not a cut-out");
+        }
+
+        // What is missing: an unnamed soil is white, a missing file the checkerboard, a missing weight map white (an even mix).
+        MaterialComponent& material = registry.get<MaterialComponent>(first);
+        material.soilBlend.soilAPath.clear();
+        material.soilBlend.soilBPath = "assets/textures/no_such_soil.png";
+        material.soilBlend.weightMapPath = "assets/textures/no_such_weights.png";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const auto missing = slots(registry.get<RenderableComponent>(first));
+        CHECK_MSG(missing[0] == textures.GetWhiteTexture() && missing[1] == textures.GetWhiteTexture() && missing[2] == textures.GetCheckerTexture(),
+                  "white for the weights and an unnamed soil, the checkerboard for a soil that is not there");
+
+        // A skin takes the block's slots back, and the sync sees it: the signature carries it.
+        material.soilBlend.weightMapPath = weights;
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK(registry.get<RenderableComponent>(first).soilBlended);
+        registry.emplace<SkinnedMeshComponent>(first);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(!registry.get<RenderableComponent>(first).soilBlended && registry.get<RenderableComponent>(first).albedoTextureID == textures.Acquire(material.albedoTexturePath, true, textures.GetCheckerTexture()),
+                  "a skinned draw goes back to the material's own maps");
+        registry.remove<SkinnedMeshComponent>(first);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK(registry.get<RenderableComponent>(first).soilBlended);
+
+        // And with no material at all nothing is left behind.
+        registry.remove<MaterialComponent>(first);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(!registry.get<RenderableComponent>(first).soilBlended && registry.get<RenderableComponent>(second).soilBlended, "the switch goes with the material");
     }
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
@@ -1805,6 +1934,7 @@ int main() {
     testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
     testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
     testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
+    testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);

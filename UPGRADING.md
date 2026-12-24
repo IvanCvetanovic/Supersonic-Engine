@@ -92,6 +92,21 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK11, step 1: a lit ground names four soils and a weight map    the commit that carries this entry, 24 December 2026
+Level:      Additive (`MaterialComponent::SoilBlend` and `soilBlend`, the scene key `SoilBlend`, `RenderableComponent::soilBlended`, `RenderSystem::UsesSoilBlend` and `SoilSampling`,
+            `PushConstantData::kSoilBlend` and `kSoilBlendSampled`, `core/SoilBlend.hpp`; `RenderSystem::ResourceSignature` takes a `skinned` flag, defaulted)
+Changed:    A lit material may blend four soil pictures by an RGBA weight map (written only when the block is not the default). With the block on, the engine loads the weight map as DATA and the soils as
+            colour into the five map slots and sets bit 29 of the draw's flags, the soil scale in `skinJointCount`, no UV transform and no cut-out. THE SHADER DOES NOT SAMPLE IT YET (shader batch
+            W6-1): until then the engine does none of that and a surface with the block draws with its own maps, exactly as with the block off. It never applies to an unlit or skinned draw, a
+            surface-shader draw, a section of a mesh with several surfaces, or a block that names no weight map.
+Affects:    nothing at the default. When the shader lands: a material with the block on draws the soils and ignores its own albedo, normal, ORM, overlay, gloss and emissive maps.
+            A weight map saved without an alpha channel gives soil D a full share everywhere (alpha reads 1).
+To do:      nothing.
+Fallout:    none: the records of `AllPasses`, `MainScene` and the twelve fixtures are pinned and did not move.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_materials`, `test_resourcesync`, `test_assetwatcher`, `test_device`. Game suites not run.
+
 ### HK12, step 1: a lit material names an emissive map    the commit that carries this entry, 24 December 2026
 Level:      Additive (`MaterialComponent::emissiveTexturePath` and `AssignEmissiveMap`, the scene key `EmissiveTexture`, `RenderableComponent::emissiveMapped`, `PushConstantData::kEmissiveMap`
             and `kEmissiveMapSampled`)

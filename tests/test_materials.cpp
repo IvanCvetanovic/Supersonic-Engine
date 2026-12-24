@@ -2791,6 +2791,138 @@ static void testAnEmissiveMapSurvivesASaveAndLoad() {
     cleanup();
 }
 
+// HK11: a soil blend is a switch in the record and five pictures in the five slots. What the draw asks of the material is this function's.
+static void testOnlyALitUnskinnedMaterialWithAWeightMapBlendsSoils() {
+    MaterialComponent material;
+    material.soilBlend.weightMapPath = "textures/weights.png";
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, false), "a block that is off blends nothing");
+    material.soilBlend.enabled = true;
+    CHECK_MSG(RenderSystem::UsesSoilBlend(material, 0, false), "a lit, unskinned surface with a weight map does");
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, true), "a skinned draw does not: its skinJointCount is a joint count");
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 3u, false), "a draw made with a game's surface shader owns its slots");
+    material.unlit = true;
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, false), "an unlit material takes no soils");
+    material.unlit = false;
+    material.soilBlend.weightMapPath.clear();
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, false), "and a block that names no weight map is not on yet");
+}
+
+// The switch is bit 29 of the flags word and the scale's float bits are the skinJointCount of a draw that is not skinned.
+static void testASoilBlendIsOneBitOfTheRecordAndItsScale() {
+    CHECK_EQ(PushConstantData::kSoilBlend, 1 << 29);
+    const int32_t switches = PushConstantData::kUnlit | PushConstantData::kSprite2D | PushConstantData::kNormalYDown |
+                             PushConstantData::kPremultiplied | PushConstantData::kVertical2D | PushConstantData::kBakedEye2D |
+                             PushConstantData::kLightAlphaTest2D | PushConstantData::kLightShadows2D;
+    const int32_t everything = PackLightMask(PackUvSlot(switches | PushConstantData::kSoilBlend, 4095), 0xFF);
+    CHECK_MSG((everything & PushConstantData::kSoilBlend) != 0 && UnpackUvSlot(everything) == 4095 && int(UnpackLightMask(everything)) == 0xFF &&
+                  (everything & 0xFF) == switches && (everything & PushConstantData::kEmissiveMap) == 0,
+              "the soil switch shares the word with every other use of it, the emissive switch's bit included");
+
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Ground");
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.soilBlend.enabled = true;
+    material.soilBlend.weightMapPath = "textures/weights.png";
+    material.soilBlend.scale = 24.0f;
+    material.roughness = 0.7f;
+    material.metallic = 0.2f;
+    material.ao = 0.5f;
+    material.alphaCutoff = 0.25f;
+    material.uvSlot = 7;
+    material.albedoColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+    auto& renderable = registry.emplace<RenderableComponent>(entity);
+    const glm::mat4 model(1.0f);
+
+    // Before the sync has put the soils in the slots, the record is the one it always was.
+    const PushConstantData before = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((before.flags & PushConstantData::kSoilBlend) == 0 && before.skinJointCount == 0 && UnpackUvSlot(before.flags) == 7 && before.material.w == 0.25f,
+              "a block the sync has not resolved writes the record it wrote");
+
+    renderable.soilBlended = true;
+    const PushConstantData soil = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((soil.flags & PushConstantData::kSoilBlend) != 0, "resolved, it sets the switch");
+    CHECK_MSG(std::bit_cast<float>(soil.skinJointCount) == 24.0f && soil.skinPaletteBase == -1, "the scale rides in skinJointCount, on a draw that is not skinned");
+    CHECK_MSG(UnpackUvSlot(soil.flags) == 0, "the entity's UV transform is not applied to a blended ground");
+    CHECK_MSG(soil.material.x == 0.7f && soil.material.y == 0.2f && soil.material.z == 0.5f, "roughness, metallic and ao are the sliders'");
+    CHECK_MSG(soil.material.w == 0.0f, "and nothing is cut out of a blended ground");
+    CHECK_MSG(glm::vec4(soil.albedoColor) == glm::vec4(0.25f, 0.5f, 0.75f, 1.0f), "the tint still multiplies");
+    PushConstantData rest = soil;
+    rest.flags = before.flags;
+    rest.skinJointCount = before.skinJointCount;
+    rest.material.w = before.material.w;
+    CHECK_MSG(std::memcmp(&rest, &before, sizeof(rest)) == 0, "and those are the only things it changes");
+
+    for (const float bad : {0.0f, -3.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        registry.get<MaterialComponent>(entity).soilBlend.scale = bad;
+        CHECK_MSG(std::bit_cast<float>(RenderSystem::BuildRecord(registry, entity, model).skinJointCount) == 1.0f, "a scale that is no scale draws as 1");
+    }
+    registry.get<MaterialComponent>(entity).soilBlend.scale = 24.0f;
+
+    // A surface of a mesh with several draws its own maps; a surface shader's draw has no soils.
+    MeshMaterial section{};
+    section.present = true;
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, &section).flags & PushConstantData::kSoilBlend) == 0, "not on a surface of a mesh with several");
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u).flags & PushConstantData::kSoilBlend) == 0,
+              "nor on a draw made with a game's surface shader");
+}
+
+// As the emissive map's: the record says the soils are there before the shader can read them, and this holds the constant to the text of the file.
+static void testTheShaderSideOfTheSoilBlend() {
+    const std::string frag = withoutComments("assets/shaders/shader.frag");
+    const bool declared = frag.find("FLAG_SOIL_BLEND") != std::string::npos;
+    CHECK_MSG(declared == PushConstantData::kSoilBlendSampled, "kSoilBlendSampled says whether shader.frag samples the soil blend");
+    if (declared) {
+        CHECK_MSG(squeezed(frag).find("const int FLAG_SOIL_BLEND = 1 << 29;") != std::string::npos, "and at the same bit");
+    }
+}
+
+static void testASoilBlendSurvivesASaveAndLoad() {
+    cleanup();
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Ground");
+    MaterialComponent::SoilBlend soil;
+    soil.enabled = true;
+    soil.weightMapPath = "assets/textures/uv_grid.png";
+    soil.soilAPath = "assets/textures/floor_tiles.png";
+    soil.soilBPath = "assets/textures/spark.png";
+    soil.soilCPath = "assets/textures/tiles_normal.png";
+    soil.soilDPath = "assets/textures/uv_grid.png";
+    soil.scale = 32.0f;
+    registry.get<MaterialComponent>(entity).soilBlend = soil;
+    const auto off = makeEntity(registry, "Switched off");
+    registry.get<MaterialComponent>(off).soilBlend = soil;
+    registry.get<MaterialComponent>(off).soilBlend.enabled = false;
+    makeEntity(registry, "Plain");
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    size_t blocks = 0;
+    for (size_t at = text.find("\"SoilBlend\""); at != std::string::npos; at = text.find("\"SoilBlend\"", at + 1)) ++blocks;
+    CHECK_MSG(blocks == 2, "written for the two materials that say something about soils, and no other");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int found = 0;
+    for (auto e : loaded.view<TagComponent, MaterialComponent>()) {
+        const auto& m = loaded.get<MaterialComponent>(e);
+        const std::string& tag = loaded.get<TagComponent>(e).tag;
+        if (tag == "Ground") found += m.soilBlend == soil ? 1 : 0;
+        if (tag == "Switched off") {
+            MaterialComponent::SoilBlend expected = soil;
+            expected.enabled = false;
+            found += m.soilBlend == expected ? 1 : 0;
+        }
+        if (tag == "Plain") found += m.soilBlend == MaterialComponent::SoilBlend{} ? 1 : 0;
+    }
+    CHECK_MSG(found == 3, "every field came back: the block on, the block off with its paths, and no block at all");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+
+    // A scene that never touched one saves to the bytes it saved before there was such a key.
+    registry.get<MaterialComponent>(entity).soilBlend = {};
+    registry.get<MaterialComponent>(off).soilBlend = {};
+    CHECK(SceneSerializer::SerializeToString(registry).find("SoilBlend") == std::string::npos);
+    cleanup();
+}
+
 static void testAMaterialThatNeverUsedThemWritesNeither() {
     // Omitted at the default, so every scene saved before this saves to the
     // same text - and one saved since, that uses neither, reads as before.
@@ -2866,6 +2998,10 @@ static void runTests() {
     testTheShaderSideOfTheEmissiveMap();
     testTheFirstMapAssignedTurnsABlackEmissionWhite();
     testAnEmissiveMapSurvivesASaveAndLoad();
+    testOnlyALitUnskinnedMaterialWithAWeightMapBlendsSoils();
+    testASoilBlendIsOneBitOfTheRecordAndItsScale();
+    testTheShaderSideOfTheSoilBlend();
+    testASoilBlendSurvivesASaveAndLoad();
     testABlendThisBuildDoesNotKnowMixes();
     testASetDroppedFromTheCacheStillFillsThePool();
     testGivingBackWhatWasNeverTakenChangesNothing();

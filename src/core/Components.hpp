@@ -1007,6 +1007,31 @@ struct MaterialComponent {
         if (emissiveStrength <= 0.0f) emissiveStrength = 1.0f;
     }
 
+    // Blended soils on a ground mesh (HK11): four soil pictures mixed by a weight map, on ONE lit material of any mesh with a UV across it. When the
+    // block is on, names a weight map and draws lit with the stock shader and no skin (RenderSystem::UsesSoilBlend), the five map slots of the material
+    // set are the block's and not the five paths above: binding 0 the weight map, read as DATA (red is soil A's share, green B's, blue C's, alpha D's;
+    // every texel's shares are divided by their sum, and all zero is soil A), bindings 1 to 4 the soils A to D, colour, read with repeat whatever
+    // clampToEdge says. The normal map and the ORM are not read, so the normal is the geometric one and roughness and metallic come from the sliders;
+    // overlay, gloss and the emissive map are ignored (the slots are taken), and so is the UV transform: the weight map is read at the mesh's own UV and
+    // each soil at that UV times `scale`. A map saved without an alpha channel reads alpha 1 everywhere, which is a full share of soil D: paint D's share
+    // into the alpha channel. A missing weight map file is white (an even mix of the four), a missing soil file the checkerboard, an unnamed soil white.
+    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. The shader samples it from shader batch W6-1
+    // (PushConstantData::kSoilBlendSampled): until then a surface with the block draws with its own maps, exactly as if it were off.
+    struct SoilBlend {
+        bool enabled{false};
+        std::string weightMapPath;
+        std::string soilAPath;
+        std::string soilBPath;
+        std::string soilCPath;
+        std::string soilDPath;
+
+        // How many times each soil repeats across the mesh's 0 to 1 UV square. One number for all four; finite and above 0 (anything else draws as 1).
+        float scale{1.0f};
+
+        bool operator==(const SoilBlend&) const = default;
+    };
+    SoilBlend soilBlend;
+
     bool transparent{false};
 
     // How the blended pass composites a transparent surface: mixed over what is
@@ -1274,6 +1299,10 @@ struct RenderableComponent {
     // Whether the overlay slot above holds the material's emissive map (HK12), as the sync found: it is the record's kEmissiveMap switch, so that the
     // switch and the picture it reads can never disagree for a frame. Never saved.
     bool emissiveMapped{false};
+
+    // Whether the five map slots above hold the material's soil blend (HK11), as the sync found: it is the record's kSoilBlend switch, so that the
+    // switch and the pictures it reads can never disagree for a frame. Never saved.
+    bool soilBlended{false};
 
     bool isVisible{true};
     bool castsShadow{true};

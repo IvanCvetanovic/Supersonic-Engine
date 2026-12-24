@@ -574,6 +574,16 @@ public:
     // (HK12): a lit material that names one and is drawn by the stock shader. The gather's one rule, and pure so that a suite can hold it.
     static bool UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader);
 
+    // Whether a draw of `material` made with the surface shader `surfaceShader` (0 for the stock one), skinned or not, takes its soil blend into the
+    // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned.
+    static bool UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned);
+
+    // Whether shader.frag reads the soil blend's slots, which is what the sync asks before it hands them over: PushConstantData::kSoilBlendSampled unless
+    // the registry's context holds one of these, which is how a suite runs the resolve and the record before the blobs of batch W6-1 exist.
+    struct SoilSampling {
+        bool sampled{PushConstantData::kSoilBlendSampled};
+    };
+
     // The 128 bytes one draw writes into the instance buffer: the model matrix,
     // the probe, the material (or its defaults), an imported surface when
     // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's
@@ -774,7 +784,8 @@ public:
                                       const MaterialComponent* material,
                                       uint64_t meshGeneration,
                                       uint64_t textureGeneration,
-                                      bool decodesColourTextures);
+                                      bool decodesColourTextures,
+                                      bool skinned = false);
 
     // Everything one depth pass would draw, reduced to a number.
     //

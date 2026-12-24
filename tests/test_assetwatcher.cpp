@@ -1261,6 +1261,11 @@ entt::entity fillEveryField(entt::registry& registry) {
     material.overlayTexturePath = "p/MaterialComponent.overlayTexturePath";
     material.glossTexturePath = "p/MaterialComponent.glossTexturePath";
     material.emissiveTexturePath = "p/MaterialComponent.emissiveTexturePath";
+    material.soilBlend.weightMapPath = "p/MaterialComponent.soilBlend.weightMapPath";
+    material.soilBlend.soilAPath = "p/MaterialComponent.soilBlend.soilAPath";
+    material.soilBlend.soilBPath = "p/MaterialComponent.soilBlend.soilBPath";
+    material.soilBlend.soilCPath = "p/MaterialComponent.soilBlend.soilCPath";
+    material.soilBlend.soilDPath = "p/MaterialComponent.soilBlend.soilDPath";
     material.materialPath = "p/MaterialComponent.materialPath";
     material.surfaceShaderPath = "p/MaterialComponent.surfaceShaderPath";
     registry.emplace<ConvexHullColliderComponent>(e).sourcePath = "p/ConvexHullColliderComponent.sourcePath";
@@ -1384,7 +1389,7 @@ static void testTheTableAndTheHeadersAgree() {
 
     // What the exemptions say is exempt, so the list does not grow without a reason.
     for (const AssetRefs::AssetRefExemption& exemption : AssetRefs::Exemptions()) CHECK_MSG(std::string(exemption.reason).size() > 10, std::string(exemption.declaredField) + " has a reason");
-    CHECK_EQ(AssetRefs::Table().size(), size_t{29});
+    CHECK_EQ(AssetRefs::Table().size(), size_t{34});
     CHECK_EQ(AssetRefs::Exemptions().size(), size_t{5});
 }
 
@@ -1597,18 +1602,18 @@ static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
     }
     size_t total = 0;
     for (const auto& [key, n] : counts) total += n;
-    CHECK_MSG(total == visits && visits == 30, "no visit beyond the table's rows: " + std::to_string(total));
+    CHECK_MSG(total == visits && visits == 35, "no visit beyond the table's rows: " + std::to_string(total));
 
     // The default asks for neither the overlay (a Bulk tier) nor the cue's clips (another asset's contents).
     counts.clear();
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; });
-    CHECK_MSG(counts.size() == 27 && !counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the default leaves out the Bulk tier and the derived rows");
+    CHECK_MSG(counts.size() == 32 && !counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the default leaves out the Bulk tier and the derived rows");
     counts.clear();
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; }, {.bulk = true});
-    CHECK_MSG(counts.size() == 28 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "bulk adds the overlay and only it");
+    CHECK_MSG(counts.size() == 33 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "bulk adds the overlay and only it");
     counts.clear();
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; }, {.derived = true});
-    CHECK_MSG(counts.size() == 28 && !counts.count("MaterialComponent.overlayTexturePath") && counts.count("AudioSourceComponent.cue->clips"), "derived adds the clips and only them");
+    CHECK_MSG(counts.size() == 33 && !counts.count("MaterialComponent.overlayTexturePath") && counts.count("AudioSourceComponent.cue->clips"), "derived adds the clips and only them");
 
     // The rewriting visit: every row but the derived one, the overlay included, and it writes the FIELD (a reference, not a copy).
     counts.clear();
@@ -1617,7 +1622,7 @@ static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
         CHECK(!edit.row.derived);
         edit.path += "!";
     });
-    CHECK_MSG(counts.size() == 28 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the mutable visit reaches every row but the derived one");
+    CHECK_MSG(counts.size() == 33 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the mutable visit reaches every row but the derived one");
     bool everyFieldWritten = true;
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { everyFieldWritten = everyFieldWritten && ref.path == expectedPath(ref.row) + "!"; }, {.bulk = true});
     CHECK_MSG(everyFieldWritten, "the mutable visit wrote each field it was handed");
@@ -1654,7 +1659,7 @@ static void testCollectNamesEveryFileWithItsKindAndColourSpace() {
     entt::registry registry;
     const entt::entity entity = fillEveryField(registry);
     const std::vector<CollectedAssetRef> all = AssetRefs::Collect(registry, {.bulk = true, .derived = true});
-    CHECK_EQ(all.size(), size_t{30});
+    CHECK_EQ(all.size(), size_t{35});
     const auto find = [&](const std::string& path) -> const CollectedAssetRef* {
         for (const CollectedAssetRef& ref : all) if (ref.path == path) return &ref;
         return nullptr;
@@ -1672,6 +1677,10 @@ static void testCollectNamesEveryFileWithItsKindAndColourSpace() {
     check("p/MaterialComponent.ormTexturePath", AssetKind::Texture, TextureSpace::Data, AssetTier::Standard, false);
     check("p/MaterialComponent.glossTexturePath", AssetKind::Texture, TextureSpace::Data, AssetTier::Standard, false);
     check("p/MaterialComponent.emissiveTexturePath", AssetKind::Texture, TextureSpace::Color, AssetTier::Standard, false);
+    check("p/MaterialComponent.soilBlend.weightMapPath", AssetKind::Texture, TextureSpace::Data, AssetTier::Standard, false);
+    for (const char* soil : {"p/MaterialComponent.soilBlend.soilAPath", "p/MaterialComponent.soilBlend.soilBPath", "p/MaterialComponent.soilBlend.soilCPath",
+                             "p/MaterialComponent.soilBlend.soilDPath"})
+        check(soil, AssetKind::Texture, TextureSpace::Color, AssetTier::Standard, false);
     check("p/MaterialComponent.overlayTexturePath", AssetKind::Texture, TextureSpace::Color, AssetTier::Bulk, false);
     check("p/MaterialComponent.materialPath", AssetKind::Material, TextureSpace::None, AssetTier::Standard, false);
     check("p/MaterialComponent.surfaceShaderPath", AssetKind::SurfaceShader, TextureSpace::None, AssetTier::Standard, false);
@@ -1686,7 +1695,7 @@ static void testCollectNamesEveryFileWithItsKindAndColourSpace() {
     const CollectedAssetRef* mesh = find("p/MeshComponent.filePath");
     const CollectedAssetRef* env = find("p/EnvironmentSettings.hdriPath");
     CHECK_MSG(mesh && mesh->entity == entity && env && env->entity == entt::null, "a component's path names its entity, the context's none");
-    CHECK_EQ(AssetRefs::Collect(registry).size(), size_t{27});
+    CHECK_EQ(AssetRefs::Collect(registry).size(), size_t{32});
     CHECK(std::string(AssetKindName(AssetKind::Environment)) == "Environment" && std::string(AssetKindName(AssetKind::UIImage)) == "UIImage");
 }
 
@@ -1697,9 +1706,9 @@ static void testRepointReachesTheProbeTheGlossAndTheSkin() {
     // Every path of the scene moves, one move each. The repointer used to have its own list, with no probe HDRI in it.
     std::vector<AssetDatabase::Move> moves;
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { moves.push_back({"guid", ref.path, "q/" + ref.path.substr(2)}); }, {.bulk = true});
-    CHECK_EQ(moves.size(), size_t{28});
+    CHECK_EQ(moves.size(), size_t{33});
     const RepointResult result = RepointAssets(registry, nullptr, moves);
-    CHECK_EQ(result.componentFields, size_t{27});
+    CHECK_EQ(result.componentFields, size_t{32});
     CHECK_EQ(result.environmentFields, size_t{1});
     CHECK_EQ(result.materialFields, size_t{0});
 
@@ -1707,6 +1716,9 @@ static void testRepointReachesTheProbeTheGlossAndTheSkin() {
     CHECK_MSG(registry.get<MaterialComponent>(entity).glossTexturePath == "q/MaterialComponent.glossTexturePath", "the gloss map does");
     CHECK_MSG(registry.get<MaterialComponent>(entity).overlayTexturePath == "q/MaterialComponent.overlayTexturePath", "and the overlay");
     CHECK_MSG(registry.get<MaterialComponent>(entity).emissiveTexturePath == "q/MaterialComponent.emissiveTexturePath", "and the emissive map");
+    CHECK_MSG(registry.get<MaterialComponent>(entity).soilBlend.weightMapPath == "q/MaterialComponent.soilBlend.weightMapPath" &&
+                  registry.get<MaterialComponent>(entity).soilBlend.soilDPath == "q/MaterialComponent.soilBlend.soilDPath",
+              "and the soil blend's pictures, the weight map included");
     CHECK_MSG(registry.get<UIButtonComponent>(entity).skin.hover == "q/UIButtonComponent.skin.hover", "and a button's skin");
     CHECK_MSG(registry.get<UISliderComponent>(entity).handleImage == "q/UISliderComponent.handleImage", "and a slider's handle");
     CHECK_MSG(registry.ctx().get<EnvironmentSettings>().hdriPath == "q/EnvironmentSettings.hdriPath", "and the scene's HDRI");
@@ -1733,12 +1745,12 @@ static void testTheOverlayIsWatchedOnlyWhenAsked() {
         CHECK_MSG(paths.count("p/MaterialComponent.glossTexturePath") && paths.count("p/ReflectionProbeComponent.hdriPath") && paths.count("p/EnvironmentSettings.hdriPath"), "the gloss map and both HDRIs are watched");
         CHECK_MSG(paths.count("p/clip_a.wav") && paths.count("p/clip_b.wav") && paths.count("p/AudioSourceComponent.cue"), "a cue and its clips are watched");
         CHECK_MSG(!paths.count("p/MaterialComponent.overlayTexturePath"), "the overlay is not, by default");
-        CHECK_EQ(named, size_t{29});
-        CHECK_EQ(watched.size(), size_t{29});
+        CHECK_EQ(named, size_t{34});
+        CHECK_EQ(watched.size(), size_t{34});
     }
     {
         Rig rig;
-        CHECK_EQ(AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true}), size_t{30});
+        CHECK_EQ(AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true}), size_t{35});
         const std::vector<std::string> watched = rig.watcher.WatchedPaths();
         CHECK_MSG(std::find(watched.begin(), watched.end(), "p/MaterialComponent.overlayTexturePath") != watched.end(), "with the opt-in it is");
     }
@@ -1753,7 +1765,7 @@ static void testTheMetaIsWatchedInTheEditorOnly() {
         const std::vector<std::string> watched = rig.watcher.WatchedPaths();
         const std::set<std::string> paths(watched.begin(), watched.end());
         // Every picture, in the registry or the HUD's store, has a sidecar that sets how it is read; nothing else does.
-        CHECK_MSG(paths.count("p/MaterialComponent.albedoTexturePath.meta") && paths.count("p/MaterialComponent.emissiveTexturePath.meta") && paths.count("p/MaterialComponent.glossTexturePath.meta") && paths.count("p/UIImageComponent.path.meta") &&
+        CHECK_MSG(paths.count("p/MaterialComponent.albedoTexturePath.meta") && paths.count("p/MaterialComponent.emissiveTexturePath.meta") && paths.count("p/MaterialComponent.soilBlend.weightMapPath.meta") && paths.count("p/MaterialComponent.soilBlend.soilDPath.meta") && paths.count("p/MaterialComponent.glossTexturePath.meta") && paths.count("p/UIImageComponent.path.meta") &&
                       paths.count("p/UIButtonComponent.skin.pressed.meta") && paths.count("p/UISliderComponent.fillImage.meta") &&
                       paths.count("p/ParticleEmitterComponent.texturePath.meta"),
                   "a picture's .meta is watched");
@@ -1761,12 +1773,12 @@ static void testTheMetaIsWatchedInTheEditorOnly() {
                       !paths.count("p/EnvironmentSettings.hdriPath.meta") && !paths.count("p/clip_a.wav.meta"),
                   "a mesh, a sound, a material and an HDRI have none that is read");
         CHECK_MSG(!paths.count("p/MaterialComponent.overlayTexturePath.meta"), "and the overlay's is not, without the overlay");
-        CHECK_EQ(watched.size(), size_t{29 + 17});
+        CHECK_EQ(watched.size(), size_t{34 + 22});
     }
     {
         Rig rig;
         AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true, .meta = true});
-        CHECK_EQ(rig.watcher.WatchedCount(), size_t{30 + 18});
+        CHECK_EQ(rig.watcher.WatchedCount(), size_t{35 + 23});
     }
     {
         Rig rig;

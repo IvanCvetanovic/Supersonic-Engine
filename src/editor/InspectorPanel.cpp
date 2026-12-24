@@ -1211,6 +1211,36 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                   "is above zero (sprite2D.specularStrength).");
             }
 
+            // Blended soils on a ground mesh (HK11): lit surfaces only. The five slots are then the block's, named as such here and not as the maps above.
+            if (!material.unlit) {
+                MaterialComponent::SoilBlend& soil = material.soilBlend;
+                ImGui::Checkbox("Soil Blend", &soil.enabled);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Four soils mixed by a weight map, for a ground with a UV across it. Needs a weight map.\n"
+                                      "While on, the albedo, normal, ORM, overlay, gloss and emissive maps are not used, the\n"
+                                      "UV transform is ignored and a cut-out does not apply. Not on a skinned mesh, a surface\n"
+                                      "with a shader of its own, or a section of a mesh with several surfaces.");
+                }
+                if (soil.enabled) {
+                    drawImagePathField("Weight Map", soil.weightMapPath);
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Data, not colour: red is soil A's share, green B's, blue C's, alpha D's.\n"
+                                          "A picture saved without alpha has soil D at full share everywhere.");
+                    }
+                    drawImagePathField("Soil A", soil.soilAPath);
+                    drawImagePathField("Soil B", soil.soilBPath);
+                    drawImagePathField("Soil C", soil.soilCPath);
+                    drawImagePathField("Soil D", soil.soilDPath);
+                    ImGui::DragFloat("Soil Scale", &soil.scale, 0.25f, 0.01f, 1000.0f, "%.2f");
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("How many times each soil repeats across the mesh's UV square.");
+                    }
+                    if (!PushConstantData::kSoilBlendSampled) {
+                        ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the surface draws with its own maps.");
+                    }
+                }
+            }
+
             // A game's own surface shader (HK9): a compiled fragment shader, typed or dropped from the content browser, and the
             // twelve numbers it is given. Applied on Enter or leaving the box, so no half-typed path is asked of the renderer.
             drawPathBox("Surface Shader", material.surfaceShaderPath);

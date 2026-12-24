@@ -6,6 +6,7 @@
 #include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/SoilBlend.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 
 #include <algorithm>
@@ -281,6 +282,16 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
     if (surface == nullptr && surfaceShader == 0) {
         const auto* renderable = registry.try_get<RenderableComponent>(entity);
         if (renderable && renderable->emissiveMapped) push.flags |= PushConstantData::kEmissiveMap;
+
+        // The soil blend (HK11), likewise where the sync put it in the five slots. The entity's UV transform does not apply (the shader reads the mesh's
+        // own UV and scales it for the soils), a blended ground is not cut out, and the scale rides where a joint count would: it is not skinned.
+        const auto* material = registry.try_get<MaterialComponent>(entity);
+        if (renderable && renderable->soilBlended && material) {
+            push.flags |= PushConstantData::kSoilBlend;
+            push.SetUvSlot(0);
+            push.material.w = 0.0f;
+            push.skinJointCount = std::bit_cast<int32_t>(SoilBlendMath::Scale(material->soilBlend.scale));
+        }
     }
 
     // LAST of the material's say, after the surface branch too: a 2D sprite
@@ -313,6 +324,10 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
 
 bool RenderSystem::UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader) {
     return !material.unlit && surfaceShader == 0 && !material.emissiveTexturePath.empty();
+}
+
+bool RenderSystem::UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned) {
+    return material.soilBlend.enabled && !material.soilBlend.weightMapPath.empty() && !material.unlit && surfaceShader == 0 && !skinned;
 }
 
 void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstantData& push) {
@@ -541,7 +556,8 @@ uint64_t RenderSystem::ResourceSignature(const MeshComponent* mesh,
                                          const MaterialComponent* material,
                                          uint64_t meshGeneration,
                                          uint64_t textureGeneration,
-                                         bool decodesColourTextures) {
+                                         bool decodesColourTextures,
+                                         bool skinned) {
     uint64_t signature = MixSignature(1469598103934665603ull, &meshGeneration,
                                       sizeof(meshGeneration));
     signature = MixSignature(signature, &textureGeneration, sizeof(textureGeneration));
@@ -598,6 +614,17 @@ uint64_t RenderSystem::ResourceSignature(const MeshComponent* mesh,
             signature = MixSignature(signature, &present, 1);
             signature = MixSignature(signature, material->emissiveTexturePath.data(), material->emissiveTexturePath.size());
             signature = MixSignature(signature, &unlit, 1);
+        }
+        // And the soil blend (HK11), which takes all five slots: its five paths, and what decides whether they are used (lit, and not skinned, which
+        // another component says). Mixed only when the block is on, so a surface without one signs as it always did.
+        if (material->soilBlend.enabled) {
+            const MaterialComponent::SoilBlend& soil = material->soilBlend;
+            for (const std::string* path : {&soil.weightMapPath, &soil.soilAPath, &soil.soilBPath, &soil.soilCPath, &soil.soilDPath}) {
+                signature = MixSignature(signature, &present, 1);
+                signature = MixSignature(signature, path->data(), path->size());
+            }
+            const unsigned char how[] = {static_cast<unsigned char>(material->unlit ? 1 : 0), static_cast<unsigned char>(skinned ? 1 : 0)};
+            signature = MixSignature(signature, how, sizeof(how));
         }
         // A surface shader is a pipeline the sync resolves for the surface's blend (HK9). Mixed only when one is named, so a
         // surface without one signs as it always did.
@@ -757,6 +784,9 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         emitter.quadMeshID = meshes.Acquire("Quad", "");
     }
 
+    const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
+    const bool soilSampled = sampling ? sampling->sampled : PushConstantData::kSoilBlendSampled;
+
     auto view = registry.view<RenderableComponent>();
     for (auto entity : view) {
         auto& renderable = view.get<RenderableComponent>(entity);
@@ -768,8 +798,9 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         // Nothing that decides these ids has changed, so neither have they.
         // Only the RESOLUTION is skipped - three hash-map lookups, each building
         // its key by concatenating strings.
+        const bool skinned = materialComponent && materialComponent->soilBlend.enabled && registry.all_of<SkinnedMeshComponent>(entity);
         const uint64_t signature = ResourceSignature(meshComponent, materialComponent,
-                                                     meshGeneration, textureGeneration, decodeColour);
+                                                     meshGeneration, textureGeneration, decodeColour, skinned);
         const bool resolve = signature != renderable.resourceSignature;
 
         if (resolve) {
@@ -883,8 +914,31 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
             renderable.surfaceShaderID = surfaces->Resolve(materialComponent->surfaceShaderPath, variant);
         }
 
+        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps; where the shader does not sample it yet
+        // (SoilSampling) the block is not there, and the maps below are the ones a material without it gets.
+        renderable.soilBlended = materialComponent && soilSampled && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
+
         // Both texture paths used to be fields nothing read.
-        if (const auto* material = materialComponent) {
+        if (const auto* material = materialComponent; material && renderable.soilBlended) {
+            const MaterialComponent::SoilBlend& soil = material->soilBlend;
+            // The weights are DATA, like a normal map. An unnamed soil is white (its slot's neutral), a file that cannot be read the checkerboard;
+            // a weight map that cannot be read is white, an even mix of the four.
+            const auto colour = [&](const std::string& path) {
+                return path.empty() ? textures.GetWhiteTexture() : textures.Acquire(path, decodeColour, textures.GetCheckerTexture());
+            };
+            renderable.albedoTextureID = textures.Acquire(soil.weightMapPath, false, textures.GetWhiteTexture());
+            renderable.normalTextureID = colour(soil.soilAPath);
+            renderable.ormTextureID = colour(soil.soilBPath);
+            renderable.overlayTextureID = colour(soil.soilCPath);
+            renderable.glossTextureID = colour(soil.soilDPath);
+            renderable.emissiveMapped = false;
+            static bool warnedEmissiveLost = false;
+            if (!material->emissiveTexturePath.empty() && !warnedEmissiveLost) {
+                warnedEmissiveLost = true;
+                SUPERSONIC_LOG_WARN("RenderSystem") << "a material has a soil blend, which takes every map slot; its emissive map (" << material->emissiveTexturePath
+                                                       << ") is not used." << std::endl;
+            }
+        } else if (material) {
             renderable.albedoTextureID = material->albedoTexturePath.empty()
                                        ? textures.GetWhiteTexture()
                                        : textures.Acquire(material->albedoTexturePath, decodeColour,
@@ -1003,7 +1057,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
         // Before the mesh lookup and the eight-corner transform, so a pane of
         // glass costs one try_get rather than the whole caster.
         const auto* material = registry.try_get<MaterialComponent>(entity);
-        const ShadowAlpha alpha = ShadowAlphaFor(material);
+        ShadowAlpha alpha = ShadowAlphaFor(material);
         if (!alpha.casts) continue;
 
         // The level the CAMERA chose: a unit casts the shadow of the mesh it is drawn with (HK3).
@@ -1027,6 +1081,9 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
             caster.skinPaletteBase = skin->paletteBase;
             caster.skinJointCount = static_cast<int32_t>(skin->jointMatrices.size());
         }
+
+        // A blended ground (HK11) is solid: binding 0 is its weight map, whose alpha is a share of soil D and not a hole.
+        if (renderable.soilBlended) alpha.cutoff = 0.0f;
 
         if (alpha.cutoff > 0.0f) {
             // Resolved HERE rather than in the depth pass, and that is not a
@@ -1537,7 +1594,8 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
         // Diverted AFTER culling, so an off-screen pane costs nothing and the
         // culled count stays honest.
         const auto* material = registry.try_get<MaterialComponent>(entity);
-        const bool clampToEdge = material != nullptr && material->clampToEdge;
+        // A blended ground's soils repeat whatever the material says (HK11): one sampler covers the set.
+        const bool clampToEdge = material != nullptr && material->clampToEdge && !renderable.soilBlended;
         // The material's own shader (HK9): the id the sync built it under, and a material that names one with no id is a
         // draw the stock shader makes. A material that names none carries no id, whatever the renderable last held.
         uint32_t surfaceShader = 0;
