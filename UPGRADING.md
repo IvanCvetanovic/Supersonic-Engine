@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK5, step 1: a scene can say how far the sun's shadows reach (`RenderSettings::{shadowDistance, shadowSplitLambda}`; additive)    HK5 step 1, 24 December 2026
+Level:      Data (two new optional scene keys), Compile (two members at the end of `RenderSettings`).
+Changed:    The scene's `Rendering` block can carry `ShadowDistance` (default 60 world units) and `ShadowSplitLambda` (default 0.85), with two drags in the Inspector, undoable and carried by Play/Stop. They are written only when not the default, so a scene that says nothing saves the bytes it did. Step 2 of the same card hands them to the renderer.
+Affects:    Nothing that does not set them. Neither Penumbra nor Magic Portals is on this machine.
+To do:      Nothing.
+Fallout:    None: a scene at the defaults serialises byte for byte as before (`test_serialize` stores the line). An older engine ignores the two keys.
+Migrator:   none.
+Switch:     leave them at the defaults.
+Verified:   `test_serialize`, `test_undo`; no game suite run.
+
 ### Checkpoint saves: `SnapshotMode::Runtime` (additive; the default writes what it did)    S20R: the commits `S20R step 1` onward, 24 December 2026
 Level:      Additive (Compile: `SaveGame::SnapshotMode`, `WriteOptions::mode`, `RestoreOptions::{mode, engineVersion}`, `Envelope::{runtime, hasRuntime}`, `Compose`'s fourth argument, `core/RuntimeState.hpp`; `SceneManager::RequestRestore` and `SceneSerializer::DeserializeSnapshot` gain a defaulted argument).
 Changed:    A slot can be written as a checkpoint: a `Runtime` block beside the snapshot with what the scene codec leaves out (entity handles and pool order, sleep, controller, platform, camera, script, tween and interpolation state, the clock, a world hold, pending events, random streams, the audio ledger, contact memory, the pacer's remainder and a game's own contributors), so that a restored run continues bit for bit: same build, tick step and per-tick input. `Write` refuses (and leaves the old file) where that could not be: inside a tick, with commands or a load pending, with a non-finite value anywhere in the world (the scene text would write another number in its place; so would a camera rig or parallax value its field does not allow, and that is refused too), with a component storage or `StateHash` contributor that has no checkpoint partner, or without a simulation driver. `Restore` in Runtime mode refuses a slot with no block, a newer or damaged one, or one that names an unregistered contributor, and queues nothing. An EngineVersion that differs is a warning.

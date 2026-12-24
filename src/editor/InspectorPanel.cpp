@@ -376,6 +376,13 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                         "at roughly fifty units.");
 
     ImGui::Spacing();
+    ImGui::SeparatorText("Sun Shadows");
+    ImGui::DragFloat("Shadow Distance", &rendering.shadowDistance, 0.5f, 1.0f, 2000.0f, "%.1f");
+    ImGui::DragFloat("Split Lambda", &rendering.shadowSplitLambda, 0.005f, 0.0f, 1.0f, "%.2f");
+    ImGui::TextDisabled("How far the sun casts, capped by the camera's far plane, and how the "
+                        "four cascades share it: 0 evenly, 1 bunched up close.");
+
+    ImGui::Spacing();
     ImGui::SeparatorText("Encoding");
 
     // In the enum's order, which is the order the composite numbers them.

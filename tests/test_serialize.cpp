@@ -2854,6 +2854,70 @@ static void testTheEncodingSurvivesARoundTripAsWordsWrittenOnlyWhenChosen() {
               "and an unknown quantisation is none");
 }
 
+static void testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDefaults() {
+    // HK5 step 1: how far the sun's shadows reach and how the splits are spaced. The renderer had both and passed neither, so a
+    // scene that says nothing must read as 60 and 0.85 and save as the bytes it always did.
+    const std::string path = "test_shadowsettings_tmp.scene";
+    const auto write = [&](const RenderSettings& look) {
+        entt::registry registry;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(look));
+        CHECK_MSG(SceneSerializer::Serialize(registry, path).ok, "the scene must save");
+        const std::string text = readWholeFile(path);
+        std::remove(path.c_str());
+        return text;
+    };
+
+    // THE BYTES A DEFAULT SCENE HAD BEFORE THESE KEYS EXISTED, stored: the writer before this change wrote exactly this line.
+    const std::string stored =
+        "  \"Rendering\": { \"BloomThreshold\": 1, \"BloomSoftKnee\": 0.5, \"BloomIntensity\": 0.55, \"Exposure\": 1, "
+        "\"FogDensity\": 0, \"FogColor\": [0.55, 0.6, 0.68], \"Background\": \"Sky\", \"BackgroundColor\": [0.086, 0.102, 0.133] },\n";
+    CHECK_MSG(write(RenderSettings{}).find(stored) != std::string::npos, "a scene at the defaults writes the same bytes as before");
+
+    RenderSettings look;
+    look.shadowDistance = 200.0f;
+    look.shadowSplitLambda = 0.5f;
+    const std::string chosen = write(look);
+    CHECK_MSG(chosen.find("\"ShadowDistance\": 200") != std::string::npos, "the distance is written by name");
+    CHECK_MSG(chosen.find("\"ShadowSplitLambda\": 0.5") != std::string::npos, "and the split lambda");
+
+    // Each on its own: one choice writes one key.
+    RenderSettings onlyDistance;
+    onlyDistance.shadowDistance = 30.0f;
+    const std::string distanceText = write(onlyDistance);
+    CHECK_MSG(distanceText.find("ShadowDistance") != std::string::npos && distanceText.find("ShadowSplitLambda") == std::string::npos,
+              "a changed distance writes the distance alone");
+    RenderSettings onlyLambda;
+    onlyLambda.shadowSplitLambda = 0.25f;
+    const std::string lambdaText = write(onlyLambda);
+    CHECK_MSG(lambdaText.find("ShadowSplitLambda") != std::string::npos && lambdaText.find("ShadowDistance") == std::string::npos,
+              "and a changed lambda the lambda alone");
+
+    // A round trip, and a snapshot (Play, undo, a checkpoint) which carries nine digits.
+    entt::registry snapshotted;
+    RenderSettings fine;
+    fine.shadowDistance = 123.456789f;
+    fine.shadowSplitLambda = 0.123456789f;
+    snapshotted.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(snapshotted);
+    entt::registry restored;
+    CHECK(SceneSerializer::DeserializeFromString(restored, snapshot).ok);
+    CHECK_MSG(restored.ctx().get<RenderSettings>().shadowDistance == fine.shadowDistance &&
+                  restored.ctx().get<RenderSettings>().shadowSplitLambda == fine.shadowSplitLambda,
+              "a snapshot gives both back to the bit");
+
+    // A scene written before the keys existed loads with the defaults, over a registry that had tuned them.
+    entt::registry stale;
+    stale.ctx().insert_or_assign<RenderSettings>(RenderSettings(look));
+    {
+        std::ofstream out(path);
+        out << "{\n  \"Version\": 2,\n  \"Scene\": \"Old\",\n  \"Rendering\": { \"Exposure\": 1 },\n  \"Entities\": []\n}\n";
+    }
+    CHECK(SceneSerializer::Deserialize(stale, path).ok);
+    std::remove(path.c_str());
+    CHECK_NEAR(stale.ctx().get<RenderSettings>().shadowDistance, 60.0f);
+    CHECK_NEAR(stale.ctx().get<RenderSettings>().shadowSplitLambda, 0.85f);
+}
+
 static void testA2DLightSurvivesARoundTripUnderItsOwnKey() {
     // A 2D light is its own component under its own key. Saved as a "Light" it
     // would come back a PBR point light, lit by the froxel grid and lighting
@@ -5443,6 +5507,7 @@ static void runTests() {
     testAShapeSurvivesARoundTripIncludingItsKind();
     testTheBackgroundSurvivesARoundTripAndDefaultsToTheSky();
     testTheEncodingSurvivesARoundTripAsWordsWrittenOnlyWhenChosen();
+    testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDefaults();
     testA2DLightSurvivesARoundTripUnderItsOwnKey();
     testTheClearFollowsTheEncoding();
     testAShapeWithAKindFromTheFutureLoadsAsARing();
@@ -5531,4 +5596,5 @@ static void runTests() {
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
 // (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
 // (Wave 4 integration: S20 steps 1 to 3 added 14 checks to the 1446 the base counted and S19 added 67, so the two together are 1446 + 14 + 67 = 1527, measured on the merged tree.)
-TEST_MAIN("test_serialize", 1527)
+// (HK5 step 1: the shadow settings' case adds fourteen, 1527 to 1541.)
+TEST_MAIN("test_serialize", 1541)

@@ -264,6 +264,13 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         if (rendering.quantize == RenderSettings::OutputQuantize::Rgb565) {
             file << ", \"Quantize\": \"Rgb565\"";
         }
+        // The sun's shadow reach, for the same reason written only when a scene chose it.
+        if (rendering.shadowDistance != kRenderDefaults.shadowDistance) {
+            file << ", \"ShadowDistance\": " << rendering.shadowDistance;
+        }
+        if (rendering.shadowSplitLambda != kRenderDefaults.shadowSplitLambda) {
+            file << ", \"ShadowSplitLambda\": " << rendering.shadowSplitLambda;
+        }
         file << " },\n";
     }
 
@@ -528,6 +535,8 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         rendering.bloomSoftKnee = node["BloomSoftKnee"].AsFloat(rendering.bloomSoftKnee);
         rendering.bloomIntensity = node["BloomIntensity"].AsFloat(rendering.bloomIntensity);
         rendering.exposure = node["Exposure"].AsFloat(rendering.exposure);
+        rendering.shadowDistance = node["ShadowDistance"].AsFloat(rendering.shadowDistance);
+        rendering.shadowSplitLambda = node["ShadowSplitLambda"].AsFloat(rendering.shadowSplitLambda);
         rendering.fogDensity = node["FogDensity"].AsFloat(rendering.fogDensity);
         if (node["FogColor"].IsArray()) {
             const auto& c = node["FogColor"].AsArray();
