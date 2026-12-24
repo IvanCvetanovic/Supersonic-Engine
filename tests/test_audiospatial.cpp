@@ -1586,6 +1586,61 @@ static size_t countLogLines(const std::string& category, const std::string& star
     return count;
 }
 
+// Whether any line of the engine's own category holds `text`.
+static bool logHas(const std::string& text) {
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.category == "AudioEngine" && entry.message.find(text) != std::string::npos) return true;
+    }
+    return false;
+}
+
+// Card HK17, step 1: what the final stage cuts, read through the engine and said at the end of a run.
+static void testTheEngineCountsWhatItCutsAndSaysSoOnce() {
+    AudioStats none;
+    CHECK_MSG(DescribeClipping(none).empty(), "a run that never cut a sample says nothing");
+    AudioStats busy;
+    busy.peakVoices = 40;
+    busy.peakBeforeClamp = 0.99f;
+    CHECK_MSG(DescribeClipping(busy).empty(), "and a loud one that stayed under full scale says nothing either");
+    AudioStats cut;
+    cut.clippedSamples = 33;
+    cut.peakBeforeClamp = 1.5f;
+    const std::string line = DescribeClipping(cut);
+    CHECK_MSG(line.find("33") != std::string::npos && line.find("1.5") != std::string::npos, "it names the count and the peak: " + line);
+    AudioStats broken;
+    broken.nanSamples = 7;
+    CHECK_MSG(DescribeClipping(broken).find("7") != std::string::npos, "a mix that held only NaN is worth saying too");
+
+    AudioClip loud = sawClip(480);
+    for (size_t i = 0; i < 480; ++i) {
+        const int16_t value = 24000;
+        std::memcpy(loud.pcm.data() + i * sizeof(int16_t), &value, sizeof(value));
+    }
+    Log::Clear();
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:loud", loud);
+        for (int i = 0; i < 3; ++i) CHECK(engine.Play("generated:loud", false, 1.0f, 1.0f) != AudioEngine::kInvalidVoice);
+        std::vector<float> out(480 * 2, 0.0f);
+        engine.PumpHeadless(480, out.data());
+        const AudioStats stats = engine.GetStats();
+        // Three of 24000/32768 at the centre's 1/sqrt(2): about 1.55 a side, on every frame of both channels.
+        CHECK_EQ(stats.clippedSamples, uint64_t{960});
+        CHECK_MSG(stats.peakBeforeClamp > 1.5f && stats.peakBeforeClamp < 1.6f, "peak " + std::to_string(stats.peakBeforeClamp));
+        CHECK_MSG(!logHas("960"), "nothing is said while the engine runs");
+    }
+    CHECK_MSG(logHas("960"), "and when it is torn down the count is logged");
+
+    Log::Clear();
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:quiet", sawClip(480));
+        engine.Play("generated:quiet", false, 0.5f, 1.0f);
+        engine.PumpHeadless(480);
+    }
+    CHECK_MSG(!logHas("full scale"), "an engine that never cut a sample says nothing about it");
+}
+
 static void testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed() {
     Log::Clear();
     {
@@ -1668,6 +1723,7 @@ static void runTests() {
     testASourceSwitchedOffForgetsItsRetryWait();
     testAComponentSourcesPitchIsStartedWith();
     testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed();
+    testTheEngineCountsWhatItCutsAndSaysSoOnce();
     testPumpingIsForTheHeadlessEngineOnly();
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }

@@ -376,6 +376,10 @@ private:
     uint64_t m_stolenCount{0};
     uint64_t m_refusedCount{0};
     uint64_t m_virtualisedCount{0};
+    // What the last stage of Mix has cut (AudioStats says what each is).
+    uint64_t m_clippedSamples{0};
+    uint64_t m_nanSamples{0};
+    float m_peakBeforeClamp{0.0f};
     std::vector<VoiceId> m_stolenIds;
     std::deque<AudioEvent> m_events;
     uint64_t m_eventsDropped{0};

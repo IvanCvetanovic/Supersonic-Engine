@@ -90,6 +90,12 @@ struct AudioStats {
     uint64_t refused{0};        // Plays that came back kInvalidVoice with AudioPlayStatus::Refused
     uint64_t virtualised{0};    // loops the cap silenced (a newcomer that lost, or a voice that was taken from)
     uint64_t eventsDropped{0};  // events the bounded queue (AudioVoiceLimits::kEventQueue) lost because nobody drained it
+
+    // WHAT THE LAST STAGE OF Mix CUTS (card HK17), over the mixer's whole life. The mix is clamped to [-1, 1]; these count what that
+    // clamp changed, sample by sample (a stereo frame with both sides over is two). Only blocks that held a voice are looked at.
+    uint64_t clippedSamples{0};     // samples whose |value| was above 1.0 (exactly 1.0 is not one)
+    uint64_t nanSamples{0};         // samples that were not a number and were made silence, counted apart
+    float peakBeforeClamp{0.0f};    // the largest |value| the clamp was given (a NaN is never it)
 };
 
 namespace AudioVoiceLimits {

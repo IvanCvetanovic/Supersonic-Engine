@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The mixer counts what it cuts (additive)    HK17 step 1, 24 December 2026
+Level:      Additive (Compile: `AudioStats` gains `clippedSamples`, `nanSamples` and `peakBeforeClamp`; `DescribeClipping(stats)` in `core/AudioEngine.hpp`; the `audio_bench` target in the benchmarks).
+Changed:    `AudioEngine::GetStats()` answers how many output samples the mix's last stage has cut at [-1, 1] (and how many were not numbers), and the largest |sample| it was given. A run that cut any says so once in the log when the engine is torn down ("The mix went past full scale: ... sample(s) cut, peak ..."). No sample is different.
+Affects:    Both games call `AudioEngine` directly; one whose mix goes past full scale will see the one new log line. Neither repository is on this box.
+To do:      Nothing. To read the number: `engine.GetStats().clippedSamples`.
+Fallout:    None expected: a suite that compares the whole log of a loud run sees one more line.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_mixer` and `test_audiospatial` (the counts against oracles computed in the tests); `audio_bench`'s default checksum is the one recorded before the change. No game suite (neither game is on this box).
+
 ### Checkpoint saves: `SnapshotMode::Runtime` (additive; the default writes what it did)    S20R: the commits `S20R step 1` onward, 24 December 2026
 Level:      Additive (Compile: `SaveGame::SnapshotMode`, `WriteOptions::mode`, `RestoreOptions::{mode, engineVersion}`, `Envelope::{runtime, hasRuntime}`, `Compose`'s fourth argument, `core/RuntimeState.hpp`; `SceneManager::RequestRestore` and `SceneSerializer::DeserializeSnapshot` gain a defaulted argument).
 Changed:    A slot can be written as a checkpoint: a `Runtime` block beside the snapshot with what the scene codec leaves out (entity handles and pool order, sleep, controller, platform, camera, script, tween and interpolation state, the clock, a world hold, pending events, random streams, the audio ledger, contact memory, the pacer's remainder and a game's own contributors), so that a restored run continues bit for bit: same build, tick step and per-tick input. `Write` refuses (and leaves the old file) where that could not be: inside a tick, with commands or a load pending, with a non-finite value anywhere in the world (the scene text would write another number in its place; so would a camera rig or parallax value its field does not allow, and that is refused too), with a component storage or `StateHash` contributor that has no checkpoint partner, or without a simulation driver. `Restore` in Runtime mode refuses a slot with no block, a newer or damaged one, or one that names an unregistered contributor, and queues nothing. An EngineVersion that differs is a warning.

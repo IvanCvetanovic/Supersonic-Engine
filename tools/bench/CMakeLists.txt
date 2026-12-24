@@ -34,3 +34,7 @@ target_link_libraries(spawn_bench PRIVATE Supersonic::TestHarness)
 # Includes tests/LegacyTransform.hpp, so it takes the harness target for the include path like speed_bench.
 supersonic_add_benchmark(transform_bench)
 target_link_libraries(transform_bench PRIVATE Supersonic::TestHarness)
+
+# The software mixer (card HK17): 64 looping voices for ten seconds, ms per second of audio and an FNV-1a checksum of the output;
+# the default mix's checksum is held by tools/check.sh bench.
+supersonic_add_benchmark(audio_bench)

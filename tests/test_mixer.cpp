@@ -2318,6 +2318,88 @@ static void testASnapshotNeverWaitsForTheMix() {
     CHECK_EQ(after.voices.size(), size_t{1});
 }
 
+// ---- WHAT THE FINAL STAGE CUTS (card HK17, step 1) ------------------------------------------------------------
+
+// A 32-bit float clip of exactly these samples: a float WAV can hold any number, NaN and infinity included.
+AudioClip floatClip(const std::vector<float>& samples, uint32_t rate = 48000) {
+    AudioClip clip;
+    clip.channels = 1;
+    clip.sampleRate = rate;
+    clip.bitsPerSample = 32;
+    clip.pcm.resize(samples.size() * sizeof(float));
+    std::memcpy(clip.pcm.data(), samples.data(), clip.pcm.size());
+    return clip;
+}
+
+static void testTheOversTheFinalStageCutsAreCounted() {
+    constexpr size_t N = 1000;
+    const AudioClip clip = constantClip(N, 0.6f);
+    // The sum of three, computed here: the 16-bit sample the clip holds, added in id order into a buffer of zeros.
+    const float v = static_cast<float>(static_cast<int16_t>(0.6f * 32767.0f)) / 32768.0f;
+    const float sum = ((0.0f + v) + v) + v;
+
+    AudioMixer mixer(48000, 1);
+    for (int i = 0; i < 3; ++i) mixer.Add(clip, true, 1.0f, 1.0f);
+    CHECK_MSG(mixer.Stats().clippedSamples == 0 && mixer.Stats().peakBeforeClamp == 0.0f, "nothing is counted before anything is mixed");
+    const std::vector<float> out = render(mixer, N, {256, 1, 37}, 1);
+    const AudioStats stats = mixer.Stats();
+    CHECK_EQ(stats.clippedSamples, uint64_t{N});
+    CHECK_MSG(stats.peakBeforeClamp == sum, "the largest |sum| seen, got " + std::to_string(stats.peakBeforeClamp) + " want " + std::to_string(sum));
+    CHECK_EQ(stats.nanSamples, uint64_t{0});
+    CHECK_MSG(out[0] == 1.0f && out[N - 1] == 1.0f, "and what is heard is the cut, as before");
+
+    // It is a count since the mixer was made: a second stretch adds to it, and voices ending takes nothing back.
+    render(mixer, 100, {64}, 1);
+    CHECK_EQ(mixer.Stats().clippedSamples, uint64_t{N + 100});
+
+    // Both channels of a stereo frame count: each side is past full scale.
+    AudioMixer stereo(48000, 2);
+    for (int i = 0; i < 3; ++i) {
+        AudioPlayParams params;
+        params.loop = true;
+        params.pan = -1.0f;   // the left side only, at full gain: the right is silent
+        stereo.Add(clip, params);
+    }
+    render(stereo, 100, {100}, 2);
+    CHECK_EQ(stereo.Stats().clippedSamples, uint64_t{100});
+}
+
+static void testExactlyFullScaleIsNotAnOverAndNotANumberIsCountedApart() {
+    const AudioClip half = floatClip({0.5f, 0.5f, 0.5f, 0.5f});
+    AudioMixer mixer(48000, 1);
+    mixer.Add(half, false, 1.0f, 1.0f);
+    mixer.Add(half, false, 1.0f, 1.0f);
+    render(mixer, 4, {4}, 1);
+    CHECK_MSG(mixer.Stats().clippedSamples == 0, "a sum of exactly 1.0 is not cut, so it is not an over");
+    CHECK_MSG(mixer.Stats().peakBeforeClamp == 1.0f, "and is the peak");
+
+    // The interpolator reads the frame after even at a step of exactly 1.0, so a NaN (and an infinity, whose difference times
+    // zero is a NaN) spreads to the frame before it: each kind of sample gets a clip of its own.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const AudioClip broken = floatClip({nan, nan, nan});
+    const AudioClip over = floatClip({-1.5f, -1.5f});
+    AudioMixer counted(48000, 1);
+    counted.Add(broken, false, 1.0f, 1.0f);
+    render(counted, 3, {3}, 1);
+    CHECK_EQ(counted.Stats().nanSamples, uint64_t{3});
+    CHECK_MSG(counted.Stats().clippedSamples == 0 && counted.Stats().peakBeforeClamp == 0.0f, "a NaN is neither an over nor a peak");
+    counted.Add(over, false, 1.0f, 1.0f);
+    render(counted, 2, {2}, 1);
+    CHECK_EQ(counted.Stats().clippedSamples, uint64_t{2});
+    CHECK_MSG(counted.Stats().peakBeforeClamp == 1.5f && counted.Stats().nanSamples == 3, "the size of a negative over is its magnitude");
+
+    // The sum can overflow to infinity even though no sample is one: that is an over, and the largest number there is.
+    const AudioClip huge = floatClip({3e38f, 3e38f});
+    AudioMixer overflowing(48000, 1);
+    overflowing.Add(huge, false, 1.0f, 1.0f);
+    overflowing.Add(huge, false, 1.0f, 1.0f);
+    render(overflowing, 2, {2}, 1);
+    CHECK_EQ(overflowing.Stats().clippedSamples, uint64_t{2});
+    CHECK(overflowing.Stats().peakBeforeClamp == inf);
+    CHECK_EQ(overflowing.Stats().nanSamples, uint64_t{0});
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -2365,6 +2447,8 @@ static void runTests() {
     testTheMixCostIsWhatTheClockSays();
     testASnapshotListsTheVoicesAsTheyAre();
     testASnapshotNeverWaitsForTheMix();
+    testTheOversTheFinalStageCutsAreCounted();
+    testExactlyFullScaleIsNotAnOverAndNotANumberIsCountedApart();
 }
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's

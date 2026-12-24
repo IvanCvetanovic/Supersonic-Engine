@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <locale>
+#include <sstream>
 #include <vector>
 
 #if defined(_WIN32)
@@ -1159,10 +1161,24 @@ std::string DescribeVoiceCapActivity(const AudioStats& stats) {
            " voices at once (AudioEngine::SetMaxVoices raises the cap)";
 }
 
+std::string DescribeClipping(const AudioStats& stats) {
+    if (stats.clippedSamples == 0 && stats.nanSamples == 0) return {};
+    // A point, whatever the locale says.
+    std::ostringstream line;
+    line.imbue(std::locale::classic());
+    line.precision(3);
+    line << "The mix went past full scale: " << stats.clippedSamples << " sample(s) cut, peak " << stats.peakBeforeClamp;
+    if (stats.nanSamples != 0) line << "; " << stats.nanSamples << " sample(s) that were not numbers made silent";
+    return line.str();
+}
+
 AudioEngine::CapReporter::~CapReporter() {
     if (!engine || !engine->m_mixer) return;
-    const std::string line = DescribeVoiceCapActivity(engine->m_mixer->Stats());
+    const AudioStats stats = engine->m_mixer->Stats();
+    const std::string line = DescribeVoiceCapActivity(stats);
     if (!line.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << line << "." << std::endl;
+    const std::string cut = DescribeClipping(stats);
+    if (!cut.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << cut << "." << std::endl;
 }
 
 AudioDiagnostics AudioEngine::Diagnostics() const {

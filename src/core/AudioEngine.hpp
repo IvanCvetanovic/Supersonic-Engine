@@ -16,6 +16,8 @@ class AudioMixer;
 // One sentence for the log at the end of a run, naming what the voice cap did: empty when it did nothing (no one-shot
 // was taken from or refused and no loop was silenced), so a game that never meant to meet the cap says so only if it did.
 std::string DescribeVoiceCapActivity(const AudioStats& stats);
+// The same for what the mixer's last stage cut (card HK17): empty when nothing was over full scale and nothing was not a number.
+std::string DescribeClipping(const AudioStats& stats);
 
 // How an AudioEngine is built. Every field defaults to what the engine has always
 // done, so `AudioEngine engine;` is exactly what it was.

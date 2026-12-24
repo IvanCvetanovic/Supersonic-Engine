@@ -65,8 +65,8 @@
 #                                 [Sim] blocks held EXACTLY to tools/speed/counts.json; milliseconds are warned about, never
 #                                 failed (tools/speed.py). One extra build tree of its own, with the benchmarks on
 #   tools/check.sh bench          tools/bench/physics_bench's four checksums (stacks, queries, chains, triggers: a bitwise hash of what the solver left) equal to the
-#                                 recorded ones (tools/verify-bench-checksums.sh, with controls that must fail); needs no display. Timings are never read. One build tree
-#                                 (the speed step's, with the benchmarks on)
+#                                 recorded ones, and tools/bench/audio_bench's one (the mixer's default mix, HK17) too (tools/verify-bench-checksums.sh, with controls
+#                                 that must fail); needs no display. Timings are never read. One build tree (the speed step's, with the benchmarks on)
 #   tools/check.sh net            the network layer through REAL PROCESSES over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh over tests/net_peer_host.cpp): two processes
 #                                 of RunHeadless with a socket, a wall clock, the handshake and a lockstep session run MainScene and print the hash of every tick, which must be the same AND the
 #                                 pinned oracle's (the plain pair); again with a lossy LinkSimulator over each socket, shown to have been in the path and to have damaged datagrams; three players;
@@ -1322,7 +1322,7 @@ check_speed() {
 }
 
 check_bench() {
-    step "bench: physics_bench's four checksums, held to the recorded ones"
+    step "bench: physics_bench's four checksums and audio_bench's one, held to the recorded ones"
     # The speed step's tree and arguments, so after `speed` (or before it) this is no second configure: the benchmarks are off in every other tree. The solver is the
     # only thing the checksums read, so neither the suites, the plugin nor a display is needed.
     local tree="$BUILD_ROOT/speed"
@@ -1331,6 +1331,9 @@ check_bench() {
         -DSUPERSONIC_BUILD_TESTS=OFF -DSUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF
     # The tool's controls first (a changed digit, a missing scene, no output and a crash must each fail), then the real program.
     bash tools/verify-bench-checksums.sh --selftest --exe "$tree/tools/bench/physics_bench"
+    # And the mixer's default mix (card HK17): no feature of the mixer may move a sample of it.
+    cmake --build "$tree" --parallel "$JOBS" --target audio_bench
+    bash tools/verify-bench-checksums.sh --selftest --suite audio --exe "$tree/tools/bench/audio_bench"
 }
 
 check_replay() {

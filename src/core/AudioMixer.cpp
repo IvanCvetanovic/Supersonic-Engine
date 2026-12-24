@@ -383,6 +383,9 @@ AudioStats AudioMixer::statsLocked() const {
     stats.refused = m_refusedCount;
     stats.virtualised = m_virtualisedCount;
     stats.eventsDropped = m_eventsDropped;
+    stats.clippedSamples = m_clippedSamples;
+    stats.nanSamples = m_nanSamples;
+    stats.peakBeforeClamp = m_peakBeforeClamp;
     return stats;
 }
 
@@ -974,10 +977,26 @@ void AudioMixer::Mix(float* out, size_t frames) {
     // are false for NaN, so it hands NaN straight back - and a float WAV can hold
     // one. MixInt16 then took lround() of it, a domain error, and one bad sample
     // poisons everything summed with it.
+    //
+    // What this changes is counted (HK17): a game has no other way to learn that a loud moment was cut.
+    float peak = m_peakBeforeClamp;
+    uint64_t clipped = 0;
+    uint64_t notNumbers = 0;
     for (size_t i = 0; i < samples; ++i) {
         const float sample = out[i];
-        out[i] = (sample != sample) ? 0.0f : std::clamp(sample, -1.0f, 1.0f);
+        if (sample != sample) {
+            out[i] = 0.0f;
+            ++notNumbers;
+            continue;
+        }
+        const float magnitude = std::abs(sample);
+        if (magnitude > peak) peak = magnitude;
+        if (magnitude > 1.0f) ++clipped;
+        out[i] = std::clamp(sample, -1.0f, 1.0f);
     }
+    m_peakBeforeClamp = peak;
+    m_clippedSamples += clipped;
+    m_nanSamples += notNumbers;
     // Of the output as it stands, after the clamp (S34). Reading only: no sample is changed.
     meterLocked(out, frames);
     costLocked(began, clock, frames);
