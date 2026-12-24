@@ -52,8 +52,15 @@ int resizeText(ImGuiInputTextCallbackData* data) {
 bool drawLook(ParticleEmitterComponent& emitter) {
     bool changed = false;
     ImGui::SeparatorText("Look");
-    changed |= ImGui::InputText("Texture", emitter.texturePath.data(), emitter.texturePath.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
-                                &resizeText, &emitter.texturePath);
+    // Written on Enter or on leaving the box, as the inspector's other path boxes are: a path written per keystroke would be loaded as a picture per keystroke,
+    // and each partial name that is no file logs an error and stays in the registry. Escape gives the edit up.
+    std::string typed = emitter.texturePath;
+    const bool entered = ImGui::InputText("Texture", typed.data(), typed.capacity() + 1,
+                                          ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize, &resizeText, &typed);
+    if ((entered || ImGui::IsItemDeactivatedAfterEdit()) && typed != emitter.texturePath) {
+        emitter.texturePath = typed;
+        changed = true;
+    }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("A picture: each particle is then a quad facing the camera, tinted by its colour. Empty: the small cube.\n"
                           "Drop a texture here from the content browser.");

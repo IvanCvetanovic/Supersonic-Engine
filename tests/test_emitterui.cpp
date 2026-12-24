@@ -811,6 +811,67 @@ static void testTheLookFieldsWriteTheirOwnFieldAndShowWithAPicture() {
     }
 }
 
+// Each keystroke that reached the component would be acquired as a texture (RenderSystem::SyncResources), and each partial name that fails logs an error and
+// is kept in the registry under that name. So the box writes on Enter or on leaving it, as the other path boxes of the inspector do, and Escape gives it up.
+static void testTheTextureBoxWritesAPathWhenItIsFinishedAndNotWhileItIsTyped() {
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    // Clicks the empty box and types, leaving it active.
+    const auto start = [&](ParticleEmitterComponent& emitter, const char* text) {
+        drawFrame(emitter);
+        drawFrame(emitter);
+        CHECK_MSG(click(emitter, "Texture"), "the Texture box is there to click");
+        const std::optional<ImVec2> at = find(emitter, "Texture");
+        io.AddMousePosEvent(at->x, at->y);
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, true);
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, false);
+        drawFrame(emitter);
+        g_changedFrames = 0;
+        io.AddInputCharactersUTF8(text);
+        drawFrame(emitter);
+        drawFrame(emitter);
+    };
+    const auto key = [&](ParticleEmitterComponent& emitter, ImGuiKey k) {
+        io.AddKeyEvent(k, true);
+        drawFrame(emitter);
+        io.AddKeyEvent(k, false);
+        drawFrame(emitter);
+        drawFrame(emitter);
+    };
+    {
+        ParticleEmitterComponent emitter;
+        start(emitter, "spa");
+        CHECK_MSG(emitter.texturePath.empty() && g_changedFrames == 0, "a half-typed path is not the emitter's: [" + emitter.texturePath + "]");
+        io.AddInputCharactersUTF8("rk.png");
+        drawFrame(emitter);
+        key(emitter, ImGuiKey_Enter);
+        CHECK_MSG(emitter.texturePath == "spark.png", "Enter writes it: [" + emitter.texturePath + "]");
+        CHECK_MSG(g_changedFrames == 1, "once: " + std::to_string(g_changedFrames));
+    }
+    {
+        ParticleEmitterComponent emitter;
+        start(emitter, "flame.png");
+        CHECK(emitter.texturePath.empty());
+        io.AddMousePosEvent(700.0f, 880.0f);   // away from every widget
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, true);
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, false);
+        drawFrame(emitter);
+        drawFrame(emitter);
+        CHECK_MSG(emitter.texturePath == "flame.png", "leaving the box writes it: [" + emitter.texturePath + "]");
+        CHECK_MSG(g_changedFrames == 1, "once: " + std::to_string(g_changedFrames));
+    }
+    {
+        ParticleEmitterComponent emitter;
+        start(emitter, "gone.png");
+        key(emitter, ImGuiKey_Escape);
+        CHECK_MSG(emitter.texturePath.empty() && g_changedFrames == 0, "Escape gives it up: [" + emitter.texturePath + "]");
+    }
+}
+
 static void testTheSectionShowsTheFieldsTheChosenShapeAndDirectionUse() {
     // What is not used is not drawn: a field that did nothing would be a promise the system does not keep.
     struct Case { EmitterShape shape; EmitterDirection direction; bool size, shell, velocity, axis, angle, speed; };
@@ -890,6 +951,7 @@ static void runTests() {
     testTheAddButtonStopsWhereTheSceneReaderStops();
     testEveryAuthoredFieldHasAWidgetThatWritesItAndNothingElse();
     testTheLookFieldsWriteTheirOwnFieldAndShowWithAPicture();
+    testTheTextureBoxWritesAPathWhenItIsFinishedAndNotWhileItIsTyped();
     testTheSectionShowsTheFieldsTheChosenShapeAndDirectionUse();
     testTheStatusLineSaysWhatTheEmitterIsDoing();
     testTheBurstCountFieldIsWhatTheBurstButtonAsksFor();
