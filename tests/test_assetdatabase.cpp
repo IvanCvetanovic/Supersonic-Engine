@@ -1772,4 +1772,4 @@ void runTests() {
 // X4, step 2: six cases of the database under threads (a load context that keeps its thread's counts, nesting, a quiet context, the copying PathForGuid, readers against rescans, two loads at once)
 // make it 361 (GCC 13.3, Release, Linux x64; nothing in them depends on the machine); the review pass's case of the shared counts and the size read while workers count and a scan runs
 // (for `tools/check.sh tsan`, where it kills the two lock mutants) makes it 365, in Release and under ThreadSanitizer alike.
-TEST_MAIN("test_assetdatabase", 365)
+TEST_MAIN("test_assetdatabase", 383)

@@ -362,4 +362,4 @@ static void runTests() {
     testAMipWeighsColourByAlphaSoAnEdgeDoesNotDarken();
 }
 
-TEST_MAIN("test_imagepixels", 32)
+TEST_MAIN("test_imagepixels", 66)

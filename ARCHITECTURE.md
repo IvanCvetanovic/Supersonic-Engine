@@ -5733,6 +5733,17 @@ The sampler needed a finding of its own. The vendored ImGui Vulkan backend draws
 and `_SetSamplerLinear`, and adds none when the backend published none (a headless context, where the list is only inspected). That the callbacks reach a real
 queue's sampler under the validation layers is the local handoff's.
 
+**Updating a picture, and its mip chain (HK13).** `Update` rewrites an image's pixels (same size) without waiting on the GPU: it keeps the latest pixels of
+each image (later calls before a frame replace earlier ones), and `VulkanRenderer::DrawFrame` records the copies (`RecordPendingUploads`) into the frame it draws,
+after the scene's passes and before the pass that draws the UI, between the barriers that stop every earlier fragment shader read and start every later one. So the
+picture is on screen in the next frame drawn and `Update` returns before the GPU has the pixels; a frame not drawn (a resize, a swapchain rebuilt) keeps them. The
+staging buffer belongs to the frame slot, whose fence `DrawFrame` waited for, grows by doubling and is never shrunk. A frame copies at most the upload budget
+(8 MiB, `SetUploadBudget`), oldest first and always at least one image; the rest wait, with one log line ever. `Destroy` and `Invalidate` drop what is pending.
+`[Counts]` names the copies, their bytes and the waiting ones when there are any. `Create` still waits for the queue (one submit per image, at load). A mip chain is
+off unless asked: a `.meta` that SAYS `"Mipmaps": true` (a texture's default does not count) or `Create(..., true)`, refused for Nearest. It is built on the CPU
+(`ImagePixels::BuildMipChain`: a box filter weighted by alpha, so a transparent edge does not darken), so every level is the same bytes on every GPU, and every
+level counts against the budget. Nothing pads an atlas drawn by `uvMin` and `uvMax`: its small levels bleed across cells.
+
 #### 10c. Named faces (S13)
 
 The engine ships one ImGui font. `core/UIFonts` is a table of NAMED FACES, each a list of font files: the first is the face and each later one is merged
