@@ -21,6 +21,7 @@
 #include "core/MaterialSystem.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SoilBlend.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/MaterialSetLedger.hpp"
 #include "renderer/SurfaceContract.hpp"
@@ -2923,6 +2924,38 @@ static void testASoilBlendSurvivesASaveAndLoad() {
     cleanup();
 }
 
+// HK11, the CPU twin of the soil branch: what the shader mixes, as numbers a person can check.
+static void testTheSoilWeightsAreSharesOfTheirSum() {
+    namespace Soil = Supersonic::SoilBlendMath;
+    const auto near = [](const glm::vec4& a, const glm::vec4& b) { return glm::all(glm::lessThan(glm::abs(a - b), glm::vec4(1e-6f))); };
+    CHECK_MSG(near(Soil::Weights({1.0f, 0.0f, 0.0f, 0.0f}), {1.0f, 0.0f, 0.0f, 0.0f}), "a red texel is soil A alone");
+    CHECK_MSG(near(Soil::Weights({0.0f, 0.0f, 0.0f, 1.0f}), {0.0f, 0.0f, 0.0f, 1.0f}), "and an alpha-only texel soil D");
+    CHECK_MSG(near(Soil::Weights({1.0f, 1.0f, 0.0f, 0.0f}), {0.5f, 0.5f, 0.0f, 0.0f}), "two full channels share evenly");
+    CHECK_MSG(near(Soil::Weights({1.0f, 1.0f, 1.0f, 1.0f}), {0.25f, 0.25f, 0.25f, 0.25f}), "four full channels a quarter each, not one each");
+    CHECK_MSG(near(Soil::Weights({0.25f, 0.0f, 0.0f, 0.25f}), {0.5f, 0.0f, 0.0f, 0.5f}), "weights that sum below one are still a whole ground");
+    CHECK_MSG(near(Soil::Weights({0.6f, 0.2f, 0.0f, 0.0f}), {0.75f, 0.25f, 0.0f, 0.0f}), "and a zero channel takes nothing");
+    CHECK_MSG(near(Soil::Weights(glm::vec4(0.0f)), {1.0f, 0.0f, 0.0f, 0.0f}), "an unpainted texel is soil A");
+    CHECK_MSG(near(Soil::Weights({-1.0f, 1.0f, 0.0f, 0.0f}), {0.0f, 1.0f, 0.0f, 0.0f}), "a negative channel counts as nothing");
+    CHECK_MSG(near(Soil::Weights({-1.0f, -1.0f, 0.0f, 0.0f}), {1.0f, 0.0f, 0.0f, 0.0f}), "and nothing but negatives is soil A");
+
+    const glm::vec4 a(1.0f, 0.0f, 0.0f, 1.0f), b(0.0f, 1.0f, 0.0f, 1.0f), c(0.0f, 0.0f, 1.0f, 1.0f), d(1.0f, 1.0f, 1.0f, 1.0f);
+    CHECK_MSG(near(Soil::Mix({0.5f, 0.25f, 0.25f, 0.0f}, a, b, c, d), {0.5f, 0.25f, 0.25f, 1.0f}), "the albedo is the soils weighted, A by red, B by green, C by blue");
+    CHECK_MSG(near(Soil::Mix({0.0f, 0.0f, 0.0f, 1.0f}, a, b, c, d), d), "and D by alpha");
+    CHECK_MSG(near(Soil::Mix(Soil::Weights({1.0f, 1.0f, 0.0f, 0.0f}), a, b, c, d), {0.5f, 0.5f, 0.0f, 1.0f}), "an even split of red and green soils");
+}
+
+static void testTheSoilCoordinates() {
+    namespace Soil = Supersonic::SoilBlendMath;
+    CHECK_MSG(Soil::WeightUv({0.0f, 1.0f}, {4, 4}) == glm::vec2(0.125f, 0.875f), "the weight map is read half a texel inside, so the far edge is not repeated into it");
+    CHECK_MSG(Soil::WeightUv({0.5f, 0.3f}, {4, 4}) == glm::vec2(0.5f, 0.3f), "and inside it where it is");
+    CHECK_MSG(Soil::WeightUv({-2.0f, 3.0f}, {8, 2}) == glm::vec2(0.0625f, 0.75f), "each axis by its own size");
+    CHECK_MSG(Soil::WeightUv({0.0f, 1.0f}, {1, 1}) == glm::vec2(0.5f, 0.5f), "a one texel map is that texel everywhere");
+    CHECK_MSG(Soil::WeightUv({0.0f, 1.0f}, {0, 0}) == glm::vec2(0.5f, 0.5f), "and a size of nothing is read as one texel, not divided by");
+    CHECK_MSG(Soil::SoilUv({0.25f, 0.5f}, 8.0f) == glm::vec2(2.0f, 4.0f), "a soil repeats scale times across the UV square");
+    CHECK_MSG(Soil::SoilUv({0.25f, 0.5f}, 0.0f) == glm::vec2(0.25f, 0.5f), "a scale of nothing is one");
+    CHECK_MSG(Soil::Scale(3.5f) == 3.5f && Soil::Scale(-1.0f) == 1.0f && Soil::Scale(std::numeric_limits<float>::infinity()) == 1.0f, "as the record's scale is");
+}
+
 static void testAMaterialThatNeverUsedThemWritesNeither() {
     // Omitted at the default, so every scene saved before this saves to the
     // same text - and one saved since, that uses neither, reads as before.
@@ -3002,6 +3035,8 @@ static void runTests() {
     testASoilBlendIsOneBitOfTheRecordAndItsScale();
     testTheShaderSideOfTheSoilBlend();
     testASoilBlendSurvivesASaveAndLoad();
+    testTheSoilWeightsAreSharesOfTheirSum();
+    testTheSoilCoordinates();
     testABlendThisBuildDoesNotKnowMixes();
     testASetDroppedFromTheCacheStillFillsThePool();
     testGivingBackWhatWasNeverTakenChangesNothing();
