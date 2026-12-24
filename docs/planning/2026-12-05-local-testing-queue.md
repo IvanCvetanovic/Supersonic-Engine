@@ -3417,3 +3417,15 @@ Card: [HK13.md](2026-11-27-plan/cards/HK13.md). `hud_update_host` (tests/) is th
 | [ ] | the integrated chip | agent | W6.L16d Whether the budget binds: `SUPERSONIC_HUD_HOST_SIZE=1024 SUPERSONIC_HUD_HOST_COUNT=3` (12 MiB a frame) | `[Counts]` shows `UI uploads waiting`, one log line says it deferred, and the pictures still move (each every other frame at worst) |
 | [ ] | one laptop | person | W6.L16e Eyes: `SUPERSONIC_HUD_HOST_DRAW=32`, once with `SUPERSONIC_HUD_HOST_MIPS=0` and once with `1` | Without mips the small picture shimmers and aliases; with them it is a steady, soft average of the stripes |
 | [ ] | PC | agent | W6.L16f Grep Penumbra and Magic Portals at their pins for `UIImageStore` and for `"Mipmaps": true` beside a HUD image | Recorded in the UPGRADING entry; a game that relied on `Update` having reached the GPU on return (none can read it back) is nothing to change |
+
+#### HK8, the shadowed-lamp budget and its memory (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 only: 3 and 4 lamps need the shader batch.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | W6.L10a HK8: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_gpupass`, `test_gameruntime`, `test_launchoptions`, `test_shadowcache`, `test_pointshadow` | No warning, 0 failures |
+| [ ] | RTX 3060 laptop and the R9700 | agent | W6.L10b A validation tree on the real driver: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` (the budget and memory cases are in it) | No validation message and no hazard, 0 failures |
+| [ ] | the integrated chip, both laptops and the R9700 | agent | W6.L10c Shadow cost per lamp: a scene with a sun, two point lamps and two spot lamps casting and something moving, `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers`, with `--shadow-casters 0`, `1` and `2` | The `[Gpu]` Shadow row falls with the budget; recorded, never gated. The log line says 64, 92 and 120 MiB of shadow maps (the last without a `Shadow casters:` line, which the default does not print) |
+| [ ] | one laptop | person | W6.L10d Eyes: the same scene in a window with `--shadow-casters 1`, walking between the lamps | The one shadow jumps from lamp to lamp when the nearest changes. Say whether that popping needs hysteresis |
+| [ ] | one laptop | person | W6.L10e A game asking `ShadowQualityControl::RequestCasterBudget` mid-play, raising from 0 to 2 and lowering back (HUSK when it adopts) | One hitch of a frame or a few on the raise, a `Shadow maps replaced:` line, shadows right from the next frame; nothing on the lowering |
