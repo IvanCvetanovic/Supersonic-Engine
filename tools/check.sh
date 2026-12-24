@@ -702,6 +702,11 @@ check_options() {
     rm -rf "$cc"
     cmake -S tests/subproject -B "$sp" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
     cmake --build "$sp" --parallel "$JOBS" --target subproject_probe
+    # The surface shader the probe builds for that suite (HK9), where there is a compiler to build it with.
+    if grep -q '^GLSL_COMPILER:[A-Z]*=.*/' "$sp/CMakeCache.txt" && [ ! -s "$sp/surface/probe_surface.spv" ]; then
+        fail_msg tests/subproject/CMakeLists.txt "the subproject built no surface/probe_surface.spv with a GLSL compiler in its cache"
+        return 1
+    fi
     # --no-tests=error: a probe suite that was no longer registered would be "No tests were found!!!" and exit 0
     ctest --test-dir "$sp" --no-tests=error --output-on-failure
     cmake -S tests/subproject -B "$sp-asked" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCMAKE_BUILD_TYPE=Release \

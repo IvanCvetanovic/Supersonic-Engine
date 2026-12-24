@@ -526,6 +526,7 @@ Built that way, the engine contributes these and nothing else:
 | `Supersonic::TestHarness` | `tests/TestHarness.hpp` on the include path |
 | `supersonic_add_test(name)` | One suite from `<name>.cpp` in the calling directory: the harness, `SupersonicCore`, `/W4` (`-Wall -Wextra` elsewhere) and `add_test`. The engine's own suites are built by the same function (`cmake/SupersonicTesting.cmake`) |
 | `Shaders` | Recompiles the GLSL (the jobs of `cmake/ShaderJobs.cmake`) into the engine's `assets/shaders` - with the compiler `assets/shaders/compiler.pin` names; once `assets/shaders/shaders.lock` has rows (today it is a placeholder, and until then the guard is off and every compiler writes there as it always did) any other compiler writes into the build tree unless `SUPERSONIC_SHADERS_INTO_SOURCE` is ON (AGENTS.md, "Shaders"). Only the editor depends on it, so a game's build leaves the committed SPIR-V alone unless it builds this by name |
+| `supersonic_add_surface_shader(target source.frag dir)` | Compiles a game's own surface shader into `dir/<name>.spv` and makes `target` depend on it (below; `cmake/SupersonicSurfaceShaders.cmake`) |
 | `SUPERSONIC_ENGINE_DIR` | The engine checkout's root |
 | `SUPERSONIC_ASSET_ROOT` | Where the game finds the engine's runtime files when run from anywhere else — below |
 | `SUPERSONIC_BUILD_EDITOR`, `SUPERSONIC_BUILD_SCRIPT_PLUGIN`, `SUPERSONIC_BUILD_TESTS`, `SUPERSONIC_BUILD_HEADLESS` | ON only when the engine is the top-level project. The last builds `SupersonicHeadless`, the engine's run with no window, device or audio (`--headless`); a game that builds the engine as a subproject gets neither the option nor the target unless it asks, and calls `RunHeadless` (`core/HeadlessRun.hpp`) from its own `main` where it wants a headless run of its own world |
@@ -540,6 +541,18 @@ empty when it is built for itself. The rule and its reasons are in
 [ARCHITECTURE.md](ARCHITECTURE.md#where-a-games-files-resolve-from); the one
 thing it costs is that a relative `--screenshot`, `--record` or `--replay` path
 then resolves from the engine's root, so pass those as absolute paths.
+
+**A game's own surface shaders.** A material may name a fragment shader of the game's (`MaterialComponent::surfaceShaderPath`, scene key `SurfaceShader`, with twelve numbers in `SurfaceParams`)
+that draws its surface instead of the engine's. Write it against `surface_interface.glsl` (`src/renderer/surface/`, which says what a shader is given), and build it with the CMake function:
+
+```cmake
+supersonic_add_surface_shader(MyGame shaders/lava.frag ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders)
+```
+
+It uses the compiler the engine found (with none, nothing is built and the configure warns) and the engine's pin guard. A game's `.spv` must be built again whenever the contract changes
+([UPGRADING.md](UPGRADING.md) says when). The engine refuses a `.spv` that is cut off or has no fragment `main` and draws the material with the stock shader; it does not validate the module, so a
+complete file with a broken instruction is left to the driver (lavapipe refuses it with an error; **other drivers are unverified**), and a shader that breaks the contract is undefined behaviour that only
+the validation layers report. The clock macros (`SURFACE_TIME_WORLD`, `SURFACE_TIME_REAL`) do not compile until the engine's scene block has the member they read.
 
 **A game's script plugin.** A packaged game (`game.manifest` with `"Game": true`)
 loads `GameScripts` from beside its program only when the manifest also says

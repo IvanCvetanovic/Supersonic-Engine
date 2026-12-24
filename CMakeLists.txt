@@ -889,6 +889,9 @@ endif()
 # and builds its own with these.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SupersonicTesting.cmake)
 
+# And the rule a game's own surface shader is built by (HK9), unconditional for the same reason.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SupersonicSurfaceShaders.cmake)
+
 # ---------------------------------------------------------------------------
 # Games built on the engine
 # ---------------------------------------------------------------------------

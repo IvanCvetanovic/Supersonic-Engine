@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK9, step 6: a game builds its own surface shaders    the commit that carries this entry, 24 December 2026
+Level:      Additive (one CMake module and function)
+Changed:    `supersonic_add_surface_shader(<target> <source.frag> <output dir>)`, available to a game that builds the engine as a subproject: compiles the shader with the engine's compiler into the game's folder and makes the target depend on it, with the pin guard of the engine's own shaders.
+Affects:    a game that defines a CMake function of this name (none known).
+To do:      nothing.
+Fallout:    none: no target, file or option of a build that does not call it changes.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `tests/subproject` builds a shader with it where there is a compiler (`tools/check.sh options`), says NOT CHECKED where there is none; here with the stand-in compiler of the shader tool's test.
+
 ### HK9, step 4: a material's surface shader draws it    the commit that carries this entry, 24 December 2026
 Level:      Additive (a new `renderer/SurfaceShaders.hpp`; a field at the end of `RenderableComponent`, `RenderSystem`'s draw, batch and run structs and `Stats`; a fifth, defaulted argument of
             `RenderSystem::SyncResources`; a defaulted argument of the `ScenePipelines` constructor and of `Opaque` and `Pipeline`)
