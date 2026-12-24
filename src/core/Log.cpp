@@ -1,5 +1,9 @@
 #include "core/Log.hpp"
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -111,6 +115,21 @@ const char* LevelName(Level level) {
     return "?";
 }
 
+int AndroidPriority(Level level) {
+    switch (level) {
+        case Level::Trace:   return 2;
+        case Level::Info:    return 4;
+        case Level::Warning: return 5;
+        case Level::Error:   return 6;
+    }
+    return 4;
+}
+
+#if defined(__ANDROID__)
+static_assert(ANDROID_LOG_VERBOSE == 2 && ANDROID_LOG_INFO == 4 && ANDROID_LOG_WARN == 5 && ANDROID_LOG_ERROR == 6,
+              "Log::AndroidPriority's numbers are android/log.h's");
+#endif
+
 void Submit(Level level, std::string category, std::string message) {
     // The line as the console writes it, built before the lock.
     std::string line;
@@ -129,6 +148,12 @@ void Submit(Level level, std::string category, std::string message) {
     // Read under the lock, so the ring's times never go backwards.
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
 
+#if defined(__ANDROID__)
+    // Straight to logcat at the line's own priority, and NOT to stdout or stderr: the app pumps those into logcat as INFO and WARN (AndroidApp.cpp), so a line
+    // written there would arrive twice, and an error as a warning. logcat ends each record itself.
+    line.pop_back();
+    __android_log_write(AndroidPriority(level), "Supersonic", line.c_str());
+#else
     // Warnings and errors to stderr, everything else to stdout - which is what
     // the call sites this replaced already did, so piping behaviour is
     // unchanged for anyone who was redirecting one and not the other. ONE write,
@@ -137,6 +162,7 @@ void Submit(Level level, std::string category, std::string message) {
     std::ostream& console = (level >= Level::Warning) ? std::cerr : std::cout;
     console.write(line.data(), static_cast<std::streamsize>(line.size()));
     console.flush();
+#endif
 
     if (s.file.is_open() && !s.capped) {
         const std::string stamp = s.elapsed ? ' ' + FormatElapsed(seconds) : std::string();

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### S29: on Android, engine log lines reach logcat at their own priority (`Log::Submit`, `Log::AndroidPriority`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (Android only).
+Changed:    An engine log line is written to logcat with `__android_log_write` (tag `Supersonic`) at its own priority (Trace VERBOSE, Info INFO, Warning WARN, Error ERROR) instead of to stdout or stderr, which the app pumps into logcat as INFO and WARN: errors arrived as warnings and Trace as info. A game's own `std::cout` and `std::cerr` still arrive through the pump as before.
+Affects:    Anything that filters logcat by priority: it now sees engine errors as ERROR (it saw WARN) and Trace lines as VERBOSE (it saw INFO). Neither game's sources are on this machine, so their workflows were not checked.
+To do:      Nothing.
+Fallout:    None known.
+Migrator:   none.
+Switch:     none.
+Verified:   NOT COMPILED: the cloud has no Android toolchain. `AndroidPriority`'s table is held by `test_log`; the sink itself has never been built or run.
+
 ### S29: logging and assertions: whole lines, a time and a thread, level filtering, `core/Assert.hpp` (`core/Log.hpp`, `--log-level`, `SUPERSONIC_LOG_LEVEL`, `--fail-on-ensure`)    the commit that carries this entry, 24 December 2026
 Level:      Build (the CMake option `SUPERSONIC_ENABLE_ASSERTS`), Compile (additive: `core/Assert.hpp` with `SUPERSONIC_ENSURE`, `SUPERSONIC_ENSURE_MSG`, `SUPERSONIC_ASSERT`, `SUPERSONIC_VERIFY`; `LaunchOptions::failOnEnsure`; `Log::Entry::{seconds, thread}`, `Log::{LevelSpec, ParseLevelSpec, SetLevels, Enabled}`, `SUPERSONIC_LOG_ONCE`, `SUPERSONIC_LOG_EVERY_N`, `LaunchOptions::{logLevel, ApplyLogLevels}`, `Log::FileSinkOptions` and a `SetFileSink` overload that takes it), Behaviour (console only: a line is now one write made under the log's lock, so lines from job workers no longer interleave). The text of every line is as before.
 Changed:    `Log::Submit` builds `[category] message` once and writes it under the same lock as the file and the ring. `--log-level <spec>` (`warn`, `info,Vulkan=trace`) and the environment variable `SUPERSONIC_LOG_LEVEL` (the flag wins) hide lines below a level from the console, the file and the ring alike; errors cannot be silenced. Default: everything, as before. `Log::SetFileSink(path, options)` can keep the previous runs' logs (`keepPrevious`) and cap the file (`maxBytes`); the one-argument form still truncates, and the engine's own `main` still uses it. `core/Assert.hpp` adds ENSURE, ASSERT and VERIFY; `--fail-on-ensure` makes a run with a failed ENSURE exit non-zero. The editor's Console gains Trace, Time and Collapse boxes, a category list and Copy (the editor only; `core/ConsoleView.hpp`).

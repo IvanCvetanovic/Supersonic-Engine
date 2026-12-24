@@ -231,6 +231,14 @@ static void testManyThreadsLoggingLoseNothingThatWasKept() {
     Log::Clear();
 }
 
+static void testTheAndroidPriorityOfEveryLevel() {
+    // android/log.h: VERBOSE 2, INFO 4, WARN 5, ERROR 6 (Log.cpp static_asserts them there). An error must arrive as an error.
+    CHECK_EQ(Log::AndroidPriority(Log::Level::Trace), 2);
+    CHECK_EQ(Log::AndroidPriority(Log::Level::Info), 4);
+    CHECK_EQ(Log::AndroidPriority(Log::Level::Warning), 5);
+    CHECK_EQ(Log::AndroidPriority(Log::Level::Error), 6);
+}
+
 static void testAConsoleLineIsOneWrite() {
     Log::Clear();
     RecordedConsole console;
@@ -591,6 +599,7 @@ static void runTests() {
     testTheFileSinkWritesEveryLineAndStopsWhenClosed();
     testASinkThatCannotOpenSaysSoAndLogsOnRegardless();
     testManyThreadsLoggingLoseNothingThatWasKept();
+    testTheAndroidPriorityOfEveryLevel();
     testAConsoleLineIsOneWrite();
     testAnEntryCarriesItsTimeAndItsThread();
     testALevelSpecIsReadOrRefused();
@@ -604,4 +613,4 @@ static void runTests() {
     testTheConsolesCategoryListAndRowText();
 }
 
-TEST_MAIN("test_log", 163)
+TEST_MAIN("test_log", 167)

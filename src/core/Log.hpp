@@ -37,6 +37,10 @@ enum class Level { Trace, Info, Warning, Error };
 
 const char* LevelName(Level level);
 
+// The logcat priority a line of this level is written at on Android: android/log.h's VERBOSE, INFO, WARN and ERROR (2, 4, 5, 6). Split out, and a plain number,
+// so that a suite holds the table where there is no NDK; Log.cpp static_asserts it against the header on Android.
+int AndroidPriority(Level level);
+
 struct Entry {
     Level level = Level::Info;
     std::string category;

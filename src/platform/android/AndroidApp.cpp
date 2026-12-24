@@ -155,9 +155,10 @@ bool findTouchConst(int32_t id) {
 
 // ---- Logging ------------------------------------------------------------------
 
-// stdout and stderr go nowhere in an app process. The engine's log, and every
-// std::cerr a game writes, are read by pumping both into logcat, one line per
-// record: stdout at INFO, stderr at WARN, which is how Log::Submit splits them.
+// stdout and stderr go nowhere in an app process. Every std::cout and std::cerr a
+// game (or the engine's own reports) writes are read by pumping both into logcat,
+// one line per record: stdout at INFO, stderr at WARN. The engine's log does not
+// pass through here: Log::Submit writes logcat itself, at the line's priority.
 void pumpToLogcat(int fd, android_LogPriority priority) {
     std::string line;
     char buffer[1024];
