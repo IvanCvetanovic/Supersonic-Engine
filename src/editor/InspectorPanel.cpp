@@ -883,7 +883,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::Checkbox("Casts Shadow##renderable", &renderable.castsShadow);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("A receiver-only surface - a floor, a backdrop - costs\n"
-                                  "nothing to leave out of the eighteen depth passes.");
+                                  "nothing to leave out of the %u depth passes.",
+                                  ShadowSettings::PassCount(publishedLampBudget(registry)));
             }
 
             // The one control a flat scene cannot do without, and the last
