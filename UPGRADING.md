@@ -100,7 +100,7 @@ To do:      Nothing. A game that adopts checkpoints: `options.mode = SaveGame::S
 Fallout:    None: the default `Gameplay` mode writes and restores the same bytes (`test_checkpoint` pins an envelope; `tests/settings_host`'s slot has the same md5 and hash). Older builds read a Runtime slot as a Gameplay save.
 Migrator:   none.
 Switch:     `SnapshotMode`, default `Gameplay`.
-Verified:   `test_checkpoint`, `test_savegame`; no game suite run.
+Verified:   `test_checkpoint` (GCC 13.3 and Clang 18), `test_savegame`, the full ctest; no game suite run, nothing under MSVC.
 
 ### Audio diagnostics: the mixer is measured and can be asked (`AudioEngine::Diagnostics`, `--audio-stats`; the perf line and report gain sound)    S34: the commits `S34 step 1` to `S34 step 5`, 24 December 2026
 Level:      Behaviour (only with the perf overlay or `PerfLogSeconds` on, once a sound has played), and additive Compile (new names only). No sample, hash, replay or file format changes.

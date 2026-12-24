@@ -11,6 +11,7 @@ re-pin; run each executable once; record each machine's OS, CPU, compiler and SD
 - The GCC 13.3 and Clang 18 builds wrote byte-identical slots for the two carried worlds, and each resumed the other's with 0 of 61 hashes differing (recorded, not promised).
 - The default is unchanged: the queue's Gameplay slot (W4.181) is md5 `a66cb434b551d5f217c49fa7f0c45a78`, 1314 bytes, restored hash `0c4791ef5ea25171`, as before; `test_checkpoint` pins the envelope text made before
   the mode existed.
+- On the final tip: the full ctest (107 of 107; `test_json`, `test_inputmap`, `test_savegame` and `test_hotreload` report Skipped there for want of a comma locale or because the box runs as root), `tools/check.sh` `docs`, `replay`, `headless`, `corpus`, `bench`, `frames`, `options` and `mingw`, all green, and a Clang 18 build of the touched suites. No sanitizer build in this lane.
 
 ## What to run
 

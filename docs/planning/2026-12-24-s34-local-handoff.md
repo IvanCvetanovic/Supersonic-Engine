@@ -10,6 +10,7 @@ The rules of the earlier handoffs apply unchanged: a failing check is a finding 
   ([2026-12-24-s34-mutants](2026-12-24-s34-mutants/README.md)), `tools/check.sh mingw` (syntax of the Windows branches, not a build).
 - `test_audio --alsa-probe` against `pcm.!default { type null }`: backend alsa, 4848 callbacks, 0 underruns, latency 0.0 ms (a null device has no latency).
 - The editor's SOUND section and the perf overlay were looked at in screenshots under Xvfb.
+- On the final tip: the full ctest (107 of 107; `test_json`, `test_inputmap`, `test_savegame` and `test_hotreload` report Skipped there for want of a comma locale or because the box runs as root), `tools/check.sh` `docs`, `replay`, `headless`, `corpus`, `bench`, `frames`, `options` and `mingw`, all green, and a Clang 18 build of the touched suites. No sanitizer build in this lane.
 
 ## What to run
 
