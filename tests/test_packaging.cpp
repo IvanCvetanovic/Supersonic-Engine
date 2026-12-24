@@ -1227,6 +1227,28 @@ static void testAManifestThatCannotBeWrittenStillListsWhatWasWritten() {
     cleanup();
 }
 
+// A file the project names that a tree holds as well (the input map in assets/input, a font table and its face in assets/fonts) is copied and listed once.
+static void testANamedFileATreeHoldsIsPackagedOnce() {
+    cleanup();
+    const fs::path root = makeProject("once");
+    put(root / "assets" / "fonts" / "fonts.json", "{}");
+    put(root / "assets" / "fonts" / "A.ttf", "face");
+    PackageOptions options = optionsFor(root);
+    options.inputMap = "assets/input/default.inputmap";
+    options.fontTable = "assets/fonts/fonts.json";
+    options.fontFiles = {"assets/fonts/A.ttf", "assets/fonts/A.ttf"};
+    const PackageReport report = GamePackager::Package(options);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const Json::Value manifest = parsedManifest(root / "out");
+    for (const char* path : {"assets/input/default.inputmap", "assets/fonts/fonts.json", "assets/fonts/A.ttf"}) {
+        const auto inReport = std::count_if(report.files.begin(), report.files.end(), [&](const PackagedFile& file) { return file.path == path; });
+        std::size_t inManifest = 0;
+        for (const Json::Value& file : manifest["Files"].AsArray()) inManifest += file["Path"].AsString() == path ? 1 : 0;
+        CHECK_MSG(inReport == 1 && inManifest == 1, std::string(path) + " once: " + std::to_string(inReport) + ", " + std::to_string(inManifest));
+    }
+    cleanup();
+}
+
 static void testTheCleanUpStaysInsideItsOwnFolder() {
     cleanup();
     const fs::path root = makeProject("inside");
@@ -1301,6 +1323,7 @@ static void runTests() {
     testAnExportRemovesWhatTheLastOneWroteAndThisOneDoesNot();
     testAFailedCopyIsPartialAndARetryFinishesIt();
     testAManifestThatCannotBeWrittenStillListsWhatWasWritten();
+    testANamedFileATreeHoldsIsPackagedOnce();
     testTheCleanUpStaysInsideItsOwnFolder();
 }
 
