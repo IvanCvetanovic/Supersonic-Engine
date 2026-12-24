@@ -1,0 +1,159 @@
+{
+  "Version": 2,
+  "Scene": "particles_fire_smoke",
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {
+        "Position": [
+          0,
+          2.0,
+          9.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [
+          0,
+          2.0,
+          9.0
+        ],
+        "Yaw": -90,
+        "Pitch": -5,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Fire",
+      "Transform": {
+        "Position": [
+          -1.5,
+          0.3,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "ParticleEmitter": {
+        "MaxParticles": 600,
+        "EmitRate": 400,
+        "ParticleLifetime": 1.2,
+        "StartColor": [
+          1,
+          0.75,
+          0.3,
+          0.8
+        ],
+        "EndColor": [
+          0.9,
+          0.15,
+          0.0,
+          0.0
+        ],
+        "VelocityRange": [
+          0.25,
+          0.9,
+          0.25
+        ],
+        "ParticleSize": 0.55,
+        "Seed": 7,
+        "Prewarm": true,
+        "TexturePath": "assets/textures/spark.png",
+        "Blend": "Additive",
+        "Unlit": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Smoke",
+      "Transform": {
+        "Position": [
+          1.5,
+          0.3,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "ParticleEmitter": {
+        "MaxParticles": 300,
+        "EmitRate": 80,
+        "ParticleLifetime": 3.5,
+        "StartColor": [
+          0.35,
+          0.35,
+          0.37,
+          0.55
+        ],
+        "EndColor": [
+          0.55,
+          0.55,
+          0.57,
+          0.0
+        ],
+        "VelocityRange": [
+          0.3,
+          0.8,
+          0.3
+        ],
+        "ParticleSize": 1.0,
+        "Seed": 11,
+        "Prewarm": true,
+        "TexturePath": "assets/textures/spark.png",
+        "Unlit": true
+      },
+      "HasRenderable": false
+    }
+  ]
+}

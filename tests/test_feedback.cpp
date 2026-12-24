@@ -26,7 +26,6 @@
 #include "core/Log.hpp"
 #include "core/Effects.hpp"
 #include "core/ParticleSystem.hpp"
-#include "core/RenderSystem.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptRegistry.hpp"
@@ -1428,27 +1427,6 @@ void testStopTicksIsTheCeilingOfTheLongestParticleLifetimeInTicks() {
         CHECK_EQ(Effects::StopTicks(1.5f, bad), 1u);
     }
     CHECK_EQ(Effects::StopTicks(1.0e30f, step), Effects::kMaxLifetimeTicks);
-}
-
-// HK14: the sample textured spark is a whole effect: Effects::Play makes it, its picture is in the tree, its burst is drawn as additive unlit quads, and it
-// ends itself after its second.
-void testTheSampleSparkIsATexturedAdditiveEffectThatEndsItself() {
-    World world;
-    std::string message;
-    const entt::entity root = Effects::Play(world.registry, "assets/prefabs/TexturedSpark.prefab", glm::vec3(0.0f), nullptr, EntityIds::kNone, &message);
-    CHECK_MSG(root != entt::null, "the prefab plays: " + message);
-    if (root == entt::null) return;
-    const auto& emitter = world.registry.get<ParticleEmitterComponent>(root);
-    CHECK_MSG(std::filesystem::exists(emitter.texturePath), "its picture is in the tree: " + emitter.texturePath);
-    CHECK_MSG(emitter.blend == MaterialComponent::BlendMode::Additive && emitter.unlit, "additive and unlit");
-    ParticleSystem::Update(world.registry, kStep);
-    std::vector<RenderSystem::ParticleDraw> draws;
-    RenderSystem::GatherParticleDraws(world.registry, glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), draws);
-    CHECK_EQ(draws.size(), size_t(24));
-    CHECK_MSG(std::all_of(draws.begin(), draws.end(),
-                          [](const RenderSystem::ParticleDraw& draw) { return draw.key.textured && draw.key.blend == BlendEquation::Add && draw.key.unlit; }),
-              "every spark is a textured, additive, unlit quad");
-    CHECK_MSG(goneOnTick(world, root, kStep, 200) > 0, "and the effect ends itself");
 }
 
 void testPlayMakesTheEffectWhereItIsAskedAsAuthoredAndWithTheIdItWasGiven() {
@@ -3207,7 +3185,6 @@ void runTests() {
     testARenamedCueFileIsFollowedByTheSourcesThatNameIt();
     testScaleCountRoundsHalfUpHasAFloorOfOneAndReadsNonsenseAsNoScale();
     testStopTicksIsTheCeilingOfTheLongestParticleLifetimeInTicks();
-    testTheSampleSparkIsATexturedAdditiveEffectThatEndsItself();
     testPlayMakesTheEffectWhereItIsAskedAsAuthoredAndWithTheIdItWasGiven();
     testColourTintsEveryEmitterAndScalesItsAlphas();
     testCountScaleScalesCapacityRateAndEveryBurst();

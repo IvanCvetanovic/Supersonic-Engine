@@ -8,9 +8,12 @@
 #include "TestHarness.hpp"
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/Effects.hpp"
+#include "core/EntityIds.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/ScriptEngine.hpp"
 #include "core/SimCounts.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/StateHash.hpp"
@@ -25,6 +28,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
 #include <vector>
@@ -139,6 +143,38 @@ static void testTheBlendAndTheUnlitSwitchGoIntoTheKey() {
         if (draws.empty()) continue;
         CHECK_MSG(!draws.front().key.textured && draws.front().key.blend == look.equation && draws.front().key.unlit == look.unlit, "without a picture as well");
     }
+}
+
+// --- the sample effect (HK14) --------------------------------------------------------------------------------------------------------
+
+// assets/prefabs/TexturedSpark.prefab is a whole effect: Effects::Play makes it, its picture is in the tree, its burst is drawn as additive unlit quads, and it
+// ends itself after its second.
+static void testTheSampleSparkIsATexturedAdditiveEffectThatEndsItself() {
+    ScriptEngine::RegisterBuiltInScripts();   // the prefab's TimedDestroyScript
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    std::string message;
+    const entt::entity root = Effects::Play(registry, "assets/prefabs/TexturedSpark.prefab", glm::vec3(0.0f), nullptr, EntityIds::kNone, &message);
+    CHECK_MSG(root != entt::null, "the prefab plays: " + message);
+    if (root == entt::null) return;
+    const auto& emitter = registry.get<ParticleEmitterComponent>(root);
+    CHECK_MSG(std::filesystem::exists(emitter.texturePath), "its picture is in the tree: " + emitter.texturePath);
+    CHECK_MSG(emitter.blend == MaterialComponent::BlendMode::Additive && emitter.unlit, "additive and unlit");
+
+    const float step = 1.0f / 60.0f;
+    ParticleSystem::Update(registry, step);
+    std::vector<RenderSystem::ParticleDraw> draws;
+    RenderSystem::GatherParticleDraws(registry, glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), draws);
+    CHECK_EQ(draws.size(), size_t(24));
+    CHECK_MSG(std::all_of(draws.begin(), draws.end(),
+                          [](const RenderSystem::ParticleDraw& draw) { return draw.key.textured && draw.key.blend == BlendEquation::Add && draw.key.unlit; }),
+              "every spark is a textured, additive, unlit quad");
+
+    for (int tick = 0; tick < 200 && registry.valid(root); ++tick) {
+        ScriptEngine::Update(registry, step);
+        ScriptEngine::ApplyPendingCommands(registry);
+    }
+    CHECK_MSG(!registry.valid(root), "and the effect ends itself");
 }
 
 // --- the atlas cells of textured particles (HK14) ------------------------------------------------------------------------------------
@@ -1843,6 +1879,7 @@ static void runTests() {
     testAPreviewOfASwitchedOffEmitterIsNothing();
     testABillboardFacesTheCameraAndIsSizedByTheParticle();
     testTheBlendAndTheUnlitSwitchGoIntoTheKey();
+    testTheSampleSparkIsATexturedAdditiveEffectThatEndsItself();
     testAnAtlasAsksForItsCellsAndOneGridIsAskedOnce();
     testOnlyWhatIsDrawnTakesASlot();
     testCellsPastTheTableDropToTheIdentityAndAreCounted();
