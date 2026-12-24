@@ -1,0 +1,12 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index db3aa8a..421c126 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -102,7 +102,6 @@ float jsonSafe(float v, const char* field) {
+     SUPERSONIC_LOG_WARN("ComponentCodec")
+         << field << " was " << (std::isnan(v) ? "nan" : "infinite")
+         << "; wrote " << replacement << " instead so the scene stays loadable";
+-    NoteSubstitution(field);
+     return replacement;
+ }
+ 

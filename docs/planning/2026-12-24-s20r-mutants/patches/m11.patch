@@ -1,0 +1,13 @@
+diff --git a/src/core/CameraRigCodec.cpp b/src/core/CameraRigCodec.cpp
+index a5c9617..7ce5cb1 100644
+--- a/src/core/CameraRigCodec.cpp
++++ b/src/core/CameraRigCodec.cpp
+@@ -116,7 +116,7 @@ glm::vec2 vec2Or(const Json::Value& value, const glm::vec2& fallback, Axis&& axi
+ 
+ // A value written as another one is reported (FiniteNumbers.hpp, SubstitutionWatch): a checkpoint is refused over it.
+ float written(float value, float kept) {
+-    if (!(kept == value)) NoteSubstitution("a camera rig or parallax value");
++    (void)value;
+     return kept;
+ }
+ 

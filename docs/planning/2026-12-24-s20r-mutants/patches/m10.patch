@@ -1,0 +1,12 @@
+diff --git a/src/core/FiniteNumbers.cpp b/src/core/FiniteNumbers.cpp
+index f62af24..97091b8 100644
+--- a/src/core/FiniteNumbers.cpp
++++ b/src/core/FiniteNumbers.cpp
+@@ -17,7 +17,6 @@ template <typename T>
+ T finiteOrSubstitute(T value, size_t& replaced) {
+     if (std::isfinite(value)) return value;
+     ++replaced;
+-    NoteSubstitution();
+     if (std::isnan(value)) return T(0);
+     return std::copysign(static_cast<T>(std::numeric_limits<float>::max()), value);
+ }

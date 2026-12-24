@@ -22,6 +22,21 @@ MUTANTS = [
      [("    if (runtime != nullptr) RuntimeState::ResetEntities(registry, *runtime);\n", "")]),
     ("m8", "src/core/SaveGame.cpp", "a Gameplay write carries the block too",
      [("            if (options.mode == SnapshotMode::Runtime) {", "            if (true) {")]),
+    # The review fix pass: the substitution count, and three restored values that no case held.
+    ("m9", "src/core/ComponentCodec.cpp", "a value jsonSafe replaces is not counted",
+     [("    NoteSubstitution(field);\n", "")]),
+    ("m10", "src/core/FiniteNumbers.cpp", "a value the number facet replaces is not counted",
+     [("    NoteSubstitution();\n", "")]),
+    ("m11", "src/core/CameraRigCodec.cpp", "a default the camera rig writer puts in is not counted",
+     [('if (!(kept == value)) NoteSubstitution("a camera rig or parallax value");', "(void)value;")]),
+    ("m12", "src/core/SaveGame.cpp", "a Gameplay write is refused over a substitution too",
+     [("options.mode == SnapshotMode::Runtime && substitutions.Count() > 0", "substitutions.Count() > 0")]),
+    ("m13", "src/core/RuntimeState.cpp", "a world hold held by name does not come back",
+     [("        dial.worldHeld = block.worldHeld;\n", "")]),
+    ("m14", "src/core/RuntimeState.cpp", "an owed SCENE_LOADED is not delivered after a restore",
+     [("EventQueue::Restore(registry, block.events, block.sceneLoadedOwed);", "EventQueue::Restore(registry, block.events, false);")]),
+    ("m15", "src/core/RuntimeState.cpp", "a camera rig's zoom velocity does not come back",
+     [("            rig->zoomVelocity = r.zoomVelocity;\n", "")]),
 ]
 
 

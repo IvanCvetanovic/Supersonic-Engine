@@ -6,8 +6,8 @@ re-pin; run each executable once; record each machine's OS, CPU, compiler and SD
 
 ## What the cloud ran
 
-- `test_checkpoint` (872 checks): a slot written in `SnapshotMode::Runtime` mid-run resumes bit for bit (the same state hash at every tick, the same scene and runtime block at the end), with a Gameplay control beside
-  every case that must differ; `test_savegame`, `test_serialize`, `test_replay`, `test_scenemanager`, `test_sceneload`, `test_simdriver`; eight planted faults ([2026-12-24-s20r-mutants](2026-12-24-s20r-mutants/README.md)).
+- `test_checkpoint` (961 checks): a slot written in `SnapshotMode::Runtime` mid-run resumes bit for bit (the same state hash at every tick, the same scene and runtime block at the end), with a Gameplay control beside
+  every case that must differ; `test_savegame`, `test_serialize`, `test_replay`, `test_scenemanager`, `test_sceneload`, `test_simdriver`; fifteen planted faults ([2026-12-24-s20r-mutants](2026-12-24-s20r-mutants/README.md)).
 - The GCC 13.3 and Clang 18 builds wrote byte-identical slots for the two carried worlds, and each resumed the other's with 0 of 61 hashes differing (recorded, not promised).
 - The default is unchanged: the queue's Gameplay slot (W4.181) is md5 `a66cb434b551d5f217c49fa7f0c45a78`, 1314 bytes, restored hash `0c4791ef5ea25171`, as before; `test_checkpoint` pins the envelope text made before
   the mode existed.

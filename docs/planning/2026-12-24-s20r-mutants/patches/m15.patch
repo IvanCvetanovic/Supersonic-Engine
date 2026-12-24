@@ -1,0 +1,12 @@
+diff --git a/src/core/RuntimeState.cpp b/src/core/RuntimeState.cpp
+index 14a7282..80f6f51 100644
+--- a/src/core/RuntimeState.cpp
++++ b/src/core/RuntimeState.cpp
+@@ -1487,7 +1487,6 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
+             rig->lookAheadValue = r.lookAheadValue;
+             rig->lastTarget = r.lastTarget;
+             rig->zoom = r.zoom;
+-            rig->zoomVelocity = r.zoomVelocity;
+             rig->trauma = r.trauma;
+         }
+     }

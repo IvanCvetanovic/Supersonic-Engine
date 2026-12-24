@@ -19,3 +19,19 @@ and backwards came to the same number. The fold is now 131 modulo 65521 (a cycle
 
 What no fault here can reach: the bucket counts of the tracker's sets and the walk order on MSVC's standard library (run `test_checkpoint` there), and anything the simulation reads that a
 context object holds and the block does not name.
+
+## The review fix pass (24 December 2026)
+
+A review found that a Runtime `Write` accepted a non-finite value the block does not carry, and that three restored values could be dropped with the suite green. The first is fixed
+(`SubstitutionWatch`), the three have cases now, and seven more faults hold both (`mutate.py <build tree> m9 m10 m11 m12 m13 m14 m15`). Counts are of the 961 checks the suite has now.
+
+| Id | File | What it breaks | Checks that failed (of 961) |
+|---|---|---|---|
+| m9 | core/ComponentCodec.cpp | a value `jsonSafe` replaces is not counted | 11 |
+| m10 | core/FiniteNumbers.cpp | a value the number facet replaces is not counted | 7 |
+| m11 | core/CameraRigCodec.cpp | a default the camera rig writer puts in is not counted | 4 |
+| m12 | core/SaveGame.cpp | a Gameplay write is refused over a substitution too | 11 |
+| m13 | core/RuntimeState.cpp | a world hold held by name does not come back | 3 |
+| m14 | core/RuntimeState.cpp | an owed `SCENE_LOADED` is not delivered after a restore | 2 |
+| m15 | core/RuntimeState.cpp | a camera rig's zoom velocity does not come back | 12 |
+

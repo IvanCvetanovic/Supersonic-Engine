@@ -1,0 +1,12 @@
+diff --git a/src/core/RuntimeState.cpp b/src/core/RuntimeState.cpp
+index 14a7282..789138a 100644
+--- a/src/core/RuntimeState.cpp
++++ b/src/core/RuntimeState.cpp
+@@ -1525,7 +1525,6 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
+ 
+     if (block.worldHeld || block.holdTicks != 0 || TimeControl::Find(registry) != nullptr) {
+         TimeControl& dial = TimeControl::Get(registry);
+-        dial.worldHeld = block.worldHeld;
+         dial.holdTicksRemaining = block.holdTicks;
+     }
+ 
