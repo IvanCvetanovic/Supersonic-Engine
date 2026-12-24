@@ -12,12 +12,15 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
 
 - Waves 0 to 5 of the plan (`docs/planning/2026-11-27-plan-tracker.md`; "in review" there means built, waiting for you).
 - Round A: 16 smaller items that needed nothing local.
+- Round B: export presets and command-line export with third-party notices (X5, S33), logging and assertions (S29),
+  hot reload (S30), audio diagnostics (S34), and the runtime snapshot mode, the last step of S20 (opt-in).
+
+Some handoffs, cards and queue headings say a thing was built on a `cloud/...` branch. Those branches were never
+pushed: all of their commits are on this one.
 
 **Do not implement these: the cloud is still writing them**, and a second copy would collide with it.
 
-- Export presets and command-line export (X5, S33), logging and hot reload (S29, S30), audio debugging (S34), the
-  runtime snapshot mode (the last step of S20). Plan cards: `docs/planning/2026-11-27-plan/cards/`.
-- After those: Wave 6 (`docs/planning/2026-11-27-plan/items-wave-6.md`), the post stack (S21) and the backlog
+- Wave 6 (`docs/planning/2026-11-27-plan/items-wave-6.md`), the post stack (S21) and the backlog
   (`docs/planning/2026-11-27-plan/hidden-rows.md`).
 
 ## Before anything
@@ -29,14 +32,16 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
 
 ## The order of work
 
-1. **Run the testing queue**, in order: Section 3 (Wave 0), then Section 8 (every later wave, and the round A rows
-   RA.01 to RA.11 at its end). Where a row names a commit, use that one. Rows marked `eyes` or `owner` need the owner:
-   prepare what the row asks for, say what you see, and let them judge.
+1. **Run the testing queue**, in order: Section 3 (Wave 0), then Section 8 (every later wave; at its end the round A
+   rows RA.01 to RA.11 and the round B rows LT.01 to LT.13, B2.01 to B2.11 and B3.01 to B3.09). Where a row names a
+   commit, use that one. Rows marked `eyes` or `owner` need the owner: prepare what the row asks for, say what you
+   see, and let them judge.
 2. **Implement what only these machines can**, as the queue reaches it:
    - Shader blobs: the pinned compiler session (Phase 3, then Phase 4). Never compile a committed `.spv` with another
      `glslc`.
    - Whatever MSVC rejects (Phase 5). Nothing here has ever been compiled with it. The Windows half of
-     `src/core/net/UdpTransport.cpp` and the XAudio2 and XInput paths were written blind.
+     `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows branches (logging, hot
+     reload, audio counters) were written blind.
 3. **Built nowhere yet. Ask the owner before starting any of these:**
    - Arabic shaping and bidirectional text (S13 stages 5 and 6, `docs/planning/2026-11-27-plan/cards/S13.md`): it
      starts from the two shapers in the games' repositories.

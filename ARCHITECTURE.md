@@ -5531,7 +5531,7 @@ What the copy costs:
 
 - **The shipped binary is the editor.** ImGui, the dockspace, the inspector, the content browser and the packager itself are still
   linked into it. The branch in `BuildUI` is the only thing that stops them being drawn, and a boolean in a text file beside the
-  executable is the only thing that sets that branch. A player program without them is a separate item (S34).
+  executable is the only thing that sets that branch. A player program without them is not built.
 - **A plain (not strict) package reports a failed copy only in its message**, and an export for another platform needs that platform's
   program named in the preset: nothing here cross-compiles.
 
