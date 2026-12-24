@@ -1474,7 +1474,7 @@ engines included. `LoadInPlace` writes and deletes nothing. The path is a
 **Rebuild scripts** (the editor's Script Host block, `core/ScriptBuild.hpp`) finds
 the build by the `CMakeCache.txt` beside the program or above it, runs
 `cmake --build <tree> --target GameScripts` on a thread of its own through
-`platform/Process.hpp` (no shell, a group of its own, output into the Console's
+`src/platform/Process.hpp` (no shell, a group of its own, output into the Console's
 `Build` category) and leaves the reload to `Poll`. A packaged game has no cache
 beside it, so nothing is found and nothing of the building machine is compiled in.
 
