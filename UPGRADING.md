@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK14, step 5: an emitter's particles can be additive, premultiplied or unlit    the commit that carries this entry, 24 December 2026
+Level:      Additive (`ParticleEmitterComponent::blend` (a `MaterialComponent::BlendMode`) and `unlit`)
+Changed:    Scene keys `Blend` ("Additive" or "Premultiplied"; any other word reads as Alpha) and `Unlit`, written only when not default, and a Blend combo and Unlit box in the inspector. A run of such
+            particles is drawn with the matching blended pipeline, `kPremultiplied` set for premultiplied ones and `kUnlit` for unlit ones. The global back-to-front order is unchanged: particles
+            of different modes interleave by depth.
+Affects:    a game that builds with `spritesOnlyScenePipelines` already draws every particle unlit; it must not ask for a lit one there (the key only adds the flag).
+To do:      nothing.
+Fallout:    none at the default (Alpha, lit, one draw).
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_emitters` (the key), `test_serialize`, `test_emitterui`, `test_gpupass` (Alpha, Additive and Premultiplied over grey, against the arithmetic).
+
 ### HK14, step 4: a textured emitter's picture can be a flipbook sheet    the commit that carries this entry, 24 December 2026
 Level:      Additive (`ParticleEmitterComponent::atlasColumns`, `atlasRows`, `frameOverLife` and renderer scratch `uvSlotBase`, `uvSlotCount`; `RenderSystem::GatherParticleUvTransforms`)
 Changed:    A particle's picture is cut into `atlasColumns` x `atlasRows` cells (scene keys `AtlasColumns`, `AtlasRows`, `FrameOverLife`, written only when not default). A particle shows the first cell, or with

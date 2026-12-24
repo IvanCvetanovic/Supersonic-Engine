@@ -18,6 +18,7 @@ namespace {
 
 constexpr const char* kShapeNames[] = {"Point", "Sphere", "Hemisphere", "Cone", "Box", "Circle", "Rectangle", "Edge"};
 constexpr const char* kDirectionNames[] = {"Legacy (velocity range)", "Outward from the shape", "Along an axis", "Spread about an axis"};
+constexpr const char* kBlendNames[] = {"Alpha", "Additive", "Premultiplied"};   // MaterialComponent::BlendMode, in order
 
 // A drag whose floor is a real floor and whose ceiling is none: ImGui reads a minimum equal to the maximum as "no limit", and
 // ImGuiSliderFlags_AlwaysClamp makes a typed value obey the floor too (a typed -5 is a negative rate, which the system survives and a
@@ -72,6 +73,17 @@ bool drawLook(ParticleEmitterComponent& emitter) {
         changed |= ImGui::Checkbox("Frame Over Life", &emitter.frameOverLife);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A particle steps through the cells once in its life, first to last. Off: every particle shows the first cell.");
     }
+    int blend = static_cast<int>(emitter.blend);
+    if (ImGui::Combo("Blend", &blend, kBlendNames, static_cast<int>(sizeof(kBlendNames) / sizeof(kBlendNames[0])))) {
+        emitter.blend = static_cast<MaterialComponent::BlendMode>(blend);
+        changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Alpha: mixed over what is behind. Additive: added to it (glows, sparks), usually Unlit. Premultiplied: for art whose colour\n"
+                          "already carries its alpha.");
+    }
+    changed |= ImGui::Checkbox("Unlit", &emitter.unlit);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("No light touches the particle: it is its picture and colour as they are.");
     return changed;
 }
 

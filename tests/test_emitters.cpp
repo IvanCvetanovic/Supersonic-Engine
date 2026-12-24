@@ -105,6 +105,42 @@ UvTransform cellTransform(uint32_t columns, uint32_t rows, uint32_t cell) {
 
 } // namespace
 
+// --- how a particle is blended and lit (HK14) -----------------------------------------------------------------------------------------
+
+// The emitter's blend and unlit switches are part of each draw's key, so a run is cut where they change and the pass picks the pipeline and the flags from it.
+static void testTheBlendAndTheUnlitSwitchGoIntoTheKey() {
+    struct Look {
+        MaterialComponent::BlendMode blend;
+        bool unlit;
+        BlendEquation equation;
+    };
+    const Look looks[] = {
+        {MaterialComponent::BlendMode::Alpha, false, BlendEquation::Mix},
+        {MaterialComponent::BlendMode::Additive, false, BlendEquation::Add},
+        {MaterialComponent::BlendMode::Premultiplied, true, BlendEquation::Premultiplied},
+        {MaterialComponent::BlendMode::Alpha, true, BlendEquation::Mix},
+    };
+    for (const Look& look : looks) {
+        entt::registry registry;
+        const entt::entity entity = texturedEmitter(registry, 1, 1, false);
+        auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+        emitter.blend = look.blend;
+        emitter.unlit = look.unlit;
+        std::vector<RenderSystem::ParticleDraw> draws;
+        RenderSystem::GatherParticleDraws(registry, glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), draws);
+        CHECK_EQ(draws.size(), size_t(1));
+        if (draws.empty()) continue;
+        CHECK_MSG(draws.front().key.blend == look.equation && draws.front().key.unlit == look.unlit, "the look is the key's");
+
+        // An emitter with no picture has it too: a cube can be added up.
+        emitter.texturePath.clear();
+        RenderSystem::GatherParticleDraws(registry, glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), draws);
+        CHECK_EQ(draws.size(), size_t(1));
+        if (draws.empty()) continue;
+        CHECK_MSG(!draws.front().key.textured && draws.front().key.blend == look.equation && draws.front().key.unlit == look.unlit, "without a picture as well");
+    }
+}
+
 // --- the atlas cells of textured particles (HK14) ------------------------------------------------------------------------------------
 
 // The atlas cells are UV-table slots, after the materials' (the identity is slot 0). One block per grid, so emitters that share a grid share it: a 16 x 16 flipbook
@@ -1806,6 +1842,7 @@ static void runTests() {
     testASpawnWithNoFreeSlotIsDroppedAndTheOldestIsNotRecycled();
     testAPreviewOfASwitchedOffEmitterIsNothing();
     testABillboardFacesTheCameraAndIsSizedByTheParticle();
+    testTheBlendAndTheUnlitSwitchGoIntoTheKey();
     testAnAtlasAsksForItsCellsAndOneGridIsAskedOnce();
     testOnlyWhatIsDrawnTakesASlot();
     testCellsPastTheTableDropToTheIdentityAndAreCounted();

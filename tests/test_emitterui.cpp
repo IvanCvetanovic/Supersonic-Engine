@@ -401,7 +401,7 @@ std::string authored(const ParticleEmitterComponent& e) {
     text += std::to_string(e.maxParticles) + "," + std::to_string(e.seed) + "," + std::to_string(static_cast<int>(e.shape)) + "," +
             std::to_string(static_cast<int>(e.direction)) + "," + std::to_string(e.shapeShell) + std::to_string(e.loop) +
             std::to_string(e.prewarm) + std::to_string(e.playOnAwake) + ",";
-    text += e.texturePath + "," + std::to_string(e.atlasColumns) + "," + std::to_string(e.atlasRows) + "," + std::to_string(e.frameOverLife) + ",";
+    text += e.texturePath + "," + std::to_string(e.atlasColumns) + "," + std::to_string(e.atlasRows) + "," + std::to_string(e.frameOverLife) + "," + std::to_string(static_cast<int>(e.blend)) + "," + std::to_string(e.unlit) + ",";
     add(e.emitRate); add(e.particleLifetime); add(e.particleSize); add(e.coneAngle); add(e.speedMin); add(e.speedMax); add(e.duration);
     add3(e.velocityRange); add3(e.shapeSize); add3(e.directionAxis);
     for (int i = 0; i < 4; ++i) { add(e.startColor[i]); add(e.endColor[i]); }
@@ -424,7 +424,7 @@ std::vector<std::pair<std::string, double>> fieldsOf(const ParticleEmitterCompon
     add("particleSize", e.particleSize); add("coneAngle", e.coneAngle); add("speedMin", e.speedMin); add("speedMax", e.speedMax);
     add("duration", e.duration); add("bursts", static_cast<double>(e.bursts.size()));
     add("texturePath", static_cast<double>(std::hash<std::string>{}(e.texturePath))); add("atlasColumns", e.atlasColumns); add("atlasRows", e.atlasRows);
-    add("frameOverLife", e.frameOverLife);
+    add("frameOverLife", e.frameOverLife); add("blend", static_cast<double>(e.blend)); add("unlit", e.unlit);
     add3("velocityRange", e.velocityRange); add3("shapeSize", e.shapeSize); add3("directionAxis", e.directionAxis);
     const char* channel[4] = {"x", "y", "z", "w"};
     for (int i = 0; i < 4; ++i) add((std::string("startColor.") + channel[i]).c_str(), static_cast<double>(e.startColor[i]));
@@ -785,6 +785,28 @@ static void testTheLookFieldsWriteTheirOwnFieldAndShowWithAPicture() {
         g_changedFrames = 0;
         CHECK_MSG(click(emitter, "Frame Over Life"), "Frame Over Life");
         CHECK_MSG(changedFields(before, emitter) == "frameOverLife", "toggles it and only that: " + changedFields(before, emitter));
+        CHECK_MSG(g_changedFrames == 1, "once");
+    }
+    // How it is blended and lit is offered with and without a picture: a cube can be added up too.
+    {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        drawFrame(emitter);
+        drawFrame(emitter);
+        ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(pickCombo(emitter, "Blend", static_cast<int>(MaterialComponent::BlendMode::Additive), "Additive"), "the Blend combo opens and has an Additive row");
+        CHECK_MSG(emitter.blend == MaterialComponent::BlendMode::Additive, "pressing it adds the particles");
+        CHECK_MSG(changedFields(before, emitter) == "blend", "and nothing else changed: " + changedFields(before, emitter));
+        CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+        before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(pickCombo(emitter, "Blend", static_cast<int>(MaterialComponent::BlendMode::Premultiplied), "Premultiplied"), "and a Premultiplied one");
+        CHECK_MSG(emitter.blend == MaterialComponent::BlendMode::Premultiplied, "which it becomes");
+        before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(click(emitter, "Unlit"), "Unlit");
+        CHECK_MSG(changedFields(before, emitter) == "unlit" && emitter.unlit, "toggles it and only that: " + changedFields(before, emitter));
         CHECK_MSG(g_changedFrames == 1, "once");
     }
 }

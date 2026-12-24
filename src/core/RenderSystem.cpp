@@ -397,6 +397,8 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
         const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
 
         ParticleKey key;
+        key.blend = EquationFor(emitter.blend);
+        key.unlit = emitter.unlit;
         if (!emitter.texturePath.empty()) {
             key.textured = true;
             key.textureID = emitter.textureID;
@@ -2150,6 +2152,9 @@ void RenderSystem::Render(
                                           : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
             push.albedoColor = draw.color;
             push.SetUvSlot(draw.uvSlot);
+            if (run.key.unlit) push.flags |= PushConstantData::kUnlit;
+            // The premultiplied pipeline takes the source colour whole, so the shader has to multiply it by alpha (as for a premultiplied material above).
+            if (run.key.blend == BlendEquation::Premultiplied) push.flags |= PushConstantData::kPremultiplied;
             push.material = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
 
             const int32_t slot = record(push);

@@ -2375,6 +2375,11 @@ struct ParticleEmitterComponent {
     uint32_t atlasRows{1};
     bool frameOverLife{false};
 
+    // How a particle meets what is behind it (a material's three equations) and whether the lights touch it. Additive particles want `unlit` (a lit glow is
+    // darker where it should be bright) but nothing forces it.
+    MaterialComponent::BlendMode blend{MaterialComponent::BlendMode::Alpha};
+    bool unlit{false};
+
     // ---- the pool and what drives it ---------------------------------------------------------------------------------------------
 
     // Renderer scratch, rewritten by RenderSystem::SyncResources for a textured emitter and read by the particle gather: the texture's id and the unit quad's

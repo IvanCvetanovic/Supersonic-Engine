@@ -1996,6 +1996,39 @@ void testAParticleAtlasPlaysOverItsLife(FrameHarness& h) {
     for (const fs::path& path : {sheet, red, white}) fs::remove(path, ec);
 }
 
+// How a particle meets what is behind it. The particle is unlit, a one-texel picture of a known colour at half alpha over a grey background, so the answer is
+// written down: Alpha mixes it, Additive adds it, and Premultiplied (the shader multiplies the colour by alpha) lands where Alpha does. A pass that bound the
+// Mix pipeline for all three, or bound the premultiplied one without saying so to the shader, or lit what should not be, fails.
+void testABlendedParticleMeetsTheBackgroundAsItsModeSays(FrameHarness& h) {
+    const fs::path picture = writeTexels("tint1", 1, 1, {200, 100, 50, 255});
+    struct Case {
+        const char* name;
+        MaterialComponent::BlendMode blend;
+    };
+    for (const Case& c : {Case{"Alpha", MaterialComponent::BlendMode::Alpha}, Case{"Additive", MaterialComponent::BlendMode::Additive},
+                          Case{"Premultiplied", MaterialComponent::BlendMode::Premultiplied}}) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.1f));
+        const entt::entity emitter = addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f, 1.0f, 1.0f, 0.5f));
+        auto& e = h.Registry().get<ParticleEmitterComponent>(emitter);
+        e.texturePath = picture.generic_string();
+        e.blend = c.blend;
+        e.unlit = true;
+        h.Render(sceneCamera());
+        const Image8 image = h.Composited();
+        const std::array<int, 3> colour = {200, 100, 50};
+        for (uint32_t channel = 0; channel < 3; ++channel) {
+            const double behind = image.At(8, 8, channel);
+            const double source = colour[channel] * 0.5;
+            const double expected = c.blend == MaterialComponent::BlendMode::Additive ? source + behind : source + behind * 0.5;
+            CHECK_MSG(std::abs(static_cast<double>(image.At(32, 32, channel)) - expected) <= 1.5,
+                      std::string(c.name) + ": " + describePixel(image, 32, 32) + " over " + describePixel(image, 8, 8));
+        }
+    }
+    std::error_code ec;
+    fs::remove(picture, ec);
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -2344,6 +2377,7 @@ int main() {
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
+            guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });

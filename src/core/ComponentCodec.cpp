@@ -1058,6 +1058,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             if (emitter->atlasColumns != defaults.atlasColumns) key("AtlasColumns") << emitter->atlasColumns;
             if (emitter->atlasRows != defaults.atlasRows) key("AtlasRows") << emitter->atlasRows;
             if (emitter->frameOverLife != defaults.frameOverLife) key("FrameOverLife") << (emitter->frameOverLife ? "true" : "false");
+            if (emitter->blend != defaults.blend) {
+                key("Blend") << (emitter->blend == MaterialComponent::BlendMode::Additive ? "\"Additive\"" : "\"Premultiplied\"");
+            }
+            if (emitter->unlit != defaults.unlit) key("Unlit") << (emitter->unlit ? "true" : "false");
         }
         out << "\n";
         out << indent << "},\n";
@@ -1983,6 +1987,12 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             emitter.atlasColumns = asU32(e["AtlasColumns"].AsNumber(double(defaults.atlasColumns)));
             emitter.atlasRows = asU32(e["AtlasRows"].AsNumber(double(defaults.atlasRows)));
             emitter.frameOverLife = e["FrameOverLife"].AsBool(defaults.frameOverLife);
+            // As a material's Blend: any other word reads as Alpha.
+            const std::string blendWord = e["Blend"].AsString("Alpha");
+            emitter.blend = blendWord == "Additive"        ? MaterialComponent::BlendMode::Additive
+                          : blendWord == "Premultiplied" ? MaterialComponent::BlendMode::Premultiplied
+                                                         : MaterialComponent::BlendMode::Alpha;
+            emitter.unlit = e["Unlit"].AsBool(defaults.unlit);
             if (e["Bursts"].IsArray()) {
                 const auto& list = e["Bursts"].AsArray();
                 if (list.size() > kMaxBurstsPerEmitter) {
