@@ -3,6 +3,7 @@
 #include "core/Log.hpp"
 #include "platform/Process.hpp"
 
+#include <deque>
 #include <fstream>
 
 namespace fs = std::filesystem;
@@ -10,6 +11,9 @@ namespace fs = std::filesystem;
 namespace Supersonic {
 
 namespace {
+
+// The last lines of a build that a filtered log did not take, kept to be said again if it fails.
+constexpr std::size_t kKeptBuildLines = 1000;
 
 // UTF-8, forward slashes: what an argument of a program is (platform/Process.hpp), and CMake reads either slash.
 std::string argumentFor(const fs::path& path) {
@@ -73,8 +77,18 @@ bool ScriptRebuild::Start(const PluginBuild& build) {
     m_building = true;
     m_thread = std::thread([this, argv = build.argv, folder = build.directory] {
         SUPERSONIC_LOG_INFO("Build") << "rebuilding the script plugin." << std::endl;
+        // --log-level and SUPERSONIC_LOG_LEVEL can hide the output below; the compiler's errors must still reach the Console when the build fails.
+        std::deque<std::string> kept;
+        std::size_t lines = 0;
         const ProcessResult ran = RunProcess(
-            argv, folder, [](std::string_view line) { SUPERSONIC_LOG_INFO("Build") << line << std::endl; }, &m_cancel);
+            argv, folder,
+            [&kept, &lines](std::string_view line) {
+                SUPERSONIC_LOG_INFO("Build") << line << std::endl;
+                ++lines;
+                kept.emplace_back(line);
+                if (kept.size() > kKeptBuildLines) kept.pop_front();
+            },
+            &m_cancel);
         const bool succeeded = ran.started && ran.exitCode == 0;
         std::string result;
         if (!ran.started) {
@@ -89,6 +103,10 @@ bool ScriptRebuild::Start(const PluginBuild& build) {
         if (succeeded) {
             SUPERSONIC_LOG_INFO("Build") << result << "." << std::endl;
         } else {
+            if (ran.started && !m_cancel.load() && !Log::Enabled(Log::Level::Info, "Build")) {
+                if (lines > kept.size()) SUPERSONIC_LOG_ERROR("Build") << "(" << lines - kept.size() << " earlier lines not shown)" << std::endl;
+                for (const std::string& line : kept) SUPERSONIC_LOG_ERROR("Build") << line << std::endl;
+            }
             SUPERSONIC_LOG_ERROR("Build") << result << "." << std::endl;
         }
         {

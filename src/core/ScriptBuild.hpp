@@ -21,7 +21,8 @@ struct PluginBuild {
 // machine that built it.
 PluginBuild FindPluginBuild(const std::filesystem::path& exeDir);
 
-// One rebuild at a time, on a thread of its own, every line of it into the log (category "Build"). The editor's Rebuild scripts button.
+// One rebuild at a time, on a thread of its own, every line of it into the log (category "Build"), and again as errors if it fails while --log-level hid them
+// (the last thousand). The editor's Rebuild scripts button.
 class ScriptRebuild {
 public:
     ScriptRebuild() = default;

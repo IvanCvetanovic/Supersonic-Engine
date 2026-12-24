@@ -229,6 +229,58 @@ static void testARebuildRunsOnItsOwnThreadAndSaysWhatItCameTo() {
     CHECK_MSG(secondsSince(start) < 10.0, "destroying it ended the build and did not wait thirty seconds: " + std::to_string(secondsSince(start)));
 }
 
+// With --log-level above Info (S29) the streamed output is filtered and only the result line used to show: a failed build's own lines then come out as errors.
+static void testAFailedBuildsOutputReachesAFilteredLog() {
+    const fs::path folder = freshFolder("filtered");
+    std::ofstream(folder / "fail.cmake") << "message(NOTICE \"plugin.cpp(3): error C2065: the first complaint\")\n"
+                                            "message(FATAL_ERROR \"the second complaint\")\n";
+    PluginBuild fails;
+    fails.argv = {kCMake, "-P", "fail.cmake"};
+    fails.directory = folder;
+    ScriptRebuild rebuild;
+
+    Log::Clear();
+    CHECK(rebuild.Start(fails));
+    rebuild.Wait();
+    CHECK_MSG(buildLines(Log::Level::Info, "the first complaint") == 1 && buildLines(Log::Level::Error, "the first complaint") == 0,
+              "with nothing filtered the output is streamed once and not said again");
+
+    Log::LevelSpec errorsOnly;
+    errorsOnly.base = Log::Level::Warning;
+    Log::SetLevels(errorsOnly);
+    Log::Clear();
+    CHECK(rebuild.Start(fails));
+    rebuild.Wait();
+    CHECK_MSG(!rebuild.LastSucceeded(), "it failed");
+    CHECK_MSG(buildLines(Log::Level::Error, "the first complaint") == 1 && buildLines(Log::Level::Error, "the second complaint") == 1,
+              "the compiler's words arrive as errors, which no level hides");
+    CHECK_MSG(buildLines(Log::Level::Error, "exit code 1") == 1, "and the result with them");
+
+    // A long output keeps its end, and says how much of its start it left out.
+    std::ofstream(folder / "long.cmake") << "foreach(i RANGE 1 1100)\n  message(NOTICE \"line ${i} of the output\")\nendforeach()\n"
+                                            "message(FATAL_ERROR \"last\")\n";
+    PluginBuild longFails;
+    longFails.argv = {kCMake, "-P", "long.cmake"};
+    longFails.directory = folder;
+    Log::Clear();
+    CHECK(rebuild.Start(longFails));
+    rebuild.Wait();
+    CHECK_MSG(buildLines(Log::Level::Error, "line 1100 of the output") == 1, "the end of a long output is there");
+    CHECK_MSG(buildLines(Log::Level::Error, "line 1 of the output") == 0, "its first line is not");
+    CHECK_MSG(buildLines(Log::Level::Error, "earlier lines not shown") == 1, "and the log says so");
+
+    // A build that succeeds says nothing more, filtered or not.
+    PluginBuild works;
+    works.argv = {kCMake, "-E", "echo", "quietly built"};
+    Log::Clear();
+    CHECK(rebuild.Start(works));
+    rebuild.Wait();
+    CHECK_MSG(rebuild.LastSucceeded() && buildLines(Log::Level::Error, "quietly built") == 0, "a success is not repeated as an error");
+
+    Log::SetLevels(Log::LevelSpec{});
+    Log::Clear();
+}
+
 static void runTests() {
     testADesktopWindowHasNoSafeAreaInsets();
     testInsetsCompareByValue();
@@ -237,6 +289,7 @@ static void runTests() {
     testCancellingEndsTheProgramAndEverythingItStarted();
     testTheBuildIsFoundByTheCacheBesideTheProgramOrAboveIt();
     testARebuildRunsOnItsOwnThreadAndSaysWhatItCameTo();
+    testAFailedBuildsOutputReachesAFilteredLog();
 }
 
-TEST_MAIN("test_platform", 146)
+TEST_MAIN("test_platform", 158)
