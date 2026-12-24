@@ -4,7 +4,7 @@
 The two reference scenes (AllPasses, MainScene) have one casting sun, two casting point
 lights, no environment, no spot, no probe, no cut-out and no 2D light, so a picture gate
 over them says nothing about the shader paths the next edits touch. tests/fixtures/ holds
-eleven small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
+twelve small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
 it covers); this tool renders them and the two reference scenes with the engine's own
 capture path and compares pictures.
 

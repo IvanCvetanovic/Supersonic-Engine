@@ -399,6 +399,10 @@ void noLevels(entt::registry& registry) {
     registry.clear<LodComponent>();
 }
 
+void noGroundBias(entt::registry& registry) {
+    registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.groundBias = false; });
+}
+
 void onlyAlpha(entt::registry& registry) {
     registry.view<MaterialComponent>().each([](MaterialComponent& material) {
         material.blend = MaterialComponent::BlendMode::Alpha;
@@ -421,6 +425,23 @@ struct TagDefinition {
     bool referencesLackIt;
 };
 
+// HK10: a blended surface that asks for the ground bias, drawn before the other blended ones by its layer, and another
+// blended surface over it to be drawn after it (with no other, the layer would have nothing to order).
+Verdict groundDecal(entt::registry& registry) {
+    bool decal = false;
+    registry.view<MaterialComponent, RenderableComponent>().each(
+        [&](const MaterialComponent& material, const RenderableComponent& renderable) {
+            if (material.transparent && material.groundBias && renderable.sortLayer < 0 && !material.albedoTexturePath.empty())
+                decal = true;
+        });
+    if (!decal) return no("no textured blended mesh with the ground bias on a sorting layer below zero");
+    const bool over = anyOf<MaterialComponent>(registry, [](const MaterialComponent& material) {
+        return material.transparent && !material.groundBias;
+    });
+    if (!over) return no("nothing else is blended, so the layer orders nothing");
+    return yes();
+}
+
 const std::vector<TagDefinition>& tags() {
     static const std::vector<TagDefinition> table = {
         {"spot-shadow", spotShadow, unspot, true},
@@ -437,6 +458,7 @@ const std::vector<TagDefinition>& tags() {
         {"rgb565", rgb565, noQuantize, true},
         {"skin-crowd", skinCrowd, thinTheCrowd, true},
         {"lod", lodLevels, noLevels, true},
+        {"decal-ground", groundDecal, noGroundBias, true},
     };
     return table;
 }
@@ -475,7 +497,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 11, "eleven fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels)");
+    CHECK_MSG(fixtures == 12, "twelve fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {
