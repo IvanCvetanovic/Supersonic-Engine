@@ -52,6 +52,10 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
                                const ShadowMapSizes& shadowSizes, std::string pipelineCachePath)
+    : VulkanRenderer(device, swapchain, window, std::move(styleUi), shadowSizes, ShadowCasterBudget{}, std::move(pipelineCachePath)) {}
+
+VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                               const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath)
     : m_styleUi(std::move(styleUi)), m_deviceRef(device), m_swapchainRef(swapchain),
       m_windowRef(window), m_pipelineCachePath(std::move(pipelineCachePath)) {
 
@@ -80,6 +84,11 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
         }
     }
     m_launchShadowSizes = shadowSizes;
+    m_shadowBudget = ShadowSettings::ClampBudget(shadowBudget);
+    if (!(m_shadowBudget == ShadowCasterBudget{})) {
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow casters: " << m_shadowBudget.point << " point lamp(s) and " << m_shadowBudget.spot
+                                              << " spot lamp(s), of " << ShadowSettings::kPointCasters << " each.";
+    }
     m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.sun);
     m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, shadowSizes.point);
     m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.spot, SpotLight::kMaxShadowCasters);
@@ -138,7 +147,14 @@ bool VulkanRenderer::ApplyShadowResolution(const ShadowMapSizes& asked) {
     return true;
 }
 
+bool VulkanRenderer::ApplyShadowCasterBudget(const ShadowCasterBudget& asked) {
+    m_shadowBudget = ShadowSettings::ClampBudget(asked);
+    return true;
+}
+
 void VulkanRenderer::ApplyShadowQuality(ShadowQualityControl& control) {
+    ShadowCasterBudget budget = m_shadowBudget;
+    if (control.TakeBudgetRequest(&budget)) ApplyShadowCasterBudget(budget);
     uint32_t sun = 0;
     uint32_t lamps = 0;
     if (control.TakeRequest(&sun, &lamps)) {
@@ -147,6 +163,7 @@ void VulkanRenderer::ApplyShadowQuality(ShadowQualityControl& control) {
     }
     m_shadowDistanceCap = control.DistanceCap();
     control.Publish(GetShadowMapSizes());
+    control.PublishBudget(m_shadowBudget);
 }
 
 vk::PipelineCache VulkanRenderer::GetPipelineCache() const {
@@ -1411,7 +1428,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
             gpu.spotDirection = glm::vec4(aim, std::cos(outer));
             gpu.attenuation.z = std::cos(inner);
 
-            if (light.castsShadow && outSpots.size() < SpotLight::kMaxShadowCasters) {
+            if (light.castsShadow && outSpots.size() < m_shadowBudget.spot) {
                 const auto slot = static_cast<uint32_t>(outSpots.size());
                 const glm::mat4 viewProj =
                     SpotLight::BuildViewProj(position, aim, outer, light.range);
@@ -1427,7 +1444,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
             // First come, first served, up to the fixed number of cubes. A
             // light that misses out simply does not cast, which is visible and
             // predictable - unlike reallocating images mid-frame to fit it.
-            if (light.castsShadow && outCasters.size() < PointShadow::kMaxShadowCasters) {
+            if (light.castsShadow && outCasters.size() < m_shadowBudget.point) {
                 const auto slot = static_cast<uint32_t>(outCasters.size());
                 outCasters.push_back({ position, light.range, slot });
                 gpu.attenuation.y = static_cast<float>(slot);
@@ -1941,6 +1958,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // for every frame the engine has ever rendered, including frames that
     // uploaded a thousand.
     m_renderStats = RenderSystem::Stats{};
+    m_renderStats.shadowPasses = ShadowSettings::PassCount(m_shadowBudget);
 
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
@@ -2155,7 +2173,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // PASS 0b: Cube shadow maps, six faces per shadow-casting point light
     // ---------------------------------------------------------------------
     //
-    // Every slot is visited, not only the ones a light claimed. An unrendered
+    // Every slot is visited, not only the ones a light claimed or the budget allows. An unrendered
     // slot keeps the layout it was created with while its descriptor says it
     // is ready to sample - and since the cubes are one descriptor array, a
     // single untouched one is enough to make the whole array invalid. Clearing
@@ -2186,7 +2204,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
             const std::size_t passIndex =
                 kShadowCascadeCount + slot * PointShadow::kFaceCount + face;
             if (!m_shadowCache.NeedsRender(passIndex, signature)) {
-                ++m_renderStats.shadowPassesSkipped;
+                // A map past the budget is not one of the frame's passes: nothing is saved by leaving it.
+                if (slot < m_shadowBudget.point) ++m_renderStats.shadowPassesSkipped;
                 continue;
             }
 
@@ -2246,7 +2265,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         const std::size_t passIndex = kShadowCascadeCount +
             PointShadow::kMaxShadowCasters * PointShadow::kFaceCount + slot;
         if (!m_shadowCache.NeedsRender(passIndex, signature)) {
-            ++m_renderStats.shadowPassesSkipped;
+            if (slot < m_shadowBudget.spot) ++m_renderStats.shadowPassesSkipped;
             continue;
         }
 

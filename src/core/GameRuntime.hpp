@@ -216,6 +216,11 @@ struct GameManifest {
     // game.manifest's text.
     uint32_t lampShadowMapResolution{0};
 
+    // How many point lamps and spot lamps may cast a shadow at once (ShadowCasterBudget; the engine's two and two by default, more is two). A weak chip that states {0, 0}
+    // draws the sun's shadows alone and saves the lamps' depth passes and, at any size, most of their 56 MiB. Set by a game's main; `--shadow-casters` overrides it for one run,
+    // and a running game changes it through ShadowQualityControl. Not read from or written to game.manifest's text.
+    ShadowCasterBudget shadowCasterBudget{};
+
     // What the engine opens at when nothing asks for anything, which is the
     // literal that used to be the only answer.
     static constexpr uint32_t kDefaultWidth = 1280;
@@ -369,6 +374,9 @@ uint32_t ResolveShadowMapResolution(const GameManifest& manifest);
 ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest);
 // The same with --shadow-maps: when the flag named a sun size, it and the flag's lamp size (0: the sun's) stand for the manifest's two numbers.
 ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest, uint32_t flagSun, uint32_t flagLamps);
+
+// The lamp budget SupersonicApp hands the renderer: the manifest's, or --shadow-casters' when the flag was given (`flag` not null), brought to the renderer's capacity.
+ShadowCasterBudget ResolveShadowCasterBudget(const GameManifest& manifest, const ShadowCasterBudget* flag);
 
 // The Vulkan 1.x minor version the memory allocator (VMA) is told it may use on a
 // device that reports `deviceMinor` under an instance that asked for

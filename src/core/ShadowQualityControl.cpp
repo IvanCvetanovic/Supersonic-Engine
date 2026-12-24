@@ -14,4 +14,11 @@ bool ShadowQualityControl::TakeRequest(uint32_t* sun, uint32_t* lamps) {
     return true;
 }
 
+bool ShadowQualityControl::TakeBudgetRequest(ShadowCasterBudget* budget) {
+    if (!m_budgetPending) return false;
+    m_budgetPending = false;
+    if (budget != nullptr) *budget = m_askedBudget;
+    return true;
+}
+
 } // namespace Supersonic

@@ -24,6 +24,16 @@ uint64_t MemoryBytes(const ShadowMapSizes& sizes) {
     return square(sizes.sun) * kSunLayers + square(sizes.point) * kPointFaces + square(sizes.spot) * kSpotMaps;
 }
 
+ShadowCasterBudget ClampBudget(ShadowCasterBudget budget) {
+    if (budget.point > kPointCasters) budget.point = kPointCasters;
+    if (budget.spot > kSpotCasters) budget.spot = kSpotCasters;
+    return budget;
+}
+
+uint32_t PassCount(ShadowCasterBudget budget) {
+    return kSunLayers + budget.point * 6u + budget.spot;
+}
+
 float EffectiveDistance(float sceneDistance, float cap) {
     const float distance = std::isfinite(sceneDistance) ? sceneDistance : 60.0f;
     return (std::isfinite(cap) && cap > 0.0f && cap < distance) ? cap : distance;

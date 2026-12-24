@@ -3239,6 +3239,53 @@ static void testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun() {
     CHECK(GameRuntime::ResolveShadowMapSizes(GameManifest{}, 0, 0) == GameRuntime::ResolveShadowMapSizes(GameManifest{}));
 }
 
+// HK8 step 1: how many point lamps and spot lamps may cast is a number a game states (two and two, the engine as it was, by default), clamped to the renderer's capacity, never in the
+// manifest's text, overridden for one run by --shadow-casters, and changed while the game runs through the control. A frame has four cascade passes, six for each point lamp that may
+// cast and one for each spot lamp.
+static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText() {
+    CHECK_MSG(GameManifest{}.shadowCasterBudget == (ShadowCasterBudget{2, 2}), "two and two, as every game had");
+    CHECK_EQ(ShadowSettings::kPointCasters, 2u);
+    CHECK_EQ(ShadowSettings::kSpotCasters, 2u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{}), 18u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{1, 2}), 12u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{2, 1}), 17u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{1, 0}), 10u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{0, 0}), 4u);
+
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{0, 0}) == (ShadowCasterBudget{0, 0}));
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{1, 2}) == (ShadowCasterBudget{1, 2}));
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{2, 2}));
+
+    GameManifest manifest;
+    manifest.shadowCasterBudget = ShadowCasterBudget{1, 7};
+    CHECK_MSG(GameRuntime::ResolveShadowCasterBudget(manifest, nullptr) == (ShadowCasterBudget{1, 2}), "the manifest's, clamped");
+    const ShadowCasterBudget flag{0, 1};
+    CHECK_MSG(GameRuntime::ResolveShadowCasterBudget(manifest, &flag) == (ShadowCasterBudget{0, 1}), "the flag stands for it, both numbers");
+    CHECK(GameRuntime::ResolveShadowCasterBudget(GameManifest{}, nullptr) == ShadowCasterBudget{});
+
+    GameManifest asking;
+    asking.isGame = true;
+    asking.shadowCasterBudget = ShadowCasterBudget{0, 1};
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries no budget");
+    CHECK(GameRuntime::Parse(GameRuntime::Serialize(asking)).shadowCasterBudget == ShadowCasterBudget{});
+
+    // The control: latched, the last wins, taken once, clamped; what the engine publishes is what a menu reads.
+    ShadowQualityControl control;
+    ShadowCasterBudget taken{7, 7};
+    CHECK_MSG(!control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{7, 7}), "nothing asked, nothing written");
+    CHECK(control.CurrentBudget() == ShadowCasterBudget{});
+    control.RequestCasterBudget(0, 1);
+    control.RequestCasterBudget(1, 9);
+    CHECK(control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{1, 2}));
+    CHECK_MSG(!control.TakeBudgetRequest(&taken), "taken once");
+    control.RequestCasterBudget(0, 0);
+    CHECK_MSG(control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{0, 0}), "0 is a request like any other");
+    control.PublishBudget(ShadowCasterBudget{1, 0});
+    CHECK(control.CurrentBudget() == (ShadowCasterBudget{1, 0}));
+}
+
 static void testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens() {
     ShadowQualityControl control;
     uint32_t sun = 7, lamps = 7;
@@ -4576,6 +4623,7 @@ static void runTests() {
     testTheLampShadowMapsCanHaveASizeOfTheirOwn();
     testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun();
     testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens();
+    testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
     testTheSceneLimitsAreNamedWhenShort();
@@ -4610,4 +4658,5 @@ static void runTests() {
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
 // (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, and the --shadow-maps override four, 4131 to 4166.)
-TEST_MAIN("test_gameruntime", 4166)
+// (HK8 step 1: the lamp shadow budget, twenty-two; 4188.)
+TEST_MAIN("test_gameruntime", 4188)

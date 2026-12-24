@@ -174,6 +174,10 @@ ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest, uint32_t flag
     return flagSun != 0 ? ShadowSettings::Resolve(flagSun, flagLamps) : ResolveShadowMapSizes(manifest);
 }
 
+ShadowCasterBudget ResolveShadowCasterBudget(const GameManifest& manifest, const ShadowCasterBudget* flag) {
+    return ShadowSettings::ClampBudget(flag != nullptr ? *flag : manifest.shadowCasterBudget);
+}
+
 ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest) {
     return ShadowSettings::Resolve(manifest.shadowMapResolution, manifest.lampShadowMapResolution);
 }

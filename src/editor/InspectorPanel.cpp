@@ -9,13 +9,12 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SolverSettingsFields.hpp"
 #include <string>
 #include <type_traits>
 
-#include "renderer/PointShadow.hpp"
-#include "renderer/SpotLight.hpp"
 
 #include <cstdio>
 #include "editor/EditorIcons.hpp"
@@ -134,6 +133,12 @@ void drawLayerBits(const char* idPrefix, uint32_t& bits, const PhysicsSettings* 
         ImGui::PopID();
         ImGui::PopID();
     }
+}
+
+// How many lamps of each kind may cast, as the running renderer published it (HK8's budget); its capacity where there is none.
+ShadowCasterBudget publishedLampBudget(const entt::registry& registry) {
+    const auto* control = registry.ctx().find<ShadowQualityControl*>();
+    return control != nullptr ? (*control)->CurrentBudget() : ShadowCasterBudget{};
 }
 
 void drawCollisionLayers(const entt::registry& registry, uint32_t& layer, uint32_t& collidesWith) {
@@ -2276,14 +2281,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
                 ImGui::Checkbox("Casts Shadow", &light.castsShadow);
                 ImGui::TextDisabled("The first %d spot lights that ask for a shadow get one.",
-                                    static_cast<int>(SpotLight::kMaxShadowCasters));
+                                    static_cast<int>(publishedLampBudget(registry).spot));
             } else {
                 ImGui::TextDisabled("Position comes from the Transform.");
                 ImGui::DragFloat("Range", &light.range, 0.5f, 0.5f, 200.0f);
                 ImGui::Checkbox("Casts Shadow", &light.castsShadow);
                 ImGui::TextDisabled("Cube shadow map. The first %d point lights that ask "
                                     "for one get it; the rest shine through walls.",
-                                    static_cast<int>(PointShadow::kMaxShadowCasters));
+                                    static_cast<int>(publishedLampBudget(registry).point));
             }
 
             ImGui::ColorEdit3("Light Color", glm::value_ptr(light.color));

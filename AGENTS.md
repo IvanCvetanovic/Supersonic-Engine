@@ -344,6 +344,9 @@ with the compact scene set of a GPU that allows few storage buffers, on any GPU
 a side (one number: every map), for measuring what a size costs with `--gpu-timers`. It does not stop a game asking for other sizes while it
 runs (`ShadowQualityControl`), so measure with a game that applies no saved ones.
 
+`--shadow-casters <points>[,<spots>]` (HK8) is the manifest's `shadowCasterBudget` for one run, 0 to 2 each (one number: both kinds): how many
+point lamps and spot lamps may cast a shadow, a lamp past the number shining without one. The sun's four cascades are not part of it.
+
 ```bash
 # Where the GPU's time went, per pass, and names for a capture tool. Both are off unless asked.
 ./build/Debug/SupersonicEngine.exe --hidden --frames 120 --fixed-step --gpu-timers --debug-labels \
@@ -568,7 +571,7 @@ line (`ok`, `folder`, `files`, `bytes`, `skipped`, `notes`), the reason for a fa
 (`SimulationDriver::RunFrame`), the same startup, with no window, swapchain, renderer, editor, audio, job system, animation or particles. It implies
 `--fixed-step` 1/60 unless a step is given, needs `--frames <n>` or `--replay <file>` (nobody is there to close a window), `--record` needs `--frames`, and
 `--window WxH` is accepted and is the virtual view a layer's `ViewportInfo` reports. It is refused, naming both flags, beside `--hidden`, `--fullscreen`,
-`--windowed`, `--screenshot`, `--screenshot-ui`, `--screenshot-every`, `--vulkan-1-0`, `--compact-scene`, `--shadow-maps`, `--gpu-timers`, `--debug-labels`,
+`--windowed`, `--screenshot`, `--screenshot-ui`, `--screenshot-every`, `--vulkan-1-0`, `--compact-scene`, `--shadow-maps`, `--shadow-casters`, `--gpu-timers`, `--debug-labels`,
 `--debug-draw`, `--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused by the parser (`SupersonicEngine`'s `main` runs the import on a line that parses and exits, so `--headless --import-assets` with no `--frames` or `--replay` is the usage error, exit 2; `SupersonicHeadless` refuses it with exit 2, since it runs a scene). It prints no `[Profiler]`, `[Counts]`,
 `[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its animators and particles do not run, so its exact counts would
 not hold).

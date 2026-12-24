@@ -18,6 +18,15 @@ struct ShadowMapSizes {
     bool operator==(const ShadowMapSizes&) const = default;
 };
 
+// How many lamps may cast a shadow at once (HK8): a weak chip chooses one or none, and a lamp past the number shines without a shadow. The default is the renderer's capacity, which
+// is as many as the scene shader reads (more needs a shader edit, HK8 steps 2 and 3).
+struct ShadowCasterBudget {
+    uint32_t point{2};  // point lamps: a cube of six depth passes each
+    uint32_t spot{2};   // spot lamps: one pass each
+
+    bool operator==(const ShadowCasterBudget&) const = default;
+};
+
 namespace ShadowSettings {
 
 inline constexpr uint32_t kMinMapSize = 16;
@@ -27,6 +36,16 @@ inline constexpr uint32_t kMaxMapSize = 4096;
 inline constexpr uint32_t kSunLayers = 4;    // ShadowCascades' cascades
 inline constexpr uint32_t kPointFaces = 12;  // two cubes of six faces
 inline constexpr uint32_t kSpotMaps = 2;
+
+// How many lamps of each kind can cast at all: PointShadow::kMaxShadowCasters and SpotLight::kMaxShadowCasters, which VulkanRenderer.cpp holds them to.
+inline constexpr uint32_t kPointCasters = 2;
+inline constexpr uint32_t kSpotCasters = 2;
+
+// Each number brought to the renderer's capacity.
+ShadowCasterBudget ClampBudget(ShadowCasterBudget budget);
+
+// The depth passes a frame has for this budget: the sun's cascades, six for each point lamp that may cast and one for each spot lamp. 18 at the default.
+uint32_t PassCount(ShadowCasterBudget budget);
 
 // 0 stays 0 ("not stated"); anything else is brought into kMinMapSize to kMaxMapSize.
 uint32_t ClampMapSize(uint32_t texels);

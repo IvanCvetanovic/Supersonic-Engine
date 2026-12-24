@@ -403,6 +403,31 @@ static void testShadowMapSizesAreParsedAndRefusedByName() {
     CHECK_MSG(!bare.ok && bare.error.find("--shadow-maps") != std::string::npos, "a bare --shadow-maps is refused: " + bare.error);
 }
 
+// --shadow-casters POINTS[,SPOTS] (HK8): how many point lamps and spot lamps may cast, for one run, 0 to 2; one number is both kinds; refused by the flag's name.
+static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
+    const auto parse = [](std::initializer_list<const char*> args) {
+        std::vector<const char*> argv{"engine"};
+        argv.insert(argv.end(), args.begin(), args.end());
+        return LaunchOptions::Parse(static_cast<int>(argv.size()), argv.data());
+    };
+    const auto none = parse({"--frames", "10"});
+    CHECK(none.ok && !none.shadowCasters.has_value());
+    const auto one = parse({"--shadow-casters", "1"});
+    CHECK_MSG(one.ok && one.shadowCasters == (ShadowCasterBudget{1, 1}), "one number is both kinds: " + one.error);
+    const auto two = parse({"--shadow-casters", "2,0"});
+    CHECK_MSG(two.ok && two.shadowCasters == (ShadowCasterBudget{2, 0}), "points first, then spots: " + two.error);
+    const auto zero = parse({"--shadow-casters", "0"});
+    CHECK_MSG(zero.ok && zero.shadowCasters == (ShadowCasterBudget{0, 0}), "0 is a budget, not an absent flag: " + zero.error);
+    const auto swapped = parse({"--shadow-casters", "0,2"});
+    CHECK_MSG(swapped.ok && swapped.shadowCasters == (ShadowCasterBudget{0, 2}), swapped.error);
+    for (const char* bad : {"3", "2,3", "3,0", "-1", "+1", " 1", "1 ", "", ",", "1,", ",1", "1,1,1", "1;1", "two", "1.5", "99999999999999999999"}) {
+        const auto options = parse({"--shadow-casters", bad});
+        CHECK_MSG(!options.ok && options.error.find("--shadow-casters") != std::string::npos, std::string("'") + bad + "' is refused by name: " + options.error);
+    }
+    const auto bare = parse({"--shadow-casters"});
+    CHECK_MSG(!bare.ok && bare.error.find("--shadow-casters") != std::string::npos, "a bare --shadow-casters is refused: " + bare.error);
+}
+
 static void testAWindowSizeIsParsedBothWaysRoundIsSpelled() {
     const char* lower[] = {"engine", "--window", "1920x1080"};
     const auto a = LaunchOptions::Parse(3, lower);
@@ -1127,6 +1152,8 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--compact-scene", {"--compact-scene"}},
         {"--shadow-maps", {"--shadow-maps", "512"}},
         {"--shadow-maps", {"--shadow-maps", "512,256"}},
+        {"--shadow-casters", {"--shadow-casters", "1"}},
+        {"--shadow-casters", {"--shadow-casters", "0"}},
         {"--gpu-timers", {"--gpu-timers"}},
         {"--audio-stats", {"--audio-stats"}},
         {"--debug-labels", {"--debug-labels"}},
@@ -1557,6 +1584,7 @@ static void runTests() {
     testHelpIsNotAnError();
 
     testShadowMapSizesAreParsedAndRefusedByName();
+    testShadowCasterBudgetsAreParsedAndRefusedByName();
     testAWindowSizeIsParsedBothWaysRoundIsSpelled();
     testNoWindowFlagLeavesItToWhoeverElseHasAnOpinion();
     testASizeThatIsAlmostRightIsRefusedRatherThanGuessed();
@@ -1607,5 +1635,5 @@ static void runTests() {
 
 // The floor is the count (6576 on Linux since S29 added --fail-on-ensure, four checks; 6572 since S29 added the log-level case, fifteen checks; 6557 since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-// (HK5 step 5: --shadow-maps and its headless refusal; the count is 6621 on Linux.)
-TEST_MAIN("test_launchoptions", 6621)
+// (HK5 step 5: --shadow-maps and its headless refusal; the count is 6621 on Linux.) (HK8 step 1: --shadow-casters and its headless refusal; 6653.)
+TEST_MAIN("test_launchoptions", 6653)

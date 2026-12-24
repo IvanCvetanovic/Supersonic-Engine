@@ -401,7 +401,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             EditorFonts::Load(dpiScale);
             Theme::ApplyEngineDarkTheme(dpiScale);
         },
-        GameRuntime::ResolveShadowMapSizes(m_manifest, m_options.shadowMapSun, m_options.shadowMapLamps));
+        GameRuntime::ResolveShadowMapSizes(m_manifest, m_options.shadowMapSun, m_options.shadowMapLamps),
+        GameRuntime::ResolveShadowCasterBudget(m_manifest, m_options.shadowCasters ? &*m_options.shadowCasters : nullptr));
     // The pipelines are compiled below, one by one, by the driver: the longest
     // single wait of a cold start on a slow GPU. Cleared once they are built:
     // the hook captures this, and startup is over.
@@ -697,6 +698,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_registry.ctx().insert_or_assign<RenderScaleControl*>(&m_renderScaleControl);
     // And its shadows' quality (ShadowQualityControl.hpp), which lives here so that a player's choice outlasts a scene load.
     m_shadowQualityControl.Publish(m_renderer->GetShadowMapSizes());
+    m_shadowQualityControl.PublishBudget(m_renderer->GetShadowCasterBudget());
     m_registry.ctx().insert_or_assign<ShadowQualityControl*>(&m_shadowQualityControl);
 
     // Stable entity ids (core/EntityIds.hpp), for every registry the app runs: the editor's

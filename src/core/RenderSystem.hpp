@@ -58,8 +58,13 @@ public:
         uint32_t skinnedMatrices{0};
 
         // Depth passes that were not recorded because their shadow map would
-        // have come out identical. Out of eighteen.
+        // have come out identical. Out of shadowPasses.
         uint32_t shadowPassesSkipped{0};
+
+        // The depth passes the frame has: the four cascades, six for each point
+        // lamp that may cast and one for each spot lamp that may (HK8's budget;
+        // 18 at the default). ShadowSettings::PassCount.
+        uint32_t shadowPasses{0};
 
         // ---- State changes, which are what batching actually removes ------
         //

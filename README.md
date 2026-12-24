@@ -327,7 +327,8 @@ as clicks and loads its first level. What that took, all of it under
 - **Shadow settings.** A scene says how far the sun's shadows reach and how the four cascades share it (`ShadowDistance`,
   `ShadowSplitLambda`; 60 and 0.85 when unsaid). A manifest sizes all the maps (`shadowMapResolution`) or the point and spot
   lamps' apart (`lampShadowMapResolution`), `--shadow-maps <sun>[,<lamps>]` does it for one run, and a graphics menu resizes them
-  while the game runs and caps the sun's reach (`ShadowQualityControl`; `settings.json` remembers the choice).
+  while the game runs and caps the sun's reach (`ShadowQualityControl`; `settings.json` remembers the choice). How many point lamps and spot lamps may
+  cast is a number too (`shadowCasterBudget`, `--shadow-casters`, `ShadowQualityControl::RequestCasterBudget`; two of each by default, 0 for none).
 - **GPU pass times and capture names**, two more opt-ins of the manifest (`gpuTimers`, `debugLabels`; never in `game.manifest`'s
   text, off by default) with a flag each (`--gpu-timers`, `--debug-labels`). `gpuTimers` stamps a timestamp between the passes
   of every frame, reads it two frames late, and shows where the GPU's own time went (shadows, scene, post-process, overlay, UI):

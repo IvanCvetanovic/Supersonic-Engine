@@ -88,7 +88,15 @@ public:
                    std::string pipelineCachePath = "cache/pipeline_cache.bin");
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
                    const ShadowMapSizes& shadowSizes, std::string pipelineCachePath = "cache/pipeline_cache.bin");
+    // The same with a budget of lamps that may cast a shadow (GameRuntime::ResolveShadowCasterBudget); the two above are this one with the default, two and two.
+    VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                   const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath = "cache/pipeline_cache.bin");
     ~VulkanRenderer();
+
+    // How many point lamps and spot lamps may cast, now.
+    ShadowCasterBudget GetShadowCasterBudget() const { return m_shadowBudget; }
+    // HK8. Another budget (clamped to the capacity), between frames: the lamps past it stop casting from the next frame.
+    bool ApplyShadowCasterBudget(const ShadowCasterBudget& budget);
 
     // What the shadow maps are allocated at, now.
     ShadowMapSizes GetShadowMapSizes() const;
@@ -433,6 +441,7 @@ private:
     std::unique_ptr<ShadowMap> m_shadowMap;
     bool m_shadowClampReported{false};   // the far plane capping a scene's shadow distance is said once
     ShadowMapSizes m_launchShadowSizes;  // what a request of 0 means
+    ShadowCasterBudget m_shadowBudget;   // HK8: how many lamps of each kind may cast
     float m_shadowDistanceCap{0.0f};     // ShadowQualityControl's, as last taken
     uint64_t m_shadowRebuilds{0};
     bool m_failNextShadowRebuild{false};

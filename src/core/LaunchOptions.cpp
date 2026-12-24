@@ -140,6 +140,8 @@ const char* LaunchOptions::Usage() {
            "  --shadow-maps <sun>[,<lamps>]  the shadow maps' sizes in texels a side, 16 to 4096,\n"
            "                  instead of the manifest's: the sun's, then the point and spot lamps'\n"
            "                  (one number is every map's)\n"
+           "  --shadow-casters <points>[,<spots>]  how many point lamps and spot lamps may cast a\n"
+           "                  shadow, 0 to 2 each, instead of the manifest's (one number is both)\n"
            "  --fullscreen    open covering the monitor, at its current mode\n"
            "  --windowed      open in a window, even if the manifest says fullscreen\n"
            "  --hidden        never show the window or take focus, and read no live\n"
@@ -186,7 +188,7 @@ const char* LaunchOptions::Usage() {
            "                  --fixed-step 1/60; needs --frames or --replay; --record needs --frames;\n"
            "                  --window WxH is the virtual view. Refused beside --hidden, --fullscreen,\n"
            "                  --windowed, --screenshot, --screenshot-ui, --screenshot-every, --vulkan-1-0,\n"
-           "                  --compact-scene, --shadow-maps, --gpu-timers, --audio-stats, --debug-labels,\n"
+           "                  --compact-scene, --shadow-maps, --shadow-casters, --gpu-timers, --audio-stats, --debug-labels,\n"
            "                  --debug-draw, --present, --max-fps and --cursor-mode; --import-assets is not refused: the import runs\n"
            "                  and the program exits. SupersonicHeadless links no Vulkan loader;\n"
            "                  SupersonicEngine --headless needs one to start\n"
@@ -298,6 +300,24 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             }
             options.shadowMapSun = sun;
             options.shadowMapLamps = lamps;
+        } else if (arg == "--shadow-casters") {
+            std::string raw;
+            if (!value(raw)) return fail("--shadow-casters needs a number of lamps, e.g. 1 or 2,0");
+
+            // One digit from 0 to the capacity, or two around one comma, and nothing else.
+            const auto lamps = [](const std::string& text, uint32_t capacity, uint32_t& out) {
+                if (text.size() != 1 || text[0] < '0' || text[0] > static_cast<char>('0' + capacity)) return false;
+                out = static_cast<uint32_t>(text[0] - '0');
+                return true;
+            };
+            const std::size_t comma = raw.find(',');
+            const std::string points = raw.substr(0, comma);
+            ShadowCasterBudget budget;
+            if (!lamps(points, ShadowSettings::kPointCasters, budget.point) ||
+                !lamps(comma == std::string::npos ? points : raw.substr(comma + 1), ShadowSettings::kSpotCasters, budget.spot)) {
+                return fail("--shadow-casters wants <points>[,<spots>] from 0 to " + std::to_string(ShadowSettings::kPointCasters) + " lamps each, got '" + raw + "'");
+            }
+            options.shadowCasters = budget;
         } else if (arg == "--fullscreen") {
             options.fullscreen = true;
         } else if (arg == "--windowed") {
@@ -526,6 +546,7 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             {options.vulkanOneZero, "--vulkan-1-0", "there is no Vulkan instance to ask for 1.0"},
             {options.compactScene, "--compact-scene", "there is no scene set to build"},
             {options.shadowMapSun != 0, "--shadow-maps", "there are no shadow maps to size"},
+            {options.shadowCasters.has_value(), "--shadow-casters", "no lamp casts a shadow where nothing is drawn"},
             {options.gpuTimers, "--gpu-timers", "there is no GPU to time"},
             {options.audioStats, "--audio-stats", "there is no audio to report on"},
             {options.debugLabels, "--debug-labels", "there is no pass to name for a capture tool"},

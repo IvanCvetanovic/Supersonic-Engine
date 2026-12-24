@@ -568,6 +568,11 @@ manifest's (`ShadowMapSizes`: the sun's cascades, the lamps' cubes, the spot arr
 `ShadowSettings::MemoryBytes` says what another choice costs), and `VulkanRenderer::ApplyShadowResolution` replaces them while running:
 each map builds its replacement image and framebuffers against the render pass it already has (no pipeline is rebuilt), the GPU is waited for,
 they are swapped, bindings 1, 3 and 4 are written again and the shadow cache forgets everything. A request that fails keeps the old maps.
+**How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default (the capacity, what the scene shader reads) and
+clamped to it: the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
+given in `SelectLights` order, so a lamp past the number simply does not cast; a map left past the budget is cleared once and its passes are not counted
+as saved. The frame has `ShadowSettings::PassCount(budget)` depth passes (four cascades, six a point lamp, one a spot lamp; 18 by default), which is
+what the statistics panel says "of".
 What filters a shadow does not all scale with its size: the sun's and the spot lamps' 3x3 PCF steps by one texel (`textureSize`) and the sun's
 normal offset follows its texel, so their soft edge shrinks in world units as the map grows; the point lamps' five taps have a fixed angular
 radius (`0.006` of the major axis) and a depth-space bias, so a cube at 512 and at 3072 filters over the same angle (about 1.5 texels apart

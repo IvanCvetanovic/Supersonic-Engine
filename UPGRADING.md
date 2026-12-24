@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK8, step 1: how many point lamps and spot lamps cast a shadow is a budget (`shadowCasterBudget`, `--shadow-casters`; two and two by default; additive)    HK8 step 1, 24 December 2026
+Level:      Compile (new members: `GameManifest::shadowCasterBudget`, `LaunchOptions::shadowCasters`, `RenderSystem::Stats::shadowPasses`, `ShadowQualityControl::{RequestCasterBudget, CurrentBudget, PublishBudget, TakeBudgetRequest}`; a `VulkanRenderer` constructor with a budget; `GameRuntime::ResolveShadowCasterBudget`).
+Changed:    A game may let 0, 1 or 2 point lamps and 0, 1 or 2 spot lamps cast (two and two, what every game had, by default; more is two). Lamps past the number shine without a shadow, given out in the same order as ever (`SelectLights`). `--shadow-casters <points>[,<spots>]` does it for one run and is refused beside `--headless`. The editor's statistics say "of N passes skipped" with N from the budget (18 at the default).
+Affects:    Nothing at the default: the picture, the counts and the state hash are as before. A game that already had a flag of its own named `--shadow-casters` would now have it taken by the engine's parser. A `RenderSystem::Stats` initialised by position has one more member.
+To do:      Nothing. A game for a weak chip states `manifest.shadowCasterBudget = {1, 1}`; a graphics menu asks `ShadowQualityControl::RequestCasterBudget`.
+Fallout:    None at the default.
+Migrator:   none.
+Switch:     do not state a budget.
+Verified:   `test_launchoptions`, `test_gameruntime`, `test_gpupass`; no game suite run.
+
 ### HK13, step 4: a HUD image can have a mip chain, so it stays sharp drawn small (`"Mipmaps": true` in its `.meta`, or `Create(..., true)`; off by default)    HK13 step 4, 24 December 2026
 Level:      Data (the `.meta` key is honoured for HUD images and kept by the writer) and Compile (new members: `TextureSettings::hudMipmaps`, `AssetDatabase::Entry::mipmapsStated`, `UIImageFiles::Decoded::{mipmaps, mipmapsRefused}`, a fourth parameter of `UIImageStore::Create`, `UIImageStore::ImageOf`, `ImagePixels::{MipLevelCount, MipExtent, MipChainBytes, BuildMipChain}`).
 Changed:    A HUD image is one level, as before, unless its `.meta` SAYS `"Mipmaps": true` (a texture's default does not count) or a generated image is made with `mipmaps` true. The chain is built on the CPU (a box filter weighted by alpha, the same bytes on every GPU) and every `Update` rebuilds it. Refused, once in the log, for a Nearest image. The editor's Texture Import panel has "Mipmaps for the HUD too". `.meta` writing keeps a stated true: it used to drop it, since true is the texture default.
