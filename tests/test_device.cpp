@@ -1833,6 +1833,35 @@ static void testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(
         Lod::Update(registry, glm::vec3(0.0f));
         ids = drawn(opaque, blended);
         CHECK_MSG(ids[far] == midId, "an edited level path is resolved again");
+
+        // The state holds copies of the distances, the unit's rig decision and the unskinned marks, and ids into the registry: each of those inputs resolves it
+        // again. A distance edited in the inspector, then put back.
+        registry.get<LodComponent>(near).levels[0].distance = 30.0f;   // levels[0] is the low one, authored first
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG((levelsOf(near) == std::vector<std::pair<uint32_t, float>>{{midId, 8.0f}, {lowId, 30.0f}}), "an edited distance is resolved again");
+        registry.get<LodComponent>(near).levels[0].distance = 12.0f;
+        // The unit's own file: a mesh with no rig makes the unit unrigged, so the levels the rig refused are taken.
+        registry.get<MeshComponent>(rigged).filePath = mid;
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG(levelsOf(rigged).size() == 4, "a changed file on the unit resolves its levels again: " + std::to_string(levelsOf(rigged).size()));
+        registry.get<MeshComponent>(rigged).filePath = "assets/models/bender.gltf";
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        // The unskinned mark: without it the crowd rig's level at 3.0 is a skinned one with another rig, and refused.
+        registry.get<LodComponent>(rigged).levels[2].unskinned = false;
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG(levelsOf(rigged).size() == 1 && levelsOf(rigged)[0].second == 4.0f, "a changed unskinned mark is resolved again");
+        registry.get<LodComponent>(rigged).levels[2].unskinned = true;
+        // A caller that stops having a rig library (the state is not removed first): the unit takes only its unskinned level.
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(levelsOf(rigged).size() == 1 && levelsOf(rigged)[0].second == 3.0f, "a caller with no rig library resolves it again");
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        // A level mesh hot reloaded (MeshRegistry::Invalidate): the new upload's id, not the one that has no buffers any more.
+        CHECK_MSG(meshes.Invalidate("file:" + mid), "the mid level's mesh was cached");
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        const uint32_t reloadedMid = meshes.Acquire("", mid);
+        CHECK_MSG(reloadedMid != midId && levelsOf(near).size() == 2 && levelsOf(near)[0].first == reloadedMid,
+                  "a reloaded level mesh is resolved again");
         registry.remove<LodComponent>(far);
         registry.get<LodComponent>(middle).levels.clear();
         RenderSystem::SyncResources(registry, meshes, textures, &rigs);
