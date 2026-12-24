@@ -20,6 +20,7 @@
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanOffscreen.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/ShadowSettings.hpp"
 #include "core/ClusterGrid.hpp"
 #include "core/Light2D.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -73,7 +74,8 @@ public:
     using UiStyleCallback = std::function<void(float dpiScale)>;
 
     // `shadowResolution` 0 is the shadow maps at their default sizes (cascades 2048, point and spot 1024); another number sets
-    // all three to it.
+    // all three to it. The second form says each kind's own size (GameRuntime::ResolveShadowMapSizes), and this one is that
+    // form with ShadowSettings::Resolve(shadowResolution, 0).
     //
     // `pipelineCachePath` is where the pipeline cache is read from and saved to. The default is relative to the working
     // directory, which is where the editor and every game keep it (cache/ is ignored by git). A process that is not a game,
@@ -82,7 +84,12 @@ public:
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                    UiStyleCallback styleUi = {}, uint32_t shadowResolution = 0,
                    std::string pipelineCachePath = "cache/pipeline_cache.bin");
+    VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                   const ShadowMapSizes& shadowSizes, std::string pipelineCachePath = "cache/pipeline_cache.bin");
     ~VulkanRenderer();
+
+    // What the shadow maps are allocated at, now.
+    ShadowMapSizes GetShadowMapSizes() const;
 
     VulkanRenderer(const VulkanRenderer&) = delete;
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;

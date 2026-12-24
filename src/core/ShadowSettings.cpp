@@ -1,0 +1,25 @@
+#include "core/ShadowSettings.hpp"
+
+namespace Supersonic::ShadowSettings {
+
+uint32_t ClampMapSize(uint32_t texels) {
+    if (texels == 0u) return 0u;
+    return texels < kMinMapSize ? kMinMapSize : texels > kMaxMapSize ? kMaxMapSize : texels;
+}
+
+ShadowMapSizes Resolve(uint32_t all, uint32_t lamps) {
+    const uint32_t every = ClampMapSize(all);
+    const uint32_t lamp = ClampMapSize(lamps);
+
+    ShadowMapSizes sizes;
+    if (every != 0u) sizes = ShadowMapSizes{every, every, every};
+    if (lamp != 0u) sizes.point = sizes.spot = lamp;
+    return sizes;
+}
+
+uint64_t MemoryBytes(const ShadowMapSizes& sizes) {
+    const auto square = [](uint32_t side) { return static_cast<uint64_t>(side) * side * 4u; };
+    return square(sizes.sun) * kSunLayers + square(sizes.point) * kPointFaces + square(sizes.spot) * kSpotMaps;
+}
+
+} // namespace Supersonic::ShadowSettings

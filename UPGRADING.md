@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK5, step 3: the lamps' shadow maps can have a size of their own (`GameManifest::lampShadowMapResolution`, `GameRuntime::ResolveShadowMapSizes`, `ShadowMapSizes`; additive)    HK5 step 3, 24 December 2026
+Level:      Compile (a new `GameManifest` member at the end, a new `VulkanRenderer` constructor taking `ShadowMapSizes`; the `uint32_t` form is unchanged).
+Changed:    `shadowMapResolution` keeps its meaning (0 the engine's 2048/1024/1024, N every map at N); the new `lampShadowMapResolution` sizes the point lamps' cube faces and the spot lamps' maps alone (0 follows the first). A run that states a size other than the default logs it; the default logs what it did. `VulkanRenderer(..., uint32_t, ...)` now clamps to 16..4096 as `ResolveShadowMapResolution` always did.
+Affects:    Nothing that does not set it. Neither Penumbra nor Magic Portals is on this machine.
+To do:      Nothing. A game with a crisp sun and soft lamps sets `shadowMapResolution = 2048` and `lampShadowMapResolution = 512` (94 MiB instead of 120).
+Fallout:    None at the defaults.
+Migrator:   none.
+Switch:     leave it 0.
+Verified:   `test_gameruntime`, `test_gpupass` (a point lamp's shadow against the geometry at cube sizes 512, 1024 and 3072, lavapipe); no game suite run, no GPU.
+
 ### HK5, step 2: the renderer casts the sun's shadows as far as the scene says (`ShadowCascades::Build` reads a number that is not finite as the default)    HK5 step 2, 24 December 2026
 Level:      Behaviour (only for a scene that sets the keys of step 1, or a caller that hands `Build` a NaN).
 Changed:    `DrawFrame` passes `RenderSettings::shadowDistance` and `shadowSplitLambda` to the cascades (it passed neither, so every scene had 60 and 0.85). A scene that asks for more than the camera's far plane is told so once in the log. `ShadowCascades::Build` reads a distance or lambda that is not finite as 60 or 0.85 instead of passing a NaN into the splits.

@@ -3190,6 +3190,40 @@ static void testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifest
     CHECK_EQ(GameRuntime::Parse(GameRuntime::Serialize(asking)).shadowMapResolution, 0u);
 }
 
+// HK5 step 3: the lamps' maps (each face of a point lamp's cube and each spot lamp's) can have a size of their own, so that a game with one crisp sun and soft lamps does not pay
+// the sun's size on twelve cube faces. The first number keeps its old meaning (every map at N).
+static void testTheLampShadowMapsCanHaveASizeOfTheirOwn() {
+    GameManifest manifest;
+    const auto sizes = [&](uint32_t all, uint32_t lamps) {
+        manifest.shadowMapResolution = all;
+        manifest.lampShadowMapResolution = lamps;
+        return GameRuntime::ResolveShadowMapSizes(manifest);
+    };
+    const auto are = [](const ShadowMapSizes& got, uint32_t sun, uint32_t point, uint32_t spot) {
+        return got == ShadowMapSizes{sun, point, spot};
+    };
+    CHECK_MSG(GameManifest{}.lampShadowMapResolution == 0u, "not stated by default");
+    CHECK_MSG(are(sizes(0, 0), 2048, 1024, 1024), "neither: the engine's three");
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes(0, 0)), uint64_t{120} * 1024 * 1024);
+    CHECK_MSG(are(sizes(64, 0), 64, 64, 64), "the first number alone is every map at N, as it was");
+    CHECK_MSG(are(sizes(0, 512), 2048, 512, 512), "the lamps alone leaves the sun");
+    CHECK_MSG(are(sizes(4096, 512), 4096, 512, 512), "both: the sun takes the first and the lamps the second");
+    CHECK_MSG(are(sizes(1, 1), 16, 16, 16), "clamped up to 16");
+    CHECK_MSG(are(sizes(100000, 4000000000u), 4096, 4096, 4096), "and down to 4096");
+    CHECK_MSG(are(sizes(0, 1), 2048, 16, 16), "a lamp size is clamped on its own");
+    CHECK_EQ(ShadowSettings::MemoryBytes(ShadowMapSizes{3072, 3072, 3072}), uint64_t{648} * 1024 * 1024);
+    CHECK_EQ(ShadowSettings::MemoryBytes(ShadowMapSizes{2048, 512, 512}), uint64_t{64 + 12 + 2} * 1024 * 1024);
+
+    // Never in the manifest's text, like the first.
+    GameManifest asking;
+    asking.isGame = true;
+    asking.lampShadowMapResolution = 512;
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries no lamp size");
+    CHECK_EQ(GameRuntime::Parse(GameRuntime::Serialize(asking)).lampShadowMapResolution, 0u);
+}
+
 static void testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText() {
     // GameManifest::gpuTimers and debugLabels, appended last: a game that never heard of them gets neither a query pool nor a
     // new instance extension (the second reaches a shipped phone build's instance creation, which is why it is opt-in), and the
@@ -4491,6 +4525,7 @@ static void runTests() {
     testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText();
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
+    testTheLampShadowMapsCanHaveASizeOfTheirOwn();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
     testTheSceneLimitsAreNamedWhenShort();
@@ -4524,4 +4559,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_gameruntime", 4131)
+// (HK5 step 3: the lamp shadow sizes' case adds thirteen, 4131 to 4144.)
+TEST_MAIN("test_gameruntime", 4144)

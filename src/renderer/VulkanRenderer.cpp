@@ -38,8 +38,17 @@
 
 namespace Supersonic {
 
+// The counts core/ShadowSettings.hpp states, so that its memory figure is this renderer's.
+static_assert(ShadowSettings::kSunLayers == kShadowCascadeCount && ShadowSettings::kPointFaces == PointShadow::kMaxShadowCasters * 6 &&
+              ShadowSettings::kSpotMaps == SpotLight::kMaxShadowCasters);
+
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                                UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath)
+    : VulkanRenderer(device, swapchain, window, std::move(styleUi), ShadowSettings::Resolve(shadowResolution, 0),
+                     std::move(pipelineCachePath)) {}
+
+VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                               const ShadowMapSizes& shadowSizes, std::string pipelineCachePath)
     : m_styleUi(std::move(styleUi)), m_deviceRef(device), m_swapchainRef(swapchain),
       m_windowRef(window), m_pipelineCachePath(std::move(pipelineCachePath)) {
 
@@ -56,19 +65,20 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     createSyncObjects();
 
     m_meshRegistry = std::make_unique<MeshRegistry>(m_deviceRef, m_commandPool);
-    if (shadowResolution == 0) {
-        m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef);
-        m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef);
-        m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, 1024,
-                                                     SpotLight::kMaxShadowCasters);
-    } else {
-        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps at " << shadowResolution << "x" << shadowResolution
-                                              << " (the game asked for small ones: it casts no shadow).";
-        m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowResolution);
-        m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, shadowResolution);
-        m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowResolution,
-                                                     SpotLight::kMaxShadowCasters);
+    // Nothing is said for the default sizes: a run that states none prints what it always printed.
+    if (!(shadowSizes == ShadowMapSizes{})) {
+        if (shadowSizes.sun == shadowSizes.point && shadowSizes.sun == shadowSizes.spot) {
+            SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps at " << shadowSizes.sun << "x" << shadowSizes.sun
+                                                  << " (the game asked for small ones: it casts no shadow).";
+        } else {
+            SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps: the sun's " << shadowSizes.sun << ", point lamps' " << shadowSizes.point
+                                                  << ", spot lamps' " << shadowSizes.spot << " ("
+                                                  << ShadowSettings::MemoryBytes(shadowSizes) / (1024 * 1024) << " MiB).";
+        }
     }
+    m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.sun);
+    m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, shadowSizes.point);
+    m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.spot, SpotLight::kMaxShadowCasters);
 
     // Before the descriptor sets, because they bind it. It starts as a black
     // cube the shader is told to ignore, so a scene that names no environment
@@ -83,6 +93,10 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     initImGui();
 
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Renderer initialized (pipeline pending offscreen render pass)." << std::endl;
+}
+
+ShadowMapSizes VulkanRenderer::GetShadowMapSizes() const {
+    return ShadowMapSizes{m_shadowMap->GetResolution(), m_pointShadowMap->GetResolution(), m_spotShadowMap->GetResolution()};
 }
 
 vk::PipelineCache VulkanRenderer::GetPipelineCache() const {

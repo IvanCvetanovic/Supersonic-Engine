@@ -1712,6 +1712,75 @@ void testTheSunsShadowReachesAsFarAsTheSceneSays(DeviceFixture& f, FrameHarness&
     CHECK_MSG(differs, "splits spaced evenly and logarithmically draw different edges");
 }
 
+// HK5 step 3: a point lamp's cube at its own size, and its shadow where the geometry says. A thin slab between the lamp and a floor: the slab's edges projected from the lamp
+// give the shadow's edges on the floor, and the floor pixels inside them are dark and those outside lit, at every cube size. Compared against the same scene with the slab not
+// casting, so that the lamp's falloff is no part of the oracle.
+void testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    for (const uint32_t size : {512u, 1024u, 3072u}) {
+        const std::string label = std::to_string(size) + " cube";
+        const ShadowMapSizes sizes{64, size, 64};
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &sizes);
+        CHECK_MSG(h.Renderer().GetShadowMapSizes() == sizes, label + ": the maps are the sizes asked for");
+
+        entt::registry& registry = h.Registry();
+        linearScene(registry);
+        CameraComponent camera = sceneCamera();
+        camera.orthoHeight = 8.0f;   // the picture is x and y from -4 to 4
+        MaterialComponent matte;
+        matte.albedoColor = glm::vec4(1.0f);
+        matte.roughness = 1.0f;
+        matte.metallic = 0.0f;
+        const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+        registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+        // 0.6 wide at z = 2, halfway between a lamp at (-1, 0, 4) and the floor, and thin, so that its silhouette is its face: its shadow is x in [0.4, 1.6], y in [-0.6, 0.6].
+        const entt::entity slab = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.6f, 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = glm::vec3(-1.0f, 0.0f, 4.0f);
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(LightType::Point);
+        light.color = glm::vec3(1.0f);
+        light.intensity = 40.0f;
+        light.range = 30.0f;
+        light.castsShadow = true;
+
+        registry.get<RenderableComponent>(slab).castsShadow = false;
+        h.Render(camera);
+        const ImageF open = h.SceneHdr();
+        registry.get<RenderableComponent>(slab).castsShadow = true;
+        h.Render(camera);
+        const ImageF shadowed = h.SceneHdr();
+
+        // The floor along y = 0 and along the middle of the shadow (x = 1.0): each pixel a margin clear of an edge is held to the geometry.
+        const float edgeX0 = -1.0f + 0.7f * (4.0f / 2.005f), edgeX1 = -1.0f + 1.3f * (4.0f / 1.995f);
+        const float edgeY = 0.3f * (4.0f / 1.995f);
+        constexpr float kMargin = 0.15f;
+        int dark = 0, litOutside = 0, wrong = 0;
+        std::string first;
+        const auto judge = [&](uint32_t px, uint32_t py) {
+            const glm::vec2 at((static_cast<float>(px) + 0.5f) / 64.0f * 8.0f - 4.0f, 4.0f - (static_cast<float>(py) + 0.5f) / 64.0f * 8.0f);
+            if (std::fabs(at.x) < 0.45f && std::fabs(at.y) < 0.45f) return;   // the slab itself is what the camera sees there
+            const float ratio = shadowed.At(px, py, 1) / std::max(open.At(px, py, 1), 1e-4f);
+            const bool inside = at.x > edgeX0 + kMargin && at.x < edgeX1 - kMargin && std::fabs(at.y) < edgeY - kMargin;
+            const bool outside = at.x < edgeX0 - kMargin || at.x > edgeX1 + kMargin || std::fabs(at.y) > edgeY + kMargin;
+            if (inside && ratio < 0.5f) ++dark;
+            else if (outside && ratio > 0.95f) ++litOutside;
+            else if (inside || outside) {
+                ++wrong;
+                if (first.empty()) first = "(" + std::to_string(at.x) + ", " + std::to_string(at.y) + ") ratio " + std::to_string(ratio);
+            }
+        };
+        for (uint32_t px = 0; px < kSize; ++px) judge(px, 31);
+        for (uint32_t py = 0; py < kSize; ++py) judge(40, py);   // x = 1.0625
+        CHECK_MSG(wrong == 0, label + ": every pixel clear of an edge agrees with the geometry, first " + first);
+        CHECK_MSG(dark >= 10 && litOutside >= 60, label + ": and both kinds were looked at: " + std::to_string(dark) + " dark, " + std::to_string(litOutside) + " lit");
+    }
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -2070,6 +2139,7 @@ int main() {
         guarded("ui image on the pass", [&] { testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(f); });
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
+        guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
     });
 
     CheckValidationSilent();
