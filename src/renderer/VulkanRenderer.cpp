@@ -1097,6 +1097,54 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
     }
 }
 
+// The three bindings that name the shadow maps (1 the sun's cascades, 3 the point lamps' cubes, 4 the spot lamps' array), written into every scene set. Apart from the rest
+// because replacing the maps (ApplyShadowResolution) writes exactly these again, into sets no frame is using.
+void VulkanRenderer::writeShadowDescriptors() {
+    vk::DescriptorImageInfo shadowInfo{};
+    // The shadow render pass leaves the image in this layout.
+    shadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    shadowInfo.imageView = m_shadowMap->GetImageView();
+    shadowInfo.sampler = m_shadowMap->GetSampler();
+
+    if (!shadowInfo.sampler || !shadowInfo.imageView) {
+        throw std::runtime_error("Shadow map is missing a sampler or view; the descriptor write would fault!");
+    }
+
+    const std::vector<vk::DescriptorImageInfo>& pointShadowInfos = m_pointShadowMap->GetDescriptorInfos();
+
+    vk::DescriptorImageInfo spotShadowInfo{};
+    spotShadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    spotShadowInfo.imageView = m_spotShadowMap->GetImageView();
+    spotShadowInfo.sampler = m_spotShadowMap->GetSampler();
+
+    for (const vk::DescriptorSet set : m_descriptorSets) {
+        std::array<vk::WriteDescriptorSet, 3> writes{};
+
+        writes[0].dstSet = set;
+        writes[0].dstBinding = 1;
+        writes[0].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[0].descriptorCount = 1;
+        writes[0].pImageInfo = &shadowInfo;
+
+        // Every slot is written whether a light is using it or not: reading an
+        // unwritten descriptor is undefined behaviour even inside a branch the
+        // shader never takes.
+        writes[1].dstSet = set;
+        writes[1].dstBinding = 3;
+        writes[1].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[1].descriptorCount = static_cast<uint32_t>(pointShadowInfos.size());
+        writes[1].pImageInfo = pointShadowInfos.data();
+
+        writes[2].dstSet = set;
+        writes[2].dstBinding = 4;
+        writes[2].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[2].descriptorCount = 1;
+        writes[2].pImageInfo = &spotShadowInfo;
+
+        m_deviceRef.GetDevice().updateDescriptorSets(writes, nullptr);
+    }
+}
+
 void VulkanRenderer::createDescriptorSets() {
     const std::vector<vk::DescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, m_pipeline->GetSceneSetLayout());
 
@@ -1113,28 +1161,10 @@ void VulkanRenderer::createDescriptorSets() {
         bufferInfo.offset = 0;
         bufferInfo.range = sizeof(UniformBufferObject);
 
-        vk::DescriptorImageInfo shadowInfo{};
-        // The shadow render pass leaves the image in this layout.
-        shadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-        shadowInfo.imageView = m_shadowMap->GetImageView();
-        shadowInfo.sampler = m_shadowMap->GetSampler();
-
-        if (!shadowInfo.sampler || !shadowInfo.imageView) {
-            throw std::runtime_error("Shadow map is missing a sampler or view; the descriptor write would fault!");
-        }
-
         vk::DescriptorBufferInfo paletteInfo{};
         paletteInfo.buffer = m_jointPaletteBuffers[i]->GetBuffer();
         paletteInfo.offset = 0;
         paletteInfo.range = sizeof(glm::mat4) * kMaxPaletteMatrices;
-
-        const std::vector<vk::DescriptorImageInfo>& pointShadowInfos =
-            m_pointShadowMap->GetDescriptorInfos();
-
-        vk::DescriptorImageInfo spotShadowInfo{};
-        spotShadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-        spotShadowInfo.imageView = m_spotShadowMap->GetImageView();
-        spotShadowInfo.sampler = m_spotShadowMap->GetSampler();
 
         std::array<vk::DescriptorImageInfo, VulkanPipeline::kMaxEnvironmentProbes>
             irradianceInfo{};
@@ -1165,7 +1195,7 @@ void VulkanRenderer::createDescriptorSets() {
         shadow2DInfo.offset = 0;
         shadow2DInfo.range = kShadow2DBufferBytes;
 
-        std::array<vk::WriteDescriptorSet, 14> writes{};
+        std::array<vk::WriteDescriptorSet, 11> writes{};
 
         writes[0].dstSet = m_descriptorSets[i];
         writes[0].dstBinding = 0;
@@ -1174,31 +1204,10 @@ void VulkanRenderer::createDescriptorSets() {
         writes[0].pBufferInfo = &bufferInfo;
 
         writes[1].dstSet = m_descriptorSets[i];
-        writes[1].dstBinding = 1;
-        writes[1].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[1].dstBinding = 2;
+        writes[1].descriptorType = vk::DescriptorType::eStorageBuffer;
         writes[1].descriptorCount = 1;
-        writes[1].pImageInfo = &shadowInfo;
-
-        writes[2].dstSet = m_descriptorSets[i];
-        writes[2].dstBinding = 2;
-        writes[2].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[2].descriptorCount = 1;
-        writes[2].pBufferInfo = &paletteInfo;
-
-        // Every slot is written whether a light is using it or not: reading an
-        // unwritten descriptor is undefined behaviour even inside a branch the
-        // shader never takes.
-        writes[3].dstSet = m_descriptorSets[i];
-        writes[3].dstBinding = 3;
-        writes[3].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[3].descriptorCount = static_cast<uint32_t>(pointShadowInfos.size());
-        writes[3].pImageInfo = pointShadowInfos.data();
-
-        writes[4].dstSet = m_descriptorSets[i];
-        writes[4].dstBinding = 4;
-        writes[4].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[4].descriptorCount = 1;
-        writes[4].pImageInfo = &spotShadowInfo;
+        writes[1].pBufferInfo = &paletteInfo;
 
         const std::array<vk::DescriptorBufferInfo, 3> clusterInfos = {
             vk::DescriptorBufferInfo{m_lightBuffers[i]->GetBuffer(), 0,
@@ -1209,48 +1218,48 @@ void VulkanRenderer::createDescriptorSets() {
                                      sizeof(uint32_t) * ClusterGrid::kMaxLightIndices},
         };
         for (uint32_t b = 0; b < clusterInfos.size(); ++b) {
-            writes[5 + b].dstSet = m_descriptorSets[i];
-            writes[5 + b].dstBinding = 5 + b;
-            writes[5 + b].descriptorType = vk::DescriptorType::eStorageBuffer;
-            writes[5 + b].descriptorCount = 1;
-            writes[5 + b].pBufferInfo = &clusterInfos[b];
+            writes[2 + b].dstSet = m_descriptorSets[i];
+            writes[2 + b].dstBinding = 5 + b;
+            writes[2 + b].descriptorType = vk::DescriptorType::eStorageBuffer;
+            writes[2 + b].descriptorCount = 1;
+            writes[2 + b].pBufferInfo = &clusterInfos[b];
         }
 
+        writes[5].dstSet = m_descriptorSets[i];
+        writes[5].dstBinding = 8;
+        writes[5].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[5].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
+        writes[5].pImageInfo = irradianceInfo.data();
+
+        writes[6].dstSet = m_descriptorSets[i];
+        writes[6].dstBinding = 9;
+        writes[6].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[6].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
+        writes[6].pImageInfo = prefilteredInfo.data();
+
+        writes[7].dstSet = m_descriptorSets[i];
+        writes[7].dstBinding = 10;
+        writes[7].descriptorType = vk::DescriptorType::eStorageBuffer;
+        writes[7].descriptorCount = 1;
+        writes[7].pBufferInfo = &uvTransformInfo;
+
         writes[8].dstSet = m_descriptorSets[i];
-        writes[8].dstBinding = 8;
-        writes[8].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[8].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
-        writes[8].pImageInfo = irradianceInfo.data();
+        writes[8].dstBinding = 11;
+        writes[8].descriptorType = vk::DescriptorType::eStorageBuffer;
+        writes[8].descriptorCount = 1;
+        writes[8].pBufferInfo = &instanceInfo;
 
         writes[9].dstSet = m_descriptorSets[i];
-        writes[9].dstBinding = 9;
-        writes[9].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[9].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
-        writes[9].pImageInfo = prefilteredInfo.data();
+        writes[9].dstBinding = 12;
+        writes[9].descriptorType = vk::DescriptorType::eStorageBuffer;
+        writes[9].descriptorCount = 1;
+        writes[9].pBufferInfo = &light2DInfo;
 
         writes[10].dstSet = m_descriptorSets[i];
-        writes[10].dstBinding = 10;
+        writes[10].dstBinding = 13;
         writes[10].descriptorType = vk::DescriptorType::eStorageBuffer;
         writes[10].descriptorCount = 1;
-        writes[10].pBufferInfo = &uvTransformInfo;
-
-        writes[11].dstSet = m_descriptorSets[i];
-        writes[11].dstBinding = 11;
-        writes[11].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[11].descriptorCount = 1;
-        writes[11].pBufferInfo = &instanceInfo;
-
-        writes[12].dstSet = m_descriptorSets[i];
-        writes[12].dstBinding = 12;
-        writes[12].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[12].descriptorCount = 1;
-        writes[12].pBufferInfo = &light2DInfo;
-
-        writes[13].dstSet = m_descriptorSets[i];
-        writes[13].dstBinding = 13;
-        writes[13].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[13].descriptorCount = 1;
-        writes[13].pBufferInfo = &shadow2DInfo;
+        writes[10].pBufferInfo = &shadow2DInfo;
 
         // The compact set has no clustered-light bindings to write.
         std::vector<vk::WriteDescriptorSet> declared;
@@ -1260,6 +1269,7 @@ void VulkanRenderer::createDescriptorSets() {
         }
         m_deviceRef.GetDevice().updateDescriptorSets(declared, nullptr);
     }
+    writeShadowDescriptors();
 
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Allocated and updated " << m_descriptorSets.size() << " scene DescriptorSets." << std::endl;
 }

@@ -263,6 +263,7 @@ private:
     void createUniformBuffers();
     void createDescriptorPool();
     void createDescriptorSets();
+    void writeShadowDescriptors();   // bindings 1, 3 and 4 of every scene set: the shadow maps
 
     // Rewrites ONLY the two environment bindings on the sets that already
     // exist.
