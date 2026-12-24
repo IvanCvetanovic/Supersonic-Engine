@@ -3390,7 +3390,7 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 
 ### Wave 6, lane w3 (audio, interface and animation), on branch `cloud/w6-av`
 
-Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md), [HK19](2026-11-27-plan/cards/HK19.md), [HK18](2026-11-27-plan/cards/HK18.md), [HK15](2026-11-27-plan/cards/HK15.md)).
+Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md), [HK19](2026-11-27-plan/cards/HK19.md), [HK18](2026-11-27-plan/cards/HK18.md), [HK15](2026-11-27-plan/cards/HK15.md), [HK2](2026-11-27-plan/cards/HK2.md)).
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
@@ -3417,3 +3417,8 @@ Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows 
 | [ ] | both laptops | person | HK15.03 (W6.L18): a game layer that sets `UICanvas::UIHudSettings{false}` in the registry's context and back on a key (there is no editor switch); screenshot both | The HUD goes and comes back exactly; while hidden, a click where a button was reaches the game |
 | [ ] | both laptops | person | HK15.04 (W6.L18): with a game's own font, size a button from `UISystem::MeasureText` for an accented label and a translated one | The box fits the text as drawn |
 | [ ] | PC | person | HK15.05: the inspector: a HUD image's Fill Width and Fill Height; "Z" in HUD Order on a panel over a button; undo; save and reload | The image spans the screen; the raised panel covers the button and takes its click; defaults save no `FillWidth`, `FillHeight` or `Z` key |
+| [ ] | PC | agent | HK2.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_skeletal`, `test_serialize`, `test_undo`, `test_blending`, `test_checkpoint` ([HK2](2026-11-27-plan/cards/HK2.md)) | No warning; 584, 1565, 610, 45 and 965 checks, 0 failures (a bit-for-bit pose check that fails on MSVC is a finding to report) |
+| [ ] | both laptops | agent | HK2.02: from the repository root, `joint_override_host --frames 120 --window 1280x720 --screenshot shot.png`, then the same with `SUPERSONIC_JOINT_HOST_DEGREES=70` | `[JointHost] tip 0 2 0`, then `tip -0.939693 1.34202 0`; the two pictures show a straight and a bent column |
+| [ ] | both laptops | person | HK2.03 (W6.L02): aim a turret and a soldier's torso of HUSK by writing `JointOverrideComponent` from a layer | Say whether a turn about the joint's own axis is enough for these rigs; if a torso's axis points sideways, the model-space step (step 4) is wanted |
+| [ ] | both laptops | person | HK2.04 (W6.L02): a muzzle light and a muzzle-flash emitter on a barrel's socket, while a clip moves the barrel and while an override aims it | Both sit at the barrel; say whether the sparks' one-frame lag shows on a fast turn |
+| [ ] | PC | person | HK2.05: the inspector on an Animator: "Start phase" and "Keep phase", set, switch clip, undo, save and reload | The switch starts where asked; undo restores; an animator left at the defaults saves no `StartPhase` or `KeepPhase` key |
