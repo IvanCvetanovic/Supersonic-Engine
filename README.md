@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-104%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-105%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -628,7 +628,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-104 suites, each a plain executable with no test framework behind it —
+105 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -775,6 +775,7 @@ verified by a screenshot of geometry it never touched.
 | `test_layerstack` | The seam a game lives in: attach, detach, fixed and per-frame callbacks. Also being told the scene was replaced (`OnSceneChanged` through `SyncScene`): once per load, snapshot restore or undo however many passed, in push order, never for the scene a layer was pushed into, and a layer pushed from inside the callback survives the walk. Every route that replaces the scene announces it (a file, a string, the scene manager's New and Load) and a refused load, which leaves the scene as it was, announces nothing. S19: a layer told of a replacement reads the `SceneLoadInfo` in `OnSceneChanged` and can tell a load from an undo or a restore by its generation, two loads in one sync interval are told once with the later one's info |
 | `test_codecextension` | Serialising a game's own components alongside the engine's, held to the same finite-number guard and snapshot precision as the engine's own |
 | `test_componentfields` | A game component described once - `RegisterDescribedComponent` - and saved, loaded and offered to the inspector from that one list of fields: the round trip, a field a file does not mention keeping its default, one bad value degrading one field, and Add/Remove Component. Also an `EntityRef` field, a reference to another entity by its stable id, which round trips, resolves, and reads as nothing once its target is destroyed |
+| `test_exportpreset` | The export presets file (X5): read strictly, so an unknown or repeated key, a value of the wrong JSON type, a version from a newer engine and every path, size, name and platform rule is refused with the preset and the key named; that writing what was read gives the same bytes; the relative-path rules that keep an output and a clean-up inside the folders they name; the exclude patterns (`*` and `?` stop at `/`, `**` does not, no backtracking blow-up); and that a file that is not there and one that cannot be read are told apart |
 | `test_packaging` | That a packaged folder has a binary, a manifest, and the scene it was asked for |
 | `test_bitmapfont` | The BMFont reader and the glyph quads a string becomes, on fonts the suite writes itself so it runs on any machine, and the refusals a malformed descriptor gets; the text is read as UTF-8 (S13), a malformed byte is U+FFFD by the maximal-subpart rule, held against a second statement of the rule on every edge string, with `SetByteWise(true)` for a single-byte caller |
 | `test_clustergrid` | The froxel grid that lifted the eight-light cap: that a light lands in every cluster it reaches, and where the depth slices fall |

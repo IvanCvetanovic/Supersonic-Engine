@@ -199,6 +199,8 @@ add_engine_test(test_screenoverlay)
 # Pixels in memory: a swapchain readback packed into the PNG's byte order.
 add_engine_test(test_imagepixels)
 add_engine_test(test_gameruntime)
+# Export presets (X5): the file format, the path and pattern rules, and what a preset asks of the packager. CPU only, no device; every case works on text or in a scratch folder of its own.
+add_engine_test(test_exportpreset)
 add_engine_test(test_packaging)
 add_engine_test(test_userdata)
 # SKIP_RETURN_CODE 77: the user-file layer's fault injection needs a way to take the write permission away (becoming `nobody` as root, a chmod otherwise), a resource limit
