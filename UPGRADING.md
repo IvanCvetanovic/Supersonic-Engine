@@ -93,7 +93,7 @@ the pin move and the verification moves them under that hash (rule 5). Entries a
 cards landing on the joined engine, newest group first.
 
 ### `SupersonicEngine --package <dir>`: a package from a command line (`editor/ExportCommand`)    the S33 commits recorded in the tracker row, 24 December 2026
-Level:      Compile (additive: `src/editor/ExportCommand.{hpp,cpp}`, in the editor program's sources), Behaviour (the editor program's command line only: a new flag; `--help` prints its usage too).
+Level:      Compile (additive: `src/editor/ExportCommand.{hpp,cpp}`, compiled into `SupersonicCore`, the library a game links; an archive member nothing references, and only the editor program's `main` references it), Behaviour (the editor program's command line only: a new flag; `--help` prints its usage too).
 Changed:    A line with `--package` packages the project in the working directory (`--preset <name>`, `--package-scene <scene>`) with no window or Vulkan instance, printing one JSON line and exiting 0 packaged, 1 partial or 2 refused. A game's `LaunchOptions` does not know the flag and refuses it as before.
 Affects:    Neither game builds the editor program (read from the engine, not run).
 To do:      Nothing.
@@ -133,7 +133,7 @@ Switch:     none.
 Verified:   `tools/verify-notices.sh` and its selftest; no game suite run. Nothing here says the texts are legally sufficient.
 
 ### Export presets: a new file, a new packager entry point, `File > Export...` (`export_presets.json`, `core/ExportPreset.hpp`, `PackageOptions`, `PackageReport`, `GamePackager::Package`, `UIFonts::ReadTable`)    the X5 commits recorded in the tracker row, 24 December 2026
-Level:      Data (a new, optional file `export_presets.json` and a new file an export writes in its output, `package.manifest.json`), Build (two new editor translation units, `src/editor/ExportRunner.cpp` and `ExportDialog.cpp`, and one in `SupersonicCore`, `src/core/ExportPreset.cpp`; a new suite, `test_exportpreset`), Compile (additive only).
+Level:      Data (a new, optional file `export_presets.json` and a new file an export writes in its output, `package.manifest.json`), Build (three new translation units of `SupersonicCore`, the library a game links: `src/editor/ExportRunner.cpp`, `src/editor/ExportDialog.cpp` and `src/core/ExportPreset.cpp`; a game that runs `SupersonicApp` links the first two, through the editor layer the app holds, as it already linked the packager; a new suite, `test_exportpreset`), Compile (additive only).
 Changed:    A project may describe its exports in `export_presets.json`; *File > Export...* runs one, strictly (refused, with nothing written, when the result would be broken) and removes what the last export of that folder wrote and this one does not. `GamePackager` gains `Package(const PackageOptions&)`; `PackageStandaloneGame` keeps its signature and ships exactly what it shipped. `UIFonts::ReadTable` reads a font table without defining its faces.
 Affects:    No game on this machine (Penumbra and Magic Portals are not here); read from the engine, not run. Nothing that exists changes behaviour: "Package Standalone Game" writes the same folder.
 To do:      Nothing. A game that wants repeatable exports commits an `export_presets.json` (the dialog's "Create default preset" writes a start).
