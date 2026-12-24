@@ -1197,6 +1197,36 @@ static void testAFailedCopyIsPartialAndARetryFinishesIt() {
     cleanup();
 }
 
+// An export that stops at the manifest has written everything before it, and the report says so: the files and their size, which a --package line prints.
+static void testAManifestThatCannotBeWrittenStillListsWhatWasWritten() {
+    cleanup();
+    const fs::path root = makeProject("nomanifest");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const std::set<std::string> everything = listed(GamePackager::Package(optionsFor(root)));
+
+    // A directory where the manifest is to go: the last thing an export writes. Strict into a folder of ours, and plain into a new one.
+    PackageOptions plain = optionsFor(root);
+    plain.strict = false;
+    plain.outputFolder = "plain";
+    for (const PackageOptions& options : {optionsFor(root), plain}) {
+        const fs::path out = root / options.outputFolder;
+        fs::remove(out / "game.manifest");
+        put(out / "game.manifest" / "occupant", "in the way");
+        const PackageReport report = GamePackager::Package(options);
+        CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "game.manifest"), describe(report));
+        std::set<std::string> expected = everything;
+        expected.erase("game.manifest");
+        CHECK_MSG(listed(report) == expected, "every file that was written: " + std::to_string(report.files.size()));
+        std::uint64_t total = 0;
+        for (const PackagedFile& file : report.files) {
+            CHECK_MSG(file.bytes == fs::file_size(out / fs::path(file.path)) && !file.hash.empty(), file.path);
+            total += file.bytes;
+        }
+        CHECK_MSG(total > 0 && report.bytes == total, std::to_string(report.bytes));
+    }
+    cleanup();
+}
+
 static void testTheCleanUpStaysInsideItsOwnFolder() {
     cleanup();
     const fs::path root = makeProject("inside");
@@ -1270,6 +1300,7 @@ static void runTests() {
     testTwoExportsAreByteForByteTheSame();
     testAnExportRemovesWhatTheLastOneWroteAndThisOneDoesNot();
     testAFailedCopyIsPartialAndARetryFinishesIt();
+    testAManifestThatCannotBeWrittenStillListsWhatWasWritten();
     testTheCleanUpStaysInsideItsOwnFolder();
 }
 

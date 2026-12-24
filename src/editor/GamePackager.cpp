@@ -534,7 +534,24 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         note += problem;
         report.notes.push_back(problem.substr(2, problem.size() - 3));
     };
+    // What was written, read back: its size and its hash. On every return past here, an early partial one too (the report's "files" is everything written).
+    const auto inventory = [&] {
+        std::sort(written.begin(), written.end());
+        for (const std::string& path : written) {
+            const fs::path file = out / ExportPathFromUtf8(path);
+            std::error_code sizeError;
+            const std::uintmax_t size = fs::file_size(file, sizeError);
+            const std::uint64_t hash = hashOf(file);
+            if (sizeError || hash == 0) {
+                failed(" (could not read back " + path + ")");
+                continue;
+            }
+            report.files.push_back({path, static_cast<std::uint64_t>(size), hashText(hash)});
+            report.bytes += static_cast<std::uint64_t>(size);
+        }
+    };
     const auto partial = [&](const std::string& message) {
+        inventory();
         report.status = PackageReport::Status::Partial;
         report.message = message;
         report.notes.insert(report.notes.begin(), message);
@@ -603,19 +620,7 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         written.push_back(GameRuntime::kManifestFilename);
     }
 
-    std::sort(written.begin(), written.end());
-    for (const std::string& path : written) {
-        const fs::path file = out / ExportPathFromUtf8(path);
-        std::error_code sizeError;
-        const std::uintmax_t size = fs::file_size(file, sizeError);
-        const std::uint64_t hash = hashOf(file);
-        if (sizeError || hash == 0) {
-            failed(" (could not read back " + path + ")");
-            continue;
-        }
-        report.files.push_back({path, static_cast<std::uint64_t>(size), hashText(hash)});
-        report.bytes += static_cast<std::uint64_t>(size);
-    }
+    inventory();
 
     if (strict && ok && !writeText(out / kPackageManifest, packageManifestText(report.files, true), /*binary=*/true)) {
         failed(" (could not write " + std::string(kPackageManifest) + ")");
