@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
-
 #include <limits>
 #include "core/TransformSystem.hpp"
 #include "core/MaterialSystem.hpp"
@@ -852,6 +851,25 @@ uint64_t RenderSystem::MixSignature(uint64_t signature, const void* data, size_t
         signature *= 1099511628211ull;
     }
     return signature;
+}
+
+uint64_t RenderSystem::DigestPalette(uint64_t signature, const glm::mat4* matrices, size_t count) {
+    // Odd multipliers and rotations, each step one-to-one, so one changed word always changes the answer.
+    constexpr uint64_t kPrimeA = 0x9E3779B185EBCA87ull;
+    constexpr uint64_t kPrimeB = 0xC2B2AE3D27D4EB4Full;
+    static_assert(sizeof(glm::mat4) % sizeof(uint64_t) == 0, "the palette is read in whole words");
+
+    uint64_t hash = (signature ^ static_cast<uint64_t>(count)) * kPrimeA;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(matrices);
+    for (size_t i = 0; i < count * sizeof(glm::mat4); i += sizeof(uint64_t)) {
+        uint64_t word = 0;
+        std::memcpy(&word, bytes + i, sizeof(word));
+        hash ^= std::rotl(word * kPrimeB, 31) * kPrimeA;
+        hash = std::rotl(hash, 27) * kPrimeA + kPrimeB;
+    }
+    hash ^= hash >> 33;
+    hash *= kPrimeB;
+    return hash ^ (hash >> 29);
 }
 
 uint64_t RenderSystem::ShadowPassSignature(const std::vector<ShadowCaster>& casters,

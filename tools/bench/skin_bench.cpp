@@ -3,7 +3,7 @@
 // Not in ctest: a timing has no pass or fail. For N units of J joints it times the median of an odd number of rounds of
 //   evaluate   AnimationSystem::EvaluatePoses (every unit sampled and composed, its bounds widened),
 //   gather     AnimationSystem::GatherPalettes (all of them fit),
-//   seed       RenderSystem::MixSignature over the whole written palette, which is what every shadow pass' signature starts from,
+//   seed       RenderSystem::DigestPalette over the whole written palette, which is what every shadow pass' signature starts from,
 //   passes     RenderSystem::ShadowPassSignature over the N casters for the eighteen depth passes (four cascades, two point cubes of
 //              six faces, two spots), every caster visible to every pass, which is the worst case,
 // and prints a bitwise checksum of the palette bytes and of the eighteen signatures. A repeat must not change it and `--vary` (one
@@ -179,7 +179,7 @@ Result run(uint32_t units, uint32_t joints, uint32_t rounds, bool vary) {
         const std::vector<RenderSystem::ShadowCaster> casters = castersOf(crowd);
 
         start = Clock::now();
-        const uint64_t seed = RenderSystem::MixSignature(kSeed, palette.data(), sizeof(glm::mat4) * result.matrices);
+        const uint64_t seed = RenderSystem::DigestPalette(kSeed, palette.data(), result.matrices);
         seeds.push_back(millisecondsSince(start));
 
         start = Clock::now();

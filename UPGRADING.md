@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK1, step 5 (part): the shadow caches' palette seed is hashed a word at a time (`RenderSystem::DigestPalette`)    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new static function); nothing a run shows changes
+Changed:    Every frame the whole joint palette is folded into the signature that decides which shadow passes to record again. It was a byte-serial FNV; it is now eight bytes at a time, about six times faster (0.11 ms for 9,200 matrices where it was 0.76 ms on the cloud box, `skin_bench`). Which passes are recorded is unchanged: any change of any palette byte still changes every pass' signature. Signature values are held in memory only and were never pinned.
+Affects:    nothing that does not call the function.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_shadowcache` (every byte of a palette turned over once, order and count), `skin_bench`.
+
 ### HK1, step 4: the joint palette holds 8,192 matrices and a game can ask for another number (`GameManifest::skinPaletteMatrices`)    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (a changed default), additive Compile (`core/SkinPalette.hpp`, `VulkanRenderer::kDefaultSkinPaletteMatrices`, a defaulted last argument on the renderer's constructor, `GameManifest::skinPaletteMatrices`)
 Changed:    The palette was 1,024 joint matrices for a frame; it is 8,192 unless `game.manifest` says `"SkinPaletteMatrices": N` (written only when not the default; 0, a missing key or a nonsense value is the default; never under 1,024, never over what the device's storage buffer may hold, and the log says so when the number was changed). A skin past the old 1,024 now animates instead of standing in its bind pose. A game whose skins never passed 1,024 draws the same picture, byte for byte.

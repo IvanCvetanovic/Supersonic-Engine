@@ -722,6 +722,11 @@ public:
     // a stronger hash.
     static uint64_t MixSignature(uint64_t signature, const void* data, size_t bytes);
 
+    // The joint palette in a signature (HK1): eight bytes at a time instead of one, because it is the one thing hashed every frame that grows
+    // with the crowd (8,192 matrices are 512 KiB). Every matrix, its place in the order and how many there are reach the answer; it is a
+    // change detector like the above and nothing else.
+    static uint64_t DigestPalette(uint64_t signature, const glm::mat4* matrices, size_t count);
+
     // Shadow pass for one cascade, cube face or spot.
     //
     // Two pipelines, because the casters want two different things. Almost all

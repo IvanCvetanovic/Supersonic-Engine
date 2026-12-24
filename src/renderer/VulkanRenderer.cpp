@@ -2009,8 +2009,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // bounds - while its shadow changes every frame.
     uint64_t shadowSeed = 1469598103934665603ull;
     if (paletteCount > 0) {
-        shadowSeed = RenderSystem::MixSignature(shadowSeed, m_paletteScratch.data(),
-                                                sizeof(glm::mat4) * paletteCount);
+        shadowSeed = RenderSystem::DigestPalette(shadowSeed, m_paletteScratch.data(), paletteCount);
     }
 
     // And the texture generation, because a cut-out caster's material set is
