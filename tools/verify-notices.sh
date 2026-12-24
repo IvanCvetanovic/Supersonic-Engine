@@ -73,6 +73,13 @@ check() {
     done <"$index"
     [ "${#outputs[@]}" -gt 0 ] || say "licences/index.tsv lists nothing"
 
+    # The lists as text, for `grep -q` to read from a here-string and never from a pipe: grep stops at the first match, and a writer still writing a list longer than a pipe holds
+    # then dies of SIGPIPE, which pipefail turns into "not found" for a line that is there.
+    local listed from named
+    listed="$(printf '%s\n' ${outputs[@]+"${outputs[@]}"})"
+    from="$(printf '%s\n' ${sources[@]+"${sources[@]}"})"
+    named="$(printf '%s\n' ${names[@]+"${names[@]}"})"
+
     local file
     for out in $(printf '%s\n' ${outputs[@]+"${outputs[@]}"} | sort -u); do
         if [ ! -f "$root/licences/$out" ]; then
@@ -85,14 +92,14 @@ check() {
         [ -e "$file" ] || continue
         out="${file##*/}"
         [ "$out" = index.tsv ] && continue
-        printf '%s\n' ${outputs[@]+"${outputs[@]}"} | grep -qxF "$out" || say "licences/$out is not named by the index"
+        grep -qxF "$out" <<<"$listed" || say "licences/$out is not named by the index"
     done
 
     local folder
     for folder in "$root"/third_party/*/; do
         [ -d "$folder" ] || continue
         folder="${folder%/}"; folder="${folder##*/}"
-        printf '%s\n' ${sources[@]+"${sources[@]}"} | grep -q "^third_party/$folder/" || say "third_party/$folder has no line in the index"
+        grep -q "^third_party/$folder/" <<<"$from" || say "third_party/$folder has no line in the index"
     done
 
     local rows
@@ -102,7 +109,7 @@ check() {
     done
     while IFS= read -r name; do
         [ -n "$name" ] || continue
-        printf '%s\n' ${names[@]+"${names[@]}"} | grep -qxF "$name" || say "the table row '$name' has no line in the index"
+        grep -qxF "$name" <<<"$named" || say "the table row '$name' has no line in the index"
     done <<<"$rows"
 
     local path
@@ -188,6 +195,23 @@ expect "a text for no table row" "$tree" "'Somebody', which is no row"
 tree="$(copy range)"
 awk -F'\t' -v OFS='\t' '!done && !/^#/ && NF == 5 && $3 != "-" { $4 = 99999999; done = 1 } { print }' "$ROOT/licences/index.tsv" >"$tree/licences/index.tsv"
 expect "a range past the end of its source" "$tree" "are not lines of"
+
+# The lists the checks read can be longer than a pipe holds (65536 bytes): 500 pieces with 200 character names, all of them in order. A `grep -q` at the end of a pipe stops at the
+# first match, the writer then dies of SIGPIPE, and under pipefail a line that IS there reads as missing.
+tree="$(copy long)"
+long="$(printf 'n%.0s' $(seq 1 200))"
+printf 'x\n' >"$tree/$long.src"
+printf '| [%s](https://example.invalid) | 1 | MIT | long |\n' "$long" >>"$tree/THIRD_PARTY_LICENSES.md"
+printf '\n' >>"$tree/licences/index.tsv"
+for i in $(seq 1 500); do
+    printf '%s\t%s\t-\t-\t%s\n' "$i-$long.txt" "$long.src" "$long" >>"$tree/licences/index.tsv"
+    cp "$tree/$long.src" "$tree/licences/$i-$long.txt"
+done
+if output="$(check "$tree")"; then
+    echo "control held: lists longer than a pipe holds are read whole"
+else
+    echo "CONTROL BROKEN: lists longer than a pipe holds are read short:"; head -n 5 <<<"$output"; broken=1
+fi
 
 tree="$(copy gone)"
 rm "$tree/licences/index.tsv"
