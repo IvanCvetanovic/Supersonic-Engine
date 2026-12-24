@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### `--import-assets` runs only on a command line that parses    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Behaviour (`SupersonicEngine`'s command line only).
+Changed:    The engine used to run the import before it looked at whether the line parsed, so `--import-assets --bogus` imported and exited 0 without a word about `--bogus`. A refused line now prints the error and exits 1 (2 with `--headless` among the arguments) and writes nothing. So `--headless --import-assets` with no `--frames` and no `--replay`, which the parser always refused, is now that usage error.
+Affects:    A script that passed `--import-assets` with another flag the program does not accept, or `--headless --import-assets` alone. Neither game builds the editor program (read from the engine, not run).
+To do:      Remove the word the error names.
+Fallout:    None in the engine.
+Migrator:   none.
+Switch:     none.
+Verified:   `tools/verify-package.sh`, `test_launchoptions`; no game suite run.
+
 ### The third-party notices travel as files: `licences/`, two rows in `THIRD_PARTY_LICENSES.md`, tinygltf's version    the S33 commits recorded in the tracker row, 24 December 2026
 Level:      Build (additive).
 Changed:    New folder `licences/`: the texts of what is compiled into the engine, each held to the lines of its source by `licences/index.tsv` and `tools/verify-notices.sh` (part of `tools/check.sh docs`). `THIRD_PARTY_LICENSES.md` gains the rows "Android NDK" and "MoltenVK", tinygltf's version, and names nlohmann/json, Hedley, the Wayland protocol files and the MinGW headers in its text.

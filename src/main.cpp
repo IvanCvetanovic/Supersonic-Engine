@@ -72,6 +72,14 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
 
+    // A refused line does nothing at all: --import-assets writes into the project, so it is not looked at until the whole line parsed.
+    if (!options.ok) {
+        std::cerr << "[Engine] " << options.error << "\n\n"
+                  << Supersonic::LaunchOptions::Usage();
+        // 2 when --headless is among the arguments, else 1 as ever: a refused headless command line must not read like a diverged replay.
+        return Supersonic::LaunchOptions::UsageErrorExit(argc, argv);
+    }
+
     // Before any window, any Vulkan device and any scene: this writes sidecars
     // and then exits, so a project can be given identities from a script or a
     // build step without a GPU anywhere in sight.
@@ -177,12 +185,6 @@ int main(int argc, char** argv) {
             return EXIT_FAILURE;
         }
         return EXIT_SUCCESS;
-    }
-    if (!options.ok) {
-        std::cerr << "[Engine] " << options.error << "\n\n"
-                  << Supersonic::LaunchOptions::Usage();
-        // 2 when --headless is among the arguments, else 1 as ever: a refused headless command line must not read like a diverged replay.
-        return Supersonic::LaunchOptions::UsageErrorExit(argc, argv);
     }
 
     // `--headless` is the run with no window, device or audio (HU17, C6), and it is decided here, before the log sink opens supersonic.log and before any

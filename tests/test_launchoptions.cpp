@@ -1112,15 +1112,15 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         CHECK_MSG(a.error == b.error, label + ": the message does not depend on the order they were typed in");
     }
 
-    // What is NOT refused: the virtual view's size, the scene, a step, a replay and a record; and --import-assets, which main() tests
-    // first and exits on, so a refusal through `ok` would never be read.
+    // What is NOT refused: the virtual view's size, the scene, a step, a replay and a record; and --import-assets, which main() acts on
+    // for a line that parses and then exits, so nothing beside it is a problem of its own.
     const auto window = parseVector({"--headless", "--scene", "a.scene", "--frames", "5", "--window", "640x360"});
     CHECK_MSG(window.ok, window.error);
     CHECK_MSG(window.windowWidth == 640 && window.windowHeight == 360, "--window WxH is accepted and read: it is the virtual view");
     const auto importing = parseVector({"--headless", "--import-assets", "--scene", "a.scene", "--frames", "5"});
     CHECK_MSG(importing.ok && importing.importAssets, "--import-assets beside it is not refused: " + importing.error);
     const auto importingAlone = parseVector({"--headless", "--import-assets"});
-    CHECK_MSG(importingAlone.importAssets, "and is read even where the rest of the line is refused (main() tests it first)");
+    CHECK_MSG(importingAlone.importAssets, "and is read even where the rest of the line is refused (main() looks at `ok` before it acts on it)");
     CHECK_MSG(importingAlone.error.find("--import-assets") == std::string::npos, "never named as the problem: " + importingAlone.error);
 
     // The refusal is the flag's alone: the same lines without --headless parse as they always did.
