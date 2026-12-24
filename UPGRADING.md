@@ -264,11 +264,11 @@ Verified:   `test_audio` (for every format and fixture the pieces are the whole 
 Level:      Additive (Compile: `AudioLength`, `AudioClip::ProbeLength`, `AudioClipInfo::Declare` / `IsStreamed`).
 Changed:    `AudioClip::ProbeLength` reads frames, rate, channels and loop from a WAV, Ogg, MP3 or FLAC without synthesising its samples, or says it cannot tell. A name declared streamed (`AudioClipInfo::Declare(path, true)`) is measured that way by the length service, so the ledger's first ask costs no whole decode; a file the headers cannot prove is decoded for its length as before. Every other name is decoded as before.
 Affects:    Nothing that does not call `Declare`. Lengths are the decode's own numbers, checked on the fixtures and on damaged copies, with one known exception: an MP3 damaged inside a frame's data with its headers intact can probe a frame or two longer than it decodes (the same on every machine).
-To do:      Nothing. A game that streams a track declares it where it declares its names, before any tick plays it: `AudioClipInfo::Declare("music/theme.ogg", true);`.
+To do:      Nothing. A game that streams a track declares it where it declares its names, before any tick plays it: `AudioClipInfo::Declare("music/theme.ogg", true);`. An Ogg trimmed or joined by stream copy (`ffmpeg -c copy`) is not proven: it is played whole and measured by decoding it. Re-encode it to stream it.
 Fallout:    None.
 Migrator:   none.
 Switch:     not declaring the name.
-Verified:   `test_audio` (every fixture and its cut, extended and doubled copies: the probe equals the whole decode or says it cannot tell; an Ogg with a page missing, a flipped bit, a shifted start, no end or bytes between pages, and a FLAC damaged or lying about its total, are refused) and `test_audiotransport` (a declared long file is not decoded; an unprovable one is). No game suite (neither game is on this box).
+Verified:   `test_audio` (every fixture and its cut, extended and doubled copies: the probe equals the whole decode or says it cannot tell; an Ogg with a page missing, a flipped bit, a shifted start, positions moved as a stream copy moves them, no end or bytes between pages, and a FLAC damaged or lying about its total, are refused) and `test_audiotransport` (a declared long file is not decoded; an unprovable one is). No game suite (neither game is on this box).
 
 ### The engine says what its whole clips take in memory (additive)    HK19 step 1, 24 December 2026
 Level:      Additive (Compile: `AudioStats` gains `clipCount` and `clipBytes`; `DescribeResidentClips(stats)` in `core/AudioEngine.hpp`; `AudioClipInfo::WholeDecodes()`; `audio_bench` prints `decode` rows and takes `--decode <file>`).

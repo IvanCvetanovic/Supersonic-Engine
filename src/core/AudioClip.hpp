@@ -159,7 +159,8 @@ struct AudioClip {
     // THE LENGTH OF A FILE WITHOUT SYNTHESISING ITS SAMPLES (card HK19): for a track that is streamed, which the ledger must measure without
     // decoding it all. True only with exactly the numbers LoadForLength(path) would give (an MP3 through dr_mp3, on every platform). False when
     // the headers cannot prove them, in `error` why: the caller then decodes whole, for the length only. Not proven, among others, are an Ogg
-    // stream with a page missing, damaged or added, one that does not start at sample 0 or does not say where it ends; a FLAC whose STREAMINFO
+    // stream with a page missing, damaged or added, or whose page positions are not what its packets decode to (it does not start at sample 0, it
+    // was trimmed or joined by stream copy, or does not say where it ends; the frames are counted from the packets' block sizes); a FLAC whose STREAMINFO
     // gives no total, a wrong one or whose frames do not add up to it; an MP3 whose frames change format; and anything LoadForLength refuses. One
     // exception is known: an MP3 damaged inside a frame's compressed data, with its frame headers intact, can probe a frame or two longer than it
     // decodes (the probe does not reconstruct the audio, so it cannot see that the decoder would drop a frame); that answer is the same on every

@@ -4109,6 +4109,43 @@ static void testAnOggTheProbeCannotProveIsNotAnswered() {
     }
     CHECK_MSG(!askBothWays(".ogg", shifted).probed, "a stream that starts past zero cannot be probed");
 
+    // Granules that fall short of what the packets decode to: a file trimmed with stream copy (`ffmpeg -ss -c copy`) keeps the packets before the
+    // cut and says their positions are less, stb_vorbis hands out every sample, and the last granule is shorter than the clip. The same for a
+    // stream joined from two or re-numbered part way, whose positions move at a later page, and for pages that move and move back.
+    const auto moveFrom = [&](size_t from, size_t to, int64_t by) {
+        Bytes moved = whole;
+        for (size_t i = from; i < to && i < pages.size(); ++i) {
+            const auto [at, length] = pages[i];
+            const uint64_t granule = oggGranuleAt(moved, at);
+            if (granule == 0 || granule == UINT64_MAX) continue;
+            const uint64_t changed = static_cast<uint64_t>(static_cast<int64_t>(granule) + by);
+            for (int k = 0; k < 8; ++k) moved[at + 6 + static_cast<size_t>(k)] = static_cast<uint8_t>(changed >> (8 * k));
+            setOggPageCrc(moved, at, length);
+        }
+        return moved;
+    };
+    struct Moved {
+        const char* what;
+        size_t from;
+        size_t to;
+        int64_t by;
+        bool longer;   // the whole decode is longer than the last granule says
+    };
+    for (const Moved& m : {Moved{"every position 200 early", 0, pages.size(), -200, true},
+                           Moved{"every position 2000 early", 0, pages.size(), -2000, true},
+                           Moved{"positions 128 early from the eighth page", 7, pages.size(), -128, true},
+                           Moved{"positions 128 late from the eighth page", 7, pages.size(), 128, false},
+                           Moved{"positions of pages 8 to 10 early", 7, 10, -128, false},
+                           Moved{"the last page's position 100 early", pages.size() - 1, pages.size(), -100, false}}) {
+        const Asked a = askBothWays(".ogg", moveFrom(m.from, m.to, m.by));
+        checkTheProbeAgreesOrDeclines(m.what, a, false);
+        if (m.longer) {
+            const uint64_t said = static_cast<uint64_t>(33075 + m.by);
+            CHECK_MSG(a.decoded && a.clip.frames() > said, std::string(m.what) + ": the decode is longer than the file says, or this tests nothing");
+            CHECK_MSG(!a.probed, std::string(m.what) + ": cannot be probed");
+        }
+    }
+
     // One bit of an audio page flipped, and its CRC left wrong.
     Bytes flipped = whole;
     flipped[pages[6].first + pages[6].second - 3] ^= 0x10;

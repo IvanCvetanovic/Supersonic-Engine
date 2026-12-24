@@ -22,3 +22,19 @@
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
+
+#include "core/VorbisShape.hpp"
+
+// Here, and not where it is used, because stb_vorbis's struct is defined only in the file above.
+namespace Supersonic::detail {
+
+VorbisShape ShapeOfVorbis(const stb_vorbis* decoder) {
+    VorbisShape shape;
+    shape.shortBlock = decoder->blocksize_0;
+    shape.longBlock = decoder->blocksize_1;
+    shape.modes = decoder->mode_count;
+    for (int i = 0; i < decoder->mode_count && i < 64; ++i) shape.longMode[i] = decoder->mode_config[i].blockflag;
+    return shape;
+}
+
+} // namespace Supersonic::detail

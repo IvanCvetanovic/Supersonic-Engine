@@ -6295,7 +6295,9 @@ number. A block that finds nothing decoded is silence for that voice, which hold
 
 THE LENGTH of a streamed voice is the file header's word for a FLAC (STREAMINFO; walking the file to check costs what decoding it does, and one that is
 shorter than it says ends where it stops, with a log line) and otherwise what `AudioClip::ProbeLength` proves from the headers and frames without
-decoding the audio, once per file for as long as the file is unchanged. A file it cannot prove is played whole. `ProbeLength` is also what the ledger
+decoding the audio, once per file for as long as the file is unchanged. A file it cannot prove is played whole. For an Ogg that includes one trimmed
+or joined by stream copy (`ffmpeg -c copy`): its pages' positions are not what its packets decode to, and the probe counts the packets' block sizes to
+see it. `ProbeLength` is also what the ledger
 uses for a declared name, so what the simulation sees of a sound does not depend on whether it was streamed.
 
 **The script block (ABI 14.9).** `SupersonicScriptAudio` (`ctx->audio`, the context's thirteenth pointer; `ScriptPluginApi.h`) is the ledger as a plugin sees it:

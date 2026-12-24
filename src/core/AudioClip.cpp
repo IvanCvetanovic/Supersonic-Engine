@@ -3,9 +3,11 @@
 #include "core/DecoderOpenLock.hpp"
 #include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
+#include "core/VorbisShape.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <climits>
 #include <cstring>
@@ -207,17 +209,27 @@ uint32_t oggPageCrc(const uint8_t* page, size_t length) {
     return crc;
 }
 
+// A packet of the stream, as far as the count of its samples needs it: its first two bytes (where the type, the mode and the window flags are), and,
+// for the last packet to end on a page, that page's granule position and whether it is the last page.
+struct OggPacket {
+    uint8_t head[2]{0, 0};
+    bool positioned{false};
+    bool lastPage{false};
+    uint32_t position{0};   // the low 32 bits of the granule position, which is all stb_vorbis keeps
+};
+
 // Whether the bytes are one whole Ogg stream: pages one after another from the first byte to the last, each with a right CRC, one serial number,
 // sequence numbers that count from zero, the first marked as the beginning and the last, and only the last, as the end, and granule positions that
 // never go back. A decoder that walks such a stream reads all of it, so the position of its last page is where it ends. Damage anywhere, a missing
-// page, a cut, bytes before or after: false. `firstPosition` is the position of the first page that has audio (the header pages are at 0).
-bool oggIsWhole(const std::vector<uint8_t>& bytes, uint64_t& firstPosition) {
-    firstPosition = 0;
+// page, a cut, bytes before or after: false. `packets` receives every packet of the stream, the three header ones included.
+bool oggIsWhole(const std::vector<uint8_t>& bytes, std::vector<OggPacket>& packets) {
+    packets.clear();
     size_t at = 0;
     uint32_t serial = 0;
     uint32_t sequence = 0;
     uint64_t granule = 0;
     bool ended = false;
+    bool open = false;   // a packet that goes on into the next page
     while (at < bytes.size()) {
         if (ended || bytes.size() - at < 27 || std::memcmp(bytes.data() + at, "OggS", 4) != 0 || bytes[at + 4] != 0) return false;
         const uint8_t* page = bytes.data() + at;
@@ -232,49 +244,88 @@ bool oggIsWhole(const std::vector<uint8_t>& bytes, uint64_t& firstPosition) {
         if (sequence == 0) serial = pageSerial;
         if (pageSerial != serial || readU32(page + 18) != sequence) return false;
         if (((flags & 0x02u) != 0) != (sequence == 0)) return false;
+        if (((flags & 0x01u) != 0) != open) return false;
         const uint64_t position = static_cast<uint64_t>(readU32(page + 6)) | (static_cast<uint64_t>(readU32(page + 10)) << 32);
         if (position != UINT64_MAX) {
             if (position < granule) return false;
             granule = position;
-            if (firstPosition == 0) firstPosition = position;
         }
         ended = (flags & 0x04u) != 0;
+        size_t data = 27 + segments;
+        size_t lastEnded = SIZE_MAX;   // the last packet of this page to end on it, which is the one the page's position names
+        for (size_t i = 0; i < segments; ++i) {
+            const size_t size = page[27 + i];
+            if (!open) {
+                OggPacket packet;
+                if (size > 0) packet.head[0] = page[data];
+                if (size > 1) packet.head[1] = page[data + 1];
+                packets.push_back(packet);
+            }
+            open = size == 255;
+            if (!open) lastEnded = packets.size() - 1;
+            data += size;
+        }
+        if (position != UINT64_MAX && lastEnded != SIZE_MAX) {
+            packets[lastEnded].positioned = true;
+            packets[lastEnded].lastPage = ended;
+            packets[lastEnded].position = static_cast<uint32_t>(position);
+        }
         ++sequence;
         at += length;
     }
-    return ended;
+    return ended && !open;
 }
 
-// The most samples that check decodes: more than one page can hold.
-constexpr long long kVorbisStartCheckSamples = 1 << 21;
-
-// The length of a whole Vorbis stream: the position its last page names, which is its length only if the stream starts at sample zero. That is
-// checked by decoding the start of the stream, past the first page that has audio, and comparing the position the decoder reports with what it
-// has handed out: a decoder counts from zero until the first page position corrects it, so a stream cut out of a longer one shows a jump there.
-// It may be ahead by what the decoder is still holding (at most half a long block), never by more, and never behind.
-bool vorbisLength(stb_vorbis* decoder, uint64_t firstPosition, uint64_t& frames) {
-    const stb_vorbis_info info = stb_vorbis_get_info(decoder);
-    long long handedOut = 0;
-    bool checked = false;
-    while (handedOut < kVorbisStartCheckSamples) {
-        int channels = 0;
-        float** output = nullptr;
-        const int samples = stb_vorbis_get_frame_float(decoder, &channels, &output);
-        if (samples <= 0) break;
-        handedOut += samples;
-        const int position = stb_vorbis_get_sample_offset(decoder);
-        if (position >= 0) {
-            const long long ahead = static_cast<long long>(position) - handedOut;
-            if (ahead < 0 || ahead > info.max_frame_size) return false;
-            checked = true;
+// The frames stb_vorbis's whole decode hands out for these packets, worked out from their block sizes alone (no audio is decoded), or false when
+// a page's position is not what its packets decode to. That is a stream cut out of a longer one by stream copy, or joined from two, or re-numbered
+// part way: stb_vorbis moves its idea of where it is to each page's position and hands out every sample all the same, so the last page's position
+// is not the length of the clip (and a seek, which goes by positions, would land elsewhere). Mirrors vorbis_decode_initial,
+// vorbis_decode_packet_rest and vorbis_finish_frame of the vendored stb_vorbis 1.22, the last page's cut of its final block included.
+bool vorbisFrames(const std::vector<OggPacket>& packets, const detail::VorbisShape& shape, uint64_t& frames) {
+    frames = 0;
+    if (shape.modes < 1 || shape.modes > 64) return false;
+    const int modeBits = static_cast<int>(std::bit_width(static_cast<unsigned int>(shape.modes - 1)));
+    uint32_t location = 0;   // stb's current_loc: unsigned, and below zero (wrapped) before the first block, as stb's is
+    int deferred = 0;        // what stb still has to drop from the start of the next block
+    bool first = true;
+    constexpr size_t kHeaderPackets = 3;
+    for (size_t i = kHeaderPackets; i < packets.size(); ++i) {
+        const OggPacket& packet = packets[i];
+        const uint32_t bits = static_cast<uint32_t>(packet.head[0]) | (static_cast<uint32_t>(packet.head[1]) << 8);
+        if ((bits & 1u) != 0) continue;   // not an audio packet: stb skips it
+        const uint32_t mode = (bits >> 1) & ((1u << modeBits) - 1u);
+        if (mode >= static_cast<uint32_t>(shape.modes)) return false;
+        const bool isLong = shape.longMode[mode] != 0;
+        const int n = isLong ? shape.longBlock : shape.shortBlock;
+        const bool previousLong = isLong && ((bits >> (1 + modeBits)) & 1u) != 0;
+        const bool nextLong = isLong && ((bits >> (2 + modeBits)) & 1u) != 0;
+        const int half = n / 2;
+        int left = (isLong && !previousLong) ? (n - shape.shortBlock) / 4 : 0;
+        const int right = (isLong && !nextLong) ? (3 * n - shape.shortBlock) / 4 : half;
+        const int rightEnd = (isLong && !nextLong) ? (3 * n + shape.shortBlock) / 4 : n;
+        if (first) {
+            location = 0u - static_cast<uint32_t>(half);
+            deferred = n - rightEnd;
+        } else if (deferred != 0) {
+            if (deferred >= right - left) {
+                deferred -= right - left;
+                left = right;
+            } else {
+                left += deferred;
+                deferred = 0;
+            }
         }
-        if (static_cast<uint64_t>(handedOut) > firstPosition) break;
+        int handed = right - left;
+        if (packet.positioned && packet.lastPage && packet.position < location + static_cast<uint32_t>(rightEnd - left)) {
+            handed = packet.position < location ? 0 : std::min(handed, static_cast<int>(packet.position - location));
+        } else {
+            if (packet.positioned && packet.position - static_cast<uint32_t>(half - left) != location) return false;
+            location += static_cast<uint32_t>(right - left);
+        }
+        if (!first) frames += static_cast<uint64_t>(handed);
+        first = false;
     }
-    if (!checked) return false;
-    const unsigned int length = stb_vorbis_stream_length_in_samples(decoder);
-    if (length == 0 || length == 0xFFFFFFFFu) return false;
-    frames = length;
-    return true;
+    return !first;
 }
 
 } // namespace
@@ -312,8 +363,8 @@ bool AudioClip::ProbeLength(const std::string& path, AudioLength& out, std::stri
         return true;
     }
 
-    uint64_t firstPosition = 0;
-    if (!oggIsWhole(bytes, firstPosition)) {
+    std::vector<OggPacket> packets;
+    if (!oggIsWhole(bytes, packets)) {
         error = path + " is not a whole Ogg stream (a page is missing, damaged or added, or the end is not marked)";
         return false;
     }
@@ -332,10 +383,14 @@ bool AudioClip::ProbeLength(const std::string& path, AudioLength& out, std::stri
         error = path + " has unsupported channel count " + std::to_string(info.channels);
         return false;
     }
-    if (!vorbisLength(decoder.get(), firstPosition, out.frames)) {
-        error = path + " does not say its length in a way that can be trusted (it does not start at sample zero, or does not end where its last page says)";
+    const unsigned int length = stb_vorbis_stream_length_in_samples(decoder.get());
+    uint64_t decoded = 0;
+    if (length == 0 || length == 0xFFFFFFFFu || !vorbisFrames(packets, detail::ShapeOfVorbis(decoder.get()), decoded) || decoded != length) {
+        error = path + " does not say its length in a way that can be trusted (its pages' positions are not what its packets decode to: it does not "
+                       "start at sample zero, it was trimmed or joined without re-encoding, or it does not end where its last page says)";
         return false;
     }
+    out.frames = length;
     out.channels = static_cast<uint16_t>(info.channels);
     out.sampleRate = info.sample_rate;
     const stb_vorbis_comment comments = stb_vorbis_get_comment(decoder.get());
