@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A duck rule: one group steps back while another sounds (additive; no rule is set)    HK17 step 2, 24 December 2026
+Level:      Additive (Compile: `AudioDuckRule`, `AudioDuckLimits`, `AudioEngine::SetDuck` / `ClearDuck` / `GetDuck`, and the same on `AudioMixer`).
+Changed:    A game may set up to four rules: while any voice of the sidechain group is sounding, the target group (Master ducks everything) is turned down to a depth with an attack, a hold and a release, by the mixer. Its factor is beside the group's gain, so `GetGroupGain` still answers the game's number and a settings store (S20) never persists a duck. It is presence, not loudness: a voice counts when it is playing, unpaused, not silenced by the voice cap, above volume 0.001 and in a group not at 0. The decision is made once a block: a sidechain that starts at once ducks from its first frame, a delayed one from the start of the block its first frame falls in (up to one device period early, never late), and the hold is counted from the block start after it stops (so a release can begin up to a period late). Not on the audio ledger, not in the state hash, not cleared by a scene load.
+Affects:    Nothing that does not call `SetDuck`: with no rule every sample is what it was (`audio_bench`'s checksum, and `test_mixer`'s exact cases). Neither game sets one.
+To do:      Nothing. A game whose speech needs room over its music: `engine.SetDuck(0, rule)` once, with `rule.sidechain = AudioGroups::Voice` and `rule.target = AudioGroups::Music` (the defaults). A game that ducks by hand with `SetGroupGain` and the finished event (S10, S11) can drop that code.
+Fallout:    None.
+Migrator:   none.
+Switch:     none needed; no rule is the old mixer.
+Verified:   `test_mixer` and `test_audiospatial` (the gains against formulas in the tests, bit-identical across block splits). No game suite (neither game is on this box). Not listened to: the owner's laptops (docs/planning/2026-12-05-local-testing-queue.md, Wave 6).
+
 ### The mixer counts what it cuts (additive)    HK17 step 1, 24 December 2026
 Level:      Additive (Compile: `AudioStats` gains `clippedSamples`, `nanSamples` and `peakBeforeClamp`; `DescribeClipping(stats)` in `core/AudioEngine.hpp`; the `audio_bench` target in the benchmarks).
 Changed:    `AudioEngine::GetStats()` answers how many output samples the mix's last stage has cut at [-1, 1] (and how many were not numbers), and the largest |sample| it was given. A run that cut any says so once in the log when the engine is torn down ("The mix went past full scale: ... sample(s) cut, peak ..."). No sample is different.

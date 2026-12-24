@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "core/AudioClip.hpp"
@@ -194,6 +195,21 @@ public:
     void SetGroupGain(uint8_t group, float gain, float seconds);
     size_t TakeEvents(std::vector<AudioEvent>& out);
 
+    // ---- DUCKING (card HK17) -------------------------------------------------------------------------------------
+    //
+    // Up to AudioDuckLimits::kRules rules (see AudioDuckRule), each in a slot. SetDuck is false, and changes nothing, for a slot or a group
+    // that does not exist and for a NaN depth. ClearDuck lets the target back up over the rule's own release.
+    //
+    // THE DECISION IS MADE ONCE A BLOCK, at the top of Mix, before any voice is mixed; the ramps it starts are frame-exact. A voice can only
+    // enter the mixer between blocks, so a sidechain that starts at once ducks from its own first frame; a DELAYED one ducks from the start
+    // of the block its first frame falls in (up to one block early, never late). One that stops is seen at the next block start, and the
+    // hold and the release are counted from there, so they begin up to a block late. Two rules on one target take the deeper (smaller)
+    // factor; a rise is made over the release of the rule that had taken it that far down.
+    bool SetDuck(uint32_t slot, const AudioDuckRule& rule);
+    void ClearDuck(uint32_t slot);
+    // The rule in the slot (depth clamped, a bad time 0), or nothing.
+    std::optional<AudioDuckRule> GetDuck(uint32_t slot) const;
+
     // ---- WHAT A DEBUG PANEL READS (S34) ----------------------------------------------------------------------------
     //
     // A copy of the meters, the mix time, the groups and the voices, WITHOUT waiting for the audio thread: false, with `out` left as it
@@ -325,13 +341,19 @@ private:
     Voice* find(VoiceId id);
     const Voice* find(VoiceId id) const;
 
-    // The gain a group slot contributes `p` frames into the block being rendered, times Master's.
+    // The gain a group slot contributes `p` frames into the block being rendered, times Master's, each with its duck.
     float chainAt(uint8_t group, uint32_t p) const;
     // The same for the group's pause ramp (Master's too), and whether it is frozen by then: settled at zero.
     float pauseChainAt(uint8_t group, uint32_t p) const;
     bool groupFrozenAt(uint8_t group, uint32_t p) const;
 
     void mixVoice(Voice& voice, float* out, size_t frames);
+
+    // --- ducking (HK17); both called with the mutex held, before the voices of a block are mixed ---
+    // Whether any voice of `group` is sounding in the block of `frames` frames about to be rendered (AudioDuckRule says what that is).
+    bool sidechainSounds(uint8_t group, size_t frames) const;
+    // Decides every rule for the block, and retargets the duck ramps of the groups they turn down or let back up.
+    void applyDucking(size_t frames);
 
     // --- the voice cap; every one of these is called with the mutex held ---
     // Volume times group times Master, as targets (not where a ramp has got to): what the ranking is made of.
@@ -369,6 +391,21 @@ private:
 
     Ramp m_groups[AudioGroups::kSlots];   // all 1.0, settled
     Ramp m_groupPause[AudioGroups::kSlots];   // all 1.0 (playing), settled; 0 is paused
+
+    // The duck rules (HK17), and one factor a group beside its gain: 1.0, settled, for a group no rule has turned down.
+    struct DuckSlot {
+        bool set{false};
+        AudioDuckRule rule;               // as GetDuck answers it
+        uint32_t attackFrames{kRampFrames};
+        uint32_t releaseFrames{kRampFrames};
+        uint64_t holdFrames{0};
+        bool engaged{false};              // its sidechain is sounding, or has been silent for less than the hold
+        bool silent{false};               // engaged and no longer sounding: the hold is running
+        uint64_t silentSince{0};          // m_framesRendered at the first block start it was not sounding
+    };
+    DuckSlot m_ducks[AudioDuckLimits::kRules];
+    Ramp m_groupDuck[AudioGroups::kSlots];
+    uint32_t m_duckRelease[AudioGroups::kSlots]{};   // the release of the rule that took the group as far down as it is
     uint64_t m_framesRendered{0};
 
     uint32_t m_maxAudible{AudioVoiceLimits::kDefaultAudible};

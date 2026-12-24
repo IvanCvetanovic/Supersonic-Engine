@@ -105,6 +105,30 @@ constexpr uint32_t kCeiling = 256;         // voices of every kind, silent ones 
 constexpr uint32_t kEventQueue = 256;      // AudioEvents waiting for PollEvents; past it the OLDEST is dropped and counted
 } // namespace AudioVoiceLimits
 
+// ---- DUCKING (card HK17) ----
+//
+// One rule of the mixer's: while any voice of the `sidechain` group is SOUNDING, the `target` group is turned down to `gain`, getting
+// there in `attackSeconds`; when nothing of the sidechain has sounded for `holdSeconds` it comes back over `releaseSeconds`. The target's
+// duck is a factor of its own beside its group gain, so GetGroupGain still answers the game's number and nothing a game stores (S20) ever
+// holds a duck. Master as a target ducks everything, the sidechain included. It is keyed on the voice being there, never on how loud it
+// is, and it is engine configuration: not on the audio ledger, not in the state hash, and a scene load does not clear it.
+//
+// A voice is sounding when it has not finished, was not taken by the voice cap and is not held silent by it, is not paused (its own, its
+// group's or Master's), has started or starts within the block being mixed, has a volume above kPresentVolume (a fade's target counts,
+// so a line fading in from silence is there), and its group (and Master) is not set to 0.
+struct AudioDuckRule {
+    uint8_t sidechain{AudioGroups::Voice};
+    uint8_t target{AudioGroups::Music};
+    float gain{0.35f};             // the depth, clamped to [0, 1]; a NaN refuses the whole rule
+    float attackSeconds{0.1f};     // 0, negative or NaN is the usual 128-frame ramp: a gain does not step
+    float holdSeconds{0.3f};       // negative or NaN is 0
+    float releaseSeconds{0.8f};    // as attackSeconds
+};
+namespace AudioDuckLimits {
+constexpr uint32_t kRules = 4;                // the slots AudioEngine::SetDuck writes
+constexpr float kPresentVolume = 0.001f;      // a voice at or below this is not sounding, for a duck
+} // namespace AudioDuckLimits
+
 // ---- WHAT THE MIXER SAYS ABOUT ITSELF (S34) ----
 //
 // Diagnostics only: nothing here is read back into a sample, and nothing of it is state a replay or a hash sees. It is filled from what the

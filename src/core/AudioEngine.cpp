@@ -1119,6 +1119,18 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayP
     return id;
 }
 
+bool AudioEngine::SetDuck(uint32_t slot, const AudioDuckRule& rule) {
+    return m_mixer && m_mixer->SetDuck(slot, rule);
+}
+
+void AudioEngine::ClearDuck(uint32_t slot) {
+    if (m_mixer) m_mixer->ClearDuck(slot);
+}
+
+std::optional<AudioDuckRule> AudioEngine::GetDuck(uint32_t slot) const {
+    return m_mixer ? m_mixer->GetDuck(slot) : std::nullopt;
+}
+
 void AudioEngine::SetMaxVoices(uint32_t maxAudible) {
     if (m_mixer) m_mixer->SetMaxVoices(maxAudible);
 }

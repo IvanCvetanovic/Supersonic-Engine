@@ -59,6 +59,7 @@ AudioMixer::AudioMixer(uint32_t outputSampleRate, uint16_t outputChannels)
       m_clock(&steadyNanos) {
     for (Ramp& group : m_groups) group.setNow(1.0f);
     for (Ramp& pause : m_groupPause) pause.setNow(1.0f);
+    for (Ramp& duck : m_groupDuck) duck.setNow(1.0f);
 }
 
 float AudioMixer::sampleAt(const AudioClip& clip, size_t frame, uint16_t channel) {
@@ -722,10 +723,14 @@ void AudioMixer::SetGroupGain(uint8_t group, float gain, float seconds) {
 }
 
 float AudioMixer::chainAt(uint8_t group, uint32_t p) const {
-    const float master = m_groups[AudioGroups::Master].at(m_groups[AudioGroups::Master].pos + p);
+    // A group's gain times its duck. With no rule the duck is exactly 1.0f, and x * 1.0f is x for every float.
+    const auto gainOf = [this, p](uint8_t slot) {
+        return m_groups[slot].at(m_groups[slot].pos + p) * m_groupDuck[slot].at(m_groupDuck[slot].pos + p);
+    };
+    const float master = gainOf(AudioGroups::Master);
     // Master is a group like the others, and a voice in it is scaled by it once.
     if (group == AudioGroups::Master) return master;
-    return m_groups[group].at(m_groups[group].pos + p) * master;
+    return gainOf(group) * master;
 }
 
 float AudioMixer::pauseChainAt(uint8_t group, uint32_t p) const {
@@ -760,7 +765,8 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     // for a voice the cap took from, which fades out silently under it: that one takes the slow path and finds its pause gain zero.)
     const auto playing = [](const Ramp& ramp) { return ramp.settled() && ramp.to == 1.0f; };
     const bool pausesOpen = playing(voice.pause) && playing(pauseMaster) && (voice.group == AudioGroups::Master || playing(pauseOwn));
-    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled() && pausesOpen;
+    const bool ducksSettled = m_groupDuck[AudioGroups::Master].settled() && (voice.group == AudioGroups::Master || m_groupDuck[voice.group].settled());
+    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled()) && voice.swap.settled() && pausesOpen && ducksSettled;
     const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled() && voice.cap.settled();
     const bool silent = groupsSettled && voiceSettled && !voice.fade.active &&
                         (voice.cap.to == 0.0f || voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);
@@ -856,6 +862,98 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     if (progressed) voice.mixed = true;
 }
 
+// ---- DUCKING (HK17) ----
+
+bool AudioMixer::SetDuck(uint32_t slot, const AudioDuckRule& rule) {
+    if (slot >= AudioDuckLimits::kRules || rule.sidechain >= AudioGroups::kSlots || rule.target >= AudioGroups::kSlots ||
+        std::isnan(rule.gain)) {
+        return false;
+    }
+    // A negative or NaN time is none: the comparison is false for both.
+    const auto time = [](float seconds) { return seconds > 0.0f ? seconds : 0.0f; };
+    AudioDuckRule stored = rule;
+    stored.gain = std::clamp(rule.gain, 0.0f, 1.0f);
+    stored.attackSeconds = time(rule.attackSeconds);
+    stored.holdSeconds = time(rule.holdSeconds);
+    stored.releaseSeconds = time(rule.releaseSeconds);
+    // No time is the usual 128-frame ramp, as for SetGroupGain: a gain does not step.
+    const auto rampFrames = [this](float seconds) {
+        return seconds > 0.0f ? std::max<uint32_t>(rampFramesOf(static_cast<double>(seconds), m_outputSampleRate), 1u) : kRampFrames;
+    };
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    DuckSlot& duck = m_ducks[slot];
+    // A rule that now listens to another group starts from silence: the old one's voices are not what holds it down.
+    if (!duck.set || duck.rule.sidechain != stored.sidechain) {
+        duck.engaged = false;
+        duck.silent = false;
+    }
+    duck.set = true;
+    duck.rule = stored;
+    duck.attackFrames = rampFrames(stored.attackSeconds);
+    duck.releaseFrames = rampFrames(stored.releaseSeconds);
+    duck.holdFrames = outputFramesOf(static_cast<double>(stored.holdSeconds), m_outputSampleRate);
+    return true;
+}
+
+void AudioMixer::ClearDuck(uint32_t slot) {
+    if (slot >= AudioDuckLimits::kRules) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_ducks[slot] = DuckSlot{};
+}
+
+std::optional<AudioDuckRule> AudioMixer::GetDuck(uint32_t slot) const {
+    if (slot >= AudioDuckLimits::kRules) return std::nullopt;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_ducks[slot].set) return std::nullopt;
+    return m_ducks[slot].rule;
+}
+
+bool AudioMixer::sidechainSounds(uint8_t group, size_t frames) const {
+    // A group turned to 0, or Master at 0, is not heard, and a paused one is not sounding.
+    const float gain = m_groups[AudioGroups::Master].to * (group == AudioGroups::Master ? 1.0f : m_groups[group].to);
+    if (!(gain > 0.0f) || m_groupPause[AudioGroups::Master].to == 0.0f || m_groupPause[group].to == 0.0f) return false;
+    for (const Voice& voice : m_voices) {
+        if (voice.group != group || voice.finished || voice.dying || voice.capHeld) continue;
+        // A delayed voice is there when its first frame falls inside this block.
+        if (voice.pause.to == 0.0f || voice.delayLeft >= frames) continue;
+        const float level = voice.fade.active ? std::max(voice.volume.to, voice.fade.to) : voice.volume.to;
+        if (level > AudioDuckLimits::kPresentVolume) return true;
+    }
+    return false;
+}
+
+void AudioMixer::applyDucking(size_t frames) {
+    for (DuckSlot& duck : m_ducks) {
+        if (!duck.set) continue;
+        if (sidechainSounds(duck.rule.sidechain, frames)) {
+            duck.engaged = true;
+            duck.silent = false;
+        } else if (duck.engaged) {
+            if (!duck.silent) {
+                duck.silent = true;
+                duck.silentSince = m_framesRendered;
+            }
+            if (m_framesRendered - duck.silentSince >= duck.holdFrames) duck.engaged = false;
+        }
+    }
+    for (size_t group = 0; group < AudioGroups::kSlots; ++group) {
+        // Two rules on one group take the deeper factor.
+        float wanted = 1.0f;
+        const DuckSlot* deepest = nullptr;
+        for (const DuckSlot& duck : m_ducks) {
+            if (duck.set && duck.engaged && duck.rule.target == group && duck.rule.gain < wanted) {
+                wanted = duck.rule.gain;
+                deepest = &duck;
+            }
+        }
+        // Down over the attack of the rule that asks for it; up over the release of the rule that had taken it there.
+        Ramp& ramp = m_groupDuck[group];
+        if (wanted != ramp.to) ramp.retarget(wanted, wanted < ramp.to ? deepest->attackFrames : m_duckRelease[group]);
+        if (deepest) m_duckRelease[group] = deepest->releaseFrames;
+    }
+}
+
 bool AudioMixer::TrySnapshot(AudioMixerSnapshot& out) const {
     // The room is made before the lock is tried: an allocation while it is held is time the audio thread may be waiting for. The ceiling
     // counts exactly the voices listed below (not finished, not dying), so it is the most rows there can be.
@@ -948,6 +1046,9 @@ void AudioMixer::Mix(float* out, size_t frames) {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_blockProbe) m_blockProbe();
 
+    // Once a block, before a voice is mixed: what each duck rule's sidechain is doing now (HK17).
+    applyDucking(frames);
+
     // In id order, so the float sum does not depend on the order voices came and went in.
     for (Voice& voice : m_voices) {
         if (voice.finished) continue;
@@ -961,6 +1062,7 @@ void AudioMixer::Mix(float* out, size_t frames) {
     // The groups' ramps move by the frames this call rendered, once, whatever the voices did.
     for (Ramp& group : m_groups) group.advance(frames);
     for (Ramp& pause : m_groupPause) pause.advance(frames);
+    for (Ramp& duck : m_groupDuck) duck.advance(frames);
     m_framesRendered += frames;
 
     if (m_voices.empty()) {

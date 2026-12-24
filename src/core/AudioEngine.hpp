@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -191,6 +192,14 @@ public:
     void SetGroupGain(uint8_t group, float gain);
     // The gain a group was set to (not the point a ramp has reached): 1.0 until set, 0 for a slot that does not exist.
     float GetGroupGain(uint8_t group) const override;
+
+    // DUCKING (card HK17): the mixer turns one group down while another is sounding, by itself (see AudioDuckRule and AudioMixer::SetDuck,
+    // which says when the decision is made). Up to AudioDuckLimits::kRules rules, one a slot. These are engine settings, not the scene's:
+    // a scene load does not clear them. SetDuck is false for a slot or group that does not exist, a NaN depth, and an engine with no device;
+    // GetDuck is what is set, or nothing.
+    bool SetDuck(uint32_t slot, const AudioDuckRule& rule);
+    void ClearDuck(uint32_t slot);
+    std::optional<AudioDuckRule> GetDuck(uint32_t slot) const;
 
     void Stop(VoiceId voice) override;
 

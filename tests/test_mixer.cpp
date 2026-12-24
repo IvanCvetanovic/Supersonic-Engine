@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <limits>
 #include <memory>
@@ -2400,6 +2402,368 @@ static void testExactlyFullScaleIsNotAnOverAndNotANumberIsCountedApart() {
     CHECK_EQ(overflowing.Stats().nanSamples, uint64_t{0});
 }
 
+// ---- DUCKING (card HK17, step 2) ------------------------------------------------------------------------------
+//
+// Music at 0.5 in the Music group and speech at 0.2 in the Voice group, both constant float clips on a MONO mixer (so no pan), with every
+// group gain 1: a frame is 0.5 * duck(frame) + 0.2 while the speech sounds, where duck is computed HERE as a straight line. The rule:
+// depth 0.35, attack 480 frames, hold 960, release 1920.
+
+constexpr float kMusic = 0.5f;
+constexpr float kSpeech = 0.2f;
+constexpr float kDepth = 0.35f;
+constexpr uint32_t kAttack = 480, kHold = 960, kRelease = 1920;
+
+AudioDuckRule musicUnderVoice() {
+    AudioDuckRule rule;
+    rule.sidechain = AudioGroups::Voice;
+    rule.target = AudioGroups::Music;
+    rule.gain = kDepth;
+    rule.attackSeconds = 0.01f;    // 480 frames at 48 kHz
+    rule.holdSeconds = 0.02f;      // 960
+    rule.releaseSeconds = 0.04f;   // 1920
+    return rule;
+}
+
+AudioPlayParams inGroup(uint8_t group, bool loop = false, float volume = 1.0f) {
+    AudioPlayParams params;
+    params.group = group;
+    params.loop = loop;
+    params.volume = volume;
+    return params;
+}
+
+// A straight line from `from` to `to` over `length` frames, `frame` frames in.
+float line(float from, float to, uint32_t frame, uint32_t length) {
+    return frame >= length ? to : from + (to - from) * (static_cast<float>(frame) / static_cast<float>(length));
+}
+
+const AudioClip& musicClip() {
+    static const AudioClip clip = floatClip(std::vector<float>(100000, kMusic));
+    return clip;
+}
+const AudioClip& speechClip(size_t frames) {
+    static std::map<size_t, AudioClip> clips;
+    auto it = clips.find(frames);
+    if (it == clips.end()) it = clips.emplace(frames, floatClip(std::vector<float>(frames, kSpeech))).first;
+    return it->second;
+}
+
+// Renders `frames` more into `out` (mono), in the blocks given, cycled; the last block is cut to fit, so every call ends on a block boundary.
+void renderOnto(AudioMixer& mixer, std::vector<float>& out, size_t frames, const std::vector<size_t>& blocks) {
+    const std::vector<float> more = render(mixer, frames, blocks, 1);
+    out.insert(out.end(), more.begin(), more.end());
+}
+
+// The speech line of 2000 frames starting at frame 4096, then silence: the whole timeline, segment by segment, so that the moments the
+// decisions are made at (the line's start, its end, the hold's end) are block boundaries in every split.
+std::vector<float> speechOverMusic(const std::vector<size_t>& blocks) {
+    AudioMixer mixer(48000, 1);
+    CHECK(mixer.SetDuck(0, musicUnderVoice()));
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 4096, blocks);
+    mixer.Add(speechClip(2000), inGroup(AudioGroups::Voice));
+    renderOnto(mixer, out, 2000, blocks);
+    renderOnto(mixer, out, kHold, blocks);
+    renderOnto(mixer, out, kRelease + 1000, blocks);
+    return out;
+}
+
+static void testTheMusicStepsBackForSpeechAndReturns() {
+    const std::vector<float> out = speechOverMusic({1024});
+    float worst = 0.0f;
+    size_t wrongAt = 0;
+    for (size_t f = 0; f < out.size(); ++f) {
+        float want = kMusic;
+        if (f >= 4096 && f < 6096) want = kMusic * line(1.0f, kDepth, static_cast<uint32_t>(f - 4096), kAttack) + kSpeech;
+        else if (f >= 6096 && f < 6096 + kHold) want = kMusic * kDepth;
+        else if (f >= 6096 + kHold) want = kMusic * line(kDepth, 1.0f, static_cast<uint32_t>(f - 6096 - kHold), kRelease);
+        const float error = std::abs(out[f] - want);
+        if (error > worst) { worst = error; wrongAt = f; }
+    }
+    CHECK_MSG(worst <= 1e-6f, "the duck, hold and release follow the formula: worst " + std::to_string(worst) + " at frame " + std::to_string(wrongAt));
+    for (const std::vector<size_t>& blocks : {std::vector<size_t>{1}, std::vector<size_t>{4096}, std::vector<size_t>{333, 7, 64}}) {
+        CHECK_MSG(sameBits(speechOverMusic(blocks), out), "the same bits whatever the blocks, first block " + std::to_string(blocks[0]));
+    }
+}
+
+// A voice can only enter the mixer between blocks (Add waits for the block being mixed), so a sidechain that starts at once ducks from its own
+// first frame. A DELAYED one is seen by the block its first frame falls in: ducked from that block's start, up to a block early and never late.
+static void testADelayedSpeechLineDucksNoLaterThanItsFirstFrame() {
+    const auto run = [](size_t block) {
+        AudioMixer mixer(48000, 1);
+        mixer.SetDuck(0, musicUnderVoice());
+        mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+        AudioPlayParams speech = inGroup(AudioGroups::Voice);
+        speech.startDelaySeconds = 1000.0f / 48000.0f;
+        mixer.Add(speechClip(4000), speech);
+        return render(mixer, 3000, {block}, 1);
+    };
+    const std::vector<float> exact = run(1);
+    CHECK_MSG(exact[999] == kMusic, "frame by frame, nothing is ducked before the speech");
+    CHECK_MSG(std::abs(exact[1000] - (kMusic + kSpeech)) <= 1e-6f, "the duck starts on the speech's first frame (at its ramp's start)");
+    CHECK_MSG(std::abs(exact[1480] - (kMusic * kDepth + kSpeech)) <= 1e-6f, "and is at its depth 480 frames later");
+    const std::vector<float> wide = run(4096);
+    CHECK_MSG(std::abs(wide[500] - kMusic * line(1.0f, kDepth, 500, kAttack)) <= 1e-6f, "in one block the duck starts at the block's start, before the speech");
+    CHECK_MSG(std::abs(wide[1000] - (kMusic * kDepth + kSpeech)) <= 1e-6f, "and is never late");
+    const std::vector<float> odd = run(300);
+    // The block [900, 1200) holds frame 1000: the duck starts at 900.
+    CHECK_MSG(odd[899] == kMusic && std::abs(odd[1000] - (kMusic * line(1.0f, kDepth, 100, kAttack) + kSpeech)) <= 1e-6f,
+              "in blocks of 300 it starts at the block's start, 900");
+}
+
+// The release is decided at a block start too: a line that ends inside a block is held from the next block start on.
+static void testTheHoldIsCountedFromTheNextBlockStart() {
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, musicUnderVoice());
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(1500), inGroup(AudioGroups::Voice));
+    const std::vector<float> out = render(mixer, 8000, {1000}, 1);
+    // The line ends at frame 1500; the next block start is 2000, so the release begins at the first block start >= 2000 + 960, 3000.
+    CHECK_MSG(out[2999] == kMusic * kDepth, "held until the block at 3000");
+    CHECK_MSG(out[3001] > kMusic * kDepth, "and releasing from there");
+}
+
+static void testTwoLinesInsideTheHoldNeverLetTheMusicRise() {
+    AudioMixer mixer(48000, 1);
+    AudioDuckRule rule = musicUnderVoice();
+    rule.holdSeconds = 0.3f;   // 14400 frames
+    mixer.SetDuck(0, rule);
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(4000), inGroup(AudioGroups::Voice));
+    AudioPlayParams second = inGroup(AudioGroups::Voice);
+    second.startDelaySeconds = (4000.0f + 4800.0f) / 48000.0f;   // 100 ms of silence between the two
+    mixer.Add(speechClip(4000), second);
+    const std::vector<float> out = render(mixer, 12800, {512}, 1);
+    bool rose = false;
+    for (size_t f = kAttack; f < 12800; ++f) {
+        const bool speaking = f < 4000 || f >= 8800;
+        if (std::abs(out[f] - (kMusic * kDepth + (speaking ? kSpeech : 0.0f))) > 1e-6f) rose = true;
+    }
+    CHECK_MSG(!rose, "the music stays down from the first line's attack to the end of the second, silence between included");
+}
+
+static void testAPausedOrAbsentSidechainDoesNotDuck() {
+    // Pausing the sidechain's group releases the duck, and resuming ducks again.
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, musicUnderVoice());
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    const AudioMixer::VoiceId speech = mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {100});
+    CHECK(std::abs(out.back() - (kMusic * kDepth + kSpeech)) <= 1e-6f);
+    mixer.SetGroupPaused(AudioGroups::Voice, true, 0.0f);
+    renderOnto(mixer, out, 4000, {100});
+    CHECK_MSG(out.back() == kMusic, "after the hold and the release the music is back, got " + std::to_string(out.back()));
+    mixer.SetGroupPaused(AudioGroups::Voice, false, 0.0f);
+    renderOnto(mixer, out, 1000, {100});
+    CHECK(std::abs(out.back() - (kMusic * kDepth + kSpeech)) <= 1e-6f);
+    // The voice's own pause does the same, and so does Master's group pause (which freezes everything).
+    mixer.Pause(speech);
+    renderOnto(mixer, out, 4000, {100});
+    CHECK_MSG(out.back() == kMusic, "a paused voice is not sounding");
+    mixer.Resume(speech);
+    renderOnto(mixer, out, 1000, {100});
+    CHECK(std::abs(out.back() - (kMusic * kDepth + kSpeech)) <= 1e-6f);
+
+    // A voice at volume 0, or a hair above, is not speech; one that is faded up from silence is from its first block; a voice in a muted
+    // group is not heard, so it does not duck either.
+    const auto musicWith = [](const std::function<void(AudioMixer&)>& add, size_t frames = 1000) {
+        AudioMixer m(48000, 1);
+        m.SetDuck(0, musicUnderVoice());
+        m.Add(musicClip(), inGroup(AudioGroups::Music, true));
+        add(m);
+        return render(m, frames, {100}, 1).back();
+    };
+    CHECK_MSG(musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0f)); }) == kMusic, "a silent voice does not duck");
+    CHECK_MSG(musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0005f)); }) < kMusic + 0.001f &&
+                  musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0005f)); }) > kMusic,
+              "nor does one at 0.0005: only its own 0.0001 is added");
+    CHECK_MSG(musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.002f)); }) < kMusic * 0.5f, "one at 0.002 does");
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  const AudioMixer::VoiceId v = m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0f));
+                  m.FadeTo(v, 1.0f, 1.0f);
+              }) < kMusic * 0.5f, "a line fading in from silence ducks while it fades");
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  const AudioMixer::VoiceId v = m.Add(speechClip(5000), inGroup(AudioGroups::Voice));
+                  m.StopWithFade(v, 1.0f);
+              }) < kMusic * 0.5f + kSpeech, "a line fading out still ducks");
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  m.SetGroupGain(AudioGroups::Voice, 0.0f);
+                  m.Add(speechClip(5000), inGroup(AudioGroups::Voice));
+              }) == kMusic, "a muted group's voices do not duck");
+
+    // Silenced by the voice cap: a held loop is not sounding.
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  m.SetMaxVoices(1);
+                  AudioPlayParams quiet = inGroup(AudioGroups::Voice, true);
+                  quiet.priority = 10;
+                  m.Add(speechClip(5000), quiet);
+              }) == kMusic, "a voice the cap holds silent does not duck");
+    // Taken by the cap: a one-shot fading out under its replacement is not there.
+    AudioMixer capped(48000, 1);
+    capped.SetMaxVoices(2);
+    capped.SetDuck(0, musicUnderVoice());
+    capped.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    AudioPlayParams low = inGroup(AudioGroups::Voice);
+    low.priority = 10;
+    capped.Add(speechClip(50000), low);
+    render(capped, 1000, {100}, 1);
+    AudioPlayParams loud = inGroup(AudioGroups::Sfx, false, 0.001f);
+    loud.priority = 250;
+    capped.Add(speechClip(5000), loud);
+    std::vector<float> after;
+    renderOnto(capped, after, 4000, {100});
+    CHECK_MSG(std::abs(after.back() - (kMusic + kSpeech * 0.001f)) <= 1e-6f, "a taken line releases the duck, got " + std::to_string(after.back()));
+}
+
+static void testADuckIsItsOwnFactorAndTheGroupGainStaysTheGames() {
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, musicUnderVoice());
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {100});
+    mixer.SetGroupGain(AudioGroups::Music, 0.5f);
+    renderOnto(mixer, out, 1000, {100});
+    CHECK_MSG(std::abs(out.back() - (kMusic * 0.5f * kDepth + kSpeech)) <= 1e-6f, "the game's gain and the duck multiply");
+    CHECK_MSG(mixer.GroupGain(AudioGroups::Music) == 0.5f, "and GetGroupGain answers the game's own number, never the ducked one");
+
+    // A rule over Master turns everything down, the sidechain itself included.
+    AudioMixer master(48000, 1);
+    AudioDuckRule all = musicUnderVoice();
+    all.target = AudioGroups::Master;
+    master.SetDuck(3, all);
+    master.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    master.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    CHECK(std::abs(render(master, 1000, {100}, 1).back() - (kMusic + kSpeech) * kDepth) <= 1e-6f);
+}
+
+static void testTwoRulesOnOneTargetTakeTheDeeper() {
+    AudioDuckRule shallow = musicUnderVoice();
+    shallow.gain = 0.5f;
+    shallow.releaseSeconds = 0.04f;   // 1920
+    AudioDuckRule deep = musicUnderVoice();
+    deep.sidechain = AudioGroups::Ui;
+    deep.gain = 0.2f;
+    deep.attackSeconds = 0.005f;      // 240
+    deep.releaseSeconds = 0.01f;      // 480
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, shallow);
+    mixer.SetDuck(1, deep);
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    const AudioMixer::VoiceId talk = mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    // Blocks of 40, so that every moment a decision is made at (and the hold's end) is a block start.
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {40});
+    CHECK(std::abs(out.back() - (kMusic * 0.5f + kSpeech)) <= 1e-6f);
+    const AudioMixer::VoiceId click = mixer.Add(speechClip(50000), inGroup(AudioGroups::Ui, true, 0.0005f * 10.0f));
+    renderOnto(mixer, out, 1000, {40});
+    const float ui = kSpeech * 0.005f;
+    CHECK_MSG(std::abs(out[1000 + 120] - (kMusic * line(0.5f, 0.2f, 120, 240) + kSpeech + ui)) <= 1e-6f, "the deeper rule's own attack");
+    CHECK(std::abs(out.back() - (kMusic * 0.2f + kSpeech + ui)) <= 1e-6f);
+    mixer.Remove(click);
+    renderOnto(mixer, out, 2000, {40});
+    // The click's rule holds 960, then releases over ITS 480 up to the other rule's depth, and stops there.
+    CHECK_MSG(std::abs(out[2000 + 960 + 240] - (kMusic * line(0.2f, 0.5f, 240, 480) + kSpeech)) <= 1e-6f, "released by the rule that had ducked it that far");
+    CHECK(std::abs(out.back() - (kMusic * 0.5f + kSpeech)) <= 1e-6f);
+    mixer.Remove(talk);
+    renderOnto(mixer, out, 3000, {40});
+    CHECK_MSG(std::abs(out[4000 + 960 + 960] - kMusic * line(0.5f, 1.0f, 960, 1920)) <= 1e-6f, "and the other releases over its own time");
+    CHECK(out.back() == kMusic);
+}
+
+static void testClearingARuleReleasesItAndGettersAnswerWhatWasSet() {
+    AudioMixer mixer(48000, 1);
+    CHECK_MSG(!mixer.GetDuck(0).has_value(), "no rule is set on a new mixer");
+    CHECK(mixer.SetDuck(1, musicUnderVoice()));
+    const std::optional<AudioDuckRule> read = mixer.GetDuck(1);
+    CHECK(read.has_value() && read->sidechain == AudioGroups::Voice && read->target == AudioGroups::Music && read->gain == kDepth &&
+          read->attackSeconds == 0.01f && read->holdSeconds == 0.02f && read->releaseSeconds == 0.04f);
+    AudioDuckRule odd = musicUnderVoice();
+    odd.gain = 3.0f;
+    odd.attackSeconds = -1.0f;
+    odd.holdSeconds = std::nanf("");
+    CHECK(mixer.SetDuck(2, odd));
+    CHECK_MSG(mixer.GetDuck(2)->gain == 1.0f && mixer.GetDuck(2)->attackSeconds == 0.0f && mixer.GetDuck(2)->holdSeconds == 0.0f,
+              "the gain is clamped to [0, 1], a negative or NaN time is 0");
+    AudioDuckRule bad = musicUnderVoice();
+    bad.gain = std::nanf("");
+    CHECK_MSG(!mixer.SetDuck(1, bad) && mixer.GetDuck(1)->gain == kDepth, "a NaN gain changes nothing");
+    bad = musicUnderVoice();
+    bad.sidechain = 16;
+    CHECK(!mixer.SetDuck(1, bad));
+    bad = musicUnderVoice();
+    bad.target = 16;
+    CHECK(!mixer.SetDuck(1, bad));
+    CHECK(!mixer.SetDuck(AudioDuckLimits::kRules, musicUnderVoice()));
+    CHECK(!mixer.GetDuck(AudioDuckLimits::kRules).has_value());
+    mixer.ClearDuck(AudioDuckLimits::kRules);   // nothing
+    mixer.ClearDuck(2);
+    CHECK(!mixer.GetDuck(2).has_value() && mixer.GetDuck(1).has_value());
+
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {100});
+    mixer.ClearDuck(1);
+    renderOnto(mixer, out, 2500, {100});
+    CHECK_MSG(std::abs(out[1000 + 960] - (kMusic * line(kDepth, 1.0f, 960, kRelease) + kSpeech)) <= 1e-6f, "a cleared rule releases over its release");
+    CHECK(std::abs(out.back() - (kMusic + kSpeech)) <= 1e-6f);
+
+    // A rule that is moved to another sidechain while it holds the music down does not hold it for the old one's sake.
+    CHECK(mixer.SetDuck(1, musicUnderVoice()));
+    renderOnto(mixer, out, 1000, {100});
+    AudioDuckRule elsewhere = musicUnderVoice();
+    elsewhere.sidechain = AudioGroups::Ambient;   // nothing sounds in it
+    CHECK(mixer.SetDuck(1, elsewhere));
+    const size_t moved = out.size();
+    renderOnto(mixer, out, 2500, {100});
+    CHECK_MSG(out[moved + 100] > kMusic * kDepth + kSpeech + 1e-4f, "it releases at once, no hold: " + std::to_string(out[moved + 100]));
+}
+
+// The ducked voice keeps its place: a duck to nothing is silence, not a stop.
+static void testAVoiceDuckedToNothingKeepsItsPlace() {
+    const AudioClip saw = sawClip16(100000);
+    const auto run = [&](bool ducking) {
+        AudioMixer mixer(48000, 1);
+        AudioDuckRule rule = musicUnderVoice();
+        rule.gain = 0.0f;
+        if (ducking) mixer.SetDuck(0, rule);
+        mixer.Add(saw, inGroup(AudioGroups::Music, true));
+        mixer.Add(speechClip(2000), inGroup(AudioGroups::Voice, false, 0.002f));
+        return render(mixer, 8000, {256}, 1);
+    };
+    const std::vector<float> ducked = run(true);
+    const std::vector<float> plain = run(false);
+    CHECK_MSG(ducked[1500] != plain[1500] && std::abs(ducked[1500]) < 0.001f, "silent while ducked");
+    bool sameAfter = true;
+    for (size_t f = 2000 + 256 + kHold + kRelease; f < 8000; ++f) sameAfter = sameAfter && ducked[f] == plain[f];
+    CHECK_MSG(sameAfter, "and after the release it is exactly where it would have been");
+}
+
+// With no rule, and with a rule that no voice ever meets, every sample is what it was.
+static void testARuleNobodyMeetsChangesNoBit() {
+    const AudioClip saw = sawClip16(3000, 2);
+    const auto run = [&](int which) {
+        AudioMixer mixer(48000, 2);
+        if (which == 1) mixer.SetDuck(0, musicUnderVoice());
+        if (which == 2) { mixer.SetDuck(0, musicUnderVoice()); mixer.ClearDuck(0); }
+        mixer.Add(saw, true, 0.7f, 1.3f);
+        AudioPlayParams music = inGroup(AudioGroups::Music, true, 0.4f);
+        music.pan = 0.3f;
+        mixer.Add(saw, music);
+        std::vector<float> out = render(mixer, 4096, {100, 333});
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);
+        const std::vector<float> more = render(mixer, 1000, {64});
+        out.insert(out.end(), more.begin(), more.end());
+        return out;
+    };
+    const std::vector<float> none = run(0);
+    CHECK(sameBits(run(1), none));
+    CHECK(sameBits(run(2), none));
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -2449,6 +2813,16 @@ static void runTests() {
     testASnapshotNeverWaitsForTheMix();
     testTheOversTheFinalStageCutsAreCounted();
     testExactlyFullScaleIsNotAnOverAndNotANumberIsCountedApart();
+    testTheMusicStepsBackForSpeechAndReturns();
+    testADelayedSpeechLineDucksNoLaterThanItsFirstFrame();
+    testTheHoldIsCountedFromTheNextBlockStart();
+    testTwoLinesInsideTheHoldNeverLetTheMusicRise();
+    testAPausedOrAbsentSidechainDoesNotDuck();
+    testADuckIsItsOwnFactorAndTheGroupGainStaysTheGames();
+    testTwoRulesOnOneTargetTakeTheDeeper();
+    testClearingARuleReleasesItAndGettersAnswerWhatWasSet();
+    testAVoiceDuckedToNothingKeepsItsPlace();
+    testARuleNobodyMeetsChangesNoBit();
 }
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's

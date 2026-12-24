@@ -1586,6 +1586,47 @@ static size_t countLogLines(const std::string& category, const std::string& star
     return count;
 }
 
+// Card HK17, step 2: the duck rule through the engine, on a headless one.
+static void testTheEnginesDuckRuleTurnsTheMusicDownForSpeech() {
+    AudioEngine engine(headless(48000));
+    AudioClip level = sawClip(48000);
+    for (size_t i = 0; i < 48000; ++i) {
+        const int16_t value = 8192;   // 0.25 of full scale
+        std::memcpy(level.pcm.data() + i * sizeof(int16_t), &value, sizeof(value));
+    }
+    engine.AddClip("generated:level", level);
+    AudioDuckRule rule;
+    rule.sidechain = AudioGroups::Voice;
+    rule.target = AudioGroups::Music;
+    rule.gain = 0.5f;
+    rule.attackSeconds = 0.01f;
+    rule.holdSeconds = 0.0f;
+    rule.releaseSeconds = 0.01f;
+    CHECK(!engine.GetDuck(0).has_value());
+    CHECK(engine.SetDuck(0, rule));
+    CHECK(engine.GetDuck(0).has_value() && engine.GetDuck(0)->gain == 0.5f);
+    CHECK(!engine.SetDuck(AudioDuckLimits::kRules, rule));
+
+    AudioPlayParams music;
+    music.group = AudioGroups::Music;
+    music.loop = true;
+    AudioPlayParams speech;
+    speech.group = AudioGroups::Voice;
+    speech.loop = true;
+    engine.Play("generated:level", music);
+    const AudioEngine::VoiceId line = engine.Play("generated:level", speech);
+    std::vector<float> out(2048 * 2, 0.0f);
+    engine.PumpHeadless(2048, out.data());
+    const float side = 0.25f * std::sqrt(0.5f);
+    CHECK_MSG(std::abs(out[2047 * 2] - (side * 0.5f + side)) < 1e-5f, "ducked under the line, got " + std::to_string(out[2047 * 2]));
+    engine.Stop(line);
+    engine.PumpHeadless(2048, out.data());
+    CHECK_MSG(std::abs(out[2047 * 2] - side) < 1e-6f, "and back after it");
+    CHECK(engine.GetGroupGain(AudioGroups::Music) == 1.0f);
+    engine.ClearDuck(0);
+    CHECK(!engine.GetDuck(0).has_value());
+}
+
 // Whether any line of the engine's own category holds `text`.
 static bool logHas(const std::string& text) {
     for (const auto& entry : Log::Snapshot()) {
@@ -1724,6 +1765,7 @@ static void runTests() {
     testAComponentSourcesPitchIsStartedWith();
     testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed();
     testTheEngineCountsWhatItCutsAndSaysSoOnce();
+    testTheEnginesDuckRuleTurnsTheMusicDownForSpeech();
     testPumpingIsForTheHeadlessEngineOnly();
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }

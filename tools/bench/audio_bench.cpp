@@ -3,8 +3,9 @@
 //   audio_bench [--seconds <n>]
 //
 // Prints, for each scene, the milliseconds spent per second of audio and an FNV-1a checksum of the float output. The clips are
-// generated here from integers, so every machine builds the same ones. `default` is the mix as every game has it; its checksum is held by
-// `tools/check.sh bench` (tools/verify-bench-checksums.sh --suite audio), because no feature of the mixer may move it.
+// generated here from integers, so every machine builds the same ones. `default` is the mix as every game has it (no duck rule); its checksum is
+// held by `tools/check.sh bench` (tools/verify-bench-checksums.sh --suite audio), because no feature of the mixer may move it. `duck` is
+// the same voices with a duck rule on: printed for its cost, pinned nowhere.
 // A timing has no pass or fail and nothing fails here on one.
 
 #include "core/AudioClip.hpp"
@@ -44,13 +45,21 @@ AudioClip makeClip(int index) {
     return clip;
 }
 
+enum class Scene { Default, Duck };
+
 struct Result {
     double msPerSecond{0.0};
     uint64_t checksum{0};
 };
 
-Result run(const std::vector<AudioClip>& clips, int seconds) {
+Result run(const std::vector<AudioClip>& clips, Scene scene, int seconds) {
     AudioMixer mixer(kRate, 2);
+    if (scene == Scene::Duck) {
+        // The voices of the Voice group (every fifth) duck the rest.
+        AudioDuckRule rule;
+        rule.target = AudioGroups::Sfx;
+        mixer.SetDuck(0, rule);
+    }
     for (int i = 0; i < kVoices; ++i) {
         AudioPlayParams params;
         params.loop = true;
@@ -99,8 +108,12 @@ int main(int argc, char** argv) {
     std::vector<AudioClip> clips;
     for (int i = 0; i < kClips; ++i) clips.push_back(makeClip(i));
 
-    const Result plain = run(clips, seconds);
-    std::printf("default   %d voices  %7.3f ms per second of audio  checksum %016llx\n", kVoices, plain.msPerSecond,
-                static_cast<unsigned long long>(plain.checksum));
+    const auto report = [&](const char* name, Scene scene) {
+        const Result result = run(clips, scene, seconds);
+        std::printf("%-9s %d voices  %7.3f ms per second of audio  checksum %016llx\n", name, kVoices, result.msPerSecond,
+                    static_cast<unsigned long long>(result.checksum));
+    };
+    report("default", Scene::Default);
+    report("duck", Scene::Duck);
     return 0;
 }
