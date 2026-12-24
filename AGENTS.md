@@ -799,7 +799,7 @@ values since the review pass (`queries` was `8e644dd8cb1f3060` under Clang: the 
 compilers evaluate in opposite orders, so they built two worlds); MSVC has not run it, and a difference there is a finding to read, not a value to move.
 
 `skin_bench` (HK1) is held the same way by `tools/verify-skin-bench.sh`, with its own stand-ins that must fail: two runs print one total checksum, a run with `--vary`
-(one keyframe moved) prints another, and the checksum of the palettes alone equals the value recorded in the script (GCC 13.3; MSVC has not run it).
+(one keyframe moved) prints another, and the checksum of the palettes alone equals the value recorded in the script (GCC 13.3 and Clang 18.1.3 agree; MSVC has not run it).
 Its milliseconds are a cost model to read and never looked at by the check.
 
 

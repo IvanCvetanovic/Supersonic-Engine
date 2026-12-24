@@ -13,7 +13,7 @@
 #   * a run with `--vary`, which moves one keyframe, prints a DIFFERENT one (a checksum of nothing that moves would pass the other two);
 #   * the checksum of the palettes alone equals the recorded one, so that two compilers, or a changed gather, are held to one answer.
 #
-# The recorded value was made with GCC 13.3, Release. MSVC has not been run: a difference there is a finding to
+# The recorded value was made with GCC 13.3, Release, and is the same on Clang 18.1.3. MSVC has not been run: a difference there is a finding to
 # read (glm's float maths), never a value to move. A change that is meant to move the palettes records the new value here in the commit that
 # moves it, with the reason.
 #
