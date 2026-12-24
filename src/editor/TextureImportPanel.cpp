@@ -97,6 +97,14 @@ std::string TextureImportPanel::OnImGuiRender(bool& error) {
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Off uploads one level: a minified sprite samples its own texels\nand a sheet's cells do not bleed into each other through a mip.");
         }
+        ImGui::Indent();
+        ImGui::BeginDisabled(!m_edited.mipmaps);
+        ImGui::Checkbox("Mipmaps for the HUD too", &m_edited.hudMipmaps);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("A HUD image (a UIImage with this path) is one level unless this is on; then it stays sharp drawn small.\nRefused for Nearest. An atlas drawn by uvMin and uvMax bleeds across its cells in the small levels:\nnothing pads them.");
+        }
+        ImGui::EndDisabled();
+        ImGui::Unindent();
         ImGui::Checkbox("Fix alpha border", &m_edited.fixAlphaBorder);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Gives nearly transparent texels their nearest opaque neighbour's colour,\nso linear filtering at a sprite's edge blends toward the sprite and not toward\nthe black a paint program leaves under alpha 0. Nearest has no bleed to hide.");

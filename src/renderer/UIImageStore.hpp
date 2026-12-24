@@ -48,7 +48,10 @@ public:
     // How the image is SAMPLED is not the image's to say: the vendored ImGui Vulkan backend ignores the sampler a texture is registered with and uses one of
     // its own two (linear by default), so an image that wants Nearest is drawn between the backend's two sampler-switch callbacks (UISystem does that for a
     // path image whose .meta asks for it; see PathImage::nearest). A generated image (a minimap) is linear, as every image made here always was.
-    uint64_t Create(const uint8_t* pixels, uint32_t width, uint32_t height);
+    //
+    // `mipmaps` (HK13) gives the image a chain down to 1 x 1, built on the CPU (ImagePixels::BuildMipChain) and rebuilt by every Update, so it stays sharp drawn small.
+    // Off unless asked, as every image was; the small levels of an atlas drawn by uvMin and uvMax bleed across its cells.
+    uint64_t Create(const uint8_t* pixels, uint32_t width, uint32_t height, bool mipmaps = false);
 
     // ---- Images named by PATH (S13) ----------------------------------------
     //
@@ -65,7 +68,8 @@ public:
 
     // The image for `path`, read and uploaded on the first ask and cached by normalised path (AssetDatabase::NormalisePath: "./a\\b.png" and "a/b.png" are
     // one image). Decoded with stb as a texture is (forced RGBA); the FILTER and the alpha-border fix come from the .meta beside the file, exactly as for a
-    // texture on a mesh (core/UIImageFiles), and the wrap and the mip chain are ignored: a UI image is one level, clamped.
+    // texture on a mesh (core/UIImageFiles; a mip chain only when the .meta SAYS "Mipmaps": true and the filter is not Nearest, which is said once), and the wrap is
+    // ignored: a UI image is clamped.
     //
     // A file that cannot be used (missing, not an image, larger than the device can make an image of) logs ONCE, is cached as a failure so it is not decoded
     // again every frame, and answers a zero handle: the component draws nothing. Invalidate forgets the failure too, so a file that appears is read.
@@ -139,6 +143,11 @@ public:
     void Destroy(uint64_t handle);
 
     bool Has(uint64_t handle) const { return m_images.find(handle) != m_images.end(); }
+    // The image behind a handle, for a test or a tool that reads it back (an image with a chain can be copied from); null for a handle that is not the store's.
+    const VulkanImage* ImageOf(uint64_t handle) const {
+        const auto it = m_images.find(handle);
+        return it == m_images.end() ? nullptr : it->second.image.get();
+    }
     size_t Count() const { return m_images.size(); }
 
 private:
@@ -146,6 +155,7 @@ private:
         std::unique_ptr<VulkanImage> image;
         uint32_t width{0};
         uint32_t height{0};
+        uint32_t levels{1};
         uint64_t handle{0};
 
         // The newest pixels not yet copied, and whether the handle is in m_queue (the vector keeps its capacity, so an image updated every frame allocates once).

@@ -30,10 +30,13 @@ struct Decoded {
     uint32_t width{0};
     uint32_t height{0};
     bool nearest{false};         // the .meta's Filter is Nearest (pixel art); drawn through UIImageInfo::nearest
+    bool mipmaps{false};         // the .meta says "Mipmaps": true (HK13): the store uploads a chain
+    bool mipmapsRefused{false};  // it does, but the image is Nearest, and the HUD's Nearest sampler would read the small levels too: one level
 };
 
-// Reads `path` (any format stb reads) as RGBA, applies the .meta's alpha-border fix when it asks for one, and says which filter it asks for. The wrap and the
-// mip chain are ignored: a UI image is one level and clamped. False, with `reason` filled when given, for a file that is missing, is not an image, or has no
+// Reads `path` (any format stb reads) as RGBA, applies the .meta's alpha-border fix when it asks for one, and says which filter it asks for and whether it states a
+// mip chain. The wrap is ignored: a UI image is clamped. A chain is off unless the .meta says "Mipmaps": true (a texture's default does not count), and an image
+// drawn through uvMin and uvMax as an atlas should think twice: the small levels bleed across its cells, and nothing pads them. False, with `reason` filled when given, for a file that is missing, is not an image, or has no
 // pixels; `out` is untouched then.
 bool Load(const std::string& path, Decoded& out, std::string* reason = nullptr);
 

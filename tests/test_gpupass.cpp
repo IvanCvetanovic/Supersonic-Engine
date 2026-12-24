@@ -40,6 +40,7 @@
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/ImagePixels.hpp"
 #include "core/CursorShape.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
@@ -1192,6 +1193,156 @@ void testUploadsPastTheFramesBudgetWaitForTheNextFrame(DeviceFixture& f) {
     store.Destroy(first);
     store.Destroy(second);
     store.Destroy(wide);
+}
+
+
+// ---- HK13: mips for a HUD image ---------------------------------------------------------------------------------------
+
+// Red where x is a multiple of 8, green where y is, blue 128: sampled 8:1 at level 0 (between texels 8x+3 and 8x+4) it is black with blue; averaged down it is 32 red and
+// 32 green. So the two ways of drawing small differ in every pixel, and the chain's level 3 says exactly what the mipped one must show.
+std::vector<uint8_t> stripes(uint32_t size) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(size) * size * 4);
+    for (uint32_t y = 0; y < size; ++y) {
+        for (uint32_t x = 0; x < size; ++x) {
+            const size_t i = (static_cast<size_t>(y) * size + x) * 4;
+            pixels[i] = x % 8 == 0 ? 255 : 0;
+            pixels[i + 1] = y % 8 == 0 ? 255 : 0;
+            pixels[i + 2] = 128;
+            pixels[i + 3] = 255;
+        }
+    }
+    return pixels;
+}
+
+// Every level of an image read back from the device, against level 0 and the chain BuildMipChain makes of it, byte for byte.
+size_t levelsThatDiffer(DeviceFixture& f, const VulkanImage& image, const std::vector<uint8_t>& level0, uint32_t width, uint32_t height) {
+    std::vector<std::vector<uint8_t>> expected = ImagePixels::BuildMipChain(level0.data(), width, height);
+    expected.insert(expected.begin(), level0);
+    size_t differ = 0;
+    for (uint32_t level = 0; level < expected.size(); ++level) {
+        const std::vector<uint8_t> got = ReadImage(f, image.GetImage(), vk::Format::eR8G8B8A8Unorm, width, height,
+                                                   vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageAspectFlagBits::eColor, level);
+        if (got != expected[level]) ++differ;
+    }
+    return differ;
+}
+
+void testAHudImageWithMipsIsDrawnSmallThroughTheChain(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("a mipped HUD image read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const std::vector<uint8_t> first = stripes(256);
+    const uint64_t plain = store.Create(first.data(), 256, 256);
+    const uint64_t mipped = store.Create(first.data(), 256, 256, true);
+    CHECK(plain != 0 && mipped != 0);
+    if (plain == 0 || mipped == 0) return;
+    CHECK_MSG(store.ImageOf(plain)->GetMipLevels() == 1, "an image that did not ask is one level, as it was");
+    CHECK_EQ(store.ImageOf(mipped)->GetMipLevels(), 9u);
+    CHECK_MSG(levelsThatDiffer(f, *store.ImageOf(mipped), first, 256, 256) == 0, "every level of the chain is what BuildMipChain makes of the picture");
+
+    const std::vector<uint8_t> level3 = ImagePixels::BuildMipChain(first.data(), 256, 256)[2];
+    const std::vector<UIDraw> small = {{plain, 0.0f, 0.0f, 32.0f, 32.0f}, {mipped, 40.0f, 0.0f, 32.0f, 32.0f}};
+    drawUIImages(f, h, small);
+    const UIPicture picture = drawUIImages(f, h, small);
+    size_t plainWrong = 0;
+    size_t mippedWrong = 0;
+    size_t alike = 0;
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            const std::array<int, 4> a = picture.at(x, y);
+            const std::array<int, 4> b = picture.at(40 + x, y);
+            // Level 0 sampled bilinearly half way between texels 8x+3 and 8x+4, both ways: none of the four is a stripe.
+            if (std::abs(a[0]) > 1 || std::abs(a[1]) > 1 || std::abs(a[2] - 128) > 1) ++plainWrong;
+            const size_t i = (static_cast<size_t>(y) * 32 + x) * 4;
+            if (std::abs(b[0] - level3[i]) > 1 || std::abs(b[1] - level3[i + 1]) > 1 || std::abs(b[2] - level3[i + 2]) > 1) ++mippedWrong;
+            if (a == b) ++alike;
+        }
+    }
+    CHECK_MSG(plainWrong == 0, "without mips the small picture is level 0 sampled, as before: " + std::to_string(plainWrong) + " pixels differ");
+    CHECK_MSG(mippedWrong == 0, "with mips it is the chain's level 3: " + std::to_string(mippedWrong) + " pixels differ");
+    CHECK_MSG(alike == 0, "and the two differ everywhere: " + std::to_string(alike) + " pixels alike");
+
+    // An update rebuilds the whole chain, in the copy the next frame records.
+    std::vector<uint8_t> second = stripes(256);
+    for (size_t i = 0; i < second.size(); i += 4) second[i + 2] = static_cast<uint8_t>((i / 4) % 251);
+    CHECK(store.Update(mipped, second.data(), 256, 256));
+    drawUIImages(f, h, small);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsRecorded, 1u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadBytes, static_cast<uint32_t>(ImagePixels::MipChainBytes(256, 256, 9)));
+    CHECK_MSG(levelsThatDiffer(f, *store.ImageOf(mipped), second, 256, 256) == 0, "every level is the new picture's after the update");
+
+    // An image that is not a power of two: the chain's sizes are Vulkan's.
+    const std::vector<uint8_t> odd = uiPattern(21, 10, 99);
+    const uint64_t oddHandle = store.Create(odd.data(), 21, 10, true);
+    CHECK(oddHandle != 0);
+    CHECK_EQ(store.ImageOf(oddHandle)->GetMipLevels(), 5u);
+    CHECK_MSG(levelsThatDiffer(f, *store.ImageOf(oddHandle), odd, 21, 10) == 0, "21 x 10 halves to 10 x 5, 5 x 2, 2 x 1 and 1 x 1");
+
+    // The budget counts every level: two chains do not fit a budget that holds one and a level-0 picture.
+    store.SetUploadBudget(ImagePixels::MipChainBytes(256, 256, 9) + 256 * 256 * 4);
+    const uint64_t other = store.Create(first.data(), 256, 256, true);
+    CHECK(other != 0);
+    CHECK(store.Update(mipped, first.data(), 256, 256));
+    CHECK(store.Update(other, second.data(), 256, 256));
+    drawUIImages(f, h, small);
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    drawUIImages(f, h, small);
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+
+    store.Destroy(plain);
+    store.Destroy(mipped);
+    store.Destroy(oddHandle);
+    store.Destroy(other);
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+}
+
+// The .meta asks by path: "Mipmaps": true makes a chain, Nearest refuses it and says so once, and an image with no .meta stays one level.
+void testAPathImageHasMipsOnlyWhenItsMetaStatesThem(DeviceFixture& f, FrameHarness& h) {
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const fs::path directory = scratchFile("uiimages-mips", "");
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    const std::vector<uint8_t> pixels = stripes(16);
+    const auto write = [&](const char* name, const std::string& keys) {
+        const fs::path png = directory / name;
+        stbi_write_png(png.generic_string().c_str(), 16, 16, 4, pixels.data(), 16 * 4);
+        if (!keys.empty()) {
+            std::ofstream meta(directory / (std::string(name) + ".meta"));
+            meta << "{\n  \"Guid\": \"5a1b2c3d4e5f60718293a4b5c6d7e8f9\",\n  \"Hash\": \"0\",\n  " << keys << "\n}\n";
+        }
+        return png.generic_string();
+    };
+    const std::string none = write("none.png", "");
+    const std::string asked = write("asked.png", "\"Mipmaps\": true");
+    const std::string art = write("art.png", "\"Filter\": \"nearest\",\n  \"Mipmaps\": true");
+
+    Log::Clear();
+    const UIImageStore::PathImage first = store.Acquire(none);
+    const UIImageStore::PathImage second = store.Acquire(asked);
+    const UIImageStore::PathImage third = store.Acquire(art);
+    store.Acquire(art);
+    CHECK(first.handle != 0 && second.handle != 0 && third.handle != 0);
+    if (first.handle != 0 && second.handle != 0 && third.handle != 0) {
+        CHECK_EQ(store.ImageOf(first.handle)->GetMipLevels(), 1u);
+        CHECK_EQ(store.ImageOf(second.handle)->GetMipLevels(), 5u);
+        CHECK_MSG(store.ImageOf(third.handle)->GetMipLevels() == 1 && third.nearest, "nearest refuses the chain");
+    }
+    int said = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == "UIImageStore" && entry.message.find("art.png") != std::string::npos && entry.message.find("mip chain") != std::string::npos) ++said;
+    }
+    CHECK_MSG(said == 1, "the refusal is said once, however often the picture is asked for (said " + std::to_string(said) + " times)");
+
+    store.Invalidate(none);
+    store.Invalidate(asked);
+    store.Invalidate(art);
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    fs::remove_all(directory, ec);
 }
 
 
@@ -2488,6 +2639,7 @@ int main() {
             FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
             guarded("reset", [&] { testResetSceneRestoresTheContextTheRendererReads(h); });
             guarded("ui image by path", [&] { testAnImageByPathIsReadOnceAndForgottenOnInvalidate(f, h); });
+            guarded("ui image mips by path", [&] { testAPathImageHasMipsOnlyWhenItsMetaStatesThem(f, h); });
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
@@ -2506,6 +2658,7 @@ int main() {
         guarded("ui image update", [&] { testAUIImageUpdateWaitsOnNothingAndReachesTheScreen(f); });
         guarded("ui image held", [&] { testAnUpdateIsHeldUntilAFrameRecordsItAndDroppedWithItsImage(f); });
         guarded("ui image budget", [&] { testUploadsPastTheFramesBudgetWaitForTheNextFrame(f); });
+        guarded("ui image mips", [&] { testAHudImageWithMipsIsDrawnSmallThroughTheChain(f); });
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });

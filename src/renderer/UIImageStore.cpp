@@ -1,6 +1,7 @@
 #include "renderer/UIImageStore.hpp"
 
 #include "core/AssetDatabase.hpp"
+#include "core/ImagePixels.hpp"
 #include "core/Log.hpp"
 #include "core/UIImageFiles.hpp"
 #include "renderer/TextureRegistry.hpp"
@@ -23,34 +24,65 @@ UIImageStore::UIImageStore(VulkanDevice& device, vk::CommandPool commandPool)
 
 UIImageStore::~UIImageStore() = default;
 
-uint64_t UIImageStore::Create(const uint8_t* pixels, uint32_t width, uint32_t height) {
+namespace {
+
+// Writes a picture, and for `levels` above one the chain ImagePixels::BuildMipChain makes of it, into `staging` from `offset` on, and appends one copy region for each
+// level. Returns the bytes written.
+vk::DeviceSize stageLevels(VulkanBuffer& staging, vk::DeviceSize offset, const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t levels,
+                           std::vector<vk::BufferImageCopy>& regions) {
+    const std::vector<std::vector<uint8_t>> chain = levels > 1 ? ImagePixels::BuildMipChain(pixels, width, height) : std::vector<std::vector<uint8_t>>{};
+    const vk::DeviceSize start = offset;
+    for (uint32_t level = 0; level < levels; ++level) {
+        const uint32_t w = ImagePixels::MipExtent(width, level);
+        const uint32_t h = ImagePixels::MipExtent(height, level);
+        const vk::DeviceSize bytes = static_cast<vk::DeviceSize>(w) * h * 4u;
+        staging.UploadData(level == 0 ? pixels : chain[level - 1].data(), bytes, offset);
+        vk::BufferImageCopy region{};
+        region.bufferOffset = offset;   // every level is a multiple of four bytes, so every offset is one
+        region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, level, 0, 1};
+        region.imageExtent = vk::Extent3D{w, h, 1};
+        regions.push_back(region);
+        offset += bytes;
+    }
+    return offset - start;
+}
+
+} // namespace
+
+uint64_t UIImageStore::Create(const uint8_t* pixels, uint32_t width, uint32_t height, bool mipmaps) {
     if (pixels == nullptr || width == 0 || height == 0) return 0;
-
-    const vk::DeviceSize size = static_cast<vk::DeviceSize>(width) * height * 4u;
-
-    VulkanBuffer staging(m_device.GetAllocator(), size, vk::BufferUsageFlagBits::eTransferSrc,
-                         VMA_MEMORY_USAGE_CPU_ONLY);
-    staging.UploadData(pixels, size);
 
     Entry entry;
     entry.width = width;
     entry.height = height;
+    entry.levels = mipmaps ? ImagePixels::MipLevelCount(width, height) : 1;
+
+    VulkanBuffer staging(m_device.GetAllocator(), ImagePixels::MipChainBytes(width, height, entry.levels), vk::BufferUsageFlagBits::eTransferSrc,
+                         VMA_MEMORY_USAGE_CPU_ONLY);
+    std::vector<vk::BufferImageCopy> regions;
+    stageLevels(staging, 0, pixels, width, height, entry.levels, regions);
 
     // UNORM rather than sRGB. ImGui composites the UI with no colour
     // conversion, so a texture the hardware decoded to linear arrives washed
     // out - the same decision the editor's thumbnail cache records.
-    entry.image = std::make_unique<VulkanImage>(m_device, width, height,
-                                                vk::Format::eR8G8B8A8Unorm);
+    entry.image = std::make_unique<VulkanImage>(m_device, width, height, vk::Format::eR8G8B8A8Unorm,
+                                                vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+                                                vk::ImageAspectFlagBits::eColor, 1, vk::SampleCountFlagBits::e1, false, false,
+                                                entry.levels);
     entry.image->CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
 
-    VulkanImage::TransitionLayout(m_device, m_commandPool, entry.image->GetImage(),
-                                  vk::ImageLayout::eUndefined,
-                                  vk::ImageLayout::eTransferDstOptimal);
-    VulkanImage::CopyBufferToImage(m_device, m_commandPool, staging.GetBuffer(),
-                                   entry.image->GetImage(), width, height);
-    VulkanImage::TransitionLayout(m_device, m_commandPool, entry.image->GetImage(),
-                                  vk::ImageLayout::eTransferDstOptimal,
-                                  vk::ImageLayout::eShaderReadOnlyOptimal);
+    if (entry.levels == 1) {
+        VulkanImage::TransitionLayout(m_device, m_commandPool, entry.image->GetImage(),
+                                      vk::ImageLayout::eUndefined,
+                                      vk::ImageLayout::eTransferDstOptimal);
+        VulkanImage::CopyBufferToImage(m_device, m_commandPool, staging.GetBuffer(),
+                                       entry.image->GetImage(), width, height);
+        VulkanImage::TransitionLayout(m_device, m_commandPool, entry.image->GetImage(),
+                                      vk::ImageLayout::eTransferDstOptimal,
+                                      vk::ImageLayout::eShaderReadOnlyOptimal);
+    } else {
+        VulkanImage::UploadLayeredImage(m_device, m_commandPool, staging.GetBuffer(), entry.image->GetImage(), 1, entry.levels, regions);
+    }
 
     VkDescriptorSet set = ImGui_ImplVulkan_AddTexture(
         static_cast<VkSampler>(entry.image->GetSampler()),
@@ -87,7 +119,11 @@ UIImageStore::PathImage UIImageStore::Acquire(const std::string& path) {
             SUPERSONIC_LOG_ERROR("UIImageStore") << "The UI image '" << key << "' is " << decoded.width << "x" << decoded.height << ", larger than the " << maxDimension
                                                  << " this device can make an image of - it draws nothing." << std::endl;
         } else {
-            const uint64_t handle = Create(decoded.rgba.data(), decoded.width, decoded.height);
+            if (decoded.mipmapsRefused) {
+                SUPERSONIC_LOG_WARN("UIImageStore") << key << ": its .meta asks for a mip chain and nearest filtering; the HUD's nearest sampler would blur it drawn small, "
+                                                    << "so it has one level." << std::endl;
+            }
+            const uint64_t handle = Create(decoded.rgba.data(), decoded.width, decoded.height, decoded.mipmaps);
             if (handle != 0) {
                 answer = PathImage{handle, decoded.width, decoded.height, decoded.nearest};
                 if (decoded.nearest) {
@@ -166,7 +202,8 @@ UIImageStore::UploadResult UIImageStore::RecordPendingUploads(vk::CommandBuffer 
     size_t take = 0;
     vk::DeviceSize total = 0;
     for (; take < m_queue.size(); ++take) {
-        const vk::DeviceSize bytes = m_images.at(m_queue[take]).pending.size();
+        const Entry& entry = m_images.at(m_queue[take]);
+        const vk::DeviceSize bytes = ImagePixels::MipChainBytes(entry.width, entry.height, entry.levels);
         if (take > 0 && total + bytes > m_uploadBudget) break;
         total += bytes;
     }
@@ -201,15 +238,12 @@ UIImageStore::UploadResult UIImageStore::RecordPendingUploads(vk::CommandBuffer 
 
     cmd.pipelineBarrier(toCopy.srcStage, toCopy.dstStage, {}, {}, {}, before);
     vk::DeviceSize offset = 0;
+    std::vector<vk::BufferImageCopy> regions;
     for (size_t i = 0; i < take; ++i) {
         Entry& entry = m_images.at(m_queue[i]);
-        staging.UploadData(entry.pending.data(), entry.pending.size(), offset);
-        vk::BufferImageCopy region{};
-        region.bufferOffset = offset;
-        region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
-        region.imageExtent = vk::Extent3D{entry.width, entry.height, 1};
-        cmd.copyBufferToImage(staging.GetBuffer(), entry.image->GetImage(), vk::ImageLayout::eTransferDstOptimal, region);
-        offset += entry.pending.size();
+        regions.clear();
+        offset += stageLevels(staging, offset, entry.pending.data(), entry.width, entry.height, entry.levels, regions);
+        cmd.copyBufferToImage(staging.GetBuffer(), entry.image->GetImage(), vk::ImageLayout::eTransferDstOptimal, regions);
         entry.pending.clear();
         entry.queued = false;
     }

@@ -861,6 +861,69 @@ std::string writePng(const fs::path& path, int width, int height, const std::vec
 
 } // namespace
 
+// HK13: a HUD image gets a mip chain only when its .meta SAYS "Mipmaps": true. Absent is the texture default (a chain for a material) and one level for the HUD, as
+// every UI image has been; nearest filtering refuses it, because the HUD's Nearest sampler would read the small levels too and a pixel-art icon drawn small would blur.
+static void testAUiImageAsksForAMipChainOnlyByName() {
+    const fs::path root = freshRoot();
+    const std::vector<uint8_t> pixels(2 * 2 * 4, 255);
+    const auto load = [&](const char* name, const std::string& extra, UIImageFiles::Decoded& out) {
+        const std::string file = writePng(root / "ui" / name, 2, 2, pixels);
+        if (!extra.empty()) writeMetaWith(root / "ui" / (std::string(name) + ".meta"), "4a1b2c3d4e5f60718293a4b5c6d7e8f9", extra);
+        std::string reason;
+        return UIImageFiles::Load(file, out, &reason);
+    };
+    UIImageFiles::Decoded absent, stated, off, pixelArt;
+    CHECK(load("absent.png", "", absent) && load("stated.png", "\"Mipmaps\": true", stated) && load("off.png", "\"Mipmaps\": false", off) &&
+          load("art.png", "\"Filter\": \"nearest\",\n  \"Mipmaps\": true", pixelArt));
+    CHECK_MSG(!absent.mipmaps && !absent.mipmapsRefused, "no .meta: one level, as ever");
+    CHECK_MSG(stated.mipmaps && !stated.mipmapsRefused, "\"Mipmaps\": true: a chain");
+    CHECK_MSG(!off.mipmaps && !off.mipmapsRefused, "\"Mipmaps\": false: one level");
+    CHECK_MSG(!pixelArt.mipmaps && pixelArt.mipmapsRefused && pixelArt.nearest, "nearest: asked for and refused, and the image says so");
+
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset((root / "ui/stated.png").generic_string()).hudMipmaps &&
+                  !AssetDatabase::TextureSettingsForAsset((root / "ui/absent.png").generic_string()).hudMipmaps,
+              "the settings say the same: stated is not the default");
+}
+
+// The writer keeps a stated "Mipmaps": true. It used to write nothing for true (the default), which is right for a texture and would have dropped a HUD image's chain the
+// next time anything else in its .meta changed.
+static void testAStatedMipmapsKeySurvivesTheWriter() {
+    const fs::path root = freshRoot();
+    const std::string asset = write(root / "textures/icon.png", "version one");
+    const fs::path meta = root / "textures/icon.png.meta";
+
+    AssetDatabase database;
+    database.Import(root.generic_string());
+    CHECK_MSG(readAll(meta).find("Mipmaps") == std::string::npos, "an import states nothing");
+
+    AssetDatabase::TextureSettings hud;
+    hud.hudMipmaps = true;
+    CHECK(AssetDatabase::SetTextureSettings(asset, hud));
+    CHECK_MSG(readAll(meta).find("\"Mipmaps\": true") != std::string::npos, "asking for HUD mips writes the key: " + readAll(meta));
+    CHECK(AssetDatabase::TextureSettingsForAsset(asset) == hud);
+
+    AssetDatabase::TextureSettings clamped = AssetDatabase::TextureSettingsForAsset(asset);
+    clamped.wrap = AssetDatabase::TextureWrap::Clamp;
+    CHECK(AssetDatabase::SetTextureSettings(asset, clamped));
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset).hudMipmaps, "another setting changed: the statement stays");
+
+    write(root / "textures/icon.png", "version two, and longer than the first");
+    CHECK(database.Import(root.generic_string()).refreshed >= 1);
+    CHECK_MSG(AssetDatabase::TextureSettingsForAsset(asset).hudMipmaps, "and a re-import keeps it");
+
+    AssetDatabase::TextureSettings plain = AssetDatabase::TextureSettingsForAsset(asset);
+    plain.hudMipmaps = false;
+    CHECK(AssetDatabase::SetTextureSettings(asset, plain));
+    CHECK_MSG(readAll(meta).find("Mipmaps") == std::string::npos, "not asked for any more: the key goes, as the default does: " + readAll(meta));
+
+    AssetDatabase::TextureSettings single = plain;
+    single.mipmaps = false;
+    single.hudMipmaps = true;   // no chain at all: nothing for the HUD to have
+    CHECK(AssetDatabase::SetTextureSettings(asset, single));
+    CHECK_MSG(readAll(meta).find("\"Mipmaps\": false") != std::string::npos && !AssetDatabase::TextureSettingsForAsset(asset).hudMipmaps,
+              "one level is one level, for the HUD too: " + readAll(meta));
+}
+
 // UIImageFiles::Load is what the store uploads: the file as RGBA, and what the .meta beside it asks. The filter is the ASSET's (a UI image has no filter field);
 // the alpha border is the asset's too; the wrap and the mip chain are not read, because a UI image is one level and clamped.
 static void testAUiImageFileIsLoadedAsItsMetaAsks() {
@@ -1669,6 +1732,8 @@ void runTests() {
     // S13.
     testRepointAlsoMovesUiImagePaths();
     testAUiImageFileIsLoadedAsItsMetaAsks();
+    testAUiImageAsksForAMipChainOnlyByName();
+    testAStatedMipmapsKeySurvivesTheWriter();
 
     // S14.
     testRepointAlsoMovesWidgetImagePaths();

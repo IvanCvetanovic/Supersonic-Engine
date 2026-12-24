@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK13, step 4: a HUD image can have a mip chain, so it stays sharp drawn small (`"Mipmaps": true` in its `.meta`, or `Create(..., true)`; off by default)    HK13 step 4, 24 December 2026
+Level:      Data (the `.meta` key is honoured for HUD images and kept by the writer) and Compile (new members: `TextureSettings::hudMipmaps`, `AssetDatabase::Entry::mipmapsStated`, `UIImageFiles::Decoded::{mipmaps, mipmapsRefused}`, a fourth parameter of `UIImageStore::Create`, `UIImageStore::ImageOf`, `ImagePixels::{MipLevelCount, MipExtent, MipChainBytes, BuildMipChain}`).
+Changed:    A HUD image is one level, as before, unless its `.meta` SAYS `"Mipmaps": true` (a texture's default does not count) or a generated image is made with `mipmaps` true. The chain is built on the CPU (a box filter weighted by alpha, the same bytes on every GPU) and every `Update` rebuilds it. Refused, once in the log, for a Nearest image. The editor's Texture Import panel has "Mipmaps for the HUD too". `.meta` writing keeps a stated true: it used to drop it, since true is the texture default.
+Affects:    A HUD image whose `.meta` already says `"Mipmaps": true` (the engine never wrote that, so only a hand-written file) is now drawn through a chain. An image drawn by `uvMin` and `uvMax` as an atlas bleeds across its cells in the small levels; no padding is added.
+To do:      Nothing. To sharpen an icon that is drawn smaller than it is, set the panel's box (or write the key). Penumbra and Magic Portals: grep their `.meta` files for `Mipmaps` at their pins before the merge (Magic Portals does not use `UIImageStore` per the hidden-rows notes).
+Fallout:    None expected: no pinned picture draws a HUD image with a stated chain.
+Migrator:   none.
+Switch:     do not state the key (or state false); pass no fourth argument.
+Verified:   `test_imagepixels` (the chain, hand-computed), `test_assetdatabase` (the `.meta` key, the writer, the refusal), `test_gpupass` on lavapipe (every level read back byte for byte, before and after an `Update`; a 256 x 256 picture drawn into 32 x 32 is level 3 of the chain with mips and level 0 without); no game suite run, no GPU, and no eyes on an icon.
+
 ### HK13, step 3: the HUD image copies are counted (`UI image uploads`, `UI upload bytes`, `UI uploads waiting`; additive)    HK13 step 3, 24 December 2026
 Level:      Compile (three new `RenderSystem::Stats` members).
 Changed:    `Stats` has `uiUploadsRecorded`, `uiUploadBytes` and `uiUploadsPending`, written by `DrawFrame`, and `[Counts]` prints a row for each, after `Dropped draws`, only when a run updated a HUD image. `tools/speed.py` knows the three names and `tools/speed/counts.json` records zeros for them in the four speed scenes (they draw no HUD image).
