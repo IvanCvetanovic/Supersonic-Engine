@@ -4592,6 +4592,37 @@ static void testAStreamedVoiceIsMovedToTheFrameAskedFor() {
     }
 }
 
+// AudioSystem turns a source's loop flag with SetVoiceMode, every frame. A stream's ring is decoded in play order, loop unrolled, so it has to be
+// thrown away when the flag changes: into the loop, and out of it, the streamed voice sounds as the whole clip does.
+static void testAStreamedVoiceFollowsTheLoopFlagItsSourceSets() {
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = streamFile(c);
+        const AudioClip whole = wholeOf(c);
+        const uint32_t rate = whole.sampleRate;
+        const size_t n = static_cast<size_t>(whole.frames());
+        const auto at = [&](int sixteenths) {
+            double frame = std::floor(static_cast<double>(n) * sixteenths / 16.0);
+            while (frame / rate * rate != frame) frame -= 1.0;
+            return frame / rate;
+        };
+        for (const uint32_t chunk : {0u, 61u}) {
+            const VoiceScript script = [&](AudioEngine& engine, AudioEngine::VoiceId voice, std::vector<float>& out) {
+                engine.SetVoiceLoopPoints(voice, at(2), at(6));
+                pump(engine, out, n / 16);
+                engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 192);    // into the loop, ahead of its end
+                pump(engine, out, n);
+                engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 192);   // and out of it: past the end of the loop to the end of the clip
+                pump(engine, out, n + 100);
+                CHECK(!engine.IsVoicePlaying(voice));
+            };
+            const auto a = heard(path, true, AudioPlayParams{}, rate, chunk, script);
+            const auto b = heard(path, false, AudioPlayParams{}, rate, chunk, script);
+            sameBits(a, b, c.what + " loop flag set by its source, chunk " + std::to_string(chunk));
+        }
+        std::remove(path.c_str());
+    }
+}
+
 static void testAStreamedVoiceReportsItsPlaceAndLength() {
     const ProbeCase c{".ogg", bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)), "kPagesOgg"};
     const std::string path = streamFile(c);
@@ -5041,6 +5072,7 @@ static void runStreamTests() {
     testAStreamedVoiceIsTheWholeClipSampleForSample();
     testAStreamedVoiceDoesNotCareHowTheBlocksAreCut();
     testAStreamedVoiceIsMovedToTheFrameAskedFor();
+    testAStreamedVoiceFollowsTheLoopFlagItsSourceSets();
     testAStreamedVoiceReportsItsPlaceAndLength();
     testTheLoopSeamOfAStreamInterpolatesTowardTheLoopStart();
     testAMuffledStreamSoundsAsItsMuffledClip();
