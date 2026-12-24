@@ -39,8 +39,9 @@ std::string FormatProfilerBlock(const std::vector<ZoneSample>& frames, const cha
 // "[Counts] Per frame over N frame(s), median and worst:" then "  Name: <median> (worst <worst>)" for each RenderSystem::Stats
 // counter that was not zero all run: Drawables drawn, culled, Blended, Draw calls, Pipeline binds, Mesh binds, Material binds,
 // Particles, Shadow casters, Shadow culled, Skinned matrices, Shadow passes saved, Dropped draws (the draws the renderer refused
-// because an instance buffer was full), and last the HUD image copies of HK13: UI image uploads, UI upload bytes and UI uploads waiting. An absent row is zero, which a reader may assume only after it has seen
-// a row that is never absent in a run that drew something ("Drawables drawn").
+// because an instance buffer was full), the HUD image copies of HK13 (UI image uploads, UI upload bytes and UI uploads waiting) and last
+// HK6's Depth prepass draws. An absent row is zero, which a reader may assume only after it has seen a row that is never absent in a run
+// that drew something ("Drawables drawn").
 std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames);
 
 // "[Sim] Per frame over N frame(s), median and worst:" and the same rows for each SimCounts field, in the header's order,

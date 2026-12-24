@@ -233,7 +233,7 @@ and `[Sim]` (what the simulation did: bodies by kind, broad-phase pairs, contact
 animation work, scripts run; `core/SimCounts.hpp`), each as "Name: median (worst N)" with a row left out when it
 was zero all run. `[Counts]` has a `Dropped draws` row when the renderer refused any draw because an
 instance buffer was full, and after it `UI image uploads`, `UI upload bytes` and `UI uploads waiting` when a run
-updated a HUD image (`UIImageStore::Update`; HK13). The text is made by pure functions (`core/RunReport.hpp`), held by `test_speed`.
+updated a HUD image (`UIImageStore::Update`; HK13), and last `Depth prepass draws` when something asked for the scene's depth (HK6). The text is made by pure functions (`core/RunReport.hpp`), held by `test_speed`.
 
 Note that a plain `--frames` run sits in edit mode, so it exercises only the
 half of the engine that draws: no physics steps, no script runs, no particle
