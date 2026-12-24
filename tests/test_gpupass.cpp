@@ -3569,6 +3569,62 @@ void testTheDepthPrepassGathersTheOpaqueSurfacesOnly(DeviceFixture& f) {
     fs::remove(model, ec);
 }
 
+// The prepass draws what the scene pass draws: the level of detail's mesh (HK3), and a soil-blended ground whole (HK11), whose albedo slot holds a
+// weight map and whose alpha cutoff does not cut, as the scene record and the shadow casters have it.
+void testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(DeviceFixture& f) {
+    const fs::path model = scratchFile("cut-then-solid-ground", ".gltf");
+    std::ofstream(model, std::ios::binary) << kCutThenSolidGltf;
+
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    const entt::entity levelled = addQuad(registry, glm::vec2(-1.0f, 0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+    const entt::entity box = registry.create();   // the level's mesh, hidden once it is uploaded
+    registry.emplace<TransformComponent>(box);
+    registry.emplace<MeshComponent>(box, "Cube", "", 0u, 0u);
+    registry.emplace<MaterialComponent>(box, flatColor(glm::vec3(1.0f)));
+    registry.emplace<RenderableComponent>(box);
+    MaterialComponent cutting = flatColor(glm::vec3(1.0f));
+    cutting.alphaCutoff = 0.5f;
+    const entt::entity ground = addQuad(registry, glm::vec2(1.0f, 0.0f), glm::vec2(1.0f), cutting);
+    addQuad(registry, glm::vec2(0.0f, 1.0f), glm::vec2(1.0f), cutting);   // the control: a cut-out surface, in no prepass
+    const entt::entity tree = registry.create();   // two sections, blended or not: its sections are cut with the entity's cutoff
+    registry.emplace<TransformComponent>(tree).position = glm::vec3(0.0f, -1.0f, 0.0f);
+    registry.emplace<MeshComponent>(tree, "Custom", model.string(), 0u, 0u);
+    registry.emplace<MaterialComponent>(tree, cutting);
+    registry.emplace<RenderableComponent>(tree);
+
+    h.Render(sceneCamera());
+
+    MeshRegistry& meshes = h.Renderer().GetMeshRegistry();
+    const uint32_t cube = registry.get<RenderableComponent>(box).meshID;
+    const uint32_t quad = registry.get<RenderableComponent>(levelled).meshID;
+    CHECK_MSG(cube != quad && meshes.Get(cube) != nullptr, "the level's mesh is another one");
+    registry.get<RenderableComponent>(box).isVisible = false;
+    LodStateComponent& state = registry.emplace<LodStateComponent>(levelled);
+    state.levels = {{0.0f, cube, false}};
+    state.level = 1;
+    registry.get<RenderableComponent>(ground).soilBlended = true;   // what the sync sets when the shader samples the soils
+    registry.get<RenderableComponent>(tree).soilBlended = true;
+
+    std::vector<RenderSystem::ShadowCaster> draws;
+    RenderSystem::GatherDepthPrepassDraws(registry, meshes, draws);
+    CHECK_EQ(draws.size(), size_t{2});
+    int levels = 0, grounds = 0;
+    for (const RenderSystem::ShadowCaster& draw : draws) {
+        if (draw.model[3].x < -0.5f) {
+            ++levels;
+            CHECK_MSG(draw.meshID == cube && meshes.Get(cube) != nullptr && draw.indexCount == meshes.Get(cube)->indexCount,
+                      "the level's mesh, as the scene pass draws it, not the entity's own");
+        }
+        if (draw.model[3].x > 0.5f) ++grounds;
+    }
+    CHECK_EQ(levels, 1);
+    CHECK_MSG(grounds == 1, "a soil-blended ground is solid whatever its cutoff says");
+    std::error_code ec;
+    fs::remove(model, ec);
+}
+
 } // namespace
 
 int main() {
@@ -3627,6 +3683,7 @@ int main() {
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
         guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
         guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
+        guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
     });
 

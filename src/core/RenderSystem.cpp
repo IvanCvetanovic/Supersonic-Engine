@@ -1400,6 +1400,7 @@ void RenderSystem::GatherDepthPrepassDraws(entt::registry& registry, MeshRegistr
     out.clear();
 
     const bool anyInactive = Activation::Any(registry);
+    const bool anyLevels = !registry.view<LodStateComponent>().empty();
     const auto cuts = [](const MeshSection& section) { return section.material.present && section.material.alphaCutoff > 0.0f; };
 
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
@@ -1410,19 +1411,23 @@ void RenderSystem::GatherDepthPrepassDraws(entt::registry& registry, MeshRegistr
         if (!renderable.isVisible) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
-        // The scene pass's own two questions about the material (GatherDraws, and the discard in shader.frag).
-        const auto* material = registry.try_get<MaterialComponent>(entity);
-        if (material != nullptr && (material->transparent || material->alphaCutoff > 0.0f)) continue;
-
-        const GpuMesh* mesh = meshes.Get(renderable.meshID);
+        // The level of detail's mesh, as the scene and shadow passes draw it (HK3).
+        const uint32_t meshID = drawnMesh(registry, entity, renderable, anyLevels);
+        const GpuMesh* mesh = meshes.Get(meshID);
         if (!mesh || mesh->indexCount == 0) continue;
+
+        // The scene pass's own two questions about the material (GatherDraws, and the discard in shader.frag). A soil-blended ground of one surface is
+        // not cut out (BuildRecord zeroes its cutoff, since binding 0 is its weight map: HK11); the sections of a mesh with several keep theirs.
+        const auto* material = registry.try_get<MaterialComponent>(entity);
+        const bool solidGround = renderable.soilBlended && mesh->sections.size() < 2;
+        if (material != nullptr && (material->transparent || (material->alphaCutoff > 0.0f && !solidGround))) continue;
 
         ShadowCaster draw;
         draw.model = world.matrix;
         draw.vertexBuffer = mesh->vertexBuffer->GetBuffer();
         draw.indexBuffer = mesh->indexBuffer->GetBuffer();
         draw.indexCount = mesh->indexCount;
-        draw.meshID = renderable.meshID;
+        draw.meshID = meshID;
         Frustum::TransformAABB(world.matrix, renderable.localBoundsMin, renderable.localBoundsMax, draw.worldMin, draw.worldMax);
         if (const auto* skin = registry.try_get<SkinnedMeshComponent>(entity)) {
             draw.skinPaletteBase = skin->paletteBase;

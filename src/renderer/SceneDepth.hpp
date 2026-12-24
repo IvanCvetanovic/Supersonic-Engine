@@ -13,6 +13,10 @@ namespace Supersonic::SceneDepth {
 // only in a frame that asked for it (core/SceneDepthControl.hpp); otherwise the descriptor is a 1x1 stand-in cleared to 1, the far plane,
 // which every consumer must be able to treat as "nothing here".
 //
+// The geometry is the scene pass's: the level of detail's mesh where one was chosen (HK3), and a soil-blended ground of one surface is whole, as it
+// is never cut out (HK11). "Cut-out" is the material's alpha cutoff: what a game's own surface shader (HK9) discards is still written, as it still
+// casts a shadow, since the engine cannot know it.
+//
 // The descriptor is scene set 0, binding VulkanPipeline::kSceneDepthBinding: a SAMPLED IMAGE with no sampler, so it is read with texelFetch and
 // never with texture(). See TexelOf for why the coordinate must be clamped.
 //
