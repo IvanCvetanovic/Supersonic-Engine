@@ -7,6 +7,7 @@
 // away.
 
 #include "TestHarness.hpp"
+#include "core/ConsoleView.hpp"
 #include "core/Log.hpp"
 
 #include <atomic>
@@ -478,6 +479,110 @@ static void testACappedFileWritesOneMarkerAndStops() {
     Log::Clear();
 }
 
+// ---- The editor's Console (S29 step 4) ------------------------------------------
+
+static std::vector<Log::Entry> consoleEntries() {
+    using Log::Level;
+    std::vector<Log::Entry> entries = {
+        {Level::Trace, "Render", "a trace", 0.5, 1},
+        {Level::Info, "Assets", "loaded", 1.0, 1},
+        {Level::Info, "Assets", "loaded", 1.5, 1},
+        {Level::Warning, "Assets", "loaded", 2.0, 1},   // the same words, another level: its own row
+        {Level::Warning, "Physics", "slow", 2.5, 2},
+        {Level::Warning, "Physics", "slow", 3.0, 2},
+        {Level::Warning, "Physics", "slow", 3.25, 2},
+        {Level::Error, "Assets", "missing", 4.0, 1},
+        {Level::Info, "Assets", "loaded", 5.0, 1},
+    };
+    return entries;
+}
+
+#define CHECK_TEXT(got, expected) CHECK_MSG((got) == (expected), "got '" + std::string(got) + "'")
+
+static std::string rowsOf(const std::vector<ConsoleView::Row>& rows) {
+    std::string text;
+    for (const ConsoleView::Row& row : rows) text += std::to_string(row.index) + "x" + std::to_string(row.count) + " ";
+    return text;
+}
+
+static void testTheConsoleShowsTheLevelsAndTheCategoryAndTheText() {
+    const auto entries = consoleEntries();
+    ConsoleView::Filter all;
+    CHECK_MSG(rowsOf(ConsoleView::BuildRows(entries, all, {})) == "0x1 1x1 2x1 3x1 4x1 5x1 6x1 7x1 8x1 ",
+              "everything by default, one row an entry: " + rowsOf(ConsoleView::BuildRows(entries, all, {})));
+
+    struct Levels {
+        bool trace, info, warning, error;
+        const char* expected;
+    };
+    const Levels table[] = {
+        {true, false, false, false, "0x1 "},
+        {false, true, false, false, "1x1 2x1 8x1 "},
+        {false, false, true, false, "3x1 4x1 5x1 6x1 "},
+        {false, false, false, true, "7x1 "},
+        {false, false, false, false, ""},
+    };
+    for (const Levels& row : table) {
+        ConsoleView::Filter filter;
+        filter.trace = row.trace;
+        filter.info = row.info;
+        filter.warning = row.warning;
+        filter.error = row.error;
+        CHECK_MSG(rowsOf(ConsoleView::BuildRows(entries, filter, {})) == row.expected,
+                  std::string("levels: expected ") + row.expected + ", got " + rowsOf(ConsoleView::BuildRows(entries, filter, {})));
+    }
+
+    ConsoleView::Filter physics;
+    physics.category = "Physics";
+    CHECK_TEXT(rowsOf(ConsoleView::BuildRows(entries, physics, {})), "4x1 5x1 6x1 ");
+    physics.category = "Phys";
+    CHECK_MSG(ConsoleView::BuildRows(entries, physics, {}).empty(), "a category is matched whole");
+
+    std::vector<std::string> asked;
+    const auto slow = [&asked](const std::string& line) {
+        asked.push_back(line);
+        return line.find("slow") != std::string::npos;
+    };
+    CHECK_TEXT(rowsOf(ConsoleView::BuildRows(entries, ConsoleView::Filter{}, slow)), "4x1 5x1 6x1 ");
+    CHECK_MSG(!asked.empty() && asked.front() == "[Render] a trace", "the text test sees category and message together: " + (asked.empty() ? "" : asked.front()));
+}
+
+static void testTheConsoleCollapsesConsecutiveRepeatsOnly() {
+    const auto entries = consoleEntries();
+    ConsoleView::Filter collapse;
+    collapse.collapse = true;
+    CHECK_TEXT(rowsOf(ConsoleView::BuildRows(entries, collapse, {})), "0x1 2x2 3x1 6x3 7x1 8x1 ");
+    // Visible rows: what the filter hides between two repeats does not keep them apart, since they are next to each other on screen.
+    ConsoleView::Filter noPhysics = collapse;
+    noPhysics.warning = false;
+    noPhysics.error = false;
+    CHECK_TEXT(rowsOf(ConsoleView::BuildRows(entries, noPhysics, {})), "0x1 8x3 ");
+    // A repeat that is not next to the first is its own row (the last "loaded" above, with everything shown).
+    const auto rows = ConsoleView::BuildRows(entries, collapse, {});
+    CHECK(rows.size() == 6u);
+}
+
+static void testTheConsolesCategoryListAndRowText() {
+    const auto entries = consoleEntries();
+    const std::vector<std::string> categories = ConsoleView::Categories(entries);
+    CHECK_MSG((categories == std::vector<std::string>{"Assets", "Physics", "Render"}), "each once, sorted");
+    CHECK(ConsoleView::Categories({}).empty());
+
+    CHECK_TEXT(ConsoleView::FormatRow(entries[1], 1, false), "[Assets] loaded");
+    CHECK_TEXT(ConsoleView::FormatRow(entries[1], 1, true), "+1.000s [Assets] loaded");
+    CHECK_TEXT(ConsoleView::FormatRow(entries[6], 3, false), "[Physics] slow (x3)");
+    CHECK_TEXT(ConsoleView::FormatRow(entries[6], 3, true), "+3.250s [Physics] slow (x3)");
+
+    ConsoleView::Filter filter;
+    filter.collapse = true;
+    filter.category = "Physics";
+    const auto rows = ConsoleView::BuildRows(entries, filter, {});
+    CHECK_TEXT(ConsoleView::Text(entries, rows, false), "[Physics] slow (x3)\n");
+    filter.category = "Assets";
+    CHECK_TEXT(ConsoleView::Text(entries, ConsoleView::BuildRows(entries, filter, {}), true),
+             "+1.500s [Assets] loaded (x2)\n+2.000s [Assets] loaded\n+4.000s [Assets] missing\n+5.000s [Assets] loaded\n");
+}
+
 static void runTests() {
     testALevelHasAName();
     testEntriesComeBackInTheOrderTheyWereSubmitted();
@@ -494,6 +599,9 @@ static void runTests() {
     testTheSinkKeepsPreviousLogs();
     testAFailedRenameDoesNotStopTheOpen();
     testACappedFileWritesOneMarkerAndStops();
+    testTheConsoleShowsTheLevelsAndTheCategoryAndTheText();
+    testTheConsoleCollapsesConsecutiveRepeatsOnly();
+    testTheConsolesCategoryListAndRowText();
 }
 
-TEST_MAIN("test_log", 142)
+TEST_MAIN("test_log", 163)

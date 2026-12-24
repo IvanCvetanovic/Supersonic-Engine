@@ -361,10 +361,14 @@ private:
     bool m_showSaveAs{false};
     bool m_showImportTiled{false};   // File > Import Tiled Map...: a path, read by TiledImport (S35)
 
+    bool m_consoleShowTrace{true};
     bool m_consoleShowInfo{true};
     bool m_consoleShowWarnings{true};
     bool m_consoleShowErrors{true};
+    bool m_consoleShowTime{false};
+    bool m_consoleCollapse{false};
     bool m_consoleAutoScroll{true};
+    std::string m_consoleCategory;   // empty = every category
     ImGuiTextFilter m_consoleFilter;
 
     static constexpr int kFrameHistory = 120;

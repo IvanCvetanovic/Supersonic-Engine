@@ -1,4 +1,5 @@
 #include "editor/EditorLayer.hpp"
+#include "core/ConsoleView.hpp"
 #include "core/CameraPresentation.hpp"
 #include "core/EntityListCodec.hpp"
 #include "core/Activation.hpp"
@@ -1518,24 +1519,50 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     // packaged game does not have and an editor user is not looking at. Every
     // message explaining why an entity will not move, why a surface is
     // untextured or why an asset failed to load went somewhere nobody reads.
-    ImGui::Begin("Console");
-    {
+    // Begin is false when the panel is hidden behind a tab or collapsed, and then nothing is copied out of the log (Snapshot is a copy of up to 2048 entries).
+    // What is shown and how it collapses is core/ConsoleView.hpp's, held by test_log; this draws it.
+    if (ImGui::Begin("Console")) {
+        ImGui::Checkbox("Trace", &m_consoleShowTrace);
+        ImGui::SameLine();
         ImGui::Checkbox("Info", &m_consoleShowInfo);
         ImGui::SameLine();
         ImGui::Checkbox("Warnings", &m_consoleShowWarnings);
         ImGui::SameLine();
         ImGui::Checkbox("Errors", &m_consoleShowErrors);
         ImGui::SameLine();
+        ImGui::Checkbox("Time", &m_consoleShowTime);
+        ImGui::SameLine();
+        ImGui::Checkbox("Collapse", &m_consoleCollapse);
+        ImGui::SameLine();
         ImGui::Checkbox("Scroll", &m_consoleAutoScroll);
         ImGui::SameLine();
         if (ImGui::Button("Clear")) Log::Clear();
+        ImGui::SameLine();
+        const bool copy = ImGui::Button("Copy");
 
+        const auto entries = Log::Snapshot();
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::BeginCombo("##consolecategory", m_consoleCategory.empty() ? "All categories" : m_consoleCategory.c_str())) {
+            if (ImGui::Selectable("All categories", m_consoleCategory.empty())) m_consoleCategory.clear();
+            for (const std::string& category : ConsoleView::Categories(entries)) {
+                if (ImGui::Selectable(category.c_str(), category == m_consoleCategory)) m_consoleCategory = category;
+            }
+            ImGui::EndCombo();
+        }
         ImGui::SameLine();
         m_consoleFilter.Draw("##consolefilter", -1.0f);
 
-        ImGui::Separator();
+        ConsoleView::Filter filter;
+        filter.trace = m_consoleShowTrace;
+        filter.info = m_consoleShowInfo;
+        filter.warning = m_consoleShowWarnings;
+        filter.error = m_consoleShowErrors;
+        filter.category = m_consoleCategory;
+        filter.collapse = m_consoleCollapse;
+        const auto rows = ConsoleView::BuildRows(entries, filter, [this](const std::string& line) { return m_consoleFilter.PassFilter(line.c_str()); });
+        if (copy) ImGui::SetClipboardText(ConsoleView::Text(entries, rows, m_consoleShowTime).c_str());
 
-        const auto entries = Log::Snapshot();
+        ImGui::Separator();
         if (const std::size_t dropped = Log::DroppedCount(); dropped > 0) {
             // A console that has lost history says so, rather than quietly
             // starting mid-story and looking complete.
@@ -1544,22 +1571,13 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
         ImGui::BeginChild("##consolescroll", ImVec2(0, 0), false,
                           ImGuiWindowFlags_HorizontalScrollbar);
-        for (const auto& entry : entries) {
-            const bool wanted =
-                (entry.level == Log::Level::Error   && m_consoleShowErrors)   ||
-                (entry.level == Log::Level::Warning && m_consoleShowWarnings) ||
-                (entry.level <= Log::Level::Info    && m_consoleShowInfo);
-            if (!wanted) continue;
-
-            // Match against category and message together, so "Vulkan" finds
-            // the subsystem and "texture" finds the thing that went wrong.
-            const std::string line = "[" + entry.category + "] " + entry.message;
-            if (!m_consoleFilter.PassFilter(line.c_str())) continue;
-
+        for (const ConsoleView::Row& row : rows) {
+            const Log::Entry& entry = entries[row.index];
             ImVec4 colour = Brand::TextDim;
             if (entry.level == Log::Level::Error)        colour = ImVec4(1.0f, 0.45f, 0.40f, 1.0f);
             else if (entry.level == Log::Level::Warning) colour = Brand::Amber;
 
+            const std::string line = ConsoleView::FormatRow(entry, row.count, m_consoleShowTime);
             ImGui::PushStyleColor(ImGuiCol_Text, colour);
             ImGui::TextUnformatted(line.c_str());
             ImGui::PopStyleColor();
