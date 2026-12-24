@@ -6248,6 +6248,34 @@ on the first command and never at start-up, and answers from the tick clock and 
 latency, and disagree more across a world hold (the voice goes on sounding while the held ticks do not advance the ledger), a sound the cap refused, and a
 device that stalls. By design: nothing may be lip-synced to the ledger, and nothing in a tick may be read from the mixer.
 
+**Streaming (HK19).** A long track need not be decoded whole. `AudioPlayParams::stream` (or `AudioClipInfo::Declare(name, true)`, which also has the
+ledger measure the name from its headers) makes `AudioEngine::Play` read an Ogg, MP3 or FLAC a piece at a time (`core/AudioStream.hpp`): the file stays
+in memory compressed, and a ring holds two seconds of it decoded, 4,096 frames at a time, in PLAY ORDER, a loop unrolled into it. The decoder calls are
+the whole decode's, so at pitch 1 a stream voice gives the whole clip's samples exactly; at any other pitch only a loop's seam differs (a stream
+interpolates its last frame toward the loop's first). Loop points of a stream are whole frames. A .wav, a name already held whole and a file whose length
+cannot be settled are played whole, the last saying so in the log. An MP3 stream is dr_mp3's on every platform, Windows included, where a whole MP3 is
+Media Foundation's. A streamed track is not in the clip cache: `HasClip`, `UnloadClip` and `AudioStats::clipCount` do not see it.
+
+TWO SCHEDULERS decode, one per engine. A device engine has ONE thread of its own (`AudioStreamWorker`, not a job of the JobSystem, whose workers a long
+frame can starve), started with the first stream and joined at shutdown, which tops up every ring a chunk at a time and sleeps 10 ms when all are full.
+A headless engine decodes on the thread that pumps it, on the spot, so a capture is the same every run (`AudioEngineOptions::streamWorker` gives it the
+thread, for a test). The audio thread takes no lock the decoder holds: the ring's two ends are atomics and a move is a request written under a sequence
+number. A block that finds nothing decoded is silence for that voice, which holds its place and its fades, and is counted
+(`AudioStats::streamUnderruns`), the refill after a play or a move excepted.
+
+| Call on a stream voice | What the stream does |
+|---|---|
+| `Play` (offset, delay, fade-in) | decodes two chunks before the voice exists for the mixer |
+| pause, volume, pitch, pan, group, fades, stop | nothing: the voice's own, as for a clip |
+| loop wrap | nothing: the decoder seeks to the loop start behind the ring, ahead of time |
+| `SeekVoice`, a loop flag or loop point change | the ring is thrown away and refilled: on a device, silence for the refill |
+| silent or held by the voice cap | keeps decoding under it, so that it comes back where it would be |
+
+THE LENGTH of a streamed voice is the file header's word for a FLAC (STREAMINFO; walking the file to check costs what decoding it does, and one that is
+shorter than it says ends where it stops, with a log line) and otherwise what `AudioClip::ProbeLength` proves from the headers and frames without
+decoding the audio, once per file for as long as the file is unchanged. A file it cannot prove is played whole. `ProbeLength` is also what the ledger
+uses for a declared name, so what the simulation sees of a sound does not depend on whether it was streamed.
+
 **The script block (ABI 14.9).** `SupersonicScriptAudio` (`ctx->audio`, the context's thirteenth pointer; `ScriptPluginApi.h`) is the ledger as a plugin sees it:
 `play`, `playAt`, `stop`, `setVolume`, `setPitch`, `pause`, `seek`, `isPlaying`, `wasFinished` and `setGroupVolume`, with the block's `opaque` the registry. It adds to the ledger's own rules only the
 translation of plain types (`ScriptEngine.cpp`, "The audio block"): a string is copied on entry and refused when null, empty or over 4096 bytes, a group that is none of the sixteen plays in Sfx, a

@@ -5,7 +5,8 @@
 
 namespace Supersonic {
 
-// WHEN THE OUTPUT STREAM IS OPEN, as a pure policy (the AAudio backend's, in AudioEngine.cpp).
+// WHEN THE OUTPUT STREAM IS OPEN, as a pure policy (the AAudio backend's, in AudioEngine.cpp). The stream here is the device's output; a track
+// streamed from its file is core/AudioStream.hpp.
 //
 // A phone's stream comes and goes: it is closed with the app, opened again when the app is in front,
 // lost when the output device changes, and an open can fail. What to do on each of those is decided

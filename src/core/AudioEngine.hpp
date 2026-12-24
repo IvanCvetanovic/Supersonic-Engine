@@ -43,8 +43,8 @@ struct AudioEngineOptions {
     // wants exact control passes false and calls PumpHeadless itself. Ignored by a device engine.
     bool autoPump{true};
 
-    // The ring of every stream voice (core/AudioStream.hpp): how much is decoded at a time, how much is held and how much is ready before the
-    // voice is heard. A test makes it tiny.
+    // The ring of every stream voice of a HEADLESS engine (core/AudioStream.hpp): how much is decoded at a time, how much is held and how much is
+    // ready before the voice is heard. A test makes it tiny; a device engine's is always the default.
     AudioStreamConfig stream{};
 
     // A headless engine decodes its streams where it is pumped, so that a capture is the same every run. True gives it the worker thread a

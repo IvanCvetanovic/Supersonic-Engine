@@ -3390,7 +3390,7 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 
 ### Wave 6, lane w3 (audio, interface and animation), on branch `cloud/w6-av`
 
-Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md)).
+Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md), [HK19](2026-11-27-plan/cards/HK19.md)).
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
@@ -3400,3 +3400,9 @@ Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows 
 | [ ] | both laptops | person | HK17.04: the same with `--ceiling`, `--limiter-release`, `--depth`, `--attack`, `--hold`, `--duck-release` | The numbers the owner picks, and whether the first over clicks or the dip pumps; a changed default gets an UPGRADING entry |
 | [ ] | PC | person | HK17.05: a game, or MainScene with sound, on this tip and on the tree before it | Sounds the same |
 | [ ] | owner | owner | HK17.06: search both game repositories at their pins for `SetGroupGain` and `GetStats` | Nothing has to change |
+| [ ] | PC | agent | HK19.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_audio` and `test_audiotransport` ([HK19](2026-11-27-plan/cards/HK19.md)) | No warning; at least 2700 and 1590 checks, 0 failures |
+| [ ] | both laptops | person | HK19.02: `audio_listen_host stream <a long music file>` for ten minutes, on a quiet machine and again with it loaded | `underruns 0` on the quiet run; the loaded run's number written down, not failed; no click at the loop |
+| [ ] | both laptops | agent | HK19.03: that run's first line and `--whole --seconds 1` of the same file, for HUSK's music, `fase.mp3` and Magic Portals' level music; resident memory while each plays | Play times and clip bytes written down; streamed holds 0 clip bytes |
+| [ ] | both laptops | person | HK19.04: a streamed track in a game build: seek, pause, fade, loop points | Sounds as the whole clip does; a seek has a gap of some milliseconds at most |
+| [ ] | Windows | person | HK19.05: HK19.02 and HK19.04 on the XAudio2 output, with an `.mp3` (after the S10 and S11 handoffs) | Plays; an MP3's start differs from a whole play only by the encoder's priming |
+| [ ] | owner | owner | HK19.06: search both game repositories at their pins for `LoadClip` and `UnloadClip` on their music names | Nothing has to change: neither sets `stream` |

@@ -5163,4 +5163,4 @@ static void runTests() {
     testADeclaredStreamIsMeasuredWithoutDecodingItWhole();
 }
 
-TEST_MAIN("test_audiotransport", 1567)
+TEST_MAIN("test_audiotransport", 1590)

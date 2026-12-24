@@ -5043,5 +5043,5 @@ int main(int argc, char** argv) {
     runDiagnosticsTests();
     runStreamTests();
     std::printf("  %d checks in the diagnostics group\n", ::test::g_checks - afterFormats);
-    return ::test::summary("test_audio", 797);
+    return ::test::summary("test_audio", 2700);
 }
