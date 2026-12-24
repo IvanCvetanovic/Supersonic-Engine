@@ -138,6 +138,10 @@ public:
     // Last frame's culling counters, for the editor's statistics panel.
     const RenderSystem::Stats& GetRenderStats() const { return m_renderStats; }
 
+    // How many of the depth-biased blended pipelines (MaterialComponent::groundBias) have been built: none until a draw
+    // asks for one, so a game that sets no groundBias pays for none. At most three, one per blend equation.
+    uint32_t GetBiasedPipelineCount() const;
+
     // ---- GPU pass timers (renderer/GpuTimer.hpp) ----
     //
     // Off until asked (GameManifest::gpuTimers, --gpu-timers): then no query pool exists. Asked for on a device that cannot
@@ -347,6 +351,9 @@ private:
     // And again, compositing a colour already multiplied by its alpha, for the
     // surfaces a material marks premultiplied.
     std::unique_ptr<VulkanPipeline> m_premultipliedPipeline;
+
+    // The three of them again with a depth bias toward the camera, built on first use (ScenePipelines.hpp).
+    std::unique_ptr<BiasedPipelines> m_biasedPipelines;
 
     // The sky, drawn at the far plane after opaque geometry.
     std::unique_ptr<VulkanPipeline> m_skyPipeline;

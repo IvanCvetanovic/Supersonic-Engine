@@ -95,6 +95,10 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Renderer initialized (pipeline pending offscreen render pass)." << std::endl;
 }
 
+uint32_t VulkanRenderer::GetBiasedPipelineCount() const {
+    return m_biasedPipelines ? m_biasedPipelines->Built() : 0u;
+}
+
 vk::PipelineCache VulkanRenderer::GetPipelineCache() const {
     return m_pipelineCache ? m_pipelineCache->Get() : nullptr;
 }
@@ -533,6 +537,18 @@ void VulkanRenderer::createGraphicsPipeline() {
         premultipliedOptions);
     requireDeviceSceneSet(*m_premultipliedPipeline, "premultiplied");
     pumpStartup();
+
+    // The depth-biased variants of the three, for a material's groundBias (HK10): built when a draw first asks for one, so
+    // that a game that never does - both live ones - pays for none at startup. Replaced here with the others, which the
+    // caller has waited for the device before rebuilding.
+    m_biasedPipelines = std::make_unique<BiasedPipelines>([this, blendOptions, sceneFragment](BlendEquation equation) {
+        auto biased = std::make_unique<VulkanPipeline>(m_deviceRef.GetDevice(), m_offscreenRenderPass,
+                                                       "assets/shaders/vert.spv", sceneFragment,
+                                                       GroundBiasedOptions(blendOptions, equation));
+        requireDeviceSceneSet(*biased, "biased blended");
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Depth-biased blended pipeline built (ground bias)." << std::endl;
+        return biased;
+    });
 
     // Sky. No vertex input - the triangle comes from gl_VertexIndex - and no
     // depth write, because nothing is ever behind it. The depth TEST stays on:
@@ -2291,7 +2307,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // The sky goes in with the scene rather than after it. It has to be drawn
     // between the opaque and transparent passes, and only RenderSystem knows
     // where the boundary is - see the note on Render.
-    const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline);
+    const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline,
+                                   *m_biasedPipelines);
     RenderSystem::Render(registry, pipelines,
                          drawSky ? m_skyPipeline.get() : nullptr,
                          *m_meshRegistry, *m_textureRegistry,

@@ -1623,6 +1623,43 @@ void testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(DeviceFixture& f, Fra
 #endif
 }
 
+void testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(FrameHarness& h) {
+    // HK10: the three depth-biased variants are built on first use, so that a game that never sets a material's groundBias
+    // pays for none of them. Counted on the renderer, and drawn through (the validation layers, where they are on, look at
+    // every draw of this process: CheckValidationSilent at the end).
+    h.ResetScene();
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 0, "no variant exists before anything is drawn");
+
+    using BlendMode = MaterialComponent::BlendMode;
+    const auto draw = [&](BlendMode blend, bool transparent, bool bias) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.2f));
+        MaterialComponent material = flatColor(glm::vec3(0.5f, 0.25f, 0.75f));
+        material.transparent = transparent;
+        material.blend = blend;
+        material.albedoColor.a = 0.5f;
+        material.groundBias = bias;
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f, 2.0f), material);
+        h.Render(sceneCamera());
+    };
+
+    draw(BlendMode::Alpha, true, false);
+    draw(BlendMode::Additive, true, false);
+    draw(BlendMode::Premultiplied, true, false);
+    draw(BlendMode::Alpha, false, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 0,
+              "blended surfaces without the bias, and an opaque one with it, build no variant");
+
+    draw(BlendMode::Alpha, true, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 1, "the first biased draw builds the mixing variant");
+    draw(BlendMode::Additive, true, true);
+    draw(BlendMode::Premultiplied, true, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 3, "and each other blend its own");
+    draw(BlendMode::Alpha, true, true);
+    draw(BlendMode::Additive, true, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 3, "and none is built twice");
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1967,6 +2004,7 @@ int main() {
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
+            guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });

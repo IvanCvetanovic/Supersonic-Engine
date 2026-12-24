@@ -1380,7 +1380,8 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
                 renderable.glossTextureID,
                 clampToEdge,
                 renderable.sortLayer,
-                YRankOf(renderable, world.matrix)});
+                YRankOf(renderable, world.matrix),
+                material->groundBias});
             continue;
         }
 

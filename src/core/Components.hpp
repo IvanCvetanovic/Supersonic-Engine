@@ -1014,6 +1014,14 @@ struct MaterialComponent {
     enum class BlendMode : uint8_t { Alpha, Additive, Premultiplied };
     BlendMode blend{BlendMode::Alpha};
 
+    // Draws a blended surface with a depth bias toward the camera (HK10), so a mesh that lies ON another one - a decal that
+    // follows the ground, a selection ring, a scorch mark - does not flicker against it. A bias and nothing else: the draw
+    // ORDER is still RenderableComponent::sortLayer's, and the recipe for a decal is a layer below zero with this on.
+    // Meaningless unless `transparent` is set (an opaque surface writes depth and fights with no one in the blended pass),
+    // and off by default, when a surface is drawn by exactly the pipeline it was always drawn by. The bias itself is the
+    // engine's (renderer/ScenePipelines.hpp).
+    bool groundBias{false};
+
     // Discard any fragment whose alpha falls below this, and zero means do not.
     //
     // The other half of transparency, and the half most world content actually

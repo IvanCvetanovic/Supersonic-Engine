@@ -558,6 +558,34 @@ static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceF
             CHECK_MSG(inGatherOrder, "blended draws that agree on everything come back in the order they were gathered, each carrying the index it was gathered at");
         }
 
+        // groundBias (HK10) rides the blended record and nothing else: a blended draw that asks for it says so, one that does not says not, and an opaque surface that
+        // asks for it is an ordinary opaque draw (the opaque record has no such field, and the material says it is not blended).
+        {
+            entt::registry registry;
+            const auto add = [&](float x, bool transparent, bool bias) {
+                const entt::entity entity = registry.create();
+                registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f));
+                registry.emplace<RenderableComponent>(entity).meshID = meshes.GetCubeMesh();
+                auto& material = registry.emplace<MaterialComponent>(entity);
+                material.transparent = transparent;
+                material.groundBias = bias;
+                return entity;
+            };
+            const entt::entity biased = add(-4.0f, true, true);
+            const entt::entity plain = add(0.0f, true, false);
+            const entt::entity solid = add(4.0f, false, true);
+            RenderSystem::Stats stats;
+            std::vector<RenderSystem::OpaqueDraw> opaque;
+            std::vector<RenderSystem::TransparentDraw> transparent;
+            RenderSystem::GatherDraws(registry, meshes, frustum, eye, stats, opaque, transparent);
+            CHECK_MSG(opaque.size() == 1 && opaque[0].entity == solid && transparent.size() == 2,
+                      "an opaque surface with groundBias is gathered as an opaque draw");
+            bool carried = transparent.size() == 2;
+            for (const RenderSystem::TransparentDraw& draw : transparent) carried = carried && draw.biased == (draw.entity == biased);
+            CHECK_MSG(carried, "the blended record carries the material's groundBias, set and unset");
+            (void)plain;
+        }
+
         // What the gather leaves out, and counts: a box outside the frustum is culled, an invisible renderable, a switched-off entity and one whose mesh id names nothing
         // are not gathered, and a blended draw is counted as such. A list that is not empty on entry is cleared, not appended to.
         entt::registry registry;
@@ -1651,5 +1679,5 @@ int main() {
     // 214 with SUPERSONIC_TEST_COMPACT_SCENE=1, 219 with SUPERSONIC_TEST_VULKAN_1_0=1), none of which depends on the layers or the scene set, so the floor is 213.
     // HK3's level of detail case adds nineteen (measured with no layers, GCC 13.3, Release, lavapipe: 248 with it and 229 without), none of which depends on
     // the layers or the scene set, so the floor is 232.
-    return ::test::summary("test_device", 232);
+    return ::test::summary("test_device", 235);
 }

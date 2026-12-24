@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK10: a ground-bias flag for decals and other blended surfaces that lie on something    the commit that carries this entry, 24 December 2026
+Level:      Additive (one `MaterialComponent` field; one `RenderSystem::TransparentDraw` and `BlendRun` field; `RenderSystem::Render` takes a `ScenePipelines` view)
+Changed:    `MaterialComponent::groundBias` (false by default): a BLENDED surface with it on is drawn by a variant of its blend's pipeline that carries a depth bias toward the camera (constant -4, slope -1, `renderer/ScenePipelines.hpp`), so a mesh that lies on another, a decal that follows the ground, does not flicker against it. It is a bias and nothing else: the order stays `sortLayer`'s. The three variants are built on the first draw that asks for one, so a game that never sets the flag builds none. `RenderSystem::Render` takes one `ScenePipelines` (opaque, and a blended pipeline per equation and bias) in place of its four pipeline arguments.
+Affects:    a game that calls `RenderSystem::Render` itself (none known: the engine's renderer is its only caller); a game that enumerates every field of `MaterialComponent`.
+To do:      for a decal: a mesh that follows the ground, `transparent` on, `sortLayer` below zero, `groundBias` on. Nothing otherwise.
+Fallout:    none at the default: the same pipelines, the same runs, the same pictures. A draw that switches between biased and unbiased cuts a run, and a run is a pipeline bind.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_draworder` (runs cut on the flag, the sort unchanged), `test_device` (the gather carries it), `test_gpupass` (no variant is built until a draw asks for one, then one per blend).
+
 ### HK3, step 4: a far level can be drawn rigid, and then takes no room in the joint palette    the commit that carries this entry, 24 December 2026
 Level:      Additive; changed only for a unit whose current level is `unskinned`
 Changed:    A unit drawn at a level marked `"Unskinned": true` is drawn as a rigid mesh placed by its transform (the level mesh as authored, its bind pose), and `AnimationSystem::GatherPalettes` gives it no palette slots: it does not count towards `Skinned dropped` and leaves the room to the skinned units. Its pose is still evaluated every frame (skipping that is backlog HS14).
