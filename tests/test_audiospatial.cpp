@@ -1971,4 +1971,5 @@ static void runTests() {
     testASourceWalkingAwayIsMuffled();
 }
 
-TEST_MAIN("test_audiospatial", 319)
+// The floor is the count: 319 before HK18, 353 with its muffling cases.
+TEST_MAIN("test_audiospatial", 353)

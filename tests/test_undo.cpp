@@ -1683,4 +1683,5 @@ static void runTests() {
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
 // (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; S25: the heightfield source's case adds nineteen, 576 to 595; nothing here depends on the machine)
-TEST_MAIN("test_undo", 595)
+// HK18: the restored low-pass adds one, 595 to 596.
+TEST_MAIN("test_undo", 596)
