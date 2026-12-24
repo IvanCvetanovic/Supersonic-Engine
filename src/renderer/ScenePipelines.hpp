@@ -10,25 +10,9 @@
 
 namespace Supersonic {
 
-// The depth bias of a groundBias material's pipelines (MaterialComponent::groundBias, HK10), toward the camera. The depth
-// range is standard (smaller is nearer) and the scene pipelines compare lessOrEqual, so toward the camera is NEGATIVE; a
-// positive bias would push the surface into what it lies on, and the mistake draws nothing rather than failing
-// (test_gpupass holds the sign). The constant is in units of the depth buffer's resolution and the slope is per pixel of
-// the surface's own depth slope. This is a starting pair, held only to remove a tie on lavapipe; the values each real GPU
-// needs are the owner's to record.
-inline constexpr float kGroundBiasConstant = -4.0f;
-inline constexpr float kGroundBiasSlope = -1.0f;
-
-// The options of the biased variant of the blended pipeline that composites with `equation`, from the options the
-// unbiased blended pipelines are built with.
-inline VulkanPipelineOptions GroundBiasedOptions(const VulkanPipelineOptions& blended, BlendEquation equation) {
-    VulkanPipelineOptions options = blended;
-    options.blendEquation = equation;
-    options.depthBias = true;
-    options.depthBiasConstant = kGroundBiasConstant;
-    options.depthBiasSlope = kGroundBiasSlope;
-    return options;
-}
+// The options of the biased variant of the blended pipeline that composites with `equation`, from the options the unbiased
+// blended pipelines are built with: the same, plus a depth bias toward the camera (MaterialComponent::groundBias, HK10).
+VulkanPipelineOptions GroundBiasedOptions(const VulkanPipelineOptions& blended, BlendEquation equation);
 
 // The three biased variants, each built the first time a draw asks for it and kept: a game that never sets groundBias
 // builds none. Not destroyed before the renderer's other pipelines are (a variant is in a command buffer once drawn).

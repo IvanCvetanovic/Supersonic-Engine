@@ -1660,6 +1660,107 @@ void testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(FrameHarness& h) {
     CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 3, "and none is built twice");
 }
 
+// HK10's calibrated oracle. A ground quad and a decal quad in one plane, the decal pushed AWAY from the camera by a gap the test finds
+// itself: it doubles the gap from a ten-millionth of a unit until the unbiased decal stops showing through the ground, which is the
+// smallest depth difference this rasteriser can tell, so the number is not tied to one driver. A biased decal at that gap must be
+// drawn (within 1/255 of its blend), at two distances, under all three blends. A z-fighting picture is not an oracle: this is.
+// Controls: with no bias the decal is gone at the gap; a material that is not blended ignores the flag; a nearer opaque quad still
+// hides a biased decal (the bias removes a tie, it does not see through geometry); and on a tilted plane the bias reaches half a
+// pixel of the surface's own depth slope, which the constant alone does not (the slope term).
+void testTheGroundBiasRemovesATieAtAnyDistance(FrameHarness& h) {
+    using BlendMode = MaterialComponent::BlendMode;
+    const glm::vec3 groundColor(0.2f, 0.6f, 0.2f);
+    const glm::vec3 decalColor(0.9f, 0.1f, 0.2f);
+    const glm::vec3 blockerColor(0.1f, 0.2f, 0.9f);
+    constexpr float kAlpha = 0.5f;
+
+    struct Decal {
+        bool transparent{true};
+        BlendMode blend{BlendMode::Alpha};
+        bool bias{false};
+    };
+    struct Shot {
+        float cameraZ{10.0f};
+        float tilt{0.0f};  // radians about x, both quads
+    };
+    const auto render = [&](const Shot& shot, float gap, const Decal& decal, bool blocker) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+        const auto place = [&](entt::entity entity, float z, float tilt) {
+            TransformComponent& transform = h.Registry().get<TransformComponent>(entity);
+            transform.position.z = z;
+            transform.rotation.x = tilt;
+        };
+        place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), flatColor(groundColor)), 0.0f, shot.tilt);
+        MaterialComponent material = flatColor(decalColor);
+        material.albedoColor.a = kAlpha;
+        material.transparent = decal.transparent;
+        material.blend = decal.blend;
+        material.groundBias = decal.bias;
+        place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), material), -gap, shot.tilt);
+        if (blocker) place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(0.5f), flatColor(blockerColor)), 2.0f, 0.0f);
+        CameraComponent camera = sceneCamera();
+        camera.position.z = shot.cameraZ;
+        h.Render(camera);
+        return h.Composited();
+    };
+
+    // The centre pixel against a display colour, within one level.
+    const auto reads = [](const Image8& picture, const glm::vec3& color) {
+        for (uint32_t c = 0; c < 3; ++c) {
+            const int expected = static_cast<int>(std::lround(std::min(color[static_cast<glm::length_t>(c)], 1.0f) * 255.0f));
+            if (std::abs(static_cast<int>(picture.At(32, 32, c)) - expected) > 1) return false;
+        }
+        return true;
+    };
+    const glm::vec3 mixed = decalColor * kAlpha + groundColor * (1.0f - kAlpha);
+    const glm::vec3 added = decalColor * kAlpha + groundColor;
+
+    const Decal plain{true, BlendMode::Alpha, false};
+    const Decal biased{true, BlendMode::Alpha, true};
+
+    const auto check = [&](const Shot& shot, const std::string& label) {
+        const Image8 tie = render(shot, 0.0f, plain, false);
+        CHECK_MSG(reads(tie, mixed), label + ": at no gap the unbiased decal passes the lessOrEqual test and is drawn: " +
+                                         describePixel(tie, 32, 32));
+
+        float gap = 1e-7f;
+        while (gap < 0.05f && !reads(render(shot, gap, plain, false), groundColor)) gap *= 2.0f;
+        CHECK_MSG(gap < 0.05f, label + ": a gap at which the unbiased decal is hidden was found");
+        std::printf("  ground bias %s: the unbiased decal is hidden from a gap of %g world units\n", label.c_str(), gap);
+
+        const Image8 unbiased = render(shot, gap, plain, false);
+        CHECK_MSG(reads(unbiased, groundColor), label + ": unbiased, the pixel is the ground's: " + describePixel(unbiased, 32, 32));
+        const Image8 mix = render(shot, gap, biased, false);
+        CHECK_MSG(reads(mix, mixed), label + ": biased, it is the decal mixed over the ground: " + describePixel(mix, 32, 32));
+        const Image8 add = render(shot, gap, Decal{true, BlendMode::Additive, true}, false);
+        CHECK_MSG(reads(add, added), label + ": the biased additive variant: " + describePixel(add, 32, 32));
+        const Image8 pre = render(shot, gap, Decal{true, BlendMode::Premultiplied, true}, false);
+        CHECK_MSG(reads(pre, mixed), label + ": the biased premultiplied variant: " + describePixel(pre, 32, 32));
+
+        const Image8 solid = render(shot, gap, Decal{false, BlendMode::Alpha, true}, false);
+        CHECK_MSG(reads(solid, groundColor), label + ": the flag on a surface that is not blended changes nothing: " +
+                                                 describePixel(solid, 32, 32));
+        const Image8 hidden = render(shot, gap, biased, true);
+        CHECK_MSG(reads(hidden, blockerColor), label + ": and a nearer opaque quad still hides a biased decal: " +
+                                                   describePixel(hidden, 32, 32));
+    };
+
+    check(Shot{10.0f, 0.0f}, "10 units away");
+    check(Shot{60.0f, 0.0f}, "60 units away");
+    const float tilt = glm::radians(60.0f);
+    check(Shot{10.0f, tilt}, "tilted 60 degrees");
+
+    // The slope term: a gap of half a pixel of this plane's own depth slope (one row is a sixteenth of a unit up, so tan(tilt)/16
+    // further away), which is thousands of times the gap above and which only a slope factor reaches.
+    const Shot slope{10.0f, tilt};
+    const float halfPixel = 0.5f * std::tan(tilt) / 16.0f;
+    const Image8 gone = render(slope, halfPixel, plain, false);
+    CHECK_MSG(reads(gone, groundColor), "half a pixel of slope behind, unbiased: the ground: " + describePixel(gone, 32, 32));
+    const Image8 reached = render(slope, halfPixel, biased, false);
+    CHECK_MSG(reads(reached, mixed), "and the biased decal reaches it by its slope factor: " + describePixel(reached, 32, 32));
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -2005,6 +2106,7 @@ int main() {
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
+            guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
