@@ -34,6 +34,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <string>
@@ -191,6 +192,31 @@ static void testTheFramesSelectionMeasuresFromTheCameraToTheCentreOfTheBox() {
     registry.get<LodStateComponent>(middle).level = 2;
     Lod::Update(registry, glm::vec3(20.0f, 0.0f, 0.0f));
     CHECK_EQ(registry.get<LodStateComponent>(middle).level, 2u);
+}
+
+static void testALevelSharesItsUnitsRigOrItIsNotThatRig() {
+    // The palette is built from the UNIT's inverse binds and a level's vertices index into it, so a level's rig is the unit's or it is nothing.
+    Skeleton unit;
+    unit.joints.resize(2);
+    unit.joints[0].name = "root";
+    unit.joints[1].name = "tip";
+    unit.joints[1].parent = 0;
+    unit.joints[1].inverseBind = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+
+    CHECK(Lod::RigMatches(unit, unit));
+    const auto with = [&](const std::function<void(Skeleton&)>& change) {
+        Skeleton level = unit;
+        change(level);
+        return Lod::RigMatches(unit, level);
+    };
+    CHECK_MSG(with([](Skeleton& s) { s.joints[1].inverseBind[3][1] += 0.0005f; }), "two exporters' last digits are the same rig");
+    CHECK_MSG(with([](Skeleton& s) { s.joints[1].restTranslation.y = 7.0f; }), "the rest pose is not compared: the palette is built from the unit's");
+    CHECK_MSG(!with([](Skeleton& s) { s.joints[1].name = "head"; }), "another joint name");
+    CHECK_MSG(!with([](Skeleton& s) { s.joints[1].parent = -1; }), "another parent");
+    CHECK_MSG(!with([](Skeleton& s) { s.joints[1].inverseBind[3][1] += 0.01f; }), "another bind pose");
+    CHECK_MSG(!with([](Skeleton& s) { s.joints[0].inverseBind[0][0] = std::numeric_limits<float>::quiet_NaN(); }), "a bind that is not a number");
+    CHECK_MSG(!with([](Skeleton& s) { s.joints.pop_back(); }), "fewer joints");
+    CHECK_MSG(!with([](Skeleton& s) { s.joints.push_back(s.joints[1]); }), "more joints");
 }
 
 // --- the run-length rule ---------------------------------------------------
@@ -593,6 +619,7 @@ int main() {
     testAUnitOnABoundaryDoesNotFlickerAndTheHysteresisIsWhatStopsIt();
     testTheChoiceIsOneAnswerAndReadsItsInputs();
     testTheFramesSelectionMeasuresFromTheCameraToTheCentreOfTheBox();
+    testALevelSharesItsUnitsRigOrItIsNotThatRig();
 
-    return test::summary("test_renderplan", 182);
+    return test::summary("test_renderplan", 191);
 }
