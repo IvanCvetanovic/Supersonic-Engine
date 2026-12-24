@@ -88,7 +88,9 @@ std::optional<glm::mat4> placedSocket(const entt::registry& registry, const Anim
     if (skin == nullptr) return std::nullopt;
     const Skeleton* skeleton = library.GetSkeleton(skin->skeletonID);
     if (skeleton == nullptr || skin->jointMatrices.size() != skeleton->joints.size()) return std::nullopt;
-    if (!registry.all_of<WorldTransformComponent>(prop) || !registry.all_of<WorldTransformComponent>(target)) return std::nullopt;
+    // The prop needs only a transform: one a tick made this frame has no world matrix yet, and its place is the joint's, not its own. The
+    // entity it follows has a pose, so it has been through the transform pass.
+    if (!registry.all_of<TransformComponent>(prop) || !registry.all_of<WorldTransformComponent>(target)) return std::nullopt;
     const int joint = SocketSystem::FindJoint(*skeleton, attach.joint);
     if (joint < 0) return std::nullopt;
 
@@ -118,7 +120,8 @@ std::optional<glm::mat4> socketedWorld(const entt::registry& registry, const Ani
             }
         }
         const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
-        if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.all_of<TransformComponent, WorldTransformComponent>(current)) break;
+        // By its transform and not its world matrix, which what a tick made this frame does not have yet.
+        if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.all_of<TransformComponent>(current)) break;
         below.push_back(current);
         current = hierarchy->parent;
     }

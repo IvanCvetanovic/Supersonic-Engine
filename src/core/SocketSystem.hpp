@@ -113,7 +113,8 @@ public:
 
     // Where an entity that rides a socket, or hangs under one that does, is placed by it at the last evaluated pose: what the next Apply
     // would write for it if the pose did not move. Nothing for an entity that rides none, or whose socket cannot be placed: the transform
-    // pass's answer holds. The particle system asks, so an emitter at a muzzle spawns at the muzzle.
+    // pass's answer holds, as it does while the rig has no pose yet (the first frame after a load). The particle system asks, so an emitter
+    // at a muzzle spawns at the muzzle, one made this frame included.
     static std::optional<glm::mat4> SocketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity);
 
     // Puts back every world matrix the last Apply replaced, bit for bit. Call at the top of the next frame, before anything

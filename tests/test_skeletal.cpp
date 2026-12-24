@@ -2719,6 +2719,35 @@ static void testAnEmitterOnASocketSpawnsAtTheJoint() {
     }
 }
 
+// The app's order: a tick makes the muzzle flash AFTER the frame's transform pass has run, and the particle update comes before the next
+// one, so a prop (or what hangs under it) has no world matrix yet. It must still be born at the joint, not at its own transforms.
+static void testASocketEmitterMadeThisFrameSpawnsAtTheJoint() {
+    for (const int shape : {0, 1, 2}) {   // the prop itself; a child of an existing prop; a child made with its prop
+        SocketWorld w;
+        const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.5f, "Bend", 1.0f);
+        entt::entity prop = entt::null;
+        if (shape == 1) prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+        frameUpToSockets(w);
+        if (shape != 1) prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+        entt::entity source = prop;
+        if (shape != 0) {
+            source = w.registry.create();
+            w.registry.emplace<TransformComponent>(source).position = glm::vec3(0.0f, 0.5f, 0.0f);
+            w.registry.emplace<HierarchyComponent>(source, prop);
+        }
+        addBurstEmitter(w, source);
+        CHECK_MSG(!w.registry.all_of<WorldTransformComponent>(source), "this case is nothing if the new entity has a world matrix");
+
+        const glm::mat4 socket = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(prop));
+        const glm::mat4 local = shape != 0 ? w.registry.get<TransformComponent>(source).getModelMatrix() : glm::mat4(1.0f);
+        const glm::vec3 want = glm::vec3((socket * local)[3]);
+        const glm::vec3 got = bornAt(w, source, &w.library);
+        CHECK_MSG(vecNear(got, want), "shape " + std::to_string(shape) + " spawns at the joint: got " + std::to_string(got.x) + "," +
+                                          std::to_string(got.y) + "," + std::to_string(got.z) + " wanted " + std::to_string(want.x) + "," +
+                                          std::to_string(want.y) + "," + std::to_string(want.z));
+    }
+}
+
 static void testAnEmitterOnASocketTakesTheJointsOrientationToo() {
     SocketWorld w;
     const auto character = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
@@ -3205,6 +3234,7 @@ static void runTests() {
     testAJointsWorldTransformIsWhatASocketPropGets();
     testAJointThatIsNotThereAnswersNothingAndIsNamedOnce();
     testAnEmitterOnASocketSpawnsAtTheJoint();
+    testASocketEmitterMadeThisFrameSpawnsAtTheJoint();
     testAnEmitterOnASocketTakesTheJointsOrientationToo();
     testAnEmitterThatRidesNoSocketIsPlacedAsItWas();
     testALightOnASocketIsWhereTheSocketPutsIt();
