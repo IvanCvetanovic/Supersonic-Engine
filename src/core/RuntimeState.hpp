@@ -22,7 +22,9 @@
 // WHAT A GAME OWES. State the engine cannot see (a layer's counters, a system's own storage) is carried by a CONTRIBUTOR, registered under the same name as its StateHash
 // contributor: Write refuses a hash contributor that has no partner, because the hash of the restored run would say the save was wrong. A game's own component storage whose order
 // the simulation reads is registered with RegisterStorage (its VALUES travel through the codec, ComponentCodec::RegisterComponent, or through a contributor). A layer's
-// OnSceneChanged runs after a restore as after any load (SceneLoadInfo::isRestore is true there) and must not spawn, or draw a random number, on that one.
+// OnSceneChanged runs after a restore as after any load (SceneLoadInfo::isRestore is true there) and must not spawn, or draw a random number, on that one. A
+// contributor's LOAD runs in the first tick after the restore, after that OnSceneChanged: between the restoring frame and that tick a hash does not hold the game's state, and a
+// Write is refused.
 //
 // NOT CARRIED, on purpose: input latches (a press in the save frame), presentation state (particles, voices, poses, UI focus), the pacing dial (scale, pause, hit-stop: they are
 // not in the state hash; a world hold is) and anything a game keeps outside the registry and its contributors.

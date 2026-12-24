@@ -9,6 +9,14 @@
 #include "CheckpointWorlds.hpp"
 
 #include "core/Application.hpp"
+#include "core/AudioLedger.hpp"
+#include "core/CameraFollow.hpp"
+#include "core/CharacterController.hpp"
+#include "core/ContactTracker.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/TimeControl.hpp"
+#include "core/TransformSystem.hpp"
+#include "core/TweenSystem.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
@@ -21,18 +29,23 @@
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SceneMembership.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <sstream>
+#include <set>
+#include <regex>
 #include <memory>
 #include <string>
 #include <utility>
@@ -120,10 +133,11 @@ struct Comparison {
     int compared{0};
 };
 
-Comparison compare(const std::vector<std::uint64_t>& a, const std::vector<std::uint64_t>& b) {
+Comparison compare(const std::vector<std::uint64_t>& a, const std::vector<std::uint64_t>& b, int from = 0) {
     Comparison result;
-    result.compared = static_cast<int>(a.size() < b.size() ? a.size() : b.size());
-    for (int i = 0; i < result.compared; ++i) {
+    const int shared = static_cast<int>(a.size() < b.size() ? a.size() : b.size());
+    result.compared = shared - from;
+    for (int i = from; i < shared; ++i) {
         if (a[static_cast<std::size_t>(i)] == b[static_cast<std::size_t>(i)]) continue;
         if (result.first < 0) result.first = i;
         ++result.differing;
@@ -137,6 +151,9 @@ struct Game {
     std::function<void()> before = [] {};                             // before a host is made: what its scene needs (a script)
     std::function<void(SimulationHost&)> setUp = [](SimulationHost&) {};
     float step{1.0f / 60.0f};
+    // Asked of the original only, at the save and after the last frame: what a case claims to be saving in the middle of, so that a world that stops doing it fails the case.
+    std::function<void(entt::registry&)> atSave;
+    std::function<void(entt::registry&)> atEnd;
 };
 
 struct Run {
@@ -154,6 +171,7 @@ Run runOriginal(const Game& game, const fs::path& world, const fs::path& folder,
         SimulationHost host(headlessOptions(world, game.step));
         game.setUp(host);
         host.RunFrames(saveAt);
+        if (game.atSave) game.atSave(host.Registry());
         const sg::WriteResult written = sg::Write(folder, "checkpoint", host.Registry(), options);
         CHECK_MSG(written.ok, written.error);
         run.saved = written.ok;
@@ -163,6 +181,7 @@ Run runOriginal(const Game& game, const fs::path& world, const fs::path& folder,
             run.trail.push_back(host.Hash());
         }
         run.end = endOf(host);
+        if (game.atEnd) game.atEnd(host.Registry());
     }
     restProcess();
     return run;
@@ -194,8 +213,9 @@ Run runRestored(const Game& game, const fs::path& start, const fs::path& folder,
 }
 
 // The oracle: saved at `saveAt`, restored into a fresh run, every tick's hash and the end equal; and the same slot written as Gameplay is NOT the same run (a comparison that could
-// not fail would say nothing). `differs` false skips that control, for a world the Gameplay slot happens to bring back.
-void checkResumes(const char* what, const Game& game, int saveAt, int frames, bool differs = true) {
+// not fail would say nothing). `from` is the first place in the trail compared: a game's contributors load in the first tick after a restore, so the hash taken between the two
+// does not yet hold their state.
+void checkResumes(const char* what, const Game& game, int saveAt, int frames, int from = 0) {
     const fs::path root = scratch(what);
     const fs::path world = root / "world.scene";
     const fs::path start = root / "start.scene";
@@ -203,22 +223,20 @@ void checkResumes(const char* what, const Game& game, int saveAt, int frames, bo
 
     const Run original = runOriginal(game, world, root / "runtime", saveAt, frames);
     const Run restored = runRestored(game, start, root / "runtime", frames);
-    const Comparison same = compare(original.trail, restored.trail);
-    CHECK_MSG(same.compared == frames + 1 && same.differing == 0,
+    const Comparison same = compare(original.trail, restored.trail, from);
+    CHECK_MSG(same.compared == frames + 1 - from && same.differing == 0,
               std::string(what) + ": saved at " + std::to_string(saveAt) + ", " + std::to_string(same.differing) + " of " + std::to_string(same.compared) + " hashes differ, the first at " +
                   std::to_string(same.first));
     CHECK_MSG(original.end.scene == restored.end.scene, std::string(what) + ": the scene at the end differs");
     CHECK_MSG(original.end.block == restored.end.block, std::string(what) + ": the block at the end differs:\n" + original.end.block + "\n" + restored.end.block);
 
-    if (differs) {
-        sg::WriteOptions gameplay = runtimeOptions();
-        gameplay.mode = sg::SnapshotMode::Gameplay;
-        const Run before = runOriginal(game, world, root / "gameplay", saveAt, frames, gameplay);
-        sg::RestoreOptions asGameplay;
-        asGameplay.recover = false;
-        const Run after = runRestored(game, start, root / "gameplay", frames, asGameplay);
-        CHECK_MSG(compare(before.trail, after.trail).differing > 0, std::string(what) + ": the Gameplay control brought the run back, so the comparison above proves nothing");
-    }
+    sg::WriteOptions gameplay = runtimeOptions();
+    gameplay.mode = sg::SnapshotMode::Gameplay;
+    const Run before = runOriginal(game, world, root / "gameplay", saveAt, frames, gameplay);
+    sg::RestoreOptions asGameplay;
+    asGameplay.recover = false;
+    const Run after = runRestored(game, start, root / "gameplay", frames, asGameplay);
+    CHECK_MSG(compare(before.trail, after.trail, from).differing > 0, std::string(what) + ": the Gameplay control brought the run back, so the comparison above proves nothing");
     std::error_code ec;
     fs::remove_all(root, ec);
 }
@@ -384,7 +402,525 @@ static void testTheGameplayEnvelopeIsWhatItWasBeforeTheModeExisted() {
     CHECK_MSG(composed.text == expected, "the Gameplay envelope of the pinned world moved:\n" + composed.text);
 }
 
+// ---- the worlds -----------------------------------------------------------------------------------------------------------------------
+
+// Each world is built in code, written as a scene, and run by a host. What a layer does in it is keyed to the SimulationClock's tick (which a checkpoint carries), never to a counter
+// of its own, so a restored run does the same things at the same ticks.
+static std::uint64_t tickOf(const entt::registry& registry) {
+    const SimulationClock* clock = registry.ctx().find<const SimulationClock>();
+    return clock != nullptr ? clock->tick : 0;
+}
+
+static std::vector<entt::entity> allNamed(const entt::registry& registry, const char* tag) {
+    std::vector<entt::entity> found;
+    EntityLookup::FindAllByName(registry, tag, found);
+    return found;
+}
+
+static entt::entity named(entt::registry& registry, const std::string& tag, const glm::vec3& at) {
+    const entt::entity e = registry.create();
+    registry.emplace<TagComponent>(e, TagComponent{tag});
+    registry.emplace<TransformComponent>(e).position = at;
+    EntityIds::AssignIfInUse(registry, e);
+    return e;
+}
+
+static entt::entity box(entt::registry& registry, const std::string& tag, const glm::vec3& at, bool body, const glm::vec3& size = glm::vec3(1.0f)) {
+    const entt::entity e = named(registry, tag, at);
+    registry.emplace<BoxColliderComponent>(e).size = size;
+    if (body) registry.emplace<RigidBodyComponent>(e);
+    return e;
+}
+
+static void writeScene(entt::registry& registry, const fs::path& file) { CHECK(SceneSerializer::Serialize(registry, file.string()).ok); }
+
+static void writeFloorOnly(const fs::path& file) {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    box(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), false, glm::vec3(60.0f, 1.0f, 60.0f));
+    writeScene(registry, file);
+}
+
+// HANDLES AND ORDERS: a stack of crates with the same x (the solver's order, which the pools give, breaks their ties), entities spawned and destroyed (the freed handles are reused, with their versions),
+// and ghosts created with no id, which a restore must not give one.
+struct ChurnLayer final : EngineLayer {
+    const char* Name() const override { return "Churn"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const std::uint64_t tick = tickOf(registry);
+        if (tick % 7 == 3) {
+            const float x = RandomService::Get(registry).Stream("churn").Unit() * 4.0f - 2.0f;
+            box(registry, "Spawn", glm::vec3(x, 6.0f, 2.0f), true);
+        }
+        if (tick % 11 == 5) {
+            const std::vector<entt::entity> spawns = allNamed(registry, "Spawn");
+            if (spawns.size() > 2) registry.destroy(spawns.front());
+        }
+        if (tick % 13 == 1) {
+            for (const entt::entity ghost : allNamed(registry, "Ghost")) registry.destroy(ghost);
+            const entt::entity ghost = registry.create();
+            registry.emplace<TagComponent>(ghost, TagComponent{"Ghost"});
+            registry.emplace<TransformComponent>(ghost).position = glm::vec3(static_cast<float>(tick), 20.0f, 0.0f);
+        }
+    }
+};
+
+static Game churnGame() {
+    Game game;
+    game.write = [](const fs::path& world, const fs::path& start) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        box(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), false, glm::vec3(30.0f, 1.0f, 30.0f));
+        for (int i = 0; i < 6; ++i) box(registry, "Stacked", glm::vec3(0.0f, 0.51f + 1.01f * static_cast<float>(i), 0.0f), true);
+        writeScene(registry, world);
+        writeFloorOnly(start);
+    };
+    game.setUp = [](SimulationHost& host) { host.PushLayer(std::make_unique<ChurnLayer>()); };
+    return game;
+}
+
+// COMPONENT RUNNING STATE: a moving platform with a pause, a character standing on it, a camera that follows the character and shakes, a tween, a joint that breaks under a
+// weight, a flickering light, a script's own state, and interpolation both ways (the dynamic bodies' own and a camera's).
+struct CharacterLayer final : EngineLayer {
+    const char* Name() const override { return "Characters"; }
+    void OnFixedUpdate(entt::registry& registry, float dt) override {
+        const std::uint64_t tick = tickOf(registry);
+        const entt::entity walker = EntityLookup::FindByName(registry, "Walker");
+        if (walker != entt::null) CharacterController::Move(registry, walker, glm::vec3(0.15f, -4.0f, 0.0f), dt);
+        const entt::entity camera = EntityLookup::FindByName(registry, "Camera");
+        if (camera != entt::null) {
+            if (tick == 1 && !registry.all_of<InterpolatedCameraComponent>(camera)) registry.emplace<InterpolatedCameraComponent>(camera);
+            if (tick % 40 == 20) CameraFollowSystem::AddTrauma(registry, camera, 0.8f);
+        }
+        const entt::entity tweened = EntityLookup::FindByName(registry, "Tweened");
+        if (tweened != entt::null && tick == 10) {
+            const float from[4] = {0.0f, 3.0f, -3.0f, 0.0f};
+            const float to[4] = {4.0f, 5.0f, -3.0f, 0.0f};
+            TweenSystem::Start(registry, tweened, TweenTarget::Position, 3, from, to, 0.75f, TweenLoop::PingPong);
+        }
+        const entt::entity weight = EntityLookup::FindByName(registry, "Weight");
+        if (weight != entt::null && tick == 45) registry.get<RigidBodyComponent>(weight).velocity = glm::vec3(0.0f, -30.0f, 0.0f);
+    }
+};
+
+static void writeComponentWorld(const fs::path& world) {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    PhysicsSettings& physics = registry.ctx().emplace<PhysicsSettings>();
+    physics.interpolateDynamicBodies = true;
+    box(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), false, glm::vec3(60.0f, 1.0f, 60.0f));
+
+    const entt::entity platform = box(registry, "Platform", glm::vec3(0.0f, 1.0f, 0.0f), true, glm::vec3(3.0f, 0.5f, 3.0f));
+    registry.get<RigidBodyComponent>(platform).isKinematic = true;
+    MovingPlatformComponent& path = registry.emplace<MovingPlatformComponent>(platform);
+    path.waypoints = {glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(2.0f, 1.0f, 0.0f)};
+    path.speed = 2.0f;
+    path.pingPong = true;
+    path.pauseTicks = 25;
+
+    const entt::entity walker = named(registry, "Walker", glm::vec3(0.0f, 2.3f, 0.0f));
+    registry.emplace<CapsuleColliderComponent>(walker);
+    registry.emplace<RigidBodyComponent>(walker).isKinematic = true;
+    registry.emplace<CharacterControllerComponent>(walker);
+
+    const entt::entity camera = named(registry, "Camera", glm::vec3(0.0f, 2.0f, 8.0f));
+    registry.emplace<CameraComponent>(camera).projection = CameraComponent::Projection::Orthographic;
+    CameraFollowComponent& follow = registry.emplace<CameraFollowComponent>(camera);
+    follow.target = EntityRef{EntityIds::Of(registry, walker)};
+
+    named(registry, "Tweened", glm::vec3(0.0f, 3.0f, -3.0f));
+
+    // A weight hung by a joint from a static anchor, which a shove at tick 45 breaks.
+    const entt::entity anchor = box(registry, "Anchor", glm::vec3(-8.0f, 6.0f, 0.0f), false, glm::vec3(0.5f));
+    const entt::entity weight = box(registry, "Weight", glm::vec3(-8.0f, 4.0f, 0.0f), true, glm::vec3(0.5f));
+    JointComponent& joint = registry.emplace<JointComponent>(weight);
+    joint.type = JointComponent::Type::Distance;
+    joint.connectedBody = anchor;
+    joint.distance = 2.0f;
+    joint.breakForce = 200.0f;
+
+    const entt::entity lamp = named(registry, "Lamp", glm::vec3(3.0f, 4.0f, 0.0f));
+    registry.emplace<LightComponent>(lamp).intensity = 2.0f;
+    registry.emplace<ScriptComponent>(lamp).scriptName = "LightFlickerScript";
+
+    const entt::entity conductor = named(registry, "Conductor", glm::vec3(0.0f, 5.0f, 0.0f));
+    registry.emplace<ScriptComponent>(conductor).scriptName = "SaveProbe";
+
+    for (int i = 0; i < 3; ++i) box(registry, "Falling", glm::vec3(6.0f, 1.0f + 2.0f * static_cast<float>(i), 0.3f * static_cast<float>(i)), true);
+    box(registry, "Resting", glm::vec3(10.0f, 0.501f, 0.0f), true);   // already on the floor: counting towards sleep at tick 25, asleep at 68
+    writeScene(registry, world);
+}
+
+static Game componentGame(float step = 1.0f / 60.0f) {
+    Game game;
+    game.step = step;
+    game.write = [](const fs::path& world, const fs::path& start) {
+        writeComponentWorld(world);
+        writeFloorOnly(start);
+    };
+    game.before = [] { checkpointworlds::registerProbe(); };
+    game.setUp = [](SimulationHost& host) { host.PushLayer(std::make_unique<CharacterLayer>()); };
+    return game;
+}
+
+// WORLD AND DRIVER MEMORY: contact events read back into a recorder (order included), an event every tick, a world hold, a collision exception, the audio ledger, an additive
+// scene that is unloaded later, and a parented collider under a hand-interpolated parent.
+struct MemoryLayer final : EngineLayer {
+    std::string extra;   // the additive scene
+    const char* Name() const override { return "Memory"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const std::uint64_t tick = tickOf(registry);
+        const entt::entity recorder = EntityLookup::FindByName(registry, "Recorder");
+        if (recorder == entt::null) return;
+        glm::vec3& record = registry.get<TransformComponent>(recorder).position;
+        for (const EventQueue::Event& event : EventQueue::Current(registry)) {
+            if (event.kind == 1000) record.x += 1.0f;
+            if (event.kind == EventQueue::kSceneLoaded) record.y += 1000.0f;
+        }
+        EventQueue::Event ping;
+        ping.kind = 1000;
+        EventQueue::Emit(registry, ping);
+
+        // What the tracker says is touching, in the order it says it: entering and leaving are both counted, and the order folded in.
+        if (auto* const* tracker = registry.ctx().find<ContactTracker*>()) {
+            for (const entt::entity self : allNamed(registry, "Probe")) {
+                const std::vector<ContactTracker::Event>* contacts = (*tracker)->For(self);
+                if (contacts == nullptr) continue;
+                for (const ContactTracker::Event& contact : *contacts) {
+                    if (contact.phase == ContactTracker::Phase::Stay) continue;
+                    record.z = std::fmod(record.z * 31.0f + static_cast<float>(entt::to_integral(contact.other) % 997) + 1000.0f * static_cast<float>(contact.phase), 9973.0f);
+                }
+            }
+        }
+
+        if (tick == 5) {
+            const entt::entity faller = EntityLookup::FindByName(registry, "Faller");
+            const entt::entity shelf = EntityLookup::FindByName(registry, "Shelf");
+            CHECK(PhysicsSystem::IgnoreCollision(registry, faller, shelf));
+            AudioPlayParams loop;
+            loop.loop = true;
+            AudioLedger::For(registry).Play("assets/audio/ambient.wav", loop);
+        }
+        if (tick == 6) (*registry.ctx().find<SceneManager*>())->RequestAdditive(extra, 1);
+        if (tick == 40) AudioLedger::For(registry).Play("assets/audio/ambient.wav", AudioPlayParams{});
+        if (tick == 47) TimeControl::Get(registry).RequestWorldHold(9);
+        if (tick == 80) {
+            // Both probes leave the sensor in one tick (two exits at once, in the order the set is walked).
+            const entt::entity sensor = EntityLookup::FindByName(registry, "Sensor");
+            registry.get<TransformComponent>(sensor).position.x += 100.0f;
+        }
+        if (tick == 90) (*registry.ctx().find<SceneManager*>())->RequestUnload(1);
+        if (tick == 95) AudioLedger::For(registry).Play("assets/audio/ambient.wav", AudioPlayParams{});
+        const entt::entity carrier = EntityLookup::FindByName(registry, "Carrier");
+        if (carrier != entt::null) registry.get<TransformComponent>(carrier).position.x = -6.0f + 0.03f * static_cast<float>(tick % 100);
+    }
+};
+
+static void writeMemoryWorld(const fs::path& world, const fs::path& extra) {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    PhysicsSettings& physics = registry.ctx().emplace<PhysicsSettings>();
+    physics.interpolateDynamicBodies = true;
+    CHECK(!physics.sortedContactExits);   // the unsorted walk, whose order the saved run's sets decide
+    box(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), false, glm::vec3(60.0f, 1.0f, 60.0f));
+    named(registry, "Recorder", glm::vec3(0.0f, 30.0f, 0.0f));
+    const entt::entity sensor = box(registry, "Sensor", glm::vec3(4.0f, 0.5f, 0.0f), false, glm::vec3(16.0f, 2.0f, 4.0f));
+    registry.get<BoxColliderComponent>(sensor).isTrigger = true;
+    for (int i = 0; i < 12; ++i) box(registry, "Probe", glm::vec3(-2.0f + 1.05f * static_cast<float>(i), 0.6f + 0.02f * static_cast<float>(i % 3), 0.0f), true);
+    box(registry, "Shelf", glm::vec3(0.0f, 3.0f, 8.0f), false, glm::vec3(2.0f, 0.4f, 2.0f));
+    box(registry, "Faller", glm::vec3(0.0f, 9.0f, 8.0f), true);
+    // A collider that is a child of a parent which is interpolated by hand and moved by the layer, with a ball resting on it.
+    const entt::entity carrier = named(registry, "Carrier", glm::vec3(-6.0f, 2.0f, -6.0f));
+    registry.emplace<InterpolatedTransformComponent>(carrier);
+    const entt::entity ledge = box(registry, "Ledge", glm::vec3(0.0f), false, glm::vec3(3.0f, 0.3f, 3.0f));
+    CHECK(TransformSystem::SetParent(registry, ledge, carrier));
+    box(registry, "Rider", glm::vec3(-6.0f, 3.0f, -6.0f), true, glm::vec3(0.5f));
+    writeScene(registry, world);
+
+    entt::registry other;
+    EntityIds::Attach(other);
+    box(other, "Extra", glm::vec3(10.0f, 4.0f, 10.0f), true);
+    box(other, "Extra", glm::vec3(10.0f, 6.0f, 10.0f), true);
+    writeScene(other, extra);
+}
+
+static Game memoryGame(const fs::path& extra, float step = 1.0f / 60.0f) {
+    Game game;
+    game.step = step;
+    game.write = [extra](const fs::path& world, const fs::path& start) {
+        writeMemoryWorld(world, extra);
+        writeFloorOnly(start);
+    };
+    game.setUp = [extra](SimulationHost& host) {
+        auto layer = std::make_unique<MemoryLayer>();
+        layer->extra = extra.string();
+        host.PushLayer(std::move(layer));
+    };
+    return game;
+}
+
 // ---- the contract ---------------------------------------------------------------------------------------------------------------------
+
+static void testHandlesAndPoolOrdersComeBack() {
+    checkResumes("churn", churnGame(), 30, 90);
+    checkResumes("churn-later", churnGame(), 101, 60);
+}
+
+static void testComponentRunningStateComesBack() {
+    const auto find = [](entt::registry& r, const char* name) { return EntityLookup::FindByName(r, name); };
+    const auto broken = [find](entt::registry& r) { return r.get<JointComponent>(find(r, "Weight")).broken; };
+
+    Game game = componentGame();
+    game.atSave = [find, broken](entt::registry& r) {
+        CHECK(TweenSystem::IsActive(r, find(r, "Tweened"), 1));
+        CHECK(!broken(r));
+        CHECK(r.get<CameraFollowComponent>(find(r, "Camera")).trauma > 0.0f);
+        CHECK(r.get<CharacterControllerComponent>(find(r, "Walker")).state.grounded);
+        CHECK(r.all_of<InterpolatedCameraComponent>(find(r, "Camera")));
+        CHECK(r.ctx().get<SimulationClock>().tick >= 20);
+        const RigidBodyComponent& resting = r.get<RigidBodyComponent>(find(r, "Resting"));
+        CHECK_MSG(!resting.isSleeping && resting.sleepTimer > 0.0f, "not mid sleep count: " + std::to_string(resting.sleepTimer));
+    };
+    checkResumes("components", game, 25, 90);
+
+    game.atSave = [find, broken](entt::registry& r) {
+        CHECK(broken(r));
+        CHECK_MSG(r.get<MovingPlatformComponent>(find(r, "Platform")).pauseLeft > 0, std::to_string(r.get<MovingPlatformComponent>(find(r, "Platform")).pauseLeft));
+        CHECK(r.get<RigidBodyComponent>(find(r, "Resting")).isSleeping);
+    };
+    checkResumes("components-2", game, 68, 90);   // the joint broken, the platform waiting at an end
+
+    Game uneven = componentGame(1.0f / 50.0f);   // a frame that leaves a remainder in the accumulator
+    checkResumes("components-50hz", uneven, 33, 90);
+}
+
+static void testWorldAndDriverMemoryComesBack() {
+    const fs::path extra = scratch("extra") / "extra.scene";
+    const auto record = [](entt::registry& r) { return r.get<TransformComponent>(EntityLookup::FindByName(r, "Recorder")).position; };
+    const auto faller = [](entt::registry& r) { return r.get<TransformComponent>(EntityLookup::FindByName(r, "Faller")).position.y; };
+
+    Game game = memoryGame(extra);
+    game.atSave = [](entt::registry& r) {
+        CHECK(!EventQueue::Pending(r).empty());
+        const LoadedScenes* scenes = SceneMembership::Find(r);
+        CHECK(scenes != nullptr && scenes->scenes.size() == 1);
+        CHECK(r.ctx().get<AudioLedger>().EntryCount() == 1);
+        CHECK(!r.ctx().get<CollisionExceptions>().pairs.empty());
+    };
+    game.atEnd = [record, faller](entt::registry& r) {
+        const glm::vec3 seen = record(r);
+        CHECK_MSG(seen.y == 1030.0f, "SCENE_LOADED seen once: " + std::to_string(seen.y));   // the recorder stands at 30
+        CHECK_MSG(seen.z != 0.0f, "no contact was entered or left");
+        CHECK(faller(r) < 3.0f);   // through the shelf it is excepted from
+        CHECK(SceneMembership::Find(r)->scenes.empty());
+    };
+    checkResumes("memory", game, 20, 90);        // before the hold and the two exits
+
+    game.atSave = [](entt::registry& r) { CHECK(TimeControl::Get(r).holdTicksRemaining > 0); };
+    game.atEnd = {};
+    checkResumes("memory-held", game, 52, 90);   // mid hold
+
+    Game uneven = memoryGame(extra, 1.0f / 50.0f);
+    checkResumes("memory-50hz", uneven, 66, 60);   // a parented collider under an interpolated parent at a step with a remainder
+    std::error_code ec;
+    fs::remove_all(extra.parent_path(), ec);
+}
+
+// The same slot restored into the world that wrote it, after it has gone on: nothing of the later frames may be left in what comes back.
+static void checkRewinds(const char* what, const Game& game, int saveAt, int frames) {
+    const fs::path root = scratch(what);
+    const fs::path world = root / "world.scene";
+    game.write(world, root / "start.scene");
+    restProcess();
+    {
+        game.before();
+        SimulationHost host(headlessOptions(world, game.step));
+        game.setUp(host);
+        host.RunFrames(saveAt);
+        const sg::WriteResult written = sg::Write(root / "slot", "checkpoint", host.Registry(), runtimeOptions());
+        CHECK_MSG(written.ok, written.error);
+        std::vector<std::uint64_t> first{host.Hash()};
+        for (int i = 0; i < frames; ++i) {
+            host.RunFrames(1);
+            first.push_back(host.Hash());
+        }
+        const End ended = endOf(host);
+        host.RunFrames(17);
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), root / "slot", "checkpoint", runtimeRestore());
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        std::vector<std::uint64_t> again{host.Hash()};
+        for (int i = 0; i < frames; ++i) {
+            host.RunFrames(1);
+            again.push_back(host.Hash());
+        }
+        const Comparison same = compare(first, again);
+        CHECK_MSG(same.differing == 0, std::string(what) + ": " + std::to_string(same.differing) + " hashes differ after a rewind, the first at " + std::to_string(same.first));
+        const End endedAgain = endOf(host);
+        CHECK_MSG(ended.scene == endedAgain.scene, std::string(what) + ": the scene at the end differs after a rewind");
+        CHECK_MSG(ended.block == endedAgain.block, std::string(what) + ": the block at the end differs after a rewind:\n" + ended.block + "\n" + endedAgain.block);
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+static void testARestoreIntoTheWorldThatWroteItRewinds() {
+    checkRewinds("rewind-churn", churnGame(), 30, 60);
+    checkRewinds("rewind-components", componentGame(), 25, 90);
+    const fs::path extra = scratch("extra-rewind") / "extra.scene";
+    checkRewinds("rewind-memory", memoryGame(extra), 52, 90);
+    std::error_code ec;
+    fs::remove_all(extra.parent_path(), ec);
+}
+
+// A game with state of its own: a counter that only the game knows (a StateHash contributor and its runtime partner) and a component of its own, whose values the partner carries and
+// whose pool order RegisterStorage keeps.
+struct Charge {
+    int value{0};
+};
+
+struct ChargeGameState {
+    int counter{0};
+};
+
+struct ChargeLayer final : EngineLayer {
+    ChargeGameState* state{nullptr};
+    const char* Name() const override { return "Charges"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const std::uint64_t tick = tickOf(registry);
+        ++state->counter;
+        if (tick % 9 == 2) {
+            const entt::entity e = box(registry, "Charged", glm::vec3(static_cast<float>(tick % 5), 8.0f, 0.0f), true);
+            registry.emplace<Charge>(e, Charge{state->counter});
+        }
+        if (tick % 23 == 7) {
+            const std::vector<entt::entity> charged = allNamed(registry, "Charged");
+            if (charged.size() > 3) registry.destroy(charged[1]);
+        }
+        // What the game makes of them depends on the order its own pool is walked in.
+        int place = 0;
+        for (const entt::entity e : registry.view<Charge>()) state->counter += (++place * registry.get<Charge>(e).value) % 7;
+    }
+};
+
+static void testAGamesOwnStateTravelsThroughItsHooks() {
+    ChargeGameState state;
+    StateHash::RegisterContributor("game.charges", [&state](const entt::registry& registry, StateHash::Mixer& out) {
+        out.U64(static_cast<std::uint64_t>(state.counter));
+        for (const entt::entity e : registry.view<const Charge>()) out.U64(static_cast<std::uint64_t>(registry.get<const Charge>(e).value));
+    });
+    RuntimeState::RegisterStorage<Charge>("game.Charge");
+    int loads = 0;
+    RuntimeState::RegisterContributor(
+        "game.charges",
+        [&state](const entt::registry& registry) {
+            std::string out = std::to_string(state.counter);
+            for (const entt::entity e : registry.view<const Charge>()) out += " " + std::to_string(entt::to_integral(e)) + " " + std::to_string(registry.get<const Charge>(e).value);
+            return out;
+        },
+        [&state, &loads](entt::registry& registry, const std::string& bytes) {
+            ++loads;
+            std::istringstream in(bytes);
+            if (!(in >> state.counter)) return false;
+            std::uint32_t handle = 0;
+            int value = 0;
+            while (in >> handle >> value) {
+                const entt::entity e = static_cast<entt::entity>(handle);
+                if (!registry.valid(e)) return false;
+                registry.emplace_or_replace<Charge>(e, Charge{value});
+            }
+            return true;
+        });
+
+    Game game;
+    game.write = [](const fs::path& world, const fs::path& start) {
+        writeFloorOnly(world);
+        writeFloorOnly(start);
+    };
+    game.before = [&state] { state.counter = 0; };
+    game.setUp = [&state](SimulationHost& host) {
+        auto layer = std::make_unique<ChargeLayer>();
+        layer->state = &state;
+        host.PushLayer(std::move(layer));
+    };
+    game.atSave = [&state](entt::registry& r) {
+        CHECK(state.counter > 0);
+        CHECK(r.view<Charge>().size() > 3);
+    };
+    checkResumes("charges", game, 60, 60, 1);
+    CHECK_MSG(loads == 1, std::to_string(loads));   // the partner loads once for the one Runtime restore: the Gameplay control must not call it
+
+    RuntimeState::ClearContributors();
+    RuntimeState::ClearStorages();
+    StateHash::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+// What the block holds is used: each of these values changed in the file, and nothing else, makes a different run.
+static void testEveryPartOfTheBlockIsUsed() {
+    const fs::path root = scratch("used");
+    const fs::path world = root / "world.scene";
+    const fs::path start = root / "start.scene";
+    const Game game = componentGame(1.0f / 50.0f);
+    Game watched = game;
+    watched.atSave = [](entt::registry& r) {
+        const RuntimeState::DriverState driver = r.ctx().get<RuntimeState::DriverHooks>().capture();
+        CHECK(driver.accumulator > 0.0f);
+    };
+    watched.write(world, start);
+    const Run original = runOriginal(watched, world, root / "slot", 33, 60);
+    const std::string whole = slurp(root / "slot" / "checkpoint.sav");
+
+    // The text with the value that follows `key` (a quoted string or a number) replaced.
+    const auto with = [&whole](const std::string& key, const std::string& value) {
+        const std::size_t at = whole.find(key);
+        CHECK_MSG(at != std::string::npos, key);
+        if (at == std::string::npos) return whole;
+        const std::size_t from = at + key.size();
+        const std::size_t to = whole[from] == '"' ? whole.find('"', from + 1) + 1 : whole.find_first_of(",\n}]", from);
+        return whole.substr(0, from) + value + whole.substr(to);
+    };
+    const auto differsWhen = [&](const char* what, const std::string& text) {
+        CHECK_MSG(text != whole, std::string(what) + ": nothing was changed");
+        const fs::path folder = root / what;
+        fs::create_directories(folder);
+        std::ofstream(folder / "checkpoint.sav", std::ios::binary) << text;
+        const Run restored = runRestored(game, start, folder, 60);
+        CHECK_MSG(compare(original.trail, restored.trail).differing > 0 || original.end.block != restored.end.block, std::string(what) + " is not used");
+    };
+    differsWhen("accumulator", with("\"Accumulator\": ", "\"00000000\""));
+    differsWhen("tick", with("\"Tick\": ", "\"7\""));
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+// Every component type the engine's headers declare has a rule that says how a checkpoint carries it, so one added later cannot be left out without anyone saying so.
+static void testEveryComponentTypeHasAStorageRule() {
+    std::set<std::string> ruled;
+    std::set<entt::id_type> ids;
+    std::set<std::string> names;
+    for (const RuntimeState::StorageRule& rule : RuntimeState::EngineStorages()) {
+        ruled.insert(rule.type);
+        CHECK_MSG(ids.insert(rule.id).second, rule.type);
+        CHECK_MSG(names.insert(rule.name).second, rule.name);
+        const bool notCarried = rule.carry == RuntimeState::Carry::Derived || rule.carry == RuntimeState::Carry::Presentation;
+        if (notCarried) CHECK_MSG(std::string(rule.why).size() > 10, rule.type);
+    }
+    const std::regex declared("^\\s*struct\\s+(\\w+Component)\\b\\s*(final\\s*)?(\\{.*)?$");
+    int found = 0;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator("src")) {
+        if (entry.path().extension() != ".hpp" && entry.path().extension() != ".h") continue;
+        std::istringstream lines(slurp(entry.path()));
+        for (std::string line; std::getline(lines, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::smatch match;
+            if (!std::regex_match(line, match, declared)) continue;
+            ++found;
+            CHECK_MSG(ruled.count(match[1].str()) == 1, match[1].str() + " in " + entry.path().generic_string() + " has no rule in RuntimeState::EngineStorages()");
+        }
+    }
+    CHECK_MSG(found >= 55, std::to_string(found) + " component types were found, so the scan is not looking where they are");
+}
 
 static void testARuntimeSlotResumesTheMeasuredWorldBitForBit() {
     checkResumes("measured", measuredGame(), checkpointworlds::kSaveAt, checkpointworlds::kContinue);
@@ -589,9 +1125,16 @@ static void runTests() {
     StateHash::RegisterExtendedCoverage();
     testTheGameplayEnvelopeIsWhatItWasBeforeTheModeExisted();
     testARuntimeSlotResumesTheMeasuredWorldBitForBit();
+    testHandlesAndPoolOrdersComeBack();
+    testComponentRunningStateComesBack();
+    testWorldAndDriverMemoryComesBack();
+    testARestoreIntoTheWorldThatWroteItRewinds();
+    testAGamesOwnStateTravelsThroughItsHooks();
+    testEveryPartOfTheBlockIsUsed();
+    testEveryComponentTypeHasAStorageRule();
     testADamagedOrForeignBlockIsRefusedWithNothingQueued();
     testAWriteThatCouldNotBeRestoredIsRefused();
 }
 
-constexpr int kMinChecks = 124;
+constexpr int kMinChecks = 520;
 TEST_MAIN("test_checkpoint", kMinChecks)
