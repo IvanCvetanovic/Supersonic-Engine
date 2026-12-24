@@ -1464,7 +1464,19 @@ crosses into a module that gets unloaded while the process keeps running.
 
 `HotReloadEngine` shadow-copies the plugin before loading so the build output
 stays unlocked, debounces the write because linkers emit output in several
-passes, and unregisters the plugin's scripts *before* freeing the module.
+passes, and unregisters the plugin's scripts *before* freeing the module. A copy
+is `<stem>.loaded<pid>-<serial><ext>`: two processes beside one plugin do not
+write the same name, and before its first load `WatchPlugin` deletes the copies
+(and `.staged` ones) that no running process owns, the pid-less names of older
+engines included. `LoadInPlace` writes and deletes nothing. The path is a
+`std::filesystem::path` all the way to the loader (`LoadLibraryW` on Windows).
+
+**Rebuild scripts** (the editor's Script Host block, `core/ScriptBuild.hpp`) finds
+the build by the `CMakeCache.txt` beside the program or above it, runs
+`cmake --build <tree> --target GameScripts` on a thread of its own through
+`platform/Process.hpp` (no shell, a group of its own, output into the Console's
+`Build` category) and leaves the reload to `Poll`. A packaged game has no cache
+beside it, so nothing is found and nothing of the building machine is compiled in.
 
 **The version is a major and a minor.** The *major* (`SUPERSONIC_SCRIPT_API_VERSION`,
 14) changes when a struct changes other than by an append, and when what a call
@@ -5456,8 +5468,9 @@ through `ExecutablePath()` rather than guessed from a build layout — into the
 folder it is given, copies the shared libraries beside it, copies the asset trees
 and writes the manifest. Library copies whose stem contains `.loaded` are
 skipped: hot reload works by loading numbered copies of the script plugin, so a
-build tree accumulates `GameScripts.loaded1.dll` and friends, and shipping those
-puts a stale copy of the game's scripts in the release folder.
+build tree with an editor running (or one that crashed) holds
+`GameScripts.loaded4120-1.dll` and friends, and shipping those puts a stale copy
+of the game's scripts in the release folder.
 
 It is a copy, not a build. What that costs:
 

@@ -8,6 +8,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/AssetRepointer.hpp"
 #include "core/Log.hpp"
+#include "platform/ExecutablePath.hpp"
 #include "editor/CameraRigGizmo.hpp"
 #include "editor/EditorIcons.hpp"
 #include "editor/PlacementCommands.hpp"
@@ -1501,6 +1502,21 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     }
     if (!m_scriptHostStatus.empty()) {
         ImGui::TextWrapped("%s", m_scriptHostStatus.c_str());
+    }
+    // Rebuild the plugin with the CMake that configured this build; its lines go to the Console, and the plugin reloads by itself when the file is written.
+    if (!m_pluginBuild) m_pluginBuild = FindPluginBuild(ExecutablePath().parent_path());
+    const bool building = m_scriptRebuild.IsBuilding();
+    ImGui::BeginDisabled(building || m_pluginBuild->argv.empty());
+    if (ImGui::Button(building ? "Building..." : "Rebuild scripts")) m_scriptRebuild.Start(*m_pluginBuild);
+    ImGui::EndDisabled();
+    if (m_pluginBuild->argv.empty()) {
+        ImGui::TextWrapped("%s", m_pluginBuild->reason.c_str());
+    } else if (!building) {
+        const std::string result = m_scriptRebuild.LastResult();
+        if (!result.empty()) {
+            const ImVec4 colour = m_scriptRebuild.LastSucceeded() ? ImVec4(0.55f, 0.85f, 0.60f, 1.0f) : ImVec4(0.95f, 0.45f, 0.45f, 1.0f);
+            ImGui::TextColored(colour, "%s", result.c_str());
+        }
     }
     ImGui::End();
 

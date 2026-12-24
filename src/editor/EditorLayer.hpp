@@ -2,11 +2,13 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "imgui.h"
 
 #include "core/PlayMode.hpp"
+#include "core/ScriptBuild.hpp"
 #include "core/SceneManager.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/VulkanDevice.hpp"
@@ -281,6 +283,9 @@ private:
     uint32_t m_desiredViewportWidth{0};
     uint32_t m_desiredViewportHeight{0};
 
+    // Rebuild scripts (core/ScriptBuild.hpp): the command is looked for once, when the Statistics panel is first drawn.
+    std::optional<PluginBuild> m_pluginBuild;
+    ScriptRebuild m_scriptRebuild;
     bool m_pluginLoaded{false};
     std::string m_scriptHostStatus;
     uint32_t m_scriptReloadCount{0};

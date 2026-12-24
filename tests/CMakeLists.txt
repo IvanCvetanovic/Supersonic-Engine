@@ -315,6 +315,8 @@ add_engine_test(test_log)
 add_engine_test(test_assert)
 target_sources(test_assert PRIVATE assert_mode_on.cpp assert_mode_off.cpp)
 add_engine_test(test_platform)
+# The programs it runs are CMake's own command mode (S30: platform/Process and core/ScriptBuild), so the suite is told where this CMake is.
+target_compile_definitions(test_platform PRIVATE SUPERSONIC_TEST_CMAKE="${CMAKE_COMMAND}")
 # What the simulation did, counted (core/SimCounts.hpp), the pure report text of a --frames run (core/RunReport.hpp) and the
 # speed scenes with their exact counts (tests/SpeedScenes.hpp, tools/speed/counts.json). Counts are asserted, milliseconds never.
 add_engine_test(test_speed)

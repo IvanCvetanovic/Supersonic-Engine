@@ -1170,7 +1170,9 @@ cmake --build build --config Debug --target GameScripts
 
 Edit `plugins/sample_scripts/SampleScripts.cpp`, rebuild that target, and the
 new code is swapped in without a restart. The statistics panel shows the reload
-count; assign scripts by name in the Inspector.
+count; assign scripts by name in the Inspector. The panel's **Rebuild scripts**
+button runs that build itself (the `cmake` named in the `CMakeCache.txt` beside the
+editor, or above it for a multi-config tree) and streams its output to the Console.
 
 Disable the plugin with `-DSUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF`; the engine runs with
 built-in scripts only.
