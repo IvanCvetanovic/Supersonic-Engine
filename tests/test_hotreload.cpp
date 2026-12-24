@@ -43,6 +43,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 using namespace Supersonic;
@@ -717,6 +718,95 @@ static void testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly() 
     fs::remove_all(folder, ec);
 }
 
+// --- the names of the copies, and the sweep of the ones a dead process left (S30) -------------------------------------------------
+
+static void testOnlyACopyNameOfThisPluginIsReadAsOne() {
+    struct Case {
+        const char* file;
+        bool copy;
+        unsigned long long pid; // 0: the old form, which names no process
+        bool staged;
+    };
+    const Case cases[] = {
+        {"GameScripts.loaded42-1.so", true, 42, false},
+        {"GameScripts.loaded42-17.so.staged", true, 42, true},
+        {"GameScripts.loaded3.so", true, 0, false},          // the old form: a serial alone
+        {"GameScripts.loaded3.so.staged", true, 0, true},
+        {"GameScripts.so", false, 0, false},                 // the plugin itself
+        {"GameScripts.so.staged", false, 0, false},
+        {"GameScripts.loadedx.so", false, 0, false},         // near misses, each a file somebody else's
+        {"GameScripts.loaded.so", false, 0, false},
+        {"GameScripts.loaded42-.so", false, 0, false},
+        {"GameScripts.loaded-1.so", false, 0, false},
+        {"GameScripts.loaded42-1-2.so", false, 0, false},
+        {"GameScripts.loaded42-1.dll", false, 0, false},
+        {"GameScripts.loaded42-1.so.bak", false, 0, false},
+        {"other.loaded1.so", false, 0, false},
+        {"MyGameScripts.loaded1.so", false, 0, false},
+        {"GameScripts.loaded99999999999999999999999-1.so", false, 0, false}, // no process has a number that long
+    };
+    for (const Case& c : cases) {
+        unsigned long long pid = 12345;
+        bool staged = !c.staged;
+        const bool copy = HotReloadEngine::ParseShadowName(c.file, "GameScripts", ".so", pid, staged);
+        CHECK_MSG(copy == c.copy, std::string(c.file) + " read as " + (copy ? "a copy" : "not a copy"));
+        if (copy && c.copy) CHECK_MSG(pid == c.pid && staged == c.staged, std::string(c.file) + ": pid " + std::to_string(pid) + (staged ? ", staged" : ""));
+    }
+}
+
+static unsigned long long thisProcess() {
+#if defined(_WIN32)
+    return static_cast<unsigned long long>(GetCurrentProcessId());
+#else
+    return static_cast<unsigned long long>(getpid());
+#endif
+}
+
+static void testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse() {
+    const fs::path folder = freshFolder("sweep");
+    const fs::path plugin = folder / "GameScripts.so";
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    if (ec) return;
+    // No process is numbered above 4,194,304 on Linux (PID_MAX_LIMIT), and none this large on Windows in practice.
+    const std::string dead = "4194999";
+    const std::string mine = std::to_string(thisProcess());
+    std::vector<std::string> swept = {"GameScripts.loaded" + dead + "-1.so", "GameScripts.loaded" + dead + "-2.so.staged", "GameScripts.loaded7.so",
+                                      "GameScripts.loaded8.so.staged"};
+    std::vector<std::string> kept = {"GameScripts.loaded" + mine + "-99.so", "GameScripts.loadedx.so", "other.loaded1.so"};
+#if !defined(_WIN32)
+    kept.push_back("GameScripts.loaded1-5.so"); // process 1 is alive (and somebody else's: kill answers EPERM to an unprivileged process)
+#endif
+    for (const std::string& name : swept) std::ofstream(folder / name).put('x');
+    for (const std::string& name : kept) std::ofstream(folder / name).put('x');
+
+    {
+        HotReloadEngine engine;
+        engine.LoadInPlace(plugin);
+        for (const std::string& name : swept) CHECK_MSG(fs::exists(folder / name), "a load in place writes and DELETES NOTHING: " + name);
+    }
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(plugin);
+        CHECK_MSG(engine.IsLoaded(), "it loads: " + engine.GetStatus());
+        for (const std::string& name : swept) CHECK_MSG(!fs::exists(folder / name), "left by a process that is gone, so deleted: " + name);
+        for (const std::string& name : kept) CHECK_MSG(fs::exists(folder / name), "not this plugin's dead copy, so kept: " + name);
+        // The engine's own copy names this process, so another process's sweep keeps it while this one runs.
+        size_t live = 0;
+        for (const std::string& name : namesIn(folder)) {
+            unsigned long long pid = 0;
+            bool staged = false;
+            if (HotReloadEngine::ParseShadowName(name, "GameScripts", ".so", pid, staged) && pid == thisProcess() && name != kept.front()) ++live;
+        }
+        CHECK_MSG(live == 1, "the live copy is named for this process");
+    }
+    std::vector<std::string> left = kept;
+    left.push_back("GameScripts.so");
+    std::sort(left.begin(), left.end());
+    CHECK_MSG(namesIn(folder) == left, "and the engine's own copy went with it: nothing but the plugin and what was kept is left");
+}
+
 static void runTests() {
     testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
@@ -735,8 +825,10 @@ static void runTests() {
     testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot();
     testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
     testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly();
+    testOnlyACopyNameOfThisPluginIsReadAsOne();
+    testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse();
 }
 
-// The floor is the count (132, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
+// The floor is the count (168, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
 // of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 132)
+TEST_MAIN("test_hotreload", 168)

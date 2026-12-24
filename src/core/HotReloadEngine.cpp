@@ -4,13 +4,20 @@
 #include "core/ScriptPluginApi.h"
 
 #include <atomic>
+#include <charconv>
+#include <climits>
 #include <iostream>
+#include <string_view>
+#include <vector>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <cerrno>
+#include <csignal>
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -60,6 +67,31 @@ std::string lastLibraryError() {
 #endif
 }
 
+unsigned long long thisProcessId() {
+#if defined(_WIN32)
+    return static_cast<unsigned long long>(GetCurrentProcessId());
+#else
+    return static_cast<unsigned long long>(getpid());
+#endif
+}
+
+// Whether a process of this number is running. A number that has been given to another process since only keeps a stale file.
+bool processIsAlive(unsigned long long pid) {
+    // 0 is no process (and to kill() it is the whole process group), and neither is a number a pid cannot hold.
+    if (pid == 0 || pid > static_cast<unsigned long long>(INT_MAX)) return false;
+#if defined(_WIN32)
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!process) return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
+    CloseHandle(process);
+    return alive;
+#else
+    // Signal 0 sends nothing and only asks. EPERM is a process that is there and is somebody else's.
+    return kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
 // Trampoline the plugin calls to announce a script.
 void registerScriptThunk(void* /*opaque*/, const char* name, SupersonicScriptUpdateFn update) {
     if (!name || !update) return;
@@ -96,10 +128,13 @@ HotReloadEngine::~HotReloadEngine() {
 // reported "loaded (reload #N)" while running the code it had before. Two names
 // alternated, as they used to be, are reused every second reload; a serial is not.
 // The packager skips anything whose stem contains ".loaded", which this keeps.
+//
+// And named for this process, since the serial is only this process's: two processes beside one plugin would write the same names and the first to
+// exit would delete the other's copy, and the sweep (sweepCopies) could not tell a live copy from one a dead process left.
 std::filesystem::path HotReloadEngine::shadowPathFor(uint32_t serial) const {
     // Built with path operations only: a stem outside the ANSI code page stays as it is.
     fs::path name = m_pluginPath.stem();
-    name += ".loaded" + std::to_string(serial);
+    name += ".loaded" + std::to_string(thisProcessId()) + "-" + std::to_string(serial);
     name += m_pluginPath.extension();
     return m_pluginPath.parent_path() / name;
 }
@@ -113,6 +148,9 @@ void HotReloadEngine::WatchPlugin(const fs::path& pluginPath) {
         SUPERSONIC_LOG_INFO("HotReload") << m_status << "." << std::endl;
         return;
     }
+
+    // Before the first copy of this run: what earlier runs that never got to unload left behind. LoadInPlace never does this: it writes and deletes nothing.
+    sweepCopies();
 
     if (ReloadNow()) {
         m_lastWriteTime = fs::last_write_time(m_pluginPath, ec);
@@ -368,6 +406,54 @@ bool HotReloadEngine::checkOpened(void* handle, SupersonicScriptPluginRegisterFn
 
     outRegister = registerFn;
     return true;
+}
+
+bool HotReloadEngine::ParseShadowName(const std::string& filename, const std::string& stem, const std::string& ext, unsigned long long& pid,
+                                      bool& staged) {
+    constexpr std::string_view kStaged = ".staged";
+    std::string_view name = filename;
+    const bool hasStaged = name.size() >= kStaged.size() && name.substr(name.size() - kStaged.size()) == kStaged;
+    if (hasStaged) name.remove_suffix(kStaged.size());
+
+    const std::string prefix = stem + ".loaded";
+    if (name.size() <= prefix.size() + ext.size() || name.substr(0, prefix.size()) != prefix || name.substr(name.size() - ext.size()) != ext) {
+        return false;
+    }
+    // What is left is `<serial>` (the old form) or `<pid>-<serial>`, digits only.
+    const std::string_view numbers = name.substr(prefix.size(), name.size() - prefix.size() - ext.size());
+    const auto number = [](std::string_view text, unsigned long long& out) {
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+        return !text.empty() && error == std::errc{} && end == text.data() + text.size();
+    };
+    const size_t dash = numbers.find('-');
+    unsigned long long first = 0;
+    unsigned long long serial = 0;
+    if (!number(numbers.substr(0, dash), first)) return false;
+    if (dash != std::string_view::npos && !number(numbers.substr(dash + 1), serial)) return false;
+
+    pid = dash == std::string_view::npos ? 0 : first;
+    staged = hasStaged;
+    return true;
+}
+
+// The copies of this plugin that a process which is gone left beside it: a crash, a kill or a power cut leaves one for ever otherwise. A copy of this process, or of
+// one that is still running, is somebody's live module (or the one it is making) and is left; so is every file that is not a copy of THIS plugin.
+void HotReloadEngine::sweepCopies() const {
+    const std::string stem = displayPath(m_pluginPath.stem());
+    const std::string ext = displayPath(m_pluginPath.extension());
+    const fs::path folder = m_pluginPath.parent_path().empty() ? fs::path(".") : m_pluginPath.parent_path();
+
+    std::vector<fs::path> gone;
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        unsigned long long pid = 0;
+        bool staged = false;
+        if (!ParseShadowName(displayPath(it->path().filename()), stem, ext, pid, staged)) continue;
+        if (pid == thisProcessId() || processIsAlive(pid)) continue;
+        gone.push_back(it->path());
+    }
+    // Listed first and deleted after. A delete that fails is not worth a word: the next run tries again.
+    for (const fs::path& path : gone) fs::remove(path, ec);
 }
 
 HotReloadEngine::PluginVerdict HotReloadEngine::CheckPlugin(std::optional<int> major,

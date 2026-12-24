@@ -665,7 +665,7 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
 2. **Two processes beside one plugin** (`tools/verify-headless-two-process.sh`). Two copies of one MainScene run of 1,000,000 frames (about five seconds each) are started at once beside one
    `GameScripts`, and the folder is listed every 10 ms until both end: both must exit 0, BOTH MUST HAVE LOADED THE PLUGIN (`[HotReload] loaded GameScripts... with N script(s)`: a host that logs "failed to load" and
    goes on, as one does with MainScene, exits 0 with one hash and writes nothing beside a plugin it never opened), with the same `[Headless] ... hash=... result=ok`, and no `*.loaded*` or `*.staged` file may
-   appear at any poll (the windowed app copies the plugin to `<stem>.loaded<serial><ext>`, and two processes write the same names; a headless host loads it in place and writes nothing). **The folder's own
+   appear at any poll (the windowed app copies the plugin to `<stem>.loaded<pid>-<serial><ext>` and sweeps the copies of dead processes; a headless host loads it in place and writes nothing). **The folder's own
    modification and change times, to the nanosecond (`stat`), must also be what they were before the runs**, because a copy made and removed between two polls of 10 ms (copy, dlopen, unlink) is seen by no poll;
    a poll count under 25 (a faster machine ending sooner) is answered with four times the frames, up to three times, and only then fails. Every program runs under `timeout` (`SUPERSONIC_TWO_PROCESS_LIMIT`
    seconds, default 600; `gtimeout` where macOS has coreutils, and a note where it has neither), so a hung host fails with status 124 and does not hang the step. Its controls, run first: a planted

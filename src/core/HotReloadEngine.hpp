@@ -28,10 +28,9 @@ public:
     void WatchPlugin(const std::filesystem::path& pluginPath);
 
     // Loads the plugin FROM ITS OWN PATH, for a run that has no window and no one rebuilding the plugin (HU17, C6: the headless host). WatchPlugin
-    // copies it to `<stem>.loaded<serial><ext>` beside it, staged as `<shadow>.staged`, under a serial that is unique only inside ONE process, and
-    // deletes the copy at unload: two headless processes started together beside one plugin (a soak run, `ctest -j`, a server) write the same two
-    // file names and the first to exit deletes the other's, and a read-only plugin folder cannot load at all. The copy exists so that a build can
-    // relink the original while a copy is mapped, which matters on Windows and not for a run nobody rebuilds under.
+    // copies it to `<stem>.loaded<pid>-<serial><ext>` beside it (staged as `<shadow>.staged`), deletes the copy at unload, and first sweeps the copies
+    // that processes which are gone left there: a run that uses it writes into the plugin's folder, and a read-only one cannot load at all. The copy
+    // exists so that a build can relink the original while a copy is mapped, which matters on Windows and not for a run nobody rebuilds under.
     //
     // This opens the plugin from the path it is given, runs the SAME ABI gate on what dlopen answers (CheckPlugin, through the same function the copying
     // path calls after its copy), registers its scripts the same way, WRITES NOTHING AND DELETES NOTHING, and NEVER WATCHES: Poll does nothing after it,
@@ -57,6 +56,11 @@ public:
     // Forces a reload attempt regardless of timestamps. Returns false when the
     // attempt failed; a locked file is retryable and Poll will try again.
     bool ReloadNow();
+
+    // Whether `filename` is a copy of the plugin `<stem><ext>` that an engine made (or was making: `.staged`), and of which process. A copy is
+    // `<stem>.loaded<pid>-<serial><ext>`; the older form `<stem>.loaded<serial><ext>` names no process and gives pid 0. Anything else is not a copy, and the sweep
+    // that asks this leaves it alone.
+    static bool ParseShadowName(const std::string& filename, const std::string& stem, const std::string& ext, unsigned long long& pid, bool& staged);
 
     // Whether a plugin may be loaded, from what its exports said, and if not why: the whole
     // of the version gate as a pure function, so a suite can hold it to every case without
@@ -109,6 +113,9 @@ private:
     // has not opened a library under before (glibc matches loaded libraries by name
     // first), and is deleted when its module is.
     std::filesystem::path shadowPathFor(uint32_t serial) const;
+
+    // Deletes the copies of this plugin that processes which are gone left beside it (ParseShadowName says what a copy is).
+    void sweepCopies() const;
 
     std::filesystem::path m_pluginPath;
     std::string m_status{"no plugin configured"};
