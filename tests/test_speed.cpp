@@ -394,6 +394,15 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(text.rfind("  Dropped draws") > text.rfind("  Shadow casters"),
               "the new row comes last, so the rows a parser already reads keep their places");
 
+    // The skins left out of the joint palette (HK1): the same rule as the refused draws, and after them, so every row a parser read stays.
+    std::vector<RenderSystem::Stats> frozen = refused;
+    frozen[1].skinnedDropped = 7;
+    const std::string left = RunReport::FormatCountsBlock(frozen);
+    CHECK_MSG(left.find("  Skinned dropped: 0 (worst 7)\n") != std::string::npos, left);
+    CHECK_MSG(left.rfind("  Skinned dropped") > left.rfind("  Dropped draws"), "the newest row is the last");
+    CHECK_MSG(RunReport::FormatCountsBlock(refused).find("Skinned dropped") == std::string::npos,
+              "a run that left no skin out prints no 'Skinned dropped' row");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 }
 
@@ -546,7 +555,7 @@ struct Ran {
     // The properties each scene is meant to have beyond its counts (a light gathered, a palette that fits).
     bool lit2dRan{false};
     uint32_t lit2dLights{0}, lit2dLightsDropped{0}, lit2dStrips{0}, lit2dStripsDropped{0};
-    uint32_t characterMatrices{0}, charactersUnskinned{0};
+    uint32_t characterMatrices{0}, charactersUnskinned{0}, charactersDropped{0};
 };
 
 bool optimisedBuild() {
@@ -600,7 +609,7 @@ const Ran& ranScenes() {
             }
             if (name == "characters_300") {
                 std::vector<glm::mat4> palette;
-                out.characterMatrices = AnimationSystem::GatherPalettes(registry, palette, kPaletteCapacity);
+                out.characterMatrices = AnimationSystem::GatherPalettes(registry, palette, kPaletteCapacity, &out.charactersDropped);
                 for (auto [entity, skin] : registry.view<SkinnedMeshComponent>().each()) {
                     (void)entity;
                     if (skin.paletteBase < 0) ++out.charactersUnskinned;
@@ -678,6 +687,7 @@ void testTheFourScenesHoldTheirCounts() {
         CHECK_EQ(ran.characterMatrices, 600u);             // three hundred characters of two joints, under the 1024 palette
         CHECK_MSG(ran.characterMatrices < kPaletteCapacity, "the palette holds them all");
         CHECK_EQ(ran.charactersUnskinned, 0u);             // a character past the palette would silently draw unskinned
+        CHECK_EQ(ran.charactersDropped, 0u);               // and the engine's own count of those says the same
     }
 }
 

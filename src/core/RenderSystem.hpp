@@ -57,6 +57,11 @@ public:
         // Joint matrices uploaded this frame, across every skinned entity.
         uint32_t skinnedMatrices{0};
 
+        // Skinned entities the joint palette had no room for (HK1). They draw in
+        // the bind pose, which on screen is a unit that stands frozen. Zero unless
+        // the crowd is larger than the palette (GameManifest::skinPaletteMatrices).
+        uint32_t skinnedDropped{0};
+
         // Depth passes that were not recorded because their shadow map would
         // have come out identical. Out of eighteen.
         uint32_t shadowPassesSkipped{0};

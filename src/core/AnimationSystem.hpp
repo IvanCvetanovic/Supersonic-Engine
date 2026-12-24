@@ -46,10 +46,12 @@ public:
     // Packs every skinned entity's matrices back to back and records where each
     // one starts. Returns the number of matrices written; entities that do not
     // fit get paletteBase = -1 and draw unskinned rather than reading past the
-    // end of the buffer.
+    // end of the buffer. `dropped`, when given, is set to the number of skins
+    // left out for lack of ROOM (HK1): an empty or switched-off skin is not one.
     static uint32_t GatherPalettes(entt::registry& registry,
                                    std::vector<glm::mat4>& outPalette,
-                                   uint32_t capacity);
+                                   uint32_t capacity,
+                                   uint32_t* dropped = nullptr);
 
     // Samples one clip at a time into local joint transforms. Exposed for tests.
     static void SampleClip(const Skeleton& skeleton, const AnimationClip& clip, float time,

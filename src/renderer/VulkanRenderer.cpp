@@ -1856,13 +1856,27 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
+    uint32_t skinnedDropped = 0;
     const uint32_t paletteCount =
-        AnimationSystem::GatherPalettes(registry, m_paletteScratch, kMaxPaletteMatrices);
+        AnimationSystem::GatherPalettes(registry, m_paletteScratch, kMaxPaletteMatrices, &skinnedDropped);
     if (paletteCount > 0) {
         m_jointPaletteBuffers[m_currentFrame]->UploadData(
             m_paletteScratch.data(), sizeof(glm::mat4) * paletteCount);
     }
     m_renderStats.skinnedMatrices = paletteCount;
+    m_renderStats.skinnedDropped = skinnedDropped;
+
+    // Said out loud (HK1): a model with no room in the palette draws in the bind pose, which on screen is a unit that stands frozen
+    // while the rest of its crowd walks, and nothing mentioned it. Once per change, like the transforms below.
+    if (skinnedDropped != m_paletteOverflowReportedFor) {
+        m_paletteOverflowReportedFor = skinnedDropped;
+        if (skinnedDropped > 0) {
+            SUPERSONIC_LOG_WARN("VulkanRenderer")
+                << "The joint palette is full: " << skinnedDropped
+                << " skinned model(s) draw in the bind pose this frame and stand still. It holds " << kMaxPaletteMatrices
+                << " matrices; raise VulkanRenderer::kMaxPaletteMatrices." << std::endl;
+        }
+    }
 
     // This frame's texture coordinate transforms. Before recording, like the
     // palettes, because a draw's push constant carries the SLOT and the buffer

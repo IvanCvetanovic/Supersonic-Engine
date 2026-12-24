@@ -989,6 +989,47 @@ static void testASwitchedOffModelLoadsNoSkeletonAndItsClockAndPoseStand() {
     CHECK_MSG(skin.jointMatrices[0] != glm::mat4(7.0f), "and one is built once it is switched on");
 }
 
+static void testGatherPalettesCountsTheSkinsItLeftOutForLackOfRoom() {
+    // A skin with no room draws unskinned, which looks like a frozen unit, and nothing said so (HK1). The count is of the skins left out for
+    // lack of ROOM only: a skin with no joints or a switched-off one is not a lost animation.
+    entt::registry registry;
+    const auto skin = [&registry](size_t joints) {
+        const entt::entity entity = registry.create();
+        registry.emplace<SkinnedMeshComponent>(entity).jointMatrices.assign(joints, glm::mat4(1.0f));
+        return entity;
+    };
+    const entt::entity first = skin(4);   // visited last: EnTT walks a pool back to front
+    skin(4);
+    skin(4);
+
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 99;
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 10, &dropped), uint32_t{8});
+    CHECK_EQ(dropped, uint32_t{1});
+    CHECK_MSG(registry.get<SkinnedMeshComponent>(first).paletteBase == -1, "the one that did not fit is drawn unskinned");
+
+    // The control: room for all three counts none, so the counter can be zero and can be non-zero.
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 12, &dropped), uint32_t{12});
+    CHECK_EQ(dropped, uint32_t{0});
+    for (auto [entity, mesh] : registry.view<SkinnedMeshComponent>().each()) {
+        (void)entity;
+        CHECK_MSG(mesh.paletteBase >= 0, "three bases");
+    }
+
+    // Not a lack of room: a skin with no joints (no rig resolved) and a switched-off one.
+    const entt::entity empty = skin(0);
+    const entt::entity off = skin(4);
+    Activation::SetActive(registry, off, false);
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 12, &dropped), uint32_t{12});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_MSG(registry.get<SkinnedMeshComponent>(empty).paletteBase == -1, "a skin with no joints is drawn unskinned");
+
+    // A skin with more joints than the whole palette is left out too, and said so.
+    skin(20);
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 12, &dropped), uint32_t{12});
+    CHECK_EQ(dropped, uint32_t{1});
+}
+
 static void testASkinSwitchedOffAfterBeingServedLosesItsPalette() {
     // The base a skin was given is read by the draw: a skin that was served and is then switched off must read -1 again, or the
     // draw would skin it from a palette another model now holds.
@@ -1472,6 +1513,7 @@ static void runTests() {
     testDeactivatingABodyInsideATriggerEndsItsContact();
     testGatherUvTransformsSkipsHiddenAndInactiveRenderables();
     testGatherPalettesSkipsInactiveSkins();
+    testGatherPalettesCountsTheSkinsItLeftOutForLackOfRoom();
     testASkinSwitchedOffAfterBeingServedLosesItsPalette();
     testASwitchedOffModelLoadsNoSkeletonAndItsClockAndPoseStand();
     testInactiveCameraLightAndListenerAreIgnored();

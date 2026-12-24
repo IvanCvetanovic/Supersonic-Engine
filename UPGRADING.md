@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK1, step 1: the skinned models the joint palette leaves out are counted and said (`Skinned dropped`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (only when the joint palette overflows), additive Compile (`RenderSystem::Stats::skinnedDropped`, a defaulted last argument on `AnimationSystem::GatherPalettes`)
+Changed:    A skinned model for which the joint palette has no room drew in the bind pose (on screen, a unit standing frozen) and nothing said so. It is now counted: `Stats::skinnedDropped`, a `Skinned dropped` row at the end of the `[Counts]` block (printed only when non-zero), and a warning `The joint palette is full: N skinned model(s) draw in the bind pose ...`, said again when the number changes. Which models are left out has not changed.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh. A script that reads every `[Counts]` row by position sees a new LAST row only on a run that overflowed; `tools/speed.py` knows it and `tools/speed/counts.json` holds it at zero.
+To do:      Nothing. A game that sees the warning has more skinned matrices on screen than the palette holds.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_activation`, `test_speed`, `tools/speed.py record --counts --replace-counts` (a diff of added zero rows only); no game suite run.
+
 ### Checkpoint saves: `SnapshotMode::Runtime` (additive; the default writes what it did)    S20R: the commits `S20R step 1` onward, 24 December 2026
 Level:      Additive (Compile: `SaveGame::SnapshotMode`, `WriteOptions::mode`, `RestoreOptions::{mode, engineVersion}`, `Envelope::{runtime, hasRuntime}`, `Compose`'s fourth argument, `core/RuntimeState.hpp`; `SceneManager::RequestRestore` and `SceneSerializer::DeserializeSnapshot` gain a defaulted argument).
 Changed:    A slot can be written as a checkpoint: a `Runtime` block beside the snapshot with what the scene codec leaves out (entity handles and pool order, sleep, controller, platform, camera, script, tween and interpolation state, the clock, a world hold, pending events, random streams, the audio ledger, contact memory, the pacer's remainder and a game's own contributors), so that a restored run continues bit for bit: same build, tick step and per-tick input. `Write` refuses (and leaves the old file) where that could not be: inside a tick, with commands or a load pending, with a non-finite value anywhere in the world (the scene text would write another number in its place; so would a camera rig or parallax value its field does not allow, and that is refused too), with a component storage or `StateHash` contributor that has no checkpoint partner, or without a simulation driver. `Restore` in Runtime mode refuses a slot with no block, a newer or damaged one, or one that names an unregistered contributor, and queues nothing. An EngineVersion that differs is a warning.

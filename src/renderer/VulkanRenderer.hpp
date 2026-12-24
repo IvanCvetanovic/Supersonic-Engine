@@ -528,6 +528,7 @@ private:
 
     // Reused between frames so the gather does not allocate every frame.
     std::vector<glm::mat4> m_paletteScratch;
+    uint32_t m_paletteOverflowReportedFor{0};
     std::vector<UvTransform> m_uvTransformScratch;
     RenderSystem::Stats m_renderStats{};
 

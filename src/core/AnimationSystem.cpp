@@ -596,9 +596,11 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
 uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
                                          std::vector<glm::mat4>& outPalette,
-                                         uint32_t capacity) {
+                                         uint32_t capacity,
+                                         uint32_t* dropped) {
     outPalette.clear();
     uint32_t written = 0;
+    uint32_t leftOut = 0;
 
     const bool anyInactive = Activation::Any(registry);
 
@@ -616,7 +618,9 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
         if (count == 0 || written + count > capacity) {
             // -1 draws unskinned. The alternative is reading past the end of the
             // buffer, and robustBufferAccess is not enabled on this device, so
-            // that is a device loss rather than a zeroed read.
+            // that is a device loss rather than a zeroed read. Counted when it is
+            // ROOM that was lacking: an unskinned draw looks like a frozen unit.
+            if (count != 0) ++leftOut;
             skin.paletteBase = -1;
             continue;
         }
@@ -625,6 +629,7 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
         outPalette.insert(outPalette.end(), skin.jointMatrices.begin(), skin.jointMatrices.end());
         written += count;
     }
+    if (dropped != nullptr) *dropped = leftOut;
     return written;
 }
 

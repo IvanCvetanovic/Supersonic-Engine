@@ -115,6 +115,9 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         // was split out and nothing printed: a frame that silently declined to draw part of the scene looked, in every counter
         // the engine had, like one that drew all of it.
         {"Dropped draws", &Stats::dropped},
+        // And the skinned models left out of the joint palette (HK1), which draw in the bind pose. After the others for the same
+        // reason, and printed only when a frame had one.
+        {"Skinned dropped", &Stats::skinnedDropped},
     };
 
     std::ostringstream out = makeStream();
