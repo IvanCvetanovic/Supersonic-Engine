@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -43,8 +44,8 @@ int32_t layerOf(const entt::registry& registry, entt::entity entity) {
     return 0;
 }
 
-// Every UI element, gathered once a frame by where it draws (HK15): its layer (UIOrderComponent, absent is zero), and within a layer one list per kind, each in the
-// view's own order. The draw loops walk a layer's lists rather than passing over the whole view once per layer, which examined 2,000 elements 80,000 times on a HUD of
+// Every UI element, gathered once a frame by where it draws (HK15): its layer and its z within that layer (UIOrderComponent, absent is zero and zero), and within one
+// of those one list per kind, each in the view's own order. The draw loops walk those lists rather than passing over the whole view once per layer, which examined 2,000 elements 80,000 times on a HUD of
 // 40 layers and cost about 0.8 ms a frame on the cloud box (tools/bench/ui_bench); the picture is the same, vertex for vertex.
 //
 // Godot spells the layer CanvasLayer.layer, and Wolf Brigade uses exactly three values: the HUD at the default, the pause menu at 9 and the game-over overlay at 10.
@@ -53,17 +54,25 @@ struct LayerElements {
     std::vector<entt::entity> shapes, images, panels, buttons, toggles, sliders, fields, texts;
 };
 
-std::map<int32_t, LayerElements> elementsByLayer(entt::registry& registry) {
-    std::map<int32_t, LayerElements> layers;   // low to high
-    for (const entt::entity e : registry.view<UIShapeComponent>()) layers[layerOf(registry, e)].shapes.push_back(e);
-    for (const entt::entity e : registry.view<UIImageComponent>()) layers[layerOf(registry, e)].images.push_back(e);
-    for (const entt::entity e : registry.view<UIPanelComponent>()) layers[layerOf(registry, e)].panels.push_back(e);
-    for (const entt::entity e : registry.view<UIButtonComponent>()) layers[layerOf(registry, e)].buttons.push_back(e);
-    for (const entt::entity e : registry.view<UIToggleComponent>()) layers[layerOf(registry, e)].toggles.push_back(e);
-    for (const entt::entity e : registry.view<UISliderComponent>()) layers[layerOf(registry, e)].sliders.push_back(e);
-    for (const entt::entity e : registry.view<UITextFieldComponent>()) layers[layerOf(registry, e)].fields.push_back(e);
-    for (const entt::entity e : registry.view<UITextComponent>()) layers[layerOf(registry, e)].texts.push_back(e);
-    return layers;
+// Keyed by (layer, z), which std::map walks low to high: the layer first, then z inside it.
+using DrawRank = std::pair<int32_t, int32_t>;
+
+DrawRank rankOf(const entt::registry& registry, entt::entity entity) {
+    const auto* ordering = registry.try_get<UIOrderComponent>(entity);
+    return ordering != nullptr ? DrawRank{ordering->layer, ordering->z} : DrawRank{0, 0};
+}
+
+std::map<DrawRank, LayerElements> elementsByRank(entt::registry& registry) {
+    std::map<DrawRank, LayerElements> ranks;
+    for (const entt::entity e : registry.view<UIShapeComponent>()) ranks[rankOf(registry, e)].shapes.push_back(e);
+    for (const entt::entity e : registry.view<UIImageComponent>()) ranks[rankOf(registry, e)].images.push_back(e);
+    for (const entt::entity e : registry.view<UIPanelComponent>()) ranks[rankOf(registry, e)].panels.push_back(e);
+    for (const entt::entity e : registry.view<UIButtonComponent>()) ranks[rankOf(registry, e)].buttons.push_back(e);
+    for (const entt::entity e : registry.view<UIToggleComponent>()) ranks[rankOf(registry, e)].toggles.push_back(e);
+    for (const entt::entity e : registry.view<UISliderComponent>()) ranks[rankOf(registry, e)].sliders.push_back(e);
+    for (const entt::entity e : registry.view<UITextFieldComponent>()) ranks[rankOf(registry, e)].fields.push_back(e);
+    for (const entt::entity e : registry.view<UITextComponent>()) ranks[rankOf(registry, e)].texts.push_back(e);
+    return ranks;
 }
 
 // THE ONE CALL every string of the HUD is measured with, in pixels: the layout pass, the draw loops and MeasureText (HK15), so what a game is told and what is drawn
@@ -712,11 +721,14 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     uint32_t visits = 0;   // elements the loops below examine
 
-    // Once per layer, low to high, so a pause menu covers the HUD it is drawn
-    // over. Within a layer: shapes, then panels, then text, so a label always
+    // Once per layer and z, low to high, so a pause menu covers the HUD it is drawn
+    // over. Within a layer and z: shapes, then panels, then text, so a label always
     // reads on top of its backdrop regardless of the order the entities happen
     // to be in, and a selection marker stays under the HUD it is not part of.
-    for (const auto& [layer, elements] : elementsByLayer(registry)) {
+    const std::map<DrawRank, LayerElements> ranks = elementsByRank(registry);
+    for (auto rank = ranks.begin(); rank != ranks.end(); ++rank) {
+        const int32_t layer = rank->first.first;
+        const LayerElements& elements = rank->second;
     for (const entt::entity entity : elements.shapes) {
         auto& shape = registry.get<UIShapeComponent>(entity);
         ++visits;
@@ -1176,7 +1188,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // The focus ring (S14, stage 4): an outline stood off the focused element, on ITS layer and after everything else on it, so a menu's ring is over the menu and under
     // whatever is raised above it, and confined to the clip its element has, so a row half scrolled out of a list has half a ring. Thickness and padding are authored
     // units and scale with the UI like every other size here.
-    if (ringed != entt::null && layerOf(registry, ringed) == layer) {
+    const auto next = std::next(rank);
+    const bool lastOfLayer = next == ranks.end() || next->first.first != layer;   // HK15: the ring is over every z of its layer
+    if (lastOfLayer && ringed != entt::null && layerOf(registry, ringed) == layer) {
         const auto& ring = registry.ctx().get<UICanvas::UINavigationSettings>();
         UIRect target;
         float rounding = 0.0f;

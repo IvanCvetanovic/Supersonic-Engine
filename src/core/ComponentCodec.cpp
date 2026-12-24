@@ -954,7 +954,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     if (const auto* ordering = registry.try_get<UIOrderComponent>(entity)) {
         out << indent << "\"UIOrder\": {\n";
         out << indent << "  \"Order\": " << ordering->order << ",\n";
-        out << indent << "  \"Layer\": " << ordering->layer << "\n";
+        out << indent << "  \"Layer\": " << ordering->layer;
+        // HK15: only when non-zero, so a scene ranked before z existed saves byte for byte as before.
+        if (ordering->z != 0) out << ",\n" << indent << "  \"Z\": " << ordering->z;
+        out << "\n";
         out << indent << "},\n";
     }
 
@@ -1870,6 +1873,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         auto& ordering = registry.emplace_or_replace<UIOrderComponent>(entity);
         ordering.order = asI32(node["UIOrder"]["Order"].AsFloat(0.0f));
         ordering.layer = asI32(node["UIOrder"]["Layer"].AsFloat(0.0f));
+        ordering.z = asI32(node["UIOrder"]["Z"].AsFloat(0.0f));
     }
 
     if (node.Has("Script")) {

@@ -2984,6 +2984,116 @@ static void testTheDrawLoopsCountWhatTheyVisit() {
     CHECK_EQ(visits(), 0u);
 }
 
+// --- HK15: order within a layer (UIOrderComponent::z) ------------------------------------------------------------------------------------------------------
+
+// The index, in the frame's vertices, of the first one of `colour` (-1 when there is none). Later in the list is drawn over earlier.
+static int firstVertexOf(ImU32 colour) {
+    const ImDrawData* data = ImGui::GetDrawData();
+    int base = 0;
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        for (int i = 0; i < commands->VtxBuffer.Size; ++i) {
+            if (commands->VtxBuffer[i].col == colour) return base + i;
+        }
+        base += commands->VtxBuffer.Size;
+    }
+    return -1;
+}
+
+// A red panel, a blue button and a green image over one another on one layer, z as given (a z of 0 puts no UIOrderComponent at all).
+static void buildStacked(entt::registry& registry, int panelZ, int buttonZ, int imageZ) {
+    const auto put = [&registry](entt::entity entity, int z) {
+        if (z != 0) registry.emplace<UIOrderComponent>(entity).z = z;
+    };
+    const auto panel = registry.create();
+    auto& plate = registry.emplace<UIPanelComponent>(panel);
+    plate.offset = glm::vec2(100.0f, 100.0f);
+    plate.size = glm::vec2(200.0f, 100.0f);
+    plate.color = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    plate.cornerRadius = 0.0f;
+    plate.drawTrack = false;
+    put(panel, panelZ);
+    const auto button = registry.create();
+    auto& knob = registry.emplace<UIButtonComponent>(button);
+    knob.offset = glm::vec2(100.0f, 100.0f);
+    knob.size = glm::vec2(200.0f, 100.0f);
+    knob.color = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+    knob.cornerRadius = 0.0f;
+    knob.label.clear();
+    put(button, buttonZ);
+    const auto picture = registry.create();
+    auto& image = registry.emplace<UIImageComponent>(picture);
+    image.texture = 0x1234;
+    image.offset = glm::vec2(100.0f, 100.0f);
+    image.size = glm::vec2(200.0f, 100.0f);
+    image.tint = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+    put(picture, imageZ);
+}
+
+static void testZOrdersTheDrawingWithinALayer() {
+    HeadlessImGui imgui;
+    const ImU32 red = IM_COL32(255, 0, 0, 255), blue = IM_COL32(0, 0, 255, 255), green = IM_COL32(0, 255, 0, 255);
+
+    entt::registry plain;
+    buildStacked(plain, 0, 0, 0);
+    frameBytes(plain, true);
+    frameBytes(plain, true);
+    CHECK_MSG(firstVertexOf(green) >= 0 && firstVertexOf(green) < firstVertexOf(red) && firstVertexOf(red) < firstVertexOf(blue),
+              "the control: unranked, the type order: the image, then the panel, then the button on top");
+
+    // The image on top, then the panel, then the button underneath: the reverse of the types.
+    entt::registry ranked;
+    buildStacked(ranked, 2, 1, 3);
+    frameBytes(ranked, true);
+    CHECK_MSG(firstVertexOf(blue) >= 0 && firstVertexOf(blue) < firstVertexOf(red) && firstVertexOf(red) < firstVertexOf(green),
+              "button (z 1), then panel (z 2), then image (z 3) on top");
+
+    // A negative z goes under the elements nobody ranked.
+    entt::registry under;
+    buildStacked(under, 0, -1, 0);
+    frameBytes(under, true);
+    CHECK_MSG(firstVertexOf(blue) < firstVertexOf(green) && firstVertexOf(blue) < firstVertexOf(red), "z -1 is under z 0");
+
+    // All z zero, with or without a UIOrderComponent saying so, is the picture it was: byte for byte.
+    entt::registry zeroed;
+    buildStacked(zeroed, 0, 0, 0);
+    for (const auto entity : zeroed.view<UIPanelComponent>()) zeroed.emplace<UIOrderComponent>(entity).z = 0;
+    CHECK_MSG(frameBytes(zeroed, true) == frameBytes(plain, true), "z 0 everywhere draws what no z draws");
+}
+
+// The layer still wins over z, and z stays inside its layer.
+static void testALayerIsOverEveryZOfTheLayerUnderIt() {
+    HeadlessImGui imgui;
+    const ImU32 red = IM_COL32(255, 0, 0, 255), blue = IM_COL32(0, 0, 255, 255);
+    entt::registry registry;
+    buildStacked(registry, 0, 0, 0);
+    for (const auto entity : registry.view<UIPanelComponent>()) registry.emplace<UIOrderComponent>(entity).layer = 1;
+    for (const auto entity : registry.view<UIButtonComponent>()) registry.emplace<UIOrderComponent>(entity).z = 1000;
+    frameBytes(registry, true);
+    frameBytes(registry, true);
+    CHECK_MSG(firstVertexOf(blue) < firstVertexOf(red), "a z of 1000 on layer 0 is under the panel of layer 1");
+}
+
+// The focus ring is drawn after every z of its element's layer, as it was after everything on the layer.
+static void testTheRingIsOverEveryZOfItsLayer() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    buildStacked(registry, 5, 0, 0);
+    UICanvas::UINavigationSettings settings;
+    settings.enabled = true;
+    settings.ringColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+    registry.ctx().insert_or_assign(settings);
+    UICanvas::UINavInput down;
+    down.down = true;
+    registry.ctx().insert_or_assign(down);
+    frameBytes(registry, true);
+    registry.ctx().insert_or_assign(UICanvas::UINavInput{});
+    frameBytes(registry, true);
+    const int ring = firstVertexOf(IM_COL32(255, 0, 255, 255));
+    CHECK_MSG(ring >= 0, "the premise: the button is ringed");
+    CHECK_MSG(ring > firstVertexOf(IM_COL32(255, 0, 0, 255)), "the ring is over the panel raised above the button");
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -3058,7 +3168,10 @@ static void runTests() {
     testAHiddenHudLaysNothingOutBeforeTheTick();
     testAFillImageCoversTheGameRectangle();
     testTheDrawLoopsCountWhatTheyVisit();
+    testZOrdersTheDrawingWithinALayer();
+    testALayerIsOverEveryZOfTheLayerUnderIt();
+    testTheRingIsOverEveryZOfItsLayer();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 293)
+TEST_MAIN("test_uilayer", 300)

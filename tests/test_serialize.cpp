@@ -3260,6 +3260,32 @@ static void testAWorldSpaceLabelSurvivesASaveAndALoad() {
     CHECK_MSG(plainText.find(expectedBlock) != std::string::npos, "the UIText block of a screen-space label is the bytes it always was: " + plainText);
 }
 
+// HK15: order within a layer. Written only when it is not zero, so a ranked scene saved before z exists saves as it did.
+static void testAUiOrderKeepsItsZOnlyWhenItHasOne() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Ranked");
+    auto& ordering = registry.emplace<UIOrderComponent>(entity);
+    ordering.order = 3;
+    ordering.layer = 9;
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("\"UIOrder\"") != std::string::npos && plain.find("\"Z\"") == std::string::npos, "a z of 0 writes no key: " + plain);
+    entt::registry reread;
+    CHECK(SceneSerializer::DeserializeFromString(reread, plain).ok);
+    CHECK_MSG(SceneSerializer::SerializeToString(reread) == plain, "and round trips byte for byte");
+
+    ordering.z = -7;
+    const std::string ranked = SceneSerializer::SerializeToString(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, ranked).ok);
+    int found = 0;
+    for (auto [e, back] : loaded.view<UIOrderComponent>().each()) {
+        CHECK_MSG(back.order == 3 && back.layer == 9 && back.z == -7, "order, layer and z all come back, each in its place");
+        ++found;
+    }
+    CHECK_EQ(found, 1);
+}
+
 // HK15: an image may fill the width or the height, as a panel does. The keys are written only when true, so a scene without them saves byte for byte as it did.
 static void testAUiImageKeepsItsFillOnlyWhenItHasOne() {
     entt::registry registry;
@@ -5543,6 +5569,7 @@ static void runTests() {
     testBlocksGameIsSavedOnlyWhenItIsNotTheDefault();
     testAUiImageKeepsItsPathAndSlices();
     testAUiImageKeepsItsFillOnlyWhenItHasOne();
+    testAUiOrderKeepsItsZOnlyWhenItHasOne();
     // S14.
     testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
     testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad();
@@ -5573,4 +5600,4 @@ static void runTests() {
 // (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
 // (Wave 4 integration: S20 steps 1 to 3 added 14 checks to the 1446 the base counted and S19 added 67, so the two together are 1446 + 14 + 67 = 1527, measured on the merged tree.)
 // HK18: the low-pass key adds seven, 1527 to 1534.
-TEST_MAIN("test_serialize", 1543)
+TEST_MAIN("test_serialize", 1549)

@@ -2699,6 +2699,11 @@ struct UIOrderComponent {
     // fields, text - so a label still reads on top of its own backdrop without
     // anybody ranking it.
     int32_t layer{0};
+
+    // ORDER WITHIN A LAYER (HK15), low drawn first: an element of a higher z is over every element of a lower one on its layer, whatever their types, and the
+    // pointer goes to it first. Equal z keeps the type order above, so all zero is the picture it always was. Not `order`, which places a stack's children, and not
+    // focus navigation's order, which is by where things are.
+    int32_t z{0};
 };
 
 struct UITextComponent {

@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### An order within a HUD layer (`z`)    HK15 step 5, 24 December 2026
+Level:      Data (additive: the scene key `Z` in `UIOrder`, written only when not zero) and Compile (`UIOrderComponent::z`, appended)
+Changed:    Within one layer, an element of a higher `z` is drawn over every element of a lower one whatever their types, and the pointer goes to it first (`UIInput` sorts by layer, then z, then type,
+            then the view's order, as the picture does). Equal z keeps the type order: shapes, images, panels, buttons, toggles, sliders, fields, text. A layer is still over every z of the layers
+            under it, the focus ring is still over everything on its element's layer, and focus navigation goes by where things are, not by z.
+Affects:    Nothing that does not set it. A HUD with every z at 0 draws the same draw lists and saves byte for byte as before; an older engine reading a newer scene ignores the key.
+To do:      Nothing. In the inspector: "Z" in "HUD Order".
+Fallout:    none.
+Migrator:   none.
+Switch:     `z` of 0.
+Verified:   `test_uilayer` (the vertex order, a layer over any z, the ring, z 0 byte for byte), `test_uiinput` (the click and the pointer owner, the ring's walk), `test_serialize`. Eyes: not run.
+
 ### `[Counts]` prints the HUD's element visits    HK15 step 6, 24 December 2026
 Level:      Tooling (a new last row of the `[Counts]` block, "UI element visits") and Compile (`RenderSystem::Stats::uiElementVisits`, `UIDrawCounts` in `core/UISystem.hpp`)
 Changed:    A `--frames` run of a scene with a HUD prints how many elements the HUD's draw loops examined in a frame (each element once, whatever its layer: the loops gather by layer first,

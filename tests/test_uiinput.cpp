@@ -2773,6 +2773,70 @@ static void testTheHudFlagIsGivenBackByStopAndIsNotState() {
     CHECK_MSG(!UICanvas::HudVisible(registry), "Stop gives back the hidden HUD the run began with");
 }
 
+// HK15: z orders within a layer for the pointer as for the picture.
+static void testTheHigherZTakesTheClick() {
+    // A button under a panel raised over it in the same layer: the panel is what is drawn there, so it takes the pointer and the button is not clicked.
+    entt::registry registry;
+    const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto panel = addPanel(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), glm::vec2(200.0f, 60.0f), 0);
+    clickAt(registry, kOnButton);
+    CHECK_MSG(registry.get<UIButtonComponent>(button).clicked, "the control: with no z, a button is over a panel of its layer whatever was made last");
+    registry.emplace_or_replace<UIOrderComponent>(panel).z = 2;
+    registry.emplace_or_replace<UIOrderComponent>(button).z = 1;
+    clickAt(registry, kOnButton);
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).clicked && !registry.get<UIButtonComponent>(button).hovered, "the panel is raised over it: nothing reaches the button");
+
+    // Two buttons of one layer: the higher z wins whichever was created last.
+    entt::registry two;
+    const auto first = addButton(two, "First", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto second = addButton(two, "Second", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    two.emplace<UIOrderComponent>(first).z = 1;
+    clickAt(two, kOnButton);
+    CHECK_MSG(two.get<UIButtonComponent>(first).clicked && !two.get<UIButtonComponent>(second).clicked, "the raised one is on top");
+    two.get<UIOrderComponent>(first).z = -1;
+    clickAt(two, kOnButton);
+    CHECK_MSG(!two.get<UIButtonComponent>(first).clicked && two.get<UIButtonComponent>(second).clicked, "and below z 0 it is underneath");
+
+    // Across layers the layer still wins.
+    two.get<UIOrderComponent>(first).z = 1000;
+    two.emplace<UIOrderComponent>(second).layer = 1;
+    clickAt(two, kOnButton);
+    CHECK_MSG(two.get<UIButtonComponent>(second).clicked && !two.get<UIButtonComponent>(first).clicked, "a higher layer is over any z of a lower one");
+
+    // The same order decides who owns the pointer before the tick: a button raised over the game's blocking panel is what the pointer meets.
+    entt::registry blocking = registryWithAViewport();
+    const auto cover = addPanel(blocking, true);
+    const auto passing = addButton(blocking, "Passing", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    blocking.get<UIButtonComponent>(passing).blocksGame = false;
+    CHECK_MSG(gameSees(blocking, pointerAt(kOnButton, false, false)), "the control: the button is over the panel and does not take the game's tap");
+    blocking.emplace<UIOrderComponent>(cover).z = 1;
+    CHECK_MSG(!gameSees(blocking, pointerAt(kOnButton, false, false)), "raised over the button, the blocking panel takes it");
+}
+
+// z is not a navigation order: the ring walks the screen, whatever is raised.
+static void testZDoesNotChangeTheWayTheRingWalks() {
+    entt::registry registry;
+    const auto upper = addButton(registry, "Upper", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto lower = addButton(registry, "Lower", UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f));
+    registry.emplace<UIOrderComponent>(upper).z = 5;
+    registry.emplace<UIOrderComponent>(lower).z = -5;
+    UICanvas::UINavigationSettings settings;
+    settings.enabled = true;
+    registry.ctx().insert_or_assign(settings);
+    const auto press = [&registry](UICanvas::UINavInput input) {
+        registry.ctx().insert_or_assign(input);
+        UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), noKeyboard(), kNoStacks);
+        return registry.ctx().get<UICanvas::UINavigationState>().focused;
+    };
+    UICanvas::UINavInput down;
+    down.down = true;
+    CHECK_MSG(press(down) == upper, "the first press lands on the topmost place on screen, whatever its z");
+    CHECK_MSG(press(down) == lower, "and down is down the screen");
+    UICanvas::UINavInput up;
+    up.up = true;
+    CHECK_MSG(press(up) == upper, "and back");
+}
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -2883,7 +2947,9 @@ static void runTests() {
     testAHiddenHudHasNoRingAndCapturesNoKeys();
     testAHiddenBlockingPanelOwnsNoPointer();
     testTheHudFlagIsGivenBackByStopAndIsNotState();
+    testTheHigherZTakesTheClick();
+    testZDoesNotChangeTheWayTheRingWalks();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 489)
+TEST_MAIN("test_uiinput", 499)

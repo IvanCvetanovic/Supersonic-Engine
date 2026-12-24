@@ -37,6 +37,12 @@ int32_t layerOf(const entt::registry& registry, entt::entity entity) {
     return 0;
 }
 
+// HK15: order within that layer; absent is zero. UISystem draws by the same two numbers.
+int32_t zOf(const entt::registry& registry, entt::entity entity) {
+    if (const auto* ordering = registry.try_get<UIOrderComponent>(entity)) return ordering->z;
+    return 0;
+}
+
 // Where an element sits in the order UISystem draws things.
 //
 // One comparable value for the three rules that decide what ends up on top:
@@ -46,16 +52,18 @@ int32_t layerOf(const entt::registry& registry, entt::entity entity) {
 // draws by, or the pointer goes to something that is not on screen.
 struct DrawPosition {
     int32_t layer{0};
+    int32_t z{0};   // HK15: order within the layer, above the type order
     int32_t type{0};
     int32_t index{0};
 
     bool operator<(const DrawPosition& other) const {
         if (layer != other.layer) return layer < other.layer;
+        if (z != other.z) return z < other.z;
         if (type != other.type) return type < other.type;
         return index < other.index;
     }
     bool operator==(const DrawPosition& other) const {
-        return layer == other.layer && type == other.type && index == other.index;
+        return layer == other.layer && z == other.z && type == other.type && index == other.index;
     }
 };
 
@@ -122,7 +130,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
             gameRect, panel.fillWidth, panel.fillHeight);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kPanelType, at}, entity, panel.blocksGame);
+            topmost.consider(DrawPosition{layerOf(registry, entity), zOf(registry, entity), kPanelType, at}, entity, panel.blocksGame);
         }
     }
 
@@ -136,7 +144,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     button.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kButtonType, at}, entity, button.blocksGame);
+            topmost.consider(DrawPosition{layerOf(registry, entity), zOf(registry, entity), kButtonType, at}, entity, button.blocksGame);
         }
     }
 
@@ -148,7 +156,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     toggle.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kToggleType, at}, entity, toggle.blocksGame);
+            topmost.consider(DrawPosition{layerOf(registry, entity), zOf(registry, entity), kToggleType, at}, entity, toggle.blocksGame);
         }
     }
 
@@ -160,7 +168,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     slider.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kSliderType, at}, entity, slider.blocksGame);
+            topmost.consider(DrawPosition{layerOf(registry, entity), zOf(registry, entity), kSliderType, at}, entity, slider.blocksGame);
         }
     }
 
@@ -172,7 +180,7 @@ Topmost topmostUnderPointer(const entt::registry& registry, const UIRect& gameRe
                                     field.size, gameRect, scale);
         if (UICanvas::Contains(rect, pointer.position) &&
             UICanvas::Contains(stacked.ClipFor(entity, gameRect), pointer.position)) {
-            topmost.consider(DrawPosition{layerOf(registry, entity), kFieldType, at}, entity, field.blocksGame);
+            topmost.consider(DrawPosition{layerOf(registry, entity), zOf(registry, entity), kFieldType, at}, entity, field.blocksGame);
         }
     }
 
@@ -203,7 +211,7 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
     int32_t index = 0;
     for (auto entity : view) {
         auto& field = view.get<UITextFieldComponent>(entity);
-        const DrawPosition at{layerOf(registry, entity), kFieldType, index++};
+        const DrawPosition at{layerOf(registry, entity), zOf(registry, entity), kFieldType, index++};
 
         const bool live = field.visible && field.enabled && !stacked.Hidden(entity) &&
                           !stacked.Clipped(entity);
@@ -390,7 +398,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
 
     int32_t index = 0;
     for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
-        const DrawPosition at{layerOf(registry, entity), kButtonType, index++};
+        const DrawPosition at{layerOf(registry, entity), zOf(registry, entity), kButtonType, index++};
 
         // An invisible button is not a click target. Hiding a menu is how a
         // game closes it, and a hidden menu that still swallowed clicks would
@@ -431,7 +439,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
     std::vector<entt::entity> clickedToggles;
     index = 0;
     for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
-        const DrawPosition at{layerOf(registry, entity), kToggleType, index++};
+        const DrawPosition at{layerOf(registry, entity), zOf(registry, entity), kToggleType, index++};
 
         if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) {
             toggle.hovered = false;
@@ -456,7 +464,7 @@ void Update(entt::registry& registry, const UIRect& gameRect,
     // button must not press it, and a thumb dragged under a panel must not be dropped.
     index = 0;
     for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
-        const DrawPosition at{layerOf(registry, entity), kSliderType, index++};
+        const DrawPosition at{layerOf(registry, entity), zOf(registry, entity), kSliderType, index++};
 
         if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) {
             slider.hovered = false;

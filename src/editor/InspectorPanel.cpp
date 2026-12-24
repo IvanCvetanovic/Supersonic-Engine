@@ -2798,6 +2798,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::TextDisabled("menu over a HUD wants a higher number here.");
             ImGui::TextDisabled("Two fields because a menu's buttons need both: a rank");
             ImGui::TextDisabled("in the column AND the layer the whole menu is on.");
+            ImGui::DragInt("Z", &ordering.z, 0.2f, -1000, 1000);
+            ImGui::TextDisabled("Order within the layer, over the type order: low drawn first.");
         }
     }
 
