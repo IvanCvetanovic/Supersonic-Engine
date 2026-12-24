@@ -6010,7 +6010,9 @@ lock). Each backend adds what it knows of its stream in `streamHealth`: headless
 (`-EPIPE`, counted before the recover) and `snd_pcm_delay`'s latency; XAudio2, submissions, buffers that ran dry, and the engine's own glitch
 count and latency (written from the documentation, not built); AAudio and CoreAudio, only their callbacks and frames. The surfaces are
 `--audio-stats`, the perf overlay, report and log line (once a voice has played; made at most once a second) and the editor's SOUND section
-(ten times a second, only while it is open). None of it is state: nothing is hashed or recorded, and a run that asks reads the same
+(ten times a second, only while it is open). While the limiter has turned frames down, or a duck rule holds a group down, the
+report, the block and the editor say so too (`limiter N frames turned down, deepest X dB`; `duck Music 0.35`, the factor at the
+moment asked, per group), and say nothing of either otherwise. None of it is state: nothing is hashed or recorded, and a run that asks reads the same
 samples as one that does not.
 
 **The Android sound across a minimise.** Reported on 2026-11-08 (an Android 17

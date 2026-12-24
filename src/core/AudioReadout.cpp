@@ -36,11 +36,20 @@ std::string milliseconds(uint64_t nanos) {
     return fixed(static_cast<double>(nanos) / 1.0e6, 3);
 }
 
+// The groups a duck rule holds down now, and by how much (HK17); empty while none is.
+std::string duckLine(const AudioDiagnostics& d) {
+    std::string line;
+    for (const AudioGroupRow& group : d.groups) {
+        if (group.duck < 1.0f) line += (line.empty() ? "duck " : ", ") + group.name + " " + fixed(group.duck, 2);
+    }
+    return line;
+}
+
 // What the run says of the engine as a whole: the perf report's and the [Audio] block's lines.
 std::vector<std::string> summaryLines(const AudioDiagnostics& d) {
     if (!d.available) return {"unavailable: " + d.status};
     const uint64_t mean = d.cost.blocks ? d.cost.totalNanos / d.cost.blocks : 0;
-    return {
+    std::vector<std::string> lines = {
         "backend " + std::string(d.stream.backend) + ", " + std::to_string(d.sampleRate) + " Hz, " + std::to_string(d.channels) +
             " channel(s)" + (d.stale ? ", stale" : ""),
         "voices " + std::to_string(d.stats.voices) + ", peak " + std::to_string(d.stats.peakVoices) + " (virtual " +
@@ -53,6 +62,11 @@ std::vector<std::string> summaryLines(const AudioDiagnostics& d) {
             " ms, max " + milliseconds(d.cost.maxNanos) + " ms",
         FormatAudioStreamLine(d),
     };
+    // Said only while there is something to say, so a game that uses neither reads as it did.
+    for (std::string line : {FormatAudioLimiterLine(d), duckLine(d)}) {
+        if (!line.empty()) lines.push_back(std::move(line));
+    }
+    return lines;
 }
 
 // The clip's file name, which is what a person recognises it by; a generated clip's name has no folder and is whole.
@@ -79,6 +93,11 @@ std::string voiceLine(const AudioDiagnostics& d, const AudioVoiceInfo& voice) {
 }
 
 } // namespace
+
+std::string FormatAudioLimiterLine(const AudioDiagnostics& d) {
+    if (d.stats.limitedFrames == 0) return {};
+    return "limiter " + std::to_string(d.stats.limitedFrames) + " frames turned down, deepest " + fixed(d.stats.maxReductionDb, 1) + " dB";
+}
 
 std::string FormatAudioStreamLine(const AudioDiagnostics& d) {
     return "stream " + std::to_string(d.stream.callbacks) + " callbacks, underruns " + counted(d.stream.underruns) + ", glitches " +

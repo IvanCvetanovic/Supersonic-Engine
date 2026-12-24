@@ -1363,6 +1363,7 @@ AudioDiagnostics AudioEngine::Diagnostics() const {
         row.name = name;
         row.gain = m_snapshot.groupGain[slot];
         row.paused = m_snapshot.groupPaused[slot];
+        row.duck = m_snapshot.groupDuck[slot];
         row.voices = static_cast<uint32_t>(
             slot == AudioGroups::Master
                 ? m_snapshot.voices.size()

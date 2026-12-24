@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The sound readout, the `[Audio]` block and the editor's SOUND section say what the limiter and a duck do    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (added lines, only while the limiter has turned frames down or a duck holds a group), additive Compile (`AudioGroupRow::duck`, `AudioMixerSnapshot::groupDuck`, `FormatAudioLimiterLine`)
+Changed:    The perf overlay and report and the `[Audio]` block of an `--audio-stats` run gain `limiter N frames turned down, deepest X dB` once the limiter (`AudioEngine::SetLimiter`) has worked, and `duck Music 0.35, ...` while a duck rule holds a group down (the factor at the moment asked). The editor's SOUND section shows the limiter line and `(duck 0.35)` beside a ducked group's gain. A game that turns neither on reads exactly as before; the perf log line is unchanged.
+Affects:    A tool that reads the `[Audio]` block line by line, in a game that uses the limiter or ducking. `AudioGroupRow` gained its member at the end, so a brace list that stops at `voices` still compiles.
+To do:      Nothing.
+Fallout:    none. No pinned value moves (the block's pinned strings are those of neither).
+Migrator:   none.
+Switch:     none.
+Verified:   `test_audio` (the pinned strings unchanged, the added lines, and a headless engine with a duck rule and the limiter on). The editor's section is for eyes.
+
 ### A package carries the project's `SkinPaletteMatrices` (both packagers)    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (a packaged game's `game.manifest`, only for a project that keeps a `game.manifest` at its root), Data (none)
 Changed:    "Package Standalone Game" and the export presets write their own `game.manifest`, and the one manifest key they had no way to say, `"SkinPaletteMatrices"`, was lost: a game that needs more than 8,192 joint matrices stood frozen units in the package and not in the build it was tuned in. The packagers now read it from the project's own `game.manifest` (at the project root; only a file that says `"Game": true`, as at run time) and write it into the package's. Nothing else of that file is taken: title, size, fullscreen, input map and fonts stay what the preset or the one-click package says.

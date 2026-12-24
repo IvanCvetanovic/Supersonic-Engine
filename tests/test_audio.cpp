@@ -3654,6 +3654,41 @@ static void testTheDiagnosticsSayWhatAHeadlessEngineIsDoing() {
     CHECK(d.groups.size() == 7 && d.groups[0].voices == 1 && d.groups[1].voices == 0);
 }
 
+// The limiter and a duck rule at work (HK17) are in what the engine says of itself: the frames turned down and the factor each ducked group is at.
+static void testTheDiagnosticsSayWhatTheLimiterAndADuckDo() {
+    AudioEngine engine(headlessEngine(48000));
+    engine.AddClip("generated:diag-tone", toneClip(48000));
+    engine.AddClip("generated:diag-other", toneClip(48000));
+    AudioPlayParams music;
+    music.group = AudioGroups::Music;
+    music.loop = true;
+    AudioPlayParams voice;
+    voice.group = AudioGroups::Voice;
+    engine.Play("generated:diag-tone", music);
+    engine.PumpHeadless(480);
+    AudioDiagnostics d = engine.Diagnostics();
+    CHECK(d.groups.size() == 6 && d.groups[1].duck == 1.0f);
+    CHECK_MSG(FormatAudioBlock(d).find("limiter") == std::string::npos && FormatAudioBlock(d).find("duck") == std::string::npos, "nothing idle is said");
+
+    AudioDuckRule rule;
+    rule.gain = 0.25f;
+    rule.attackSeconds = 0.01f;
+    CHECK(engine.SetDuck(0, rule));
+    AudioLimiterSettings limiter;
+    limiter.enabled = true;
+    limiter.ceiling = 0.2f;
+    CHECK(engine.SetLimiter(limiter));
+    engine.Play("generated:diag-other", voice);
+    engine.PumpHeadless(4800);
+    d = engine.Diagnostics();
+    CHECK_MSG(d.groups.size() == 6 && d.groups[1].duck == 0.25f, "music is at the rule's depth");
+    CHECK_MSG(d.groups.size() == 6 && d.groups[4].duck == 1.0f && d.groups[0].duck == 1.0f, "and the other groups are not turned down");
+    CHECK(d.stats.limitedFrames > 0 && d.stats.maxReductionDb > 0.0f);
+    const std::string said = FormatAudioBlock(d);
+    CHECK_MSG(said.find("  limiter " + std::to_string(d.stats.limitedFrames) + " frames turned down, deepest ") != std::string::npos && said.find("  duck Music 0.25\n") != std::string::npos,
+              "got\n" + said);
+}
+
 static void testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo() {
     AudioEngine engine(headlessEngine(48000));
     engine.AddClip("generated:diag-tone", toneClip(48000));
@@ -3874,6 +3909,24 @@ static void testTheReadoutIsTheseStrings() {
     CHECK(FormatAudioReadout(d, 0)[2] == "master peak 0.500, rms 0.125, highest 0.750");
     d.cost = AudioMixCost{};
     CHECK(FormatAudioReadout(d, 0)[3] == "mix 0 blocks, 0 frames, mean 0.000 ms, max 0.000 ms");
+
+    // The limiter and the ducking (HK17) are said only while they have something to say: the strings above, which are of neither, are unchanged.
+    AudioDiagnostics quiet = sampleDiagnostics();
+    quiet.stats.limitedFrames = 67500;
+    quiet.stats.maxReductionDb = 8.9f;
+    std::vector<std::string> worked = summary;
+    worked.push_back("limiter 67500 frames turned down, deepest 8.9 dB");
+    CHECK_MSG(FormatAudioReadout(quiet, 0) == std::vector<std::string>({worked[0], worked[1], worked[2], worked[3], worked[4], worked[5], "and 3 more"}), "the limiter's line");
+    CHECK_MSG(FormatAudioBlock(quiet) == block + "  limiter 67500 frames turned down, deepest 8.9 dB\n", "got\n" + FormatAudioBlock(quiet));
+    quiet.stats.limitedFrames = 0;
+    quiet.stats.maxReductionDb = 0.0f;
+    quiet.groups[1].duck = 0.35f;
+    CHECK_MSG(FormatAudioBlock(quiet) == block + "  duck Music 0.35\n", "got\n" + FormatAudioBlock(quiet));
+    quiet.groups[2].duck = 0.5f;
+    quiet.stats.limitedFrames = 1;
+    quiet.stats.maxReductionDb = 0.04f;
+    CHECK_MSG(FormatAudioBlock(quiet) == block + "  limiter 1 frames turned down, deepest 0.0 dB\n  duck Music 0.35, Dialog 0.50\n", "got\n" + FormatAudioBlock(quiet));
+    CHECK(FormatAudioReadout(quiet).size() == all.size() + 2);
 
     AudioDiagnostics off;
     off.status = "no sound card";
@@ -5184,6 +5237,7 @@ static void runStreamTests() {
 
 static void runDiagnosticsTests() {
     testTheDiagnosticsSayWhatAHeadlessEngineIsDoing();
+    testTheDiagnosticsSayWhatTheLimiterAndADuckDo();
     testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo();
     testThePeakVoiceCountIsReadWithoutWaitingForTheMix();
     testDiagnosticsOfAnEngineWithNoDeviceSayOnlyWhy();
@@ -5254,5 +5308,5 @@ int main(int argc, char** argv) {
     runDiagnosticsTests();
     runStreamTests();
     std::printf("  %d checks in the diagnostics group\n", ::test::g_checks - afterFormats);
-    return ::test::summary("test_audio", 2700);
+    return ::test::summary("test_audio", 2713);
 }

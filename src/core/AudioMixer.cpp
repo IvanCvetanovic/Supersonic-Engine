@@ -1178,6 +1178,7 @@ bool AudioMixer::TrySnapshot(AudioMixerSnapshot& out) const {
     for (size_t slot = 0; slot < AudioGroups::kSlots; ++slot) {
         out.groupGain[slot] = m_groups[slot].to;
         out.groupPaused[slot] = m_groupPause[slot].to == 0.0f;
+        out.groupDuck[slot] = m_groupDuck[slot].now();
     }
 
     out.voices.clear();

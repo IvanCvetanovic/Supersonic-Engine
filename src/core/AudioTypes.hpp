@@ -217,6 +217,7 @@ struct AudioMixerSnapshot {
     AudioMixCost cost;
     std::array<float, AudioGroups::kSlots> groupGain{};     // the gain each group was set to
     std::array<bool, AudioGroups::kSlots> groupPaused{};
+    std::array<float, AudioGroups::kSlots> groupDuck{};     // the factor a duck rule holds each group at now (HK17); 1.0 for one no rule turns down
     std::vector<AudioVoiceRow> voices;
 };
 
@@ -240,6 +241,7 @@ struct AudioGroupRow {
     float gain{1.0f};
     bool paused{false};
     uint32_t voices{0};
+    float duck{1.0f};   // the factor a duck rule holds the group at now (HK17); 1.0 when no rule turns it down
 };
 
 struct AudioVoiceInfo {

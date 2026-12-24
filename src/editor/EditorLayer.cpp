@@ -1791,6 +1791,7 @@ void EditorLayer::drawSoundSection() {
     }
 
     ImGui::Text("Voices: %u  (peak %u, %u virtual)", audio.stats.voices, audio.stats.peakVoices, audio.stats.virtualVoices);
+    if (const std::string limited = FormatAudioLimiterLine(audio); !limited.empty()) ImGui::TextUnformatted(limited.c_str());
     if (!audio.voices.empty() &&
         ImGui::BeginTable("##voices", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY,
                           ImVec2(0.0f, std::min(static_cast<float>(audio.voices.size()) + 1.5f, 10.0f) * ImGui::GetTextLineHeightWithSpacing()))) {
@@ -1831,7 +1832,11 @@ void EditorLayer::drawSoundSection() {
             ImGui::TableNextColumn();
             ImGui::Text("%s%s", group.name.c_str(), group.paused ? " (paused)" : "");
             ImGui::TableNextColumn();
-            ImGui::Text("%.2f", static_cast<double>(group.gain));
+            if (group.duck < 1.0f) {
+                ImGui::Text("%.2f (duck %.2f)", static_cast<double>(group.gain), static_cast<double>(group.duck));
+            } else {
+                ImGui::Text("%.2f", static_cast<double>(group.gain));
+            }
             ImGui::TableNextColumn();
             ImGui::Text("%u", group.voices);
         }

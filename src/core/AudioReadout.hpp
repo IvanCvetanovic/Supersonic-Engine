@@ -21,6 +21,9 @@ std::string FormatAudioLine(const AudioDiagnostics& diagnostics);
 // For the report and the overlay: the engine's summary, then one line a voice up to `maxVoiceRows`, then "and N more".
 std::vector<std::string> FormatAudioReadout(const AudioDiagnostics& diagnostics, std::size_t maxVoiceRows = 6);
 
+// What the master limiter did over the run (HK17), as one line; empty while it has turned nothing down.
+std::string FormatAudioLimiterLine(const AudioDiagnostics& diagnostics);
+
 // What the device says of its stream, as one line (the summary's last, and the editor's).
 std::string FormatAudioStreamLine(const AudioDiagnostics& diagnostics);
 
