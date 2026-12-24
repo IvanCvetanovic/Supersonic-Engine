@@ -239,14 +239,7 @@ std::string outputRefusal(const PackageOptions& options, const fs::path& out, co
     const std::string where = "the output folder " + ExportPathToUtf8(out);
     const fs::path root = options.projectRoot.empty() ? fs::path(".") : options.projectRoot;
 
-    // It can be made: the nearest part of it that exists is a folder.
     std::error_code ec;
-    for (fs::path at = fs::absolute(out, ec); !at.empty() && at != at.parent_path(); at = at.parent_path()) {
-        if (!fs::exists(at, ec)) continue;
-        if (!fs::is_directory(at, ec)) return where + " cannot be made: " + ExportPathToUtf8(at) + " is a file";
-        break;
-    }
-
     if (isWithin(out, root, true)) return where + " is the project root";
     for (const char* source : {"assets", "src", "cache/gltf"}) {
         if (isWithin(out, root / source, false)) return where + " is inside the project's " + source + "/";

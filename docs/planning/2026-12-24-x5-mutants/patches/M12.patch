@@ -1,0 +1,11 @@
+--- a/src/core/ExportPreset.cpp
++++ b/src/core/ExportPreset.cpp
+@@ -254,7 +254,7 @@
+         const std::size_t slash = path.find('/', start);
+         const std::string_view part = path.substr(start, slash == std::string_view::npos ? std::string_view::npos : slash - start);
+         if (part.empty()) return refuse("it has an empty part (a '//' or a '/' at the end)");
+-        if (part == "." || part == "..") return refuse("it has a '.' or '..' part");
++        if (part == ".") return refuse("it has a '.' or '..' part");
+         if (slash == std::string_view::npos) break;
+         start = slash + 1;
+     }

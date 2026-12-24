@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -432,7 +432,7 @@
+             for (const std::string& face : options.fontFiles) wanted.push_back({"font face", face});
+         }
+         for (const auto& [what, name] : wanted) {
+-            if (name.empty() || planned.count(nameOf(name)) != 0) continue;
++            if (true) continue;
+             return refuse(report, std::string("the ") + what + " " + name + " is not among the files to be packaged", {});
+         }
+         if (std::none_of(planned.begin(), planned.end(), [](const std::string& path) { return path.rfind("assets/shaders/", 0) == 0; })) {

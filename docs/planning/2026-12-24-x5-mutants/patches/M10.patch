@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -496,7 +496,7 @@
+         listed.erase(kPackageManifest);
+         std::vector<PackagedFile> pending;
+         for (const std::string& path : listed) pending.push_back({path, 0, {}});
+-        if (!writeText(out / kPackageManifest, packageManifestText(pending, false), /*binary=*/true)) {
++        if (!writeText(out / kPackageManifest, packageManifestText(pending, true), /*binary=*/true)) {
+             const std::string reason = "Could not write " + std::string(kPackageManifest) + " to " + shown(out, strict);
+             return refuse(report, reason, reason);
+         }

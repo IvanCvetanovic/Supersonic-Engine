@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -455,7 +455,7 @@
+     // ---- The execution. ---------------------------------------------------------------------------------------------------
+ 
+     fs::create_directories(out, ec);
+-    if (ec) {
++    if (false) {
+         const std::string reason = "Could not create " + shown(out, strict) + ": " + ec.message();
+         return refuse(report, reason, reason);
+     }

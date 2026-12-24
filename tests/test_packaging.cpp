@@ -817,6 +817,10 @@ static void testAStrictExportRefusesWhatItCanSee() {
     PackageOptions onAFile = optionsFor(root);
     onAFile.outputFolder = "blocker";
     refusedPackage(onAFile, {"blocker"}, "an output that is a file");
+    // The plain package refuses it the same way, having written nothing: not a partial one.
+    PackageOptions plainBlocked = blocked;
+    plainBlocked.strict = false;
+    refusedPackage(plainBlocked, {"Could not create", "blocker"}, "an output under a file, for the plain package");
 
     // 3. An output where nothing may be written.
     for (const char* output : {".", "assets", "assets/out", "assets/scenes", "src/out", "cache/gltf/out", "bin"}) {

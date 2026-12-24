@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -412,7 +412,7 @@
+     }
+ 
+     if (strict) {
+-        if (options.requireTrees && !missingTrees.empty()) {
++        if (false) {
+             return refuse(report, missingTrees.front() + " is not there, and the export requires every tree it lists", {});
+         }
+         for (const Group& group : groups) {

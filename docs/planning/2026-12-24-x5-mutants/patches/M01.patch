@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -323,7 +323,7 @@
+     // ---- The plan: what will be written, read from the disk. Nothing is written until every refusal has had its say. ----
+ 
+     const fs::path exe = options.executable.empty() ? ExecutablePath() : resolveIn(root, options.executable);
+-    if (exe.empty() || !fs::exists(exe, ec)) {
++    if (exe.empty()) {
+         const std::string reason = options.executable.empty() ? std::string("Could not locate the running executable")
+                                                               : "Could not find the executable " + shown(exe, strict);
+         return refuse(report, reason, reason + "; nothing was packaged.");
