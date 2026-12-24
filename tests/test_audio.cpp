@@ -4917,6 +4917,33 @@ static void testAFileChangedUnderAStreamIsReadAgain() {
     std::remove(path.c_str());
 }
 
+// A FLAC states its length in its header, and a stream takes its word: walking the file to check would cost what decoding it whole does. A file
+// that is shorter than it says plays what it has and ends.
+static void testACutFlacStreamsAndEndsWhereItStops() {
+    const ProbeCase c = streamCase("kMultiFrameFlac");
+    ProbeCase cut = c;
+    cut.bytes.resize(cut.bytes.size() * 6 / 10);
+    const std::string path = "test_audio_cut_tmp.flac";
+    writeBinary(path, cut.bytes);
+    AudioEngine engine(streamEngine(8000));
+    AudioPlayParams params;
+    params.stream = true;
+    params.loop = true;
+    const auto voice = engine.Play(path, params, nullptr);
+    CHECK(voice != AudioEngine::kInvalidVoice);
+    CHECK(!engine.HasClip(path));
+    CHECK_EQ(engine.VoiceDurationSeconds(voice), 6000.0 / 8000.0);
+    std::vector<float> out;
+    pump(engine, out, 7000);
+    CHECK(loudest(out) > 0.0f);
+    CHECK(!engine.IsVoicePlaying(voice));
+    std::vector<AudioEvent> events;
+    engine.PollEvents(events);
+    CHECK(events.size() == 1u && events.front().kind == AudioEventKind::Finished);
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
+    std::remove(path.c_str());
+}
+
 static void runStreamTests() {
     testStatsCountTheClipsHeld();
     testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte();
@@ -4941,6 +4968,7 @@ static void runStreamTests() {
     testStreamsComeAndGoUnderTheWorker();
     testTheAudioSideNeverWaitsForTheProducer();
     testAFileChangedUnderAStreamIsReadAgain();
+    testACutFlacStreamsAndEndsWhereItStops();
 }
 
 static void runDiagnosticsTests() {

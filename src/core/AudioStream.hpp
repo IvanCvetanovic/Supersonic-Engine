@@ -32,6 +32,9 @@ public:
     uint16_t BitsPerSample() const { return m_bits; }   // 16, or 24 for a deep FLAC: what a clip of this file holds
     uint32_t BytesPerFrame() const { return static_cast<uint32_t>(m_channels) * (m_bits / 8u); }
     size_t BytesHeld() const { return m_bytes.size(); }
+    // The length the file's own header states (a FLAC's STREAMINFO), 0 where it states none that can be taken without walking the file
+    // (AudioClip::ProbeLength does that).
+    uint64_t HeaderLength() const { return m_headerLength; }
 
     // The next `frames` frames, as a clip's pcm (interleaved, little-endian). Fewer means the end of the audio (or a decoder that could not go on):
     // 0 from then on.
@@ -45,6 +48,7 @@ protected:
     uint16_t m_channels{0};
     uint32_t m_sampleRate{0};
     uint16_t m_bits{16};
+    uint64_t m_headerLength{0};
 };
 
 // How big a stream's ring is (card HK19): `chunkFrames` decoded at a time, and as many chunks as hold `ringSeconds` of the track. A stream

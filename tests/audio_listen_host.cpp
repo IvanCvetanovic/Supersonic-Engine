@@ -3,6 +3,11 @@
 //
 //   audio_listen_host <file> [--headless]
 //   audio_listen_host battle [--headless] [--ceiling <x>] [--limiter-release <s>] [--depth <x>] [--attack <s>] [--hold <s>] [--duck-release <s>] [speech [music]]
+//   audio_listen_host stream <file.ogg|mp3|flac> [--headless] [--whole] [--seconds <s>]
+//
+// `stream` (card HK19) loops a long track streamed from its file for ten minutes (or `--seconds`), says how long the Play took and how much the engine holds
+// decoded, and prints the position and the count of underruns every 30 s. `--whole` plays it decoded whole instead, for the two numbers to compare. Exit 1
+// if a block found nothing decoded or the voice stopped.
 //
 // `battle` (card HK17) is for the duck rule and the master limiter: four stretches, each with a line of what the engine counted in it.
 //    1. forty overlapping one-shots that sum far past full scale, the limiter OFF: the mix is cut (listen for the harshness);
@@ -172,6 +177,37 @@ int battle(AudioEngine& engine, bool headless, const BattleOptions& options) {
     return 0;
 }
 
+// The `stream` mode: see the top of the file.
+int longRun(AudioEngine& engine, bool headless, const std::string& file, bool whole, int seconds) {
+    AudioPlayParams params;
+    params.loop = true;
+    params.stream = !whole;
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    const auto before = std::chrono::steady_clock::now();
+    const AudioEngine::VoiceId voice = engine.Play(file, params, &status);
+    const double playMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+    if (voice == AudioEngine::kInvalidVoice) {
+        std::printf("FAIL: Play(%s) was refused, status %d\n", file.c_str(), static_cast<int>(status));
+        return 1;
+    }
+    const AudioStats held = engine.GetStats();
+    std::printf("playing %s %s, %.1f s long, looping for %d s\nPlay took %.1f ms; the engine holds %u clip(s), %llu byte(s) of samples\n", file.c_str(),
+                whole ? "whole" : "streamed", engine.VoiceDurationSeconds(voice), seconds, playMs, static_cast<unsigned>(held.clipCount),
+                static_cast<unsigned long long>(held.clipBytes));
+    for (int done = 0; done < seconds;) {
+        const int step = seconds - done < 30 ? seconds - done : 30;
+        pass(engine, headless, step * 1000);
+        done += step;
+        std::printf("t = %4d s  position %8.2f s  underruns %llu\n", done, engine.VoicePositionSeconds(voice),
+                    static_cast<unsigned long long>(engine.GetStats().streamUnderruns));
+        std::fflush(stdout);
+    }
+    const bool playing = engine.IsVoicePlaying(voice);
+    const uint64_t underruns = engine.GetStats().streamUnderruns;
+    std::printf("done; underruns %llu, the voice is %s\n", static_cast<unsigned long long>(underruns), playing ? "playing" : "STOPPED (it should loop)");
+    return playing && underruns == 0 ? 0 : 1;
+}
+
 const char* eventName(AudioEventKind kind) {
     switch (kind) {
     case AudioEventKind::Finished: return "Finished";
@@ -189,8 +225,19 @@ int main(int argc, char** argv) {
         bool headless = false;
         bool usage = false;
         const bool fight = argc > 1 && std::strcmp(argv[1], "battle") == 0;
+        const bool stream = argc > 1 && std::strcmp(argv[1], "stream") == 0;
+        bool whole = false;
+        int seconds = 600;
         BattleOptions battleOptions;
-        for (int i = fight ? 2 : 1; i < argc; ++i) {
+        for (int i = fight || stream ? 2 : 1; i < argc; ++i) {
+            if (stream && std::strcmp(argv[i], "--whole") == 0) {
+                whole = true;
+                continue;
+            }
+            if (stream && std::strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
+                seconds = std::atoi(argv[++i]);
+                continue;
+            }
             float* number = nullptr;
             if (fight) {
                 if (std::strcmp(argv[i], "--ceiling") == 0) number = &battleOptions.ceiling;
@@ -211,6 +258,7 @@ int main(int argc, char** argv) {
         }
         if ((!fight && file.empty()) || usage) {
             std::printf("usage: audio_listen_host <file.wav|ogg|mp3|flac> [--headless]\n"
+                        "       audio_listen_host stream <file.ogg|mp3|flac> [--headless] [--whole] [--seconds s]\n"
                         "       audio_listen_host battle [--headless] [--ceiling x] [--limiter-release s] [--depth x] [--attack s] [--hold s] "
                         "[--duck-release s] [speech [music]]\n");
             return 2;
@@ -226,6 +274,7 @@ int main(int argc, char** argv) {
             return 77;
         }
         if (fight) return battle(engine, headless, battleOptions);
+        if (stream) return longRun(engine, headless, file, whole, seconds);
 
         AudioPlayParams params;
         params.loop = true;

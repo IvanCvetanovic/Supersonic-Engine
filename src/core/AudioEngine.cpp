@@ -916,24 +916,29 @@ std::shared_ptr<AudioStreamSource> AudioEngine::openStream(const std::string& pa
         SUPERSONIC_LOG_WARN("AudioEngine") << "'" << path << "' is not streamed: " << why << ". It is played as a whole clip." << std::endl;
         return nullptr;
     };
-    std::string error;
-    AudioLength length;
-    AssetStat stamp;
-    const bool stamped = StatAssetFile(path, stamp);
-    const auto known = m_streamLengths.find(path);
-    if (known != m_streamLengths.end() && stamped && known->second.first == stamp) {
-        length = known->second.second;
-    } else if (AudioClip::ProbeLength(path, length, error)) {
-        if (stamped) m_streamLengths[path] = {stamp, length};
-    } else {
-        return cannot(error);
-    }
     std::ifstream file(path, std::ios::binary);
     if (!file) return cannot("it cannot be opened");
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::string error;
     auto reader = AudioStreamReader::Open(std::move(bytes), extension, error);
     if (!reader) return cannot("it " + error);
-    if (reader->Channels() != length.channels || reader->SampleRate() != length.sampleRate) return cannot("it changed while it was being opened");
+
+    // The length: a header's word where it gives one (a FLAC: walking it would cost what decoding it whole does, and a file shorter than it says
+    // ends where it stops), and otherwise the proven one, measured once for as long as the file stays as it is.
+    AudioLength length{reader->HeaderLength(), reader->SampleRate(), reader->Channels(), 0, 0};
+    if (length.frames == 0) {
+        AssetStat stamp;
+        const bool stamped = StatAssetFile(path, stamp);
+        const auto known = m_streamLengths.find(path);
+        if (known != m_streamLengths.end() && stamped && known->second.first == stamp) {
+            length = known->second.second;
+        } else if (AudioClip::ProbeLength(path, length, error)) {
+            if (stamped) m_streamLengths[path] = {stamp, length};
+        } else {
+            return cannot(error);
+        }
+        if (reader->Channels() != length.channels || reader->SampleRate() != length.sampleRate) return cannot("it changed while it was being opened");
+    }
     return std::make_shared<AudioStreamSource>(std::move(reader), length.frames, length.loopStart, length.loopEnd, path, m_streamConfig);
 }
 

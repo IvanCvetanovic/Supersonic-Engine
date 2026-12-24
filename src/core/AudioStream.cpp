@@ -186,6 +186,7 @@ public:
         m_channels = static_cast<uint16_t>(m_flac->channels);
         m_sampleRate = m_flac->sampleRate;
         m_bits = m_flac->bitsPerSample <= 16 ? uint16_t{16} : uint16_t{24};
+        m_headerLength = m_flac->totalPCMFrameCount;
         return true;
     }
 
