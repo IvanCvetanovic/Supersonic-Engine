@@ -2,6 +2,7 @@
 
 #include "core/AssetVersion.hpp"
 #include "core/EntityListCodec.hpp"
+#include "core/FiniteNumbers.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/RuntimeState.hpp"
@@ -732,7 +733,14 @@ WriteResult Write(const fs::path& folder, const std::string& slot, entt::registr
                     return result;
                 }
             }
+            // A checkpoint must hold the world: a number the scene text writes as another one (not finite, or one its field does not allow) would be restored as that other one.
+            const SubstitutionWatch substitutions;
             snapshotText = SceneSerializer::SerializeSnapshot(registry);
+            if (options.mode == SnapshotMode::Runtime && substitutions.Count() > 0) {
+                result.error = "no checkpoint was written: the world holds " + std::to_string(substitutions.Count()) + " number(s) a scene cannot hold (not finite, or not ones their field allows)" +
+                               (substitutions.Named().empty() ? std::string() : ", the first named " + substitutions.Named()) + ", so a restore would not be this world";
+                return result;
+            }
         }
         const Composed composed = Compose(snapshotText, info, clean, runtimeText);
         if (!composed.ok) {

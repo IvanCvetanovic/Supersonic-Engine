@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/CameraFollow.hpp"
+#include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
 
 namespace Supersonic {
@@ -113,9 +114,15 @@ glm::vec2 vec2Or(const Json::Value& value, const glm::vec2& fallback, Axis&& axi
 // a time below zero, were written as they stood and read back as the default, so Stop, undo and a save did not give back what Play
 // had). Each rule is the reader's own (finiteOr, nonNegativeOr, positiveOr above), field for field.
 
-float safe(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
-float nonNegative(float value, float fallback) { return (std::isfinite(value) && value >= 0.0f) ? value : fallback; }
-float positive(float value, float fallback) { return (std::isfinite(value) && value > 0.0f) ? value : fallback; }
+// A value written as another one is reported (FiniteNumbers.hpp, SubstitutionWatch): a checkpoint is refused over it.
+float written(float value, float kept) {
+    if (!(kept == value)) NoteSubstitution("a camera rig or parallax value");
+    return kept;
+}
+
+float safe(float value, float fallback) { return written(value, std::isfinite(value) ? value : fallback); }
+float nonNegative(float value, float fallback) { return written(value, (std::isfinite(value) && value >= 0.0f) ? value : fallback); }
+float positive(float value, float fallback) { return written(value, (std::isfinite(value) && value > 0.0f) ? value : fallback); }
 
 template <class Axis>
 void writeVec2(std::ostream& out, const glm::vec2& value, const glm::vec2& fallback, Axis&& axis) {

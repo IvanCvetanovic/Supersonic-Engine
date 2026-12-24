@@ -88,8 +88,9 @@ struct DriverHooks {
 // ---- write --------------------------------------------------------------------------------------------------------------------------------
 
 // The block of `registry` as it stands, as JSON text. Empty, with `why` set, when it cannot be taken so that a restore would continue bit for bit: inside a tick, with script
-// commands or a scene load or operation pending, with a value that is not finite, with a component storage nobody has said what to do with, with a hash contributor that has no
-// runtime one, or with no driver.
+// commands or a scene load or operation pending, with a value of the block (or a transform, a rigid body's motion or a script parameter) that is not finite, with a component storage nobody
+// has said what to do with, with a hash contributor that has no runtime one, or with no driver. The numbers that travel in the scene text are checked where that text is written
+// (SaveGame::Write, which refuses a checkpoint over any the text writes as another one).
 std::string Capture(entt::registry& registry, std::string& why);
 
 // ---- read ------------------------------------------------------------------------------------------------------------------------------------

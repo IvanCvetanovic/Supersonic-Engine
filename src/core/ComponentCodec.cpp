@@ -102,6 +102,7 @@ float jsonSafe(float v, const char* field) {
     SUPERSONIC_LOG_WARN("ComponentCodec")
         << field << " was " << (std::isnan(v) ? "nan" : "infinite")
         << "; wrote " << replacement << " instead so the scene stays loadable";
+    NoteSubstitution(field);
     return replacement;
 }
 

@@ -143,7 +143,7 @@ Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const st
 struct WriteOptions {
     SlotInfo slot;
     // Runtime writes a checkpoint, and is refused (nothing is written, and the old file stays) where one could not be restored bit for bit: inside a tick, with commands or a
-    // load pending, with a number that is not finite, with a component storage or a hash contributor nobody has said what to do with, or with no simulation driver.
+    // load pending, with a number that is not finite (or a camera rig value its field does not allow, which the scene text would write as another), with a component storage or a hash contributor nobody has said what to do with, or with no simulation driver.
     SnapshotMode mode = SnapshotMode::Gameplay;
     // How many files the slot keeps, the newest included: 1 keeps no backup, 3 (the default) keeps `.bak` and `.bak2`. Clamped to 1 to kMaxGenerations. A lower number than the last
     // write used removes the older generations.

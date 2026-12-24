@@ -1129,6 +1129,74 @@ static void testAWriteThatCouldNotBeRestoredIsRefused() {
     fs::remove_all(root, ec);
 }
 
+// EVERY NUMBER THE SCENE WOULD WRITE DIFFERENTLY. finiteWorld() (RuntimeState.cpp) names the ones it looks at; every other value of the world travels as text in the snapshot, where one
+// that is not finite (or, for a camera rig, not one its field allows) is written as another: the largest float, zero or the default. A checkpoint that did would restore a different
+// world, so the Write is refused, says why (naming the field where the codec knows it), leaves the old file alone, and the default (Gameplay) mode writes what it always did.
+static void testANumberTheSceneCannotHoldIsRefused() {
+    const fs::path root = scratch("write-substituted");
+    const fs::path world = root / "world.scene";
+    const fs::path start = root / "start.scene";
+    const Game game = measuredGame();
+    game.write(world, start);
+    restProcess();
+    {
+        game.before();
+        SimulationHost host(headlessOptions(world));
+        game.setUp(host);
+        host.RunFrames(2);
+        entt::registry& registry = host.Registry();
+        CHECK(sg::Write(root / "saves", "checkpoint", registry, runtimeOptions()).ok);
+
+        const entt::entity crate = EntityLookup::FindByName(registry, "Crate 0");
+        CHECK(crate != entt::null);
+        const float inf = std::numeric_limits<float>::infinity();
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const auto refused = [&](const char* what, const std::function<void()>& spoil, const std::function<void()>& heal, const std::string& named = {}) {
+            spoil();
+            const std::string before = slurp(root / "saves" / "checkpoint.sav");
+            const sg::WriteResult result = sg::Write(root / "saves", "checkpoint", registry, runtimeOptions());
+            CHECK_MSG(!result.ok && contains(result.error, "cannot hold"), std::string(what) + ": " + (result.ok ? "ok" : result.error));
+            CHECK_MSG(named.empty() || contains(result.error, named), std::string(what) + " is not named: " + result.error);
+            CHECK(slurp(root / "saves" / "checkpoint.sav") == before);
+            CHECK_MSG(sg::Write(root / "gameplay", "checkpoint", registry).ok, std::string(what) + ": the default mode writes it as before");
+            heal();
+            const sg::WriteResult healed = sg::Write(root / "saves", "checkpoint", registry, runtimeOptions());
+            CHECK_MSG(healed.ok, std::string(what) + " healed: " + healed.error);
+        };
+        const auto field = [&](const char* what, float& value, float bad, const std::string& named = {}) {
+            const float was = value;
+            refused(what, [&value, bad] { value = bad; }, [&value, was] { value = was; }, named);
+        };
+        RigidBodyComponent& body = registry.get<RigidBodyComponent>(crate);
+        BoxColliderComponent& collider = registry.get<BoxColliderComponent>(crate);
+        field("max fall speed", body.maxFallSpeed, inf, "MaxFallSpeed");
+        field("max linear speed", body.maxLinearSpeed, inf, "MaxLinearSpeed");
+        field("friction", body.friction, nan);
+        field("restitution", body.restitution, inf);
+        field("linear damping", body.linearDamping, inf);
+        field("collider size", collider.size.x, inf);
+
+        PhysicsSettings* settings = registry.ctx().find<PhysicsSettings>();
+        CHECK(settings != nullptr);
+        if (settings != nullptr) field("gravity", settings->gravity.x, nan);
+
+        // A light (ComponentCodec names it) and a camera rig, whose writer puts the default in place of a value its field does not allow, finite or not.
+        const entt::entity extra = registry.create();
+        EntityIds::AssignIfInUse(registry, extra);
+        registry.emplace<TagComponent>(extra, TagComponent{"Extra"});
+        registry.emplace<TransformComponent>(extra);
+        Light2DComponent& light = registry.emplace<Light2DComponent>(extra);
+        field("light intensity", light.intensity, inf, "Light2DComponent.intensity");
+        CameraFollowComponent& rig = registry.emplace<CameraFollowComponent>(extra);
+        field("rig smooth time below zero", rig.smoothTime, -1.0f);
+        field("rig zoom smooth time", rig.zoomSmoothTime, nan);
+        field("rig frequency of zero", rig.shakeFrequency, 0.0f);
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // A SLOT CARRIED BETWEEN BUILDS OR MACHINES (information, not a promise: the card's D5 promises the same build). SUPERSONIC_CHECKPOINT_SLOT=write:<folder> saves two worlds there with the
 // hash of every tick that followed; SUPERSONIC_CHECKPOINT_SLOT=check:<folder>, run by another build, restores them and says whether its hashes are those. Exit 0 they agree, 2 they do not,
 // 1 the check itself could not be made.
@@ -1188,6 +1256,7 @@ static void runTests() {
     testEveryComponentTypeHasAStorageRule();
     testADamagedOrForeignBlockIsRefusedWithNothingQueued();
     testAWriteThatCouldNotBeRestoredIsRefused();
+    testANumberTheSceneCannotHoldIsRefused();
 }
 
 constexpr int kMinChecks = 860;
