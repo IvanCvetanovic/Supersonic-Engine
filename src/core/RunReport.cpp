@@ -126,6 +126,8 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"Triangles drawn", &Stats::lodTriangles},
         // And the draws whose own surface shader could not be built (HK9), last again.
         {"Surface shader fallbacks", &Stats::surfaceFallbacks},
+        // And the particle pass's draws when it took more than one (HK14), last again.
+        {"Particle runs", &Stats::particleRuns},
     };
 
     std::ostringstream out = makeStream();

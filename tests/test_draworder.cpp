@@ -539,13 +539,103 @@ void testTheParticleSortIsAPermutationToo() {
     CHECK_MSG(before == after, "every particle survives the sort");
 }
 
-// There is deliberately no unit test here for the batching itself. What a
-// batch costs is a count of vkCmdDrawIndexed calls against a device, and a
-// test that restated the loop's own run-detection would be a copy of it rather
-// than a check on it - the trap DrawCallsForMesh exists to avoid. It is
-// verified where it can be: the draw-call counter reports 2 for a
-// twenty-thousand-particle scene that reported 20,001 before, and the frame is
-// pixel-identical.
+// --- particle runs (HK14) --------------------------------------------------
+//
+// The particle pass is one instanced draw per RUN of consecutive particles with one key (texture, quad or cube, blend, unlit), cut from the SORTED list. It is a
+// pure function, so the property that matters is checked with no device: the back-to-front order is never regrouped, so two keys that alternate are as many runs as
+// particles and not two. What the draws look like on a device is test_gpupass's.
+
+RenderSystem::ParticleKey plainKey() { return RenderSystem::ParticleKey{}; }
+
+RenderSystem::ParticleDraw puffWith(const RenderSystem::ParticleKey& key, float viewDepth, uint32_t gathered) {
+    RenderSystem::ParticleDraw draw = puff(viewDepth, gathered);
+    draw.key = key;
+    return draw;
+}
+
+std::vector<RenderSystem::ParticleRun> runsOf(const std::vector<RenderSystem::ParticleDraw>& draws) {
+    std::vector<RenderSystem::ParticleRun> runs{{99u, 99u, {}}};   // a stale entry, which the planner must clear
+    RenderSystem::PlanParticleRuns(draws, runs);
+    return runs;
+}
+
+void testParticlesOfOneKindAreOneRun() {
+    CHECK_MSG(runsOf({}).empty(), "no particles is no run, and the old contents of the list are gone");
+    std::vector<RenderSystem::ParticleDraw> draws;
+    for (uint32_t i = 0; i < 7; ++i) draws.push_back(puffWith(plainKey(), 3.0f, i));
+    const auto runs = runsOf(draws);
+    CHECK_EQ(runs.size(), size_t{1});
+    CHECK(runs[0].first == 0 && runs[0].count == 7 && runs[0].key == plainKey());
+}
+
+// Every field of the key cuts a run, and only those: a difference of position, size, colour, depth or UV slot does not (the slot rides in each particle's own record).
+void testEveryPartOfTheKeyCutsARunAndNothingElseDoes() {
+    const auto two = [](const RenderSystem::ParticleKey& other) {
+        std::vector<RenderSystem::ParticleDraw> draws{puffWith(plainKey(), 3.0f, 0), puffWith(other, 3.0f, 1)};
+        return runsOf(draws).size();
+    };
+    RenderSystem::ParticleKey key = plainKey();
+    key.textureID = 7;
+    CHECK_MSG(two(key) == 2, "another texture");
+    key = plainKey();
+    key.meshID = 3;
+    CHECK_MSG(two(key) == 2, "the quad and not the cube");
+    key = plainKey();
+    key.textured = true;
+    CHECK_MSG(two(key) == 2, "with a texture and without");
+    key = plainKey();
+    key.blend = BlendEquation::Add;
+    CHECK_MSG(two(key) == 2, "another blend");
+    key = plainKey();
+    key.unlit = true;
+    CHECK_MSG(two(key) == 2, "unlit and lit");
+
+    std::vector<RenderSystem::ParticleDraw> draws{puffWith(plainKey(), 9.0f, 0), puffWith(plainKey(), 1.0f, 1)};
+    draws[1].position = glm::vec3(5.0f, 0.0f, 0.0f);
+    draws[1].color = glm::vec4(0.0f);
+    draws[1].size = 4.0f;
+    draws[1].uvSlot = 12;
+    CHECK_MSG(runsOf(draws).size() == 1, "where it is, how big, what colour and which cell are not in the key");
+}
+
+// The order is the point: the runs are cut from the sorted list, never the list grouped by key.
+void testAlternatingKeysAreAsManyRunsAsParticlesInOrder() {
+    RenderSystem::ParticleKey smoke = plainKey();
+    smoke.textureID = 1;
+    smoke.textured = true;
+    RenderSystem::ParticleKey spark = smoke;
+    spark.textureID = 2;
+    spark.blend = BlendEquation::Add;
+    std::vector<RenderSystem::ParticleDraw> draws;
+    for (uint32_t i = 0; i < 6; ++i) draws.push_back(puffWith(i % 2 == 0 ? smoke : spark, static_cast<float>(10 - i), i));
+    RenderSystem::SortParticleDraws(draws);
+    const auto runs = runsOf(draws);
+    CHECK_MSG(runs.size() == 6, "alternating keys are six runs, not two");
+    for (uint32_t i = 0; i < runs.size(); ++i) {
+        CHECK(runs[i].first == i && runs[i].count == 1 && runs[i].key == (i % 2 == 0 ? smoke : spark));
+    }
+}
+
+// Equal depths are the rule after a burst: the sort puts them in gather order and the planner follows, so two emitters' bursts at one place are two runs, not eight.
+void testABurstOfTwoEmittersAtOneDepthIsTwoRuns() {
+    RenderSystem::ParticleKey other = plainKey();
+    other.blend = BlendEquation::Premultiplied;
+    std::vector<RenderSystem::ParticleDraw> draws;
+    for (uint32_t i = 0; i < 8; ++i) draws.push_back(puffWith(i < 4 ? plainKey() : other, 3.0f, i));
+    std::reverse(draws.begin(), draws.end());
+    RenderSystem::SortParticleDraws(draws);
+    const auto runs = runsOf(draws);
+    CHECK_EQ(runs.size(), size_t{2});
+    CHECK(runs[0].first == 0 && runs[0].count == 4 && runs[0].key == plainKey());
+    CHECK(runs[1].first == 4 && runs[1].count == 4 && runs[1].key == other);
+    // Every run is non-empty and they cover the list exactly once.
+    uint32_t next = 0;
+    for (const auto& run : runs) { CHECK(run.first == next && run.count > 0); next += run.count; }
+    CHECK_EQ(next, uint32_t{8});
+}
+
+// What a batch costs on a device is test_gpupass's to see; the draw-call counter reports 2 for a twenty-thousand-particle scene that reported 20,001 before the
+// particle pass was one instanced draw, and the frame is pixel-identical.
 
 // --- What a frame COSTS, in quantities ------------------------------------
 //
@@ -1103,6 +1193,10 @@ void runTests() {
     testAParticleBehindTheCameraSortsBehind();
     testABurstAtOneDepthKeepsGatherOrder();
     testTheParticleSortIsAPermutationToo();
+    testParticlesOfOneKindAreOneRun();
+    testEveryPartOfTheKeyCutsARunAndNothingElseDoes();
+    testAlternatingKeysAreAsManyRunsAsParticlesInOrder();
+    testABurstOfTwoEmittersAtOneDepthIsTwoRuns();
 
     testAModelWithOneSurfaceCostsOneDrawCall();
     testAMultiSurfaceModelCostsOneCallPerSurface();

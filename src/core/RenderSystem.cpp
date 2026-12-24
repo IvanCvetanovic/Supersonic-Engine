@@ -425,6 +425,17 @@ void RenderSystem::SortParticleDraws(std::vector<ParticleDraw>& draws) {
               });
 }
 
+void RenderSystem::PlanParticleRuns(const std::vector<ParticleDraw>& sorted, std::vector<ParticleRun>& out) {
+    out.clear();
+    for (size_t i = 0; i < sorted.size(); ++i) {
+        if (out.empty() || !(out.back().key == sorted[i].key)) {
+            out.push_back(ParticleRun{static_cast<uint32_t>(i), 1, sorted[i].key});
+        } else {
+            ++out.back().count;
+        }
+    }
+}
+
 uint64_t RenderSystem::ResourceSignature(const MeshComponent* mesh,
                                          const MaterialComponent* material,
                                          uint64_t meshGeneration,
@@ -1484,9 +1495,6 @@ void RenderSystem::Render(
     instances.clear();
 
     VulkanPipeline& pipeline = pipelines.Opaque();
-    // The particles': the mixing blended pipeline, never biased.
-    VulkanPipeline& transparentPipeline = pipelines.Pipeline(BlendEquation::Mix, false);
-
     // Appends one per-draw record and returns where it landed, or -1 when the
     // frame has produced more drawables than the buffer can hold.
     //
@@ -1926,46 +1934,11 @@ void RenderSystem::Render(
 
     SortParticleDraws(particles);
 
-    // THIS PASS DOES NOT GO THROUGH PlanPass, and the reason is that it has
-    // no decision to make. Every particle in the frame shares one mesh, one
-    // pipeline and one material set - all three bound below, once, outside
-    // the loop - so no key can change inside the pass and the plan would be
-    // one batch of every particle, which is what the loop already builds. A
-    // list of twenty thousand identical planner inputs to be told that would
-    // be a megabyte of scratch a frame to reach a conclusion known in advance.
+    // THIS PASS DOES NOT GO THROUGH PlanPass: a particle's key is its texture, its blend and its lighting (ParticleKey), one instanced draw covers a RUN of
+    // consecutive equal keys in the sorted list (PlanParticleRuns), and every emitter that asks for none of the three shares one key, which is the one draw
+    // the pass always was. The order is never regrouped by key: it is what makes the blending right.
     //
-    // If a particle ever varies its material, this is where the rule has to
-    // come from PlanPass rather than from here.
-    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
-                               transparentPipeline.GetPipeline());
-    ++stats.pipelineBinds;
-    commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
-                                     transparentPipeline.GetLayout(),
-                                     VulkanPipeline::kSceneSet, 1, &sceneSet, 0, nullptr);
-
-    const vk::Buffer buffers[] = { particleMesh->vertexBuffer->GetBuffer() };
-    const vk::DeviceSize offsets[] = { 0 };
-    commandBuffer.bindVertexBuffers(0, 1, buffers, offsets);
-    commandBuffer.bindIndexBuffer(particleMesh->indexBuffer->GetBuffer(), 0, vk::IndexType::eUint32);
-    ++stats.meshBinds;
-
-    // UNCONDITIONAL, both of them, because this pass rebinds after whatever
-    // the blended pass left behind rather than comparing against it. That is
-    // one bind of each that a run-length rule would sometimes save, and it is
-    // what the pass does today - so the plan is told it starts with nothing
-    // bound, which is exactly what the two binds above make true.
-    vk::DescriptorSet whiteSet = textures.AcquireMaterialSet(
-        textures.GetWhiteTexture(), textures.GetFlatNormalTexture(),
-        textures.GetNeutralOrmTexture(), textures.GetBlackTexture(),
-        textures.GetWhiteTexture());
-    if (whiteSet) {
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
-                                         transparentPipeline.GetLayout(),
-                                         VulkanPipeline::kMaterialSet, 1, &whiteSet, 0, nullptr);
-        ++stats.materialBinds;
-    }
-
-    // ONE DRAW CALL, AND THE BACK-TO-FRONT ORDER SURVIVES IT.
+    // ONE DRAW CALL PER RUN, AND THE BACK-TO-FRONT ORDER SURVIVES IT.
     //
     // This used to be a call per particle, refused batching on the grounds that
     // "two of them submitted as one instanced draw have no defined order
@@ -1982,13 +1955,10 @@ void RenderSystem::Render(
     // already being appended in the sorted order. The only thing needed was to
     // stop cutting the run into pieces.
     //
-    // Every particle in the engine shares one mesh, one pipeline and one
-    // material set - all three are bound above, once, outside this loop - so
-    // there is no key to compare and the whole sorted list is one batch. That
-    // is the difference between a thousand-particle emitter costing a thousand
-    // draw calls and costing one.
-    int32_t batchFirst = -1;
-    uint32_t batchCount = 0;
+    // Particles that ask for nothing of their own share one mesh, one pipeline
+    // and one material set, so the whole sorted list is one run. That is the
+    // difference between a thousand-particle emitter costing a thousand draw
+    // calls and costing one.
 
     // WHAT THE BUFFER HAS ROOM FOR IS DECIDED BEFORE THE LOOP, and what it has not is counted.
     // A particle takes a record like a drawable, and every drawable of the frame has taken
@@ -2012,35 +1982,94 @@ void RenderSystem::Render(
         }
     }
 
-    for (size_t drawn = 0; drawn < room.fit; ++drawn) {
-        const auto& draw = particles[drawn];
-        PushConstantData push{};
-        push.model = glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
-        push.albedoColor = draw.color;
-        push.material = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
+    static thread_local std::vector<ParticleRun> runs;
+    PlanParticleRuns(particles, runs);
 
-        const int32_t slot = record(push);
+    const vk::DescriptorSet whiteSet = textures.AcquireMaterialSet(
+        textures.GetWhiteTexture(), textures.GetFlatNormalTexture(),
+        textures.GetNeutralOrmTexture(), textures.GetBlackTexture(),
+        textures.GetWhiteTexture());
 
-        // BREAK, not continue, and not reachable while the fit above holds: it
-        // is the defence for a `record` that disagrees with `ParticlesThatFit`.
-        // `record` refuses only when the frame's instance buffer is full, and it
-        // never empties again inside a frame - so every later particle would be
-        // refused too, and carrying on would build the same batch out of the
-        // same nothing while pretending to try.
-        if (slot < 0) break;
+    // What is bound, so that a run binds only what it changes. The first run binds all of it: the pass starts with nothing bound, whatever the blended pass
+    // left behind.
+    vk::Pipeline boundPipeline{};
+    vk::Buffer boundVertices{};
+    vk::DescriptorSet boundMaterial{};
+    uint32_t draws = 0;
+    bool full = false;
 
-        // Contiguity is the invariant this batch rests on, and it holds because
-        // `record` appends and nothing else records between two particles.
-        if (batchCount == 0) batchFirst = slot;
-        ++batchCount;
-        ++stats.particlesDrawn;
+    for (const ParticleRun& run : runs) {
+        if (full || run.first >= room.fit) break;
+
+        VulkanPipeline& runPipeline = pipelines.Pipeline(run.key.blend, false);
+        if (runPipeline.GetPipeline() != boundPipeline) {
+            commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, runPipeline.GetPipeline());
+            ++stats.pipelineBinds;
+            // The scene set is the same for every blended pipeline (their layouts are compatible), so it is bound once.
+            if (!boundPipeline) {
+                commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, runPipeline.GetLayout(),
+                                                 VulkanPipeline::kSceneSet, 1, &sceneSet, 0, nullptr);
+            }
+            boundPipeline = runPipeline.GetPipeline();
+        }
+
+        const GpuMesh* runMesh = particleMesh;
+        if (runMesh->vertexBuffer->GetBuffer() != boundVertices) {
+            const vk::Buffer buffers[] = { runMesh->vertexBuffer->GetBuffer() };
+            const vk::DeviceSize offsets[] = { 0 };
+            commandBuffer.bindVertexBuffers(0, 1, buffers, offsets);
+            commandBuffer.bindIndexBuffer(runMesh->indexBuffer->GetBuffer(), 0, vk::IndexType::eUint32);
+            boundVertices = runMesh->vertexBuffer->GetBuffer();
+            ++stats.meshBinds;
+        }
+
+        const vk::DescriptorSet runSet = whiteSet;
+        if (runSet && runSet != boundMaterial) {
+            commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, runPipeline.GetLayout(),
+                                             VulkanPipeline::kMaterialSet, 1, &runSet, 0, nullptr);
+            boundMaterial = runSet;
+            ++stats.materialBinds;
+        }
+
+        int32_t batchFirst = -1;
+        uint32_t batchCount = 0;
+        const size_t end = std::min<size_t>(static_cast<size_t>(run.first) + run.count, room.fit);
+        for (size_t drawn = run.first; drawn < end; ++drawn) {
+            const auto& draw = particles[drawn];
+            PushConstantData push{};
+            push.model = glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
+            push.albedoColor = draw.color;
+            push.material = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
+
+            const int32_t slot = record(push);
+
+            // BREAK, not continue, and not reachable while the fit above holds: it
+            // is the defence for a `record` that disagrees with `ParticlesThatFit`.
+            // `record` refuses only when the frame's instance buffer is full, and it
+            // never empties again inside a frame - so every later particle would be
+            // refused too, and carrying on would build the same batch out of the
+            // same nothing while pretending to try.
+            if (slot < 0) {
+                full = true;
+                break;
+            }
+
+            // Contiguity is the invariant a run's batch rests on, and it holds because
+            // `record` appends and nothing else records between two particles.
+            if (batchCount == 0) batchFirst = slot;
+            ++batchCount;
+            ++stats.particlesDrawn;
+        }
+
+        if (batchCount > 0) {
+            commandBuffer.drawIndexed(runMesh->indexCount, batchCount, 0, 0, static_cast<uint32_t>(batchFirst));
+            ++stats.drawCalls;
+            ++draws;
+        }
     }
 
-    if (batchCount > 0) {
-        commandBuffer.drawIndexed(particleMesh->indexCount, batchCount, 0, 0,
-                                  static_cast<uint32_t>(batchFirst));
-        ++stats.drawCalls;
-    }
+    // Counted only when the frame needed more than the one draw (see Stats::particleRuns).
+    if (draws > 1) stats.particleRuns = draws;
 }
 
 } // namespace Supersonic

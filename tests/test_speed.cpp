@@ -430,6 +430,14 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(fallbacks.rfind("  Surface shader fallbacks") > fallbacks.rfind("  Triangles drawn"), "the newest row is the last");
     CHECK_MSG(levels.find("Surface shader") == std::string::npos, "a run with no fallback prints none");
 
+    // The particle draws of a frame that needed more than one (HK14): last again, and only when a frame had them.
+    std::vector<RenderSystem::Stats> cut = stock;
+    cut[3].particleRuns = 5;
+    const std::string runs = RunReport::FormatCountsBlock(cut);
+    CHECK_MSG(runs.find("  Particle runs: 0 (worst 5)\n") != std::string::npos, runs);
+    CHECK_MSG(runs.rfind("  Particle runs") > runs.rfind("  Surface shader fallbacks"), "the newest row is the last");
+    CHECK_MSG(fallbacks.find("Particle runs") == std::string::npos, "a run whose particles were one draw prints none");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 }
 

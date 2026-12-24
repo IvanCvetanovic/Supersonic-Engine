@@ -70,7 +70,7 @@ SIM_SENTINEL = "Transform passes"
 COUNTS_ROWS = ["Drawables drawn", "Drawables culled", "Blended drawables", "Draw calls", "Pipeline binds", "Mesh binds",
                "Material binds", "Particles", "Shadow casters", "Shadow culled", "Skinned matrices", "Shadow passes saved",
                "Dropped draws", "Skinned dropped", "LOD 0 drawn", "LOD 1 drawn", "LOD 2 drawn", "LOD 3+ drawn", "Triangles drawn",
-               "Surface shader fallbacks"]
+               "Surface shader fallbacks", "Particle runs"]
 SIM_ROWS = ["Colliders", "Static bodies", "Kinematic bodies", "Awake bodies", "Sleeping bodies", "Joints", "Particle emitters",
             "Particles live", "Physics steps", "Broadphase pairs", "Contact points", "Trigger overlaps", "Transform passes",
             "Transforms resolved", "Animators advanced", "Poses evaluated", "Scripts run"]

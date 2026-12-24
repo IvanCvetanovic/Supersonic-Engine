@@ -249,6 +249,10 @@
           "Surface shader fallbacks": {
             "median": 0,
             "worst": 0
+          },
+          "Particle runs": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -402,6 +406,10 @@
             "worst": 0
           },
           "Surface shader fallbacks": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle runs": {
             "median": 0,
             "worst": 0
           }
@@ -559,6 +567,10 @@
           "Surface shader fallbacks": {
             "median": 0,
             "worst": 0
+          },
+          "Particle runs": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -712,6 +724,10 @@
             "worst": 0
           },
           "Surface shader fallbacks": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle runs": {
             "median": 0,
             "worst": 0
           }

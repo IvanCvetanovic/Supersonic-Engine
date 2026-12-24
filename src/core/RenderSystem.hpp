@@ -124,9 +124,13 @@ public:
         // the only place the refusal is known.
         uint32_t particlesDropped{0};
 
-        // Draws whose material names a surface shader (HK9) that was not built, which the stock shader drew. LAST for the
+        // Draws whose material names a surface shader (HK9) that was not built, which the stock shader drew. LAST but one for the
         // row order of [Counts], where it is printed only when a frame had one.
         uint32_t surfaceFallbacks{0};
+
+        // The draws the particle pass needed when it needed MORE THAN ONE (HK14: a run per change of texture, blend or lighting in the sorted list); 0 when the
+        // particles were one draw or there were none, so that a scene of plain emitters prints no row and counts.json keeps its values. LAST, as above.
+        uint32_t particleRuns{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for
@@ -576,6 +580,24 @@ public:
     static PushConstantData BuildRecord(const entt::registry& registry, entt::entity entity, const glm::mat4& model,
                                         const MeshMaterial* surface = nullptr, uint32_t surfaceShader = 0);
 
+    // What makes two particles part of one draw (HK14): the texture and whether it is a camera-facing quad with it or the cube with the white set, the mesh, the
+    // blend and the lighting. Every particle of an emitter that asks for none of them has the default, so a scene of such emitters is the one draw it always was.
+    struct ParticleKey {
+        uint32_t textureID{0};
+        uint32_t meshID{0};      // the unit quad of a textured particle; unused (0) for the cube
+        bool textured{false};
+        BlendEquation blend{BlendEquation::Mix};
+        bool unlit{false};
+        bool operator==(const ParticleKey&) const = default;
+    };
+
+    // A run of consecutive particles, in the SORTED order, with one key: one instanced draw.
+    struct ParticleRun {
+        uint32_t first{0};
+        uint32_t count{0};
+        ParticleKey key{};
+    };
+
     // One live particle, gathered from every emitter before any of them is
     // recorded. Out here beside TransparentDraw for the same reason: the
     // ordering is the part with a decision in it.
@@ -604,7 +626,16 @@ public:
         // pool order - so the frame is reproducible even though the tie is
         // arbitrary.
         uint32_t gathered{0};
+
+        // What it is drawn with (HK14): the run planner cuts on `key`; `uvSlot` is the atlas cell's slot in the frame's UV table, 0 for none. Last for the
+        // positional constructors.
+        ParticleKey key{};
+        int32_t uvSlot{0};
     };
+
+    // The runs of `sorted`, in order, into `out` (cleared first): consecutive particles with an equal key. The sorted order is never regrouped, so emitters of
+    // different textures or blends still interleave as their depths say. None for no particles. Pure, so a suite reads it with no device.
+    static void PlanParticleRuns(const std::vector<ParticleDraw>& sorted, std::vector<ParticleRun>& out);
 
     // Every live particle of every emitter that is in the world (a switched-off emitter's particles are frozen, not shown:
     // core/Activation.hpp), in emitter order and pool order, with the depth along the view direction and the gather index
