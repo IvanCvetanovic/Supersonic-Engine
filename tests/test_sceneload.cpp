@@ -1038,6 +1038,35 @@ static void testPrepareReadsTheScenesAssetsAheadUnderTheKeysTheRegistriesUse() {
     AssetPrefetch::Get().ResetForTest();
 }
 
+// What the take tells the watcher hook: a lightmap is asked for as an overlay, the pictures beside it are not (GameManifest::assetWatchOverlays).
+static void testPrepareAsksForALightmapAsAnOverlayOnly() {
+    JobSystem::Shutdown();
+    freshCache();
+    DecodeLog log;
+    useFakeDecoders(log);
+    const std::string level = "test_sceneload_prepare_overlay_tmp.scene";
+    {
+        entt::registry source;
+        EntityIds::Attach(source);
+        const entt::entity wall = make(source, "wall");
+        MaterialComponent& material = source.emplace<MaterialComponent>(wall);
+        material.albedoTexturePath = "x4/o/wall.png";
+        material.overlayTexturePath = "x4/o/light.png";
+        CHECK_MSG(SceneSerializer::Serialize(source, level).ok, "the level is written");
+    }
+    AssetPrefetch& cache = AssetPrefetch::Get();
+    std::vector<TakenDecode> told;
+    cache.SetTakenHook([&](const TakenDecode& taken) { told.push_back(taken); });
+    SceneManager scenes;
+    CHECK(scenes.Prepare(level).ok);
+    DecodedImage image;
+    CHECK(cache.TakeImage(AssetPrefetch::TextureKey("x4/o/wall.png", true), image));
+    CHECK(cache.TakeImage(AssetPrefetch::TextureKey("x4/o/light.png", true), image));
+    CHECK_MSG(told.size() == 2 && !told[0].overlayOnly && told[1].overlayOnly, "the colour map is an ordinary picture and the lightmap an overlay: " + std::to_string(told.size()));
+    std::remove(level.c_str());
+    cache.ResetForTest();
+}
+
 static void testPreparingTheSameSceneTwiceIsOneBatch() {
     JobSystem::Shutdown();
     freshCache();
@@ -1704,6 +1733,7 @@ static void runTests() {
 
     // X4, step 5.
     testPrepareReadsTheScenesAssetsAheadUnderTheKeysTheRegistriesUse();
+    testPrepareAsksForALightmapAsAnOverlayOnly();
     testPreparingTheSameSceneTwiceIsOneBatch();
     testAPrepareThatFailsPreparesNothingAndLeavesTheLastLoadsAnswerAlone();
     testALoadOfAPreparedSceneSwapsAtOnceAndOfAnUnfinishedOneWaitsAndNeverDefers();

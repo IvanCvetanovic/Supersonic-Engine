@@ -100,9 +100,9 @@ bool AssetPrefetch::IsGltfPath(const std::string& path) {
     return extension == ".gltf" || extension == ".glb";
 }
 
-bool AssetPrefetch::RequestTexture(const std::string& path, bool srgb) {
+bool AssetPrefetch::RequestTexture(const std::string& path, bool srgb, bool overlayOnly) {
     if (path.empty()) return false;
-    return request(PrefetchKind::Texture, TextureKey(path, srgb), path, srgb);
+    return request(PrefetchKind::Texture, TextureKey(path, srgb), path, srgb, overlayOnly);
 }
 
 bool AssetPrefetch::RequestMesh(const std::string& path) {
@@ -121,20 +121,21 @@ bool AssetPrefetch::stale(const Entry& entry) {
     return there != entry.stamped || (there && now != entry.stamp);
 }
 
-bool AssetPrefetch::request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb) {
+bool AssetPrefetch::request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, bool overlayOnly) {
     // The lock is held through Submit: with no worker pool the decode runs inside it (there is one thread then, and a decoder never calls back here), and
     // with one Submit returns at once. What it buys is that an entry in the map always has its handle, so a Take that finds it can wait on it.
     std::lock_guard<std::mutex> lock(m_mutex);
-    return requestLocked(kind, key, path, srgb, m_epoch);
+    return requestLocked(kind, key, path, srgb, m_epoch, overlayOnly);
 }
 
-bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch) {
+bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch, bool overlayOnly) {
     if (!m_enabled) return false;
 
     const MapKey mapKey{kind, key};
     if (const auto found = m_entries.find(mapKey); found != m_entries.end()) {
         const PrefetchState state = found->second->state.load(std::memory_order_acquire);
         if (state == PrefetchState::Pending || state == PrefetchState::Ready) {
+            if (!overlayOnly) found->second->overlayOnly = false;
             ++m_counts.deduplicated;
             return true;
         }
@@ -149,6 +150,7 @@ bool AssetPrefetch::requestLocked(PrefetchKind kind, const std::string& key, con
     entry->srgb = srgb;
     entry->sequence = ++m_sequence;
     entry->epoch = epoch;
+    entry->overlayOnly = overlayOnly;
     m_entries[mapKey] = entry;
     ++m_counts.requested;
 
@@ -235,7 +237,7 @@ bool AssetPrefetch::take(PrefetchKind kind, const std::string& key, const std::f
         ++m_counts.hits;
         if (waited) ++m_counts.waited;
         hook = m_takenHook;
-        if (hook) taken = TakenDecode{kind, entry->path, entry->stamp, entry->stamped};
+        if (hook) taken = TakenDecode{kind, entry->path, entry->stamp, entry->stamped, entry->overlayOnly};
     }
     // Outside the lock: the hook is the caller's and may take or request in turn.
     if (hook) hook(taken);
@@ -346,8 +348,9 @@ void AssetPrefetch::SetTakenHook(TakenHook hook) {
     m_takenHook = std::move(hook);
 }
 
-void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta) {
-    cache.SetTakenHook([&watcher, meta](const TakenDecode& taken) {
+void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta, bool overlays) {
+    cache.SetTakenHook([&watcher, meta, overlays](const TakenDecode& taken) {
+        if (taken.overlayOnly && !overlays) return;   // the sweep does not watch it either
         watcher.WatchFrom(taken.path, taken.read, taken.stamped);
         // The sidecar is read by the registry just after this, so its state now is what the upload is made from.
         if (meta && taken.kind == PrefetchKind::Texture) watcher.Watch(AssetDatabase::MetaPathFor(taken.path));
@@ -384,8 +387,9 @@ size_t AssetPrefetch::InstallReady(size_t maxInstalls) {
                 if (found->second->state.load(std::memory_order_acquire) == PrefetchState::Ready && stale(*found->second)) {
                     // Not uploaded: read again, to be offered by a later call, and kept as long as the request it replaces would have been.
                     const uint64_t epoch = found->second->epoch;
+                    const bool overlayOnly = found->second->overlayOnly;
                     releaseLocked(found);
-                    requestLocked(kind, info.key, info.path, info.srgb, epoch);
+                    requestLocked(kind, info.key, info.path, info.srgb, epoch, overlayOnly);
                     continue;
                 }
                 found->second->offered = true;

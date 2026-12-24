@@ -87,6 +87,7 @@ struct TakenDecode {
     std::string path;
     AssetStat read;
     bool stamped{false};   // false: the file could not be looked at before it was read
+    bool overlayOnly{false};   // every request for it named it as an overlay (a lightmap): the watcher looks at it only when overlays are watched
 };
 
 class AssetPrefetch {
@@ -107,7 +108,8 @@ public:
 
     // Start (or find) a decode. True when an entry for the key is now Pending or Ready (a new one, or one already there); false when the cache is off, the
     // path is empty, or a mesh path is not a glTF.
-    bool RequestTexture(const std::string& path, bool srgb);
+    // `overlayOnly`: the path is named as an overlay (a lightmap). It stays so only while every request for the key says it: one request that does not makes it an ordinary picture.
+    bool RequestTexture(const std::string& path, bool srgb, bool overlayOnly = false);
     bool RequestMesh(const std::string& path);
     bool RequestClip(const std::string& path);
 
@@ -192,6 +194,7 @@ private:
         bool offered{false};   // an installer has been called for it (InstallReady)
         AssetStat stamp{};     // the file before the worker read it; written by the job, read once `state` is Ready
         bool stamped{false};   // false: it could not be looked at
+        bool overlayOnly{false};   // guarded by m_mutex
         std::atomic<PrefetchState> state{PrefetchState::Pending};
         JobHandle handle;
         DecodedImage image;
@@ -207,8 +210,8 @@ private:
         }
     };
 
-    bool request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb);
-    bool requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch);
+    bool request(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, bool overlayOnly = false);
+    bool requestLocked(PrefetchKind kind, const std::string& key, const std::string& path, bool srgb, uint64_t epoch, bool overlayOnly);
     // Whether the file a Ready entry was decoded from is no longer what it was when the worker read it.
     static bool stale(const Entry& entry);
     // Finds the entry, waits for it if a worker has it, and runs `moveOut(entry)` under the lock if it is Ready.
@@ -227,8 +230,8 @@ private:
 };
 
 // Watches every file a decode is taken from, from the state the decode read (AssetWatcher::WatchFrom). The asset then sits in a registry or in the audio engine while no component may name its
-// path for a long time (a prepared level's assets are uploaded frames before the swap), so an edit made meanwhile would be adopted by the watcher's first look and never read again. `meta`: also a
+// path for a long time (a prepared level's assets are uploaded frames before the swap), so an edit made meanwhile would be adopted by the watcher's first look and never read again. `overlays`: also a decode asked for only as an overlay (GameManifest::assetWatchOverlays; the sweep does not watch those otherwise). `meta`: also a
 // picture's `.meta` sidecar, which the registry reads just after the take. The hook holds `watcher`: remove it (SetTakenHook(nullptr)) before the watcher goes.
-void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta);
+void WatchTakenDecodes(AssetPrefetch& cache, AssetWatcher& watcher, bool meta, bool overlays);
 
 } // namespace Supersonic

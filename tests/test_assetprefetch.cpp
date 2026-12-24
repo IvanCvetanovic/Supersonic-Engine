@@ -879,7 +879,7 @@ static void testAClipEditedAfterItsUploadAndBeforeTheSwapIsReadAgain() {
         fired.push_back(path);
         engine.UnloadClip(path);   // what the app's reload does for a clip (AudioSystem::ReloadClip)
     });
-    WatchTakenDecodes(cache, watcher, true);
+    WatchTakenDecodes(cache, watcher, true, false);
     cache.SetInstaller(PrefetchKind::Clip, [&engine](const PrefetchEntryInfo& info) { engine.LoadClip(info.path); });
 
     CHECK(cache.RequestClip(edited) && cache.RequestClip(kept));
@@ -922,7 +922,7 @@ static void testAPictureAndItsSidecarAreWatchedFromTheTake() {
         watcher.SetClock([&now] { return now; });
         std::vector<std::string> fired;
         watcher.SetCallback([&](const std::string& path) { fired.push_back(path); });
-        WatchTakenDecodes(cache, watcher, meta);
+        WatchTakenDecodes(cache, watcher, meta, false);
 
         DecodedImage image;
         GltfLoader::Scene scene;
@@ -938,6 +938,36 @@ static void testAPictureAndItsSidecarAreWatchedFromTheTake() {
         std::vector<std::string> seen = fired;
         std::sort(seen.begin(), seen.end());
         CHECK_MSG(seen == expected, std::string(meta ? "with" : "without") + " the sidecar: " + std::to_string(fired.size()) + " fired");
+        cache.ResetForTest();
+    }
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+// A lightmap is a path a level names in the hundreds, so the sweep does not watch it unless the game asks (GameManifest::assetWatchOverlays). The hook at the take must say the same, or
+// preparing a level with hundreds of overlays would put every one of them on the list of files looked at four times a second.
+static void testAnOverlayOnlyDecodeIsWatchedOnlyWhenOverlaysAre() {
+    JobSystem::Shutdown();
+    const fs::path root = scratch();
+    const std::string overlay = (root / "lightmap.png").generic_string();
+    const std::string both = (root / "shared.png").generic_string();
+    const std::string plain = (root / "wall.png").generic_string();
+    for (const std::string& path : {overlay, both, plain}) writeBytes(path, "AAAA");
+    for (const bool overlays : {false, true}) {
+        freshPrefetch();
+        AssetPrefetch& cache = AssetPrefetch::Get();
+        Calls calls;
+        cache.SetDecoders(fileImages(calls));
+        AssetWatcher watcher;
+        WatchTakenDecodes(cache, watcher, false, overlays);
+        CHECK(cache.RequestTexture(overlay, true, true));
+        CHECK(cache.RequestTexture(both, true, true) && cache.RequestTexture(both, true, false));   // named as a lightmap first and then as a picture
+        CHECK(cache.RequestTexture(plain, true));
+        DecodedImage image;
+        CHECK(cache.TakeImage(AssetPrefetch::TextureKey(overlay, true), image));
+        CHECK(cache.TakeImage(AssetPrefetch::TextureKey(both, true), image));
+        CHECK(cache.TakeImage(AssetPrefetch::TextureKey(plain, true), image));
+        CHECK_MSG(watcher.WatchedCount() == (overlays ? size_t{3} : size_t{2}), std::string(overlays ? "with" : "without") + " overlays watched: " + std::to_string(watcher.WatchedCount()));
         cache.ResetForTest();
     }
     std::error_code ignored;
@@ -1217,6 +1247,7 @@ static void runTests() {
     testEveryDecodeHandedOverIsReportedWithTheFileItWasReadFrom();
     testAClipEditedAfterItsUploadAndBeforeTheSwapIsReadAgain();
     testAPictureAndItsSidecarAreWatchedFromTheTake();
+    testAnOverlayOnlyDecodeIsWatchedOnlyWhenOverlaysAre();
     testInstallReadyWorksInAFixedOrderAndStopsAtTheBudget();
     testInstallReadyOnlyOffersReadyEntriesAndNeverOffersOneTwice();
     testAKindWithNoInstallerIsLeftAlone();

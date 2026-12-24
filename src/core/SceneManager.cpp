@@ -146,7 +146,7 @@ SerializationResult SceneManager::Prepare(const std::string& path) {
                 break;
             case AssetKind::Texture: {
                 const bool srgb = ref.row->space != TextureSpace::Data && decodeColour;
-                note(PrefetchKind::Texture, AssetPrefetch::TextureKey(ref.path, srgb), cache.RequestTexture(ref.path, srgb));
+                note(PrefetchKind::Texture, AssetPrefetch::TextureKey(ref.path, srgb), cache.RequestTexture(ref.path, srgb, ref.row->tier == AssetTier::Bulk));
                 break;
             }
             case AssetKind::Audio:
