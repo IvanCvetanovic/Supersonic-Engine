@@ -97,6 +97,8 @@ Level:      Data (additive: the scene key `Z` in `UIOrder`, written only when no
 Changed:    Within one layer, an element of a higher `z` is drawn over every element of a lower one whatever their types, and the pointer goes to it first (`UIInput` sorts by layer, then z, then type,
             then the view's order, as the picture does). Equal z keeps the type order: shapes, images, panels, buttons, toggles, sliders, fields, text. A layer is still over every z of the layers
             under it, the focus ring is still over everything on its element's layer, and focus navigation goes by where things are, not by z.
+            Shapes, images and text take no pointer at any z, as they never did on a higher layer: a picture raised over a button hides it and does not stop its click. `z` is the element's own and is not
+            inherited from the container it is in.
 Affects:    Nothing that does not set it. A HUD with every z at 0 draws the same draw lists and saves byte for byte as before; an older engine reading a newer scene ignores the key.
 To do:      Nothing. In the inspector: "Z" in "HUD Order".
 Fallout:    none.

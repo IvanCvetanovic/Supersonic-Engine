@@ -3390,7 +3390,7 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 
 ### Wave 6, lane w3 (audio, interface and animation), on branch `cloud/w6-av`
 
-Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md), [HK19](2026-11-27-plan/cards/HK19.md), [HK18](2026-11-27-plan/cards/HK18.md)).
+Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md), [HK19](2026-11-27-plan/cards/HK19.md), [HK18](2026-11-27-plan/cards/HK18.md), [HK15](2026-11-27-plan/cards/HK15.md)).
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
@@ -3412,3 +3412,8 @@ Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows 
 | [ ] | both laptops | person | HK18.04: `audio_listen_host walk --lowpass <hz> <a sound of HUSK's far fight>` with the owner's own numbers | The `lowPassAtMaxHz` the owner would pick for HUSK, and whether a reverb is still wanted (D17: it is built only if a far fight still sounds close) |
 | [ ] | Windows | person | HK18.05 (W6.L20): HK18.03 on the XAudio2 output (after the S10 and S11 handoffs) | Sounds as on the other machines |
 | [ ] | PC | person | HK18.06: the inspector on a source: "Low Pass at Max (Hz)", set, undo, save and reload | The field changes, undo restores it, a source left at 0 saves no `LowPassAtMaxHz` key |
+| [ ] | PC | agent | HK15.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_uilayer`, `test_uiinput`, `test_uitext`, `test_uinav`, `test_serialize`, `test_undo`, `test_replay` ([HK15](2026-11-27-plan/cards/HK15.md)) | No warning; 300, 499, 445, 347, 1549, 596 and 3981 checks, 0 failures |
+| [ ] | both laptops | agent | HK15.02 (W6.L18): `ui_bench`, Release, nothing else running | `2000 element visits` on all three rows; the 10 and 40 layer ms close to the 1 layer ms; the three ms written down (the loaded cloud box gave 0.33 to 0.36) |
+| [ ] | both laptops | person | HK15.03 (W6.L18): a game layer that sets `UICanvas::UIHudSettings{false}` in the registry's context and back on a key (there is no editor switch); screenshot both | The HUD goes and comes back exactly; while hidden, a click where a button was reaches the game |
+| [ ] | both laptops | person | HK15.04 (W6.L18): with a game's own font, size a button from `UISystem::MeasureText` for an accented label and a translated one | The box fits the text as drawn |
+| [ ] | PC | person | HK15.05: the inspector: a HUD image's Fill Width and Fill Height; "Z" in HUD Order on a panel over a button; undo; save and reload | The image spans the screen; the raised panel covers the button and takes its click; defaults save no `FillWidth`, `FillHeight` or `Z` key |
