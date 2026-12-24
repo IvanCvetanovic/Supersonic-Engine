@@ -3390,11 +3390,11 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 
 ### Wave 6, lane w3 (audio, interface and animation), on branch `cloud/w6-av`
 
-Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md), [HK19](2026-11-27-plan/cards/HK19.md)).
+Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md), [HK19](2026-11-27-plan/cards/HK19.md), [HK18](2026-11-27-plan/cards/HK18.md)).
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | HK17.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_mixer`, `test_audiospatial`, then `audio_bench` | No warning; 872 and 319 checks, 0 failures; `default` checksum `8f1126a66aded9a0` (another value is a finding to report, not one to re-record) |
+| [ ] | PC | agent | HK17.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_mixer`, `test_audiospatial`, then `audio_bench` | No warning; 906 and 353 checks with HK18 on top (872 and 319 at HK17's own tip), 0 failures; `default` checksum `8f1126a66aded9a0` (another value is a finding to report, not one to re-record) |
 | [ ] | both laptops | person | HK17.02: `audio_listen_host battle`, headphones (the Windows output after the S10 and S11 handoffs) | Stretch 1 harsh, about 42,000 samples cut; stretch 2 cuts 0, deepest about 8.9 dB, a dip and no crackle |
 | [ ] | both laptops | person | HK17.03: the same run, stretches 3 and 4 | With the duck the music steps down within 0.1 s, stays down between syllables and returns after about 1 s, no click |
 | [ ] | both laptops | person | HK17.04: the same with `--ceiling`, `--limiter-release`, `--depth`, `--attack`, `--hold`, `--duck-release` | The numbers the owner picks, and whether the first over clicks or the dip pumps; a changed default gets an UPGRADING entry |
@@ -3406,3 +3406,9 @@ Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows 
 | [ ] | both laptops | person | HK19.04: a streamed track in a game build: seek, pause, fade, loop points | Sounds as the whole clip does; a seek has a gap of some milliseconds at most |
 | [ ] | Windows | person | HK19.05: HK19.02 and HK19.04 on the XAudio2 output, with an `.mp3` (after the S10 and S11 handoffs) | Plays; an MP3's start differs from a whole play only by the encoder's priming |
 | [ ] | owner | owner | HK19.06: search both game repositories at their pins for `LoadClip` and `UnloadClip` on their music names | Nothing has to change: neither sets `stream` |
+| [ ] | PC | agent | HK18.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_mixer`, `test_audiospatial`, `test_serialize`, `test_undo`, then `audio_bench` ([HK18](2026-11-27-plan/cards/HK18.md)) | No warning; 906, 353, 1534 and 596 checks, 0 failures; `default` checksum `8f1126a66aded9a0` (the `lowpass` checksum may differ: it uses libm) |
+| [ ] | both laptops | agent | HK18.02 (W6.L20): `audio_bench` on the 780M and on the RTX 3060 laptop, Release, nothing else running | The `default` and `lowpass` rows in ms per second of audio written down; one run on the loaded cloud box gave 67 and 96 (64 voices: about 0.5 ms more per second of audio for each filtered voice) |
+| [ ] | both laptops | person | HK18.03 (W6.L20): `audio_listen_host walk`, headphones: the first walk has no filter, the second closes to 800 Hz at 35 m | Say whether the second sounds FAR and not only quiet, whether the cutoff moves with no zipper or click, and whether 6 dB an octave is enough |
+| [ ] | both laptops | person | HK18.04: `audio_listen_host walk --lowpass <hz> <a sound of HUSK's far fight>` with the owner's own numbers | The `lowPassAtMaxHz` the owner would pick for HUSK, and whether a reverb is still wanted (D17: it is built only if a far fight still sounds close) |
+| [ ] | Windows | person | HK18.05 (W6.L20): HK18.03 on the XAudio2 output (after the S10 and S11 handoffs) | Sounds as on the other machines |
+| [ ] | PC | person | HK18.06: the inspector on a source: "Low Pass at Max (Hz)", set, undo, save and reload | The field changes, undo restores it, a source left at 0 saves no `LowPassAtMaxHz` key |
