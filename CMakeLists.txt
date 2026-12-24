@@ -599,6 +599,29 @@ else()
         "not '${SUPERSONIC_ENABLE_VALIDATION}'")
 endif()
 
+# Assertions (core/Assert.hpp), shaped like the validation switch above.
+#
+# AUTO checks SUPERSONIC_ASSERT and SUPERSONIC_VERIFY without NDEBUG only, which is a Debug build; ON checks them in every configuration, OFF in none.
+# SUPERSONIC_ENSURE is in every build and is not switched by this.
+set(SUPERSONIC_ENABLE_ASSERTS "AUTO" CACHE STRING
+    "Assertions: ON, OFF, or AUTO (Debug only)")
+set_property(CACHE SUPERSONIC_ENABLE_ASSERTS PROPERTY STRINGS AUTO ON OFF)
+
+if (SUPERSONIC_ENABLE_ASSERTS STREQUAL "ON")
+    message(STATUS "Assertions: ON (all configurations)")
+    target_compile_definitions(SupersonicCore PUBLIC SUPERSONIC_ENABLE_ASSERTS=1)
+elseif (SUPERSONIC_ENABLE_ASSERTS STREQUAL "OFF")
+    message(STATUS "Assertions: OFF (all configurations)")
+    target_compile_definitions(SupersonicCore PUBLIC SUPERSONIC_ENABLE_ASSERTS=0)
+elseif (SUPERSONIC_ENABLE_ASSERTS STREQUAL "AUTO")
+    message(STATUS "Assertions: AUTO (Debug only)")
+    # Define nothing; the header falls back to NDEBUG.
+else()
+    message(FATAL_ERROR
+        "SUPERSONIC_ENABLE_ASSERTS must be ON, OFF or AUTO, "
+        "not '${SUPERSONIC_ENABLE_ASSERTS}'")
+endif()
+
 # PUBLIC because these appear in the engine's own headers: vulkan.hpp in
 # Components.hpp, GLFW in Window.hpp, EnTT in every system signature, VMA in
 # the renderer headers and <thread> in JobSystem.hpp. A consumer that includes

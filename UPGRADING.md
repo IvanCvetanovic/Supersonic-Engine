@@ -92,6 +92,59 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### S29, S30 review: MSVC with warnings as errors no longer meets a deprecated CRT call (C4996)    the commit that carries this entry, 24 December 2026
+
+Level:      Build (MSVC with `SUPERSONIC_WERROR=ON`), Compile (additive: `::test::environmentValue` in `tests/TestHarness.hpp`)
+Changed:    the calls MSVC marks deprecated in the engine's own code and suites are replaced: `std::getenv` of `SUPERSONIC_LOG_LEVEL` (S29), `std::strncpy` of a pad's name, `_wfopen` in `platform/UserFile.cpp` (now `_wfsopen` with `_SH_DENYNO`, which is what `_wfopen` does), and `getenv`, `fopen`, `strcpy` and `tmpfile` in the harness and five suites. The harness's `std::getenv` was in a header every suite includes. Nothing a run does changes.
+Affects:    a game that builds its suites on `Supersonic::TestHarness` under MSVC `/WX`: the harness no longer stops it. Not built on MSVC here (no toolchain); what was checked is that no such call is left in any first-party unit preprocessed as Windows code by MinGW.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game; the engine's suites on Linux, and `tools/verify-mingw-syntax.sh`.
+
+### S30: a loaded script plugin says its identity (`plugin identity:`, `AssetDatabase::HashFileAt`, `PluginReloadNote`)    the commit that carries this entry, 24 December 2026
+
+Level:      Behaviour
+Changed:    after every successful load of the script plugin, copied or in place, one more Info line: `[HotReload] plugin identity: <file>, <n> bytes, fnv1a <16 hex>.`, naming the plugin, with the size and hash of the file that was opened (the copy, or the plugin in place). A windowed replay that diverges after the plugin was loaded again during the run adds `Note: the script plugin was reloaded <n> time(s) during this run, so the scripts that ran may not be the ones recorded.` The `loaded ... with N script(s)` line and the verdict lines keep their words.
+Affects:    something that compares a game's whole stdout: it gains the line. No game test is known to.
+To do:      nothing.
+Fallout:    none expected; no hash, recording or picture depends on the lines.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game.
+
+### S30: a packaged game loads the script plugin only when its manifest asks (`GameManifest::scriptPlugin`, `"ScriptPlugin"`)    the commit that carries this entry, 24 December 2026
+
+Level:      Behaviour
+Changed:    a game (`"Game": true`) used to load `GameScripts` from beside its program whenever the file was there, so a plugin left in a shipped folder or a build tree ran by accident. It now loads it only when `game.manifest` has `"ScriptPlugin": true` (`GameManifest::scriptPlugin`; `GameRuntime::WantsScriptPlugin`), in the windowed app and in the headless host alike. A plugin that is there and not asked for is one Warning naming the key; the headless host's refusal of a scene whose scripts are not registered names it too. Runs that are not a game (the editor, `--scene` on an unpackaged tree) load it as before.
+Affects:    a game that ships `GameScripts` with a hand-written or code-declared manifest. A game packaged by the editor's "Package Standalone Game" from this commit on is written with the key. Penumbra and Magic Portals build with the plugin off and ship none.
+To do:      add `"ScriptPlugin": true` to `game.manifest` (or set `scriptPlugin` on the declared `GameManifest`), or package the game again from the editor.
+Fallout:    a game that ships a plugin and does not add the key runs without its plugin scripts (the windowed app warns once per name; the headless host refuses the scene).
+Migrator:   none; packaging again writes it.
+Switch:     none.
+Verified:   not run against a game.
+
+### S29: on Android, engine log lines reach logcat at their own priority (`Log::Submit`, `Log::AndroidPriority`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (Android only).
+Changed:    An engine log line is written to logcat with `__android_log_write` (tag `Supersonic`) at its own priority (Trace VERBOSE, Info INFO, Warning WARN, Error ERROR) instead of to stdout or stderr, which the app pumps into logcat as INFO and WARN: errors arrived as warnings and Trace as info. A game's own `std::cout` and `std::cerr` still arrive through the pump as before.
+Affects:    Anything that filters logcat by priority: it now sees engine errors as ERROR (it saw WARN) and Trace lines as VERBOSE (it saw INFO). Neither game's sources are on this machine, so their workflows were not checked.
+To do:      Nothing.
+Fallout:    None known.
+Migrator:   none.
+Switch:     none.
+Verified:   NOT COMPILED: the cloud has no Android toolchain. `AndroidPriority`'s table is held by `test_log`; the sink itself has never been built or run.
+
+### S29: logging and assertions: whole lines, a time and a thread, level filtering, `core/Assert.hpp` (`core/Log.hpp`, `--log-level`, `SUPERSONIC_LOG_LEVEL`, `--fail-on-ensure`)    the commit that carries this entry, 24 December 2026
+Level:      Build (the CMake option `SUPERSONIC_ENABLE_ASSERTS`), Compile (additive: `core/Assert.hpp` with `SUPERSONIC_ENSURE`, `SUPERSONIC_ENSURE_MSG`, `SUPERSONIC_ASSERT`, `SUPERSONIC_VERIFY`; `LaunchOptions::failOnEnsure`; `Log::Entry::{seconds, thread}`, `Log::{LevelSpec, ParseLevelSpec, SetLevels, Enabled}`, `SUPERSONIC_LOG_ONCE`, `SUPERSONIC_LOG_EVERY_N`, `LaunchOptions::{logLevel, ApplyLogLevels}`, `Log::FileSinkOptions` and a `SetFileSink` overload that takes it), Behaviour (console only: a line is now one write made under the log's lock, so lines from job workers no longer interleave). The text of every line is as before.
+Changed:    `Log::Submit` builds `[category] message` once and writes it under the same lock as the file and the ring. `--log-level <spec>` (`warn`, `info,Vulkan=trace`) and the environment variable `SUPERSONIC_LOG_LEVEL` (the flag wins) hide lines below a level from the console, the file and the ring alike; errors cannot be silenced. Default: everything, as before. `Log::SetFileSink(path, options)` can keep the previous runs' logs (`keepPrevious`) and cap the file (`maxBytes`, counted as the file holds it: on Windows the text mode writes a newline as two bytes, `Log::FileBytes`); the one-argument form still truncates, and the engine's own `main` still uses it. `core/Assert.hpp` adds ENSURE, ASSERT and VERIFY; `--fail-on-ensure` makes a run with a failed ENSURE exit non-zero. The editor's Console gains Trace, Time and Collapse boxes, a category list and Copy (the editor only; `core/ConsoleView.hpp`).
+Affects:    A game suite that uses `TEST_MAIN` now FAILS when a `SUPERSONIC_ENSURE` fails inside it (two engine sites use ENSURE, both unreachable in correct code). Nothing else has to change. A game that aggregate-initialises `Log::Entry{level, category, message}` still compiles (the new fields have defaults). A game whose own `main` builds the app gets the flag and the variable from the `SupersonicApp` constructor.
+To do:      Nothing.
+Fallout:    None: no hash, picture, checkpoint or pinned value moves.
+Migrator:   none.
+Switch:     none (no level given is today's behaviour).
+Verified:   `test_log`, `test_launchoptions`, `test_assert`, `test_simdriver`; no game suite run.
+
 ### `SupersonicEngine --package <dir>`: a package from a command line (`editor/ExportCommand`)    the S33 commits recorded in the tracker row, 24 December 2026
 Level:      Compile (additive: `src/editor/ExportCommand.{hpp,cpp}`, compiled into `SupersonicCore`, the library a game links; an archive member nothing references, and only the editor program's `main` references it), Behaviour (the editor program's command line only: a new flag; `--help` prints its usage too).
 Changed:    A line with `--package` packages the project in the working directory (`--preset <name>`, `--package-scene <scene>`) with no window or Vulkan instance, printing one JSON line and exiting 0 packaged, 1 partial or 2 refused. A game's `LaunchOptions` does not know the flag and refuses it as before.

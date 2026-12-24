@@ -292,9 +292,10 @@ add_dependencies(test_hotreload test_hotreload_stub)
 # Real script plugins for test_hotreload, one library per case, all built from one source that
 # includes nothing but the ABI header (hotreload_plugin.cpp says what each kind is). GOOD fits this
 # engine; OLD is a plugin of the last major (it exports version 13 and no minor); NO_MINOR forgot
-# the minor export; NEWER was built against a minor this engine does not have. A path each, as a
+# the minor export; NEWER was built against a minor this engine does not have; SWAP_A and SWAP_B are
+# the two halves of a successful swap (which build ran is visible in what its script writes). A path each, as a
 # compile definition of the suite, the way the stub's is.
-foreach(_kind GOOD:0 OLD:1 NO_MINOR:2 NEWER:3)
+foreach(_kind GOOD:0 OLD:1 NO_MINOR:2 NEWER:3 SWAP_A:4 SWAP_B:5)
     string(REPLACE ":" ";" _parts "${_kind}")
     list(GET _parts 0 _name)
     list(GET _parts 1 _id)
@@ -315,7 +316,12 @@ foreach(_kind GOOD:0 OLD:1 NO_MINOR:2 NEWER:3)
     add_dependencies(test_hotreload ${_target})
 endforeach()
 add_engine_test(test_log)
+# ENSURE, ASSERT and VERIFY (S29). The two extra units compile core/Assert.hpp with asserts on and off, so both modes are covered in every tree.
+add_engine_test(test_assert)
+target_sources(test_assert PRIVATE assert_mode_on.cpp assert_mode_off.cpp)
 add_engine_test(test_platform)
+# The programs it runs are CMake's own command mode (S30: platform/Process and core/ScriptBuild), so the suite is told where this CMake is.
+target_compile_definitions(test_platform PRIVATE SUPERSONIC_TEST_CMAKE="${CMAKE_COMMAND}")
 # What the simulation did, counted (core/SimCounts.hpp), the pure report text of a --frames run (core/RunReport.hpp) and the
 # speed scenes with their exact counts (tests/SpeedScenes.hpp, tools/speed/counts.json). Counts are asserted, milliseconds never.
 add_engine_test(test_speed)

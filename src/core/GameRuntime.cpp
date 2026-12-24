@@ -71,8 +71,20 @@ GameManifest Parse(const std::string& text) {
 
     manifest.fullscreen = root["Fullscreen"].AsBool(false);
     manifest.fontTable = root["Fonts"].AsString("");
+    manifest.scriptPlugin = root["ScriptPlugin"].AsBool(false);
 
     return manifest;
+}
+
+bool WantsScriptPlugin(const GameManifest& manifest) { return !manifest.isGame || manifest.scriptPlugin; }
+
+void WarnOfAPluginNotLoaded(const std::filesystem::path& plugin) {
+    std::error_code ec;
+    if (!std::filesystem::exists(plugin, ec)) return;
+    const std::u8string utf8 = plugin.u8string();
+    SUPERSONIC_LOG_WARN("GameRuntime") << std::string(utf8.begin(), utf8.end())
+                                       << " is there and this game does not load it: a game loads the script plugin only when game.manifest has \"ScriptPlugin\": true."
+                                       << std::endl;
 }
 
 std::string Serialize(const GameManifest& manifest) {
@@ -102,6 +114,10 @@ std::string Serialize(const GameManifest& manifest) {
     // The same: only a game that ships a font table somewhere other than the convention says so.
     if (!manifest.fontTable.empty()) {
         out << ",\n  \"Fonts\": \"" << Json::Escape(manifest.fontTable) << "\"";
+    }
+    // The same: only a game that loads the script plugin says so.
+    if (manifest.scriptPlugin) {
+        out << ",\n  \"ScriptPlugin\": true";
     }
 
     out << "\n}\n";

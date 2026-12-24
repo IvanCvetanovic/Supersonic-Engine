@@ -1,16 +1,25 @@
 #include "core/HotReloadEngine.hpp"
+#include "core/AssetDatabase.hpp"
 #include "core/Log.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/ScriptPluginApi.h"
 
 #include <atomic>
+#include <charconv>
+#include <climits>
+#include <cstdio>
 #include <iostream>
+#include <string_view>
+#include <vector>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <cerrno>
+#include <csignal>
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -19,16 +28,17 @@ namespace Supersonic {
 
 namespace {
 
-void* openLibrary(const std::string& path) {
+// How a path is printed, in a status or a log line: its UTF-8 bytes. NOT path::string(), which under MSVC converts through the ANSI code page and THROWS for a
+// character outside it, and not the path streamed into a line, which quotes it. On Linux a path is bytes and this is what was printed before.
+std::string displayPath(const fs::path& path) {
+    const std::u8string utf8 = path.u8string();
+    return std::string(utf8.begin(), utf8.end());
+}
+
+// The path stays a std::filesystem::path all the way to the loader: on Windows it is wide there, so a folder outside the ANSI code page is not lost on the way.
+void* openLibrary(const fs::path& path) {
 #if defined(_WIN32)
-    // The ANSI entry point, and a known limit rather than an oversight: the path
-    // arrives here as a narrow string (ScriptPluginPath, in core/ScriptPluginPath.cpp, builds it
-    // with path::string(), which converts through the ANSI code page), so a project
-    // folder named outside that code page is already lost before this line, and
-    // LoadLibraryW over a narrow string would decode it through the same page.
-    // Fixing it means the plugin path staying a wide std::filesystem::path from
-    // the executable's own path to here; see the README's roadmap.
-    return reinterpret_cast<void*>(LoadLibraryA(path.c_str()));
+    return reinterpret_cast<void*>(LoadLibraryW(path.c_str()));
 #else
     return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -56,6 +66,31 @@ std::string lastLibraryError() {
 #else
     const char* err = dlerror();
     return err ? std::string(err) : std::string("unknown");
+#endif
+}
+
+unsigned long long thisProcessId() {
+#if defined(_WIN32)
+    return static_cast<unsigned long long>(GetCurrentProcessId());
+#else
+    return static_cast<unsigned long long>(getpid());
+#endif
+}
+
+// Whether a process of this number is running. A number that has been given to another process since only keeps a stale file.
+bool processIsAlive(unsigned long long pid) {
+    // 0 is no process (and to kill() it is the whole process group), and neither is a number a pid cannot hold.
+    if (pid == 0 || pid > static_cast<unsigned long long>(INT_MAX)) return false;
+#if defined(_WIN32)
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!process) return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
+    CloseHandle(process);
+    return alive;
+#else
+    // Signal 0 sends nothing and only asks. EPERM is a process that is there and is somebody else's.
+    return kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
 #endif
 }
 
@@ -95,21 +130,35 @@ HotReloadEngine::~HotReloadEngine() {
 // reported "loaded (reload #N)" while running the code it had before. Two names
 // alternated, as they used to be, are reused every second reload; a serial is not.
 // The packager skips anything whose stem contains ".loaded", which this keeps.
+//
+// And named for this process, since the serial is only this process's: two processes beside one plugin would write the same names and the first to
+// exit would delete the other's copy, and the sweep (sweepCopies) could not tell a live copy from one a dead process left.
 std::filesystem::path HotReloadEngine::shadowPathFor(uint32_t serial) const {
-    const fs::path source(m_pluginPath);
-    return source.parent_path() /
-           (source.stem().string() + ".loaded" + std::to_string(serial) + source.extension().string());
+    // Built with path operations only: a stem outside the ANSI code page stays as it is.
+    fs::path name = m_pluginPath.stem();
+    name += ".loaded" + std::to_string(thisProcessId()) + "-" + std::to_string(serial);
+    name += m_pluginPath.extension();
+    return m_pluginPath.parent_path() / name;
 }
 
-void HotReloadEngine::WatchPlugin(const std::string& pluginPath) {
+std::string PluginReloadNote(uint32_t reloads) {
+    if (reloads == 0) return {};
+    return "Note: the script plugin was reloaded " + std::to_string(reloads) +
+           " time(s) during this run, so the scripts that ran may not be the ones recorded.";
+}
+
+void HotReloadEngine::WatchPlugin(const fs::path& pluginPath) {
     m_pluginPath = pluginPath;
 
     std::error_code ec;
     if (!fs::exists(m_pluginPath, ec)) {
-        m_status = "plugin not present (" + m_pluginPath + "); built-in scripts only";
+        m_status = "plugin not present (" + displayPath(m_pluginPath) + "); built-in scripts only";
         SUPERSONIC_LOG_INFO("HotReload") << m_status << "." << std::endl;
         return;
     }
+
+    // Before the first copy of this run: what earlier runs that never got to unload left behind. LoadInPlace never does this: it writes and deletes nothing.
+    sweepCopies();
 
     if (ReloadNow()) {
         m_lastWriteTime = fs::last_write_time(m_pluginPath, ec);
@@ -131,13 +180,13 @@ void HotReloadEngine::WatchPlugin(const std::string& pluginPath) {
     }
 }
 
-bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+bool HotReloadEngine::LoadInPlace(const fs::path& pluginPath) {
     m_pluginPath = pluginPath;
     m_inPlace = true;
 
     std::error_code ec;
     if (!fs::exists(m_pluginPath, ec)) {
-        m_status = "plugin not present (" + m_pluginPath + "); built-in scripts only";
+        m_status = "plugin not present (" + displayPath(m_pluginPath) + "); built-in scripts only";
         SUPERSONIC_LOG_INFO("HotReload") << m_status << "." << std::endl;
         return false;
     }
@@ -148,7 +197,7 @@ bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
     // From the plugin's own path: no copy, so nothing here is written and there is nothing to delete if it does not load.
     void* handle = openLibrary(m_pluginPath);
     if (!handle) {
-        m_status = "failed to load " + m_pluginPath + ": " + lastLibraryError();
+        m_status = "failed to load " + displayPath(m_pluginPath) + ": " + lastLibraryError();
         SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
         return false;
     }
@@ -190,7 +239,7 @@ void HotReloadEngine::Poll() {
         }
 
         if (!m_reloadPending) {
-            SUPERSONIC_LOG_INFO("HotReload") << "Detected change in " << m_pluginPath << "; reloading." << std::endl;
+            SUPERSONIC_LOG_INFO("HotReload") << "Detected change in " << displayPath(m_pluginPath) << "; reloading." << std::endl;
             m_reloadPending = true;
             m_reportedFailure = false;
         }
@@ -271,9 +320,19 @@ void HotReloadEngine::announceLoaded(SupersonicScriptPluginRegisterFn registerFn
     registerFn(&host);
 
     ++m_reloadCount;
-    m_status = "loaded " + fs::path(m_pluginPath).filename().string() + " with " +
+    m_status = "loaded " + displayPath(m_pluginPath.filename()) + " with " +
                std::to_string(ScriptRegistry::Get().PluginScriptCount()) + " script(s)";
     SUPERSONIC_LOG_INFO("HotReload") << m_status << " (reload #" << m_reloadCount << ")." << std::endl;
+
+    // Which plugin that was, by the bytes of the file that was opened (the copy, or the plugin itself in place), so two machines, or a recording and its replay,
+    // can be held against each other. Named for the plugin and never for the copy, whose name carries the process's number: two runs of one build print one line.
+    const fs::path& opened = m_shadowPath.empty() ? m_pluginPath : m_shadowPath;
+    std::error_code ec;
+    const std::uintmax_t bytes = fs::file_size(opened, ec);
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(AssetDatabase::HashFileAt(opened)));
+    SUPERSONIC_LOG_INFO("HotReload") << "plugin identity: " << displayPath(m_pluginPath.filename()) << ", " << (ec ? 0 : bytes) << " bytes, fnv1a " << hex << "."
+                                     << std::endl;
 }
 
 bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
@@ -282,7 +341,7 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
     std::error_code ec;
 
     if (!fs::exists(m_pluginPath, ec)) {
-        m_status = "plugin not found: " + m_pluginPath;
+        m_status = "plugin not found: " + displayPath(m_pluginPath);
         return false;
     }
 
@@ -298,7 +357,8 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
     // Staged and renamed, so a copy that dies part-way is never a file a later
     // load could open half written.
     const fs::path shadow = shadowPathFor(serial);
-    const fs::path staged = shadow.string() + ".staged";
+    fs::path staged = shadow;
+    staged += ".staged";
     fs::remove(staged, ec);
     ec.clear();
     fs::copy_file(m_pluginPath, staged, fs::copy_options::overwrite_existing, ec);
@@ -317,9 +377,9 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
         fs::remove(shadow, removeError);
     };
 
-    void* handle = openLibrary(shadow.string());
+    void* handle = openLibrary(shadow);
     if (!handle) {
-        m_status = "failed to load " + shadow.string() + ": " + lastLibraryError();
+        m_status = "failed to load " + displayPath(shadow) + ": " + lastLibraryError();
         discard();
         return false;
     }
@@ -364,6 +424,54 @@ bool HotReloadEngine::checkOpened(void* handle, SupersonicScriptPluginRegisterFn
 
     outRegister = registerFn;
     return true;
+}
+
+bool HotReloadEngine::ParseShadowName(const std::string& filename, const std::string& stem, const std::string& ext, unsigned long long& pid,
+                                      bool& staged) {
+    constexpr std::string_view kStaged = ".staged";
+    std::string_view name = filename;
+    const bool hasStaged = name.size() >= kStaged.size() && name.substr(name.size() - kStaged.size()) == kStaged;
+    if (hasStaged) name.remove_suffix(kStaged.size());
+
+    const std::string prefix = stem + ".loaded";
+    if (name.size() <= prefix.size() + ext.size() || name.substr(0, prefix.size()) != prefix || name.substr(name.size() - ext.size()) != ext) {
+        return false;
+    }
+    // What is left is `<serial>` (the old form) or `<pid>-<serial>`, digits only.
+    const std::string_view numbers = name.substr(prefix.size(), name.size() - prefix.size() - ext.size());
+    const auto number = [](std::string_view text, unsigned long long& out) {
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+        return !text.empty() && error == std::errc{} && end == text.data() + text.size();
+    };
+    const size_t dash = numbers.find('-');
+    unsigned long long first = 0;
+    unsigned long long serial = 0;
+    if (!number(numbers.substr(0, dash), first)) return false;
+    if (dash != std::string_view::npos && !number(numbers.substr(dash + 1), serial)) return false;
+
+    pid = dash == std::string_view::npos ? 0 : first;
+    staged = hasStaged;
+    return true;
+}
+
+// The copies of this plugin that a process which is gone left beside it: a crash, a kill or a power cut leaves one for ever otherwise. A copy of this process, or of
+// one that is still running, is somebody's live module (or the one it is making) and is left; so is every file that is not a copy of THIS plugin.
+void HotReloadEngine::sweepCopies() const {
+    const std::string stem = displayPath(m_pluginPath.stem());
+    const std::string ext = displayPath(m_pluginPath.extension());
+    const fs::path folder = m_pluginPath.parent_path().empty() ? fs::path(".") : m_pluginPath.parent_path();
+
+    std::vector<fs::path> gone;
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        unsigned long long pid = 0;
+        bool staged = false;
+        if (!ParseShadowName(displayPath(it->path().filename()), stem, ext, pid, staged)) continue;
+        if (pid == thisProcessId() || processIsAlive(pid)) continue;
+        gone.push_back(it->path());
+    }
+    // Listed first and deleted after. A delete that fails is not worth a word: the next run tries again.
+    for (const fs::path& path : gone) fs::remove(path, ec);
 }
 
 HotReloadEngine::PluginVerdict HotReloadEngine::CheckPlugin(std::optional<int> major,

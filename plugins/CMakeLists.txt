@@ -83,3 +83,12 @@ if (MSVC)
 else()
     target_compile_options(GameScripts PRIVATE -ffp-contract=off)
 endif()
+
+# THE MSVC PDB OF A PLUGIN THE DEBUGGER HOLDS (S30; NOT BUILT: no MSVC on the machine this was written on). A debugger that has loaded the plugin keeps its
+# GameScripts.pdb open, and the next link then fails to write it. The one candidate tried: before linking, move an existing one aside. Whether a debugger lets the
+# rename happen is not known; if it does not, this is removed rather than added to. The rename is made by the script, which does not fail the build if it cannot.
+if (MSVC)
+    add_custom_command(TARGET GameScripts PRE_LINK
+        COMMAND ${CMAKE_COMMAND} "-DPDB=$<TARGET_PDB_FILE:GameScripts>" -P "${CMAKE_CURRENT_SOURCE_DIR}/move_pdb_aside.cmake"
+        VERBATIM)
+endif()

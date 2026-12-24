@@ -10,6 +10,7 @@
 #include "core/HeadlessRun.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/Log.hpp"
 #include "platform/ExecutablePath.hpp"
 
 #include <cmath>
@@ -29,6 +30,21 @@ LaunchOptions parse(std::initializer_list<const char*> args) {
     std::vector<const char*> argv{"SupersonicEngine.exe"};
     for (const char* a : args) argv.push_back(a);
     return LaunchOptions::Parse(static_cast<int>(argv.size()), argv.data());
+}
+
+void setEnv(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value != nullptr ? value : "");
+#else
+    if (value != nullptr) ::setenv(name, value, 1);
+    else ::unsetenv(name);
+#endif
+}
+
+std::size_t logWarnings() {
+    std::size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) count += entry.category == "Log" && entry.level == Log::Level::Warning ? 1u : 0u;
+    return count;
 }
 } // namespace
 
@@ -1402,6 +1418,75 @@ static void testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing() {
     SetUserDataRoot({});
 }
 
+static void testLogLevelFlagAndEnvironmentSetTheThreshold() {
+    // --log-level <spec> and SUPERSONIC_LOG_LEVEL (S29): the flag over the environment, both read by ApplyLogLevels; a bad flag is a usage error, a bad environment one
+    // warning. The suite's levels are put back to the default at the end.
+    using Log::Level;
+    ::test::ScopedUnsetEnv ambient("SUPERSONIC_LOG_LEVEL");
+
+    const auto none = parse({"--frames", "2"});
+    CHECK(none.ok && none.logLevel.empty());
+    const auto good = parse({"--log-level", "warn,Vulkan=trace"});
+    CHECK_MSG(good.ok && good.logLevel == "warn,Vulkan=trace", "a good spec is kept: " + good.error);
+    const auto bad = parse({"--log-level", "loud"});
+    CHECK_MSG(!bad.ok && bad.error.find("--log-level") != std::string::npos && bad.error.find("loud") != std::string::npos,
+              "a bad spec is a usage error naming the flag and the word: " + bad.error);
+    const auto bare = parse({"--log-level"});
+    CHECK_MSG(!bare.ok && bare.error.find("--log-level needs") != std::string::npos, "a trailing --log-level: " + bare.error);
+    const auto empty = parse({"--log-level", ""});
+    CHECK_MSG(!empty.ok && empty.error.find("--log-level") != std::string::npos, "an empty one: " + empty.error);
+    const auto headless = parse({"--headless", "--frames", "3", "--log-level", "info"});
+    CHECK_MSG(headless.ok && headless.logLevel == "info", "a headless run takes it: " + headless.error);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--log-level <spec>") != std::string::npos, "the usage text names the flag");
+
+    // Nothing given, nothing set: a game that set its own levels keeps them.
+    Log::LevelSpec mine;
+    mine.base = Level::Error;
+    Log::SetLevels(mine);
+    none.ApplyLogLevels();
+    CHECK_MSG(!Log::Enabled(Level::Warning, "x"), "no flag, no variable: the levels are left as they were");
+    Log::SetLevels(Log::LevelSpec{});
+    good.ApplyLogLevels();
+    CHECK_MSG(!Log::Enabled(Level::Info, "x") && Log::Enabled(Level::Trace, "Vulkan"), "the flag's spec is in force");
+
+    setEnv("SUPERSONIC_LOG_LEVEL", "error");
+    Log::SetLevels(Log::LevelSpec{});
+    none.ApplyLogLevels();
+    CHECK_MSG(!Log::Enabled(Level::Warning, "x") && Log::Enabled(Level::Error, "x"), "the variable alone");
+    good.ApplyLogLevels();
+    CHECK_MSG(Log::Enabled(Level::Warning, "x") && !Log::Enabled(Level::Info, "x"), "the flag over the variable");
+
+    setEnv("SUPERSONIC_LOG_LEVEL", "everything");
+    Log::SetLevels(Log::LevelSpec{});
+    Log::Clear();
+    none.ApplyLogLevels();
+    none.ApplyLogLevels();
+    CHECK_MSG(Log::Enabled(Level::Trace, "x"), "a bad variable is ignored");
+    CHECK_MSG(logWarnings() == 1, "and says so once: " + std::to_string(logWarnings()));
+    good.ApplyLogLevels();
+    CHECK_MSG(!Log::Enabled(Level::Info, "x"), "with a good flag over it, the flag holds");
+
+    // A refused command line applies nothing.
+    setEnv("SUPERSONIC_LOG_LEVEL", "error");
+    Log::SetLevels(Log::LevelSpec{});
+    bad.ApplyLogLevels();
+    CHECK_MSG(Log::Enabled(Level::Trace, "x"), "a refused command line applies nothing");
+
+    setEnv("SUPERSONIC_LOG_LEVEL", nullptr);
+    Log::SetLevels(Log::LevelSpec{});
+    Log::Clear();
+}
+
+static void testFailOnEnsureIsOffUnlessAsked() {
+    // --fail-on-ensure (S29): a --frames or headless run whose ENSURE failed exits non-zero only with it.
+    CHECK(!parse({"--frames", "2"}).failOnEnsure);
+    const auto asked = parse({"--frames", "2", "--fail-on-ensure"});
+    CHECK_MSG(asked.ok && asked.failOnEnsure, asked.error);
+    const auto headless = parse({"--headless", "--frames", "3", "--fail-on-ensure"});
+    CHECK_MSG(headless.ok && headless.failOnEnsure, "a headless run takes it: " + headless.error);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--fail-on-ensure") != std::string::npos, "the usage text names the flag");
+}
+
 static void runTests() {
     // "Nothing given, nothing set" is a statement about a process with no SUPERSONIC_USER_DATA: an ambient one is taken away for the run and put back.
     ::test::ScopedUnsetEnv ambientOverride("SUPERSONIC_USER_DATA");
@@ -1475,8 +1560,10 @@ static void runTests() {
     testTheLineAndTheNoteAreTheSameInEveryLocale();
     testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing();
     testARunAPersonPlaysSwitchesTheDecodeCacheOnAndACapturedOrReproducedOneDoesNot();
+    testLogLevelFlagAndEnvironmentSetTheThreshold();
+    testFailOnEnsureIsOffUnlessAsked();
 }
 
-// The floor is the count (6557 on Linux since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
+// The floor is the count (6576 on Linux since S29 added --fail-on-ensure, four checks; 6572 since S29 added the log-level case, fifteen checks; 6557 since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6557)
+TEST_MAIN("test_launchoptions", 6576)

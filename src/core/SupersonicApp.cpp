@@ -122,6 +122,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // The player's folder for this run, before anything resolves it (the controls file is read in OnAttach, the settings by the game's own layer). Idempotent: the mains
     // have usually done it already, and a game that builds the options itself is covered here.
     options.ApplyUserDataRoot();
+    // The log's levels before the first line of this run, for a game whose main did not.
+    options.ApplyLogLevels();
 
     SUPERSONIC_LOG_INFO("SupersonicApp") << "Initializing Engine Subsystems..." << std::endl;
 
@@ -245,7 +247,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Scripts: built-ins first, then whatever the plugin adds on top.
     ScriptEngine::RegisterBuiltInScripts();
     m_hotReload = std::make_unique<HotReloadEngine>();
-    m_hotReload->WatchPlugin(ScriptPluginPath());
+    // A game loads the plugin only when its manifest asks (S30); one that does not ask watches nothing, so Poll has nothing to stat each frame.
+    const std::filesystem::path plugin = ScriptPluginPath();
+    if (GameRuntime::WantsScriptPlugin(m_manifest)) m_hotReload->WatchPlugin(plugin);
+    else GameRuntime::WarnOfAPluginNotLoaded(plugin);
+    m_pluginLoadsAtStartup = m_hotReload->GetReloadCount();
 
     // THREE SOURCES, ONE ANSWER, and the order is the point: the flag is for
     // one run, the manifest is what the game ships as, and the default is what
@@ -2240,6 +2246,11 @@ void SupersonicApp::Run() {
     }
 
     m_recordingSession.Finish(m_registry, m_options.recordPath, std::cout);
+    // The verdict lines keep their words (scripts and the corpus compare them): this is one more, when a run that diverged had loaded the plugin again.
+    if (m_recordingSession.Diverged()) {
+        const std::string note = PluginReloadNote(m_hotReload->GetReloadCount() - m_pluginLoadsAtStartup);
+        if (!note.empty()) std::cout << note << std::endl;
+    }
 
     // Whatever else wrote the window's cursor mode during the run (InputPolling::ApplyCursorMode puts it back and counts it). Silent
     // on a run where nothing did, which is every run once the engine owns the pointer's shape.

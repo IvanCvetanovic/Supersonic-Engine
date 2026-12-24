@@ -221,7 +221,7 @@ prepare_host() {
         fi
         [ "$found" -eq 1 ] || echo "note: no GameScripts beside $host: the scenes that need scripts will say NOT CHECKED." >&2
     fi
-    printf '{"Game": true, "Title": "Supersonic corpus"}\n' > "$dir/game.manifest"
+    printf '{"Game": true, "Title": "Supersonic corpus", "ScriptPlugin": true}\n' > "$dir/game.manifest"
     PACKAGED_HOST="$dir/$(basename "$host")"
 }
 

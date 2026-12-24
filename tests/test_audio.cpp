@@ -3185,7 +3185,12 @@ static void testTheMp3FolderToolFailsWhereItShouldAndPassesWhereItShould() {
 
     // What the tool said, read back from a temporary file: the refusals below are the point of the case and are not printed into the run.
     const auto run = [](const fs::path& folder, std::string& said) {
+#if defined(_WIN32)
+        std::FILE* sink = nullptr;   // std::tmpfile is C4996 under MSVC /WX
+        if (tmpfile_s(&sink) != 0) sink = nullptr;
+#else
         std::FILE* sink = std::tmpfile();
+#endif
         CHECK_MSG(sink != nullptr, "a temporary file to read the tool's words back from");
         if (!sink) return -1;
         const int result = runMp3Directory(folder.string(), sink);

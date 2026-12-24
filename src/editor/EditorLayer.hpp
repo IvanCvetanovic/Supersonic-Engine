@@ -2,11 +2,13 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "imgui.h"
 
 #include "core/PlayMode.hpp"
+#include "core/ScriptBuild.hpp"
 #include "core/SceneManager.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/VulkanDevice.hpp"
@@ -282,6 +284,9 @@ private:
     uint32_t m_desiredViewportWidth{0};
     uint32_t m_desiredViewportHeight{0};
 
+    // Rebuild scripts (core/ScriptBuild.hpp): the command is looked for once, when the Statistics panel is first drawn.
+    std::optional<PluginBuild> m_pluginBuild;
+    ScriptRebuild m_scriptRebuild;
     bool m_pluginLoaded{false};
     std::string m_scriptHostStatus;
     uint32_t m_scriptReloadCount{0};
@@ -363,10 +368,14 @@ private:
     bool m_showImportTiled{false};   // File > Import Tiled Map...: a path, read by TiledImport (S35)
     ExportDialog m_exportDialog;     // File > Export...: the project's export presets (X5)
 
+    bool m_consoleShowTrace{true};
     bool m_consoleShowInfo{true};
     bool m_consoleShowWarnings{true};
     bool m_consoleShowErrors{true};
+    bool m_consoleShowTime{false};
+    bool m_consoleCollapse{false};
     bool m_consoleAutoScroll{true};
+    std::string m_consoleCategory;   // empty = every category
     ImGuiTextFilter m_consoleFilter;
 
     static constexpr int kFrameHistory = 120;

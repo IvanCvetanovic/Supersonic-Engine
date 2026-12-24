@@ -2975,11 +2975,13 @@ void testAStringTheScriptOwnsIsCopiedBeforeTheCallReturns() {
     SupersonicScriptAudio& a = blocks.audio;
     const float at[3] = {1.0f, 2.0f, 3.0f};
     char buffer[32];
-    std::strcpy(buffer, "generated:first");
+    // (not std::strcpy: C4996 under MSVC /WX)
+    const auto put = [&buffer](const char* text) { std::snprintf(buffer, sizeof(buffer), "%s", text); };
+    put("generated:first");
     CHECK_EQ(a.play(a.opaque, buffer, 1.0f, 1.0f, 0, 2), 1u);
-    std::strcpy(buffer, "generated:second");   // the script reuses its buffer
+    put("generated:second");   // the script reuses its buffer
     CHECK_EQ(a.playAt(a.opaque, buffer, at, 1.0f, 1.0f, 2), 2u);
-    std::strcpy(buffer, "XXXXXXXXXXXXXXXXX");
+    put("XXXXXXXXXXXXXXXXX");
     const std::vector<AudioLedger::Command> commands = w.ledger().TakeCommands();
     CHECK_EQ(commands.size(), size_t{2});
     if (commands.size() == 2) {

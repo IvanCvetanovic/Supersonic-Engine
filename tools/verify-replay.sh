@@ -182,7 +182,7 @@ if [ "$PACKAGED" -eq 1 ]; then
             HAVE_PLUGIN=1
         done
     fi
-    printf '{"Game": true, "Title": "Supersonic verify-replay"}\n' > "$PKG/game.manifest"
+    printf '{"Game": true, "Title": "Supersonic verify-replay", "ScriptPlugin": true}\n' > "$PKG/game.manifest"
     EXE="$PKG/$(basename "$EXE")"
     echo "Packaged game: $EXE (game.manifest written; plugin beside it: $([ "$HAVE_PLUGIN" -eq 1 ] && echo yes || echo no))."
 fi

@@ -828,7 +828,7 @@ ClusterResult runUdpCluster(const std::string& preset, uint64_t ticks, bool* ran
     restProcess();
     ClusterResult r;
     *ranAtAll = false;
-    if (const char* skip = std::getenv("SUPERSONIC_NETSOCK_SKIP_SOCKETS"); skip != nullptr && skip[0] == '1') {
+    if (const auto skip = ::test::environmentValue("SUPERSONIC_NETSOCK_SKIP_SOCKETS"); skip && skip->rfind('1', 0) == 0) {
         ::test::notChecked("the peers over real UDP: SUPERSONIC_NETSOCK_SKIP_SOCKETS=1");
         return r;
     }

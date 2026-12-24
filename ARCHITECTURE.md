@@ -1464,7 +1464,26 @@ crosses into a module that gets unloaded while the process keeps running.
 
 `HotReloadEngine` shadow-copies the plugin before loading so the build output
 stays unlocked, debounces the write because linkers emit output in several
-passes, and unregisters the plugin's scripts *before* freeing the module.
+passes, and unregisters the plugin's scripts *before* freeing the module. A copy
+is `<stem>.loaded<pid>-<serial><ext>`: two processes beside one plugin do not
+write the same name, and before its first load `WatchPlugin` deletes the copies
+(and `.staged` ones) that no running process owns, the pid-less names of older
+engines included. `LoadInPlace` writes and deletes nothing. The path is a
+`std::filesystem::path` all the way to the loader (`LoadLibraryW` on Windows).
+
+**Rebuild scripts** (the editor's Script Host block, `core/ScriptBuild.hpp`) finds
+the build by the `CMakeCache.txt` beside the program or above it, runs
+`cmake --build <tree> --target GameScripts` on a thread of its own through
+`src/platform/Process.hpp` (no shell, a group of its own, output into the Console's
+`Build` category) and leaves the reload to `Poll`. A packaged game has no cache
+beside it, so nothing is found and nothing of the building machine is compiled in.
+
+**Which plugin ran.** After every successful load one line says
+`plugin identity: <file>, <n> bytes, fnv1a <16 hex>`, naming the plugin, with the
+size and hash of the file that was opened (the copy, or the plugin in place; never
+the copy's name, which carries the process's number). A windowed replay that diverges after
+the plugin was loaded again during the run adds a note saying so
+(`PluginReloadNote`); the verdict lines keep their words.
 
 **The version is a major and a minor.** The *major* (`SUPERSONIC_SCRIPT_API_VERSION`,
 14) changes when a struct changes other than by an append, and when what a call
@@ -5388,6 +5407,8 @@ one.
 | `Height` | `720` | The other half. Half a size is not a size, so a manifest naming one without the other gets the default pair rather than that width against somebody else's height. A value outside 64..16384 is refused *and logged* — a size nobody can see is a mistake, and a window they did not ask for with nothing to explain it is worse. |
 | `Fullscreen` | `false` | Open covering the monitor, at its current mode, so the render resolution is the monitor's; `Width` and `Height` are then the size it returns to when the player asks for a window. Written only when true, so a windowed game's manifest is the one it always was. `--fullscreen` and `--windowed` override it for one run, and `GameRuntime::ResolveFullscreen` is that order. `GameRuntime::ResolveStartWindow` is the whole start, `--hidden` (windowed, and fitted to nothing) included. |
 
+| `ScriptPlugin` | `false` | A game loads the script plugin (`GameScripts`) from beside its program only when this is true; a plugin that is there and not asked for is one warning that names the key. A run that is not a game loads it whenever it is there. Written only when true; the packager sets it when it ships the plugin, and a game that declares its manifest in code sets `GameManifest::scriptPlugin`. The rule is `GameRuntime::WantsScriptPlugin`, asked by the app and the headless host alike. |
+
 The `Game` key, not the file's existence, is the switch, so a stray manifest in a
 build tree cannot turn the editor into a game. `Parse` returns immediately when
 it is false, which is why the other keys are never even looked at in the
@@ -5456,7 +5477,7 @@ libraries beside it, the chosen asset trees, the files the manifest names and a 
 `PackageReport`: `Packaged`, `Partial` (some file could not be written; it is named) or `Refused` (nothing was written), with every
 file's path, size and content hash. Libraries whose name holds `.loaded` are skipped: hot reload works by loading numbered copies of the
 script plugin, so a build tree gathers `GameScripts.loaded1.dll` and friends, and shipping them would put a stale copy of the game's
-scripts in the release.
+scripts in the release. When one of the libraries it copies is the script plugin itself, the manifest it writes says `"ScriptPlugin": true`.
 
 Three callers use it.
 
@@ -6208,6 +6229,12 @@ reads the mixer, a voice id or a position, by design.
 **What it does not do.** No budget and no incremental search, and hierarchical pathing is not here. What a search costs depends on the ask: a path that is mostly straight over open ground is cheap (a 1,024 by 1,024 open grid, corner to corner, expands 1,024 cells of 1,048,576 in 0.4 to 1.9 ms on the cloud box), but a goal that nothing reaches floods every cell that CAN be reached before it says so (the same grid with the goal walled in expands 1,048,572 cells and generates 2,094,076, 239 to 277 ms on the cloud box), and `FindPath` has no limit to stop it: a game that cannot tell whether a goal is reachable should not ask for it more than a few times a tick on a large grid. `NavGrid::Hash` is one pass over the grid (about 2.5 ms for a million cells on the cloud box), which the oracle pays on every hash a game registers the contributor for. The price of a shortcut is the digital line's, so ground a segment only grazes is priced as the line prices it and not by area crossed (the guarantee is on that price, a wall is never touched, and a segment can clip a dearer cell than the line visits: see Smoothing above). Strict line of sight refuses a shortcut a unit with no width could take, which is the corner rule's own strictness. The floats are in `NavBounds` and the stamp's boxes only (`SupersonicCore` compiles with FP contraction off); the search, the sight, the pricing and the smoothing are integers end to end. The pinned path hashes were measured on GCC 13.3 and Clang 18 and are equal; an MSVC build and a second CPU are the hand-off's (`docs/planning/2026-12-21-s24-local-handoff.md`).
 
 ---
+
+## Logging and assertions
+
+`core/Log.hpp` is the one place a diagnostic goes: `Submit` takes one lock, writes the line to the console (stdout, or stderr for warnings and errors) as ONE write, to the file sink, and into a bounded ring the editor's Console reads, so the three agree and a line from a job worker never lands inside another one. A level spec (`--log-level`, `SUPERSONIC_LOG_LEVEL`) filters by level and category before all three; there is no `off`. Nothing in `Log` logs or asserts, because a call back into it would wait for its own lock. Logging and asserting are outside the tick's inputs and outside every hash: no run's outcome reads an entry's time or thread.
+
+`core/Assert.hpp` has two kinds. `SUPERSONIC_ENSURE` is in every build: it counts, calls a handler and logs one line per call site, and returns the condition, so the code goes on. `SUPERSONIC_ASSERT` and `SUPERSONIC_VERIFY` are fatal when asserts are enabled (they break into an attached debugger under MSVC and abort) and, disabled, evaluate nothing (ASSERT) or only the expression (VERIFY). The engine uses `ENSURE` only, at sites that already returned early.
 
 ## Validation layers
 

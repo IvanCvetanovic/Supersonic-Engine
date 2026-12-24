@@ -63,6 +63,7 @@
 #include "trace/TraceLayer.hpp"
 
 #include "core/Application.hpp"
+#include "core/Assert.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/AssetWatcher.hpp"
@@ -5968,7 +5969,7 @@ void testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheNa
     std::string wrong;
     const auto leg = [&](const std::string& want, const std::string& what) {
         ++legsReached;
-        const std::string got = ScriptPluginPath();
+        const std::string got = ScriptPluginPath().string();
         if (got != want) wrong += "\n    " + what + "\n      got  " + got + "\n      want " + want;
     };
     {
@@ -6796,7 +6797,8 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
 
     // The calls, in the order the constructor makes them. Each marker is searched AFTER the one before it.
     static const Phase startup[] = {
-        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload = std::make_unique<HotReloadEngine>(); m_hotReload->WatchPlugin(ScriptPluginPath());", "the built-in scripts, then the plugin at the shared path"},
+        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload = std::make_unique<HotReloadEngine>(); const std::filesystem::path plugin = ScriptPluginPath(); "
+         "if (GameRuntime::WantsScriptPlugin(m_manifest)) m_hotReload->WatchPlugin(plugin); else GameRuntime::WarnOfAPluginNotLoaded(plugin);", "the built-in scripts, then the plugin at the shared path"},
         {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
         {"m_registry.ctx().insert_or_assign<WindowControl*>(", "the window's pointer, which stays the app's"},
         {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
@@ -6822,7 +6824,7 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
         CHECK_MSG(statement && close != std::string::npos && ctor.compare(close, 3, "); ") == 0, "LoadStartupWorld is a statement whose answer nothing reads");
     }
     for (const char* moved : {"insert_or_assign<ContactTracker*>", "insert_or_assign<SceneManager*>", "AdoptLoaded(", "SceneSerializer::Deserialize(", "Falling back to the built-in scene",
-                              "m_playMode.Play(", "scriptPluginPath", "std::string ScriptPluginPath("}) {
+                              "m_playMode.Play(", "scriptPluginPath", "std::filesystem::path ScriptPluginPath("}) {
         CHECK_MSG(all.find(moved) == std::string::npos, std::string("the statement `") + moved + "` is not in SupersonicApp.cpp any more: it moved to the driver, the startup or the plugin's path");
     }
 
@@ -6861,19 +6863,19 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
     const std::string pluginSource = withoutComments(readFile("src/core/ScriptPluginPath.cpp"));
     CHECK_MSG(!pluginSource.empty(), "src/core/ScriptPluginPath.cpp is read");
     static const Phase legs[] = {
-        {"std::string ScriptPluginPath() {", "the function, in namespace Supersonic and not in an anonymous one"},
+        {"std::filesystem::path ScriptPluginPath() {", "the function, in namespace Supersonic and not in an anonymous one"},
         {"#if defined(_WIN32) constexpr const char* name = \"GameScripts.dll\"; #elif defined(__APPLE__) constexpr const char* name = \"GameScripts.dylib\"; #else constexpr const char* name = \"GameScripts.so\"; #endif",
          "the plugin's name on each platform (the lines this platform does not compile are read here)"},
         {"const std::filesystem::path exePath = ExecutablePath();", "the running executable"},
-        {"const std::filesystem::path beside = exePath.parent_path() / name; if (std::filesystem::exists(beside, ec)) return beside.string();", "beside it, first"},
+        {"const std::filesystem::path beside = exePath.parent_path() / name; if (std::filesystem::exists(beside, ec)) return beside;", "beside it, first"},
         {"for (const char* config : {\"build/Release/\", \"build/Debug/\"}) {", "then Release, then Debug, under the working directory"},
-        {"if (std::filesystem::exists(candidate, ec)) return candidate;", "the first that exists"},
+        {"const std::filesystem::path candidate = std::filesystem::path(config) / name; if (std::filesystem::exists(candidate, ec)) return candidate;", "the first that exists"},
         {"return name;", "and the bare name last"},
     };
     std::string legsFound;
     CHECK_MSG(phasesInOrder(pluginSource, 0, std::vector<Phase>(std::begin(legs), std::end(legs)), legsFound), "ScriptPluginPath's legs are in the order they were\n" + legsFound);
     const std::string pluginHeader = withoutComments(readFile("src/core/ScriptPluginPath.hpp"));
-    CHECK_MSG(pluginHeader.find("std::string ScriptPluginPath();") != std::string::npos, "and the header declares it");
+    CHECK_MSG(pluginHeader.find("std::filesystem::path ScriptPluginPath();") != std::string::npos, "and the header declares it");
 }
 
 void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
@@ -6893,7 +6895,8 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
         {"if (m_manifest.isGame) { const AssetRootChoice anchored = AnchorAssetRoot();", "a game anchors its asset root"},
         {"GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight); m_driver.SetVirtualView(", "the virtual view's size"},
         {"Input::LoadDefaultBindings();", "the default bindings, before any layer binds its own"},
-        {"ScriptEngine::RegisterBuiltInScripts(); if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(ScriptPluginPath());", "the built-in scripts, then the plugin IN PLACE at the shared path (not again by a host beside one that has its scripts in the registry)"},
+        {"ScriptEngine::RegisterBuiltInScripts(); const std::filesystem::path plugin = ScriptPluginPath(); if (!GameRuntime::WantsScriptPlugin(m_manifest)) GameRuntime::WarnOfAPluginNotLoaded(plugin); "
+         "else if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(plugin);", "the built-in scripts, then the plugin IN PLACE at the shared path (not again by a host beside one that has its scripts in the registry)"},
         {"Input::IgnoreLiveDevices(true); Input::SetWindowFocused(false);", "answer as a hidden window does: no live devices, no focus"},
         {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
         {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
@@ -7233,7 +7236,7 @@ bool pluginBesideTheTest() {
 // `NOT CHECKED` line and no checks of its own), so they are NOT in the exact driver-only count; testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where
 // it could, and that the list still names both.
 int g_pluginCasesRun = 0;
-constexpr int kPluginCases = 4;
+constexpr int kPluginCases = 5;
 
 constexpr const char* kMainScenePin = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0";
 
@@ -9009,6 +9012,51 @@ void testAScriptOnASwitchedOffEntityNobodyRegisteredIsNotRefusedEither() {
     restHeadlessProcess();
 }
 
+// --fail-on-ensure (S29): a failed ENSURE fails a headless run only when asked to. The harness counts a failed ENSURE as a failure of this suite, so the case
+// installs a handler of its own while it provokes one.
+struct EnsureFromUpdate final : EngineLayer {
+    const char* Name() const override { return "EnsureFromUpdate"; }
+    void OnUpdate(entt::registry&, float) override { (void)SUPERSONIC_ENSURE(!"provoked by the suite"); }
+};
+
+// A packaged game loads the script plugin only when its manifest asks (S30). The refusal of a scene whose scripts are not registered says which key is missing, plugin
+// beside the test or not; with the key the same game runs its plugin's scripts.
+void testAGameLoadsTheScriptPluginOnlyWhenItsManifestAsks() {
+    GameManifest game = editorManifest();
+    game.isGame = true;
+    game.title = "script plugin";
+    constexpr const char* kWalk = "assets/scenes/RandomWalk.scene";
+    const HeadlessOutcome refused = runHeadlessCapturing(headlessOptions(kWalk, 5), {}, &game);
+    CHECK_MSG(refused.code == 2 && refused.err.find("No script named '") != std::string::npos, "a game that does not ask runs no plugin script, and is refused: " + refused.err);
+    CHECK_MSG(refused.err.find("\"ScriptPlugin\": true") != std::string::npos, "and is told what its game.manifest needs: " + refused.err);
+
+    if (!pluginBesideTheTest()) {
+        ::test::notChecked("a game asking for the plugin needs GameScripts beside the test binary");
+        return;
+    }
+    ++g_pluginCasesRun;
+    game.scriptPlugin = true;
+    const HeadlessOutcome ran = runHeadlessCapturing(headlessOptions(kWalk, 5), {}, &game);
+    CHECK_MSG(ran.code == 0 && ran.out.find("result=ok") != std::string::npos, "a game that asks loads it and runs: " + ran.err);
+}
+
+void testAFailedEnsureFailsAHeadlessRunOnlyWhenAskedTo() {
+    const Assert::Handler harness = Assert::SetHandler([](const Assert::Failure&) {});
+    const HeadlessAttach failing = [](SimulationHost& host) { host.PushLayer(std::make_unique<EnsureFromUpdate>()); };
+    LaunchOptions options = headlessOptions(kMainScene, 5);
+    const HeadlessOutcome tolerant = runHeadlessCapturing(options, failing);
+    CHECK_MSG(tolerant.code == 0, "without the flag a failed ensure changes no exit status: " + tolerant.err);
+    options.failOnEnsure = true;
+    const HeadlessOutcome strict = runHeadlessCapturing(options, failing);
+    CHECK_EQ(strict.code, 1);
+    CHECK_MSG(strict.out.find("result=ok") != std::string::npos, "the result line keeps its words: " + strict.out);
+    CHECK_MSG(strict.err.find("--fail-on-ensure") != std::string::npos, "and stderr says why: " + strict.err);
+    // Only a rise during the run counts: the failures of the runs before do not fail this one.
+    const HeadlessOutcome clean = runHeadlessCapturing(options);
+    CHECK_MSG(clean.code == 0, "a run with no failure is not failed: " + clean.err);
+    Assert::SetHandler(harness);
+}
+
 void testAStepThatTheParserWouldRefuseIsRefusedByTheHost() {
     // A caller that builds LaunchOptions without the parser gets the parser's rule from the host: a step that is set is in (0, 1] seconds, and 0 is "none given" (1/60). An
     // infinite step is fed to a frame as 0 s (RunFrame says so), so no tick ever runs: with a replay and no --frames the run never ends, and nothing is paused for the stall guard
@@ -9820,6 +9868,8 @@ static void runTests() {
     testTheHullColliderLoadsTheSameHeadless();
     testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost();
     testASolverRateSetInsideATickAppliesFromTheNextTickWhateverTheFrameHolds();
+    testAFailedEnsureFailsAHeadlessRunOnlyWhenAskedTo();
+    testAGameLoadsTheScriptPluginOnlyWhenItsManifestAsks();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
@@ -9883,4 +9933,7 @@ static void runTests() {
 // loads the plugin again) needs the plugin, so it is three more checks where there is one: 4149, and 4111 without.
 // S26 round 2's review pass: the case that runs a real host through six stall histories (refused ticks, frames of other lengths, bursts) against the unstalled run: MainScene's hash at every tick equal, H3 and H1
 // measured as the limits they are (75 checks, none needing the plugin): 4186 with no plugin beside the binary and 4224 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
-TEST_MAIN("test_simdriver", 4186)
+// S29: the case that shows --fail-on-ensure failing a headless run only when asked (5 checks): 4191 with no plugin beside the binary and 4229 where there is one.
+// S30: a game asking for the script plugin (two checks that need no plugin, and one more, a fifth plugin case, where there is one): 4194 with no plugin beside the binary (measured by copying the
+// binary to a folder of its own) and 4232 where there is one, and the floor is the first.
+TEST_MAIN("test_simdriver", 4194)

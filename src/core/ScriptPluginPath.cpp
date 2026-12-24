@@ -7,10 +7,11 @@
 namespace Supersonic {
 
 // MOVED out of the anonymous namespace of SupersonicApp.cpp (HU17, C5), where it was `scriptPluginPath()`, with its comments and no other change
-// than the name and the namespace: the body below is the old body, statement for statement.
+// than the name and the namespace. S30 then made it return a std::filesystem::path instead of a narrow string: the same search, the same order, and
+// no conversion through the ANSI code page on the way to the loader.
 //
 // The script plugin lives next to the executable, so this works both from a build tree and from a packaged folder.
-std::string ScriptPluginPath() {
+std::filesystem::path ScriptPluginPath() {
 #if defined(_WIN32)
     constexpr const char* name = "GameScripts.dll";
 #elif defined(__APPLE__)
@@ -27,12 +28,12 @@ std::string ScriptPluginPath() {
     const std::filesystem::path exePath = ExecutablePath();
     if (!exePath.empty()) {
         const std::filesystem::path beside = exePath.parent_path() / name;
-        if (std::filesystem::exists(beside, ec)) return beside.string();
+        if (std::filesystem::exists(beside, ec)) return beside;
     }
 
     // Then the usual build trees, relative to the working directory.
     for (const char* config : {"build/Release/", "build/Debug/"}) {
-        const std::string candidate = std::string(config) + name;
+        const std::filesystem::path candidate = std::filesystem::path(config) / name;
         if (std::filesystem::exists(candidate, ec)) return candidate;
     }
     return name;

@@ -1,4 +1,5 @@
 #include "core/HeadlessRun.hpp"
+#include "core/Assert.hpp"
 
 #include "core/Application.hpp"
 #include "core/LaunchOptions.hpp"
@@ -110,8 +111,12 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
             return 2;
         }
 
+        // --fail-on-ensure counts the failures of this run alone: the count is the process's and starts where it is.
+        const std::uint64_t ensuresBefore = Assert::FailureCount();
+
         // The player's folder for this run, before the first layer attaches and resolves it. Idempotent.
         options.ApplyUserDataRoot();
+        options.ApplyLogLevels();
         SimulationHost host(options, manifest);
         if (attach) attach(host);
 
@@ -168,6 +173,10 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
                 << (framesGiven ? "the " + std::to_string(options.maxFrames) + " frames it was asked for"
                                 : "the recording's last tick, " + std::to_string(facts.recordedTicks))
                 << "; nobody is watching, so that is not a pass" << std::endl;
+        }
+        if (const std::uint64_t failed = Assert::FailureCount() - ensuresBefore; options.failOnEnsure && failed > 0) {
+            err << "[Headless] " << failed << " ensure(s) failed; failing the run (--fail-on-ensure)" << std::endl;
+            return 1;
         }
         return HeadlessExitCode(result);
     } catch (const HeadlessRefusal& refusal) {

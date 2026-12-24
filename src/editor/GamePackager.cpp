@@ -363,6 +363,10 @@ Group planNotices(const fs::path& root, const fs::path& named) {
 
 } // namespace
 
+bool GamePackager::IsScriptPlugin(const std::filesystem::path& library) {
+    return library.stem() == "GameScripts";
+}
+
 PackageReport GamePackager::Package(const PackageOptions& options) {
     PackageReport report;
     std::error_code ec;
@@ -514,6 +518,8 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         manifest.fullscreen = options.fullscreen;
         manifest.inputMap = manifestInputMap;
         manifest.fontTable = manifestFontTable;
+        // A packaged game loads the script plugin only when its manifest asks (S30), so the packager asks when it ships one.
+        manifest.scriptPlugin = std::any_of(libraries.begin(), libraries.end(), [](const fs::path& library) { return IsScriptPlugin(library); });
         manifestText = GameRuntime::Serialize(manifest);
     }
 

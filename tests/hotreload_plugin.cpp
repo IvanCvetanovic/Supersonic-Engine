@@ -9,6 +9,9 @@
 //                   plugin of the last revision does. The case the major bump exists for.
 //   KIND_NO_MINOR   built against 14 and written by hand, with the version export and no minor.
 //   KIND_NEWER      built against a header with a minor this engine does not have (14.99).
+//   KIND_SWAP_A     the two halves of a swap (S30). Both register HotReloadSwapScript: A counts 1 into the script's state each pass, puts the count in position.x
+//   KIND_SWAP_B     and 1 in position.y; B counts 100 and puts 2 in y. So a pass says which build ran and whether the state crossed the swap. Only A registers
+//                   HotReloadGoneScript.
 //
 // They include nothing but the ABI header, as a plugin does: the engine's include tree is not
 // what a plugin may depend on.
@@ -19,6 +22,8 @@
 #define KIND_OLD 1
 #define KIND_NO_MINOR 2
 #define KIND_NEWER 3
+#define KIND_SWAP_A 4
+#define KIND_SWAP_B 5
 
 #ifndef SUPERSONIC_TEST_PLUGIN_KIND
 #error "SUPERSONIC_TEST_PLUGIN_KIND says which plugin this is"
@@ -42,9 +47,28 @@ void probeScript(SupersonicScriptContext* ctx) {
     ctx->log->message(ctx->log->opaque, SUPERSONIC_SCRIPT_LOG_INFO, "hotreload probe ran");
 }
 
+#if SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_A || SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_B
+
+#if SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_A
+constexpr float kSwapStep = 1.0f;
+constexpr float kSwapMark = 1.0f;
+#else
+constexpr float kSwapStep = 100.0f;
+constexpr float kSwapMark = 2.0f;
+#endif
+
+void swapScript(SupersonicScriptContext* ctx) {
+    const float n = ctx->data->getState(ctx->data->opaque, ctx->entityId, "n", 0.0f) + kSwapStep;
+    ctx->data->setState(ctx->data->opaque, ctx->entityId, "n", n);
+    ctx->position[0] = n;
+    ctx->position[1] = kSwapMark;
+}
+
+#endif
+
 } // namespace
 
-#if SUPERSONIC_TEST_PLUGIN_KIND == KIND_GOOD
+#if SUPERSONIC_TEST_PLUGIN_KIND == KIND_GOOD || SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_A || SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_B
 
 SUPERSONIC_SCRIPT_PLUGIN_EXPORTS
 
@@ -71,4 +95,10 @@ extern "C" SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(Superson
     if (!host || !host->registerScript) return;
     g_hostMinor = host->apiMinor;
     host->registerScript(host->opaque, "HotReloadProbeScript", &probeScript);
+#if SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_A || SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_B
+    host->registerScript(host->opaque, "HotReloadSwapScript", &swapScript);
+#endif
+#if SUPERSONIC_TEST_PLUGIN_KIND == KIND_SWAP_A
+    host->registerScript(host->opaque, "HotReloadGoneScript", &probeScript);
+#endif
 }

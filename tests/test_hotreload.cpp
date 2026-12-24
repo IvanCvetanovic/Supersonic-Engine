@@ -22,6 +22,7 @@
 // mapping").
 
 #include "TestHarness.hpp"
+#include "core/AssetDatabase.hpp"
 #include "core/Components.hpp"
 #include "core/HotReloadEngine.hpp"
 #include "core/Log.hpp"
@@ -43,6 +44,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 using namespace Supersonic;
@@ -325,6 +327,112 @@ size_t hotReloadErrors(std::initializer_list<const char*> needles) {
 }
 
 } // namespace
+
+static void testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap() {
+    // THE SUCCESSFUL SWAP (S30): the whole point of hot reload, and no case held it. The plugin is rebuilt (here: replaced by the other half of the swap) while the
+    // engine runs, the second load is the one the scripts run in, what a script kept in its state is still there, the copy the old module was opened from is gone, and
+    // a script the new build no longer has is said to be missing once.
+    const std::string plugin = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_SWAP_A, "round_trip_plugin.so");
+    const std::string next = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_SWAP_B, "round_trip_next.so");
+    CHECK_MSG(!plugin.empty() && !next.empty(), "the test plugins were built and can be copied");
+    if (plugin.empty() || next.empty()) return;
+
+    const auto goneWarnings = [] {
+        size_t found = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level == Log::Level::Warning && mentions(entry.message, "No script named 'HotReloadGoneScript'")) ++found;
+        }
+        return found;
+    };
+    const auto copiesOfThePlugin = [&]() {
+        size_t found = 0;
+        std::error_code error;
+        for (const auto& entry : fs::directory_iterator(fs::path(plugin).parent_path(), error)) {
+            if (entry.path().filename().string().rfind("round_trip_plugin.loaded", 0) == 0) ++found;
+        }
+        return found;
+    };
+
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    CHECK_MSG(engine.IsLoaded() && engine.GetReloadCount() == 1, "the first half loads: " + engine.GetStatus());
+
+    entt::registry registry;
+    const entt::entity counter = registry.create();
+    registry.emplace<TransformComponent>(counter);
+    registry.emplace<ScriptComponent>(counter).scriptName = "HotReloadSwapScript";
+    const entt::entity leftBehind = registry.create();
+    registry.emplace<TransformComponent>(leftBehind);
+    registry.emplace<ScriptComponent>(leftBehind).scriptName = "HotReloadGoneScript";
+
+    for (int pass = 0; pass < 3; ++pass) ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.x == 3.0f, "three passes of the first build counted to three");
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.y == 1.0f, "and it is the first build");
+    const size_t warnedBefore = goneWarnings();
+
+    std::error_code ec;
+    fs::copy_file(next, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test can overwrite the watched file");
+    fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    for (int frame = 0; frame < 50 && engine.GetReloadCount() < 2; ++frame) engine.Poll();
+    CHECK_MSG(engine.GetReloadCount() == 2, "the changed file was loaded: " + engine.GetStatus());
+    // The line that says a change was seen names the file as it is written, without the quotes a std::filesystem::path streams itself in.
+    CHECK_MSG(hotReloadLines(Log::Level::Info, {("Detected change in " + plugin + "; reloading.").c_str()}) == 1, "the change is said once, naming the file plainly");
+
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.x == 103.0f, "the second build runs and found the first's three in the state");
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.y == 2.0f, "and it is the second build");
+    CHECK_MSG(copiesOfThePlugin() == 1, "one copy is left, the live one: the old module's went with it (found " + std::to_string(copiesOfThePlugin()) + ")");
+
+    for (int pass = 0; pass < 2; ++pass) ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(goneWarnings() == warnedBefore + 1, "the script the new build lacks is said to be missing once (" + std::to_string(goneWarnings() - warnedBefore) + " warnings)");
+}
+
+// PLUGIN IDENTITY (S30): every load says which file was opened by its bytes, so two machines, or a recording and its replay, can be held against each other.
+static std::string identityOf(const fs::path& file) {
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(AssetDatabase::HashFile(file.string())));
+    return ", " + std::to_string(fs::file_size(file)) + " bytes, fnv1a " + hex + ".";
+}
+
+static void testEveryLoadSaysWhichFileWasOpenedByItsBytes() {
+    const std::string plugin = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_GOOD, "identity_plugin.so");
+    const std::string asLoaded = identityOf(plugin);
+    CHECK_MSG(AssetDatabase::HashFileAt(plugin) == AssetDatabase::HashFile(plugin) && AssetDatabase::HashFileAt(plugin) != 0, "the path and the string hash the same bytes");
+    CHECK_MSG(AssetDatabase::HashFileAt(scratch() / "no_such_plugin.so") == 0, "a file that cannot be read hashes to nothing");
+
+    Log::Clear();
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(plugin);
+        CHECK_MSG(engine.IsLoaded(), engine.GetStatus());
+        // The copy is what was opened, its bytes are the plugin's, and the line names the plugin: a copy's name carries the process's number, which would differ run to run.
+        const std::string named = "plugin identity: identity_plugin.so" + asLoaded;
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {named.c_str()}) == 1, "one identity line for the copied load: " + named);
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {"loaded identity_plugin.so with "}) == 1, "beside the line that was there before, unchanged");
+
+        // Other bytes, another line.
+        std::error_code ec;
+        fs::copy_file(SUPERSONIC_TEST_PLUGIN_SWAP_B, plugin, fs::copy_options::overwrite_existing, ec);
+        const std::string rebuilt = identityOf(plugin);
+        CHECK_MSG(!ec && rebuilt != asLoaded && engine.ReloadNow(), "a rebuilt plugin loads: " + engine.GetStatus());
+        const std::string again = "plugin identity: identity_plugin.so" + rebuilt;
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {again.c_str()}) == 1, "and says its own bytes: " + again);
+    }
+
+    Log::Clear();
+    {
+        HotReloadEngine engine;
+        CHECK_MSG(engine.LoadInPlace(plugin), engine.GetStatus());
+        const std::string line = "plugin identity: identity_plugin.so" + identityOf(plugin);
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {line.c_str()}) == 1, "the plugin opened in place says the same: " + line);
+    }
+
+    // What a replay that diverged is told when the plugin was loaded again while it ran.
+    CHECK_MSG(PluginReloadNote(0).empty(), "nothing to say when it was not");
+    CHECK(PluginReloadNote(1) == "Note: the script plugin was reloaded 1 time(s) during this run, so the scripts that ran may not be the ones recorded.");
+    CHECK(PluginReloadNote(3) == "Note: the script plugin was reloaded 3 time(s) during this run, so the scripts that ran may not be the ones recorded.");
+}
 
 static void testAPluginRefusedAtLaunchIsReportedInTheLogOnce() {
     // THE PATH EVERY USER WITH A PRE-14 GameScripts TAKES AFTER THE BUMP. The refusal used to be
@@ -627,11 +735,132 @@ static void testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened() {
     }
 }
 
+static void testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly() {
+    // S30: the plugin's path stays a std::filesystem::path to the loader (LoadLibraryW on Windows, where a narrow string could not name such a folder at all).
+    // On Linux a path is bytes and this passed before: it is the guard, and the Windows run is what it is for.
+    const fs::path folder = scratch() / fs::path(u8"plug-\u00e9\u0142-\u3042");
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const fs::path plugin = folder / "GameScripts.so";
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin can be copied into the folder: " + ec.message());
+    if (ec) return;
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(plugin);
+        CHECK_MSG(engine.IsLoaded(), "it loads from its shadow copy: " + engine.GetStatus());
+        CHECK_MSG(engine.GetPluginPath() == plugin, "and the path it watches is the one given");
+    }
+    {
+        HotReloadEngine engine;
+        CHECK_MSG(engine.LoadInPlace(plugin), "and in place: " + engine.GetStatus());
+    }
+    fs::remove(plugin, ec);
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    const std::u8string spelled = plugin.u8string();
+    CHECK_MSG(engine.GetStatus() == "plugin not present (" + std::string(spelled.begin(), spelled.end()) + "); built-in scripts only",
+              "a missing one is named as it is written, in UTF-8 and without quotes: " + engine.GetStatus());
+    fs::remove_all(folder, ec);
+}
+
+// --- the names of the copies, and the sweep of the ones a dead process left (S30) -------------------------------------------------
+
+static void testOnlyACopyNameOfThisPluginIsReadAsOne() {
+    struct Case {
+        const char* file;
+        bool copy;
+        unsigned long long pid; // 0: the old form, which names no process
+        bool staged;
+    };
+    const Case cases[] = {
+        {"GameScripts.loaded42-1.so", true, 42, false},
+        {"GameScripts.loaded42-17.so.staged", true, 42, true},
+        {"GameScripts.loaded3.so", true, 0, false},          // the old form: a serial alone
+        {"GameScripts.loaded3.so.staged", true, 0, true},
+        {"GameScripts.so", false, 0, false},                 // the plugin itself
+        {"GameScripts.so.staged", false, 0, false},
+        {"GameScripts.loadedx.so", false, 0, false},         // near misses, each a file somebody else's
+        {"GameScripts.loaded.so", false, 0, false},
+        {"GameScripts.loaded42-.so", false, 0, false},
+        {"GameScripts.loaded-1.so", false, 0, false},
+        {"GameScripts.loaded42-1-2.so", false, 0, false},
+        {"GameScripts.loaded42-1.dll", false, 0, false},
+        {"GameScripts.loaded42-1.so.bak", false, 0, false},
+        {"other.loaded1.so", false, 0, false},
+        {"MyGameScripts.loaded1.so", false, 0, false},
+        {"GameScripts.loaded99999999999999999999999-1.so", false, 0, false}, // no process has a number that long
+    };
+    for (const Case& c : cases) {
+        unsigned long long pid = 12345;
+        bool staged = !c.staged;
+        const bool copy = HotReloadEngine::ParseShadowName(c.file, "GameScripts", ".so", pid, staged);
+        CHECK_MSG(copy == c.copy, std::string(c.file) + " read as " + (copy ? "a copy" : "not a copy"));
+        if (copy && c.copy) CHECK_MSG(pid == c.pid && staged == c.staged, std::string(c.file) + ": pid " + std::to_string(pid) + (staged ? ", staged" : ""));
+    }
+}
+
+static unsigned long long thisProcess() {
+#if defined(_WIN32)
+    return static_cast<unsigned long long>(GetCurrentProcessId());
+#else
+    return static_cast<unsigned long long>(getpid());
+#endif
+}
+
+static void testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse() {
+    const fs::path folder = freshFolder("sweep");
+    const fs::path plugin = folder / "GameScripts.so";
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    if (ec) return;
+    // No process is numbered above 4,194,304 on Linux (PID_MAX_LIMIT), and none this large on Windows in practice.
+    const std::string dead = "4194999";
+    const std::string mine = std::to_string(thisProcess());
+    std::vector<std::string> swept = {"GameScripts.loaded" + dead + "-1.so", "GameScripts.loaded" + dead + "-2.so.staged", "GameScripts.loaded7.so",
+                                      "GameScripts.loaded8.so.staged"};
+    std::vector<std::string> kept = {"GameScripts.loaded" + mine + "-99.so", "GameScripts.loadedx.so", "other.loaded1.so"};
+#if !defined(_WIN32)
+    kept.push_back("GameScripts.loaded1-5.so"); // process 1 is alive (and somebody else's: kill answers EPERM to an unprivileged process)
+#endif
+    for (const std::string& name : swept) std::ofstream(folder / name).put('x');
+    for (const std::string& name : kept) std::ofstream(folder / name).put('x');
+
+    {
+        HotReloadEngine engine;
+        engine.LoadInPlace(plugin);
+        for (const std::string& name : swept) CHECK_MSG(fs::exists(folder / name), "a load in place writes and DELETES NOTHING: " + name);
+    }
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(plugin);
+        CHECK_MSG(engine.IsLoaded(), "it loads: " + engine.GetStatus());
+        for (const std::string& name : swept) CHECK_MSG(!fs::exists(folder / name), "left by a process that is gone, so deleted: " + name);
+        for (const std::string& name : kept) CHECK_MSG(fs::exists(folder / name), "not this plugin's dead copy, so kept: " + name);
+        // The engine's own copy names this process, so another process's sweep keeps it while this one runs.
+        size_t live = 0;
+        for (const std::string& name : namesIn(folder)) {
+            unsigned long long pid = 0;
+            bool staged = false;
+            if (HotReloadEngine::ParseShadowName(name, "GameScripts", ".so", pid, staged) && pid == thisProcess() && name != kept.front()) ++live;
+        }
+        CHECK_MSG(live == 1, "the live copy is named for this process");
+    }
+    std::vector<std::string> left = kept;
+    left.push_back("GameScripts.so");
+    std::sort(left.begin(), left.end());
+    CHECK_MSG(namesIn(folder) == left, "and the engine's own copy went with it: nothing but the plugin and what was kept is left");
+}
+
 static void runTests() {
     testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
     testAPluginWithoutAMinorOrWithANewerOneIsRefused();
     testAPluginOfThisVersionLoadsAndItsScriptSeesTheLayoutItWasBuiltWith();
+    testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap();
+    testEveryLoadSaysWhichFileWasOpenedByItsBytes();
     testARefusedReloadLeavesTheRunningPluginAlone();
     testABrokenPluginIsTriedOnceAndNotEveryOtherFrame();
     testABrokenPluginThatChangesIsTriedAgain();
@@ -643,8 +872,11 @@ static void runTests() {
     testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath();
     testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot();
     testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
+    testAPluginInAFolderWithLettersOutsideAsciiLoadsAndIsNamedPlainly();
+    testOnlyACopyNameOfThisPluginIsReadAsOne();
+    testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse();
 }
 
-// The floor is the count (116, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
+// The floor is the count (180, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
 // of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 116)
+TEST_MAIN("test_hotreload", 180)

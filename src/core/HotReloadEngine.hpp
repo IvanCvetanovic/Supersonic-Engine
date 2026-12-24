@@ -10,6 +10,9 @@
 
 namespace Supersonic {
 
+// What a replay that diverged is told when the plugin was loaded `reloads` times after the run started: empty for none.
+std::string PluginReloadNote(uint32_t reloads);
+
 // Watches a native script plugin and reloads it when it changes on disk.
 //
 // The previous implementation had an empty CheckForScriptUpdates body, no file
@@ -25,20 +28,19 @@ public:
 
     // Sets the plugin to watch. Attempts an immediate load; a missing plugin is
     // not an error, the engine simply runs with built-in scripts only.
-    void WatchPlugin(const std::string& pluginPath);
+    void WatchPlugin(const std::filesystem::path& pluginPath);
 
     // Loads the plugin FROM ITS OWN PATH, for a run that has no window and no one rebuilding the plugin (HU17, C6: the headless host). WatchPlugin
-    // copies it to `<stem>.loaded<serial><ext>` beside it, staged as `<shadow>.staged`, under a serial that is unique only inside ONE process, and
-    // deletes the copy at unload: two headless processes started together beside one plugin (a soak run, `ctest -j`, a server) write the same two
-    // file names and the first to exit deletes the other's, and a read-only plugin folder cannot load at all. The copy exists so that a build can
-    // relink the original while a copy is mapped, which matters on Windows and not for a run nobody rebuilds under.
+    // copies it to `<stem>.loaded<pid>-<serial><ext>` beside it (staged as `<shadow>.staged`), deletes the copy at unload, and first sweeps the copies
+    // that processes which are gone left there: a run that uses it writes into the plugin's folder, and a read-only one cannot load at all. The copy
+    // exists so that a build can relink the original while a copy is mapped, which matters on Windows and not for a run nobody rebuilds under.
     //
     // This opens the plugin from the path it is given, runs the SAME ABI gate on what dlopen answers (CheckPlugin, through the same function the copying
     // path calls after its copy), registers its scripts the same way, WRITES NOTHING AND DELETES NOTHING, and NEVER WATCHES: Poll does nothing after it,
     // since reloading is the copy this path exists to avoid. On Windows the loaded DLL stays locked for the run, which a headless run accepts. A plugin that
     // is not there is not an error (built-in scripts only, logged); a plugin the gate refuses is logged as an error, once, and is a permanent failure.
     // True when the plugin is loaded.
-    bool LoadInPlace(const std::string& pluginPath);
+    bool LoadInPlace(const std::filesystem::path& pluginPath);
 
     // Cheap: stats the file and reloads only when the write time moved. Call
     // once per frame.
@@ -46,7 +48,7 @@ public:
 
     bool IsLoaded() const { return m_library != nullptr; }
     const std::string& GetStatus() const { return m_status; }
-    const std::string& GetPluginPath() const { return m_pluginPath; }
+    const std::filesystem::path& GetPluginPath() const { return m_pluginPath; }
     uint32_t GetReloadCount() const { return m_reloadCount; }
 
     // How many times a load has been ATTEMPTED, successful or not. A failed attempt
@@ -57,6 +59,11 @@ public:
     // Forces a reload attempt regardless of timestamps. Returns false when the
     // attempt failed; a locked file is retryable and Poll will try again.
     bool ReloadNow();
+
+    // Whether `filename` is a copy of the plugin `<stem><ext>` that an engine made (or was making: `.staged`), and of which process. A copy is
+    // `<stem>.loaded<pid>-<serial><ext>`; the older form `<stem>.loaded<serial><ext>` names no process and gives pid 0. Anything else is not a copy, and the sweep
+    // that asks this leaves it alone.
+    static bool ParseShadowName(const std::string& filename, const std::string& stem, const std::string& ext, unsigned long long& pid, bool& staged);
 
     // Whether a plugin may be loaded, from what its exports said, and if not why: the whole
     // of the version gate as a pure function, so a suite can hold it to every case without
@@ -110,7 +117,10 @@ private:
     // first), and is deleted when its module is.
     std::filesystem::path shadowPathFor(uint32_t serial) const;
 
-    std::string m_pluginPath;
+    // Deletes the copies of this plugin that processes which are gone left beside it (ParseShadowName says what a copy is).
+    void sweepCopies() const;
+
+    std::filesystem::path m_pluginPath;
     std::string m_status{"no plugin configured"};
 
     void* m_library{nullptr};

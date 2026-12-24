@@ -352,6 +352,38 @@ static void testScratchHotReloadCopiesAreNotShipped() {
     cleanup();
 }
 
+// A packaged game loads the script plugin only when its manifest asks (S30), so the packager asks when it ships one, and an editor-packaged game keeps its scripts.
+static void testAPackagedGameAsksForTheScriptPluginItShips() {
+    CHECK(GamePackager::IsScriptPlugin("GameScripts.so") && GamePackager::IsScriptPlugin("GameScripts.dll") && GamePackager::IsScriptPlugin("x/GameScripts.dylib"));
+    CHECK_MSG(!GamePackager::IsScriptPlugin("GameScripts.loaded41-1.so") && !GamePackager::IsScriptPlugin("MyGameScripts.so") &&
+                  !GamePackager::IsScriptPlugin("libgame.so"),
+              "only the plugin itself: not a copy of it, not another library");
+
+    cleanup();
+    std::error_code ec;
+    const fs::path exeDir = fs::path(ExecutablePath()).parent_path();
+    // A plugin under another platform's extension: the engine does not load it, so no suite running beside this one is disturbed.
+#if defined(_WIN32)
+    const fs::path probe = exeDir / "GameScripts.dylib";
+#else
+    const fs::path probe = exeDir / "GameScripts.dll";
+#endif
+    bool realOneBeside = false;
+    for (const char* name : {"GameScripts.so", "GameScripts.dll", "GameScripts.dylib"}) realOneBeside = realOneBeside || fs::exists(exeDir / name, ec);
+
+    const auto without = GamePackager::PackageStandaloneGame((scratchRoot() / "NoPlugin").string(), "assets/scenes/MainScene.scene");
+    CHECK_MSG(without.ok, without.message);
+    CHECK_MSG(GameRuntime::Parse(readFile(scratchRoot() / "NoPlugin" / GameRuntime::kManifestFilename)).scriptPlugin == realOneBeside,
+              std::string("the key is written exactly when a plugin is shipped (one beside the test already: ") + (realOneBeside ? "yes" : "no") + ")");
+
+    { std::ofstream file(probe, std::ios::binary); file << "probe"; }
+    const auto with = GamePackager::PackageStandaloneGame((scratchRoot() / "WithPlugin").string(), "assets/scenes/MainScene.scene");
+    CHECK_MSG(with.ok, with.message);
+    CHECK_MSG(GameRuntime::Parse(readFile(scratchRoot() / "WithPlugin" / GameRuntime::kManifestFilename)).scriptPlugin, "a shipped plugin is asked for");
+    fs::remove(probe, ec);
+    cleanup();
+}
+
 // Textures extracted out of a .glb live in cache/, not assets/, because they
 // are generated. But a scene that uses one serialises a cache/gltf/... path
 // into its material, and the packaged game looks for exactly that path beside
@@ -1309,6 +1341,7 @@ static void runTests() {
     testRuntimeLibrariesAreCopied();
     testAFailedRuntimeLibraryCopyIsNotASuccess();
     testScratchHotReloadCopiesAreNotShipped();
+    testAPackagedGameAsksForTheScriptPluginItShips();
     testExtractedGlbTexturesAreShipped();
     testAPackageCarriesTheNotices();
     testAnExportHonoursItsExecutableAndLibraries();

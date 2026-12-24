@@ -6,6 +6,7 @@
 #include "platform/GamepadsWin32.hpp"
 #endif
 
+#include <cstdio>
 #include <cstring>
 
 #include <GLFW/glfw3.h>
@@ -190,7 +191,7 @@ bool GetSlot(int slot, GamepadState& out, GamepadInfo* info) {
         info->rumble = slotCanRumble(slot);
         const char* name = glfwGetGamepadName(jid);
         if (name == nullptr) name = glfwGetJoystickName(jid);
-        if (name != nullptr) std::strncpy(info->name, name, sizeof(info->name) - 1);
+        if (name != nullptr) std::snprintf(info->name, sizeof(info->name), "%s", name);   // cut to fit; std::strncpy is C4996 under MSVC /WX
     }
     return true;
 }
