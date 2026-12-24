@@ -2208,16 +2208,25 @@ void testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(DeviceFixture& f
     }
 }
 
-// HK5 step 4: the maps replaced while the renderer runs. A lamp's pass does not know the size of its map, so only the renderer forgetting what it had drawn makes the new images
-// hold the shadow; a replacement by the same sizes is nothing; one that fails keeps the old maps; and the sizes come from ShadowQualityControl, where 0 is the launch's.
+// HK5 step 4: the maps replaced while the renderer runs. A pass does not know the size of its map, so only the renderer forgetting what it had drawn makes the new images
+// hold the shadow; a replacement by the same sizes is nothing; one that fails keeps the old maps; and the sizes come from ShadowQualityControl, where 0 is the launch's. The sizes
+// are read off the images too (GetShadowImageShape), since a renderer that recorded a new size and kept drawing into the old image would pass every check of the numbers.
 void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
     if (f.device->UsesCompactSceneSet()) return;   // no lit surface
     const ShadowMapSizes small{64, 64, 64};
     FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
     VulkanRenderer& renderer = h.Renderer();
 
-    for (const LightType kind : {LightType::Point, LightType::Spot}) {
-        const std::string name = kind == LightType::Point ? "a point lamp" : "a spot lamp";
+    // The images at these sides: the sun's, the point lamps' cubes and the spot lamps' array.
+    const auto madeAt = [&](uint32_t sun, uint32_t lamps, const std::string& when) {
+        const VulkanRenderer::ShadowImageShape shape = renderer.GetShadowImageShape();
+        CHECK_MSG(shape.sunSide == sun && shape.cubeSide == lamps && shape.spotSide == lamps,
+                  when + ": the images are " + std::to_string(shape.sunSide) + ", " + std::to_string(shape.cubeSide) + " and " + std::to_string(shape.spotSide));
+    };
+    madeAt(64, 64, "at launch");
+
+    for (const LightType kind : {LightType::Directional, LightType::Point, LightType::Spot}) {
+        const std::string name = kind == LightType::Directional ? "the sun" : kind == LightType::Point ? "a point lamp" : "a spot lamp";
         h.ResetScene();
         entt::registry& registry = h.Registry();
         linearScene(registry);
@@ -2229,8 +2238,9 @@ void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
         matte.metallic = 0.0f;
         const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
         registry.get<RenderableComponent>(floorQuad).castsShadow = false;
-        // The cube-size test's slab and lamp: its shadow is x in [0.4, 1.6], y in [-0.6, 0.6].
-        const entt::entity slab = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.6f, 0.6f), matte);
+        // The cube-size test's slab and lamp: its shadow is x in [0.4, 1.6], y in [-0.6, 0.6]. The sun's cascades are far coarser than a lamp's map at 64, so its slab is wider
+        // and its shadow x in [0.31, 1.81], y in [-0.75, 0.75].
+        const entt::entity slab = addQuad(registry, glm::vec2(0.0f), glm::vec2(kind == LightType::Directional ? 1.5f : 0.6f, kind == LightType::Directional ? 1.5f : 0.6f), matte);
         registry.get<MeshComponent>(slab).primitiveType = "Cube";
         registry.get<TransformComponent>(slab).position.z = 2.0f;
         registry.get<TransformComponent>(slab).scale.z = 0.01f;
@@ -2238,11 +2248,12 @@ void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
         registry.emplace<TransformComponent>(lamp).position = glm::vec3(-1.0f, 0.0f, 4.0f);
         LightComponent& light = registry.emplace<LightComponent>(lamp);
         light.type = static_cast<int>(kind);
-        light.direction = glm::vec3(0.25f, 0.0f, -1.0f);   // a spot's aim; a point lamp has none
+        // A spot's aim; a point lamp has none. A sun's points at the sun, from the left, so that what stands 2 above the floor shadows 1.06 to the right of itself.
+        light.direction = kind == LightType::Directional ? glm::vec3(-0.53f, 0.0f, 1.0f) : glm::vec3(0.25f, 0.0f, -1.0f);
         light.innerAngle = 0.7f;
         light.outerAngle = 0.85f;
         light.color = glm::vec3(1.0f);
-        light.intensity = 40.0f;
+        light.intensity = kind == LightType::Directional ? 2.0f : 40.0f;
         light.range = 30.0f;
         light.castsShadow = true;
 
@@ -2265,6 +2276,7 @@ void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
         CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{128, 128, 128}));
         CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
         CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 128, 128}));
+        madeAt(128, 128, name + " at 128");
         held("at 128, replaced");
         CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{128, 128, 128}));
         CHECK_EQ(renderer.ShadowRebuilds(), before + 1);   // the same sizes are nothing
@@ -2278,9 +2290,11 @@ void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
         CHECK_MSG(captured.str().find("could not be replaced") != std::string::npos && captured.str().find("256") != std::string::npos, captured.str());
         CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
         CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 128, 128}));
+        madeAt(128, 128, name + " after a replacement that failed");
         held("after a replacement that failed");
 
         CHECK(renderer.ApplyShadowResolution(small));
+        madeAt(64, 64, name + " back at 64");
         held("back at 64");
     }
 
@@ -2296,6 +2310,7 @@ void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
     control.RequestMapSizes(128, 32);
     renderer.ApplyShadowQuality(control);
     CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 32, 32}) && control.CurrentSizes() == renderer.GetShadowMapSizes());
+    madeAt(128, 32, "what the control asked for");
     control.RequestMapSizes(0, 32);   // 0: the launch's
     renderer.ApplyShadowQuality(control);
     CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{64, 32, 32}));

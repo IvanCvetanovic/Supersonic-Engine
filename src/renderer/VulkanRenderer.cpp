@@ -124,7 +124,7 @@ ShadowMapSizes VulkanRenderer::GetShadowMapSizes() const {
 
 VulkanRenderer::ShadowImageShape VulkanRenderer::GetShadowImageShape() const {
     return ShadowImageShape{m_pointShadowMap->CasterCount(), m_pointShadowMap->GetResolution(), m_spotShadowMap->GetLayerCount(), m_spotShadowMap->GetResolution(),
-                            static_cast<uint32_t>(m_pointShadowMap->GetDescriptorInfos().size())};
+                            static_cast<uint32_t>(m_pointShadowMap->GetDescriptorInfos().size()), m_shadowMap->GetResolution()};
 }
 
 bool VulkanRenderer::ApplyShadowResolution(const ShadowMapSizes& sizes) {

@@ -111,14 +111,15 @@ public:
     bool ApplyShadowResolution(const ShadowMapSizes& sizes);
     // What a game asked of its shadows (core/ShadowQualityControl.hpp), taken at the top of a frame: new sizes, the cap on the sun's reach, and the sizes published back.
     void ApplyShadowQuality(ShadowQualityControl& control);
-    // What the lamps' maps are made as, now (HK8 step 4): the cubes there are and their side, the spot array's layers and their side. Not what was asked for: a budget of 0 keeps
-    // a minimum-size placeholder.
+    // What the maps are made as, now (HK8 step 4): the cubes there are and their side, the spot array's layers and their side, the sun's side. Not what was asked for: a budget of 0
+    // keeps a minimum-size placeholder. GetShadowMapSizes is the sizes recorded; this is read off the images themselves.
     struct ShadowImageShape {
         uint32_t cubes;
         uint32_t cubeSide;
         uint32_t spotLayers;
         uint32_t spotSide;
         uint32_t cubeDescriptors;   // the elements of the shader's cube array the descriptor writes cover: all of them, whatever the cubes
+        uint32_t sunSide;           // the sun's cascade array
     };
     ShadowImageShape GetShadowImageShape() const;
     // The scene block the last recorded frame was handed. test_gpupass reads it: a lane no committed shader reads yet (HK7's) is seen nowhere else.
