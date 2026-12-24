@@ -4358,6 +4358,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
         audio.rolloffFactor = 2.5f;
         audio.group = i == 3 ? std::string(R"(Odd "Name" \ Group)") : std::string("Music");
         audio.priority = static_cast<uint8_t>(200 + i);
+        audio.lowPassAtMaxHz = 300.0f + static_cast<float>(i);   // HK18
     }
     const ListenerSpace spaces[] = {ListenerSpace::Spatial3D, ListenerSpace::PlaneXY, ListenerSpace::PlaneXZ};
     for (int i = 0; i < 3; ++i) {
@@ -4394,6 +4395,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
             CHECK_NEAR(audio->rolloffFactor, 2.5f);
             CHECK_MSG(audio->group == (i == 3 ? std::string(R"(Odd "Name" \ Group)") : std::string("Music")), tag + " keeps its group: " + audio->group);
             CHECK_EQ(static_cast<int>(audio->priority), 200 + i);
+            CHECK_EQ(audio->lowPassAtMaxHz, 300.0f + static_cast<float>(i));
         } else if (tag.rfind("Listener", 0) == 0) {
             const int i = tag.back() - '0';
             const auto* listener = loaded.try_get<AudioListenerComponent>(entity);
@@ -4417,6 +4419,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
     audio.rolloffFactor = 3.0f;
     audio.group = "Ambient";
     audio.priority = 40;
+    audio.lowPassAtMaxHz = 750.0f;
     world.emplace<AudioListenerComponent>(original).space = ListenerSpace::PlaneXZ;
     const std::string prefab = "test_audio_fields_tmp.prefab";
     CHECK(PrefabSerializer::SavePrefab(world, original, prefab).ok);
@@ -4426,7 +4429,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
     CHECK_MSG(loadResult.ok && clone != entt::null, loadResult.message);
     if (clone != entt::null) {
         const auto* a = world.try_get<AudioSourceComponent>(clone);
-        CHECK_MSG(a != nullptr && a->spatialBlend == 0.5f && a->rolloff == AudioRolloff::Logarithmic && a->rolloffFactor == 3.0f && a->group == "Ambient" && a->priority == 40,
+        CHECK_MSG(a != nullptr && a->spatialBlend == 0.5f && a->rolloff == AudioRolloff::Logarithmic && a->rolloffFactor == 3.0f && a->group == "Ambient" && a->priority == 40 && a->lowPassAtMaxHz == 750.0f,
                   "a prefab instance keeps the new source fields");
         const auto* l = world.try_get<AudioListenerComponent>(clone);
         CHECK_MSG(l != nullptr && l->space == ListenerSpace::PlaneXZ, "and the listener's space");
@@ -4520,6 +4523,7 @@ static void testOldSceneWithoutNewKeysLoadsWithDefaults() {
         CHECK_MSG(audio.spatialBlend == 1.0f && audio.rolloff == AudioRolloff::Inverse && audio.rolloffFactor == 1.0f && audio.group == "Sfx" && audio.priority == 128,
                   "a source without the new keys is fully positional, inverse, factor 1, in Sfx, at priority 128");
         CHECK_MSG(audio.volume == 0.3f && !audio.isPlaying && !audio.loop && audio.maxDistance == 50.0f, "and keeps what it had");
+        CHECK_MSG(audio.lowPassAtMaxHz == 0.0f, "and is not muffled");
     }
     for (const auto entity : registry.view<AudioListenerComponent>()) {
         ++seen;
@@ -4530,7 +4534,7 @@ static void testOldSceneWithoutNewKeysLoadsWithDefaults() {
 
     // Written again it is the text it was: not one of the new keys appears for a default.
     const std::string again = SceneSerializer::SerializeToString(registry);
-    for (const char* key : {"SpatialBlend", "\"Rolloff\"", "RolloffFactor", "\"Group\"", "\"Priority\"", "\"Space\""}) {
+    for (const char* key : {"SpatialBlend", "\"Rolloff\"", "RolloffFactor", "\"Group\"", "\"Priority\"", "\"Space\"", "LowPassAtMaxHz"}) {
         CHECK_MSG(again.find(key) == std::string::npos, std::string("a default is not written: ") + key);
     }
 }
@@ -4572,8 +4576,10 @@ static void testRuntimeAudioStateIsNotSerialised() {
     audio.retryAfter = 0.2f;
     audio.voice = 7;
     audio.failedToLoad = true;
+    audio.lowPassDriven = true;
 
     const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("owPassDriven") == std::string::npos, "lowPassDriven is runtime state too");
     CHECK_MSG(text.find("finished_clip_name") == std::string::npos && text.find("inishedFile") == std::string::npos && text.find("etryAfter") == std::string::npos &&
                   text.find("\"Voice\"") == std::string::npos && text.find("ailedToLoad") == std::string::npos,
               "finishedFile, retryAfter, voice and failedToLoad are runtime state and are never written");
@@ -4584,7 +4590,7 @@ static void testRuntimeAudioStateIsNotSerialised() {
     for (const auto e : loaded.view<AudioSourceComponent>()) {
         const auto& a = loaded.get<AudioSourceComponent>(e);
         ++seen;
-        CHECK_MSG(a.finishedFile.empty() && a.retryAfter == 0.0f && a.voice == 0xFFFFFFFFu && !a.failedToLoad, "and a loaded source starts with none of it");
+        CHECK_MSG(a.finishedFile.empty() && a.retryAfter == 0.0f && a.voice == 0xFFFFFFFFu && !a.failedToLoad && !a.lowPassDriven, "and a loaded source starts with none of it");
     }
     CHECK_EQ(seen, 1);
 }

@@ -1793,6 +1793,49 @@ double rmsOf(const std::vector<float>& samples) {
 
 } // namespace
 
+static void testTheDistanceRuleClosesTheCutoffFromTheReferenceToTheMaximum() {
+    const AudioListenerPose listener;   // the origin, looking down -Z, in 3D
+    const auto cutoff = [&](float distance, float atMax, float blend = 1.0f, AudioRolloff rolloff = AudioRolloff::Inverse, float reference = 2.0f,
+                            float maximum = 40.0f) {
+        return AudioSystem::ComputeSpatial(listener, glm::vec3(distance, 0.0f, 0.0f), blend, rolloff, 1.0f, reference, maximum, atMax).lowPassHz;
+    };
+    const auto near = [](float got, double want) { return std::abs(static_cast<double>(got) - want) <= want * 1e-4; };
+    CHECK_EQ(cutoff(0.0f, 400.0f), 0.0f);
+    CHECK_EQ(cutoff(2.0f, 400.0f), 0.0f);
+    // Halfway between the reference and the maximum is halfway in OCTAVES: the geometric mean of the open cutoff and the authored one.
+    CHECK_MSG(near(cutoff(21.0f, 400.0f), 20000.0 * std::sqrt(400.0 / 20000.0)), "halfway: " + std::to_string(cutoff(21.0f, 400.0f)));
+    CHECK_MSG(near(cutoff(40.0f, 400.0f), 400.0), "at the maximum, the authored cutoff");
+    CHECK_MSG(near(cutoff(500.0f, 400.0f), 400.0), "and no lower beyond it");
+    float last = 20001.0f;
+    bool falling = true;
+    for (int i = 1; i <= 80; ++i) {
+        const float value = cutoff(2.0f + static_cast<float>(i) * 38.0f / 80.0f, 400.0f);
+        falling = falling && value > 0.0f && value < last;
+        last = value;
+    }
+    CHECK_MSG(falling, "the cutoff only closes as the source walks away");
+    // The curve is distance and nothing else: the gain's model does not move it.
+    CHECK_EQ(cutoff(10.0f, 400.0f, 1.0f, AudioRolloff::None), cutoff(10.0f, 400.0f));
+    CHECK_EQ(cutoff(10.0f, 400.0f, 1.0f, AudioRolloff::Linear), cutoff(10.0f, 400.0f));
+    // A source that is partly positional is partly muffled, and one that is not is not.
+    CHECK_EQ(cutoff(40.0f, 400.0f, 0.0f), 0.0f);
+    CHECK_MSG(near(cutoff(40.0f, 400.0f, 0.5f), 20000.0 * std::sqrt(400.0 / 20000.0)), "half blend is half the octaves");
+    // Off: no authored cutoff, or one that is not below the open one.
+    for (const float off : {0.0f, -10.0f, std::nanf(""), 20000.0f, 50000.0f}) CHECK_EQ(cutoff(40.0f, off), 0.0f);
+    CHECK_MSG(near(cutoff(40.0f, 1.0f), 20.0), "an authored cutoff below 20 Hz is 20 Hz");
+    // The same range the gain uses: a reference past the maximum is read as 0.9 of it.
+    CHECK_EQ(cutoff(36.0f, 400.0f, 1.0f, AudioRolloff::Inverse, 60.0f), 0.0f);
+    CHECK_MSG(near(cutoff(38.0f, 400.0f, 1.0f, AudioRolloff::Inverse, 60.0f), 20000.0 * std::sqrt(400.0 / 20000.0)), "and halfway from there");
+    // No range at all (a maximum of 0) is silence beyond the reference, and no filter; so is a source nowhere.
+    CHECK_EQ(cutoff(10.0f, 400.0f, 1.0f, AudioRolloff::Inverse, 2.0f, 0.0f), 0.0f);
+    CHECK_EQ(AudioSystem::ComputeSpatial(listener, glm::vec3(std::nanf("")), 1.0f, AudioRolloff::Inverse, 1.0f, 2.0f, 40.0f, 400.0f).lowPassHz, 0.0f);
+    AudioListenerPose flat;
+    flat.space = ListenerSpace::PlaneXY;
+    CHECK_EQ(AudioSystem::ComputeSpatial(flat, glm::vec3(1.0f, 0.0f, 500.0f), 1.0f, AudioRolloff::Inverse, 1.0f, 2.0f, 40.0f, 400.0f).lowPassHz, 0.0f);
+    // A call that names no cutoff (a positional one-shot) has none.
+    CHECK_EQ(AudioSystem::ComputeSpatial(listener, glm::vec3(30.0f, 0.0f, 0.0f), 1.0f, AudioRolloff::Inverse, 1.0f, 2.0f, 40.0f).lowPassHz, 0.0f);
+}
+
 static void testAVoiceIsMuffledThroughTheEngine() {
     AudioEngine engine(headless());
     AudioEngine reference(headless());
@@ -1819,6 +1862,66 @@ static void testAVoiceIsMuffledThroughTheEngine() {
     engine.SetVoiceLowPass(AudioEngine::kInvalidVoice, 100.0f);
     both(128);
     CHECK_MSG(rmsOf(pumpStereo(engine, 500)) < 0.1 * rmsOf(pumpStereo(reference, 500)), "a NaN and no voice change nothing");
+}
+
+static void testASourceWalkingAwayIsMuffled() {
+    // Two engines and two scenes that differ only in the source's lowPassAtMaxHz.
+    struct World {
+        AudioEngine engine{headless()};
+        entt::registry registry;
+        entt::entity source{entt::null};
+        AudioSourceComponent& component() { return registry.get<AudioSourceComponent>(source); }
+        void moveTo(float x) { registry.get<TransformComponent>(source).position = glm::vec3(x, 0.0f, 0.0f); }
+        // An Update, the ramps (volume, pan and cutoff, 128 frames), then what is heard.
+        std::vector<float> heard() {
+            AudioSystem::Update(registry, engine, 0.016f);
+            engine.PumpHeadless(256);
+            return pumpStereo(engine, 400);
+        }
+    };
+    const auto build = [](World& world, float atMax, float x) {
+        world.engine.AddClip("generated:buzz", buzzClip(48000));
+        addListener(world.registry, glm::vec3(0.0f));
+        world.source = addSource(world.registry, "generated:buzz", true, glm::vec3(x, 0.0f, 0.0f));
+        world.component().lowPassAtMaxHz = atMax;
+    };
+    World muffled, plain;
+    build(muffled, 400.0f, 1.0f);
+    build(plain, 0.0f, 1.0f);
+    CHECK_MSG(muffled.heard() == plain.heard(), "at the reference distance the rule is open");
+    muffled.moveTo(30.0f);
+    plain.moveTo(30.0f);
+    const std::vector<float> far = muffled.heard();
+    const std::vector<float> farDry = plain.heard();
+    CHECK_MSG(rmsOf(far) < 0.2 * rmsOf(farDry) && rmsOf(farDry) > 0.0,
+              "far away it is muffled: " + std::to_string(rmsOf(far)) + " against " + std::to_string(rmsOf(farDry)));
+    muffled.moveTo(1.0f);
+    plain.moveTo(1.0f);
+    CHECK_MSG(muffled.heard() == plain.heard(), "walking back opens it again");
+    // The rule taken off a sounding source opens it.
+    muffled.moveTo(30.0f);
+    plain.moveTo(30.0f);
+    muffled.heard();
+    plain.heard();
+    muffled.component().lowPassAtMaxHz = 0.0f;
+    CHECK_MSG(muffled.heard() == plain.heard(), "a source whose rule is removed is open");
+    // With the field at 0 the system leaves the voice's filter alone, so a game's own cutoff on a source's voice stays.
+    muffled.engine.SetVoiceLowPass(muffled.component().voice, 200.0f);
+    const std::vector<float> mine = muffled.heard();
+    const std::vector<float> still = muffled.heard();
+    const std::vector<float> dryNow = plain.heard();
+    plain.heard();
+    CHECK_MSG(rmsOf(mine) < 0.2 * rmsOf(dryNow) && rmsOf(still) < 0.2 * rmsOf(dryNow), "a game's cutoff is not undone by the source");
+
+    // A source that starts far away is muffled from its first frame, not from the next Update.
+    World born, bornDry;
+    build(born, 400.0f, 30.0f);
+    build(bornDry, 0.0f, 30.0f);
+    AudioSystem::Update(born.registry, born.engine, 0.016f);
+    AudioSystem::Update(bornDry.registry, bornDry.engine, 0.016f);
+    born.engine.PumpHeadless(150);   // past the decay from the sample the filter started at
+    bornDry.engine.PumpHeadless(150);
+    CHECK_MSG(rmsOf(pumpStereo(born.engine, 100)) < 0.2 * rmsOf(pumpStereo(bornDry.engine, 100)), "without a second Update");
 }
 
 static void runTests() {
@@ -1863,7 +1966,9 @@ static void runTests() {
     testTheEnginesLimiterTurnsDownWhatWouldBeCut();
     testPumpingIsForTheHeadlessEngineOnly();
     testTheLegacyPlayStartsAVoiceAtItsPitch();
+    testTheDistanceRuleClosesTheCutoffFromTheReferenceToTheMaximum();
     testAVoiceIsMuffledThroughTheEngine();
+    testASourceWalkingAwayIsMuffled();
 }
 
 TEST_MAIN("test_audiospatial", 319)

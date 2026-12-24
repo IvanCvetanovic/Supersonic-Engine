@@ -1956,10 +1956,16 @@ struct AudioSourceComponent {
     // `soundFile` is not read; with none it is the source it always was. Written to a scene only when set.
     std::string cue;
 
+    // HK18. MUFFLING WITH DISTANCE: the low-pass cutoff in hertz this source has at maxDistance, or 0, the default, for no filter. See
+    // AudioSystem::ComputeSpatial for the curve from the reference distance to here. Written to a scene only when set.
+    float lowPassAtMaxHz{0.0f};
+
     // Runtime state owned by AudioSystem. 0xFFFFFFFF is AudioEngine::kInvalidVoice;
     // spelled out here so Components.hpp stays free of renderer/audio includes.
     uint32_t voice{0xFFFFFFFFu};
     bool failedToLoad{false};
+    // Runtime (HK18): the system set this voice's low-pass from the distance rule, so it opens it again when the rule is taken off.
+    bool lowPassDriven{false};
 
     // More runtime state, device-timed presentation that is NOT serialised and NOT hashed (a tick must not branch on
     // it). finishedFile: the file a NON-looping source has played to its end, or lost its voice to the cap in; while

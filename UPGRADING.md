@@ -92,6 +92,19 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A source that is far away can sound far (muffling with distance)    HK18 step 4, 24 December 2026
+Level:      Data (additive: the scene key `LowPassAtMaxHz` on `AudioSource`, written only when set) and Compile (`AudioSourceComponent::lowPassAtMaxHz`, `AudioSpatialResult::lowPassHz`, a last,
+            defaulted `lowPassAtMaxHz` parameter of `AudioSystem::ComputeSpatial`)
+Changed:    A source with `lowPassAtMaxHz` above 0 (and below 20000) is muffled as it walks away: the cutoff closes from open at `referenceDistance` to the value at `maxDistance`, halfway in
+            octaves halfway there, scaled by `spatialBlend` as the volume and pan are. It does not follow `rolloff`. 0 (the default) is no filter.
+Affects:    Nothing that does not set it. A scene without the key loads and plays as it did, and saves byte for byte as before; an older engine reading a newer scene ignores the key.
+To do:      Nothing. In the inspector: "Low Pass at Max (Hz)".
+Fallout:    A source whose rule is on has its voice's cutoff set by the system every frame, so a `SetVoiceLowPass` of your own on that voice is overridden; on a source with the field at 0 it stays.
+            Positional one-shots and script calls have no rule (they use the default component).
+Migrator:   none.
+Switch:     `lowPassAtMaxHz` of 0.
+Verified:   `test_audiospatial` (the curve by value; walking away and back on a headless engine), `test_serialize`, `test_undo`. Ears: not run.
+
 ### A low-pass for each voice (muffling)    HK18 steps 1-2, 24 December 2026
 Level:      Additive (Compile: `AudioPlayParams::lowPassHz`, `AudioEngine::SetVoiceLowPass`, `AudioMixer::SetVoiceLowPass`, `AudioLowPass` in `core/AudioTypes.hpp`, all appended)
 Changed:    A voice can be muffled: a one-pole low-pass (6 dB an octave) at a cutoff in output hertz, whatever the voice's pitch. `params.lowPassHz` sets it when the sound starts and `SetVoiceLowPass`

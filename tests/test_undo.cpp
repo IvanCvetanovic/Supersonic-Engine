@@ -1376,6 +1376,7 @@ static void testListenerSpaceSurvivesUndo() {
     audio.group = "Music";
     audio.priority = 220;
     audio.cue = "assets/audio/step.cue";   // S27
+    audio.lowPassAtMaxHz = 800.0f;         // HK18
 
     EditHistory history;
     history.Reset(registry);
@@ -1403,6 +1404,7 @@ static void testListenerSpaceSurvivesUndo() {
                               restored->group == "Music" && restored->priority == 220,
                           "with its blend, rolloff, factor, group and priority");
                 CHECK_MSG(restored->cue == "assets/audio/step.cue", "and its cue (S27)");
+                CHECK_MSG(restored->lowPassAtMaxHz == 800.0f, "and its muffling (HK18)");
             }
         }
     }

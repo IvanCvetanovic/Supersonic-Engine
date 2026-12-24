@@ -695,6 +695,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         // S27: a sound cue (core/SoundCue.hpp), written only when set, so a source without one is the text it always was. The
         // cue's own state (the clip it chose, the multipliers, the count) is runtime and is never written.
         if (!audio->cue.empty()) out << ",\n" << indent << "  \"Cue\": \"" << Json::Escape(audio->cue) << "\"";
+        // HK18: the distance rule's low-pass, written only when set.
+        if (audio->lowPassAtMaxHz != 0.0f) out << ",\n" << indent << "  \"LowPassAtMaxHz\": " << audio->lowPassAtMaxHz;
         out << "\n" << indent << "},\n";
     }
 
@@ -1641,6 +1643,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         audio.priority = static_cast<uint8_t>(std::clamp(asI32(a["Priority"].AsNumber(128.0)), 0, 255));
         // S27. A scene written before the key existed has none and reads as it always did.
         audio.cue = a["Cue"].AsString("");
+        // HK18. Absent in an older scene, which is no filter.
+        audio.lowPassAtMaxHz = a["LowPassAtMaxHz"].AsFloat(0.0f);
     }
 
     if (node.Has("UIText")) {

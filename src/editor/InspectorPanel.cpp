@@ -1710,6 +1710,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             int rolloff = static_cast<int>(audio.rolloff);
             if (ImGui::Combo("Rolloff", &rolloff, kRolloffNames, 4)) audio.rolloff = static_cast<AudioRolloff>(rolloff);
             ImGui::DragFloat("Rolloff Factor", &audio.rolloffFactor, 0.05f, 0.0f, 10.0f);
+            // HK18. The low-pass the sound has at Max Distance: it closes from open at Reference Distance to this, along the same range as
+            // the volume, so a far fight sounds far and not only quiet. 0 is no filter.
+            ImGui::DragFloat("Low Pass at Max (Hz)", &audio.lowPassAtMaxHz, 10.0f, 0.0f, 20000.0f, "%.0f");
+            ImGui::TextDisabled("0 is off. 400 to 2000 Hz muffles; 20000 or more never filters.");
             // The group the sound is heard through (Master, Music, Sfx, Ui, Voice, Ambient, or one a game defined); a name that
             // is no group is Sfx.
             ImGui::InputText("Group", audio.group.data(), audio.group.capacity() + 1, ImGuiInputTextFlags_CallbackResize, &resizeLayerName,
