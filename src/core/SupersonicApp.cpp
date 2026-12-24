@@ -122,6 +122,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // The player's folder for this run, before anything resolves it (the controls file is read in OnAttach, the settings by the game's own layer). Idempotent: the mains
     // have usually done it already, and a game that builds the options itself is covered here.
     options.ApplyUserDataRoot();
+    // The log's levels before the first line of this run, for a game whose main did not.
+    options.ApplyLogLevels();
 
     SUPERSONIC_LOG_INFO("SupersonicApp") << "Initializing Engine Subsystems..." << std::endl;
 

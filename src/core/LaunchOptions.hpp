@@ -204,6 +204,15 @@ struct LaunchOptions {
     // constructor and RunHeadless call it, each idempotent; a game that resolves its own folder in main() before building the app calls it first.
     void ApplyUserDataRoot() const;
 
+    // --log-level <spec>: which log lines are taken, for this run (Log::ParseLevelSpec: "warn", "info,Vulkan=trace"). The environment variable SUPERSONIC_LOG_LEVEL is the
+    // same setting without a flag, and the flag wins over it. Empty is not given. A spec that does not parse is a usage error naming the flag; a headless run accepts it.
+    std::string logLevel;
+
+    // Applies SUPERSONIC_LOG_LEVEL and then logLevel over it to the log's levels, and does nothing when neither was given (it never undoes what another caller set).
+    // A variable that does not parse logs one Warning and is ignored. Both mains, the SupersonicApp constructor and RunHeadless call it, each idempotent, so a game
+    // with its own main gets the flag and the variable; a refused command line applies nothing.
+    void ApplyLogLevels() const;
+
     // Write every tick's input to this file, and a state hash every so often.
     //
     // Empty means record nothing, which is every ordinary run. A recording is

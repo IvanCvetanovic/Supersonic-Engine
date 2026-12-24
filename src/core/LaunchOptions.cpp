@@ -4,6 +4,7 @@
 #include "core/FramePacer.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/Log.hpp"
 
 #include "platform/ExecutablePath.hpp"
 
@@ -163,6 +164,9 @@ const char* LaunchOptions::Usage() {
            "  --fonts <path>  load this table of UI font faces ({\"Fonts\": {name: [files]}}, files\n"
            "                  relative to the table) for this run, over the game manifest's Fonts key and\n"
            "                  assets/fonts/fonts.json (a headless run has nothing to draw and ignores it)\n"
+           "  --log-level <spec>  take only log lines at this level or above: trace, info, warn or\n"
+           "                  error, or Category=level, comma separated (default everything);\n"
+           "                  SUPERSONIC_LOG_LEVEL is the same without the flag\n"
            "  --user-data <dir>  keep the player's files (settings, controls, saves) under this folder\n"
            "                  instead of the platform's (%APPDATA%, Application Support, XDG_DATA_HOME),\n"
            "                  with the game's own folder name still added; SUPERSONIC_USER_DATA is the\n"
@@ -370,6 +374,11 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
         } else if (arg == "--fonts") {
             if (!value(options.fontTable)) return fail("--fonts needs a path");
             if (options.fontTable.empty()) return fail("--fonts needs a path");
+        } else if (arg == "--log-level") {
+            if (!value(options.logLevel) || options.logLevel.empty()) return fail("--log-level needs a spec, e.g. warn or info,Vulkan=trace");
+            Log::LevelSpec spec;
+            std::string problem;
+            if (!Log::ParseLevelSpec(options.logLevel, spec, problem)) return fail("--log-level: " + problem);
         } else if (arg == "--user-data") {
             std::string raw;
             if (!value(raw) || raw.empty()) return fail("--user-data needs a folder");
@@ -566,6 +575,23 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
 } // namespace Supersonic
 
 namespace Supersonic {
+
+void LaunchOptions::ApplyLogLevels() const {
+    if (!ok) return;
+    Log::LevelSpec fromVariable;
+    bool variableGiven = false;
+    if (const char* value = std::getenv("SUPERSONIC_LOG_LEVEL"); value != nullptr && value[0] != '\0') {
+        std::string error;
+        variableGiven = Log::ParseLevelSpec(value, fromVariable, error);
+        // Once: the mains, the app's constructor and RunHeadless each call this.
+        if (!variableGiven) SUPERSONIC_LOG_ONCE(WARN, "Log") << "SUPERSONIC_LOG_LEVEL is ignored: " << error;
+    }
+    // The flag over the variable. A logLevel a game's main set by hand that does not parse is left as the variable answers.
+    Log::LevelSpec spec;
+    std::string error;
+    if (!logLevel.empty() && Log::ParseLevelSpec(logLevel, spec, error)) Log::SetLevels(std::move(spec));
+    else if (variableGiven) Log::SetLevels(std::move(fromVariable));
+}
 
 void LaunchOptions::ApplyUserDataRoot() const {
     if (ok && !userDataRoot.empty()) SetUserDataRoot(std::filesystem::path(userDataRoot));

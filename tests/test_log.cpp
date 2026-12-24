@@ -9,10 +9,16 @@
 #include "TestHarness.hpp"
 #include "core/Log.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <mutex>
+#include <set>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <thread>
 #include <vector>
@@ -28,6 +34,61 @@ std::string slurp(const std::string& path) {
     std::ostringstream text;
     text << file.rdbuf();
     return text.str();
+}
+
+// A console that keeps every write it is handed, one string per call. It has no put area, so a stream formatting a line in pieces
+// makes several calls, and a line written whole makes one. Its own lock, because a log that does not take one would otherwise break
+// this recorder instead of failing the case.
+class RecordingBuffer : public std::streambuf {
+public:
+    std::vector<std::string> Writes() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_writes;
+    }
+
+protected:
+    std::streamsize xsputn(const char* text, std::streamsize count) override {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_writes.emplace_back(text, static_cast<std::size_t>(count));
+        return count;
+    }
+    int_type overflow(int_type c) override {
+        if (!traits_type::eq_int_type(c, traits_type::eof())) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_writes.emplace_back(1, traits_type::to_char_type(c));
+        }
+        return traits_type::not_eof(c);
+    }
+
+private:
+    std::mutex m_mutex;
+    std::vector<std::string> m_writes;
+};
+
+// std::cout and std::cerr into a recorder each, for the life of the object.
+struct RecordedConsole {
+    RecordingBuffer out;
+    RecordingBuffer err;
+    std::streambuf* oldOut = std::cout.rdbuf(&out);
+    std::streambuf* oldErr = std::cerr.rdbuf(&err);
+    ~RecordedConsole() {
+        std::cout.rdbuf(oldOut);
+        std::cerr.rdbuf(oldErr);
+    }
+};
+
+// Whether a console write is one whole line of the log: "[category] message" and one newline, at its end.
+bool wholeLine(const std::string& write) {
+    return write.size() > 3 && write.front() == '[' && write.back() == '\n' && write.find('\n') == write.size() - 1 &&
+           write.find("] ") != std::string::npos;
+}
+
+std::vector<std::string> messagesOf(const std::string& category) {
+    std::vector<std::string> messages;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == category) messages.push_back(entry.message);
+    }
+    return messages;
 }
 
 } // namespace
@@ -132,6 +193,7 @@ static void testManyThreadsLoggingLoseNothingThatWasKept() {
     constexpr int kThreads = 4;
     constexpr int kEach = 550;
 
+    RecordedConsole console;
     std::vector<std::thread> threads;
     for (int t = 0; t < kThreads; ++t) {
         threads.emplace_back([t] {
@@ -158,6 +220,162 @@ static void testManyThreadsLoggingLoseNothingThatWasKept() {
         previous[thread] = number;
     }
     CHECK_MSG(inOrder, "and no thread's own lines are reordered");
+
+    // Every write the console got, from four threads at once, is one line of its own.
+    const std::vector<std::string> writes = console.out.Writes();
+    CHECK_MSG(writes.size() == total, "one write per line: " + std::to_string(writes.size()));
+    std::size_t broken = 0;
+    for (const std::string& write : writes) broken += wholeLine(write) ? 0u : 1u;
+    CHECK_MSG(broken == 0, std::to_string(broken) + " write(s) were not a whole line");
+    Log::Clear();
+}
+
+static void testAConsoleLineIsOneWrite() {
+    Log::Clear();
+    RecordedConsole console;
+    Log::Submit(Log::Level::Info, "whole", "a line with 42 in it");
+    Log::Submit(Log::Level::Warning, "whole", "a warning");
+
+    const std::vector<std::string> out = console.out.Writes();
+    const std::vector<std::string> err = console.err.Writes();
+    CHECK_MSG(out.size() == 1 && out[0] == "[whole] a line with 42 in it\n",
+              "an info line reaches stdout in one write: " + std::to_string(out.size()) + " write(s)");
+    CHECK_MSG(err.size() == 1 && err[0] == "[whole] a warning\n",
+              "a warning reaches stderr in one write: " + std::to_string(err.size()) + " write(s)");
+    Log::Clear();
+}
+
+static void testAnEntryCarriesItsTimeAndItsThread() {
+    Log::Clear();
+    Log::Submit(Log::Level::Info, "when", "first");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Log::Submit(Log::Level::Info, "when", "second");
+    std::thread other([] {
+        Log::Submit(Log::Level::Info, "when", "third");
+        Log::Submit(Log::Level::Info, "when", "fourth");
+    });
+    other.join();
+    Log::Submit(Log::Level::Info, "when", "fifth");
+
+    const auto entries = Log::Snapshot();
+    CHECK_EQ(static_cast<int>(entries.size()), 5);
+    if (entries.size() != 5) return;
+    CHECK_MSG(entries[0].seconds >= 0.0, "seconds are since the log was first used");
+    CHECK_MSG(entries[1].seconds - entries[0].seconds >= 0.015, "20 ms later is later in the entry");
+    bool never = true;
+    for (std::size_t i = 1; i < entries.size(); ++i) never = never && entries[i].seconds >= entries[i - 1].seconds;
+    CHECK_MSG(never, "and no entry is earlier than the one before it");
+    CHECK_MSG(entries[0].thread != 0, "a thread has an ordinal");
+    CHECK_MSG(entries[0].thread == entries[1].thread && entries[0].thread == entries[4].thread, "one thread keeps its own");
+    CHECK_MSG(entries[2].thread == entries[3].thread, "and so does the other");
+    CHECK_MSG(entries[2].thread != entries[0].thread, "two threads have two");
+    Log::Clear();
+}
+
+static void testALevelSpecIsReadOrRefused() {
+    using Log::Level;
+    struct Accepted {
+        const char* text;
+        Level base;
+        std::vector<std::pair<std::string, Level>> categories;
+    };
+    const Accepted accepted[] = {
+        {"warn", Level::Warning, {}},
+        {"Warning", Level::Warning, {}},
+        {"INFO", Level::Info, {}},
+        {"trace", Level::Trace, {}},
+        {"error", Level::Error, {}},
+        {"info,Vulkan=trace", Level::Info, {{"Vulkan", Level::Trace}}},
+        {"Vulkan=error", Level::Trace, {{"Vulkan", Level::Error}}},
+        {" info , HotReload = warn ", Level::Info, {{"HotReload", Level::Warning}}},
+        {"Cat=info,Cat=error", Level::Trace, {{"Cat", Level::Error}}},
+        {"info,error", Level::Error, {}},
+    };
+    for (const Accepted& row : accepted) {
+        Log::LevelSpec spec;
+        std::string error = "untouched";
+        const bool ok = Log::ParseLevelSpec(row.text, spec, error);
+        CHECK_MSG(ok, std::string("'") + row.text + "' is accepted: " + error);
+        CHECK_MSG(spec.base == row.base, std::string("'") + row.text + "': the base level");
+        CHECK_MSG(spec.categories == row.categories, std::string("'") + row.text + "': the category rules");
+    }
+    const char* refused[] = {"", " ", ",", "info,", "info,,warn", "=info", "Cat=", "verbose", "off", "Cat=off", "a=b=c", "warns"};
+    for (const char* text : refused) {
+        Log::LevelSpec spec;
+        spec.base = Level::Error;
+        std::string error;
+        CHECK_MSG(!Log::ParseLevelSpec(text, spec, error), std::string("'") + text + "' is refused");
+        CHECK_MSG(!error.empty(), std::string("'") + text + "' says why");
+        CHECK_MSG(spec.base == Level::Error && spec.categories.empty(), std::string("'") + text + "' leaves the spec alone");
+    }
+}
+
+static void testAThresholdHidesALineEverywhere() {
+    Log::Clear();
+    const std::string path = "test_log_level_tmp.log";
+    std::remove(path.c_str());
+    CHECK(Log::SetFileSink(path));
+
+    Log::LevelSpec spec;
+    spec.base = Log::Level::Warning;
+    spec.categories = {{"Loud", Log::Level::Trace}, {"Quiet", Log::Level::Error}};
+    Log::SetLevels(spec);
+    CHECK_MSG(!Log::Enabled(Log::Level::Info, "other") && Log::Enabled(Log::Level::Warning, "other"), "the base");
+    CHECK_MSG(Log::Enabled(Log::Level::Trace, "Loud") && !Log::Enabled(Log::Level::Warning, "Quiet") &&
+                  Log::Enabled(Log::Level::Error, "Quiet"),
+              "a category's own level, lower or higher than the base");
+    {
+        RecordedConsole console;
+        Log::Submit(Log::Level::Info, "other", "hidden info");
+        Log::Submit(Log::Level::Warning, "other", "shown warning");
+        Log::Submit(Log::Level::Trace, "Loud", "shown trace");
+        Log::Submit(Log::Level::Warning, "Quiet", "hidden warning");
+        Log::Submit(Log::Level::Error, "Quiet", "shown error");
+        CHECK_EQ(static_cast<int>(console.out.Writes().size()), 1);
+        CHECK_EQ(static_cast<int>(console.err.Writes().size()), 2);
+    }
+    CHECK_MSG(slurp(path) == "WARN [other] shown warning\nTRACE [Loud] shown trace\nERROR [Quiet] shown error\n",
+              "the file holds only what passed: '" + slurp(path) + "'");
+    const auto entries = Log::Snapshot();
+    CHECK_MSG(entries.size() == 3, "and so does the ring: " + std::to_string(entries.size()));
+
+    // The default takes everything again.
+    Log::SetLevels(Log::LevelSpec{});
+    Log::Clear();
+    CHECK(Log::Enabled(Log::Level::Trace, "anything"));
+    Log::Submit(Log::Level::Trace, "anything", "back");
+    CHECK_MSG(Log::Snapshot().size() == 1, "and the default hides nothing");
+
+    Log::CloseFileSink();
+    std::remove(path.c_str());
+    Log::Clear();
+}
+
+static void testOnceAndEveryNth() {
+    Log::Clear();
+    int evaluated = 0;
+    for (int i = 0; i < 5; ++i) {
+        SUPERSONIC_LOG_ONCE(WARN, "once") << "site one " << ++evaluated;
+    }
+    SUPERSONIC_LOG_ONCE(ERROR, "once") << "site two";
+    CHECK_MSG((messagesOf("once") == std::vector<std::string>{"site one 1", "site two"}),
+              "one line per call site, however often it is reached");
+    CHECK_MSG(evaluated == 1, "and a line that is not logged is not built: " + std::to_string(evaluated));
+
+    for (int i = 1; i <= 7; ++i) {
+        SUPERSONIC_LOG_EVERY_N(INFO, "nth", 3) << "call " << i;
+    }
+    CHECK_MSG((messagesOf("nth") == std::vector<std::string>{"call 1", "call 4", "call 7"}), "every third, from the first");
+    for (int i = 1; i <= 2; ++i) {
+        SUPERSONIC_LOG_EVERY_N(INFO, "every", 0) << "call " << i;   // below 1 reads as 1
+    }
+    CHECK_EQ(static_cast<int>(messagesOf("every").size()), 2);
+
+    // An else after one binds to the if around it.
+    const bool no = false;
+    if (no) SUPERSONIC_LOG_ONCE(INFO, "dangling") << "the if";
+    else SUPERSONIC_LOG_INFO("dangling") << "the else";
+    CHECK_MSG((messagesOf("dangling") == std::vector<std::string>{"the else"}), "the else ran, so it is the if's");
     Log::Clear();
 }
 
@@ -169,6 +387,11 @@ static void runTests() {
     testTheFileSinkWritesEveryLineAndStopsWhenClosed();
     testASinkThatCannotOpenSaysSoAndLogsOnRegardless();
     testManyThreadsLoggingLoseNothingThatWasKept();
+    testAConsoleLineIsOneWrite();
+    testAnEntryCarriesItsTimeAndItsThread();
+    testALevelSpecIsReadOrRefused();
+    testAThresholdHidesALineEverywhere();
+    testOnceAndEveryNth();
 }
 
-TEST_MAIN("test_log", 22)
+TEST_MAIN("test_log", 118)

@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
     const int count = static_cast<int>(args.size());
     const auto options = Supersonic::LaunchOptions::Parse(count, args.data());
     options.ApplyUserDataRoot();
+    options.ApplyLogLevels();
 
     if (options.helpRequested) {
         std::cout << Supersonic::LaunchOptions::Usage();
