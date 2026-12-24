@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A package carries the project's `SkinPaletteMatrices` (both packagers)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (a packaged game's `game.manifest`, only for a project that keeps a `game.manifest` at its root), Data (none)
+Changed:    "Package Standalone Game" and the export presets write their own `game.manifest`, and the one manifest key they had no way to say, `"SkinPaletteMatrices"`, was lost: a game that needs more than 8,192 joint matrices stood frozen units in the package and not in the build it was tuned in. The packagers now read it from the project's own `game.manifest` (at the project root; only a file that says `"Game": true`, as at run time) and write it into the package's. Nothing else of that file is taken: title, size, fullscreen, input map and fonts stay what the preset or the one-click package says.
+Affects:    A project with a `game.manifest` at its root that asks for a palette other than 8,192. Every other package is byte for byte what it was.
+To do:      To give a packaged game another palette, keep `{"Game": true, "SkinPaletteMatrices": N}` in a `game.manifest` at the project root.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_packaging` (the preset export and the one-click package, and a file that is not a game manifest).
+
 ### A Runtime checkpoint of a moving platform with more than 4096 waypoints is refused    the commit that carries this entry, 24 December 2026
 Level:      Behaviour.
 Changed:    The scene reader keeps the first 4096 waypoints of a `MovingPlatformComponent`, and a Runtime checkpoint (`SaveGame::Write` with `SnapshotMode::Runtime`) reads its world back through it, so a longer path was written whole and restored short with a log line only. The write now fails and says which entity and how many; the slot on disk is left as it was.

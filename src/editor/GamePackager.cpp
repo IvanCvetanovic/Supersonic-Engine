@@ -155,6 +155,16 @@ bool planNamed(const fs::path& root, const std::string& named, const char* what,
     return true;
 }
 
+// The joint palette size (HK1) the project's own game.manifest, at its root, asks for, else the default. It is the one manifest key neither an export preset nor
+// the one-click package can say, so a package would otherwise lose it without a word; every other key is what the caller asked for. A file that does not say
+// "Game": true is not read, as at run time.
+std::uint32_t projectPaletteMatrices(const fs::path& root) {
+    std::ifstream file(resolveIn(root, GameRuntime::kManifestFilename), std::ios::binary);
+    if (!file.is_open()) return GameManifest{}.skinPaletteMatrices;
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    return GameRuntime::Parse(text).skinPaletteMatrices;
+}
+
 // Whether `path` (which need not exist) is `folder`, or, unless `itself`, lies inside it: comparing what the folders ARE and never their spelling.
 bool isWithin(const fs::path& path, const fs::path& folder, bool itself) {
     std::error_code ec;
@@ -518,6 +528,7 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         manifest.fullscreen = options.fullscreen;
         manifest.inputMap = manifestInputMap;
         manifest.fontTable = manifestFontTable;
+        manifest.skinPaletteMatrices = projectPaletteMatrices(root);
         // A packaged game loads the script plugin only when its manifest asks (S30), so the packager asks when it ships one.
         manifest.scriptPlugin = std::any_of(libraries.begin(), libraries.end(), [](const fs::path& library) { return IsScriptPlugin(library); });
         manifestText = GameRuntime::Serialize(manifest);

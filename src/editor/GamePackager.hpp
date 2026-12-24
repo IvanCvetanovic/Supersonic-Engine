@@ -68,6 +68,9 @@ public:
     // not among the files to be packaged (an exclude that drops one is refused this way); requireTrees and a tree missing;
     // nothing to go under assets/shaders/, without which the packaged program would not take the folder for its own; a link loop.
     //
+    // The game.manifest it writes is made from the options, except SkinPaletteMatrices, which is read from the project's own game.manifest
+    // (at projectRoot, only one that says "Game": true): no preset and no one-click option can say it.
+    //
     // A strict export also writes package.manifest.json at the top of the folder: every file it wrote except itself, with its
     // size and hash, and no time, path or host name, so two exports of the same files give the same bytes. It is written first
     // with "Complete": false and at the end with true. A file the last one listed and this one does not write is removed, a

@@ -844,6 +844,54 @@ static void testAnExportWritesTheManifestItWasAskedFor() {
     cleanup();
 }
 
+// The one setting a game.manifest may hold that neither an export preset nor the one-click package can say: the joint palette's size (HK1). It is taken from the
+// project's own manifest, at its root; the other keys stay the packager's own, and a file that does not say "Game": true says nothing, as at run time.
+static void testAPackageCarriesTheProjectsPaletteSize() {
+    cleanup();
+    const fs::path root = makeProject("palette");
+    put(root / GameRuntime::kManifestFilename, "{\"Game\": true, \"Title\": \"Hand\", \"Width\": 640, \"Height\": 360, \"SkinPaletteMatrices\": 20000}\n");
+    const PackageReport report = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    GameManifest expected;
+    expected.isGame = true;
+    expected.title = "out";
+    expected.startupScene = "assets/scenes/Main.scene";
+    expected.skinPaletteMatrices = 20000;
+    std::string written = readFile(root / "out" / GameRuntime::kManifestFilename);
+    CHECK_MSG(written == GameRuntime::Serialize(expected), "the export carries the palette size and nothing else from the project's manifest: " + written);
+    CHECK_MSG(written.find("\"SkinPaletteMatrices\": 20000") != std::string::npos, written);
+
+    // A file that is not a game manifest says nothing, and the package is the one it always was.
+    put(root / GameRuntime::kManifestFilename, "{\"Game\": false, \"SkinPaletteMatrices\": 20000}\n");
+    const PackageReport second = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(second.status == PackageReport::Status::Packaged, describe(second));
+    written = readFile(root / "out" / GameRuntime::kManifestFilename);
+    CHECK_MSG(written.find("SkinPaletteMatrices") == std::string::npos, written);
+
+    // And the one-click package, which packages the working directory.
+    put(root / GameRuntime::kManifestFilename, "{\"Game\": true, \"SkinPaletteMatrices\": 30000}\n");
+    putNotices(root);
+    struct Back {
+        fs::path was = fs::current_path();
+        ~Back() {
+            std::error_code ec;
+            fs::current_path(was, ec);
+        }
+    };
+    {
+        const Back back;
+        std::error_code ec;
+        fs::current_path(root, ec);
+        CHECK_MSG(!ec, "the scratch project is entered");
+        UIFonts::Reset();
+        const auto click = GamePackager::PackageStandaloneGame((root / "click").string(), "assets/scenes/Main.scene");
+        CHECK_MSG(click.ok, click.message);
+        written = readFile(root / "click" / GameRuntime::kManifestFilename);
+        CHECK_MSG(GameRuntime::Parse(written).skinPaletteMatrices == 30000u, "the one-click package carries it too: " + written);
+    }
+    cleanup();
+}
+
 static void testExcludesDropFilesFromTheTrees() {
     cleanup();
     const fs::path root = makeProject("exclude");
@@ -1351,6 +1399,7 @@ static void runTests() {
     testAnExportHonoursItsExecutableAndLibraries();
     testAnExportWithoutAManifestWritesNone();
     testAnExportWritesTheManifestItWasAskedFor();
+    testAPackageCarriesTheProjectsPaletteSize();
     testExcludesDropFilesFromTheTrees();
     testAMissingTreeIsSkippedOrRefused();
     testTheReportListsWhatWasWritten();
@@ -1365,4 +1414,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_packaging", 350)
+TEST_MAIN("test_packaging", 358)

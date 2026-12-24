@@ -27,7 +27,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK1
 ## Limits
 
 - Over capacity, a skin out of view whose shadow falls into view can cast a bind-pose shadow, and shadow passes record again when the on-screen set changes.
-- The editor's packagers write their own manifest, so a hand-set `SkinPaletteMatrices` is not carried into a package they write.
+- The editor's packagers write their own manifest and first dropped a hand-set `SkinPaletteMatrices`; they now take it from the project's own `game.manifest` at the project root (`test_packaging`).
 - A game with no skinned mesh pays about 0.9 MiB more device memory at the default.
 
 ## Local (the owner's machines)
