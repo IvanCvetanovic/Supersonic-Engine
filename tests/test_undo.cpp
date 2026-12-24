@@ -18,6 +18,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PlayMode.hpp"
+#include "core/RenderSettings.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -938,6 +939,69 @@ static void testInterpolationIsOneUndoStepAndSurvivesPlayAndStop() {
     CHECK_MSG(!interpolated().captured, "and the interpolation starts over, as a loaded entity does");
 }
 
+// HK5 step 1: the sun's shadow distance and split lambda are scene settings the Inspector edits in place; undo, redo and Play/Stop work by serialising the registry, so what is held is
+// that each is carried and each is one step.
+static void testTheShadowSettingsAreAStepEachAndSurviveUndoRedoAndPlayStop() {
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings{});
+    const auto now = [&]() { return registry.ctx().get<RenderSettings>(); };
+
+    EditHistory history;
+    history.Reset(registry);
+    CHECK_MSG(!history.CommitIfChanged(registry), "the default settings are no change");
+
+    registry.ctx().get<RenderSettings>().shadowDistance = 150.0f;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of the shadow distance is a step");
+    registry.ctx().get<RenderSettings>().shadowSplitLambda = 0.4f;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is one of the split lambda");
+    CHECK_EQ(history.UndoDepth(), size_t{2});
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().shadowSplitLambda == 0.85f && now().shadowDistance == 150.0f, "undo gives the lambda back and leaves the distance");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().shadowDistance == 60.0f, "and a second the distance");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(now().shadowDistance == 150.0f, "redo puts it back");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.ctx().get<RenderSettings>().shadowDistance = 5.0f;
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(now().shadowDistance == 150.0f, "Stop restores the distance the scene had at Play");
+}
+
+// HK7 step 2: the mist layer's base and falloff, edited in place like the fog beside them.
+static void testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop() {
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings{});
+    const auto now = [&]() { return registry.ctx().get<RenderSettings>(); };
+
+    EditHistory history;
+    history.Reset(registry);
+    registry.ctx().get<RenderSettings>().fogHeightFalloff = 0.2f;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of the falloff is a step");
+    registry.ctx().get<RenderSettings>().fogBaseHeight = 7.0f;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is one of the base height");
+    CHECK_EQ(history.UndoDepth(), size_t{2});
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().fogBaseHeight == 0.0f && now().fogHeightFalloff == 0.2f, "undo gives the base back and leaves the falloff");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(now().fogHeightFalloff == 0.0f, "and a second the falloff");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(now().fogBaseHeight == 7.0f && now().fogHeightFalloff == 0.2f, "redo puts both back");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.ctx().get<RenderSettings>().fogBaseHeight = -1.0f;
+    registry.ctx().get<RenderSettings>().fogHeightFalloff = 5.0f;
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(now().fogBaseHeight == 7.0f && now().fogHeightFalloff == 0.2f, "Stop restores the mist the scene had at Play");
+}
+
 // S2: the RigidBody's three opt-in fields and the character controller's authored fields survive an undo, a redo and a Play/Stop (which all work by serialising the registry), and the
 // controller's runtime State does not: it is reset by each, like a sleeping flag, because a scene saved with a character "grounded on" an entity that no longer exists would be wrong.
 static void testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop() {
@@ -1677,8 +1741,11 @@ static void runTests() {
     testTheCameraRigSurvivesAnUndoAndPlayStopAndItsRuntimeIsNotAStep();
     // S25.
     testAHeightfieldsSourceSurvivesAnUndoAndPlayStopAndAnEditOfItIsAStep();
+    // HK5.
+    testTheShadowSettingsAreAStepEachAndSurviveUndoRedoAndPlayStop();
+    testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
-// (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; S25: the heightfield source's case adds nineteen, 576 to 595; nothing here depends on the machine)
-TEST_MAIN("test_undo", 595)
+// (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; S25: the heightfield source's case adds nineteen, 576 to 595; nothing here depends on the machine; HK5 step 1 adds thirteen, 595 to 608)
+TEST_MAIN("test_undo", 621)

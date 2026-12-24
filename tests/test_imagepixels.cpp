@@ -14,6 +14,7 @@
 
 #include <stb_image.h>
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -275,6 +276,71 @@ static void testAPngThatCannotBeWrittenSaysSo() {
               "that names the path: " + error);
 }
 
+// ---- Mip chains for HUD images (HK13) --------------------------------------------------------------------------------
+
+// A width x height picture from one (r, g, b, a) per texel, row by row.
+static std::vector<uint8_t> texels(const std::vector<std::array<int, 4>>& list) {
+    std::vector<uint8_t> out;
+    for (const auto& t : list) {
+        for (const int channel : t) out.push_back(static_cast<uint8_t>(channel));
+    }
+    return out;
+}
+
+static void testAMipChainCountsDownToOneByOne() {
+    CHECK_EQ(ImagePixels::MipLevelCount(1, 1), 1u);
+    CHECK_EQ(ImagePixels::MipLevelCount(2, 2), 2u);
+    CHECK_EQ(ImagePixels::MipLevelCount(256, 256), 9u);
+    CHECK_EQ(ImagePixels::MipLevelCount(256, 1), 9u);
+    CHECK_EQ(ImagePixels::MipLevelCount(5, 3), 3u);
+    CHECK_EQ(ImagePixels::MipLevelCount(0, 8), 0u);
+    CHECK_EQ(ImagePixels::MipExtent(5, 1), 2u);
+    CHECK_EQ(ImagePixels::MipExtent(5, 4), 1u);
+    CHECK_EQ(ImagePixels::MipChainBytes(8, 2, ImagePixels::MipLevelCount(8, 2)), size_t{(16 + 4 + 2 + 1) * 4});
+    CHECK_EQ(ImagePixels::MipChainBytes(8, 2, 1), size_t{64});
+
+    const std::vector<uint8_t> flat(8 * 2 * 4, 77);
+    const auto chain = ImagePixels::BuildMipChain(flat.data(), 8, 2);
+    CHECK_EQ(chain.size(), size_t{3});   // levels 1, 2 and 3
+    CHECK_MSG(chain.size() == 3 && chain[0].size() == 4 * 1 * 4 && chain[1].size() == 2 * 1 * 4 && chain[2].size() == 4, "4 x 1, 2 x 1 and 1 x 1");
+    CHECK_MSG(chain.size() == 3 && pixelIs(chain[2], 1, 0, 0, 77, 77, 77, 77), "a flat picture stays flat at every level");
+    CHECK_MSG(ImagePixels::BuildMipChain(flat.data(), 1, 1).empty(), "one texel has no smaller level");
+    CHECK_MSG(ImagePixels::BuildMipChain(nullptr, 4, 4).empty(), "no pixels, no chain");
+}
+
+static void testAMipTexelIsTheAverageOfWhatItCovers() {
+    // 2 x 2, opaque: the average, rounded half up.
+    const auto quarter = ImagePixels::BuildMipChain(texels({{0, 0, 0, 255}, {0, 1, 0, 255}, {0, 1, 1, 255}, {1, 1, 1, 255}}).data(), 2, 2);
+    CHECK_MSG(quarter.size() == 1 && pixelIs(quarter[0], 1, 0, 0, 0, 1, 1, 255), "0.25 rounds down, 0.75 and 0.5 round up: " + pixelAt(quarter[0], 1, 0, 0));
+
+    // An odd size loses no row or column: of five texels two make level 1, each covering two and a half, the middle one shared.
+    const std::vector<std::array<int, 4>> ramp = {{10, 0, 0, 255}, {20, 0, 0, 255}, {30, 0, 0, 255}, {40, 0, 0, 255}, {50, 0, 0, 255}};
+    const auto odd = ImagePixels::BuildMipChain(texels(ramp).data(), 5, 1);
+    CHECK_MSG(odd.size() == 2 && pixelIs(odd[0], 2, 0, 0, 18, 0, 0, 255) && pixelIs(odd[0], 2, 1, 0, 42, 0, 0, 255),
+              "(10, 20, half of 30) and (half of 30, 40, 50): " + pixelAt(odd[0], 2, 0, 0) + " " + pixelAt(odd[0], 2, 1, 0));
+    CHECK_MSG(odd.size() == 2 && pixelIs(odd[1], 1, 0, 0, 30, 0, 0, 255), "and then the two of them: " + pixelAt(odd[1], 1, 0, 0));
+    const auto column = ImagePixels::BuildMipChain(texels(ramp).data(), 1, 5);
+    CHECK_MSG(column.size() == 2 && pixelIs(column[0], 1, 0, 1, 42, 0, 0, 255), "the same down a column: " + pixelAt(column[0], 1, 0, 1));
+    std::vector<std::array<int, 4>> nine;
+    for (int i = 0; i < 9; ++i) nine.push_back({i * 9, i == 8 ? 90 : 0, 0, 255});
+    const auto square = ImagePixels::BuildMipChain(texels(nine).data(), 3, 3);
+    CHECK_MSG(square.size() == 1 && pixelIs(square[0], 1, 0, 0, 36, 10, 0, 255), "3 x 3 into one is all nine: " + pixelAt(square[0], 1, 0, 0));
+}
+
+static void testAMipWeighsColourByAlphaSoAnEdgeDoesNotDarken() {
+    // One opaque red texel among three transparent black ones: the colour is red, not a quarter of it, and alpha is the quarter.
+    const auto edge = ImagePixels::BuildMipChain(texels({{255, 0, 0, 255}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}).data(), 2, 2);
+    CHECK_MSG(edge.size() == 1 && pixelIs(edge[0], 1, 0, 0, 255, 0, 0, 64), "red at a quarter of the alpha: " + pixelAt(edge[0], 1, 0, 0));
+
+    // Two weights of alpha: (255, 0, 0, 255) and (0, 0, 255, 85) give (191, 0, 64, 170).
+    const auto blend = ImagePixels::BuildMipChain(texels({{255, 0, 0, 255}, {0, 0, 255, 85}}).data(), 2, 1);
+    CHECK_MSG(blend.size() == 1 && pixelIs(blend[0], 1, 0, 0, 191, 0, 64, 170), pixelAt(blend[0], 1, 0, 0));
+
+    // Nothing opaque to weigh by: the plain average of the colour is kept, alpha zero (linear filtering blends toward it).
+    const auto clear = ImagePixels::BuildMipChain(texels({{100, 0, 0, 0}, {200, 50, 0, 0}}).data(), 2, 1);
+    CHECK_MSG(clear.size() == 1 && pixelIs(clear[0], 1, 0, 0, 150, 25, 0, 0), pixelAt(clear[0], 1, 0, 0));
+}
+
 static void runTests() {
     testAWrittenPngDecodesToTheSamePixels();
     testAPngThatCannotBeWrittenSaysSo();
@@ -290,6 +356,10 @@ static void runTests() {
     testTheNearestIsByDistanceNotBySquare();
     testATieGoesToTheFirstInRowOrder();
     testNothingInReachLeavesATexelAsItWas();
+
+    testAMipChainCountsDownToOneByOne();
+    testAMipTexelIsTheAverageOfWhatItCovers();
+    testAMipWeighsColourByAlphaSoAnEdgeDoesNotDarken();
 }
 
-TEST_MAIN("test_imagepixels", 32)
+TEST_MAIN("test_imagepixels", 66)

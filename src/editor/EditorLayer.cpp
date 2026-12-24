@@ -1495,9 +1495,9 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     // Once depth passes started being skipped, a still scene showed
     // "Shadow: 0 drawn / 0 culled" - which is what a broken shadow pass looks
     // like, and there is no other signal that the pass ran at all.
-    ImGui::Text("Shadow: %u drawn / %u culled / %u of 18 passes skipped",
+    ImGui::Text("Shadow: %u drawn / %u culled / %u of %u passes skipped",
                 m_renderStats.shadowDrawn, m_renderStats.shadowCulled,
-                m_renderStats.shadowPassesSkipped);
+                m_renderStats.shadowPassesSkipped, m_renderStats.shadowPasses);
 
     ImGui::Separator();
     Theme::SectionLabel(ICON_FA_CODE "  SCRIPT HOST");

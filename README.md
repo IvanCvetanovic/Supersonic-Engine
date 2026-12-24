@@ -324,6 +324,12 @@ as clicks and loads its first level. What that took, all of it under
   four 2048x2048 depth targets was cleared and stored on every scroll step in a game with no shadow casters); the dynamic-
   resolution hold is released against the speed at the size it went back to, and a step that bought 15% is kept; the
   renderer's pipeline cache is created first, so the bloom chain's and ImGui's pipelines use it.
+- **Shadow settings.** A scene says how far the sun's shadows reach and how the four cascades share it (`ShadowDistance`,
+  `ShadowSplitLambda`; 60 and 0.85 when unsaid). A manifest sizes all the maps (`shadowMapResolution`) or the point and spot
+  lamps' apart (`lampShadowMapResolution`), `--shadow-maps <sun>[,<lamps>]` does it for one run, and a graphics menu resizes them
+  while the game runs and caps the sun's reach (`ShadowQualityControl`; `settings.json` remembers the choice). How many point lamps and spot lamps may
+  cast is a number too (`shadowCasterBudget`, `--shadow-casters`, `ShadowQualityControl::RequestCasterBudget`; two of each by default, 0 for none),
+  and their maps are made for it.
 - **GPU pass times and capture names**, two more opt-ins of the manifest (`gpuTimers`, `debugLabels`; never in `game.manifest`'s
   text, off by default) with a flag each (`--gpu-timers`, `--debug-labels`). `gpuTimers` stamps a timestamp between the passes
   of every frame, reads it two frames late, and shows where the GPU's own time went (shadows, scene, post-process, overlay, UI):
@@ -695,7 +701,7 @@ geometry, a multi-surface model, the sky, four blended panes across two
 materials, and particles — and the `[Counts]` block it prints is what a change
 to the draw path is checked against (a `--frames` run also prints a `[Sim]` block after it, what the simulation
 did in quantities — bodies by kind, broad-phase pairs, contact points, matrices composed — and a `Dropped draws` row in
-`[Counts]` when the renderer refused any; like every row it is left out when it was zero all run). It was written because the sample scene
+`[Counts]` when the renderer refused any; after it, three `UI ...` rows when a run updated a HUD image (`UIImageStore::Update`: images copied, their bytes, and those the upload budget left waiting); like every row it is left out when it was zero all run). It was written because the sample scene
 does not: it reaches the blended pass through a shared material asset and
 never with two materials in it, so **no before-and-after in this project had
 ever exercised the blended batcher**, and a refactor of it would have been

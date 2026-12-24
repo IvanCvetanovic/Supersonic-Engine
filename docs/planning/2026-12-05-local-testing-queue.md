@@ -3395,3 +3395,64 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 | [ ] | PC | agent | B3.07 S20R: build the tip with MSVC and run `test_checkpoint` in Release and in Debug | 0 failures. A differing hash is a finding about floating point or container order on MSVC (the contact tracker's walk order is the likeliest), never a value to adjust |
 | [ ] | PC and a laptop | agent | B3.08 S20R: `$env:SUPERSONIC_CHECKPOINT_SLOT="write:<folder>"; test_checkpoint` on one machine, carry the folder, `check:<folder>` on the other | Information only: record the two `N of 61 hashes differ` lines. The promise is the same build only |
 | [ ] | owner | owner | B3.09 S20R: read the ARCHITECTURE section "The checkpoint mode (S20R)" and decide whether a game (HUSK, Penumbra, Magic Portals) adopts `SnapshotMode::Runtime`, and which of its own state it must register | A yes per game with its contributors named, or no |
+
+### Wave 6
+
+Built in the cloud after the Wave 5 rows; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU. The W6.L codes are section 6 of [2026-11-27-plan/items-wave-6.md](2026-11-27-plan/items-wave-6.md).
+
+#### HK5, shadow settings (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK5.md](2026-11-27-plan/cards/HK5.md).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L05a HK5: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cascades`, `test_serialize`, `test_undo`, `test_gameruntime`, `test_launchoptions`, `test_savegame`, `test_gpupass` | No warning, 0 failures |
+| [ ] | RTX 3060 laptop and the R9700 | agent | W6.L05b A validation tree on the real driver: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` (the resize cases are in it) | No validation message and no hazard, 0 failures |
+| [ ] | four machines | agent | W6.L05c Per-kind shadow cost: `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers` on a scene with a sun, a point lamp and a spot lamp, with `--shadow-maps 1024,1024`, `2048,1024`, `3072,1024`, `2048,512`, `2048,2048`, `2048,3072` | Six `[Gpu]` Shadow rows per machine, recorded and never gated; HUSK's small chip was 172 ms a frame at 3072 and 52 ms at 1024 with every map one size |
+| [ ] | one laptop | person | W6.L05d Eyes: the sun's shadow edges with `--shadow-maps 1024`, `2048`, `3072`; a point lamp's at `2048,512` and `2048,3072` | The sun's edges sharpen as the map grows; a lamp's stay about as wide (its PCF radius is an angle) and stable; anything else is a finding |
+| [ ] | one laptop | person | W6.L05e A game with a graphics row asking `ShadowQualityControl` for sizes mid-play (HUSK when it adopts) | One hitch of a frame or a few at the pick, a `Shadow maps replaced:` line, shadows right from the next frame; the choice outlasts a level change |
+
+#### HK13, HUD image updates and mips (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK13.md](2026-11-27-plan/cards/HK13.md). `hud_update_host` (tests/) is the real app with HUD pictures rewritten every frame; to measure the "before", copy it and its
+`tests/CMakeLists.txt` entry into a checkout of the tree before HK13 (commit 92a2a09) and build it there.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L16a HK13: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_gpupass`, `test_imagepixels`, `test_assetdatabase`, `test_speed`, and `hud_update_host` built | No warning, 0 failures |
+| [ ] | RTX 3060 laptop and the R9700 | agent | W6.L16b A validation tree on the real driver: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` | No validation message and no hazard, 0 failures |
+| [ ] | R9700, the integrated chip, both laptops | agent | W6.L16c Before and after: `hud_update_host --scene assets/scenes/MainScene.scene --frames 600 --window 1920x1080 --gpu-timers` (the `[HudHost]`, `[Profiler]` and `[Gpu]` lines), with the defaults and with `SUPERSONIC_HUD_HOST_UPDATE=0` | Recorded, never gated: the update's cost (updating minus not updating) falls from HUSK's three queue waits (4 to 11 ms on the R9700, 340 ms on the integrated chip) to a copy; a number that does not fall is a finding |
+| [ ] | the integrated chip | agent | W6.L16d Whether the budget binds: `SUPERSONIC_HUD_HOST_SIZE=1024 SUPERSONIC_HUD_HOST_COUNT=3` (12 MiB a frame) | `[Counts]` shows `UI uploads waiting`, one log line says it deferred, and the pictures still move (each every other frame at worst) |
+| [ ] | one laptop | person | W6.L16e Eyes: `SUPERSONIC_HUD_HOST_DRAW=32`, once with `SUPERSONIC_HUD_HOST_MIPS=0` and once with `1` | Without mips the small picture shimmers and aliases; with them it is a steady, soft average of the stripes |
+| [ ] | PC | agent | W6.L16f Grep Penumbra and Magic Portals at their pins for `UIImageStore` and for `"Mipmaps": true` beside a HUD image | Recorded in the UPGRADING entry; a game that relied on `Update` having reached the GPU on return (none can read it back) is nothing to change |
+
+#### HK8, the shadowed-lamp budget and its memory (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 only: 3 and 4 lamps need the shader batch.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | W6.L10a HK8: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_gpupass`, `test_gameruntime`, `test_launchoptions`, `test_shadowcache`, `test_pointshadow` | No warning, 0 failures |
+| [ ] | RTX 3060 laptop and the R9700 | agent | W6.L10b A validation tree on the real driver: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` (the budget and memory cases are in it) | No validation message and no hazard, 0 failures |
+| [ ] | the integrated chip, both laptops and the R9700 | agent | W6.L10c Shadow cost per lamp: a scene with a sun, two point lamps and two spot lamps casting and something moving, `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers`, with `--shadow-casters 0`, `1` and `2` | The `[Gpu]` Shadow row falls with the budget; recorded, never gated. The log line says 64, 92 and 120 MiB of shadow maps (the last without a `Shadow casters:` line, which the default does not print) |
+| [ ] | one laptop | person | W6.L10d Eyes: the same scene in a window with `--shadow-casters 1`, walking between the lamps | The one shadow jumps from lamp to lamp when the nearest changes. Say whether that popping needs hysteresis |
+| [ ] | one laptop | person | W6.L10e A game asking `ShadowQualityControl::RequestCasterBudget` mid-play, raising from 0 to 2 and lowering back (HUSK when it adopts) | One hitch of a frame or a few on the raise, a `Shadow maps replaced:` line, shadows right from the next frame; nothing on the lowering |
+
+#### HK7, height fog, the C++ and data half (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK7.md](2026-11-27-plan/cards/HK7.md). Steps 1 to 3: nothing draws the mist until shader batch W6-1.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L09a HK7: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cascades`, `test_materials`, `test_serialize`, `test_undo`, `test_gpupass` | No warning, 0 failures |
+| [ ] | one laptop | person | W6.L09b The editor: Rendering > Fog with `Height Falloff` and `Base Height`; set falloff 0.2 and base 3, save, reload | The base is greyed at falloff 0; both values come back; the picture does not change (no shader reads them yet) |
+| [ ] | the integrated chip and both laptops | person and agent | W6.L09c After batch W6-1: a scene with hollows and `FogDensity` 0.03, falloff 0 and 0.3, eyes on the mist; `--gpu-timers` of each | Mist that fills the hollows and thins upward; the cost recorded, never gated; NOT CHECKED until the blobs exist |
+
+#### HK6, the scene's depth as a texture, the C++ half (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK6.md](2026-11-27-plan/cards/HK6.md). Stage B steps 6 to 8: nothing reads the depth yet, and no picture changes.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L07a HK6: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_camera`, `test_materials`, `test_device`, `test_gpupass`, `test_speed`, on the GPU of each machine | No warning, 0 failures; `test_device` prints the scene stage's 14 sampled images and 13 samplers beside the GPU's two limits |
+| [ ] | the integrated chip, both laptops and the R9700 | agent | W6.L07b HK6 step 9: `--gpu-timers` on MainScene and the 10,000-cube speed scene, with and without the prepass (the card says how to force it), at 1 and 4 samples | The `Scene` row's added milliseconds recorded per machine; it decides whether a consumer needs a quality tier; nothing fails on a time |

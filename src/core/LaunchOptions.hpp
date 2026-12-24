@@ -5,10 +5,12 @@
 // which is exactly what happened to GameRuntime.hpp in the same commit that
 // added the window size, and was fixed in only one of the two headers.
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "core/PresentChoice.hpp"
+#include "core/ShadowSettings.hpp"
 
 namespace Supersonic {
 
@@ -88,6 +90,14 @@ struct LaunchOptions {
     // somebody has to remember to revert.
     uint32_t windowWidth = 0;
     uint32_t windowHeight = 0;
+
+    // --shadow-maps SUN[,LAMP] (HK5): the manifest's shadowMapResolution and lampShadowMapResolution for one run, 16 to 4096 texels a side. 0 is not given; a run that names only the
+    // sun has every map at it.
+    uint32_t shadowMapSun = 0;
+    uint32_t shadowMapLamps = 0;
+
+    // --shadow-casters POINTS[,SPOTS] (HK8): the manifest's shadowCasterBudget for one run, 0 to 2 each; one number is both kinds. Empty is not given.
+    std::optional<ShadowCasterBudget> shadowCasters;
 
     // --fullscreen and --windowed: open covering the monitor, or in a window,
     // whatever the manifest says. Neither means the manifest answers.

@@ -25,6 +25,7 @@
 #include "renderer/MaterialSetLedger.hpp"
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/VulkanPipeline.hpp"
+#include "renderer/SceneLimits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -540,6 +541,78 @@ static void testTheSpriteOnlySpecialisationIsConstantZeroAndOnlyWidensTheUnlitTe
         const std::string blob((std::istreambuf_iterator<char>(blobFile)), std::istreambuf_iterator<char>());
         CHECK_MSG(blob.find("SPRITES_ONLY") != std::string::npos, "frag.spv must carry the specialisation constant (recompile it)");
     }
+}
+
+// THE SCENE BLOCK'S TAIL (HK7). A uniform block mismatch is not a validation error, it is wrong numbers, and the blobs in assets/shaders are made by
+// another machine than the C++. So: every committed blob that declares the block names its members with their offsets, and each must be at the offset
+// C++ writes it at. A member appended to the C++ struct is seen by no blob until the batch that declares it, and a member moved is caught here.
+static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
+    const std::map<std::string, size_t> cpp = {
+        {"view", offsetof(UniformBufferObject, view)},
+        {"proj", offsetof(UniformBufferObject, proj)},
+        {"cascadeViewProj", offsetof(UniformBufferObject, cascadeViewProj)},
+        {"cascadeSplits", offsetof(UniformBufferObject, cascadeSplits)},
+        {"cascadeTexelWorld", offsetof(UniformBufferObject, cascadeTexelWorld)},
+        {"cameraPosition", offsetof(UniformBufferObject, cameraPosition)},
+        {"ambientColor", offsetof(UniformBufferObject, ambientColor)},
+        {"ambientGround", offsetof(UniformBufferObject, ambientGround)},
+        {"lightCount", offsetof(UniformBufferObject, lightCount)},
+        {"spotViewProj", offsetof(UniformBufferObject, spotViewProj)},
+        {"fogColorAndDensity", offsetof(UniformBufferObject, fogColorAndDensity)},
+        {"clusterParams", offsetof(UniformBufferObject, clusterParams)},
+        {"environmentParams", offsetof(UniformBufferObject, environmentParams)},
+        {"fogHeight", offsetof(UniformBufferObject, fogHeight)},
+    };
+    // HK7's member is after everything the blobs declared before it, and std140 puts a vec4 on 16 bytes.
+    CHECK_MSG(offsetof(UniformBufferObject, fogHeight) >= offsetof(UniformBufferObject, environmentParams) + 16,
+              "the mist's numbers are appended at the end of the block");
+    CHECK_EQ(offsetof(UniformBufferObject, fogHeight) % 16, size_t{0});
+
+    size_t blobs = 0, members = 0, wrong = 0;
+    std::string where;
+    for (const auto& entry : std::filesystem::directory_iterator("assets/shaders")) {
+        if (entry.path().extension() != ".spv") continue;
+        std::ifstream file(entry.path(), std::ios::binary);
+        const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::vector<uint32_t> words(bytes.size() / 4);
+        std::memcpy(words.data(), bytes.data(), words.size() * 4);
+        // OpName (5), OpMemberName (6) and OpMemberDecorate (72) with the Offset decoration (35), for the type named UniformBufferObject.
+        std::map<uint32_t, std::string> types;
+        std::map<std::pair<uint32_t, uint32_t>, std::string> names;
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> offsets;
+        const auto text = [&](size_t from, size_t to) {
+            const char* begin = reinterpret_cast<const char*>(words.data() + from);
+            return std::string(begin, ::strnlen(begin, (to - from) * 4));
+        };
+        for (size_t i = 5; i < words.size();) {
+            const uint32_t count = words[i] >> 16, op = words[i] & 0xffff;
+            if (count == 0 || i + count > words.size()) break;
+            if (op == 5 && count > 2) types[words[i + 1]] = text(i + 2, i + count);
+            if (op == 6 && count > 3) names[{words[i + 1], words[i + 2]}] = text(i + 3, i + count);
+            if (op == 72 && count > 4 && words[i + 3] == 35) offsets[{words[i + 1], words[i + 2]}] = words[i + 4];
+            i += count;
+        }
+        for (const auto& [id, type] : types) {
+            if (type != "UniformBufferObject") continue;
+            size_t declared = 0;
+            for (const auto& [key, name] : names) {
+                if (key.first != id) continue;
+                ++declared;
+                const auto found = cpp.find(name);
+                const auto at = offsets.find(key);
+                if (found == cpp.end() || at == offsets.end() || at->second != found->second) {
+                    ++wrong;
+                    where += entry.path().filename().string() + ":" + name + " ";
+                }
+            }
+            CHECK_MSG(declared >= 13, "the blob declares the whole block: " + entry.path().filename().string());
+            members += declared;
+            ++blobs;
+        }
+    }
+    CHECK_MSG(blobs >= 7, "the seven jobs that include scene_ubo.glsl declare the block: " + std::to_string(blobs));
+    CHECK_MSG(members >= 7 * 13, "and their members were read: " + std::to_string(members));
+    CHECK_MSG(wrong == 0, "every member a committed blob declares is at C++'s offset: " + where);
 }
 
 static void testReloadKeepsTheIdAndPicksUpTheNewValues() {
@@ -1611,6 +1684,32 @@ static void testAMaterialSetHasFiveBindingsAndTheOverlayIsThird() {
     CHECK_EQ(VulkanPipeline::kStorageBuffersPerSceneSet, uint32_t{8});
 }
 
+// HK6 step 8: what set 0 asks of the fragment stage, read from the layout itself. The scene's depth is a sampled image with no sampler of its own, so
+// it is a fourteenth sampled image and no fourteenth sampler; both under the sixteen every device guarantees (renderer/SceneLimits.hpp).
+static void testTheSceneSetGivesTheDepthASampledImageAndNoSampler() {
+    for (const bool compact : {false, true}) {
+        uint32_t samplers = 0, sampledImages = 0;
+        bool depth = false;
+        for (const vk::DescriptorSetLayoutBinding& binding : VulkanPipeline::SceneSetLayoutBindings(compact)) {
+            if (binding.binding == VulkanPipeline::kSceneDepthBinding) {
+                depth = binding.descriptorType == vk::DescriptorType::eSampledImage && binding.descriptorCount == 1 &&
+                        binding.stageFlags == vk::ShaderStageFlags{vk::ShaderStageFlagBits::eFragment};
+            }
+            if (!(binding.stageFlags & vk::ShaderStageFlagBits::eFragment)) continue;
+            if (binding.descriptorType == vk::DescriptorType::eCombinedImageSampler) samplers += binding.descriptorCount;
+            if (binding.descriptorType == vk::DescriptorType::eCombinedImageSampler ||
+                binding.descriptorType == vk::DescriptorType::eSampledImage) {
+                sampledImages += binding.descriptorCount;
+            }
+        }
+        CHECK_MSG(depth, compact ? "compact set" : "full set");
+        CHECK_EQ(samplers + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSamplers);
+        CHECK_EQ(sampledImages + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSampledImages);
+    }
+    CHECK_EQ(kSceneFragmentSamplers, uint32_t{13});
+    CHECK_EQ(kSceneFragmentSampledImages, uint32_t{14});
+}
+
 // A game written before the gloss map asks for a sprite's set by four ids
 // (Magic Portals' --visit-levels does). Held at compile time, because the
 // registry cannot be built without a device: that call must still compile,
@@ -2337,6 +2436,7 @@ static void testABlendThisBuildDoesNotKnowMixes() {
 
 static void runTests() {
     testAMaterialSetHasFiveBindingsAndTheOverlayIsThird();
+    testTheSceneSetGivesTheDepthASampledImageAndNoSampler();
     testASlotWithNoTextureFallsBackToItsOwnNeutral();
     testAPremultipliedColourIsTakenWhole();
     testTheSwitchesTheSlotAndTheMaskShareAWordWithoutTouching();
@@ -2404,7 +2504,8 @@ static void runTests() {
     testSavingFromTheEditorDoesNotFireTheWatcher();
     testRenamingTheMaterialItselfKeepsItsIdAndItsEdits();
     testTheSpriteOnlySpecialisationIsConstantZeroAndOnlyWidensTheUnlitTest();
+    testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt();
     cleanup();
 }
 
-TEST_MAIN("test_materials", 396)
+TEST_MAIN("test_materials", 408)

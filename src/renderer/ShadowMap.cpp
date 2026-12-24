@@ -3,12 +3,29 @@
 
 #include <array>
 #include <iostream>
+#include <utility>
 
 namespace Supersonic {
 
+ShadowMap::Images::~Images() {
+    for (auto framebuffer : framebuffers) {
+        if (framebuffer) device.destroyFramebuffer(framebuffer);
+    }
+    framebuffers.clear();
+    depth.reset();
+}
+
+ShadowMap::Images& ShadowMap::Images::operator=(Images&& other) noexcept {
+    std::swap(device, other.device);
+    std::swap(resolution, other.resolution);
+    std::swap(layers, other.layers);
+    depth.swap(other.depth);
+    framebuffers.swap(other.framebuffers);
+    return *this;
+}
+
 ShadowMap::ShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t layerCount)
-    : m_deviceRef(device), m_resolution(resolution == 0 ? 1024 : resolution),
-      m_layerCount(layerCount == 0 ? 1 : layerCount) {
+    : m_deviceRef(device) {
 
     // This image is SAMPLED, not just used as an attachment, so the generic
     // FindDepthFormat is not sufficient: it can return a depth/stencil format,
@@ -42,22 +59,16 @@ ShadowMap::ShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t layerCo
              : vk::Filter::eNearest;
 
     createRenderPass();
-    createResources();
-    createFramebuffers();
+    m_images = Build(resolution == 0 ? 1024 : resolution, layerCount == 0 ? 1 : layerCount);
 
-    SUPERSONIC_LOG_INFO("ShadowMap") << "Created " << m_layerCount << " x " << m_resolution << "x"
-              << m_resolution << " shadow map layer(s) (" << vk::to_string(m_format) << ", "
+    SUPERSONIC_LOG_INFO("ShadowMap") << "Created " << m_images.layers << " x " << m_images.resolution << "x"
+              << m_images.resolution << " shadow map layer(s) (" << vk::to_string(m_format) << ", "
               << (m_filter == vk::Filter::eLinear ? "linear" : "nearest") << " filter)." << std::endl;
 }
 
 ShadowMap::~ShadowMap() {
     vk::Device device = m_deviceRef.GetDevice();
-
-    for (auto framebuffer : m_framebuffers) {
-        if (framebuffer) device.destroyFramebuffer(framebuffer);
-    }
-    m_framebuffers.clear();
-    m_depthImage.reset();
+    { const Images gone = std::move(m_images); }   // the framebuffers and image before the render pass they were made against
 
     if (m_renderPass) {
         device.destroyRenderPass(m_renderPass);
@@ -117,39 +128,47 @@ void ShadowMap::createRenderPass() {
     m_renderPass = m_deviceRef.GetDevice().createRenderPass(info);
 }
 
-void ShadowMap::createResources() {
-    m_depthImage = std::make_unique<VulkanImage>(
-        m_deviceRef, m_resolution, m_resolution, m_format,
+ShadowMap::Images ShadowMap::Build(uint32_t resolution, uint32_t layerCount) const {
+    Images images;
+    images.device = m_deviceRef.GetDevice();
+    images.resolution = resolution;
+    images.layers = layerCount;
+    images.depth = std::make_unique<VulkanImage>(
+        m_deviceRef, resolution, resolution, m_format,
         vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled,
         vk::ImageAspectFlagBits::eDepth,
-        m_layerCount);
+        layerCount, vk::SampleCountFlagBits::e1, false, false, 0, /*arrayView=*/true);
 
     // Clamp to edge: fragments outside the light frustum sample the border
     // depth rather than wrapping and producing phantom shadows on the far side
     // of the scene. The shader also range-checks the projected coordinate.
-    m_depthImage->CreateSampler(m_filter, vk::SamplerAddressMode::eClampToEdge);
-}
+    images.depth->CreateSampler(m_filter, vk::SamplerAddressMode::eClampToEdge);
 
-void ShadowMap::createFramebuffers() {
     // One framebuffer per cascade, each bound to a single-layer view. Four
     // render pass instances in the same command buffer, rather than one
     // multiview pass: multiview would rasterise every caster into every layer,
     // which throws away exactly the per-cascade culling the depth pass exists
     // to do.
-    m_framebuffers.reserve(m_layerCount);
-    for (uint32_t layer = 0; layer < m_layerCount; ++layer) {
-        vk::ImageView attachment = m_depthImage->GetLayerView(layer);
+    images.framebuffers.reserve(layerCount);
+    for (uint32_t layer = 0; layer < layerCount; ++layer) {
+        vk::ImageView attachment = images.depth->GetLayerView(layer);
 
         vk::FramebufferCreateInfo info{};
         info.renderPass = m_renderPass;
         info.attachmentCount = 1;
         info.pAttachments = &attachment;
-        info.width = m_resolution;
-        info.height = m_resolution;
+        info.width = resolution;
+        info.height = resolution;
         info.layers = 1;
 
-        m_framebuffers.push_back(m_deviceRef.GetDevice().createFramebuffer(info));
+        images.framebuffers.push_back(m_deviceRef.GetDevice().createFramebuffer(info));
     }
+    return images;
+}
+
+void ShadowMap::Adopt(Images&& images) noexcept {
+    const Images old = std::move(m_images);
+    m_images = std::move(images);
 }
 
 } // namespace Supersonic

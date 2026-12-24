@@ -23,11 +23,27 @@ struct LightComponent;
 // per-fragment cascade choice is not.
 class ShadowMap {
 public:
+    // The image and framebuffers at one resolution, as Build makes them. Move only; whatever is still in one when it goes is destroyed, which is what takes a build that
+    // failed half way, or one that was never adopted, away again.
+    struct Images {
+        Images() = default;
+        ~Images();
+        Images(Images&&) noexcept = default;
+        Images& operator=(Images&& other) noexcept;
+
+        vk::Device device{nullptr};
+        uint32_t resolution{0};
+        uint32_t layers{0};
+        std::unique_ptr<VulkanImage> depth;
+        std::vector<vk::Framebuffer> framebuffers;
+    };
+
     // layerCount is how many depth slices the array holds. Four is the
     // cascade count and the reason this class exists; a spot light wants one
     // layer per caster and needs nothing else this class does differently, so
     // it borrows the same render pass, format selection and per-layer
-    // framebuffers rather than duplicating them.
+    // framebuffers rather than duplicating them. The view over them is a
+    // 2D_ARRAY view even of one layer, which is what a sampler2DArray asks for.
     explicit ShadowMap(VulkanDevice& device, uint32_t resolution = 2048,
                        uint32_t layerCount = kShadowCascadeCount);
     ~ShadowMap();
@@ -37,26 +53,28 @@ public:
 
     vk::RenderPass GetRenderPass() const { return m_renderPass; }
 
+    // Replacements at another resolution and layer count against the same render pass, so no pipeline is rebuilt. Throws, leaving nothing behind, when the device cannot make them;
+    // what is drawn from is untouched either way until Adopt.
+    Images Build(uint32_t resolution, uint32_t layerCount) const;
+    // Takes them and destroys the old ones: the GPU must be idle, and every descriptor that named the old view written again.
+    void Adopt(Images&& images) noexcept;
+
     // One framebuffer per cascade, each attached to a single layer.
     vk::Framebuffer GetFramebuffer(uint32_t layer) const {
-        return layer < m_framebuffers.size() ? m_framebuffers[layer] : nullptr;
+        return layer < m_images.framebuffers.size() ? m_images.framebuffers[layer] : nullptr;
     }
-    uint32_t GetLayerCount() const { return m_layerCount; }
+    uint32_t GetLayerCount() const { return m_images.layers; }
 
     // The 2D_ARRAY view covering every layer, which is what the scene pass
     // samples.
-    vk::ImageView GetImageView() const { return m_depthImage->GetImageView(); }
-    vk::Sampler GetSampler() const { return m_depthImage->GetSampler(); }
-    uint32_t GetResolution() const { return m_resolution; }
+    vk::ImageView GetImageView() const { return m_images.depth->GetImageView(); }
+    vk::Sampler GetSampler() const { return m_images.depth->GetSampler(); }
+    uint32_t GetResolution() const { return m_images.resolution; }
 
 private:
     void createRenderPass();
-    void createResources();
-    void createFramebuffers();
 
     VulkanDevice& m_deviceRef;
-    uint32_t m_resolution;
-    uint32_t m_layerCount;
 
     // Chosen at construction: must be both a depth attachment and sampleable,
     // which the generic depth-format query does not guarantee.
@@ -66,8 +84,7 @@ private:
     // nearest where the driver does not advertise it.
     vk::Filter m_filter{vk::Filter::eLinear};
     vk::RenderPass m_renderPass{nullptr};
-    std::unique_ptr<VulkanImage> m_depthImage;
-    std::vector<vk::Framebuffer> m_framebuffers;
+    Images m_images;
 };
 
 } // namespace Supersonic

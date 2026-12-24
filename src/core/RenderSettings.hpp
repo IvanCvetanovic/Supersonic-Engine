@@ -129,6 +129,25 @@ struct RenderSettings {
     // upload and the signature that decides when to re-resolve must agree.
     bool decodesColourTextures() const { return encoding != SceneEncoding::DisplayEncoded; }
 
+    // ---- The sun's shadows -----------------------------------------------
+    //
+    // How far from the camera the sun's cascades reach, in world units (a fragment past it is lit as if nothing stood between
+    // it and the sun), and how the four cascades share that distance: 0 spaces them evenly, 1 logarithmically, so that a lower
+    // number moves texels out to where a camera high above looks. The defaults are what the renderer used before a scene could
+    // say: 60 and 0.85. The camera's far plane caps the distance, and a player's cap (ShadowQualityControl.hpp) can only
+    // shorten it. Written to a scene only when not the default.
+    float shadowDistance{60.0f};
+    float shadowSplitLambda{0.85f};
+
+    // ---- Mist that lies in hollows ---------------------------------------
+    //
+    // Height fog (HK7), beside fogDensity and fogColor, which it thins: falloff 0, the default, is that distance fog and nothing else. Above 0
+    // the density is full at and below fogBaseHeight and falls as exp(-falloff x height above it) (renderer/FogHeight.hpp is the arithmetic).
+    // Both are written to a scene only when the falloff is above 0. NOT DRAWN YET: the scene shader reads them with the Wave 6 shader batch,
+    // and until then a picture is the same whatever they say.
+    float fogBaseHeight{0.0f};
+    float fogHeightFalloff{0.0f};
+
     // What the scene target is cleared to, before the sky or anything else.
     //
     // A scene with a sky keeps the literal the chain was built around: 0.00023

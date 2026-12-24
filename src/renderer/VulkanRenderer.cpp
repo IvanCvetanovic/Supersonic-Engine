@@ -1,4 +1,6 @@
 #include "renderer/VulkanRenderer.hpp"
+#include "core/ShadowQualityControl.hpp"
+#include "core/SceneDepthControl.hpp"
 
 #include <chrono>
 #include "core/Activation.hpp"
@@ -27,19 +29,35 @@
 #include "backends/imgui_impl_vulkan.h"
 #include "ImGuizmo.h"
 #include "renderer/WindowOverlay.hpp"
+#include "renderer/FogHeight.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 
 namespace Supersonic {
 
+// The counts core/ShadowSettings.hpp states, so that its memory figure is this renderer's.
+static_assert(ShadowSettings::kSunLayers == kShadowCascadeCount && ShadowSettings::kPointCasters == PointShadow::kMaxShadowCasters &&
+              ShadowSettings::kSpotCasters == SpotLight::kMaxShadowCasters);
+
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                                UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath)
+    : VulkanRenderer(device, swapchain, window, std::move(styleUi), ShadowSettings::Resolve(shadowResolution, 0),
+                     std::move(pipelineCachePath)) {}
+
+VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                               const ShadowMapSizes& shadowSizes, std::string pipelineCachePath)
+    : VulkanRenderer(device, swapchain, window, std::move(styleUi), shadowSizes, ShadowCasterBudget{}, std::move(pipelineCachePath)) {}
+
+VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                               const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath)
     : m_styleUi(std::move(styleUi)), m_deviceRef(device), m_swapchainRef(swapchain),
       m_windowRef(window), m_pipelineCachePath(std::move(pipelineCachePath)) {
 
@@ -56,19 +74,34 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     createSyncObjects();
 
     m_meshRegistry = std::make_unique<MeshRegistry>(m_deviceRef, m_commandPool);
-    if (shadowResolution == 0) {
-        m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef);
-        m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef);
-        m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, 1024,
-                                                     SpotLight::kMaxShadowCasters);
-    } else {
-        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps at " << shadowResolution << "x" << shadowResolution
-                                              << " (the game asked for small ones: it casts no shadow).";
-        m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowResolution);
-        m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, shadowResolution);
-        m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowResolution,
-                                                     SpotLight::kMaxShadowCasters);
+    // Nothing is said for the default sizes: a run that states none prints what it always printed. A stated size says what it costs and nothing about what the game
+    // casts: a phone game states small maps because it casts none, and --shadow-maps states large ones to measure them.
+    if (!(shadowSizes == ShadowMapSizes{})) {
+        const uint64_t mib = ShadowSettings::MemoryBytes(shadowSizes, ShadowSettings::ClampBudget(shadowBudget)) / (1024 * 1024);
+        if (shadowSizes.sun == shadowSizes.point && shadowSizes.sun == shadowSizes.spot) {
+            SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps at " << shadowSizes.sun << "x" << shadowSizes.sun << " (" << mib << " MiB).";
+        } else {
+            SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps: the sun's " << shadowSizes.sun << ", point lamps' " << shadowSizes.point
+                                                  << ", spot lamps' " << shadowSizes.spot << " (" << mib << " MiB).";
+        }
     }
+    m_launchShadowSizes = shadowSizes;
+    m_shadowBudget = ShadowSettings::ClampBudget(shadowBudget);
+    if (!(m_shadowBudget == ShadowCasterBudget{})) {
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow casters: " << m_shadowBudget.point << " point lamp(s) and " << m_shadowBudget.spot
+                                              << " spot lamp(s), of " << ShadowSettings::kPointCasters << " each ("
+                                              << ShadowSettings::MemoryBytes(shadowSizes, m_shadowBudget) / (1024 * 1024) << " MiB of shadow maps).";
+    }
+    // The sizes as they will be reported (a map stated as 0 is made at its class's own fallback), and the lamps' maps made for the budget: one of each kind of lamp that may
+    // cast, or a minimum-size placeholder where none may (ShadowSettings::MapCount and MapSide).
+    m_shadowSizes = ShadowMapSizes{shadowSizes.sun != 0 ? shadowSizes.sun : 1024u, shadowSizes.point != 0 ? shadowSizes.point : 512u,
+                                   shadowSizes.spot != 0 ? shadowSizes.spot : 1024u};
+    m_shadowRoom = m_shadowBudget;
+    m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, m_shadowSizes.sun);
+    m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, ShadowSettings::MapSide(m_shadowSizes.point, m_shadowRoom.point),
+                                                        ShadowSettings::MapCount(m_shadowRoom.point));
+    m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, ShadowSettings::MapSide(m_shadowSizes.spot, m_shadowRoom.spot),
+                                                  ShadowSettings::MapCount(m_shadowRoom.spot));
 
     // Before the descriptor sets, because they bind it. It starts as a black
     // cube the shader is told to ignore, so a scene that names no environment
@@ -83,6 +116,89 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     initImGui();
 
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Renderer initialized (pipeline pending offscreen render pass)." << std::endl;
+}
+
+ShadowMapSizes VulkanRenderer::GetShadowMapSizes() const {
+    return m_shadowSizes;
+}
+
+VulkanRenderer::ShadowImageShape VulkanRenderer::GetShadowImageShape() const {
+    return ShadowImageShape{m_pointShadowMap->CasterCount(), m_pointShadowMap->GetResolution(), m_spotShadowMap->GetLayerCount(), m_spotShadowMap->GetResolution(),
+                            static_cast<uint32_t>(m_pointShadowMap->GetDescriptorInfos().size()), m_shadowMap->GetResolution()};
+}
+
+bool VulkanRenderer::ApplyShadowResolution(const ShadowMapSizes& sizes) {
+    return replaceShadowMaps(sizes, m_shadowBudget);
+}
+
+bool VulkanRenderer::ApplyShadowCasterBudget(const ShadowCasterBudget& budget) {
+    return replaceShadowMaps(m_shadowSizes, budget);
+}
+
+bool VulkanRenderer::replaceShadowMaps(const ShadowMapSizes& askedSizes, const ShadowCasterBudget& askedBudget) {
+    const ShadowMapSizes sizes{ShadowSettings::ClampMapSize(askedSizes.sun), ShadowSettings::ClampMapSize(askedSizes.point), ShadowSettings::ClampMapSize(askedSizes.spot)};
+    const ShadowCasterBudget budget = ShadowSettings::ClampBudget(askedBudget);
+
+    // A map is made again when its size changes, or when more of its lamps may cast than it has room for. A budget lowered keeps the maps: the room is only as large as the most that
+    // was ever asked of it, or what the last new size was made for.
+    const bool sunAgain = sizes.sun != m_shadowSizes.sun;
+    const bool pointAgain = sizes.point != m_shadowSizes.point || budget.point > m_shadowRoom.point;
+    const bool spotAgain = sizes.spot != m_shadowSizes.spot || budget.spot > m_shadowRoom.spot;
+    if (!sunAgain && !pointAgain && !spotAgain) {
+        m_shadowBudget = budget;
+        return true;
+    }
+
+    const ShadowCasterBudget room{pointAgain ? budget.point : m_shadowRoom.point, spotAgain ? budget.spot : m_shadowRoom.spot};
+    try {
+        // All of them made before any is swapped in, so that a failure changes nothing; only those that change, so that the peak is no more than it has to be.
+        std::optional<ShadowMap::Images> sun;
+        std::optional<PointShadowMap::Images> point;
+        std::optional<ShadowMap::Images> spot;
+        if (sunAgain) sun = m_shadowMap->Build(sizes.sun, kShadowCascadeCount);
+        if (std::exchange(m_failNextShadowRebuild, false)) throw std::runtime_error("a test asked this replacement to fail");
+        if (pointAgain) point = m_pointShadowMap->Build(ShadowSettings::MapSide(sizes.point, room.point), ShadowSettings::MapCount(room.point));
+        if (spotAgain) spot = m_spotShadowMap->Build(ShadowSettings::MapSide(sizes.spot, room.spot), ShadowSettings::MapCount(room.spot));
+
+        // Frames in flight sample the old images through the sets about to be written.
+        { Profiler::DrainScope drain; m_deviceRef.GetDevice().waitIdle(); }
+        if (sun) m_shadowMap->Adopt(std::move(*sun));
+        if (point) m_pointShadowMap->Adopt(std::move(*point));
+        if (spot) m_spotShadowMap->Adopt(std::move(*spot));
+    } catch (const std::exception& error) {
+        SUPERSONIC_LOG_ERROR("VulkanRenderer") << "The shadow maps could not be replaced (the sun's " << sizes.sun << ", point lamps' " << sizes.point << ", spot lamps' "
+                                               << sizes.spot << "): " << error.what() << ". The old ones are kept." << std::endl;
+        return false;
+    }
+
+    m_shadowSizes = sizes;
+    m_shadowBudget = budget;
+    m_shadowRoom = room;
+    writeShadowDescriptors();
+    // The new images are in no layout until a pass has drawn them, whatever the cache remembers: a lamp's pass does not know the map's size, so nothing else would tell it.
+    m_shadowCache.Invalidate();
+    ++m_shadowRebuilds;
+    SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps replaced: the sun's " << sizes.sun << ", point lamps' " << sizes.point << ", spot lamps' " << sizes.spot << " ("
+                                          << ShadowSettings::MemoryBytes(sizes, room) / (1024 * 1024) << " MiB)." << std::endl;
+    return true;
+}
+
+void VulkanRenderer::ApplyShadowQuality(ShadowQualityControl& control) {
+    // Everything asked for since the last frame, in one replacement. A size of 0 is the launch's; no request leaves what there is.
+    ShadowCasterBudget budget = m_shadowBudget;
+    bool asked = control.TakeBudgetRequest(&budget);
+    ShadowMapSizes sizes = m_shadowSizes;
+    uint32_t sun = 0;
+    uint32_t lamps = 0;
+    if (control.TakeRequest(&sun, &lamps)) {
+        sizes = ShadowMapSizes{sun != 0 ? sun : m_launchShadowSizes.sun, lamps != 0 ? lamps : m_launchShadowSizes.point,
+                               lamps != 0 ? lamps : m_launchShadowSizes.spot};
+        asked = true;
+    }
+    if (asked) replaceShadowMaps(sizes, budget);
+    m_shadowDistanceCap = control.DistanceCap();
+    control.Publish(GetShadowMapSizes());
+    control.PublishBudget(m_shadowBudget);
 }
 
 vk::PipelineCache VulkanRenderer::GetPipelineCache() const {
@@ -169,6 +285,8 @@ VulkanRenderer::~VulkanRenderer() {
     destroyWindowOverlay();
     m_shadowPipeline.reset();
     m_shadowCutoutPipeline.reset();
+    m_depthPrepassPipeline.reset();
+    m_depthPrepass.reset();
     m_shadowMap.reset();
 
     destroySyncObjects();
@@ -440,6 +558,79 @@ void VulkanRenderer::createSyncObjects() {
               << MAX_FRAMES_IN_FLIGHT << " frames in flight, " << imageCount << " images)." << std::endl;
 }
 
+bool VulkanRenderer::takeSceneDepthRequest(entt::registry& registry) {
+    bool wanted = std::exchange(m_sceneDepthRequested, false);
+    if (SceneDepthControl* const* control = registry.ctx().find<SceneDepthControl*>(); control != nullptr && *control != nullptr) {
+        wanted = (*control)->Take() || wanted;
+    }
+    return wanted;
+}
+
+void VulkanRenderer::prepareSceneDepth(bool wanted, uint32_t width, uint32_t height) {
+    if (wanted && m_depthPrepass->NeedsImage(width, height)) {
+        // The frame before this one may still be reading the old image.
+        if (m_depthPrepass->HasImage()) {
+            Profiler::DrainScope drain;
+            m_deviceRef.GetDevice().waitIdle();
+        }
+        m_depthPrepass->Build(width, height);
+    }
+    // Zero for the stand-in, else the count of the image built: a view's handle may be recycled, its count is not.
+    const uint64_t read = wanted ? m_depthPrepass->Generation() : 0;
+    if (m_sceneDepthBound[m_currentFrame] != read) {
+        writeSceneDepthBinding(m_currentFrame, wanted ? m_depthPrepass->GetImageView() : m_depthPrepass->GetStandInView(), read);
+    }
+    m_sceneDepthExtent = m_sceneDepthBound[m_currentFrame] == 0 ? vk::Extent2D{1, 1}
+                                                                : vk::Extent2D{m_depthPrepass->Width(), m_depthPrepass->Height()};
+}
+
+// The write and the record of it are one step, so a caller cannot keep the record and lose the write.
+void VulkanRenderer::writeSceneDepthBinding(uint32_t frame, vk::ImageView view, uint64_t generation) {
+    vk::DescriptorImageInfo image{};
+    image.imageView = view;
+    image.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    vk::WriteDescriptorSet write{};
+    write.dstSet = m_descriptorSets[frame];
+    write.dstBinding = VulkanPipeline::kSceneDepthBinding;
+    write.descriptorCount = 1;
+    write.descriptorType = vk::DescriptorType::eSampledImage;
+    write.pImageInfo = &image;
+    m_deviceRef.GetDevice().updateDescriptorSets(1, &write, 0, nullptr);
+    m_sceneDepthBound[frame] = generation;
+}
+
+void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
+                                        const glm::mat4& viewProj) {
+    const uint32_t width = m_depthPrepass->Width();
+    const uint32_t height = m_depthPrepass->Height();
+    RenderSystem::GatherDepthPrepassDraws(registry, *m_meshRegistry, m_prepassDraws);
+
+    vk::ClearValue farPlane{};
+    farPlane.depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
+    vk::RenderPassBeginInfo pass{};
+    pass.renderPass = m_depthPrepass->GetRenderPass();
+    pass.framebuffer = m_depthPrepass->GetFramebuffer();
+    pass.renderArea.extent = vk::Extent2D{width, height};
+    pass.clearValueCount = 1;
+    pass.pClearValues = &farPlane;
+
+    {
+        DebugLabels::Scope label(m_labels, commandBuffer, "Depth prepass");
+        commandBuffer.beginRenderPass(pass, vk::SubpassContents::eInline);
+        const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+        const vk::Rect2D scissor{{0, 0}, pass.renderArea.extent};
+        commandBuffer.setViewport(0, 1, &viewport);
+        commandBuffer.setScissor(0, 1, &scissor);
+        RenderSystem::RenderDepthPrepass(m_prepassDraws, *m_depthPrepassPipeline, commandBuffer, m_descriptorSets[m_currentFrame],
+                                         viewProj, cameraFrustum, m_renderStats);
+        commandBuffer.endRenderPass();
+    }
+    DepthPrepass::RecordToShaderRead(commandBuffer, m_depthPrepass->GetImage());
+    if (m_afterSceneDepthForTest) {
+        m_afterSceneDepthForTest(commandBuffer, m_depthPrepass->GetImage(), width, height);
+    }
+}
+
 void VulkanRenderer::createGraphicsPipeline() {
     if (!m_offscreenRenderPass) {
         throw std::runtime_error("Offscreen render pass must be set before creating the scene pipeline!");
@@ -633,6 +824,21 @@ void VulkanRenderer::createGraphicsPipeline() {
         "assets/shaders/shadow_cutout_frag.spv",
         cutoutOptions);
     requireDeviceSceneSet(*m_shadowCutoutPipeline, "shadow cutout");
+    pumpStartup();
+
+    // The depth prepass (HK6 stage B): the shadow pass's shaders from the camera, so no shader of its own. It culls the back faces, as the scene pass
+    // does (the shadow pass culls the front ones), and has no depth bias: what it writes is compared with the camera's depth, not the light's.
+    if (!m_depthPrepass) m_depthPrepass = std::make_unique<DepthPrepass>(m_deviceRef, m_commandPool);
+    VulkanPipeline::Options prepassOptions = shadowOptions;
+    prepassOptions.cullMode = vk::CullModeFlagBits::eBack;
+    prepassOptions.depthBias = false;
+    m_depthPrepassPipeline = std::make_unique<VulkanPipeline>(
+        m_deviceRef.GetDevice(),
+        m_depthPrepass->GetRenderPass(),
+        "assets/shaders/shadow_vert.spv",
+        "assets/shaders/shadow_frag.spv",
+        prepassOptions);
+    requireDeviceSceneSet(*m_depthPrepassPipeline, "depth prepass");
     pumpStartup();
 
     // Persist whatever the driver just compiled, so the next launch starts warm.
@@ -871,7 +1077,7 @@ void VulkanRenderer::createUniformBuffers() {
 }
 
 void VulkanRenderer::createDescriptorPool() {
-    std::array<vk::DescriptorPoolSize, 3> poolSizes{};
+    std::array<vk::DescriptorPoolSize, 4> poolSizes{};
     poolSizes[0].type = vk::DescriptorType::eUniformBuffer;
     poolSizes[0].descriptorCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
 
@@ -895,6 +1101,10 @@ void VulkanRenderer::createDescriptorPool() {
     poolSizes[2].type = vk::DescriptorType::eStorageBuffer;
     poolSizes[2].descriptorCount =
         static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * VulkanPipeline::kStorageBuffersPerSceneSet;
+
+    // The scene's depth (binding 14): the one sampled image with no sampler.
+    poolSizes[3].type = vk::DescriptorType::eSampledImage;
+    poolSizes[3].descriptorCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * VulkanPipeline::kSampledImagesPerSceneSet;
 
     vk::DescriptorPoolCreateInfo poolInfo{};
     poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
@@ -1083,6 +1293,54 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
     }
 }
 
+// The three bindings that name the shadow maps (1 the sun's cascades, 3 the point lamps' cubes, 4 the spot lamps' array), written into every scene set. Apart from the rest
+// because replacing the maps (ApplyShadowResolution) writes exactly these again, into sets no frame is using.
+void VulkanRenderer::writeShadowDescriptors() {
+    vk::DescriptorImageInfo shadowInfo{};
+    // The shadow render pass leaves the image in this layout.
+    shadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    shadowInfo.imageView = m_shadowMap->GetImageView();
+    shadowInfo.sampler = m_shadowMap->GetSampler();
+
+    if (!shadowInfo.sampler || !shadowInfo.imageView) {
+        throw std::runtime_error("Shadow map is missing a sampler or view; the descriptor write would fault!");
+    }
+
+    const std::vector<vk::DescriptorImageInfo>& pointShadowInfos = m_pointShadowMap->GetDescriptorInfos();
+
+    vk::DescriptorImageInfo spotShadowInfo{};
+    spotShadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    spotShadowInfo.imageView = m_spotShadowMap->GetImageView();
+    spotShadowInfo.sampler = m_spotShadowMap->GetSampler();
+
+    for (const vk::DescriptorSet set : m_descriptorSets) {
+        std::array<vk::WriteDescriptorSet, 3> writes{};
+
+        writes[0].dstSet = set;
+        writes[0].dstBinding = 1;
+        writes[0].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[0].descriptorCount = 1;
+        writes[0].pImageInfo = &shadowInfo;
+
+        // Every slot is written whether a light is using it or not: reading an
+        // unwritten descriptor is undefined behaviour even inside a branch the
+        // shader never takes.
+        writes[1].dstSet = set;
+        writes[1].dstBinding = 3;
+        writes[1].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[1].descriptorCount = static_cast<uint32_t>(pointShadowInfos.size());
+        writes[1].pImageInfo = pointShadowInfos.data();
+
+        writes[2].dstSet = set;
+        writes[2].dstBinding = 4;
+        writes[2].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[2].descriptorCount = 1;
+        writes[2].pImageInfo = &spotShadowInfo;
+
+        m_deviceRef.GetDevice().updateDescriptorSets(writes, nullptr);
+    }
+}
+
 void VulkanRenderer::createDescriptorSets() {
     const std::vector<vk::DescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, m_pipeline->GetSceneSetLayout());
 
@@ -1099,28 +1357,10 @@ void VulkanRenderer::createDescriptorSets() {
         bufferInfo.offset = 0;
         bufferInfo.range = sizeof(UniformBufferObject);
 
-        vk::DescriptorImageInfo shadowInfo{};
-        // The shadow render pass leaves the image in this layout.
-        shadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-        shadowInfo.imageView = m_shadowMap->GetImageView();
-        shadowInfo.sampler = m_shadowMap->GetSampler();
-
-        if (!shadowInfo.sampler || !shadowInfo.imageView) {
-            throw std::runtime_error("Shadow map is missing a sampler or view; the descriptor write would fault!");
-        }
-
         vk::DescriptorBufferInfo paletteInfo{};
         paletteInfo.buffer = m_jointPaletteBuffers[i]->GetBuffer();
         paletteInfo.offset = 0;
         paletteInfo.range = sizeof(glm::mat4) * kMaxPaletteMatrices;
-
-        const std::vector<vk::DescriptorImageInfo>& pointShadowInfos =
-            m_pointShadowMap->GetDescriptorInfos();
-
-        vk::DescriptorImageInfo spotShadowInfo{};
-        spotShadowInfo.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-        spotShadowInfo.imageView = m_spotShadowMap->GetImageView();
-        spotShadowInfo.sampler = m_spotShadowMap->GetSampler();
 
         std::array<vk::DescriptorImageInfo, VulkanPipeline::kMaxEnvironmentProbes>
             irradianceInfo{};
@@ -1151,7 +1391,7 @@ void VulkanRenderer::createDescriptorSets() {
         shadow2DInfo.offset = 0;
         shadow2DInfo.range = kShadow2DBufferBytes;
 
-        std::array<vk::WriteDescriptorSet, 14> writes{};
+        std::array<vk::WriteDescriptorSet, 11> writes{};
 
         writes[0].dstSet = m_descriptorSets[i];
         writes[0].dstBinding = 0;
@@ -1160,31 +1400,10 @@ void VulkanRenderer::createDescriptorSets() {
         writes[0].pBufferInfo = &bufferInfo;
 
         writes[1].dstSet = m_descriptorSets[i];
-        writes[1].dstBinding = 1;
-        writes[1].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[1].dstBinding = 2;
+        writes[1].descriptorType = vk::DescriptorType::eStorageBuffer;
         writes[1].descriptorCount = 1;
-        writes[1].pImageInfo = &shadowInfo;
-
-        writes[2].dstSet = m_descriptorSets[i];
-        writes[2].dstBinding = 2;
-        writes[2].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[2].descriptorCount = 1;
-        writes[2].pBufferInfo = &paletteInfo;
-
-        // Every slot is written whether a light is using it or not: reading an
-        // unwritten descriptor is undefined behaviour even inside a branch the
-        // shader never takes.
-        writes[3].dstSet = m_descriptorSets[i];
-        writes[3].dstBinding = 3;
-        writes[3].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[3].descriptorCount = static_cast<uint32_t>(pointShadowInfos.size());
-        writes[3].pImageInfo = pointShadowInfos.data();
-
-        writes[4].dstSet = m_descriptorSets[i];
-        writes[4].dstBinding = 4;
-        writes[4].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[4].descriptorCount = 1;
-        writes[4].pImageInfo = &spotShadowInfo;
+        writes[1].pBufferInfo = &paletteInfo;
 
         const std::array<vk::DescriptorBufferInfo, 3> clusterInfos = {
             vk::DescriptorBufferInfo{m_lightBuffers[i]->GetBuffer(), 0,
@@ -1195,48 +1414,48 @@ void VulkanRenderer::createDescriptorSets() {
                                      sizeof(uint32_t) * ClusterGrid::kMaxLightIndices},
         };
         for (uint32_t b = 0; b < clusterInfos.size(); ++b) {
-            writes[5 + b].dstSet = m_descriptorSets[i];
-            writes[5 + b].dstBinding = 5 + b;
-            writes[5 + b].descriptorType = vk::DescriptorType::eStorageBuffer;
-            writes[5 + b].descriptorCount = 1;
-            writes[5 + b].pBufferInfo = &clusterInfos[b];
+            writes[2 + b].dstSet = m_descriptorSets[i];
+            writes[2 + b].dstBinding = 5 + b;
+            writes[2 + b].descriptorType = vk::DescriptorType::eStorageBuffer;
+            writes[2 + b].descriptorCount = 1;
+            writes[2 + b].pBufferInfo = &clusterInfos[b];
         }
 
+        writes[5].dstSet = m_descriptorSets[i];
+        writes[5].dstBinding = 8;
+        writes[5].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[5].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
+        writes[5].pImageInfo = irradianceInfo.data();
+
+        writes[6].dstSet = m_descriptorSets[i];
+        writes[6].dstBinding = 9;
+        writes[6].descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        writes[6].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
+        writes[6].pImageInfo = prefilteredInfo.data();
+
+        writes[7].dstSet = m_descriptorSets[i];
+        writes[7].dstBinding = 10;
+        writes[7].descriptorType = vk::DescriptorType::eStorageBuffer;
+        writes[7].descriptorCount = 1;
+        writes[7].pBufferInfo = &uvTransformInfo;
+
         writes[8].dstSet = m_descriptorSets[i];
-        writes[8].dstBinding = 8;
-        writes[8].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[8].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
-        writes[8].pImageInfo = irradianceInfo.data();
+        writes[8].dstBinding = 11;
+        writes[8].descriptorType = vk::DescriptorType::eStorageBuffer;
+        writes[8].descriptorCount = 1;
+        writes[8].pBufferInfo = &instanceInfo;
 
         writes[9].dstSet = m_descriptorSets[i];
-        writes[9].dstBinding = 9;
-        writes[9].descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        writes[9].descriptorCount = VulkanPipeline::kMaxEnvironmentProbes;
-        writes[9].pImageInfo = prefilteredInfo.data();
+        writes[9].dstBinding = 12;
+        writes[9].descriptorType = vk::DescriptorType::eStorageBuffer;
+        writes[9].descriptorCount = 1;
+        writes[9].pBufferInfo = &light2DInfo;
 
         writes[10].dstSet = m_descriptorSets[i];
-        writes[10].dstBinding = 10;
+        writes[10].dstBinding = 13;
         writes[10].descriptorType = vk::DescriptorType::eStorageBuffer;
         writes[10].descriptorCount = 1;
-        writes[10].pBufferInfo = &uvTransformInfo;
-
-        writes[11].dstSet = m_descriptorSets[i];
-        writes[11].dstBinding = 11;
-        writes[11].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[11].descriptorCount = 1;
-        writes[11].pBufferInfo = &instanceInfo;
-
-        writes[12].dstSet = m_descriptorSets[i];
-        writes[12].dstBinding = 12;
-        writes[12].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[12].descriptorCount = 1;
-        writes[12].pBufferInfo = &light2DInfo;
-
-        writes[13].dstSet = m_descriptorSets[i];
-        writes[13].dstBinding = 13;
-        writes[13].descriptorType = vk::DescriptorType::eStorageBuffer;
-        writes[13].descriptorCount = 1;
-        writes[13].pBufferInfo = &shadow2DInfo;
+        writes[10].pBufferInfo = &shadow2DInfo;
 
         // The compact set has no clustered-light bindings to write.
         std::vector<vk::WriteDescriptorSet> declared;
@@ -1245,7 +1464,10 @@ void VulkanRenderer::createDescriptorSets() {
             declared.push_back(write);
         }
         m_deviceRef.GetDevice().updateDescriptorSets(declared, nullptr);
+        // Binding 14 is never left unwritten: the stand-in until a frame records the prepass.
+        writeSceneDepthBinding(static_cast<uint32_t>(i), m_depthPrepass->GetStandInView(), 0);
     }
+    writeShadowDescriptors();
 
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Allocated and updated " << m_descriptorSets.size() << " scene DescriptorSets." << std::endl;
 }
@@ -1337,7 +1559,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
             gpu.spotDirection = glm::vec4(aim, std::cos(outer));
             gpu.attenuation.z = std::cos(inner);
 
-            if (light.castsShadow && outSpots.size() < SpotLight::kMaxShadowCasters) {
+            if (light.castsShadow && outSpots.size() < m_shadowBudget.spot) {
                 const auto slot = static_cast<uint32_t>(outSpots.size());
                 const glm::mat4 viewProj =
                     SpotLight::BuildViewProj(position, aim, outer, light.range);
@@ -1353,7 +1575,7 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
             // First come, first served, up to the fixed number of cubes. A
             // light that misses out simply does not cast, which is visible and
             // predictable - unlike reallocating images mid-frame to fit it.
-            if (light.castsShadow && outCasters.size() < PointShadow::kMaxShadowCasters) {
+            if (light.castsShadow && outCasters.size() < m_shadowBudget.point) {
                 const auto slot = static_cast<uint32_t>(outCasters.size());
                 outCasters.push_back({ position, light.range, slot });
                 gpu.attenuation.y = static_cast<float>(slot);
@@ -1688,9 +1910,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // Fog comes from the scene, like gravity does. Absent means density zero,
     // which the shader treats as no fog at all.
-    if (const auto* rendering = registry.ctx().find<RenderSettings>()) {
+    const auto* rendering = registry.ctx().find<RenderSettings>();
+    if (rendering != nullptr) {
         ubo.fogColorAndDensity = glm::vec4(rendering->fogColor[0], rendering->fogColor[1],
                                            rendering->fogColor[2], rendering->fogDensity);
+        // The mist layer's base and falloff (HK7), zero when there is none. No committed shader reads them yet.
+        ubo.fogHeight = FogHeightLanes(rendering->fogBaseHeight, rendering->fogHeightFalloff);
     } else {
         ubo.fogColorAndDensity = glm::vec4(0.0f);
     }
@@ -1838,8 +2063,21 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         sceneMax = glm::vec3(20.0f);
     }
 
-    const CascadeSetup cascades = ShadowCascades::Build(
-        camera, shadowDirection, sceneMin, sceneMax, m_shadowMap->GetResolution());
+    // How far the sun casts and how the cascades share it are the scene's (RenderSettings); a scene that says nothing has the defaults, which are Build's own.
+    const RenderSettings defaultLook;
+    const RenderSettings& look = rendering != nullptr ? *rendering : defaultLook;
+    // A player's cap (ShadowQualityControl) only ever shortens it.
+    const float reach = ShadowSettings::EffectiveDistance(look.shadowDistance, m_shadowDistanceCap);
+    const CascadeSetup cascades = ShadowCascades::Build(camera, shadowDirection, sceneMin, sceneMax, m_shadowMap->GetResolution(),
+                                                        reach, look.shadowSplitLambda);
+
+    // The camera's far plane caps the reach. At the default that has always happened quietly; a scene that chose its own distance is told, once.
+    if (!m_shadowClampReported && look.shadowDistance != defaultLook.shadowDistance && std::isfinite(look.shadowDistance) &&
+        look.shadowDistance > camera.farPlane) {
+        m_shadowClampReported = true;
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Sun shadows reach " << camera.farPlane << " units, the camera's far plane, not the "
+                                              << look.shadowDistance << " the scene asks for." << std::endl;
+    }
 
     for (uint32_t i = 0; i < kShadowCascadeCount; ++i) {
         ubo.cascadeViewProj[i] = cascades.viewProj[i];
@@ -1853,6 +2091,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // for every frame the engine has ever rendered, including frames that
     // uploaded a thousand.
     m_renderStats = RenderSystem::Stats{};
+    m_renderStats.shadowPasses = ShadowSettings::PassCount(m_shadowBudget);
 
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
@@ -1963,6 +2202,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
 
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
+    m_lastSceneUniforms = ubo;
 
     vk::Result resetFenceRes = device.resetFences(1, &m_inFlightFences[m_currentFrame]);
     if (resetFenceRes != vk::Result::eSuccess) {
@@ -1971,6 +2211,11 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     vk::CommandBuffer cmd = m_commandBuffers[m_currentFrame];
     cmd.reset();
+
+    // Before any pass binds this frame's scene set: whether the frame records a depth prepass, and so what binding 14 reads. The fence was waited
+    // on, so the set is free to write.
+    const bool wantsSceneDepth = takeSceneDepthRequest(registry);
+    prepareSceneDepth(wantsSceneDepth, offscreen.GetWidth(), offscreen.GetHeight());
 
     // Every depth pass below reads this instead of the registry. Gathered
     // after the palettes, because a skinned caster carries the palette offset
@@ -2067,13 +2312,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // PASS 0b: Cube shadow maps, six faces per shadow-casting point light
     // ---------------------------------------------------------------------
     //
-    // Every slot is visited, not only the ones a light claimed. An unrendered
+    // Every map there is is visited, not only the ones a light claimed or the budget allows. An unrendered
     // slot keeps the layout it was created with while its descriptor says it
     // is ready to sample - and since the cubes are one descriptor array, a
     // single untouched one is enough to make the whole array invalid. Clearing
     // it also discards whatever a previous frame left there, which would
     // otherwise be a shadow cast by a light that has stopped casting.
-    for (uint32_t slot = 0; slot < PointShadow::kMaxShadowCasters; ++slot) {
+    for (uint32_t slot = 0; slot < m_pointShadowMap->CasterCount(); ++slot) {
         const PointShadowCaster* caster = nullptr;
         for (const PointShadowCaster& candidate : m_pointShadowCasters) {
             if (candidate.slot == slot) { caster = &candidate; break; }
@@ -2098,7 +2343,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
             const std::size_t passIndex =
                 kShadowCascadeCount + slot * PointShadow::kFaceCount + face;
             if (!m_shadowCache.NeedsRender(passIndex, signature)) {
-                ++m_renderStats.shadowPassesSkipped;
+                // A map past the budget is not one of the frame's passes: nothing is saved by leaving it.
+                if (slot < m_shadowBudget.point) ++m_renderStats.shadowPassesSkipped;
                 continue;
             }
 
@@ -2144,7 +2390,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // PASS 0c: Spot light shadow maps, one frustum each
     // ---------------------------------------------------------------------
     // Every layer, for the same reason as the cubes above.
-    for (uint32_t slot = 0; slot < SpotLight::kMaxShadowCasters; ++slot) {
+    for (uint32_t slot = 0; slot < m_spotShadowMap->GetLayerCount(); ++slot) {
         const SpotShadowCaster* spot = nullptr;
         for (const SpotShadowCaster& candidate : m_spotShadowCasters) {
             if (candidate.slot == slot) { spot = &candidate; break; }
@@ -2158,7 +2404,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         const std::size_t passIndex = kShadowCascadeCount +
             PointShadow::kMaxShadowCasters * PointShadow::kFaceCount + slot;
         if (!m_shadowCache.NeedsRender(passIndex, signature)) {
-            ++m_renderStats.shadowPassesSkipped;
+            if (slot < m_shadowBudget.spot) ++m_renderStats.shadowPassesSkipped;
             continue;
         }
 
@@ -2200,6 +2446,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     shadowZone.Stop();
     stamp(GpuTimer::ShadowDone);
+
+    // The depth prepass, in a frame something asked for the scene's depth and in no other. Before the scene pass, in the same command buffer, so
+    // that pass can read what it wrote; its time counts in the Scene row.
+    if (wantsSceneDepth) {
+        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view);
+    }
 
     // The scene pass and everything after it: bloom, composite, the editor's
     // UI, and the submit and present that close the frame.
@@ -2420,6 +2672,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         }
     }
     stamp(GpuTimer::OverlayDone);
+
+    // The HUD images a game has changed since the last drawn frame (UIImageStore::Update): copied now, after this slot's fence wait (so its staging buffer is free)
+    // and outside any pass, before the one that samples them. Inside the UI zone of [Gpu], which pays for it.
+    const UIImageStore::UploadResult uiCopies = m_uiImages->RecordPendingUploads(cmd, m_currentFrame);
+    m_renderStats.uiUploadsRecorded = uiCopies.recorded;
+    m_renderStats.uiUploadBytes = static_cast<uint32_t>(std::min<vk::DeviceSize>(uiCopies.bytes, std::numeric_limits<uint32_t>::max()));
+    m_renderStats.uiUploadsPending = uiCopies.pending;
 
     // ---------------------------------------------------------------------
     // PASS 2: Swapchain (ImGui)

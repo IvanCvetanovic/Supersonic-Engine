@@ -131,8 +131,12 @@ CascadeSetup ShadowCascades::Build(const CameraComponent& camera,
     const glm::vec3 dir = safeLightDirection(lightDirection);
     const float dim = static_cast<float>(resolution == 0 ? 1 : resolution);
 
-    const float shadowFar = std::min(std::max(shadowDistance, camera.nearPlane + 1.0f), camera.farPlane);
-    setup.splitDepth = ComputeSplits(camera.nearPlane, shadowFar, lambda);
+    // A number that is not finite (a hand-edited scene, a script) is read as the default: std::max and std::clamp let a NaN through to the splits.
+    const float asked = std::isfinite(shadowDistance) ? shadowDistance : 60.0f;
+    const float blend = std::isfinite(lambda) ? lambda : 0.85f;
+
+    const float shadowFar = std::min(std::max(asked, camera.nearPlane + 1.0f), camera.farPlane);
+    setup.splitDepth = ComputeSplits(camera.nearPlane, shadowFar, blend);
 
     // World -> light space, about the ORIGIN. Constant for the whole frame, so
     // nothing downstream of it can drift with the camera.

@@ -9,6 +9,7 @@
 #include "core/LaunchOptions.hpp"
 #include "core/PresentChoice.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/ShadowSettings.hpp"
 
 namespace Supersonic {
 
@@ -168,7 +169,7 @@ struct GameManifest {
 
     // The resolution of the shadow maps the renderer allocates whatever a game draws: 0, the default, is the engine as it was
     // (the cascades 2048x2048 x4 layers, the point lights' cubes 1024 and the spot lights' 1024, all D32: 120 MiB); any other
-    // number sets all three to it, clamped (ResolveShadowMapResolution). A game that casts no shadow - every draw unlit, as the
+    // number sets all three to it, clamped (ResolveShadowMapResolution), unless lampShadowMapResolution (at the end) names the lamps'. A game that casts no shadow - every draw unlit, as the
     // sprite pipelines of spritesOnlyScenePipelines are - never samples them, and on a phone, whose GPU memory is the system's,
     // 120 MiB is a tenth of what a low-memory manager looks at. Set by a game's main; not read from or written to game.manifest's
     // text.
@@ -207,6 +208,18 @@ struct GameManifest {
     // through WindowControl::SetFrameRateLimit; `--max-fps` beats this at the start. Set by a game's main; not read from or
     // written to game.manifest's text.
     uint32_t frameRateLimit{0};
+
+    // What shadowMapResolution (above) says for every map, said for the lamps' maps alone: each face of a point lamp's cube and
+    // each spot lamp's map. 0, the default, follows it (and with that 0 too, the engine's 1024); any other number is their size,
+    // clamped, while the sun keeps what shadowMapResolution says. A game with one crisp sun and soft lamps states 2048 and 512
+    // and saves 30 MiB over the default (ShadowSettings::MemoryBytes). Set by a game's main; not read from or written to
+    // game.manifest's text.
+    uint32_t lampShadowMapResolution{0};
+
+    // How many point lamps and spot lamps may cast a shadow at once (ShadowCasterBudget; the engine's two and two by default, more is two). A weak chip that states {0, 0}
+    // draws the sun's shadows alone and saves the lamps' depth passes and, at any size, most of their 56 MiB. Set by a game's main; `--shadow-casters` overrides it for one run,
+    // and a running game changes it through ShadowQualityControl. Not read from or written to game.manifest's text.
+    ShadowCasterBudget shadowCasterBudget{};
 
     // What the engine opens at when nothing asks for anything, which is the
     // literal that used to be the only answer.
@@ -356,6 +369,14 @@ uint32_t ResolveSceneSamples(const GameManifest& manifest);
 // The resolution SupersonicApp hands the renderer for its shadow maps: GameManifest::shadowMapResolution 0 stays 0 (the default
 // sizes), anything else is clamped into 16 to 4096.
 uint32_t ResolveShadowMapResolution(const GameManifest& manifest);
+
+// The three sizes SupersonicApp hands the renderer: ShadowSettings::Resolve of the two manifest numbers.
+ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest);
+// The same with --shadow-maps: when the flag named a sun size, it and the flag's lamp size (0: the sun's) stand for the manifest's two numbers.
+ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest, uint32_t flagSun, uint32_t flagLamps);
+
+// The lamp budget SupersonicApp hands the renderer: the manifest's, or --shadow-casters' when the flag was given (`flag` not null), brought to the renderer's capacity.
+ShadowCasterBudget ResolveShadowCasterBudget(const GameManifest& manifest, const ShadowCasterBudget* flag);
 
 // The Vulkan 1.x minor version the memory allocator (VMA) is told it may use on a
 // device that reports `deviceMinor` under an instance that asked for

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <array>
 #include <functional>
 #include <utility>
 #include <memory>
@@ -17,9 +18,11 @@
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanBuffer.hpp"
+#include "renderer/DepthPrepass.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanOffscreen.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/ShadowSettings.hpp"
 #include "core/ClusterGrid.hpp"
 #include "core/Light2D.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -39,6 +42,8 @@ struct ImDrawList;
 struct ImDrawCmd;
 
 namespace Supersonic {
+
+class ShadowQualityControl;
 
 struct WindowOverlayCall;
 
@@ -73,7 +78,8 @@ public:
     using UiStyleCallback = std::function<void(float dpiScale)>;
 
     // `shadowResolution` 0 is the shadow maps at their default sizes (cascades 2048, point and spot 1024); another number sets
-    // all three to it.
+    // all three to it. The second form says each kind's own size (GameRuntime::ResolveShadowMapSizes), and this one is that
+    // form with ShadowSettings::Resolve(shadowResolution, 0).
     //
     // `pipelineCachePath` is where the pipeline cache is read from and saved to. The default is relative to the working
     // directory, which is where the editor and every game keep it (cache/ is ignored by git). A process that is not a game,
@@ -82,7 +88,59 @@ public:
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                    UiStyleCallback styleUi = {}, uint32_t shadowResolution = 0,
                    std::string pipelineCachePath = "cache/pipeline_cache.bin");
+    VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                   const ShadowMapSizes& shadowSizes, std::string pipelineCachePath = "cache/pipeline_cache.bin");
+    // The same with a budget of lamps that may cast a shadow (GameRuntime::ResolveShadowCasterBudget); the two above are this one with the default, two and two.
+    VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
+                   const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath = "cache/pipeline_cache.bin");
     ~VulkanRenderer();
+
+    // How many point lamps and spot lamps may cast, now.
+    ShadowCasterBudget GetShadowCasterBudget() const { return m_shadowBudget; }
+    // HK8. Another budget (clamped to the capacity), between frames: the lamps past it stop casting from the next frame. Lowering keeps the maps; raising past what they have
+    // room for replaces them (waiting for the GPU, as a new size does), and a device that cannot keeps the old maps and budget, says so, and this is false.
+    bool ApplyShadowCasterBudget(const ShadowCasterBudget& budget);
+
+    // What the shadow maps are allocated at, now.
+    ShadowMapSizes GetShadowMapSizes() const;
+
+    // HK5 step 4. The maps at other sizes (clamped to 16 to 4096), between frames: the replacements are made first, then the GPU is waited for (a Queue Drain in the
+    // profiler), they are swapped in against the same render passes, the three descriptors are written again and every shadow pass is recorded afresh. Sizes the maps have
+    // already are nothing at all. A device that cannot make them keeps the old ones, says so in the log, and this is false. (HK8's budget replaces the lamps' maps the same way
+    // when it is raised past what they have room for.)
+    bool ApplyShadowResolution(const ShadowMapSizes& sizes);
+    // What a game asked of its shadows (core/ShadowQualityControl.hpp), taken at the top of a frame: new sizes, the cap on the sun's reach, and the sizes published back.
+    void ApplyShadowQuality(ShadowQualityControl& control);
+    // What the maps are made as, now (HK8 step 4): the cubes there are and their side, the spot array's layers and their side, the sun's side. Not what was asked for: a budget of 0
+    // keeps a minimum-size placeholder. GetShadowMapSizes is the sizes recorded; this is read off the images themselves.
+    struct ShadowImageShape {
+        uint32_t cubes;
+        uint32_t cubeSide;
+        uint32_t spotLayers;
+        uint32_t spotSide;
+        uint32_t cubeDescriptors;   // the elements of the shader's cube array the descriptor writes cover: all of them, whatever the cubes
+        uint32_t sunSide;           // the sun's cascade array
+    };
+    ShadowImageShape GetShadowImageShape() const;
+    // The scene block the last recorded frame was handed. test_gpupass reads it: a lane no committed shader reads yet (HK7's) is seen nowhere else.
+    const UniformBufferObject& GetLastSceneUniforms() const { return m_lastSceneUniforms; }
+    // How many times the maps have been replaced.
+    uint64_t ShadowRebuilds() const { return m_shadowRebuilds; }
+    // Test seam, not for a game: the next replacement fails after it has made its first map.
+    void FailNextShadowRebuildForTest() { m_failNextShadowRebuild = true; }
+
+    // ---- The scene's depth as a texture (HK6 stage B; renderer/SceneDepth.hpp) ----
+    //
+    // A depth prepass of the opaque surfaces is recorded in a frame something asked for, and in no other. A game asks through the registry
+    // (core/SceneDepthControl.hpp); this is the engine's own way to ask, and the same request: it is for the next frame DrawFrame records.
+    void RequestSceneDepth() { m_sceneDepthRequested = true; }
+    // The size of what the last recorded frame's scene set binding 14 reads: 1x1 is the stand-in. No committed shader reads it yet.
+    vk::Extent2D GetSceneDepthExtent() const { return m_sceneDepthExtent; }
+    // Test seam, not for a game: recorded after the prepass and before the scene pass, in the frame's command buffer, where a consumer would
+    // read. The image is in eDepthStencilReadOnlyOptimal and must be left so.
+    void SetAfterSceneDepthForTest(std::function<void(vk::CommandBuffer, vk::Image, uint32_t, uint32_t)> hook) {
+        m_afterSceneDepthForTest = std::move(hook);
+    }
 
     VulkanRenderer(const VulkanRenderer&) = delete;
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
@@ -252,10 +310,17 @@ private:
     void createSyncObjects();
     void destroySyncObjects();
     void createGraphicsPipeline();
+    // The depth prepass (HK6): whether this frame records one, taking the request, and the recording of it.
+    bool takeSceneDepthRequest(entt::registry& registry);
+    void prepareSceneDepth(bool wanted, uint32_t width, uint32_t height);   // binding 14 of this frame's set
+    void writeSceneDepthBinding(uint32_t frame, vk::ImageView view, uint64_t generation);   // 0: the stand-in
+    void recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
+                            const glm::mat4& viewProj);
 
     void createUniformBuffers();
     void createDescriptorPool();
     void createDescriptorSets();
+    void writeShadowDescriptors();   // bindings 1, 3 and 4 of every scene set: the shadow maps
 
     // Rewrites ONLY the two environment bindings on the sets that already
     // exist.
@@ -410,6 +475,17 @@ private:
 
     // Depth-only pass from the primary directional light.
     std::unique_ptr<ShadowMap> m_shadowMap;
+    bool m_shadowClampReported{false};   // the far plane capping a scene's shadow distance is said once
+    ShadowMapSizes m_launchShadowSizes;  // what a request of 0 means
+    ShadowCasterBudget m_shadowBudget;   // HK8: how many lamps of each kind may cast
+    ShadowCasterBudget m_shadowRoom;     // and how many the lamps' maps were last made for (at least the budget)
+    ShadowMapSizes m_shadowSizes;        // the sizes stated, which GetShadowMapSizes reports
+    // The maps for these sizes and this budget, between frames: see ApplyShadowResolution. False when the device could not make them.
+    bool replaceShadowMaps(const ShadowMapSizes& sizes, const ShadowCasterBudget& budget);
+    float m_shadowDistanceCap{0.0f};     // ShadowQualityControl's, as last taken
+    UniformBufferObject m_lastSceneUniforms{};
+    uint64_t m_shadowRebuilds{0};
+    bool m_failNextShadowRebuild{false};
     std::unique_ptr<PointShadowMap> m_pointShadowMap;
 
     // The scene's surroundings, as the two cubemaps a shader lights from.
@@ -550,6 +626,18 @@ private:
     // cull mode that keeps both faces - neither of which a crate should pay
     // for, and eighteen depth passes a frame is where paying shows.
     std::unique_ptr<VulkanPipeline> m_shadowCutoutPipeline;
+
+    // The depth prepass (HK6): its images and render pass, the pipeline that writes them (the shadow pass's shaders, culling the back faces as
+    // the scene pass does and with no depth bias), this frame's draws, and whether something has asked for the next one.
+    std::unique_ptr<DepthPrepass> m_depthPrepass;
+    std::unique_ptr<VulkanPipeline> m_depthPrepassPipeline;
+    std::vector<RenderSystem::ShadowCaster> m_prepassDraws;
+    std::function<void(vk::CommandBuffer, vk::Image, uint32_t, uint32_t)> m_afterSceneDepthForTest;
+    bool m_sceneDepthRequested{false};
+    // What binding 14 of each frame's scene set holds (0: the stand-in, else the prepass image's count), and the size of what the last
+    // recorded frame's holds.
+    std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> m_sceneDepthBound{};
+    vk::Extent2D m_sceneDepthExtent{1, 1};
 
     vk::CommandPool m_commandPool{nullptr};
     std::vector<vk::CommandBuffer> m_commandBuffers;

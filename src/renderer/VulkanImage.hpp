@@ -60,7 +60,11 @@ public:
         // each level is its own integral over a different roughness, not a box
         // filter of the sharper one. Zero keeps the existing behaviour, so
         // every caller that had none is unchanged.
-        uint32_t explicitMipLevels = 0
+        uint32_t explicitMipLevels = 0,
+
+        // A 2D_ARRAY view even of ONE layer, and layer views to attach. A shader that declares a sampler2DArray (the spot lamps' shadow map, which may have a single layer under a
+        // budget of one lamp, HK8) must be given an array view whatever the count.
+        bool arrayView = false
     );
     ~VulkanImage();
 

@@ -1023,6 +1023,62 @@ void RenderSystem::RenderDepthOnly(
     }
 }
 
+void RenderSystem::GatherDepthPrepassDraws(entt::registry& registry, MeshRegistry& meshes, std::vector<ShadowCaster>& out) {
+    out.clear();
+
+    const bool anyInactive = Activation::Any(registry);
+    const auto cuts = [](const MeshSection& section) { return section.material.present && section.material.alphaCutoff > 0.0f; };
+
+    auto view = registry.view<WorldTransformComponent, RenderableComponent>();
+    for (auto entity : view) {
+        const auto& world = view.get<WorldTransformComponent>(entity);
+        const auto& renderable = view.get<RenderableComponent>(entity);
+
+        if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+
+        // The scene pass's own two questions about the material (GatherDraws, and the discard in shader.frag).
+        const auto* material = registry.try_get<MaterialComponent>(entity);
+        if (material != nullptr && (material->transparent || material->alphaCutoff > 0.0f)) continue;
+
+        const GpuMesh* mesh = meshes.Get(renderable.meshID);
+        if (!mesh || mesh->indexCount == 0) continue;
+
+        ShadowCaster draw;
+        draw.model = world.matrix;
+        draw.vertexBuffer = mesh->vertexBuffer->GetBuffer();
+        draw.indexBuffer = mesh->indexBuffer->GetBuffer();
+        draw.indexCount = mesh->indexCount;
+        draw.meshID = renderable.meshID;
+        Frustum::TransformAABB(world.matrix, renderable.localBoundsMin, renderable.localBoundsMax, draw.worldMin, draw.worldMax);
+        if (const auto* skin = registry.try_get<SkinnedMeshComponent>(entity)) {
+            draw.skinPaletteBase = skin->paletteBase;
+            draw.skinJointCount = static_cast<int32_t>(skin->jointMatrices.size());
+        }
+
+        // One surface takes the entity's material, which was asked above (the scene pass does the same).
+        if (mesh->sections.size() < 2 || std::none_of(mesh->sections.begin(), mesh->sections.end(), cuts)) {
+            out.push_back(draw);
+            continue;
+        }
+        for (const MeshSection& section : mesh->sections) {
+            if (section.indexCount == 0 || cuts(section)) continue;
+            ShadowCaster surface = draw;
+            surface.firstIndex = section.firstIndex;
+            surface.indexCount = section.indexCount;
+            out.push_back(surface);
+        }
+    }
+}
+
+void RenderSystem::RenderDepthPrepass(const std::vector<ShadowCaster>& draws, VulkanPipeline& pipeline, vk::CommandBuffer commandBuffer,
+                                      vk::DescriptorSet sceneSet, const glm::mat4& viewProj, const Frustum& frustum, Stats& stats) {
+    // The shadow pass's own recording, from the camera. No draw here has a cutoff, so the cut-out pipeline it takes is never bound.
+    Stats recorded;
+    RenderDepthOnly(draws, pipeline, pipeline, commandBuffer, sceneSet, viewProj, frustum, recorded);
+    stats.depthPrepassDraws += recorded.shadowDrawn;
+}
+
 bool RenderSystem::ComputeSceneBounds(entt::registry& registry, MeshRegistry& meshes,
                                       glm::vec3& outMin, glm::vec3& outMax) {
     constexpr float big = std::numeric_limits<float>::max();

@@ -92,6 +92,146 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK6, step 8: the scene set gains binding 14, the scene depth as a sampled image with no sampler (additive)    HK6 step 8, 24 December 2026
+Level:      Compile (new `VulkanPipeline::kSceneDepthBinding`, `kSampledImagesPerSceneSet` and `SceneSetLayoutBindings`; new `kSceneFragmentSamplers` and `kSceneFragmentSampledImages` in `renderer/SceneLimits.hpp`; new `VulkanRenderer::GetSceneDepthExtent`) and Behaviour (the `Limits:` log line now ends its per-stage counts with what the scene stage uses of the last two).
+Changed:    Set 0, full and compact, declares one more binding, 14, a fragment-stage sampled image: the depth prepass's image in a frame that records it, else a 1x1 image holding 1.0. The fragment stage now asks for 14 sampled images (13 samplers, as before), under the 16 a stage every device guarantees. No committed shader reads the binding yet.
+Affects:    A game with its own scene shader that declares set 0 keeps working: a shader need not declare a binding it does not read. A game that builds its own `vk::DescriptorSet` for the engine's scene set layout must write binding 14 too if its shader reads it, and its pool needs one sampled image for each such set.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     do not ask.
+Verified:   `test_materials` (the layout of both sets and the two counts), `test_device` (the GPU's two limits against them), `test_gpupass` (what binding 14 reads with and without a request, after a resize, on both frames in flight), the same with the Khronos validation layer and synchronization validation; `tools/fixtures.py diff` against the tree before the wave shows 0 differing pixels.
+
+### HK6, step 7: a depth prepass, recorded only when something asks for the scene's depth (additive)    HK6 step 7, 24 December 2026
+Level:      Compile (new `SceneDepthControl` in the registry context, `VulkanRenderer::RequestSceneDepth`, `RenderSystem::Stats::depthPrepassDraws`, `RenderSystem::GatherDepthPrepassDraws` and `RenderDepthPrepass`; new headers `core/SceneDepthControl.hpp`, `renderer/SceneDepth.hpp` and `renderer/DepthPrepass.hpp`).
+Changed:    In a frame something asked for the scene's depth, a one-sample depth image at the render target's size is written before the scene pass by the opaque surfaces (not by blended or cut-out ones), and left for a fragment shader to read. No shader reads it yet. A new `[Counts]` row, `Depth prepass draws`, appears only in a run that recorded one; the editor's GPU timers count its time in the Scene row.
+Affects:    Nothing unless something asks: no prepass, no image, the same pictures. A `RenderSystem::Stats` initialised by position has one more member, and a tool that keeps a closed list of the `[Counts]` rows (as `tools/speed.py` does) should know the new one.
+To do:      Nothing. A game that wants the depth asks `SceneDepthControl::Request()` in every frame it wants it, before the frame is drawn (a headless host publishes none).
+Fallout:    None; `tools/speed/counts.json` gains the row as zeros (re-recorded with `--replace-counts`; only the zero rows were added).
+Migrator:   none.
+Switch:     do not ask.
+Verified:   `test_gpupass` on lavapipe (the pictures bit for bit the same with and without the prepass; the depth read back at analytic values, orthographic and perspective, after a resize, asked both ways), the same suite with the Khronos validation layer and synchronization validation forced on (no message); `test_speed`; no game suite run.
+
+### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4; no committed shader reads it yet (additive)    HK7 step 3, 24 December 2026
+Level:      Compile (`UniformBufferObject::fogHeight`, appended at the end; new header `renderer/FogHeight.hpp` with `FogVisibility`, `FogMeanDensity` and `FogHeightLanes`; new `VulkanRenderer::GetLastSceneUniforms`).
+Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in the last vec4 (zero when there is no layer). Every member before it is where it was, so the committed shaders, which declare the shorter block, read it as they did. Nothing draws differently. The shader batch W6-1 declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
+Affects:    A game whose own shader declares the scene block keeps working (it reads a prefix). A game that fills a `UniformBufferObject` by position, or compares its size, sees one more member.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none needed: a falloff of 0 (the default) leaves the lanes zero.
+Verified:   `test_materials` (every committed blob's declared members at C++'s offsets), `test_gpupass` on lavapipe (the lanes written, and zeros when there is no layer), `test_cascades` (the closed form and the lanes); `tools/fixtures.py diff` against the tree before this wave.
+
+### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`); nothing draws it yet    HK7 step 2, 24 December 2026
+Level:      Data (two new keys in a scene's `Rendering` block, written only when the falloff is above 0) and Compile (two new `RenderSettings` members, `fogBaseHeight` and `fogHeightFalloff`, after `shadowSplitLambda`).
+Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. NOTHING DRAWS THEM YET: the scene shader reads them with the Wave 6 shader batch, and until then every picture is the same whatever they say.
+Affects:    Nothing at the default: a scene without the keys loads as before and a scene at the defaults saves the same bytes. A tool of a game's own that reads or writes scene files may meet the two keys, and a tool that drops keys it does not know would drop them.
+To do:      Nothing. When the shader batch lands, a scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`.
+Fallout:    None.
+Migrator:   none.
+Switch:     leave the falloff at 0.
+Verified:   `test_serialize` (the keys, the round trip to the bit, an old scene), `test_undo` (undo, redo, Play/Stop); no game suite run.
+
+### HK8, step 4: the lamps' shadow maps are made for the budget (a smaller budget costs less memory)    HK8 step 4, 24 December 2026
+Level:      Compile (`ShadowSettings::MemoryBytes` takes the budget, with the default two and two; `ShadowSettings::kPointFaces` and `kSpotMaps` are gone (`kPointCasters`, `kSpotCasters`, `MapCount`, `MapSide`); `ShadowMap::Build` takes a layer count and `PointShadowMap::Build` a cube count; `VulkanImage`'s constructor has a trailing `arrayView`; new `VulkanRenderer::GetShadowImageShape`).
+Changed:    One cube and one layer of a spot array are made per lamp that may cast, instead of two of each whatever the scene does. A budget of 0 keeps one image of the smallest size (16), which nothing draws into but the one clear. Memory at the default sizes: 2,2 is 120 MiB as before, 1,1 is 92, 0,0 is 64 (the sun's). Raising the budget past what there is room for replaces the maps between frames (waiting for the GPU, as a change of size does: one hitch, nothing remade when lowering), and a device that cannot make them keeps the old maps and budget and says so.
+Affects:    Nothing at the default budget: the maps, the picture and the memory are as before.
+To do:      Nothing, unless a game used `ShadowSettings::kPointFaces` or `kSpotMaps` for its own memory figure: use `MemoryBytes(sizes, budget)`.
+Fallout:    None at the default.
+Migrator:   none.
+Switch:     do not state a budget.
+Verified:   `test_gameruntime` (the memory figures), `test_gpupass` (the images, the raise, the failed raise, the lowering, a new size, the control, and the same pictures), the same suite with the Khronos validation layer forced on (no message); no game suite run.
+
+### HK8, step 1: how many point lamps and spot lamps cast a shadow is a budget (`shadowCasterBudget`, `--shadow-casters`; two and two by default; additive)    HK8 step 1, 24 December 2026
+Level:      Compile (new members: `GameManifest::shadowCasterBudget`, `LaunchOptions::shadowCasters`, `RenderSystem::Stats::shadowPasses`, `ShadowQualityControl::{RequestCasterBudget, CurrentBudget, PublishBudget, TakeBudgetRequest}`; a `VulkanRenderer` constructor with a budget; `GameRuntime::ResolveShadowCasterBudget`).
+Changed:    A game may let 0, 1 or 2 point lamps and 0, 1 or 2 spot lamps cast (two and two, what every game had, by default; more is two). Lamps past the number shine without a shadow, given out in the same order as ever (`SelectLights`). `--shadow-casters <points>[,<spots>]` does it for one run and is refused beside `--headless`. The editor's statistics say "of N passes skipped" with N from the budget (18 at the default).
+Affects:    Nothing at the default: the picture, the counts and the state hash are as before. A game that already had a flag of its own named `--shadow-casters` would now have it taken by the engine's parser. A `RenderSystem::Stats` initialised by position has one more member.
+To do:      Nothing. A game for a weak chip states `manifest.shadowCasterBudget = {1, 1}`; a graphics menu asks `ShadowQualityControl::RequestCasterBudget`.
+Fallout:    None at the default.
+Migrator:   none.
+Switch:     do not state a budget.
+Verified:   `test_launchoptions`, `test_gameruntime`, `test_gpupass`; no game suite run.
+
+### HK13, step 4: a HUD image can have a mip chain, so it stays sharp drawn small (`"Mipmaps": true` in its `.meta`, or `Create(..., true)`; off by default)    HK13 step 4, 24 December 2026
+Level:      Data (the `.meta` key is honoured for HUD images and kept by the writer) and Compile (new members: `TextureSettings::hudMipmaps`, `AssetDatabase::Entry::mipmapsStated`, `UIImageFiles::Decoded::{mipmaps, mipmapsRefused}`, a fourth parameter of `UIImageStore::Create`, `UIImageStore::ImageOf`, `ImagePixels::{MipLevelCount, MipExtent, MipChainBytes, BuildMipChain}`).
+Changed:    A HUD image is one level, as before, unless its `.meta` SAYS `"Mipmaps": true` (a texture's default does not count) or a generated image is made with `mipmaps` true. The chain is built on the CPU (a box filter weighted by alpha, the same bytes on every GPU) and every `Update` rebuilds it. Refused, once in the log, for a Nearest image. The editor's Texture Import panel has "Mipmaps for the HUD too". `.meta` writing keeps a stated true: it used to drop it, since true is the texture default.
+Affects:    A HUD image whose `.meta` already says `"Mipmaps": true` (the engine never wrote that, so only a hand-written file) is now drawn through a chain. An image drawn by `uvMin` and `uvMax` as an atlas bleeds across its cells in the small levels; no padding is added.
+To do:      Nothing. To sharpen an icon that is drawn smaller than it is, set the panel's box (or write the key). Penumbra and Magic Portals: grep their `.meta` files for `Mipmaps` at their pins before the merge (Magic Portals does not use `UIImageStore` per the hidden-rows notes).
+Fallout:    None expected: no pinned picture draws a HUD image with a stated chain.
+Migrator:   none.
+Switch:     do not state the key (or state false); pass no fourth argument.
+Verified:   `test_imagepixels` (the chain, hand-computed), `test_assetdatabase` (the `.meta` key, the writer, the refusal), `test_gpupass` on lavapipe (every level read back byte for byte, before and after an `Update`; a 256 x 256 picture drawn into 32 x 32 is level 3 of the chain with mips and level 0 without); no game suite run, no GPU, and no eyes on an icon.
+
+### HK13, step 3: the HUD image copies are counted (`UI image uploads`, `UI upload bytes`, `UI uploads waiting`; additive)    HK13 step 3, 24 December 2026
+Level:      Compile (three new `RenderSystem::Stats` members).
+Changed:    `Stats` has `uiUploadsRecorded`, `uiUploadBytes` and `uiUploadsPending`, written by `DrawFrame`, and `[Counts]` prints a row for each, after `Dropped draws`, only when a run updated a HUD image. `tools/speed.py` knows the three names and `tools/speed/counts.json` records zeros for them in the four speed scenes (they draw no HUD image).
+Affects:    A tool that parses the `[Counts]` block and refuses a row it does not know, on a run that updates a HUD image.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_speed` (the rows, and none when nothing was updated), `test_gpupass` (the numbers), `tools/speed.py check` on lavapipe: the four scenes' `[Counts]` and `[Sim]` equal `counts.json` exactly; no game suite run.
+
+### HK13, step 2: `UIImageStore::Update` returns before the pixels have reached the GPU (no queue wait)    HK13 step 2, 24 December 2026
+Level:      Behaviour (`Update` no longer blocks) and Compile (new `UIImageStore` members).
+Changed:    `Update` copies the pixels and returns; the next frame that is drawn records the copy into its own command buffer, before the UI pass, behind a barrier. It used to submit three times and wait for the whole graphics queue each time (4 to 11 ms a call on one desktop GPU, 340 ms on an integrated one, as measured by a game). The pixels are on screen in the frame that follows the call, which is the same frame when the call is before `DrawFrame` (a game's layers and the editor). The newest call for a handle wins; a size change is still refused; a frame that is not drawn keeps the copy; `Destroy` and `Invalidate` drop it. A frame copies at most 8 MiB (`SetUploadBudget`; what does not fit waits, oldest first, one image always goes; said once in the log). New: `RecordPendingUploads`, `SetUploadBudget`, `UploadBudget`, `PendingUploads`, `UploadResult`, `kDefaultUploadBudget`.
+Affects:    A game that calls `UIImageStore::Update` (a minimap, a fog overlay, a portrait). The games' sources are not on the cloud box: Magic Portals does not use `UIImageStore` per the hidden-rows notes; grep Penumbra and Magic Portals at their pins for `Update(` on it before the merge.
+To do:      Nothing, unless a game used `Update` as a point where the GPU had caught up (it drained the queue three times), which nothing should.
+Fallout:    None expected: no pinned picture or hash draws an updated image.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_gpupass` on lavapipe: three queue waits per update before and none after, the new pixels read back from the screen, the held, dropped and budgeted copies; no game suite run, no GPU.
+
+### HK5, step 5: `--shadow-maps <sun>[,<lamps>]` sizes the shadow maps for one run (additive)    HK5 step 5, 24 December 2026
+Level:      Compile (two new `LaunchOptions` members; an overload of `GameRuntime::ResolveShadowMapSizes` taking the flag's two numbers).
+Changed:    The flag stands for the manifest's `shadowMapResolution` and `lampShadowMapResolution` for one run, 16 to 4096 texels a side (one number sizes every map). Out of range or malformed is refused by name, and it is refused beside `--headless`.
+Affects:    Nothing that does not pass it. A game that called its own flag `--shadow-maps` would now have it taken by the engine's parser.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     do not pass it.
+Verified:   `test_launchoptions`, `test_gameruntime`; no game suite run.
+
+### HK5, step 4: the shadow maps can be resized while the game runs, and the player can cap how far the sun casts (`ShadowQualityControl`, `PlayerSettings::{shadowMapSize, lampShadowMapSize, shadowDistance}`; additive)    HK5 step 4, 24 December 2026
+Level:      Compile (new `PlayerSettings` members and `Targets::shadowQuality`; new `VulkanRenderer` methods) and Data (three new `Video` keys in settings.json).
+Changed:    The windowed app publishes `ShadowQualityControl*` in the registry context. `RequestMapSizes(sun, lamps)` (16 to 4096; 0 is the launch's size) replaces the maps at the top of the next frame (a wait for the GPU: ask when a player picks, not every frame; a device that cannot make them keeps the old ones and logs it), and `RequestDistanceCap(units)` shortens the reach any scene asks for. It lives with the app, so it outlasts a scene load. A player's `settings.json` can say `Video.ShadowMapSize`, `LampShadowMapSize` and `ShadowDistance`; `Apply` asks the control, and `ApplyToManifest` writes the two sizes into the manifest (leaving the other at what it was). A headless run publishes no control.
+Affects:    Nothing that asks for nothing. A settings.json that used one of those three keys as a game's own unknown `Video` key is now read as the engine's (and a wrong value is a warning).
+To do:      Nothing. A graphics menu adds a row (`registry.ctx().find<ShadowQualityControl*>()`) and saves the choice in `PlayerSettings`.
+Fallout:    None at the defaults.
+Migrator:   none.
+Switch:     ask for nothing.
+Verified:   `test_gameruntime` (the latch and the cap), `test_savegame` (the three keys: write, read, damage, apply, manifest), `test_gpupass` (maps replaced and the shadows right after, a lamp included; a replacement that fails keeps the old maps; the cap) on lavapipe, and with the validation layer and synchronization validation forced on, no message; no game suite run, no GPU.
+
+### HK5, step 3: the lamps' shadow maps can have a size of their own (`GameManifest::lampShadowMapResolution`, `GameRuntime::ResolveShadowMapSizes`, `ShadowMapSizes`; additive)    HK5 step 3, 24 December 2026
+Level:      Compile (a new `GameManifest` member at the end, a new `VulkanRenderer` constructor taking `ShadowMapSizes`; the `uint32_t` form is unchanged).
+Changed:    `shadowMapResolution` keeps its meaning (0 the engine's 2048/1024/1024, N every map at N); the new `lampShadowMapResolution` sizes the point lamps' cube faces and the spot lamps' maps alone (0 follows the first). A run that states a size other than the default logs it, with what the maps cost (`Shadow maps at NxN (M MiB).` when all three are one number; that line no longer says the game casts no shadow); the default logs what it did. `VulkanRenderer(..., uint32_t, ...)` now clamps to 16..4096 as `ResolveShadowMapResolution` always did.
+Affects:    Nothing that does not set it. Neither Penumbra nor Magic Portals is on this machine.
+To do:      Nothing. A game with a crisp sun and soft lamps sets `shadowMapResolution = 2048` and `lampShadowMapResolution = 512` (94 MiB instead of 120).
+Fallout:    None at the defaults.
+Migrator:   none.
+Switch:     leave it 0.
+Verified:   `test_gameruntime`, `test_gpupass` (a point lamp's shadow against the geometry at cube sizes 512, 1024 and 3072, lavapipe); no game suite run, no GPU.
+
+### HK5, step 2: the renderer casts the sun's shadows as far as the scene says (`ShadowCascades::Build` reads a number that is not finite as the default)    HK5 step 2, 24 December 2026
+Level:      Behaviour (only for a scene that sets the keys of step 1, or a caller that hands `Build` a NaN).
+Changed:    `DrawFrame` passes `RenderSettings::shadowDistance` and `shadowSplitLambda` to the cascades (it passed neither, so every scene had 60 and 0.85). A scene that asks for more than the camera's far plane is told so once in the log. `ShadowCascades::Build` reads a distance or lambda that is not finite as 60 or 0.85 instead of passing a NaN into the splits.
+Affects:    Nothing at the defaults. Neither Penumbra nor Magic Portals is on this machine.
+To do:      Nothing. A game whose casters stand further than 60 units from the camera sets `ShadowDistance` (and a lower `ShadowSplitLambda` moves texels outwards).
+Fallout:    None at the defaults: `test_cascades` holds the call naming 60 and 0.85 equal to the one naming neither, bit for bit, and `test_gpupass` holds the picture equal.
+Migrator:   none.
+Switch:     leave the keys at the defaults.
+Verified:   `test_cascades`, `test_gpupass` (lavapipe); no game suite run, no GPU.
+
+### HK5, step 1: a scene can say how far the sun's shadows reach (`RenderSettings::{shadowDistance, shadowSplitLambda}`; additive)    HK5 step 1, 24 December 2026
+Level:      Data (two new optional scene keys), Compile (two members at the end of `RenderSettings`).
+Changed:    The scene's `Rendering` block can carry `ShadowDistance` (default 60 world units) and `ShadowSplitLambda` (default 0.85), with two drags in the Inspector, undoable and carried by Play/Stop. They are written only when not the default, so a scene that says nothing saves the bytes it did. Step 2 of the same card hands them to the renderer.
+Affects:    Nothing that does not set them. Neither Penumbra nor Magic Portals is on this machine.
+To do:      Nothing.
+Fallout:    None: a scene at the defaults serialises byte for byte as before (`test_serialize` stores the line). An older engine ignores the two keys.
+Migrator:   none.
+Switch:     leave them at the defaults.
+Verified:   `test_serialize`, `test_undo`; no game suite run.
+
 ### Checkpoint saves: `SnapshotMode::Runtime` (additive; the default writes what it did)    S20R: the commits `S20R step 1` onward, 24 December 2026
 Level:      Additive (Compile: `SaveGame::SnapshotMode`, `WriteOptions::mode`, `RestoreOptions::{mode, engineVersion}`, `Envelope::{runtime, hasRuntime}`, `Compose`'s fourth argument, `core/RuntimeState.hpp`; `SceneManager::RequestRestore` and `SceneSerializer::DeserializeSnapshot` gain a defaulted argument).
 Changed:    A slot can be written as a checkpoint: a `Runtime` block beside the snapshot with what the scene codec leaves out (entity handles and pool order, sleep, controller, platform, camera, script, tween and interpolation state, the clock, a world hold, pending events, random streams, the audio ledger, contact memory, the pacer's remainder and a game's own contributors), so that a restored run continues bit for bit: same build, tick step and per-tick input. `Write` refuses (and leaves the old file) where that could not be: inside a tick, with commands or a load pending, with a non-finite value anywhere in the world (the scene text would write another number in its place; so would a camera rig or parallax value its field does not allow, and that is refused too), with a component storage or `StateHash` contributor that has no checkpoint partner, or without a simulation driver. `Restore` in Runtime mode refuses a slot with no block, a newer or damaged one, or one that names an unregistered contributor, and queues nothing. An EngineVersion that differs is a warning.

@@ -55,5 +55,26 @@ inline constexpr uint8_t kFixAlphaThreshold = 20;
 inline constexpr int kFixAlphaRadius = 4;
 void FixAlphaBorder(uint8_t* rgba, uint32_t width, uint32_t height);
 
+// ---- Mip chains for HUD images (HK13) ----------------------------------------------------------------------------------
+//
+// Built on the CPU, not blitted on the GPU: an image that is updated keeps its chain with no layout dance, the result is the same bytes on every GPU, and a suite
+// can hold the levels of a device image against this function.
+
+// The levels of a width x height image: down to 1 x 1, as Vulkan counts them (floor(log2(max)) + 1). Zero for a zero size.
+uint32_t MipLevelCount(uint32_t width, uint32_t height);
+
+// The size of level `level` of an image `size` texels long.
+constexpr uint32_t MipExtent(uint32_t size, uint32_t level) { return (size >> level) == 0 ? 1u : (size >> level); }
+
+// The bytes of levels 0 to levels - 1 of a width x height RGBA8 image, one after another.
+std::size_t MipChainBytes(uint32_t width, uint32_t height, uint32_t levels);
+
+// Levels 1 and up of a tightly packed RGBA8 image, one vector each ([0] is level 1); empty for no pixels or an image of one texel.
+//
+// Each texel is the average of the area of the level above that it covers: a 2 x 2 box for an even size, and for an odd one a third of a row or column is shared, so
+// that none is lost. Colour is weighted by alpha (premultiplied, averaged, divided back), so a transparent edge does not darken what it meets; where all it covers is
+// fully transparent, colour is the plain average. Integer arithmetic, rounded half up.
+std::vector<std::vector<uint8_t>> BuildMipChain(const uint8_t* rgba, uint32_t width, uint32_t height);
+
 } // namespace ImagePixels
 } // namespace Supersonic

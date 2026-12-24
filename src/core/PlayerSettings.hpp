@@ -67,6 +67,7 @@ namespace Supersonic {
 
 class AudioVoiceControl;
 class WindowControl;
+class ShadowQualityControl;
 struct GameManifest;
 namespace UICanvas { struct UIScaleSettings; }
 
@@ -132,6 +133,9 @@ struct PlayerSettings {
     std::optional<std::uint32_t> frameLimit;       // 0 (none) or 15 to 1000 (FramePacer::IsValidLimit)
     std::optional<RenderScaleRequest> renderScale; // mode, and the fraction in (0, 1] for Fixed and Capped
     std::optional<float> uiScale;                  // UIScaleSettings::userScale, in [kMinUiScale, kMaxUiScale]
+    std::optional<std::uint32_t> shadowMapSize;      // the sun's shadow map, texels a side, 16 to 4096
+    std::optional<std::uint32_t> lampShadowMapSize;  // the point and spot lamps' maps, the same range
+    std::optional<float> shadowDistance;             // how far the sun casts at most, world units, above 0: a cap on the scene's own
 
     // ---- Audio: a linear gain in [0, 1] by the engine's group name; a game's own groups (DefineGroup) persist by name too. ----
     std::map<std::string, float> volumes;
@@ -191,6 +195,7 @@ struct PlayerSettings {
         RenderScaleControl* renderScale{nullptr};
         UICanvas::UIScaleSettings* uiScale{nullptr};
         AudioVoiceControl* audio{nullptr};
+        ShadowQualityControl* shadowQuality{nullptr};
         bool applyControls{true};
         float volumeRampSeconds{0.1f};   // AudioVoiceControl::SetGroupGain's ramp; before the first frame it applies at once
     };

@@ -178,6 +178,8 @@ void VulkanDevice::pickPhysicalDevice() {
               << ", per-stage uniform/storage/sampled/samplers "
               << limits.maxPerStageDescriptorUniformBuffers << "/" << limits.maxPerStageDescriptorStorageBuffers << "/"
               << limits.maxPerStageDescriptorSampledImages << "/" << limits.maxPerStageDescriptorSamplers
+              << " (the scene stage uses " << kSceneFragmentSampledImages << " sampled images and " << kSceneFragmentSamplers
+              << " samplers of the last two)"
               << ", per-stage resources " << limits.maxPerStageResources << ", fragment combined output "
               << limits.maxFragmentCombinedOutputResources << ", push constants " << limits.maxPushConstantsSize
               << ", uniform range " << limits.maxUniformBufferRange << ", storage range "

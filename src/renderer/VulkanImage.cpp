@@ -17,7 +17,8 @@ VulkanImage::VulkanImage(
     vk::SampleCountFlagBits samples,
     bool cubeCompatible,
     bool generateMipmaps,
-    uint32_t explicitMipLevels)
+    uint32_t explicitMipLevels,
+    bool arrayView)
     : m_deviceRef(device), m_allocator(device.GetAllocator()), m_width(width), m_height(height), m_format(format) {
 
     m_arrayLayers = arrayLayers == 0 ? 1 : arrayLayers;
@@ -101,8 +102,8 @@ VulkanImage::VulkanImage(
     vk::ImageViewCreateInfo viewInfo{};
     viewInfo.image = m_image;
     viewInfo.viewType = cubeCompatible ? vk::ImageViewType::eCube
-                      : (m_arrayLayers > 1 ? vk::ImageViewType::e2DArray
-                                           : vk::ImageViewType::e2D);
+                      : (m_arrayLayers > 1 || arrayView ? vk::ImageViewType::e2DArray
+                                                        : vk::ImageViewType::e2D);
     viewInfo.format = m_format;
     viewInfo.subresourceRange.aspectMask = aspectFlags;
     viewInfo.subresourceRange.baseMipLevel = 0;
@@ -123,7 +124,7 @@ VulkanImage::VulkanImage(
                                                 vk::ImageUsageFlagBits::eTransientAttachment;
     vk::ImageViewUsageCreateInfo sampledOnly{};
     sampledOnly.usage = usage & ~attachmentUsage;
-    if (m_arrayLayers > 1 && (usage & attachmentUsage) && sampledOnly.usage) {
+    if ((m_arrayLayers > 1 || arrayView) && (usage & attachmentUsage) && sampledOnly.usage) {
         viewInfo.pNext = &sampledOnly;
     }
 #endif
@@ -137,7 +138,7 @@ VulkanImage::VulkanImage(
 
         // Per-layer views for framebuffer attachments. Only worth creating for an
         // array image; a single-layer image's own view already is one.
-        if (m_arrayLayers > 1) {
+        if (m_arrayLayers > 1 || arrayView) {
             m_layerViews.reserve(m_arrayLayers);
             for (uint32_t layer = 0; layer < m_arrayLayers; ++layer) {
                 vk::ImageViewCreateInfo layerInfo = viewInfo;

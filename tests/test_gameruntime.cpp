@@ -19,6 +19,7 @@
 #include "core/FrameLimiter.hpp"
 #include "core/FramePacer.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/ShadowQualityControl.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/PresentChoice.hpp"
@@ -28,6 +29,7 @@
 #include "platform/ExecutablePath.hpp"
 #include "platform/PreciseSleep.hpp"
 
+#include <limits>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -3190,6 +3192,154 @@ static void testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifest
     CHECK_EQ(GameRuntime::Parse(GameRuntime::Serialize(asking)).shadowMapResolution, 0u);
 }
 
+// HK5 step 3: the lamps' maps (each face of a point lamp's cube and each spot lamp's) can have a size of their own, so that a game with one crisp sun and soft lamps does not pay
+// the sun's size on twelve cube faces. The first number keeps its old meaning (every map at N).
+static void testTheLampShadowMapsCanHaveASizeOfTheirOwn() {
+    GameManifest manifest;
+    const auto sizes = [&](uint32_t all, uint32_t lamps) {
+        manifest.shadowMapResolution = all;
+        manifest.lampShadowMapResolution = lamps;
+        return GameRuntime::ResolveShadowMapSizes(manifest);
+    };
+    const auto are = [](const ShadowMapSizes& got, uint32_t sun, uint32_t point, uint32_t spot) {
+        return got == ShadowMapSizes{sun, point, spot};
+    };
+    CHECK_MSG(GameManifest{}.lampShadowMapResolution == 0u, "not stated by default");
+    CHECK_MSG(are(sizes(0, 0), 2048, 1024, 1024), "neither: the engine's three");
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes(0, 0)), uint64_t{120} * 1024 * 1024);
+    CHECK_MSG(are(sizes(64, 0), 64, 64, 64), "the first number alone is every map at N, as it was");
+    CHECK_MSG(are(sizes(0, 512), 2048, 512, 512), "the lamps alone leaves the sun");
+    CHECK_MSG(are(sizes(4096, 512), 4096, 512, 512), "both: the sun takes the first and the lamps the second");
+    CHECK_MSG(are(sizes(1, 1), 16, 16, 16), "clamped up to 16");
+    CHECK_MSG(are(sizes(100000, 4000000000u), 4096, 4096, 4096), "and down to 4096");
+    CHECK_MSG(are(sizes(0, 1), 2048, 16, 16), "a lamp size is clamped on its own");
+    CHECK_EQ(ShadowSettings::MemoryBytes(ShadowMapSizes{3072, 3072, 3072}), uint64_t{648} * 1024 * 1024);
+    CHECK_EQ(ShadowSettings::MemoryBytes(ShadowMapSizes{2048, 512, 512}), uint64_t{64 + 12 + 2} * 1024 * 1024);
+
+    // Never in the manifest's text, like the first.
+    GameManifest asking;
+    asking.isGame = true;
+    asking.lampShadowMapResolution = 512;
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries no lamp size");
+    CHECK_EQ(GameRuntime::Parse(GameRuntime::Serialize(asking)).lampShadowMapResolution, 0u);
+}
+
+// HK5 step 4: what a graphics menu asks for is latched for the engine to take at the top of the next frame (the last request wins, taken once), and a distance cap only shortens
+// a scene's reach.
+static void testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun() {
+    GameManifest manifest;
+    manifest.shadowMapResolution = 64;
+    manifest.lampShadowMapResolution = 32;
+    const auto sizes = [&](uint32_t sun, uint32_t lamps) { return GameRuntime::ResolveShadowMapSizes(manifest, sun, lamps); };
+    CHECK_MSG(sizes(0, 0) == (ShadowMapSizes{64, 32, 32}), "no flag: the manifest's");
+    CHECK_MSG(sizes(2048, 0) == (ShadowMapSizes{2048, 2048, 2048}), "one number: every map, as shadowMapResolution alone does");
+    CHECK_MSG(sizes(1024, 512) == (ShadowMapSizes{1024, 512, 512}), "two: the sun's and the lamps'");
+    CHECK(GameRuntime::ResolveShadowMapSizes(GameManifest{}, 0, 0) == GameRuntime::ResolveShadowMapSizes(GameManifest{}));
+}
+
+// HK8 step 1: how many point lamps and spot lamps may cast is a number a game states (two and two, the engine as it was, by default), clamped to the renderer's capacity, never in the
+// manifest's text, overridden for one run by --shadow-casters, and changed while the game runs through the control. A frame has four cascade passes, six for each point lamp that may
+// cast and one for each spot lamp.
+static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText() {
+    CHECK_MSG(GameManifest{}.shadowCasterBudget == (ShadowCasterBudget{2, 2}), "two and two, as every game had");
+    CHECK_EQ(ShadowSettings::kPointCasters, 2u);
+    CHECK_EQ(ShadowSettings::kSpotCasters, 2u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{}), 18u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{1, 2}), 12u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{2, 1}), 17u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{1, 0}), 10u);
+    CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{0, 0}), 4u);
+
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{0, 0}) == (ShadowCasterBudget{0, 0}));
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{1, 2}) == (ShadowCasterBudget{1, 2}));
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{2, 2}));
+
+    GameManifest manifest;
+    manifest.shadowCasterBudget = ShadowCasterBudget{1, 7};
+    CHECK_MSG(GameRuntime::ResolveShadowCasterBudget(manifest, nullptr) == (ShadowCasterBudget{1, 2}), "the manifest's, clamped");
+    const ShadowCasterBudget flag{0, 1};
+    CHECK_MSG(GameRuntime::ResolveShadowCasterBudget(manifest, &flag) == (ShadowCasterBudget{0, 1}), "the flag stands for it, both numbers");
+    CHECK(GameRuntime::ResolveShadowCasterBudget(GameManifest{}, nullptr) == ShadowCasterBudget{});
+
+    GameManifest asking;
+    asking.isGame = true;
+    asking.shadowCasterBudget = ShadowCasterBudget{0, 1};
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries no budget");
+    CHECK(GameRuntime::Parse(GameRuntime::Serialize(asking)).shadowCasterBudget == ShadowCasterBudget{});
+
+    // The control: latched, the last wins, taken once, clamped; what the engine publishes is what a menu reads.
+    ShadowQualityControl control;
+    ShadowCasterBudget taken{7, 7};
+    CHECK_MSG(!control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{7, 7}), "nothing asked, nothing written");
+    CHECK(control.CurrentBudget() == ShadowCasterBudget{});
+    control.RequestCasterBudget(0, 1);
+    control.RequestCasterBudget(1, 9);
+    CHECK(control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{1, 2}));
+    CHECK_MSG(!control.TakeBudgetRequest(&taken), "taken once");
+    control.RequestCasterBudget(0, 0);
+    CHECK_MSG(control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{0, 0}), "0 is a request like any other");
+    control.PublishBudget(ShadowCasterBudget{1, 0});
+    CHECK(control.CurrentBudget() == (ShadowCasterBudget{1, 0}));
+}
+
+// HK8 step 4: the memory function takes the lamp budget: a budget of 2 and 2 is what the renderer has always allocated (48 MiB of cube faces and 8 of spot maps at 1024), one of 0 is a placeholder
+// (a minimum-size cube and a layer: an image the shader's descriptor can name), and the arithmetic says what more lamps would cost, which only a shader edit can offer (HK8 steps 2 and 3).
+static void testTheShadowMemoryIsTheBudgets() {
+    const ShadowMapSizes sizes{};   // 2048, 1024, 1024
+    const uint64_t MiB = 1024 * 1024;
+    const uint64_t sun = 64 * MiB;
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes), 120 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{2, 2}), sun + 48 * MiB + 8 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{4, 4}), sun + 96 * MiB + 16 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{1, 1}), sun + 24 * MiB + 4 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{2, 1}), sun + 48 * MiB + 4 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{1, 2}), sun + 24 * MiB + 8 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{0, 2}), sun + 6 * 16 * 16 * 4 + 8 * MiB);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{2, 0}), sun + 48 * MiB + 16 * 16 * 4);
+    CHECK_EQ(ShadowSettings::MemoryBytes(sizes, ShadowCasterBudget{0, 0}), sun + 6 * 16 * 16 * 4 + 16 * 16 * 4);
+    CHECK_EQ(ShadowSettings::MapCount(0), 1u);
+    CHECK_EQ(ShadowSettings::MapCount(2), 2u);
+    CHECK_EQ(ShadowSettings::MapSide(1024, 0), 16u);
+    CHECK_EQ(ShadowSettings::MapSide(1024, 1), 1024u);
+}
+
+static void testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens() {
+    ShadowQualityControl control;
+    uint32_t sun = 7, lamps = 7;
+    CHECK_MSG(!control.TakeRequest(&sun, &lamps), "nothing asked, nothing to take");
+    CHECK_MSG(sun == 7 && lamps == 7, "and nothing written");
+    CHECK_MSG(control.CurrentSizes() == ShadowMapSizes{} && control.DistanceCap() == 0.0f, "before the engine says otherwise: the defaults and no cap");
+
+    control.RequestMapSizes(512, 256);
+    control.RequestMapSizes(4096, 0);
+    CHECK(control.TakeRequest(&sun, &lamps));
+    CHECK_MSG(sun == 4096 && lamps == 0, "the last request before the frame wins, as asked (0 keeps the launch size, which is the renderer's to know)");
+    CHECK_MSG(!control.TakeRequest(&sun, &lamps), "taken once");
+
+    control.Publish(ShadowMapSizes{64, 32, 32});
+    CHECK_MSG(control.CurrentSizes() == (ShadowMapSizes{64, 32, 32}), "what the engine published");
+
+    control.RequestDistanceCap(30.0f);
+    CHECK_NEAR(control.DistanceCap(), 30.0f);
+    for (const float none : {0.0f, -5.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        control.RequestDistanceCap(30.0f);
+        control.RequestDistanceCap(none);
+        CHECK_MSG(control.DistanceCap() == 0.0f, "not a positive number is no cap");
+    }
+
+    const auto reach = [](float scene, float cap) { return ShadowSettings::EffectiveDistance(scene, cap); };
+    CHECK_NEAR(reach(200.0f, 60.0f), 60.0f);
+    CHECK_NEAR(reach(30.0f, 60.0f), 30.0f);
+    CHECK_NEAR(reach(200.0f, 0.0f), 200.0f);
+    CHECK_NEAR(reach(std::numeric_limits<float>::quiet_NaN(), 0.0f), 60.0f);
+    CHECK_NEAR(reach(std::numeric_limits<float>::infinity(), 80.0f), 60.0f);
+    CHECK_NEAR(reach(200.0f, std::numeric_limits<float>::quiet_NaN()), 200.0f);
+}
+
 static void testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText() {
     // GameManifest::gpuTimers and debugLabels, appended last: a game that never heard of them gets neither a query pool nor a
     // new instance extension (the second reaches a shipped phone build's instance creation, which is why it is opt-in), and the
@@ -4491,6 +4641,11 @@ static void runTests() {
     testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText();
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
+    testTheLampShadowMapsCanHaveASizeOfTheirOwn();
+    testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun();
+    testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens();
+    testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText();
+    testTheShadowMemoryIsTheBudgets();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
     testTheSceneLimitsAreNamedWhenShort();
@@ -4524,4 +4679,6 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_gameruntime", 4131)
+// (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, and the --shadow-maps override four, 4131 to 4166.)
+// (HK8 steps 1 and 4: the lamp shadow budget and the memory it takes, thirty-five; 4201.)
+TEST_MAIN("test_gameruntime", 4201)

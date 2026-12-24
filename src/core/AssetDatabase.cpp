@@ -178,6 +178,7 @@ bool AssetDatabase::ReadMeta(const std::string& metaPath, Entry& out) {
     // is: the identity in this file matters more than any one setting.
     out.wrap = WrapFromName(root["Wrap"].AsString(""));
     out.mipmaps = root["Mipmaps"].AsBool(true);
+    out.mipmapsStated = root["Mipmaps"].IsBool();
     out.fixAlphaBorder = root["FixAlphaBorder"].AsBool(false);
     return true;
 }
@@ -216,6 +217,7 @@ AssetDatabase::TextureSettings AssetDatabase::TextureSettingsForAsset(const std:
     settings.filter = entry.filter;
     settings.wrap = entry.wrap;
     settings.mipmaps = entry.mipmaps;
+    settings.hudMipmaps = entry.mipmapsStated && entry.mipmaps;
     settings.fixAlphaBorder = entry.fixAlphaBorder;
     return settings;
 }
@@ -226,6 +228,7 @@ bool AssetDatabase::ReadTextureSettings(const std::string& assetPath, TextureSet
     out.filter = entry.filter;
     out.wrap = entry.wrap;
     out.mipmaps = entry.mipmaps;
+    out.hudMipmaps = entry.mipmapsStated && entry.mipmaps;
     out.fixAlphaBorder = entry.fixAlphaBorder;
     return true;
 }
@@ -257,16 +260,18 @@ bool AssetDatabase::SetTextureSettings(const std::string& assetPath, const Textu
 
     // Already what was asked: nothing is written, so the file's time and its bytes stay, and a click on Apply with nothing changed is
     // not a change to commit.
+    const bool statedChain = settings.mipmaps && settings.hudMipmaps;   // what a writer keeps of the two together
     if (entry.filter == settings.filter && entry.wrap == settings.wrap && entry.mipmaps == settings.mipmaps &&
-        entry.fixAlphaBorder == settings.fixAlphaBorder) {
+        (entry.mipmapsStated && entry.mipmaps) == statedChain && entry.fixAlphaBorder == settings.fixAlphaBorder) {
         return true;
     }
 
-    // The identity as it was read (the Guid and the Hash), and only the four settings replaced. WriteMeta goes through AtomicFile, so a crash
+    // The identity as it was read (the Guid and the Hash), and only the settings replaced. WriteMeta goes through AtomicFile, so a crash
     // or a full disk leaves the old file and not a half-written identity.
     entry.filter = settings.filter;
     entry.wrap = settings.wrap;
     entry.mipmaps = settings.mipmaps;
+    entry.mipmapsStated = statedChain || !settings.mipmaps;
     entry.fixAlphaBorder = settings.fixAlphaBorder;
     return WriteMeta(metaPath, entry);
 }
@@ -305,6 +310,8 @@ bool AssetDatabase::WriteMeta(const std::string& metaPath, const Entry& entry) {
     }
     if (!entry.mipmaps) {
         file << ",\n  \"Mipmaps\": false";
+    } else if (entry.mipmapsStated) {
+        file << ",\n  \"Mipmaps\": true";   // said on purpose: a HUD image reads it (HK13)
     }
     if (entry.fixAlphaBorder) {
         file << ",\n  \"FixAlphaBorder\": true";

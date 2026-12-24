@@ -170,6 +170,18 @@ uint32_t ResolveShadowMapResolution(const GameManifest& manifest) {
     return asked < 16u ? 16u : asked > 4096u ? 4096u : asked;
 }
 
+ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest, uint32_t flagSun, uint32_t flagLamps) {
+    return flagSun != 0 ? ShadowSettings::Resolve(flagSun, flagLamps) : ResolveShadowMapSizes(manifest);
+}
+
+ShadowCasterBudget ResolveShadowCasterBudget(const GameManifest& manifest, const ShadowCasterBudget* flag) {
+    return ShadowSettings::ClampBudget(flag != nullptr ? *flag : manifest.shadowCasterBudget);
+}
+
+ShadowMapSizes ResolveShadowMapSizes(const GameManifest& manifest) {
+    return ShadowSettings::Resolve(manifest.shadowMapResolution, manifest.lampShadowMapResolution);
+}
+
 uint32_t ResolveSceneSamples(const GameManifest& manifest) {
     const uint32_t asked = manifest.sceneSamples;
     if (asked == 0u || asked >= 4u) return 4u;

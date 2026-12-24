@@ -401,7 +401,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             EditorFonts::Load(dpiScale);
             Theme::ApplyEngineDarkTheme(dpiScale);
         },
-        GameRuntime::ResolveShadowMapResolution(m_manifest));
+        GameRuntime::ResolveShadowMapSizes(m_manifest, m_options.shadowMapSun, m_options.shadowMapLamps),
+        GameRuntime::ResolveShadowCasterBudget(m_manifest, m_options.shadowCasters ? &*m_options.shadowCasters : nullptr));
     // The pipelines are compiled below, one by one, by the driver: the longest
     // single wait of a cold start on a slow GPU. Cleared once they are built:
     // the hook captures this, and startup is over.
@@ -695,6 +696,12 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // And the size of the scene target, for a game's options screen (RenderScaleControl.hpp).
     m_registry.ctx().insert_or_assign<RenderScaleControl*>(&m_renderScaleControl);
+    // And its shadows' quality (ShadowQualityControl.hpp), which lives here so that a player's choice outlasts a scene load.
+    m_shadowQualityControl.Publish(m_renderer->GetShadowMapSizes());
+    m_shadowQualityControl.PublishBudget(m_renderer->GetShadowCasterBudget());
+    m_registry.ctx().insert_or_assign<ShadowQualityControl*>(&m_shadowQualityControl);
+    // And the request for the scene's depth as a texture (SceneDepthControl.hpp): per frame, taken by the renderer.
+    m_registry.ctx().insert_or_assign<SceneDepthControl*>(&m_sceneDepthControl);
 
     // Stable entity ids (core/EntityIds.hpp), for every registry the app runs: the editor's
     // and a packaged game's alike. Putting the registry in use is what makes a scene load, a
@@ -920,6 +927,8 @@ SupersonicApp::~SupersonicApp() {
     // to, both of which go below.
     m_registry.ctx().erase<WindowControl*>();
     m_registry.ctx().erase<RenderScaleControl*>();
+    m_registry.ctx().erase<ShadowQualityControl*>();
+    m_registry.ctx().erase<SceneDepthControl*>();
 
     // Order matters: the editor frees an ImGui descriptor set, which must
     // happen before ImGui_ImplVulkan_Shutdown runs in ~VulkanRenderer.
@@ -1707,6 +1716,9 @@ void SupersonicApp::Run() {
             SUPERSONIC_LOG_INFO("SelfCheck") << "Watching "
                 << m_assetWatcher.WatchedCount() << " asset path(s) for changes.";
         }
+
+        // HK5: what a game asked of its shadows, before anything of this frame is recorded: new map sizes replace the maps (a wait for the GPU), a cap shortens the sun's reach.
+        m_renderer->ApplyShadowQuality(m_shadowQualityControl);
 
         // Rebuild the offscreen target before anything else touches it.
         //

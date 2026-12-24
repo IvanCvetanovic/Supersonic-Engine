@@ -65,6 +65,7 @@
 #include "core/InputRecording.hpp"
 #include "core/RandomService.hpp"
 #include "core/RenderScaleControl.hpp"
+#include "core/ShadowQualityControl.hpp"
 #include "core/SaveGame.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
@@ -1201,6 +1202,131 @@ static void testApplyToTheManifestSetsWhatExistsBeforeTheWindowDoes() {
     onlyFullscreen.fullscreen = false;
     onlyFullscreen.ApplyToManifest(fitted);
     CHECK_MSG(fitted.fitWindowToMonitor == 0.8f && !fitted.fullscreen, "a fullscreen choice alone leaves the fit");
+}
+
+// ============================================ shadows (HK5) ====================================================================
+
+// Three more Video keys: the sun's map size, the lamps' map size and how far the sun casts. Stated or not written; a wrong one costs itself; applied through ShadowQualityControl,
+// and the sizes (which exist before the window does) through the manifest too.
+static void testTheShadowChoicesAreThreeMoreVideoKeys() {
+    CHECK_MSG(!contains(serialized(PlayerSettings{}), "Shadow"), "nothing chosen, nothing written");
+
+    PlayerSettings chosen;
+    chosen.shadowMapSize = 4096u;
+    chosen.lampShadowMapSize = 512u;
+    chosen.shadowDistance = 120.0f;
+    const std::string first = serialized(chosen);
+    Json::Value strict;
+    std::string error;
+    CHECK_MSG(Json::ParseStrict(first, strict, error), "no key twice: " + error);
+    CHECK(strict["Video"]["ShadowMapSize"].AsNumber() == 4096.0 && strict["Video"]["LampShadowMapSize"].AsNumber() == 512.0 && strict["Video"]["ShadowDistance"].AsNumber() == 120.0);
+    PlayerSettings back;
+    LoadReport report;
+    CHECK_MSG(back.Parse(first, report) && report.warnings.empty(), report.error);
+    CHECK(back.shadowMapSize == std::optional<std::uint32_t>(4096u) && back.lampShadowMapSize == std::optional<std::uint32_t>(512u) && back.shadowDistance == std::optional<float>(120.0f));
+    CHECK_MSG(serialized(back) == first, "and the second save is the first's bytes");
+
+    // The edges, written and read back the same way.
+    std::string text;
+    std::vector<std::string> skipped;
+    for (const auto& edge : std::vector<std::pair<std::uint32_t, bool>>{{0, false}, {15, false}, {16, true}, {4096, true}, {4097, false}}) {
+        PlayerSettings at;
+        at.shadowMapSize = edge.first;
+        at.lampShadowMapSize = edge.first;
+        skipped.clear();
+        CHECK(at.Serialize(text, &error, &skipped));
+        PlayerSettings reread;
+        CHECK_MSG(skipped.size() == (edge.second ? 0u : 2u) && reread.Parse(text, report) && reread.shadowMapSize.has_value() == edge.second && reread.lampShadowMapSize.has_value() == edge.second,
+                  "a map size of " + std::to_string(edge.first));
+    }
+    for (const auto& edge : std::vector<std::pair<float, bool>>{{0.0f, false}, {-1.0f, false}, {0.5f, true}, {1.0e9f, true}, {std::numeric_limits<float>::infinity(), false},
+                                                                {std::numeric_limits<float>::quiet_NaN(), false}}) {
+        PlayerSettings at;
+        at.shadowDistance = edge.first;
+        skipped.clear();
+        CHECK(at.Serialize(text, &error, &skipped));
+        PlayerSettings reread;
+        CHECK_MSG(skipped.empty() == edge.second && reread.Parse(text, report) && reread.shadowDistance.has_value() == edge.second, "a shadow distance of " + std::to_string(edge.first));
+    }
+
+    // A wrong value costs itself and nothing beside it.
+    for (const auto& damaged : std::vector<std::pair<std::string, std::string>>{
+             {"ShadowMapSize", "8"}, {"ShadowMapSize", "5000"}, {"ShadowMapSize", "512.5"}, {"ShadowMapSize", "\"big\""}, {"ShadowMapSize", "-1"}, {"ShadowMapSize", "true"},
+             {"LampShadowMapSize", "8"}, {"LampShadowMapSize", "null"}, {"ShadowDistance", "0"}, {"ShadowDistance", "-3"}, {"ShadowDistance", "\"far\""},
+             {"ShadowDistance", "1e999"}, {"ShadowDistance", "1e39"}}) {
+        PlayerSettings held = chosen;
+        const std::string document = "{ \"Version\": 1, \"Video\": { \"" + damaged.first + "\": " + damaged.second + ", \"FrameLimit\": 60 } }";
+        CHECK(held.Parse(document, report));
+        CHECK_MSG(held.shadowMapSize == chosen.shadowMapSize && held.lampShadowMapSize == chosen.lampShadowMapSize && held.shadowDistance == chosen.shadowDistance && held.frameLimit == std::optional<std::uint32_t>(60u),
+                  "only the damaged field keeps the caller's value: " + document);
+        CHECK_MSG(report.warnings.size() == 1 && contains(report.warnings.front(), "Video." + damaged.first), "and the warning names it: " + document);
+    }
+
+    // Applied: the request is latched on the control the context holds.
+    {
+        ShadowQualityControl control;
+        PlayerSettings::Targets targets;
+        targets.shadowQuality = &control;
+        const ApplyReport all = chosen.Apply(targets);
+        uint32_t sun = 0, lamps = 0;
+        CHECK(control.TakeRequest(&sun, &lamps) && sun == 4096 && lamps == 512 && control.DistanceCap() == 120.0f);
+        CHECK(all.Requested("Video.ShadowMapSize") && all.Requested("Video.LampShadowMapSize") && all.Requested("Video.ShadowDistance") && all.items.size() == 3);
+
+        PlayerSettings onlySun;
+        onlySun.shadowMapSize = 256u;
+        onlySun.Apply(targets);
+        CHECK_MSG(control.TakeRequest(&sun, &lamps) && sun == 256 && lamps == 0, "a lamp size nobody chose is the launch's");
+        CHECK_MSG(control.DistanceCap() == 120.0f, "and a distance nobody stated is left as it was");
+        PlayerSettings onlyLamps;
+        onlyLamps.lampShadowMapSize = 128u;
+        onlyLamps.Apply(targets);
+        CHECK(control.TakeRequest(&sun, &lamps) && sun == 0 && lamps == 128);
+        PlayerSettings onlyDistance;
+        onlyDistance.shadowDistance = 45.0f;
+        onlyDistance.Apply(targets);
+        CHECK_MSG(!control.TakeRequest(&sun, &lamps) && control.DistanceCap() == 45.0f, "a distance alone replaces no map");
+        CHECK(PlayerSettings{}.Apply(targets).items.empty() && !control.TakeRequest(&sun, &lamps) && control.DistanceCap() == 45.0f);
+
+        const ApplyReport none = chosen.Apply(PlayerSettings::Targets{});
+        CHECK(none.Skipped("Video.ShadowMapSize") && none.Skipped("Video.LampShadowMapSize") && none.Skipped("Video.ShadowDistance") && none.RequestedCount() == 0);
+        CHECK(contains(detailOf(none, "Video.ShadowDistance"), "ShadowQualityControl"));
+
+        entt::registry registry;
+        ShadowQualityControl published;
+        ShadowQualityControl* pointer = &published;
+        registry.ctx().emplace<ShadowQualityControl*>(pointer);
+        CHECK(chosen.Apply(registry).Requested("Video.ShadowMapSize") && published.TakeRequest(&sun, &lamps) && sun == 4096 && lamps == 512 && published.DistanceCap() == 120.0f);
+    }
+
+    // Before the window: the sizes are the manifest's, and a size nobody chose stays what it was (the lamps follow the sun in a manifest that names only one).
+    {
+        GameManifest manifest;
+        const ApplyReport report2 = chosen.ApplyToManifest(manifest);
+        CHECK(GameRuntime::ResolveShadowMapSizes(manifest) == (ShadowMapSizes{4096, 512, 512}));
+        CHECK(report2.Requested("Video.ShadowMapSize") && report2.Requested("Video.LampShadowMapSize") && report2.items.size() == 2);
+
+        PlayerSettings onlySun;
+        onlySun.shadowMapSize = 256u;
+        GameManifest small;
+        small.shadowMapResolution = 64;
+        onlySun.ApplyToManifest(small);
+        CHECK_MSG(GameRuntime::ResolveShadowMapSizes(small) == (ShadowMapSizes{256, 64, 64}), "the lamps keep the size the game started with");
+        GameManifest defaults;
+        onlySun.ApplyToManifest(defaults);
+        CHECK(GameRuntime::ResolveShadowMapSizes(defaults) == (ShadowMapSizes{256, 1024, 1024}));
+        PlayerSettings onlyLamps;
+        onlyLamps.lampShadowMapSize = 128u;
+        GameManifest both;
+        both.shadowMapResolution = 64;
+        both.lampShadowMapResolution = 32;
+        onlyLamps.ApplyToManifest(both);
+        CHECK(GameRuntime::ResolveShadowMapSizes(both) == (ShadowMapSizes{64, 128, 128}));
+        PlayerSettings onlyDistance;
+        onlyDistance.shadowDistance = 45.0f;
+        GameManifest untouched;
+        CHECK_MSG(onlyDistance.ApplyToManifest(untouched).items.empty() && untouched.shadowMapResolution == GameManifest{}.shadowMapResolution && untouched.lampShadowMapResolution == 0,
+                  "a distance is not the manifest's");
+    }
 }
 
 // ============================================ controls =========================================================================
@@ -4703,6 +4829,7 @@ static void runTests() {
     testApplyAsksTheWindowForWhatIsStated();
     testApplyAsksTheRenderScaleTheUiScaleAndTheVolumes();
     testApplyToTheManifestSetsWhatExistsBeforeTheWindowDoes();
+    testTheShadowChoicesAreThreeMoreVideoKeys();
     testTheControlsAreThePlayersDifferenceFromTheAuthoredMap();
     testASettingsFileDoesNotChangeWhatARunComputes();
     testAGameThatReadsASettingIntoTheSimulationIsSeenByTheHarness();
@@ -4775,9 +4902,10 @@ static void runTests() {
 // 1729 (1653 on Windows, 76 POSIX-only); before round 2, 1131 (1136 with the plugin, 1145 with the locale). A case that falls out of runTests() leaves the suite green and under
 // its floor, which this exists to catch; raised with the cases. The oversize settings file (the slot store's rule, held for the settings): 29 checks more, 7 of them POSIX-only (2,138
 // measured here with the plugin and no locale, where the run before it measured 2,109), so the floors are 2104 + 29 and 1972 + 22.
+// HK5: the shadow choices add 86 checks that every platform runs.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1994;
+constexpr int kMinChecks = 1994 + 86;
 #else
-constexpr int kMinChecks = 2133;
+constexpr int kMinChecks = 2133 + 86;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)

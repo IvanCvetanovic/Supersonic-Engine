@@ -33,20 +33,27 @@
 #include "TestHarness.hpp"
 #include "DeviceFixture.hpp"
 #include "FrameHarness.hpp"
+#include "core/ShadowQualityControl.hpp"
+#include "core/Activation.hpp"
+#include "core/SceneDepthControl.hpp"
+#include "renderer/SceneDepth.hpp"
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/ImagePixels.hpp"
 #include "core/CursorShape.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/Light2D.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/PresentChoice.hpp"
+#include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/LightSelection.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -68,11 +75,15 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <filesystem>
+#include <iostream>
+#include <sstream>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -552,7 +563,8 @@ void testDepthReadsBackTheAnalyticDepth(DeviceFixture& f) {
     // binding written. The rest are not statically used, so they are not.
     std::vector<vk::DescriptorPoolSize> sizes = {{vk::DescriptorType::eUniformBuffer, 8},
                                                   {vk::DescriptorType::eCombinedImageSampler, 32},
-                                                  {vk::DescriptorType::eStorageBuffer, 16}};
+                                                  {vk::DescriptorType::eStorageBuffer, 16},
+                                                  {vk::DescriptorType::eSampledImage, VulkanPipeline::kSampledImagesPerSceneSet}};
     vk::DescriptorPoolCreateInfo poolInfo{};
     poolInfo.maxSets = 1;
     poolInfo.poolSizeCount = static_cast<uint32_t>(sizes.size());
@@ -933,6 +945,412 @@ void testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(DeviceFixture& f) {
     f.device->FlushDeferredDestroys();
     fs::remove_all(directory, ec);
 }
+
+// ---- HK13: a HUD image updated without stopping the GPU --------------------------------------------------------------
+
+// What the window shows after one frame in which only ImGui draws: the harness's renderer, ImGui's background list and the swapchain read back. The swapchain is
+// cleared to (26, 26, 26) before ImGui, so what is outside an image is that.
+struct UIPicture {
+    std::vector<uint8_t> rgba;
+    uint32_t width{0};
+    uint32_t height{0};
+
+    std::array<int, 4> at(int x, int y) const {
+        if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= width || static_cast<uint32_t>(y) >= height) return {-1, -1, -1, -1};
+        const size_t i = (static_cast<size_t>(y) * width + static_cast<size_t>(x)) * 4;
+        return {rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]};
+    }
+};
+
+// One image drawn at whole pixels [x, x+w) x [y, y+h), white tinted, on the background list.
+struct UIDraw {
+    uint64_t handle{0};
+    float x{0.0f};
+    float y{0.0f};
+    float w{0.0f};
+    float h{0.0f};
+};
+
+UIPicture drawUIImages(DeviceFixture& f, FrameHarness& h, const std::vector<UIDraw>& draws) {
+    VulkanRenderer& renderer = h.Renderer();
+    h.Offscreen().ApplyPendingResize();
+    renderer.CaptureSwapchainThisFrame();
+    renderer.NewImGuiFrame();
+    for (const UIDraw& d : draws) {
+        ImGui::GetBackgroundDrawList()->AddImage(static_cast<ImTextureID>(d.handle), ImVec2(d.x, d.y), ImVec2(d.x + d.w, d.y + d.h));
+    }
+    ImGui::Render();
+    renderer.DrawFrame(h.Registry(), h.Offscreen(), ImGui::GetDrawData(), sceneCamera());
+    f.device->GetDevice().waitIdle();
+    UIPicture picture;
+    std::string error;
+    if (!renderer.ReadSwapchainCapture(picture.rgba, picture.width, picture.height, error)) CHECK_MSG(false, "the swapchain was read back: " + error);
+    return picture;
+}
+
+// width x height RGBA8, every texel a different colour, opaque, and `seed` in the blue channel so two patterns differ everywhere.
+std::vector<uint8_t> uiPattern(uint32_t width, uint32_t height, uint8_t seed) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const size_t i = (static_cast<size_t>(y) * width + x) * 4;
+            pixels[i] = static_cast<uint8_t>((x * 29u + 17u) & 0xffu);
+            pixels[i + 1] = static_cast<uint8_t>((y * 37u + 5u) & 0xffu);
+            pixels[i + 2] = seed;
+            pixels[i + 3] = 255;
+        }
+    }
+    return pixels;
+}
+
+// The image drawn at (x, y) at its own size is the image's bytes, pixel for pixel: the CPU oracle. A count of the pixels that differ.
+size_t pixelsThatDiffer(const UIPicture& picture, const std::vector<uint8_t>& image, uint32_t width, uint32_t height, int x, int y) {
+    size_t differ = 0;
+    for (uint32_t py = 0; py < height; ++py) {
+        for (uint32_t px = 0; px < width; ++px) {
+            const size_t i = (static_cast<size_t>(py) * width + px) * 4;
+            const std::array<int, 4> got = picture.at(x + static_cast<int>(px), y + static_cast<int>(py));
+            if (got[0] != image[i] || got[1] != image[i + 1] || got[2] != image[i + 2]) ++differ;
+        }
+    }
+    return differ;
+}
+
+// An update used to wait for the GPU three times (two layout transitions and a copy, each its own submit and waitIdle). It is now a copy on the CPU, recorded into the
+// next frame's command buffer, so it waits on nothing; the picture says the pixels still arrive.
+void testAUIImageUpdateWaitsOnNothingAndReachesTheScreen(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("an updated HUD image read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const std::vector<uint8_t> first = uiPattern(8, 8, 10);
+    const std::vector<uint8_t> second = uiPattern(8, 8, 200);
+    const uint64_t handle = store.Create(first.data(), 8, 8);
+    CHECK_MSG(handle != 0, "an image is made");
+    if (handle == 0) return;
+
+    drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});   // the first frame an image is used in records its descriptor
+    const UIPicture before = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(before, first, 8, 8, 4, 4) == 0, "the control: what Create was given is on the screen, pixel for pixel");
+
+    Profiler::BeginFrame();
+    const bool updated = store.Update(handle, second.data(), 8, 8);
+    const int drains = Profiler::QueueDrains();
+    CHECK_MSG(updated, "the update is accepted");
+    CHECK_MSG(drains == 0, "an update waits on the queue " + std::to_string(drains) + " time(s)");
+
+    const UIPicture after = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(after, second, 8, 8, 4, 4) == 0,
+              "the new pixels are on the screen in the frame after the update: " + std::to_string(pixelsThatDiffer(after, second, 8, 8, 4, 4)) + " differ");
+
+    store.Destroy(handle);
+}
+
+
+// What Update holds until a frame records it: the newest pixels for each handle, nothing for a size that does not match, and nothing for an image that is destroyed or
+// invalidated before the frame that would have copied it. A frame that is not drawn keeps the copies.
+void testAnUpdateIsHeldUntilAFrameRecordsItAndDroppedWithItsImage(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("held HUD updates read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const std::vector<uint8_t> a = uiPattern(8, 8, 1);
+    const std::vector<uint8_t> b = uiPattern(8, 8, 2);
+    const std::vector<uint8_t> c = uiPattern(8, 8, 3);
+    const uint64_t handle = store.Create(a.data(), 8, 8);
+    CHECK(handle != 0);
+    if (handle == 0) return;
+    CHECK_MSG(store.PendingUploads() == 0, "an image that was only made owes no copy");
+    drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+
+    // What does not match the image is refused and held nowhere.
+    const std::vector<uint8_t> big = uiPattern(9, 8, 4);
+    CHECK_MSG(!store.Update(handle, big.data(), 9, 8), "a change of size is refused");
+    CHECK_MSG(!store.Update(handle, nullptr, 8, 8), "no pixels is refused");
+    CHECK_MSG(!store.Update(handle + 12345, a.data(), 8, 8), "a handle that is not one of the store's is refused");
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+
+    // The latest update of a handle wins, and it is one copy however many times it was said.
+    CHECK(store.Update(handle, b.data(), 8, 8));
+    CHECK(store.Update(handle, c.data(), 8, 8));
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    const UIPicture latest = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(latest, c, 8, 8, 4, 4) == 0, "the last of two updates is the one on the screen");
+    CHECK_MSG(store.PendingUploads() == 0, "a frame that was drawn has recorded the copy");
+
+    // A frame that is not drawn keeps it: a present mode asked for rebuilds the swapchain and returns before anything is recorded.
+    CHECK(store.Update(handle, a.data(), 8, 8));
+    h.Renderer().RequestPresentPreference(PresentPreference::Vsync);
+    CHECK_MSG(h.Swapchain().PreferenceOwed(), "the rebuild is owed");
+    h.Render(sceneCamera());
+    CHECK_MSG(!h.Swapchain().PreferenceOwed(), "and that frame only rebuilt");
+    CHECK_MSG(store.PendingUploads() == 1, "a frame that records nothing keeps the copy");
+    const UIPicture afterRebuild = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(afterRebuild, a, 8, 8, 4, 4) == 0, "and the next drawn frame makes it");
+    h.Renderer().RequestPresentPreference(PresentPreference::Auto);
+    h.Render(sceneCamera());
+
+    // Destroy and Invalidate drop the copy with the image, so nothing is written into an image that is being freed.
+    CHECK(store.Update(handle, b.data(), 8, 8));
+    store.Destroy(handle);
+    CHECK_MSG(store.PendingUploads() == 0, "a destroyed image's copy is dropped");
+
+    const fs::path directory = scratchFile("uiimages-held", "");
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    const fs::path png = directory / "held.png";
+    stbi_write_png(png.generic_string().c_str(), 8, 8, 4, a.data(), 8 * 4);
+    const UIImageStore::PathImage held = store.Acquire(png.generic_string());
+    CHECK(held.handle != 0);
+    CHECK(store.Update(held.handle, b.data(), 8, 8));
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    CHECK(store.Invalidate(png.generic_string()));
+    CHECK_MSG(store.PendingUploads() == 0, "an invalidated image's copy is dropped");
+    drawUIImages(f, h, {});
+    drawUIImages(f, h, {});   // two more frames: what was deferred is collected, and no freed image was named
+    fs::remove_all(directory, ec);
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+}
+
+// A per-frame budget: what does not fit waits for the next frame, the oldest first, and one image always goes, however large, or an image bigger than the budget
+// would wait for ever. The deferral is said once.
+void testUploadsPastTheFramesBudgetWaitForTheNextFrame(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("the HUD upload budget read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    CHECK_EQ(store.UploadBudget(), static_cast<vk::DeviceSize>(8u * 1024u * 1024u));
+    const std::vector<uint8_t> oldA = uiPattern(8, 8, 1), newA = uiPattern(8, 8, 2), newerA = uiPattern(8, 8, 3);
+    const std::vector<uint8_t> oldB = uiPattern(8, 8, 4), newB = uiPattern(8, 8, 5);
+    const uint64_t first = store.Create(oldA.data(), 8, 8);
+    const uint64_t second = store.Create(oldB.data(), 8, 8);
+    CHECK(first != 0 && second != 0);
+    if (first == 0 || second == 0) return;
+    const std::vector<UIDraw> both = {{first, 4.0f, 4.0f, 8.0f, 8.0f}, {second, 20.0f, 4.0f, 8.0f, 8.0f}};
+    drawUIImages(f, h, both);
+
+    Log::Clear();
+    const auto saidDeferred = [] {
+        int said = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "UIImageStore" && entry.message.find("upload budget") != std::string::npos) ++said;
+        }
+        return said;
+    };
+    store.SetUploadBudget(8 * 8 * 4);   // room for one of them
+    CHECK(store.Update(first, newA.data(), 8, 8));
+    CHECK(store.Update(second, newB.data(), 8, 8));
+    CHECK(store.Update(first, newerA.data(), 8, 8));   // said again: the newest wins, and it keeps its place in the line
+    CHECK_EQ(store.PendingUploads(), size_t{2});
+
+    const UIPicture one = drawUIImages(f, h, both);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsRecorded, 1u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadBytes, 8u * 8u * 4u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsPending, 1u);
+    CHECK_MSG(pixelsThatDiffer(one, newerA, 8, 8, 4, 4) == 0, "the oldest goes first, with the newest pixels it was given");
+    CHECK_MSG(pixelsThatDiffer(one, oldB, 8, 8, 20, 4) == 0, "what does not fit waits");
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    CHECK_EQ(saidDeferred(), 1);
+
+    CHECK(store.Update(first, newA.data(), 8, 8));   // a new one behind the one that waits
+    const UIPicture two = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(two, newB, 8, 8, 20, 4) == 0, "the one that waited goes next");
+    CHECK_MSG(pixelsThatDiffer(two, newerA, 8, 8, 4, 4) == 0, "and the newer update waits behind it");
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+
+    const UIPicture three = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(three, newA, 8, 8, 4, 4) == 0, "until it too is written");
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+    CHECK_MSG(saidDeferred() == 1, "the deferral is said once, not every frame it happens");
+
+    // A frame with nothing to copy says nothing.
+    drawUIImages(f, h, both);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsRecorded, 0u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadBytes, 0u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsPending, 0u);
+
+    // Larger than the whole budget: it still goes, one a frame.
+    store.SetUploadBudget(1);
+    CHECK(store.Update(first, oldA.data(), 8, 8));
+    CHECK(store.Update(second, oldB.data(), 8, 8));
+    const UIPicture four = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(four, oldA, 8, 8, 4, 4) == 0, "an image over the budget is written all the same");
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    const UIPicture five = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(five, oldB, 8, 8, 20, 4) == 0, "and the next one the frame after");
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+
+    // A much bigger image than any before: the staging buffer of the slot grows and the picture is still the image.
+    store.SetUploadBudget(UIImageStore::kDefaultUploadBudget);
+    const std::vector<uint8_t> wideOld = uiPattern(64, 64, 7), wideNew = uiPattern(64, 64, 9);
+    const uint64_t wide = store.Create(wideOld.data(), 64, 64);
+    CHECK(wide != 0);
+    CHECK(store.Update(wide, wideNew.data(), 64, 64));
+    const UIPicture grown = drawUIImages(f, h, {{wide, 0.0f, 0.0f, 64.0f, 64.0f}});
+    CHECK_MSG(pixelsThatDiffer(grown, wideNew, 64, 64, 0, 0) == 0, "after the staging buffer grew, the large image is whole");
+
+    store.Destroy(first);
+    store.Destroy(second);
+    store.Destroy(wide);
+}
+
+
+// ---- HK13: mips for a HUD image ---------------------------------------------------------------------------------------
+
+// Red where x is a multiple of 8, green where y is, blue 128: sampled 8:1 at level 0 (between texels 8x+3 and 8x+4) it is black with blue; averaged down it is 32 red and
+// 32 green. So the two ways of drawing small differ in every pixel, and the chain's level 3 says exactly what the mipped one must show.
+std::vector<uint8_t> stripes(uint32_t size) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(size) * size * 4);
+    for (uint32_t y = 0; y < size; ++y) {
+        for (uint32_t x = 0; x < size; ++x) {
+            const size_t i = (static_cast<size_t>(y) * size + x) * 4;
+            pixels[i] = x % 8 == 0 ? 255 : 0;
+            pixels[i + 1] = y % 8 == 0 ? 255 : 0;
+            pixels[i + 2] = 128;
+            pixels[i + 3] = 255;
+        }
+    }
+    return pixels;
+}
+
+// Every level of an image read back from the device, against level 0 and the chain BuildMipChain makes of it, byte for byte.
+size_t levelsThatDiffer(DeviceFixture& f, const VulkanImage& image, const std::vector<uint8_t>& level0, uint32_t width, uint32_t height) {
+    std::vector<std::vector<uint8_t>> expected = ImagePixels::BuildMipChain(level0.data(), width, height);
+    expected.insert(expected.begin(), level0);
+    size_t differ = 0;
+    for (uint32_t level = 0; level < expected.size(); ++level) {
+        const std::vector<uint8_t> got = ReadImage(f, image.GetImage(), vk::Format::eR8G8B8A8Unorm, width, height,
+                                                   vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageAspectFlagBits::eColor, level);
+        if (got != expected[level]) ++differ;
+    }
+    return differ;
+}
+
+void testAHudImageWithMipsIsDrawnSmallThroughTheChain(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("a mipped HUD image read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const std::vector<uint8_t> first = stripes(256);
+    const uint64_t plain = store.Create(first.data(), 256, 256);
+    const uint64_t mipped = store.Create(first.data(), 256, 256, true);
+    CHECK(plain != 0 && mipped != 0);
+    if (plain == 0 || mipped == 0) return;
+    CHECK_MSG(store.ImageOf(plain)->GetMipLevels() == 1, "an image that did not ask is one level, as it was");
+    CHECK_EQ(store.ImageOf(mipped)->GetMipLevels(), 9u);
+    CHECK_MSG(levelsThatDiffer(f, *store.ImageOf(mipped), first, 256, 256) == 0, "every level of the chain is what BuildMipChain makes of the picture");
+
+    const std::vector<uint8_t> level3 = ImagePixels::BuildMipChain(first.data(), 256, 256)[2];
+    const std::vector<UIDraw> small = {{plain, 0.0f, 0.0f, 32.0f, 32.0f}, {mipped, 40.0f, 0.0f, 32.0f, 32.0f}};
+    drawUIImages(f, h, small);
+    const UIPicture picture = drawUIImages(f, h, small);
+    size_t plainWrong = 0;
+    size_t mippedWrong = 0;
+    size_t alike = 0;
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            const std::array<int, 4> a = picture.at(x, y);
+            const std::array<int, 4> b = picture.at(40 + x, y);
+            // Level 0 sampled bilinearly half way between texels 8x+3 and 8x+4, both ways: none of the four is a stripe.
+            if (std::abs(a[0]) > 1 || std::abs(a[1]) > 1 || std::abs(a[2] - 128) > 1) ++plainWrong;
+            const size_t i = (static_cast<size_t>(y) * 32 + x) * 4;
+            if (std::abs(b[0] - level3[i]) > 1 || std::abs(b[1] - level3[i + 1]) > 1 || std::abs(b[2] - level3[i + 2]) > 1) ++mippedWrong;
+            if (a == b) ++alike;
+        }
+    }
+    CHECK_MSG(plainWrong == 0, "without mips the small picture is level 0 sampled, as before: " + std::to_string(plainWrong) + " pixels differ");
+    CHECK_MSG(mippedWrong == 0, "with mips it is the chain's level 3: " + std::to_string(mippedWrong) + " pixels differ");
+    CHECK_MSG(alike == 0, "and the two differ everywhere: " + std::to_string(alike) + " pixels alike");
+
+    // An update rebuilds the whole chain, in the copy the next frame records.
+    std::vector<uint8_t> second = stripes(256);
+    for (size_t i = 0; i < second.size(); i += 4) second[i + 2] = static_cast<uint8_t>((i / 4) % 251);
+    CHECK(store.Update(mipped, second.data(), 256, 256));
+    drawUIImages(f, h, small);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadsRecorded, 1u);
+    CHECK_EQ(h.Renderer().GetRenderStats().uiUploadBytes, static_cast<uint32_t>(ImagePixels::MipChainBytes(256, 256, 9)));
+    CHECK_MSG(levelsThatDiffer(f, *store.ImageOf(mipped), second, 256, 256) == 0, "every level is the new picture's after the update");
+
+    // An image that is not a power of two: the chain's sizes are Vulkan's.
+    const std::vector<uint8_t> odd = uiPattern(21, 10, 99);
+    const uint64_t oddHandle = store.Create(odd.data(), 21, 10, true);
+    CHECK(oddHandle != 0);
+    CHECK_EQ(store.ImageOf(oddHandle)->GetMipLevels(), 5u);
+    CHECK_MSG(levelsThatDiffer(f, *store.ImageOf(oddHandle), odd, 21, 10) == 0, "21 x 10 halves to 10 x 5, 5 x 2, 2 x 1 and 1 x 1");
+
+    // The budget counts every level: two chains do not fit a budget that holds one and a level-0 picture.
+    store.SetUploadBudget(ImagePixels::MipChainBytes(256, 256, 9) + 256 * 256 * 4);
+    const uint64_t other = store.Create(first.data(), 256, 256, true);
+    CHECK(other != 0);
+    CHECK(store.Update(mipped, first.data(), 256, 256));
+    CHECK(store.Update(other, second.data(), 256, 256));
+    drawUIImages(f, h, small);
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    drawUIImages(f, h, small);
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+
+    store.Destroy(plain);
+    store.Destroy(mipped);
+    store.Destroy(oddHandle);
+    store.Destroy(other);
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+}
+
+// The .meta asks by path: "Mipmaps": true makes a chain, Nearest refuses it and says so once, and an image with no .meta stays one level.
+void testAPathImageHasMipsOnlyWhenItsMetaStatesThem(DeviceFixture& f, FrameHarness& h) {
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const fs::path directory = scratchFile("uiimages-mips", "");
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    const std::vector<uint8_t> pixels = stripes(16);
+    const auto write = [&](const char* name, const std::string& keys) {
+        const fs::path png = directory / name;
+        stbi_write_png(png.generic_string().c_str(), 16, 16, 4, pixels.data(), 16 * 4);
+        if (!keys.empty()) {
+            std::ofstream meta(directory / (std::string(name) + ".meta"));
+            meta << "{\n  \"Guid\": \"5a1b2c3d4e5f60718293a4b5c6d7e8f9\",\n  \"Hash\": \"0\",\n  " << keys << "\n}\n";
+        }
+        return png.generic_string();
+    };
+    const std::string none = write("none.png", "");
+    const std::string asked = write("asked.png", "\"Mipmaps\": true");
+    const std::string art = write("art.png", "\"Filter\": \"nearest\",\n  \"Mipmaps\": true");
+
+    Log::Clear();
+    const UIImageStore::PathImage first = store.Acquire(none);
+    const UIImageStore::PathImage second = store.Acquire(asked);
+    const UIImageStore::PathImage third = store.Acquire(art);
+    store.Acquire(art);
+    CHECK(first.handle != 0 && second.handle != 0 && third.handle != 0);
+    if (first.handle != 0 && second.handle != 0 && third.handle != 0) {
+        CHECK_EQ(store.ImageOf(first.handle)->GetMipLevels(), 1u);
+        CHECK_EQ(store.ImageOf(second.handle)->GetMipLevels(), 5u);
+        CHECK_MSG(store.ImageOf(third.handle)->GetMipLevels() == 1 && third.nearest, "nearest refuses the chain");
+    }
+    int said = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == "UIImageStore" && entry.message.find("art.png") != std::string::npos && entry.message.find("mip chain") != std::string::npos) ++said;
+    }
+    CHECK_MSG(said == 1, "the refusal is said once, however often the picture is asked for (said " + std::to_string(said) + " times)");
+
+    store.Invalidate(none);
+    store.Invalidate(asked);
+    store.Invalidate(art);
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    fs::remove_all(directory, ec);
+}
+
 
 void testTheHarnessLeavesNoPipelineCacheFileBehind(DeviceFixture& f) {
     // The renderer saves its pipeline cache when it is destroyed, to the path the harness gave it, and the
@@ -1623,6 +2041,289 @@ void testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(DeviceFixture& f, Fra
 #endif
 }
 
+// HK5 step 2: how far the sun's shadows reach is the scene's (RenderSettings::shadowDistance), handed to the cascades. A floor 110 units in front of the camera and a
+// caster 20 units in front of it, lit at 45 degrees from the right, so that the caster's shadow falls in the middle of the picture. A reach of 60 (what a scene that says
+// nothing gets) leaves the floor lit; a reach of 200 shadows it; and naming 60 and 0.85 is the picture of naming neither. The oracle is the geometry: inside the shadow the
+// floor is darker than beside it, never a recorded picture.
+void testTheSunsShadowReachesAsFarAsTheSceneSays(DeviceFixture& f, FrameHarness& h) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no shadow to look at
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+
+    CameraComponent camera = sceneCamera();
+    camera.orthoHeight = 40.0f;   // the picture is x and y from -20 to 20
+    camera.farPlane = 150.0f;
+
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(60.0f, 60.0f), matte);
+    registry.get<TransformComponent>(floorQuad).position.z = -100.0f;
+    registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+    // The caster stands to the right: its shadow falls 20 units to the left of it, on x = 0, and the camera sees past it. A slab and not a quad: the shadow pass culls front
+    // faces, so a single-sided quad lit from its front is not in it.
+    const entt::entity caster = addQuad(registry, glm::vec2(20.0f, 0.0f), glm::vec2(14.0f, 14.0f), matte);
+    registry.get<MeshComponent>(caster).primitiveType = "Cube";
+    registry.get<TransformComponent>(caster).position.z = -80.0f;
+    registry.get<RenderableComponent>(caster).castsShadow = true;
+
+    const entt::entity sun = registry.create();
+    registry.emplace<TransformComponent>(sun);
+    LightComponent& light = registry.emplace<LightComponent>(sun);
+    light.direction = glm::vec3(1.0f, 0.0f, 1.0f);
+    light.color = glm::vec3(1.0f);
+    light.intensity = 2.0f;
+    light.castsShadow = true;
+
+    const auto picture = [&](float distance, float lambda) {
+        RenderSettings settings = registry.ctx().get<RenderSettings>();
+        settings.shadowDistance = distance;
+        settings.shadowSplitLambda = lambda;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+        h.Render(camera);
+        return h.SceneHdr();
+    };
+    // Green of the floor at the shadow's centre (the middle of the picture) and beside it (world x = -15).
+    const auto inside = [](const ImageF& scene) { return scene.At(32, 32, 1); };
+    const auto beside = [](const ImageF& scene) { return scene.At(8, 32, 1); };
+
+    h.Render(camera);
+    const ImageF silent = h.SceneHdr();
+    CHECK_MSG(std::fabs(inside(silent) - beside(silent)) < 0.02f * beside(silent),
+              "at the default 60 units a floor 110 away is lit: " + std::to_string(inside(silent)) + " beside " + std::to_string(beside(silent)));
+    CHECK_MSG(beside(silent) > 0.2f, "and lit enough for a shadow to show: " + std::to_string(beside(silent)));
+
+    const ImageF named = picture(60.0f, 0.85f);
+    bool samePixels = true;
+    for (uint32_t y = 0; y < kSize; ++y) {
+        for (uint32_t x = 0; x < kSize; ++x) {
+            for (uint32_t c = 0; c < 4; ++c) samePixels = samePixels && silent.At(x, y, c) == named.At(x, y, c);
+        }
+    }
+    CHECK_MSG(samePixels, "naming 60 and 0.85 is the picture of naming neither");
+
+    // The camera's own far plane (150) caps a reach of 500, which is said once, not once a frame.
+    std::ostringstream captured;
+    std::streambuf* const previous = std::cout.rdbuf(captured.rdbuf());
+    const ImageF far = picture(500.0f, 0.85f);
+    h.Render(camera, 3);
+    std::cout.rdbuf(previous);
+    std::cout << captured.str();
+    size_t said = 0;
+    const std::string log = captured.str();
+    for (size_t at = log.find("Sun shadows reach"); at != std::string::npos; at = log.find("Sun shadows reach", at + 1)) ++said;
+    CHECK_EQ(said, size_t{1});
+    CHECK_MSG(inside(far) < 0.7f * beside(far), "a reach past the floor shadows it: " + std::to_string(inside(far)) + " beside " + std::to_string(beside(far)));
+    CHECK_MSG(std::fabs(beside(far) - beside(silent)) < 0.02f * beside(silent), "and what is beside the shadow is lit as before");
+
+    // The split lambda reaches the cascades too: it moves the texel grid under the shadow's edge.
+    const ImageF even = picture(150.0f, 0.0f);
+    const ImageF bunched = picture(150.0f, 1.0f);
+    bool differs = false;
+    for (uint32_t y = 0; y < kSize && !differs; ++y) {
+        for (uint32_t x = 0; x < kSize && !differs; ++x) differs = std::fabs(even.At(x, y, 1) - bunched.At(x, y, 1)) > 0.01f;
+    }
+    CHECK_MSG(differs, "splits spaced evenly and logarithmically draw different edges");
+
+    // A player's cap (ShadowQualityControl) shortens what the scene asks, and taking the cap away gives it back.
+    ShadowQualityControl control;
+    control.RequestDistanceCap(60.0f);
+    h.Renderer().ApplyShadowQuality(control);
+    const ImageF capped = picture(500.0f, 0.85f);
+    CHECK_MSG(std::fabs(inside(capped) - beside(capped)) < 0.02f * beside(capped), "a cap of 60 leaves the floor lit: " + std::to_string(inside(capped)) + " beside " + std::to_string(beside(capped)));
+    control.RequestDistanceCap(0.0f);
+    h.Renderer().ApplyShadowQuality(control);
+    const ImageF uncapped = picture(500.0f, 0.85f);
+    CHECK_MSG(inside(uncapped) < 0.7f * beside(uncapped), "and no cap, shadowed again: " + std::to_string(inside(uncapped)) + " beside " + std::to_string(beside(uncapped)));
+}
+
+// HK5 step 3: a point lamp's cube at its own size, and its shadow where the geometry says. A thin slab between the lamp and a floor: the slab's edges projected from the lamp
+// give the shadow's edges on the floor, and the floor pixels inside them are dark and those outside lit, at every cube size. Compared against the same scene with the slab not
+// casting, so that the lamp's falloff is no part of the oracle.
+void testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    for (const uint32_t size : {512u, 1024u, 3072u}) {
+        const std::string label = std::to_string(size) + " cube";
+        const ShadowMapSizes sizes{64, size, 64};
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &sizes);
+        CHECK_MSG(h.Renderer().GetShadowMapSizes() == sizes, label + ": the maps are the sizes asked for");
+
+        entt::registry& registry = h.Registry();
+        linearScene(registry);
+        CameraComponent camera = sceneCamera();
+        camera.orthoHeight = 8.0f;   // the picture is x and y from -4 to 4
+        MaterialComponent matte;
+        matte.albedoColor = glm::vec4(1.0f);
+        matte.roughness = 1.0f;
+        matte.metallic = 0.0f;
+        const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+        registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+        // 0.6 wide at z = 2, halfway between a lamp at (-1, 0, 4) and the floor, and thin, so that its silhouette is its face: its shadow is x in [0.4, 1.6], y in [-0.6, 0.6].
+        const entt::entity slab = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.6f, 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = glm::vec3(-1.0f, 0.0f, 4.0f);
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(LightType::Point);
+        light.color = glm::vec3(1.0f);
+        light.intensity = 40.0f;
+        light.range = 30.0f;
+        light.castsShadow = true;
+
+        registry.get<RenderableComponent>(slab).castsShadow = false;
+        h.Render(camera);
+        const ImageF open = h.SceneHdr();
+        registry.get<RenderableComponent>(slab).castsShadow = true;
+        h.Render(camera);
+        const ImageF shadowed = h.SceneHdr();
+
+        // The floor along y = 0 and along the middle of the shadow (x = 1.0): each pixel a margin clear of an edge is held to the geometry.
+        const float edgeX0 = -1.0f + 0.7f * (4.0f / 2.005f), edgeX1 = -1.0f + 1.3f * (4.0f / 1.995f);
+        const float edgeY = 0.3f * (4.0f / 1.995f);
+        constexpr float kMargin = 0.15f;
+        int dark = 0, litOutside = 0, wrong = 0;
+        std::string first;
+        const auto judge = [&](uint32_t px, uint32_t py) {
+            const glm::vec2 at((static_cast<float>(px) + 0.5f) / 64.0f * 8.0f - 4.0f, 4.0f - (static_cast<float>(py) + 0.5f) / 64.0f * 8.0f);
+            if (std::fabs(at.x) < 0.45f && std::fabs(at.y) < 0.45f) return;   // the slab itself is what the camera sees there
+            const float ratio = shadowed.At(px, py, 1) / std::max(open.At(px, py, 1), 1e-4f);
+            const bool inside = at.x > edgeX0 + kMargin && at.x < edgeX1 - kMargin && std::fabs(at.y) < edgeY - kMargin;
+            const bool outside = at.x < edgeX0 - kMargin || at.x > edgeX1 + kMargin || std::fabs(at.y) > edgeY + kMargin;
+            if (inside && ratio < 0.5f) ++dark;
+            else if (outside && ratio > 0.95f) ++litOutside;
+            else if (inside || outside) {
+                ++wrong;
+                if (first.empty()) first = "(" + std::to_string(at.x) + ", " + std::to_string(at.y) + ") ratio " + std::to_string(ratio);
+            }
+        };
+        for (uint32_t px = 0; px < kSize; ++px) judge(px, 31);
+        for (uint32_t py = 0; py < kSize; ++py) judge(40, py);   // x = 1.0625
+        CHECK_MSG(wrong == 0, label + ": every pixel clear of an edge agrees with the geometry, first " + first);
+        CHECK_MSG(dark >= 10 && litOutside >= 60, label + ": and both kinds were looked at: " + std::to_string(dark) + " dark, " + std::to_string(litOutside) + " lit");
+    }
+}
+
+// HK5 step 4: the maps replaced while the renderer runs. A pass does not know the size of its map, so only the renderer forgetting what it had drawn makes the new images
+// hold the shadow; a replacement by the same sizes is nothing; one that fails keeps the old maps; and the sizes come from ShadowQualityControl, where 0 is the launch's. The sizes
+// are read off the images too (GetShadowImageShape), since a renderer that recorded a new size and kept drawing into the old image would pass every check of the numbers.
+void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    const ShadowMapSizes small{64, 64, 64};
+    // A launch at a stated size says the size, and claims nothing about what the game casts: --shadow-maps 4096 states a size too.
+    std::ostringstream launch;
+    std::streambuf* const beforeLaunch = std::cout.rdbuf(launch.rdbuf());
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+    std::cout.rdbuf(beforeLaunch);
+    CHECK_MSG(launch.str().find("Shadow maps at 64x64") != std::string::npos && launch.str().find("casts no shadow") == std::string::npos, launch.str());
+    VulkanRenderer& renderer = h.Renderer();
+
+    // The images at these sides: the sun's, the point lamps' cubes and the spot lamps' array.
+    const auto madeAt = [&](uint32_t sun, uint32_t lamps, const std::string& when) {
+        const VulkanRenderer::ShadowImageShape shape = renderer.GetShadowImageShape();
+        CHECK_MSG(shape.sunSide == sun && shape.cubeSide == lamps && shape.spotSide == lamps,
+                  when + ": the images are " + std::to_string(shape.sunSide) + ", " + std::to_string(shape.cubeSide) + " and " + std::to_string(shape.spotSide));
+    };
+    madeAt(64, 64, "at launch");
+
+    for (const LightType kind : {LightType::Directional, LightType::Point, LightType::Spot}) {
+        const std::string name = kind == LightType::Directional ? "the sun" : kind == LightType::Point ? "a point lamp" : "a spot lamp";
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        linearScene(registry);
+        CameraComponent camera = sceneCamera();
+        camera.orthoHeight = 8.0f;
+        MaterialComponent matte;
+        matte.albedoColor = glm::vec4(1.0f);
+        matte.roughness = 1.0f;
+        matte.metallic = 0.0f;
+        const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+        registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+        // The cube-size test's slab and lamp: its shadow is x in [0.4, 1.6], y in [-0.6, 0.6]. The sun's cascades are far coarser than a lamp's map at 64, so its slab is wider
+        // and its shadow x in [0.31, 1.81], y in [-0.75, 0.75].
+        const entt::entity slab = addQuad(registry, glm::vec2(0.0f), glm::vec2(kind == LightType::Directional ? 1.5f : 0.6f, kind == LightType::Directional ? 1.5f : 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = glm::vec3(-1.0f, 0.0f, 4.0f);
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(kind);
+        // A spot's aim; a point lamp has none. A sun's points at the sun, from the left, so that what stands 2 above the floor shadows 1.06 to the right of itself.
+        light.direction = kind == LightType::Directional ? glm::vec3(-0.53f, 0.0f, 1.0f) : glm::vec3(0.25f, 0.0f, -1.0f);
+        light.innerAngle = 0.7f;
+        light.outerAngle = 0.85f;
+        light.color = glm::vec3(1.0f);
+        light.intensity = kind == LightType::Directional ? 2.0f : 40.0f;
+        light.range = 30.0f;
+        light.castsShadow = true;
+
+        registry.get<RenderableComponent>(slab).castsShadow = false;
+        h.Render(camera);
+        const ImageF open = h.SceneHdr();
+        registry.get<RenderableComponent>(slab).castsShadow = true;
+
+        // The middle of the shadow (x 1.06, y 0.06) is dark and a floor pixel beside it (y 1.5) is lit, as much as with nothing casting.
+        const auto held = [&](const std::string& when) {
+            h.Render(camera);
+            const ImageF scene = h.SceneHdr();
+            const float inside = scene.At(40, 31, 1) / std::max(open.At(40, 31, 1), 1e-4f);
+            const float outside = scene.At(40, 20, 1) / std::max(open.At(40, 20, 1), 1e-4f);
+            CHECK_MSG(inside < 0.5f && outside > 0.9f, name + " " + when + ": ratio " + std::to_string(inside) + " in the shadow, " + std::to_string(outside) + " beside it");
+        };
+        held("at 64");
+
+        const uint64_t before = renderer.ShadowRebuilds();
+        CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{128, 128, 128}));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
+        CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 128, 128}));
+        madeAt(128, 128, name + " at 128");
+        held("at 128, replaced");
+        CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{128, 128, 128}));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);   // the same sizes are nothing
+
+        renderer.FailNextShadowRebuildForTest();
+        std::ostringstream captured;
+        std::streambuf* const previous = std::cerr.rdbuf(captured.rdbuf());
+        const bool made = renderer.ApplyShadowResolution(ShadowMapSizes{256, 256, 256});
+        std::cerr.rdbuf(previous);
+        CHECK(!made);
+        CHECK_MSG(captured.str().find("could not be replaced") != std::string::npos && captured.str().find("256") != std::string::npos, captured.str());
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
+        CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 128, 128}));
+        madeAt(128, 128, name + " after a replacement that failed");
+        held("after a replacement that failed");
+
+        CHECK(renderer.ApplyShadowResolution(small));
+        madeAt(64, 64, name + " back at 64");
+        held("back at 64");
+    }
+
+    // A size under 16 is 16.
+    CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{1, 8, 15}));
+    CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{16, 16, 16}));
+    CHECK(renderer.ApplyShadowResolution(small));
+
+    ShadowQualityControl control;
+    const uint64_t before = renderer.ShadowRebuilds();
+    renderer.ApplyShadowQuality(control);
+    CHECK(control.CurrentSizes() == small && renderer.ShadowRebuilds() == before);
+    control.RequestMapSizes(128, 32);
+    renderer.ApplyShadowQuality(control);
+    CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 32, 32}) && control.CurrentSizes() == renderer.GetShadowMapSizes());
+    madeAt(128, 32, "what the control asked for");
+    control.RequestMapSizes(0, 32);   // 0: the launch's
+    renderer.ApplyShadowQuality(control);
+    CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{64, 32, 32}));
+    control.RequestMapSizes(0, 0);
+    renderer.ApplyShadowQuality(control);
+    CHECK(renderer.GetShadowMapSizes() == small && renderer.ShadowRebuilds() == before + 3);
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1940,6 +2641,524 @@ void guarded(const char* name, const std::function<void()>& body) {
     }
 }
 
+
+// HK8's scene: a floor, and two lamps of one kind, each with a slab of its own between it and the floor and its own shadow on it (at x = -2 and 2), and a picture of it with neither slab casting.
+struct TwoLamps {
+    CameraComponent camera;
+    std::vector<entt::entity> slabs, lamps;   // left, then right
+    bool leftFirst{false};                    // the left lamp is the one SelectLights gives the first slot
+    ImageF open;
+};
+
+TwoLamps twoLamps(FrameHarness& h, LightType kind) {
+    TwoLamps made;
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    made.camera = sceneCamera();
+    made.camera.orthoHeight = 8.0f;   // the picture is x and y from -4 to 4
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+    registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+    for (const float side : {-1.0f, 1.0f}) {
+        // 0.6 wide at z = 2, between a lamp at (-3 or 3, 0, 4) and the floor: the shadow's middle is at x = -2 or 2.
+        const entt::entity slab = addQuad(registry, glm::vec2(2.5f * side, 0.0f), glm::vec2(0.6f, 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+        made.slabs.push_back(slab);
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = glm::vec3(3.0f * side, 0.0f, 4.0f);
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(kind);
+        light.direction = glm::vec3(-side * 0.25f, 0.0f, -1.0f);   // a spot's aim, inward; a point lamp has none
+        light.innerAngle = 0.7f;
+        light.outerAngle = 0.85f;
+        light.color = glm::vec3(1.0f);
+        light.intensity = 40.0f;
+        light.range = 30.0f;
+        light.castsShadow = true;
+        made.lamps.push_back(lamp);
+        // A speck of a caster in each of the six directions, well clear of the floor spots looked at: a cube face no caster reaches is not recorded at all, however the lamp moves, and
+        // the pass counts are of faces that are.
+        for (const glm::vec3 away : {glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1), glm::vec3(0, 0, -1)}) {
+            const entt::entity speck = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.05f), matte);
+            registry.get<MeshComponent>(speck).primitiveType = "Cube";
+            registry.get<TransformComponent>(speck).position = glm::vec3(3.0f * side, 0.0f, 4.0f) + 0.5f * away;
+            registry.get<TransformComponent>(speck).scale.z = 0.05f;
+        }
+    }
+    const std::vector<entt::entity> order = SelectLights(registry, made.camera.position, 256);
+    CHECK_EQ(order.size(), size_t{2});
+    made.leftFirst = order.front() == made.lamps[0];
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = false;
+    h.Render(made.camera);
+    made.open = h.SceneHdr();
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = true;
+    return made;
+}
+
+// Each shadow's middle, against the picture with nothing casting: dark where `left` and `right` say it is there, as lit as the open floor where they say it is not.
+void shadowsAre(FrameHarness& h, const TwoLamps& scene, const std::string& what, bool left, bool right) {
+    h.Render(scene.camera);
+    const ImageF now = h.SceneHdr();
+    const uint32_t sample[2] = {18, 45};   // x = -1.69 and 1.69, clear of the slabs' own pixels
+    for (size_t which = 0; which < 2; ++which) {
+        const bool wanted = which == 0 ? left : right;
+        const float ratio = now.At(sample[which], 31, 1) / std::max(scene.open.At(sample[which], 31, 1), 1e-4f);
+        CHECK_MSG(wanted ? ratio < 0.6f : ratio > 0.9f, what + ": " + (which == 0 ? "left" : "right") + (wanted ? " is shadowed" : " is lit") + ", ratio " + std::to_string(ratio));
+    }
+}
+
+// HK8 step 1: a budget below the capacity turns the lamps past it into non-casters, for point lamps and for spot lamps: two shadows at the default, only the first lamp's (SelectLights'
+// order, which is what gives the slots) at one, none at zero. The passes are counted two ways: by the labels the renderer records around each depth pass when every lamp has moved (six
+// for a point lamp that may cast, one for a spot lamp, none for a lamp past the budget), and by the statistics, whose total is the budget's and whose "saved" in a still frame is that
+// total (a map outside the budget is not a pass saved).
+void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    const ShadowMapSizes small{64, 64, 64};
+    for (const LightType kind : {LightType::Point, LightType::Spot}) {
+        const std::string name = kind == LightType::Point ? "point lamps" : "spot lamps";
+        const ShadowCasterBudget two{2, 2}, one{1, 1}, none{0, 0};
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+        VulkanRenderer& renderer = h.Renderer();
+        const TwoLamps scene = twoLamps(h, kind);
+        entt::registry& registry = h.Registry();
+
+        shadowsAre(h, scene, name + " at two", true, true);
+        CHECK(renderer.ApplyShadowCasterBudget(one));
+        CHECK(renderer.GetShadowCasterBudget() == one);
+        shadowsAre(h, scene, name + " at one", scene.leftFirst, !scene.leftFirst);
+        CHECK(renderer.ApplyShadowCasterBudget(none));
+        shadowsAre(h, scene, name + " at none", false, false);
+        CHECK(renderer.ApplyShadowCasterBudget(two));
+        shadowsAre(h, scene, name + " back at two", true, true);
+
+        // The passes, when every lamp has moved: a lamp's own, six for a cube and one for a spot.
+        const std::string mark = kind == LightType::Point ? "Shadow point slot " : "Shadow spot slot ";
+        const size_t perLamp = kind == LightType::Point ? 6 : 1;
+        DebugLabels::Functions counting;
+        counting.begin = &countingBegin;
+        counting.end = &countingEnd;
+        renderer.UseDebugLabelFunctions(counting);
+        const auto recorded = [&]() {
+            for (const entt::entity lamp : scene.lamps) registry.get<TransformComponent>(lamp).position.y += 0.001f;
+            g_labelLog = LabelLog{};
+            h.Render(scene.camera);
+            size_t passes = 0;
+            for (const std::string& label : g_labelLog.begun) passes += label.rfind(mark, 0) == 0 ? 1 : 0;
+            return passes;
+        };
+        struct Row { ShadowCasterBudget budget; size_t lamps; };
+        for (const Row& row : {Row{two, 2}, Row{one, 1}, Row{none, 0}, Row{two, 2}}) {
+            CHECK(renderer.ApplyShadowCasterBudget(row.budget));
+            recorded();   // the frame a lamp loses its slot in also records the clear of its map
+            CHECK_EQ(recorded(), row.lamps * perLamp);
+            CHECK_EQ(renderer.GetRenderStats().shadowPasses, ShadowSettings::PassCount(row.budget));
+            h.Render(scene.camera);   // nothing moves: every pass of the budget is saved, and no more than that
+            CHECK_EQ(renderer.GetRenderStats().shadowPassesSkipped, ShadowSettings::PassCount(row.budget));
+        }
+        renderer.SetDebugLabels(false);
+    }
+}
+
+// HK7 step 3: the mist layer's two numbers reach the scene block beside the fog's colour and density, zero when the scene has no layer. A layer that covers
+// the whole ray is the distance fog, so the picture is that fog's whether or not a shader reads the numbers yet (none committed does).
+void testTheMistLayerIsHandedToTheSceneBlock(DeviceFixture& f, FrameHarness& h) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(4.0f, 4.0f), matte);
+
+    const auto render = [&](float density, float base, float falloff) {
+        RenderSettings settings = registry.ctx().get<RenderSettings>();
+        settings.fogDensity = density;
+        settings.fogColor[0] = 1.0f;
+        settings.fogColor[1] = 0.0f;
+        settings.fogColor[2] = 0.0f;
+        settings.fogBaseHeight = base;
+        settings.fogHeightFalloff = falloff;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+        h.Render(sceneCamera());
+        return h.SceneHdr();
+    };
+    const auto lanes = [&]() { return h.Renderer().GetLastSceneUniforms().fogHeight; };
+    const auto colour = [&]() { return h.Renderer().GetLastSceneUniforms().fogColorAndDensity; };
+
+    const ImageF clear = render(0.0f, 0.0f, 0.0f);
+    const ImageF distance = render(0.1f, 0.0f, 0.0f);
+    CHECK(lanes() == glm::vec4(0.0f));
+    CHECK(colour() == glm::vec4(1.0f, 0.0f, 0.0f, 0.1f));
+    CHECK_MSG(distance.At(kSize / 2, kSize / 2, 1) < 0.9f * clear.At(kSize / 2, kSize / 2, 1), "the control: the distance fog is seen");
+
+    // A layer above everything here: camera and quad are both below its base.
+    const ImageF covered = render(0.1f, 100.0f, 0.5f);
+    CHECK(lanes() == glm::vec4(100.0f, 0.5f, 0.0f, 0.0f));
+    CHECK(colour() == glm::vec4(1.0f, 0.0f, 0.0f, 0.1f));
+    size_t different = 0;
+    for (uint32_t y = 0; y < kSize; ++y) {
+        for (uint32_t x = 0; x < kSize; ++x) {
+            for (int c = 0; c < 3; ++c) different += covered.At(x, y, c) != distance.At(x, y, c) ? 1 : 0;
+        }
+    }
+    CHECK_EQ(different, size_t{0});
+
+    render(0.1f, 100.0f, 0.0f);
+    CHECK_MSG(lanes() == glm::vec4(0.0f), "a base with no falloff is no layer");
+
+    // A scene with no settings at all writes no fog and no layer.
+    registry.ctx().erase<RenderSettings>();
+    h.Render(sceneCamera());
+    CHECK(lanes() == glm::vec4(0.0f));
+    CHECK(colour() == glm::vec4(0.0f));
+}
+
+// HK8 step 4: the lamps' maps are made for the budget. A budget of 1 has one cube and one spot layer, 0 has one minimum-size placeholder of each (the shader's descriptors must name an image),
+// and the sizes a game asked for are still what it is told. A budget raised past what there is room for replaces the maps between frames, one lowered keeps them, a new size makes them for the
+// budget there is, and a replacement that fails keeps the maps and the budget there were.
+void testTheLampShadowMapsAreMadeForTheBudget(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    const ShadowMapSizes small{64, 64, 64};
+    const ShadowCasterBudget two{2, 2}, one{1, 1}, none{0, 0};
+    const auto shaped = [](VulkanRenderer& renderer, uint32_t cubes, uint32_t cubeSide, uint32_t layers, uint32_t spotSide, const std::string& when) {
+        const VulkanRenderer::ShadowImageShape shape = renderer.GetShadowImageShape();
+        CHECK_MSG(shape.cubes == cubes && shape.cubeSide == cubeSide && shape.spotLayers == layers && shape.spotSide == spotSide,
+                  when + ": " + std::to_string(shape.cubes) + " cube(s) of " + std::to_string(shape.cubeSide) + ", " + std::to_string(shape.spotLayers) + " spot layer(s) of " + std::to_string(shape.spotSide));
+        // Every element of the shader's cube array is written whatever the cubes: an unwritten one is undefined behaviour, which validation does not see through a computed index.
+        CHECK_MSG(shape.cubeDescriptors == ShadowSettings::kPointCasters, when + ": " + std::to_string(shape.cubeDescriptors) + " cube descriptor(s) written");
+    };
+    {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+        shaped(h.Renderer(), 2, 64, 2, 64, "at the default");
+    }
+    {
+        const ShadowCasterBudget uneven{1, 0};
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small, &uneven);
+        shaped(h.Renderer(), 1, 64, 1, 16, "made with one point lamp and no spot");
+        CHECK(h.Renderer().GetShadowMapSizes() == small);
+    }
+    for (const LightType kind : {LightType::Point, LightType::Spot}) {
+        const std::string name = kind == LightType::Point ? "point lamps" : "spot lamps";
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small, &none);
+        VulkanRenderer& renderer = h.Renderer();
+        shaped(renderer, 1, 16, 1, 16, "made for no lamp");
+        CHECK(renderer.GetShadowMapSizes() == small && renderer.GetShadowCasterBudget() == none);
+        const TwoLamps scene = twoLamps(h, kind);
+        shadowsAre(h, scene, name + " made for none", false, false);
+
+        const uint64_t before = renderer.ShadowRebuilds();
+        renderer.FailNextShadowRebuildForTest();
+        std::ostringstream captured;
+        std::streambuf* const previous = std::cerr.rdbuf(captured.rdbuf());
+        const bool raised = renderer.ApplyShadowCasterBudget(two);
+        std::cerr.rdbuf(previous);
+        CHECK(!raised);
+        CHECK_MSG(captured.str().find("could not be replaced") != std::string::npos, captured.str());
+        CHECK(renderer.GetShadowCasterBudget() == none && renderer.ShadowRebuilds() == before);
+        shaped(renderer, 1, 16, 1, 16, "after a raise that failed");
+        shadowsAre(h, scene, name + " after a raise that failed", false, false);
+
+        CHECK(renderer.ApplyShadowCasterBudget(one));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
+        shaped(renderer, 1, 64, 1, 64, "raised to one");
+        shadowsAre(h, scene, name + " raised to one", scene.leftFirst, !scene.leftFirst);
+        CHECK(renderer.ApplyShadowCasterBudget(two));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 2);
+        shaped(renderer, 2, 64, 2, 64, "raised to two");
+        shadowsAre(h, scene, name + " raised to two", true, true);
+
+        // Lowered: the maps are kept, and the lamps past the number stop casting.
+        const ShadowCasterBudget pointOnly{1, 0};
+        CHECK(renderer.ApplyShadowCasterBudget(pointOnly));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 2);
+        shaped(renderer, 2, 64, 2, 64, "lowered");
+        shadowsAre(h, scene, name + " lowered", kind == LightType::Point && scene.leftFirst, kind == LightType::Point && !scene.leftFirst);
+
+        // A new point size makes the cubes again for the budget there is (one), and leaves the spot array, whose size is unchanged.
+        CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{64, 128, 64}));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 3);
+        shaped(renderer, 1, 128, 2, 64, "a new cube size");
+        shadowsAre(h, scene, name + " at a new cube size", kind == LightType::Point && scene.leftFirst, kind == LightType::Point && !scene.leftFirst);
+
+        // And the control's requests reach the same place, two at once as one replacement.
+        ShadowQualityControl control;
+        control.RequestCasterBudget(2, 2);
+        control.RequestMapSizes(64, 64);
+        renderer.ApplyShadowQuality(control);
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 4);
+        CHECK(control.CurrentBudget() == two && control.CurrentSizes() == renderer.GetShadowMapSizes());
+        shaped(renderer, 2, 64, 2, 64, "through the control");
+        shadowsAre(h, scene, name + " through the control", true, true);
+    }
+}
+
+// ---- HK6 stage B step 7: the depth prepass ------------------------------------------------------------------------------------------
+
+// What a consumer of the prepass does, inside the frame that wrote it: waits on the FRAGMENT stage, where a shader would read, and copies the depth out.
+// Only the renderer's own barrier after the pass makes that wait enough, so synchronization validation reports a barrier left out, and plain
+// validation reports the layout it would have left behind.
+struct DepthCopy {
+    DeviceFixture& f;
+    std::unique_ptr<VulkanBuffer> host;
+    uint32_t width{0};
+    uint32_t height{0};
+    int records{0};
+
+    void Record(vk::CommandBuffer cmd, vk::Image image, uint32_t w, uint32_t h) {
+        width = w;
+        height = h;
+        ++records;
+        host = std::make_unique<VulkanBuffer>(f.device->GetAllocator(), vk::DeviceSize{w} * h * 4, vk::BufferUsageFlagBits::eTransferDst,
+                                              VMA_MEMORY_USAGE_GPU_TO_CPU, VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        const auto barrier = [&](vk::ImageLayout from, vk::ImageLayout to, vk::PipelineStageFlags srcStage, vk::AccessFlags srcAccess,
+                                 vk::PipelineStageFlags dstStage, vk::AccessFlags dstAccess) {
+            vk::ImageMemoryBarrier b{};
+            b.oldLayout = from;
+            b.newLayout = to;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = image;
+            b.subresourceRange = vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1};
+            b.srcAccessMask = srcAccess;
+            b.dstAccessMask = dstAccess;
+            cmd.pipelineBarrier(srcStage, dstStage, {}, {}, {}, b);
+        };
+        barrier(vk::ImageLayout::eDepthStencilReadOnlyOptimal, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits::eFragmentShader,
+                vk::AccessFlags{}, vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferRead);
+        vk::BufferImageCopy region{};
+        region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eDepth, 0, 0, 1};
+        region.imageExtent = vk::Extent3D{w, h, 1};
+        cmd.copyImageToBuffer(image, vk::ImageLayout::eTransferSrcOptimal, host->GetBuffer(), region);
+        barrier(vk::ImageLayout::eTransferSrcOptimal, vk::ImageLayout::eDepthStencilReadOnlyOptimal, vk::PipelineStageFlagBits::eTransfer,
+                vk::AccessFlags{}, vk::PipelineStageFlagBits::eFragmentShader, vk::AccessFlagBits::eShaderRead);
+    }
+
+    std::vector<float> Read() const {
+        vmaInvalidateAllocation(f.device->GetAllocator(), host->GetAllocation(), 0, VK_WHOLE_SIZE);
+        std::vector<float> out(size_t{width} * height);
+        std::memcpy(out.data(), host->GetMappedData(), out.size() * sizeof(float));
+        return out;
+    }
+};
+
+// Where a world point lands, through the camera's own matrices: its pixel on a w x h target and the depth it is written with.
+struct Projected {
+    uint32_t x;
+    uint32_t y;
+    float depth;
+};
+Projected projectTo(const CameraComponent& camera, const glm::vec3& world, uint32_t w, uint32_t h) {
+    const glm::vec4 clip = camera.getProjectionMatrix() * camera.getViewMatrix() * glm::vec4(world, 1.0f);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    return Projected{static_cast<uint32_t>((ndc.x * 0.5f + 0.5f) * static_cast<float>(w)),
+                     static_cast<uint32_t>((ndc.y * 0.5f + 0.5f) * static_cast<float>(h)), ndc.z};
+}
+
+entt::entity addQuadAt(entt::registry& registry, const glm::vec3& centre, const glm::vec2& size, const MaterialComponent& material) {
+    const entt::entity entity = addQuad(registry, glm::vec2(centre), size, material);
+    registry.get<TransformComponent>(entity).position.z = centre.z;
+    return entity;
+}
+
+// The scene the pictures below look at: an opaque plane at z = 0, an opaque quad in front of it that casts no shadow, and in front of both a
+// blended quad and a cut-out one, neither of which the prepass may write.
+struct DepthScene {
+    glm::vec3 plane{0.0f, 0.0f, 0.0f};
+    glm::vec3 near{0.6f, 0.6f, 1.0f};
+    glm::vec3 glass{-0.6f, -0.6f, 2.0f};
+    glm::vec3 cut{-0.6f, 0.6f, 2.0f};
+    glm::vec3 nowhere{1.9f, 1.9f, 0.0f};   // outside every quad, so the clear value
+};
+void buildDepthScene(entt::registry& registry, const DepthScene& at) {
+    linearScene(registry);
+    addQuadAt(registry, at.plane, glm::vec2(3.0f), flatColor(glm::vec3(0.2f, 0.4f, 0.6f)));
+    const entt::entity near = addQuadAt(registry, at.near, glm::vec2(0.8f), flatColor(glm::vec3(0.9f, 0.1f, 0.1f)));
+    registry.get<RenderableComponent>(near).castsShadow = false;
+    MaterialComponent glass = flatColor(glm::vec3(0.1f, 0.9f, 0.1f));
+    glass.transparent = true;
+    glass.albedoColor.a = 0.5f;
+    addQuadAt(registry, at.glass, glm::vec2(0.6f), glass);
+    MaterialComponent cut = flatColor(glm::vec3(0.9f, 0.9f, 0.1f));
+    cut.alphaCutoff = 0.5f;   // every texel passes it; the prepass leaves the surface out all the same
+    addQuadAt(registry, at.cut, glm::vec2(0.6f), cut);
+}
+
+void testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(DeviceFixture& f) {
+    DepthCopy copy{f, nullptr};
+    FrameHarness h(f, kSize, kSize);
+    const DepthScene at;
+    buildDepthScene(h.Registry(), at);
+    VulkanRenderer& renderer = h.Renderer();
+    renderer.SetAfterSceneDepthForTest([&](vk::CommandBuffer cmd, vk::Image image, uint32_t w, uint32_t h2) { copy.Record(cmd, image, w, h2); });
+
+    CameraComponent perspective = sceneCamera();
+    perspective.projection = CameraComponent::Projection::Perspective;
+    perspective.fov = 45.0f;
+    perspective.position = glm::vec3(0.0f, 0.0f, 6.0f);
+    perspective.nearPlane = 0.5f;
+    perspective.farPlane = 50.0f;
+
+    for (const CameraComponent& camera : {sceneCamera(), perspective}) {
+        const bool orthographic = camera.isOrthographic();
+        const std::string name = orthographic ? "orthographic" : "perspective";
+
+        const int before = copy.records;
+        h.Render(camera);
+        CHECK_MSG(renderer.GetRenderStats().depthPrepassDraws == 0 && copy.records == before, name + ": nothing asked, nothing recorded");
+        CHECK_MSG(renderer.GetSceneDepthExtent() == vk::Extent2D(1, 1), name + ": and binding 14 reads the stand-in");
+        const ImageF without = h.SceneHdr();
+
+        renderer.RequestSceneDepth();
+        h.Render(camera);
+        CHECK_MSG(renderer.GetRenderStats().depthPrepassDraws == 2, name + ": the plane and the quad in front of it, not the blended or cut-out one, counted " +
+                                                                       std::to_string(renderer.GetRenderStats().depthPrepassDraws));
+        CHECK_MSG(copy.records == before + 1, name + ": the prepass was recorded once");
+        CHECK_MSG(renderer.GetSceneDepthExtent() == vk::Extent2D(kSize, kSize), name + ": binding 14 reads the image the prepass wrote");
+        const ImageF with = h.SceneHdr();
+        CHECK_MSG(without.data == with.data, name + ": the scene picture is the same, bit for bit");
+
+        const std::vector<float> depth = copy.Read();
+        CHECK(copy.width == kSize && copy.height == kSize);
+        const auto at_ = [&](const Projected& p) { return depth[size_t{p.y} * copy.width + p.x]; };
+        const Projected plane = projectTo(camera, at.plane + glm::vec3(0.9f, -0.9f, 0.0f), kSize, kSize);
+        const Projected near = projectTo(camera, at.near, kSize, kSize);
+        const Projected glass = projectTo(camera, at.glass, kSize, kSize);
+        const Projected cut = projectTo(camera, at.cut, kSize, kSize);
+        CHECK_MSG(std::abs(at_(plane) - plane.depth) < 1e-5f, name + ": the plane's depth, read " + std::to_string(at_(plane)));
+        CHECK_MSG(std::abs(at_(near) - near.depth) < 1e-5f, name + ": the quad in front of it, though it casts no shadow, read " + std::to_string(at_(near)));
+        // Behind the blended and the cut-out quads is the plane, at the plane's own depth: a plane facing the eye has one depth everywhere.
+        CHECK_MSG(std::abs(at_(glass) - plane.depth) < 1e-5f, name + ": a blended surface writes nothing, read " + std::to_string(at_(glass)));
+        CHECK_MSG(std::abs(at_(cut) - plane.depth) < 1e-5f, name + ": a cut-out surface is not in the prepass, read " + std::to_string(at_(cut)));
+        CHECK_MSG(std::abs(at_(plane) - at_(near)) > 1e-3f, name + ": and the two depths differ, so the order of the two is read");
+        CHECK_MSG(depth[0] == 1.0f, name + ": where nothing is, the far plane");
+        // The contract's formula, on the depth that was really written.
+        const float n = camera.nearPlane, farPlane = camera.farPlane;
+        const float distance = SceneDepth::ViewDistance(at_(plane), n, farPlane, orthographic);
+        CHECK_MSG(std::abs(distance - camera.position.z) < 1e-2f, name + ": the read depth gives the eye's distance to the plane, " + std::to_string(distance));
+    }
+
+    // Asked through the registry, as a game asks: taken by one frame, and the next records nothing again.
+    SceneDepthControl control;
+    h.Registry().ctx().insert_or_assign<SceneDepthControl*>(&control);
+    control.Request();
+    h.Render(sceneCamera());
+    CHECK_EQ(renderer.GetRenderStats().depthPrepassDraws, uint32_t{2});
+    CHECK_MSG(!control.Requested(), "a request is for one frame");
+    const int after = copy.records;
+    h.Render(sceneCamera());
+    CHECK(renderer.GetRenderStats().depthPrepassDraws == 0 && copy.records == after);
+    h.Registry().ctx().erase<SceneDepthControl*>();
+    // Both frames in flight go back to the stand-in, one after the other.
+    for (int i = 0; i < 2; ++i) {
+        h.Render(sceneCamera());
+        CHECK(renderer.GetSceneDepthExtent() == vk::Extent2D(1, 1));
+    }
+
+    // A target of another size: the image is made again at it.
+    h.Offscreen().RequestResize(96, 48);
+    CameraComponent wide = sceneCamera();
+    wide.aspect = 2.0f;
+    renderer.RequestSceneDepth();
+    h.Render(wide, 2);
+    renderer.RequestSceneDepth();
+    h.Render(wide);
+    CHECK(copy.width == 96 && copy.height == 48);
+    CHECK(renderer.GetSceneDepthExtent() == vk::Extent2D(96, 48));
+    if (copy.width == 96 && copy.height == 48) {
+        const std::vector<float> depth = copy.Read();
+        const Projected centre = projectTo(wide, at.plane, 96, 48);
+        CHECK(std::abs(depth[size_t{centre.y} * 96 + centre.x] - centre.depth) < 1e-5f);
+    }
+    renderer.SetAfterSceneDepthForTest({});
+}
+
+// Two materials in one file, the cut-out one FIRST: a whole-mesh draw, or the first section's, would write the holes.
+const char* kCutThenSolidGltf = R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [ { "mesh": 0 } ],
+  "materials": [ { "name": "leaf", "alphaMode": "MASK", "alphaCutoff": 0.5 }, { "name": "trunk" } ],
+  "meshes": [ { "primitives": [
+      { "attributes": { "POSITION": 0, "COLOR_0": 1 }, "indices": 2, "material": 0 },
+      { "attributes": { "POSITION": 0, "COLOR_0": 1 }, "indices": 2, "material": 1 } ] } ],
+  "buffers": [ { "byteLength": 56,
+      "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA/wAA/wD/AP8AAP//AAABAAIAAAA=" } ],
+  "bufferViews": [
+      { "buffer": 0, "byteOffset": 0,  "byteLength": 36 },
+      { "buffer": 0, "byteOffset": 36, "byteLength": 12 },
+      { "buffer": 0, "byteOffset": 48, "byteLength": 6 } ],
+  "accessors": [
+      { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] },
+      { "bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4", "normalized": true },
+      { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" } ]
+})";
+
+void testTheDepthPrepassGathersTheOpaqueSurfacesOnly(DeviceFixture& f) {
+    const fs::path model = scratchFile("cut-then-solid", ".gltf");
+    std::ofstream(model, std::ios::binary) << kCutThenSolidGltf;
+
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    const entt::entity plain = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+    const entt::entity hidden = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+    registry.get<RenderableComponent>(hidden).isVisible = false;
+    const entt::entity off = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+    Activation::SetActive(registry, off, false);
+    std::vector<entt::entity> skinned;
+    for (int i = 0; i < 2; ++i) {
+        const entt::entity rig = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+        registry.emplace<SkinnedMeshComponent>(rig).jointMatrices.assign(3, glm::mat4(1.0f));
+        skinned.push_back(rig);
+    }
+    const entt::entity tree = registry.create();
+    registry.emplace<TransformComponent>(tree);
+    registry.emplace<MeshComponent>(tree, "Custom", model.string(), 0u, 0u);
+    registry.emplace<MaterialComponent>(tree, flatColor(glm::vec3(1.0f)));
+    registry.emplace<RenderableComponent>(tree);
+
+    h.Render(sceneCamera());
+
+    MeshRegistry& meshes = h.Renderer().GetMeshRegistry();
+    const GpuMesh* loaded = meshes.Get(registry.get<RenderableComponent>(tree).meshID);
+    const bool twoSections = loaded != nullptr && loaded->sections.size() == 2 && loaded->sections[0].material.alphaCutoff > 0.0f &&
+                             loaded->sections[1].material.alphaCutoff == 0.0f;
+    CHECK_MSG(twoSections, "the model is two sections, the cut-out one first");
+
+    std::vector<RenderSystem::ShadowCaster> draws;
+    RenderSystem::GatherDepthPrepassDraws(registry, meshes, draws);
+    CHECK_EQ(draws.size(), size_t{4});   // the plain quad, the two rigs, the trunk
+    if (draws.size() != 4 || !twoSections) return;
+    int rigs = 0, trunks = 0;
+    for (const RenderSystem::ShadowCaster& draw : draws) {
+        CHECK(draw.alphaCutoff == 0.0f);
+        CHECK(!draw.materialSet);
+        if (draw.meshID == registry.get<RenderableComponent>(tree).meshID) {
+            ++trunks;
+            CHECK_MSG(draw.firstIndex == loaded->sections[1].firstIndex && draw.indexCount == loaded->sections[1].indexCount,
+                      "the trunk's run of indices, not the whole mesh and not the leaves'");
+        }
+        for (const entt::entity rig : skinned) {
+            const auto& skin = registry.get<SkinnedMeshComponent>(rig);
+            if (draw.skinPaletteBase == static_cast<uint32_t>(skin.paletteBase) && draw.skinJointCount == 3) ++rigs;
+        }
+    }
+    CHECK_EQ(trunks, 1);
+    CHECK_MSG(rigs == 2 && registry.get<SkinnedMeshComponent>(skinned[1]).paletteBase != registry.get<SkinnedMeshComponent>(skinned[0]).paletteBase,
+              "each rig carries its own slice of the joint palette, and they differ");
+    CHECK(registry.valid(plain));
+    std::error_code ec;
+    fs::remove(model, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1964,11 +3183,14 @@ int main() {
             FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
             guarded("reset", [&] { testResetSceneRestoresTheContextTheRendererReads(h); });
             guarded("ui image by path", [&] { testAnImageByPathIsReadOnceAndForgottenOnInvalidate(f, h); });
+            guarded("ui image mips by path", [&] { testAPathImageHasMipsOnlyWhenItsMetaStatesThem(f, h); });
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
+            guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });
+            guarded("mist layer uniforms", [&] { testTheMistLayerIsHandedToTheSceneBlock(f, h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
             guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });
@@ -1978,8 +3200,18 @@ int main() {
             guarded("cursor shape", [&] { testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(f, h); });
         }
         guarded("ui image on the pass", [&] { testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(f); });
+        guarded("ui image update", [&] { testAUIImageUpdateWaitsOnNothingAndReachesTheScreen(f); });
+        guarded("ui image held", [&] { testAnUpdateIsHeldUntilAFrameRecordsItAndDroppedWithItsImage(f); });
+        guarded("ui image budget", [&] { testUploadsPastTheFramesBudgetWaitForTheNextFrame(f); });
+        guarded("ui image mips", [&] { testAHudImageWithMipsIsDrawnSmallThroughTheChain(f); });
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
+        guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
+        guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
+        guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
+        guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
+        guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
+        guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
     });
 
     CheckValidationSilent();

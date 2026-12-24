@@ -4,6 +4,8 @@
 #include "core/FramePacer.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/JsonWriter.hpp"
+#include "core/ShadowQualityControl.hpp"
+#include "core/ShadowSettings.hpp"
 #include "core/UICanvas.hpp"
 #include "core/WindowControl.hpp"
 #include "platform/UserFile.hpp"
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <system_error>
+#include <tuple>
 
 namespace Supersonic {
 
@@ -25,6 +28,9 @@ bool isWhole(double value, double low, double high) {
 
 bool validSize(const PlayerSettings::Size& size) { return WindowControl::IsUsableWindowSize(size.width, size.height); }
 bool validRefresh(std::uint32_t hz) { return hz <= PlayerSettings::kMaxRefreshRate; }
+bool validShadowSize(std::uint32_t side) { return side >= ShadowSettings::kMinMapSize && side <= ShadowSettings::kMaxMapSize; }
+bool validShadowDistance(float units) { return std::isfinite(units) && units > 0.0f; }
+std::string shadowSizeWords() { return "a whole number of texels from " + std::to_string(ShadowSettings::kMinMapSize) + " to " + std::to_string(ShadowSettings::kMaxMapSize); }
 bool validFrameLimit(std::uint32_t hz) { return FramePacer::IsValidLimit(hz); }
 bool validUiScale(float scale) { return std::isfinite(scale) && scale >= PlayerSettings::kMinUiScale && scale <= PlayerSettings::kMaxUiScale; }
 bool validGain(float gain) { return std::isfinite(gain) && gain >= 0.0f && gain <= 1.0f; }
@@ -326,8 +332,20 @@ bool PlayerSettings::Parse(const std::string& text, LoadReport& report) {
                     warnings.add("Video.UiScale", "must be a number from 0.25 to 4");
                 }
             }
+            for (const auto& [name, field] : {std::pair<const char*, std::optional<std::uint32_t>*>{"ShadowMapSize", &next.shadowMapSize}, {"LampShadowMapSize", &next.lampShadowMapSize}}) {
+                if (!video.Has(name)) continue;
+                std::uint32_t side = 0;
+                if (wholeIn(video[name], static_cast<double>(ShadowSettings::kMinMapSize), static_cast<double>(ShadowSettings::kMaxMapSize), side)) *field = side;
+                else warnings.add(std::string("Video.") + name, "must be " + shadowSizeWords());
+            }
+            if (video.Has("ShadowDistance")) {
+                const Json::Value& reach = video["ShadowDistance"];
+                const float units = reach.IsNumber() ? reach.AsFloat() : -1.0f;
+                if (reach.IsNumber() && std::isfinite(units) && units > 0.0f) next.shadowDistance = units;
+                else warnings.add("Video.ShadowDistance", "must be a number of units above 0");
+            }
             static const char* const known[] = {"Fullscreen", "WindowWidth", "WindowHeight", "FullscreenWidth", "FullscreenHeight", "FullscreenRefresh",
-                                                "Present", "FrameLimit", "RenderScale", "UiScale"};
+                                                "Present", "FrameLimit", "RenderScale", "UiScale", "ShadowMapSize", "LampShadowMapSize", "ShadowDistance"};
             bool overflowed = false;
             for (const std::string& key : video.OrderedKeys()) {
                 if (std::find(std::begin(known), std::end(known), key) == std::end(known)) keepOrNote(next.m_keptVideo, key, video[key], overflowed);
@@ -496,13 +514,19 @@ bool PlayerSettings::write(bool pretty, std::string& text, std::string* error, s
     const bool limitOk = frameLimit && validFrameLimit(*frameLimit);
     const bool scaleOk = renderScale && validRenderScale(*renderScale);
     const bool uiOk = uiScale && validUiScale(*uiScale);
+    const bool sunOk = shadowMapSize && validShadowSize(*shadowMapSize);
+    const bool lampOk = lampShadowMapSize && validShadowSize(*lampShadowMapSize);
+    const bool reachOk = shadowDistance && validShadowDistance(*shadowDistance);
+    if (shadowMapSize && !sunOk) leave("Video.ShadowMapSize", "not " + shadowSizeWords());
+    if (lampShadowMapSize && !lampOk) leave("Video.LampShadowMapSize", "not " + shadowSizeWords());
+    if (shadowDistance && !reachOk) leave("Video.ShadowDistance", "not a number of units above 0");
     if (windowSize && !windowOk) leave("Video.WindowSize", "not a usable window size");
     if (fullscreenSize && !modeOk) leave("Video.FullscreenSize", "not a usable mode");
     if (fullscreenRefresh && !refreshOk) leave("Video.FullscreenRefresh", "not 0 or 1 to " + std::to_string(kMaxRefreshRate) + " Hz");
     if (frameLimit && !limitOk) leave("Video.FrameLimit", "not " + limitWords());
     if (renderScale && !scaleOk) leave("Video.RenderScale", "not a mode with a fraction above 0 and at most 1");
     if (uiScale && !uiOk) leave("Video.UiScale", "not a number from 0.25 to 4");
-    if (fullscreen || windowOk || modeOk || refreshOk || present || limitOk || scaleOk || uiOk || !m_keptVideo.empty()) {
+    if (fullscreen || windowOk || modeOk || refreshOk || present || limitOk || scaleOk || uiOk || sunOk || lampOk || reachOk || !m_keptVideo.empty()) {
         writer.Key("Video").BeginObject();
         if (fullscreen) writer.Key("Fullscreen").Bool(*fullscreen);
         if (windowOk) writer.Key("WindowWidth").Int(windowSize->width).Key("WindowHeight").Int(windowSize->height);
@@ -517,6 +541,9 @@ bool PlayerSettings::write(bool pretty, std::string& text, std::string* error, s
             writer.EndObject();
         }
         if (uiOk) writer.Key("UiScale").Float(*uiScale);
+        if (sunOk) writer.Key("ShadowMapSize").Int(*shadowMapSize);
+        if (lampOk) writer.Key("LampShadowMapSize").Int(*lampShadowMapSize);
+        if (reachOk) writer.Key("ShadowDistance").Float(*shadowDistance);
         for (const auto& entry : m_keptVideo) writer.Key(entry.first).Tree(entry.second);
         writer.EndObject();
     }
@@ -712,6 +739,33 @@ ApplyReport PlayerSettings::Apply(const Targets& targets) const {
         }
     }
 
+    // The shadows: the sizes are one request to the renderer (0 keeps the launch's for the one nobody chose), the distance a cap on the scene's own.
+    if (shadowMapSize || lampShadowMapSize || shadowDistance) {
+        static const char* const noShadows = "there is no ShadowQualityControl to ask";
+        ShadowQualityControl* const control = targets.shadowQuality;
+        uint32_t sun = 0;
+        uint32_t lamps = 0;
+        for (const auto& [name, chosen, out] : {std::tuple<const char*, const std::optional<std::uint32_t>&, uint32_t&>{"Video.ShadowMapSize", shadowMapSize, sun},
+                                                {"Video.LampShadowMapSize", lampShadowMapSize, lamps}}) {
+            if (!chosen) continue;
+            if (control == nullptr) skippedItem(name, noShadows);
+            else if (!validShadowSize(*chosen)) skippedItem(name, "not " + shadowSizeWords());
+            else {
+                out = *chosen;
+                requested(name, std::to_string(*chosen) + " texels a side");
+            }
+        }
+        if (sun != 0 || lamps != 0) control->RequestMapSizes(sun, lamps);
+        if (shadowDistance) {
+            if (control == nullptr) skippedItem("Video.ShadowDistance", noShadows);
+            else if (!validShadowDistance(*shadowDistance)) skippedItem("Video.ShadowDistance", "not a number of units above 0");
+            else {
+                control->RequestDistanceCap(*shadowDistance);
+                requested("Video.ShadowDistance", "no further than " + Json::FloatText(*shadowDistance) + " units");
+            }
+        }
+    }
+
     for (const auto& entry : volumes) {
         const std::string what = "Audio.Volumes." + shortName(entry.first);
         if (targets.audio == nullptr) {
@@ -742,6 +796,7 @@ ApplyReport PlayerSettings::Apply(entt::registry& registry) const {
     if (auto* const* window = registry.ctx().find<WindowControl*>()) targets.window = *window;
     if (auto* const* scale = registry.ctx().find<RenderScaleControl*>()) targets.renderScale = *scale;
     if (auto* const* engine = registry.ctx().find<AudioEngine*>()) targets.audio = *engine;   // through the interface: no symbol of AudioEngine.cpp (AudioLedger.cpp)
+    if (auto* const* shadows = registry.ctx().find<ShadowQualityControl*>()) targets.shadowQuality = *shadows;
     if (uiScale) {
         auto* settings = registry.ctx().find<UICanvas::UIScaleSettings>();
         if (settings == nullptr) settings = &registry.ctx().emplace<UICanvas::UIScaleSettings>();
@@ -780,6 +835,28 @@ ApplyReport PlayerSettings::ApplyToManifest(GameManifest& manifest) const {
         } else {
             manifest.frameRateLimit = *frameLimit;
             requested("Video.FrameLimit", *frameLimit == 0 ? "no limit" : hz(*frameLimit));
+        }
+    }
+    // The maps exist from the renderer's start, so a chosen size is the manifest's. The lamps follow the sun in a manifest that names only one, so a choice that leaves
+    // them alone writes down what they were before the sun moves.
+    if (shadowMapSize || lampShadowMapSize) {
+        const ShadowMapSizes before = GameRuntime::ResolveShadowMapSizes(manifest);
+        if (shadowMapSize) {
+            if (!validShadowSize(*shadowMapSize)) {
+                skippedItem("Video.ShadowMapSize", "not " + shadowSizeWords());
+            } else {
+                manifest.shadowMapResolution = *shadowMapSize;
+                if (manifest.lampShadowMapResolution == 0) manifest.lampShadowMapResolution = before.point;
+                requested("Video.ShadowMapSize", std::to_string(*shadowMapSize) + " texels a side");
+            }
+        }
+        if (lampShadowMapSize) {
+            if (!validShadowSize(*lampShadowMapSize)) {
+                skippedItem("Video.LampShadowMapSize", "not " + shadowSizeWords());
+            } else {
+                manifest.lampShadowMapResolution = *lampShadowMapSize;
+                requested("Video.LampShadowMapSize", std::to_string(*lampShadowMapSize) + " texels a side");
+            }
         }
     }
     return report;

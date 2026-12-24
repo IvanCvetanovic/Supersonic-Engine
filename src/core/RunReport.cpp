@@ -111,10 +111,16 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"Shadow culled", &Stats::shadowCulled},
         {"Skinned matrices", &Stats::skinnedMatrices},
         {"Shadow passes saved", &Stats::shadowPassesSkipped},
-        // LAST, so the rows a parser already reads keep their places. The refusal counter the renderer has kept since planning
+        // After the rows a parser already reads, so those keep their places. The refusal counter the renderer has kept since planning
         // was split out and nothing printed: a frame that silently declined to draw part of the scene looked, in every counter
         // the engine had, like one that drew all of it.
         {"Dropped draws", &Stats::dropped},
+        // HK13, after it, so the earlier rows keep their places.
+        {"UI image uploads", &Stats::uiUploadsRecorded},
+        {"UI upload bytes", &Stats::uiUploadBytes},
+        {"UI uploads waiting", &Stats::uiUploadsPending},
+        // HK6: the depth prepass's draws, zero in a frame that asked for no scene depth.
+        {"Depth prepass draws", &Stats::depthPrepassDraws},
     };
 
     std::ostringstream out = makeStream();

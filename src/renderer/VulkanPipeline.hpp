@@ -5,6 +5,8 @@
 
 #include <vulkan/vulkan.hpp>
 
+#include "renderer/SceneLimits.hpp"
+
 // GLM configuration lives on the CMake target - see core/Components.hpp.
 #include <glm/glm.hpp>
 
@@ -106,6 +108,11 @@ struct UniformBufferObject {
     // mip. A vec4 rather than two floats because a uniform block pads to
     // sixteen bytes either way.
     alignas(16) glm::vec4 environmentParams{0.0f, 1.0f, 0.0f, 0.0f};
+
+    // Height fog (HK7): x = the base height, y = the falloff; z and w are spare and zero. A falloff of 0 is no layer (renderer/FogHeight.hpp).
+    // Appended at the END, so every member above keeps the offset the committed shaders declare: they read a prefix of this block and take no
+    // notice of a longer tail. scene_ubo.glsl names it `fogHeight` when the shader batch that reads it lands (W6-1).
+    alignas(16) glm::vec4 fogHeight{0.0f};
 
     // The light array USED to live here, a fixed eight of them. It is a storage
     // buffer now (set 0, binding 5) so a scene may hold as many as it likes,
@@ -511,6 +518,14 @@ public:
     //   binding 13     2D shadows
     static constexpr uint32_t kStorageBuffersPerSceneSet = 8u;
 
+    // binding 14: the scene's depth (renderer/SceneDepth.hpp), a sampled image with NO sampler, read with texelFetch. Always written, the 1x1
+    // stand-in in a frame with no depth prepass. The one separate sampled image of set 0.
+    static constexpr uint32_t kSceneDepthBinding = 14u;
+    static constexpr uint32_t kSampledImagesPerSceneSet = 1u;
+
+    // The bindings of set 0, full or compact: what createDescriptorSetLayout builds, and what a suite reads with no device.
+    static std::vector<vk::DescriptorSetLayoutBinding> SceneSetLayoutBindings(bool compact);
+
     static constexpr uint32_t kSceneSet = 0;
     static constexpr uint32_t kMaterialSet = 1;
 
@@ -529,6 +544,9 @@ public:
     // in the fragment stage, under the sixteen maxPerStageDescriptorSamplers
     // every device guarantees. A sixth map, or a third probe, crosses it.
     static constexpr uint32_t kMaterialBindingCount = 5;
+    static_assert(kSamplersPerSceneSet + kMaterialBindingCount == kSceneFragmentSamplers, "SceneLimits.hpp counts the layouts");
+    static_assert(kSamplersPerSceneSet + kMaterialBindingCount + kSampledImagesPerSceneSet == kSceneFragmentSampledImages,
+                  "SceneLimits.hpp counts the layouts");
 
     // Where the overlay sits in the set, and in TextureRegistry's key.
     static constexpr uint32_t kOverlayBinding = 3;

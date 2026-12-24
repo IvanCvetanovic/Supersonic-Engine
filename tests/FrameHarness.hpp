@@ -85,13 +85,23 @@ public:
     // small, because nothing here looks at a shadow map and a default one is megabytes.
     FrameHarness(DeviceFixture& fixture, uint32_t width, uint32_t height,
                  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1, bool sceneReadable = true,
-                 uint32_t shadowResolution = 64, bool swapchainReadable = false)
+                 uint32_t shadowResolution = 64, bool swapchainReadable = false, const ShadowMapSizes* shadowSizes = nullptr,
+                 const ShadowCasterBudget* shadowBudget = nullptr)
         : m_fixture(fixture) {
         // `swapchainReadable` (S13): the window's images can be copied from, so a case can read what the ImGui pass drew (VulkanRenderer::CaptureSwapchainThisFrame).
         m_swapchain = std::make_unique<VulkanSwapchain>(*fixture.device, *fixture.window, swapchainReadable);
-        m_renderer = std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
-                                                      VulkanRenderer::UiStyleCallback{}, shadowResolution,
-                                                      m_cacheFile.Path());
+        // `shadowSizes` (HK5) gives each kind of shadow map its own size, in place of shadowResolution; `shadowBudget` (HK8) how many lamps may cast.
+        if (shadowBudget != nullptr) {
+            const ShadowMapSizes sizes = shadowSizes != nullptr ? *shadowSizes : ShadowSettings::Resolve(shadowResolution, 0);
+            m_renderer = std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window, VulkanRenderer::UiStyleCallback{},
+                                                          sizes, *shadowBudget, m_cacheFile.Path());
+        } else {
+            m_renderer = shadowSizes != nullptr
+                             ? std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
+                                                                VulkanRenderer::UiStyleCallback{}, *shadowSizes, m_cacheFile.Path())
+                             : std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
+                                                                VulkanRenderer::UiStyleCallback{}, shadowResolution, m_cacheFile.Path());
+        }
 
         // The target is built the way the app builds it (SupersonicApp.cpp): the cache first,
         // so its bloom chain compiles from it; readable before the first resize, because the

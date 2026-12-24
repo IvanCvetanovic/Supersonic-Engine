@@ -3,11 +3,31 @@
 
 #include <array>
 #include <iostream>
+#include <utility>
 
 namespace Supersonic {
 
-PointShadowMap::PointShadowMap(VulkanDevice& device, uint32_t resolution)
-    : m_deviceRef(device), m_resolution(resolution == 0 ? 512 : resolution) {
+PointShadowMap::Images::~Images() {
+    for (auto framebuffer : framebuffers) {
+        if (framebuffer) device.destroyFramebuffer(framebuffer);
+    }
+    framebuffers.clear();
+    descriptorInfos.clear();
+    for (auto& cube : cubes) cube.reset();
+}
+
+PointShadowMap::Images& PointShadowMap::Images::operator=(Images&& other) noexcept {
+    std::swap(device, other.device);
+    std::swap(resolution, other.resolution);
+    std::swap(casters, other.casters);
+    cubes.swap(other.cubes);
+    framebuffers.swap(other.framebuffers);
+    descriptorInfos.swap(other.descriptorInfos);
+    return *this;
+}
+
+PointShadowMap::PointShadowMap(VulkanDevice& device, uint32_t resolution, uint32_t casters)
+    : m_deviceRef(device) {
 
     // Same requirement as the cascaded map: sampled as well as attached, so a
     // depth/stencil format would need a single-aspect view and is avoided.
@@ -30,23 +50,16 @@ PointShadowMap::PointShadowMap(VulkanDevice& device, uint32_t resolution)
     }
 
     createRenderPass();
-    createResources();
+    m_images = Build(resolution == 0 ? 512 : resolution, casters == 0 ? 1 : casters);
 
-    SUPERSONIC_LOG_INFO("PointShadowMap") << "Created " << PointShadow::kMaxShadowCasters << " x "
-              << m_resolution << "x" << m_resolution << " cube shadow map(s) ("
+    SUPERSONIC_LOG_INFO("PointShadowMap") << "Created " << m_images.casters << " x "
+              << m_images.resolution << "x" << m_images.resolution << " cube shadow map(s) ("
               << vk::to_string(m_format) << ")." << std::endl;
 }
 
 PointShadowMap::~PointShadowMap() {
     vk::Device device = m_deviceRef.GetDevice();
-
-    for (auto framebuffer : m_framebuffers) {
-        if (framebuffer) device.destroyFramebuffer(framebuffer);
-    }
-    m_framebuffers.clear();
-    m_descriptorInfos.clear();
-
-    for (auto& cube : m_cubes) cube.reset();
+    { const Images gone = std::move(m_images); }   // before the render pass they were made against
 
     if (m_renderPass) {
         device.destroyRenderPass(m_renderPass);
@@ -105,13 +118,17 @@ void PointShadowMap::createRenderPass() {
     m_renderPass = m_deviceRef.GetDevice().createRenderPass(info);
 }
 
-void PointShadowMap::createResources() {
-    m_framebuffers.reserve(PointShadow::kMaxShadowCasters * PointShadow::kFaceCount);
-    m_descriptorInfos.reserve(PointShadow::kMaxShadowCasters);
+PointShadowMap::Images PointShadowMap::Build(uint32_t resolution, uint32_t casters) const {
+    Images images;
+    images.device = m_deviceRef.GetDevice();
+    images.resolution = resolution;
+    images.casters = casters;
+    images.framebuffers.reserve(casters * PointShadow::kFaceCount);
+    images.descriptorInfos.reserve(PointShadow::kMaxShadowCasters);
 
-    for (uint32_t caster = 0; caster < PointShadow::kMaxShadowCasters; ++caster) {
-        m_cubes[caster] = std::make_unique<VulkanImage>(
-            m_deviceRef, m_resolution, m_resolution, m_format,
+    for (uint32_t caster = 0; caster < casters; ++caster) {
+        images.cubes[caster] = std::make_unique<VulkanImage>(
+            m_deviceRef, resolution, resolution, m_format,
             vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled,
             vk::ImageAspectFlagBits::eDepth,
             PointShadow::kFaceCount,
@@ -121,21 +138,21 @@ void PointShadowMap::createResources() {
         // Clamp: a direction that lands exactly on a face edge must not wrap to
         // the opposite side of the cube and shadow the fragment with geometry
         // behind the light.
-        m_cubes[caster]->CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
+        images.cubes[caster]->CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
 
         // One framebuffer per face, each attached to that face's single layer.
         for (uint32_t face = 0; face < PointShadow::kFaceCount; ++face) {
-            vk::ImageView attachment = m_cubes[caster]->GetLayerView(face);
+            vk::ImageView attachment = images.cubes[caster]->GetLayerView(face);
 
             vk::FramebufferCreateInfo info{};
             info.renderPass = m_renderPass;
             info.attachmentCount = 1;
             info.pAttachments = &attachment;
-            info.width = m_resolution;
-            info.height = m_resolution;
+            info.width = resolution;
+            info.height = resolution;
             info.layers = 1;
 
-            m_framebuffers.push_back(m_deviceRef.GetDevice().createFramebuffer(info));
+            images.framebuffers.push_back(m_deviceRef.GetDevice().createFramebuffer(info));
         }
 
         // Populated for every slot whether or not a light is using it, so the
@@ -144,15 +161,23 @@ void PointShadowMap::createResources() {
         // branch it never takes.
         vk::DescriptorImageInfo descriptor{};
         descriptor.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-        descriptor.imageView = m_cubes[caster]->GetImageView();
-        descriptor.sampler = m_cubes[caster]->GetSampler();
-        m_descriptorInfos.push_back(descriptor);
+        descriptor.imageView = images.cubes[caster]->GetImageView();
+        descriptor.sampler = images.cubes[caster]->GetSampler();
+        images.descriptorInfos.push_back(descriptor);
     }
+    // The shader's array is of the capacity, and an unwritten element is undefined behaviour: the rest name the first cube, which no lamp past the budget reads.
+    while (images.descriptorInfos.size() < PointShadow::kMaxShadowCasters) images.descriptorInfos.push_back(images.descriptorInfos.front());
+    return images;
+}
+
+void PointShadowMap::Adopt(Images&& images) noexcept {
+    const Images old = std::move(m_images);
+    m_images = std::move(images);
 }
 
 vk::Framebuffer PointShadowMap::GetFramebuffer(uint32_t caster, uint32_t face) const {
     const size_t index = static_cast<size_t>(caster) * PointShadow::kFaceCount + face;
-    return index < m_framebuffers.size() ? m_framebuffers[index] : nullptr;
+    return index < m_images.framebuffers.size() ? m_images.framebuffers[index] : nullptr;
 }
 
 } // namespace Supersonic

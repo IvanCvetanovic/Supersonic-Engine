@@ -9,13 +9,12 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SolverSettingsFields.hpp"
 #include <string>
 #include <type_traits>
 
-#include "renderer/PointShadow.hpp"
-#include "renderer/SpotLight.hpp"
 
 #include <cstdio>
 #include "editor/EditorIcons.hpp"
@@ -134,6 +133,12 @@ void drawLayerBits(const char* idPrefix, uint32_t& bits, const PhysicsSettings* 
         ImGui::PopID();
         ImGui::PopID();
     }
+}
+
+// How many lamps of each kind may cast, as the running renderer published it (HK8's budget); its capacity where there is none.
+ShadowCasterBudget publishedLampBudget(const entt::registry& registry) {
+    const auto* control = registry.ctx().find<ShadowQualityControl*>();
+    return control != nullptr ? (*control)->CurrentBudget() : ShadowCasterBudget{};
 }
 
 void drawCollisionLayers(const entt::registry& registry, uint32_t& layer, uint32_t& collidesWith) {
@@ -374,6 +379,20 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
     ImGui::ColorEdit3("Fog Colour", rendering.fogColor);
     ImGui::TextDisabled("Zero density is no fog. Around 0.02 puts the horizon "
                         "at roughly fifty units.");
+    // HK7. The base is a step of its own only with a falloff above zero, which is when the scene saves it.
+    ImGui::DragFloat("Height Falloff", &rendering.fogHeightFalloff, 0.005f, 0.0f, 10.0f, "%.3f");
+    ImGui::BeginDisabled(!(rendering.fogHeightFalloff > 0.0f));
+    ImGui::DragFloat("Base Height", &rendering.fogBaseHeight, 0.05f, -10000.0f, 10000.0f, "%.2f");
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("Above zero the fog lies in hollows: full up to the base height, "
+                        "thinning above it. Saved now, DRAWN with the next shader batch.");
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("Sun Shadows");
+    ImGui::DragFloat("Shadow Distance", &rendering.shadowDistance, 0.5f, 1.0f, 2000.0f, "%.1f");
+    ImGui::DragFloat("Split Lambda", &rendering.shadowSplitLambda, 0.005f, 0.0f, 1.0f, "%.2f");
+    ImGui::TextDisabled("How far the sun casts, capped by the camera's far plane, and how the "
+                        "four cascades share it: 0 evenly, 1 bunched up close.");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Encoding");
@@ -864,7 +883,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::Checkbox("Casts Shadow##renderable", &renderable.castsShadow);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("A receiver-only surface - a floor, a backdrop - costs\n"
-                                  "nothing to leave out of the eighteen depth passes.");
+                                  "nothing to leave out of the %u depth passes.",
+                                  ShadowSettings::PassCount(publishedLampBudget(registry)));
             }
 
             // The one control a flat scene cannot do without, and the last
@@ -2269,14 +2289,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
                 ImGui::Checkbox("Casts Shadow", &light.castsShadow);
                 ImGui::TextDisabled("The first %d spot lights that ask for a shadow get one.",
-                                    static_cast<int>(SpotLight::kMaxShadowCasters));
+                                    static_cast<int>(publishedLampBudget(registry).spot));
             } else {
                 ImGui::TextDisabled("Position comes from the Transform.");
                 ImGui::DragFloat("Range", &light.range, 0.5f, 0.5f, 200.0f);
                 ImGui::Checkbox("Casts Shadow", &light.castsShadow);
                 ImGui::TextDisabled("Cube shadow map. The first %d point lights that ask "
                                     "for one get it; the rest shine through walls.",
-                                    static_cast<int>(PointShadow::kMaxShadowCasters));
+                                    static_cast<int>(publishedLampBudget(registry).point));
             }
 
             ImGui::ColorEdit3("Light Color", glm::value_ptr(light.color));

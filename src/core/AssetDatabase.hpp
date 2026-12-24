@@ -76,6 +76,10 @@ public:
         bool mipmaps{true};
         bool fixAlphaBorder{false};
 
+        // HK13: the .meta SAYS "Mipmaps": true. A HUD image (UIImageStore) is one level unless it does: absent, which is a mip chain for a texture on a mesh, is
+        // one level for the HUD, as it has always been. Meaningless while mipmaps is false.
+        bool hudMipmaps{false};
+
         bool operator==(const TextureSettings&) const = default;
     };
 
@@ -92,6 +96,7 @@ public:
         // or of a type or spelling this build does not know, is the default.
         TextureWrap wrap{TextureWrap::Repeat};
         bool mipmaps{true};
+        bool mipmapsStated{false};   // the file says "Mipmaps": true or false, which a writer keeps (HK13: a stated true is a HUD image's mip chain)
         bool fixAlphaBorder{false};
     };
 
