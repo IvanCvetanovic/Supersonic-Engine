@@ -21,6 +21,7 @@
 #include "editor/ExportRunner.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>   // FindWindowByName, HoveredId: where the dialog's buttons are, with no backend
 
 #include <filesystem>
 #include <fstream>
@@ -818,7 +819,7 @@ static void testTheCommandPackages() {
 }
 
 // The dialog itself, drawn in an ImGui context with no backend: every state draws without an assertion, says nothing until a button is pressed, and
-// reads and writes nothing by being drawn. (Its buttons call the model's CreateDefault and Run, held above; a click is a person's.)
+// reads and writes nothing by being drawn. (What its buttons do is the next case.)
 static void testTheDialogDrawsEveryState() {
     cleanup();
     ImGui::CreateContext();
@@ -864,6 +865,113 @@ static void testTheDialogDrawsEveryState() {
     cleanup();
 }
 
+// The dialog's buttons, clicked: the file is made, a preset chosen in the list is the one Export runs, and Close runs nothing. The items are found by
+// walking the pointer over the window and asking ImGui what is under it.
+static void testTheDialogsButtonsDoWhatTheySay() {
+    cleanup();
+    UIFonts::Reset();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 720.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.IniFilename = nullptr;
+
+    const fs::path root = makeGameProject();
+    ExportDialog dialog(root);
+    const auto frames = [&](int count) {
+        std::string said;
+        for (int i = 0; i < count; ++i) {
+            ImGui::NewFrame();
+            bool isError = false;
+            said += dialog.OnImGuiRender("assets/scenes/Main.scene", isError);
+            ImGui::Render();
+        }
+        return said;
+    };
+    const auto hovered = [&](const ImVec2& at) {
+        io.AddMousePosEvent(at.x, at.y);
+        frames(2);
+        return ImGui::GetCurrentContext()->HoveredId;
+    };
+    const auto click = [&](const ImVec2& at) {
+        io.AddMousePosEvent(at.x, at.y);
+        std::string said = frames(2);
+        io.AddMouseButtonEvent(0, true);
+        said += frames(1);
+        io.AddMouseButtonEvent(0, false);
+        said += frames(2);
+        return said;
+    };
+    // The items down the dialog's left side, top to bottom, each with its middle.
+    const auto itemsDown = [&] {
+        struct Found {
+            ImGuiID id;
+            float top, bottom;
+        };
+        std::vector<Found> found;
+        const ImGuiWindow* window = ImGui::FindWindowByName("Export");
+        if (window == nullptr) return std::vector<std::pair<ImGuiID, ImVec2>>();
+        const float x = window->Pos.x + 24.0f;
+        for (float y = window->Pos.y; y < window->Pos.y + window->Size.y; y += 2.0f) {
+            const ImGuiID id = hovered(ImVec2(x, y));
+            if (id == 0) continue;
+            if (!found.empty() && found.back().id == id) found.back().bottom = y;
+            else found.push_back({id, y, y});
+        }
+        std::vector<std::pair<ImGuiID, ImVec2>> items;
+        for (const Found& item : found) items.push_back({item.id, ImVec2(x, (item.top + item.bottom) * 0.5f)});
+        return items;
+    };
+    const auto exportId = [] { return ImGui::FindWindowByName("Export")->GetID("Export"); };
+
+    // No file: the one item is "Create default preset", and clicking it writes the file.
+    dialog.Open();
+    frames(3);
+    std::vector<std::pair<ImGuiID, ImVec2>> items = itemsDown();
+    CHECK_MSG(items.size() >= 1 && items.front().first == ImGui::FindWindowByName("Export")->GetID("Create default preset"),
+              "the first item with no file: " + std::to_string(items.size()));
+    if (!items.empty()) {
+        CHECK_MSG(click(items.front().second) == "Wrote export_presets.json.", "the button says what it did");
+        CHECK(fs::exists(root / kExportPresetsFilename) && dialog.IsOpen());
+    }
+
+    // Two presets: B's row is clicked and Export runs B, not A.
+    const std::string common = "\"Executable\": \"bin/game\", \"StartupScene\": \"assets/scenes/Main.scene\", \"Trees\": [\"shaders\", \"scenes\"]";
+    writeAll(root / kExportPresetsFilename, "{\"Version\": 1, \"Presets\": [{\"Name\": \"A\", \"Output\": \"dist/A\", " + common +
+                                                 "}, {\"Name\": \"B\", \"Output\": \"dist/B\", " + common + "}]}");
+    dialog.Open();
+    frames(3);
+    items = itemsDown();
+    std::size_t at = 0;
+    while (at < items.size() && items[at].first != exportId()) ++at;
+    CHECK_MSG(at >= 2 && at < items.size(), "the rows are above Export: " + std::to_string(at) + " of " + std::to_string(items.size()));
+    if (at >= 2 && at < items.size()) {
+        CHECK_MSG(click(items[at - 1].second).empty() && dialog.IsOpen(), "choosing a row runs nothing");
+        CHECK(!fs::exists(root / "dist"));
+        const std::string said = click(items[at].second);
+        CHECK_MSG(said.find("Packaged") == 0 && !dialog.IsOpen(), said);
+        CHECK(fs::exists(root / "dist" / "B" / "game") && !fs::exists(root / "dist" / "A"));
+
+        // Opened again, the first is the choice; and Close runs nothing.
+        std::error_code ec;
+        fs::remove_all(root / "dist", ec);
+        dialog.Open();
+        frames(3);
+        const ImGuiID close = ImGui::FindWindowByName("Export")->GetID("Close");
+        ImVec2 where = items[at].second;
+        while (hovered(where) != close && where.x < items[at].second.x + 600.0f) where.x += 8.0f;
+        CHECK_MSG(hovered(where) == close, "Close is beside Export");
+        CHECK_MSG(click(where).empty() && !dialog.IsOpen() && !fs::exists(root / "dist"), "Close runs nothing");
+        dialog.Open();
+        frames(3);
+        const std::string again = click(items[at].second);
+        CHECK_MSG(again.find("Packaged") == 0 && fs::exists(root / "dist" / "A" / "game") && !fs::exists(root / "dist" / "B"), again);
+    }
+    ImGui::DestroyContext();
+    cleanup();
+}
+
 static void runTests() {
     testAMinimalPresetTakesItsDefaults();
     testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes();
@@ -885,6 +993,7 @@ static void runTests() {
     testAWholeNameInsideTheProjectIsTheProjects();
     testTheManifestNamesAreTheOnesTheRuntimeOpens();
     testTheDialogDrawsEveryState();
+    testTheDialogsButtonsDoWhatTheySay();
     testTheCommandsGrammar();
     testTheCommandPackages();
 }
