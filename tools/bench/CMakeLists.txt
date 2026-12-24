@@ -40,3 +40,6 @@ target_link_libraries(transform_bench PRIVATE Supersonic::TestHarness)
 supersonic_add_benchmark(audio_bench)
 # The `decode` rows (card HK19) read the fixtures of the audio suites, so it takes the harness target for the include path like speed_bench.
 target_link_libraries(audio_bench PRIVATE Supersonic::TestHarness)
+
+# The HUD's draw pass (card HK15): 2,000 elements on 1, 10 and 40 layers, element visits, ms and a checksum of the draw lists. No device: ImGui builds them.
+supersonic_add_benchmark(ui_bench)

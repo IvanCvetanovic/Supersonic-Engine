@@ -2956,8 +2956,8 @@ static void testAFillImageCoversTheGameRectangle() {
     CHECK_NEAR(sliced.maxX, 2560.0f);
 }
 
-// HK15: what [Counts] prints as "UI element visits": how many elements the draw loops of the last Render examined. Each loop goes over its view once per layer, so
-// the count is elements x layers (the thing that grows with a HUD spread over layers), and zero when the HUD is hidden or there is none.
+// HK15: what [Counts] prints as "UI element visits": how many elements the draw loops of the last Render examined. The elements are gathered by layer first, so each
+// is examined once however many layers there are (a pass over every view per layer was 3 x 3 here), and zero when the HUD is hidden or there is none.
 static void testTheDrawLoopsCountWhatTheyVisit() {
     HeadlessImGui imgui;
     entt::registry registry;
@@ -2975,10 +2975,10 @@ static void testTheDrawLoopsCountWhatTheyVisit() {
         registry.emplace<UIOrderComponent>(entity).layer = layer;
     }
     const uint32_t three = visits();
-    CHECK_EQ(three, 9u);   // three elements, three layers
+    CHECK_EQ(three, 3u);   // three elements on three layers: each once
 
     for (auto [entity, ordering] : registry.view<UIOrderComponent>().each()) ordering.layer = 0;
-    CHECK_EQ(visits(), 3u);   // one layer: each element once
+    CHECK_EQ(visits(), 3u);   // one layer: the same
 
     registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
     CHECK_EQ(visits(), 0u);

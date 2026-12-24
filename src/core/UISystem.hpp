@@ -14,8 +14,8 @@ struct ImFont;
 
 namespace Supersonic {
 
-// What the last Render examined, in the registry context (HK15): the elements its draw loops went over, one per element per loop pass. Each loop passes over its
-// view once per layer, so a HUD spread over many layers examines each element that many times. [Counts] prints it as "UI element visits".
+// What the last Render examined, in the registry context (HK15): the elements its draw loops went over. Each element is examined once a frame however many layers the
+// HUD uses (Render gathers them by layer first), so this is the number of UI components the frame had. [Counts] prints it as "UI element visits".
 struct UIDrawCounts {
     uint32_t elementVisits{0};
 };

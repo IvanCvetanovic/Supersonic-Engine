@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -42,24 +43,26 @@ int32_t layerOf(const entt::registry& registry, entt::entity entity) {
     return 0;
 }
 
-// Every distinct layer in the scene, low to high.
+// Every UI element, gathered once a frame by where it draws (HK15): its layer (UIOrderComponent, absent is zero), and within a layer one list per kind, each in the
+// view's own order. The draw loops walk a layer's lists rather than passing over the whole view once per layer, which examined 2,000 elements 80,000 times on a HUD of
+// 40 layers and cost about 0.8 ms a frame on the cloud box (tools/bench/ui_bench); the picture is the same, vertex for vertex.
 //
-// Godot spells this CanvasLayer.layer, and Wolf Brigade uses exactly three
-// values: the HUD at the default, the pause menu at 9 and the game-over overlay
-// at 10. Without it a pause menu draws underneath the HUD it is meant to cover,
-// which reads as the menu being broken rather than as a z-order question.
-//
-// Returns a single zero when nothing is ranked, so the common scene runs the
-// draw loops once and pays nothing for a feature it is not using.
-std::vector<int32_t> layersPresent(const entt::registry& registry) {
-    std::vector<int32_t> layers;
-    for (auto [entity, ordering] : registry.view<UIOrderComponent>().each()) {
-        (void)entity;
-        layers.push_back(ordering.layer);
-    }
-    layers.push_back(0);
-    std::sort(layers.begin(), layers.end());
-    layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
+// Godot spells the layer CanvasLayer.layer, and Wolf Brigade uses exactly three values: the HUD at the default, the pause menu at 9 and the game-over overlay at 10.
+// Without layers a pause menu draws underneath the HUD it is meant to cover, which reads as the menu being broken rather than as a z-order question.
+struct LayerElements {
+    std::vector<entt::entity> shapes, images, panels, buttons, toggles, sliders, fields, texts;
+};
+
+std::map<int32_t, LayerElements> elementsByLayer(entt::registry& registry) {
+    std::map<int32_t, LayerElements> layers;   // low to high
+    for (const entt::entity e : registry.view<UIShapeComponent>()) layers[layerOf(registry, e)].shapes.push_back(e);
+    for (const entt::entity e : registry.view<UIImageComponent>()) layers[layerOf(registry, e)].images.push_back(e);
+    for (const entt::entity e : registry.view<UIPanelComponent>()) layers[layerOf(registry, e)].panels.push_back(e);
+    for (const entt::entity e : registry.view<UIButtonComponent>()) layers[layerOf(registry, e)].buttons.push_back(e);
+    for (const entt::entity e : registry.view<UIToggleComponent>()) layers[layerOf(registry, e)].toggles.push_back(e);
+    for (const entt::entity e : registry.view<UISliderComponent>()) layers[layerOf(registry, e)].sliders.push_back(e);
+    for (const entt::entity e : registry.view<UITextFieldComponent>()) layers[layerOf(registry, e)].fields.push_back(e);
+    for (const entt::entity e : registry.view<UITextComponent>()) layers[layerOf(registry, e)].texts.push_back(e);
     return layers;
 }
 
@@ -707,20 +710,17 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // The focus navigation ended Update with (S14): which element, if any, wears the ring and the button's focused picture this frame.
     const entt::entity ringed = ringedEntity(registry);
 
-    uint32_t visits = 0;   // elements the loops below examine, over every layer
+    uint32_t visits = 0;   // elements the loops below examine
 
     // Once per layer, low to high, so a pause menu covers the HUD it is drawn
     // over. Within a layer: shapes, then panels, then text, so a label always
     // reads on top of its backdrop regardless of the order the entities happen
     // to be in, and a selection marker stays under the HUD it is not part of.
-    for (const int32_t layer : layersPresent(registry)) {
-    for (auto [entity, shape] : registry.view<UIShapeComponent>().each()) {
+    for (const auto& [layer, elements] : elementsByLayer(registry)) {
+    for (const entt::entity entity : elements.shapes) {
+        auto& shape = registry.get<UIShapeComponent>(entity);
         ++visits;
         if (!shape.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
-        // The layer test before the clip is pushed: an element on another
-        // layer pushed and popped its clip rectangle once per layer present,
-        // drawing nothing between the two.
-        if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
 
         // The anchor point, in pixels. Everything below is measured from here.
@@ -784,16 +784,16 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     // Images first within a layer, so a panel can frame one and a label can
     // read on top of it. The same reasoning the type order already follows.
-    for (auto [entity, image] : registry.view<UIImageComponent>().each()) {
+    for (const entt::entity entity : elements.images) {
+        auto& image = registry.get<UIImageComponent>(entity);
         ++visits;
         if (!image.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         if (image.path.empty() && image.texture == 0) continue;   // still uploading, or never set
-        if (layerOf(registry, entity) != layer) continue;
 
         // WHICH PICTURE (S13). A path is asked of the resolver in the registry context (the store's, in a running app) and its answer replaces the generated
         // handle in `texture`, which is ignored while a path is set. The file's size stands in for an authored texture size of zero, for this draw only: it is
         // never written back into the component (the scene would keep a number that goes stale when the art is re-exported at another size). Asked AFTER the
-        // cheap tests above, so a layer that does not draw this image does not ask for it.
+        // cheap tests above, so an image that is hidden or clipped away is not asked about.
         uint64_t texture = image.texture;
         glm::vec2 textureSize = image.textureSize;
         bool nearest = false;
@@ -861,11 +861,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
     }
 
-    for (auto [entity, panel] : registry.view<UIPanelComponent>().each()) {
+    for (const entt::entity entity : elements.panels) {
+        auto& panel = registry.get<UIPanelComponent>(entity);
         ++visits;
         if (!panel.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         const UIRect rect = UICanvas::Stretch(
             placedRect(stacked, entity, panel.anchor, panel.offset, panel.size, gameRect, scale),
@@ -893,11 +893,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
 
     // Interaction ran above; this only draws what it decided.
-    for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+    for (const entt::entity entity : elements.buttons) {
+        auto& button = registry.get<UIButtonComponent>(entity);
         ++visits;
         if (!button.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         // The same placement UIInput used, from the same component - not a
         // second calculation that could disagree with it.
@@ -946,10 +946,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }
 
     // Toggles and sliders (S14), after the buttons and before the fields: the order UIInput ranks them in, so the one drawn on top is the one the pointer reaches.
-    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+    for (const entt::entity entity : elements.toggles) {
+        auto& toggle = registry.get<UIToggleComponent>(entity);
         ++visits;
         if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
-        if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
 
         const UIRect rect = placedRect(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect, scale);
@@ -995,10 +995,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         }
     }
 
-    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+    for (const entt::entity entity : elements.sliders) {
+        auto& slider = registry.get<UISliderComponent>(entity);
         ++visits;
         if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
-        if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
 
         const UIRect rect = placedRect(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale);
@@ -1038,11 +1038,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     // Fields between the buttons and the loose text, so a field's own contents
     // read over its box and under nothing.
-    for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
+    for (const entt::entity entity : elements.fields) {
+        auto& field = registry.get<UITextFieldComponent>(entity);
         ++visits;
         if (!field.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         const UIRect rect = placedRect(stacked, entity, field.anchor, field.offset,
                                        field.size, gameRect, scale);
@@ -1099,12 +1099,12 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         }
     }
 
-    for (auto [entity, text] : registry.view<UITextComponent>().each()) {
+    for (const entt::entity entity : elements.texts) {
+        auto& text = registry.get<UITextComponent>(entity);
         ++visits;
         if (!text.visible || text.text.empty() || stacked.Hidden(entity) ||
             stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         const float size = text.fontSize * scale;
         if (size < 1.0f) continue;

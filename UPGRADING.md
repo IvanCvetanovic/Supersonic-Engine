@@ -94,13 +94,16 @@ cards landing on the joined engine, newest group first.
 
 ### `[Counts]` prints the HUD's element visits    HK15 step 6, 24 December 2026
 Level:      Tooling (a new last row of the `[Counts]` block, "UI element visits") and Compile (`RenderSystem::Stats::uiElementVisits`, `UIDrawCounts` in `core/UISystem.hpp`)
-Changed:    A `--frames` run of a scene with a HUD prints how many elements the HUD's draw loops examined in a frame. A scene with no HUD prints no row, so every block without a HUD is as it was.
+Changed:    A `--frames` run of a scene with a HUD prints how many elements the HUD's draw loops examined in a frame (each element once, whatever its layer: the loops gather by layer first,
+            which draws the same vertices as the pass-per-layer it replaced and costs 0.4 ms rather than 1.2 ms a frame for 2,000 elements on 40 layers on the cloud box). A scene with no HUD prints
+            no row, so every block without a HUD is as it was.
 Affects:    A script that parses `[Counts]` and refuses a row it does not know, on a scene with a HUD. `tools/speed/counts.json` has the row, as zeros.
 To do:      Nothing, unless you parse the block: add the row name, last.
 Fallout:    none.
 Migrator:   none.
 Switch:     none: it is a count.
-Verified:   `test_speed` (printed last and only when non-zero), `test_uilayer` (what it counts), `tools/speed.py record --counts` (only zero rows added).
+Verified:   `test_speed` (printed last and only when non-zero), `test_uilayer` (what it counts), `tools/speed.py record --counts` (only zero rows added); the picture: `tools/bench/ui_bench`'s draw-list checksums equal
+            before and after for 1, 10 and 40 layers. Milliseconds on the laptops: not run.
 
 ### A string's size can be measured    HK15 step 3, 24 December 2026
 Level:      Additive (Compile: `UISystem::MeasureText` in `core/UISystem.hpp`)
