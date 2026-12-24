@@ -4,6 +4,7 @@
 #include "core/ExportPreset.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Json.hpp"
+#include "core/JsonWriter.hpp"
 #include "core/UIFonts.hpp"
 #include "platform/ExecutablePath.hpp"
 
@@ -162,19 +163,78 @@ bool isWithin(const fs::path& path, const fs::path& folder, bool itself) {
     }
 }
 
-// Whether the folder holds a package manifest this engine wrote, complete or not.
-bool isOurExport(const fs::path& folder) {
-    std::ifstream file(folder / "package.manifest.json", std::ios::binary);
-    if (!file.is_open()) return false;
+constexpr const char* kPackageManifest = "package.manifest.json";
+
+// What a folder's package manifest says it is: nothing to go by, a manifest of ours with the paths it lists, or one a newer engine wrote.
+enum class Previous { NotOurs, Ours, Newer };
+
+Previous readPreviousExport(const fs::path& folder, std::vector<std::string>& paths) {
+    std::ifstream file(folder / kPackageManifest, std::ios::binary);
+    if (!file.is_open()) return Previous::NotOurs;
     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     Json::Parser parser(text);
     Json::Value root;
-    if (!parser.Parse(root) || !root.IsObject()) return false;
-    return root["Generator"].AsString() == "SupersonicEngine" && root["Version"].AsNumber() == 1.0;
+    if (!parser.Parse(root) || !root.IsObject() || root["Generator"].AsString() != "SupersonicEngine") return Previous::NotOurs;
+    const double version = root["Version"].AsNumber();
+    if (version > 1.0) return Previous::Newer;
+    if (version != 1.0) return Previous::NotOurs;
+    for (const Json::Value& entry : root["Files"].AsArray()) paths.push_back(entry["Path"].AsString());
+    return Previous::Ours;
+}
+
+// Removes a file an earlier export wrote at `path` (a path in the folder, checked), and only that: a regular file, never reached through a link or a
+// junction (MSVC calls a junction its own type, so the test is "is a real folder"). Then the folders it leaves empty. False when it is there and cannot go.
+bool removeStale(const fs::path& out, const std::string& path, std::string& problem) {
+    if (!IsExportRelativePath(path)) return true;
+    const fs::path relative = ExportPathFromUtf8(path);
+    std::error_code ec;
+    fs::path at = out;
+    std::vector<fs::path> folders;
+    for (auto part = relative.begin(); part != relative.end(); ++part) {
+        at /= *part;
+        if (std::next(part) == relative.end()) break;
+        if (fs::symlink_status(at, ec).type() != fs::file_type::directory) return true;
+        folders.push_back(at);
+    }
+    if (fs::symlink_status(at, ec).type() != fs::file_type::regular) return true;
+    fs::remove(at, ec);
+    if (ec) {
+        problem = " (could not remove " + path + ": " + ec.message() + ")";
+        return false;
+    }
+    for (auto folder = folders.rbegin(); folder != folders.rend(); ++folder) {
+        std::error_code emptied;
+        if (!fs::is_empty(*folder, emptied) || emptied || !fs::remove(*folder, emptied)) break;
+    }
+    return true;
+}
+
+// The text of a package manifest. No time, no host name, no absolute path and no engine version, so that two exports of the same files are the same
+// bytes. `complete` false lists only the paths: what an export that stops half way may have written, and what it was going to.
+std::string packageManifestText(const std::vector<PackagedFile>& files, bool complete) {
+    Json::Writer writer;
+    writer.BeginObject();
+    writer.Key("Generator").String("SupersonicEngine");
+    writer.Key("Version").Int(1);
+    writer.Key("Complete").Bool(complete);
+    writer.Key("Files").BeginArray();
+    for (const PackagedFile& file : files) {
+        writer.BeginObject();
+        writer.Key("Path").String(file.path);
+        if (complete) {
+            writer.Key("Size").Int(static_cast<long long>(file.bytes));
+            writer.Key("Hash").String(file.hash);
+        }
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+    return writer.Take();
 }
 
 // Why the output folder of a strict export may not be written, or "" when it may.
-std::string outputRefusal(const PackageOptions& options, const fs::path& out, const fs::path& executable, const fs::path& libraries) {
+std::string outputRefusal(const PackageOptions& options, const fs::path& out, const fs::path& executable, const fs::path& libraries,
+                          std::vector<std::string>& previous) {
     if (options.outputFolder.empty()) return "the output folder is empty";
     const std::string where = "the output folder " + ExportPathToUtf8(out);
     const fs::path root = options.projectRoot.empty() ? fs::path(".") : options.projectRoot;
@@ -195,8 +255,12 @@ std::string outputRefusal(const PackageOptions& options, const fs::path& out, co
     if (isWithin(out, programFolder, true)) return where + " is the program's own folder";
     if (!libraries.empty() && isWithin(out, libraries, true)) return where + " is the library folder";
 
-    if (fs::is_directory(out, ec) && !fs::is_empty(out, ec) && !isOurExport(out)) {
-        return ExportPathToUtf8(out) + " is not empty and holds no package.manifest.json of ours: delete it or choose another folder";
+    if (fs::is_directory(out, ec) && !fs::is_empty(out, ec)) {
+        const Previous found = readPreviousExport(out, previous);
+        if (found == Previous::Newer) return ExportPathToUtf8(out / kPackageManifest) + " was written by a newer engine";
+        if (found == Previous::NotOurs) {
+            return ExportPathToUtf8(out) + " is not empty and holds no package.manifest.json of ours: delete it or choose another folder";
+        }
     }
     return {};
 }
@@ -267,8 +331,9 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
     const fs::path out = resolveIn(root, options.outputFolder);
     const fs::path libraryFolder = options.libraryFolder.empty() ? exe.parent_path() : resolveIn(root, options.libraryFolder);
 
+    std::vector<std::string> previous;   // the paths an earlier export into this folder listed
     if (strict) {
-        const std::string why = outputRefusal(options, out, exe, options.libraryFolder.empty() ? fs::path() : libraryFolder);
+        const std::string why = outputRefusal(options, out, exe, options.libraryFolder.empty() ? fs::path() : libraryFolder, previous);
         if (!why.empty()) return refuse(report, why, {});
         if (!options.libraryFolder.empty() && !fs::is_directory(libraryFolder, ec)) {
             return refuse(report, "the library folder " + ExportPathToUtf8(libraryFolder) + " is not there", {});
@@ -418,6 +483,29 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         return report;
     };
 
+    // The marker goes first, saying the export is not complete and listing what the last one wrote and what this one means to, so that an export that
+    // stops half way is still "ours" and can be run again. Then what the last one wrote and this one does not is removed - BEFORE anything is written,
+    // so that a file that became a folder is no obstacle, and a name that differs only in case (one file, on a disk that ignores it) is written again.
+    if (strict) {
+        std::set<std::string> meant(planned.begin(), planned.end());
+        meant.insert(ExportPathToUtf8(exe.filename()));
+        for (const fs::path& library : libraries) meant.insert(ExportPathToUtf8(library.filename()));
+        if (options.writeManifest) meant.insert(GameRuntime::kManifestFilename);
+        std::set<std::string> listed = meant;
+        listed.insert(previous.begin(), previous.end());
+        listed.erase(kPackageManifest);
+        std::vector<PackagedFile> pending;
+        for (const std::string& path : listed) pending.push_back({path, 0, {}});
+        if (!writeText(out / kPackageManifest, packageManifestText(pending, false), /*binary=*/true)) {
+            const std::string reason = "Could not write " + std::string(kPackageManifest) + " to " + shown(out, strict);
+            return refuse(report, reason, reason);
+        }
+        for (const std::string& path : previous) {
+            std::string problem;
+            if (meant.count(path) == 0 && path != kPackageManifest && !removeStale(out, path, problem)) failed(problem);
+        }
+    }
+
     // The program. Without it the output folder is unrunnable, which is exactly what an unconditional "SUCCESS!" concealed.
     fs::copy_file(exe, out / exe.filename(), fs::copy_options::overwrite_existing, ec);
     if (ec) return partial("Failed to copy " + shown(exe.filename(), strict) + ": " + ec.message());
@@ -469,6 +557,10 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         }
         report.files.push_back({path, static_cast<std::uint64_t>(size), hashText(hash)});
         report.bytes += static_cast<std::uint64_t>(size);
+    }
+
+    if (strict && ok && !writeText(out / kPackageManifest, packageManifestText(report.files, true), /*binary=*/true)) {
+        failed(" (could not write " + std::string(kPackageManifest) + ")");
     }
 
     const std::string absolute = shown(fs::absolute(out, ec), strict);

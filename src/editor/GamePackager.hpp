@@ -60,6 +60,11 @@ public:
     // package.manifest.json of ours; (with writeManifest) no startup scene, or a scene, input map, font table or face that is
     // not among the files to be packaged (an exclude that drops one is refused this way); requireTrees and a tree missing;
     // nothing to go under assets/shaders/, without which the packaged program would not take the folder for its own; a link loop.
+    //
+    // A strict export also writes package.manifest.json at the top of the folder: every file it wrote except itself, with its
+    // size and hash, and no time, path or host name, so two exports of the same files give the same bytes. It is written first
+    // with "Complete": false and at the end with true. A file the last one listed and this one does not write is removed, a
+    // regular file only, never through a link; one that was never listed (a log, a save) is left alone.
     static PackageReport Package(const PackageOptions& options);
 
     // Locates the running executable rather than guessing a build layout, and

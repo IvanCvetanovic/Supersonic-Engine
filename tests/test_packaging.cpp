@@ -19,6 +19,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/ExportPreset.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/Json.hpp"
 #include "core/UIFonts.hpp"
 #include "platform/ExecutablePath.hpp"
 
@@ -966,6 +967,180 @@ static void testLinksInsideATreeAreCopiedAsContents() {
     cleanup();
 }
 
+// ---- The package manifest and the clean-up (X5, step 4) --------------------------------------------------------------------
+
+static Json::Value parsedManifest(const fs::path& folder) {
+    const std::string text = readFile(folder / "package.manifest.json");
+    Json::Parser parser(text);
+    Json::Value root;
+    CHECK_MSG(parser.Parse(root), "package.manifest.json parses: " + text);
+    return root;
+}
+
+static std::set<std::string> manifestPaths(const fs::path& folder) {
+    const Json::Value root = parsedManifest(folder);
+    std::set<std::string> paths;
+    for (const Json::Value& file : root["Files"].AsArray()) paths.insert(file["Path"].AsString());
+    return paths;
+}
+
+static std::string fnvOf(const fs::path& file) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "fnv1a64:%016llx", static_cast<unsigned long long>(AssetDatabase::HashFile(file.string())));
+    return text;
+}
+
+static void testTwoExportsAreByteForByteTheSame() {
+    cleanup();
+    const fs::path root = makeProject("twins");
+    PackageOptions first = optionsFor(root);
+    first.title = "Twins";
+    PackageOptions second = first;
+    second.outputFolder = "out2";
+    CHECK(GamePackager::Package(first).status == PackageReport::Status::Packaged);
+    const PackageReport report = GamePackager::Package(second);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const std::string one = readFile(root / "out" / "package.manifest.json");
+    CHECK_MSG(!one.empty() && one == readFile(root / "out2" / "package.manifest.json"), "the two package manifests are identical:\n" + one);
+    CHECK_MSG(one.find('\r') == std::string::npos && one.find(root.string()) == std::string::npos,
+              "binary, and no absolute path in it:\n" + one);
+
+    const Json::Value manifest = parsedManifest(root / "out");
+    CHECK(manifest["Generator"].AsString() == "SupersonicEngine");
+    CHECK(manifest["Version"].AsNumber() == 1.0);
+    CHECK_MSG(manifest["Complete"].IsBool() && manifest["Complete"].AsBool(), "complete");
+    CHECK_EQ(manifest["Files"].AsArray().size(), report.files.size());
+    for (std::size_t i = 0; i < report.files.size() && i < manifest["Files"].AsArray().size(); ++i) {
+        const Json::Value& entry = manifest["Files"].AsArray()[i];
+        const fs::path file = root / "out" / entry["Path"].AsString();
+        std::error_code ec;
+        CHECK_MSG(entry["Path"].AsString() == report.files[i].path, "in the report's order: " + entry["Path"].AsString());
+        CHECK_MSG(entry["Size"].AsNumber() == static_cast<double>(fs::file_size(file, ec)), entry["Path"].AsString() + " size");
+        CHECK_MSG(entry["Hash"].AsString() == fnvOf(file), entry["Path"].AsString() + " hash");
+    }
+    CHECK_MSG(manifestPaths(root / "out").count("package.manifest.json") == 0, "it does not list itself");
+
+    // Into the same folder again: it is ours, and the same bytes come out.
+    const PackageReport again = GamePackager::Package(first);
+    CHECK_MSG(again.status == PackageReport::Status::Packaged, "a folder this packager filled is exported into again: " + describe(again));
+    CHECK_MSG(readFile(root / "out" / "package.manifest.json") == one, "and the manifest is the same");
+    cleanup();
+}
+
+static void testAnExportRemovesWhatTheLastOneWroteAndThisOneDoesNot() {
+    cleanup();
+    const fs::path root = makeProject("stale");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const fs::path out = root / "out";
+    // Files nobody listed: a log, a save, a hot-reload copy a run of the package made.
+    put(out / "supersonic.log", "log");
+    put(out / "saves" / "one.sav", "save");
+    put(out / "assets" / "scenes" / "Made.scene", "made in the package");
+    put(out / "GameScripts.loaded3.so", "reload");
+
+    PackageOptions fewer = optionsFor(root);
+    fewer.excludes = {"**/*.frag"};
+    fewer.writeManifest = false;
+    const PackageReport report = GamePackager::Package(fewer);
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(!fs::exists(out / "assets" / "shaders" / "basic.frag") && !fs::exists(out / "assets" / "shaders" / "sub" / "deep.frag"),
+              "what an earlier export wrote and this one does not is gone");
+    CHECK_MSG(!fs::exists(out / GameRuntime::kManifestFilename), "the manifest too, when it is not written now");
+    CHECK_MSG(readFile(out / "supersonic.log") == "log" && readFile(out / "saves" / "one.sav") == "save" &&
+                  readFile(out / "assets" / "scenes" / "Made.scene") == "made in the package" &&
+                  readFile(out / "GameScripts.loaded3.so") == "reload",
+              "and a file that was never listed is left alone");
+    CHECK_MSG(manifestPaths(out).count("assets/shaders/basic.frag") == 0, "and no longer listed");
+
+    // A file that became a folder, and a folder that became a file, are exported as they are now.
+    fs::remove(root / "assets" / "textures" / "t.png");
+    put(root / "assets" / "textures" / "t.png" / "inside.png", "now a folder");
+    const PackageReport turned = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(turned.status == PackageReport::Status::Packaged, describe(turned));
+    CHECK(readFile(out / "assets" / "textures" / "t.png" / "inside.png") == "now a folder");
+    fs::remove_all(root / "assets" / "textures" / "t.png");
+    put(root / "assets" / "textures" / "t.png", "a file again");
+    const PackageReport back = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(back.status == PackageReport::Status::Packaged, describe(back));
+    CHECK(readFile(out / "assets" / "textures" / "t.png") == "a file again");
+    cleanup();
+}
+
+static void testAFailedCopyIsPartialAndARetryFinishesIt() {
+    cleanup();
+    const fs::path root = makeProject("retry");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const fs::path out = root / "out";
+
+    // A directory where a file is to go, which copy_file cannot write over, and a file that is no longer part of the export.
+    fs::remove(out / "libplug.so");
+    put(out / "libplug.so" / "occupant", "in the way");
+    PackageOptions fewer = optionsFor(root);
+    fewer.excludes = {"**/*.frag"};
+    const PackageReport report = GamePackager::Package(fewer);
+    CHECK_MSG(report.status == PackageReport::Status::Partial && mentions(report, "libplug.so"), describe(report));
+    const Json::Value manifest = parsedManifest(out);
+    CHECK_MSG(manifest["Complete"].IsBool() && !manifest["Complete"].AsBool(), "an export that did not finish says so");
+    CHECK_MSG(manifestPaths(out).count("assets/shaders/basic.frag") == 1 && manifestPaths(out).count("libplug.so") == 1,
+              "and lists what the last one wrote and what this one meant to");
+
+    // The obstacle gone, the same export goes through: the folder is still ours.
+    fs::remove_all(out / "libplug.so");
+    const PackageReport retry = GamePackager::Package(fewer);
+    CHECK_MSG(retry.status == PackageReport::Status::Packaged, describe(retry));
+    CHECK_MSG(parsedManifest(out)["Complete"].AsBool() && !fs::exists(out / "assets" / "shaders" / "basic.frag") &&
+                  readFile(out / "libplug.so") == "library",
+              "complete, with the stale file gone");
+    cleanup();
+}
+
+static void testTheCleanUpStaysInsideItsOwnFolder() {
+    cleanup();
+    const fs::path root = makeProject("inside");
+    CHECK(GamePackager::Package(optionsFor(root)).status == PackageReport::Status::Packaged);
+    const fs::path out = root / "out";
+
+    // Listed paths that are not paths in the folder delete nothing.
+    put(root / "sentinel", "outside");
+    put(out / "keep.txt", "inside");
+    std::error_code link, fileLink;
+    put(root / "elsewhere" / "inner.txt", "behind a link");
+    fs::create_directory_symlink(root / "elsewhere", out / "linked", link);
+    put(root / "elsewhere" / "other.txt", "a link's target");
+    fs::create_symlink(root / "elsewhere" / "other.txt", out / "pointer.txt", fileLink);
+    fs::create_directories(out / "listedFolder" / "inner");
+    std::string list = "{\"Generator\":\"SupersonicEngine\",\"Version\":1,\"Complete\":true,\"Files\":[";
+    for (const char* path : {"../sentinel", "assets/../../sentinel", "/etc/passwd", "linked/inner.txt", "pointer.txt",
+                             "listedFolder", "package.manifest.json"}) {
+        list += std::string("{\"Path\":\"") + path + "\"},";
+    }
+    list += "{\"Path\":" + std::string("\"") + (root / "sentinel").generic_string() + "\"}]}";
+    put(out / "package.manifest.json", list);
+
+    const PackageReport report = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    CHECK_MSG(readFile(root / "sentinel") == "outside", "nothing above the folder is deleted");
+    CHECK_MSG(readFile(out / "keep.txt") == "inside", "nor what is not listed");
+    CHECK_MSG(fs::exists(out / "listedFolder" / "inner"), "a listed folder is not a file, and stays");
+    if (link) {
+        ::test::notChecked("a symlink cannot be made here: a folder link in the output");
+    } else {
+        CHECK_MSG(readFile(root / "elsewhere" / "inner.txt") == "behind a link" && fs::is_symlink(out / "linked"),
+                  "a link in the output is not followed");
+    }
+    if (fileLink) {
+        ::test::notChecked("a symlink cannot be made here: a file link in the output");
+    } else {
+        CHECK_MSG(fs::is_symlink(out / "pointer.txt") && readFile(root / "elsewhere" / "other.txt") == "a link's target",
+                  "and a listed link is not a file to delete");
+    }
+
+    // A manifest from a newer engine is not one this packager may work from.
+    put(out / "package.manifest.json", "{\"Generator\":\"SupersonicEngine\",\"Version\":2,\"Files\":[]}");
+    refusedPackage(optionsFor(root), {"newer"}, "a newer package manifest");
+    cleanup();
+}
+
 static void runTests() {
     testAPackagedGameCarriesItsFonts();
     testAPackagedFolderIsOneTheRuntimeWillAnchorTo();
@@ -988,6 +1163,10 @@ static void runTests() {
     testTheReportListsWhatWasWritten();
     testAStrictExportRefusesWhatItCanSee();
     testLinksInsideATreeAreCopiedAsContents();
+    testTwoExportsAreByteForByteTheSame();
+    testAnExportRemovesWhatTheLastOneWroteAndThisOneDoesNot();
+    testAFailedCopyIsPartialAndARetryFinishesIt();
+    testTheCleanUpStaysInsideItsOwnFolder();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
