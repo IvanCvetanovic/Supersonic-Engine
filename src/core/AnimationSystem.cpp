@@ -411,6 +411,7 @@ struct OverrideState {
     };
     std::unordered_map<entt::entity, std::array<Slot, JointOverrideComponent::kMax>> slots;
     std::unordered_set<std::string> missing;   // "<skeleton id>/<name>"
+    std::unordered_set<std::string> clipless;  // "<skeleton id>/<clip name>", an override that had no clip to lie over
 };
 
 // Lays `turn` over one joint's sampled pose: nothing for a weight of 0 or less (or not a number) or a rotation that is none, so that
@@ -594,6 +595,15 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
                 SUPERSONIC_LOG_WARN("AnimationSystem") << "No clip named '" << animator.clipName
                           << "'; the mesh stays in bind pose." << std::endl;
                 animator.warnedMissing = true;
+            }
+            // An override lies over a clip, so it turns nothing here; said once, or a turret that will not aim is a puzzle.
+            if (const auto* turned = registry.try_get<JointOverrideComponent>(entity); turned && turned->count > 0) {
+                OverrideState* state = registry.ctx().find<OverrideState>();
+                if (state == nullptr) state = &registry.ctx().emplace<OverrideState>();
+                if (state->clipless.insert(std::to_string(skin.skeletonID) + "/" + animator.clipName).second) {
+                    SUPERSONIC_LOG_WARN("AnimationSystem") << "A joint override turns nothing: it has no clip to lie over (no clip named '"
+                              << animator.clipName << "')." << std::endl;
+                }
             }
             // Bind pose, which is what the identity palette produces.
             skin.jointMatrices.assign(skeleton->joints.size(), glm::mat4(1.0f));

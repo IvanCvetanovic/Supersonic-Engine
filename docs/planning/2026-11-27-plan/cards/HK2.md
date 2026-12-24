@@ -16,7 +16,7 @@ Steps 1, 2, 3 and 5. No script ABI, no shader, nothing in a tick, the state hash
 - **The app publishes its rigs.** The plan's `JointWorld(registry, entity, ...)` needs the animation library and no layer could reach it: the app now puts `const AnimationLibrary*` in the registry's context. The form that takes the library stays. A headless host publishes none, so the answer there is nothing.
 - **A light on a socket already worked.** The renderer reads the world matrix after the socket pass, so only the emitter needed the fix; a test now holds the light. A spot light's aim is still its own world-space `direction`, which no parent turns: a layer that wants it to follow a barrel reads `JointWorld` and writes it.
 - **The query's base is the drawn place:** an entity that itself rides a socket is asked from where the socket puts it, not from where `Restore` left it.
-- **An override applies only over a clip the rig has.** A rig with no clip is in bind pose and stays there.
+- **An override applies only over a clip the rig has.** An animator that names no clip of the rig is in bind pose and stays there (an override on it is warned about once); a rig with no clips gets no animator, so it cannot be turned at all.
 - **No `skin_bench`** (HK1 is not built) and no `transform_bench` row: the cost was looked at with the scratch timing above.
 
 ## Not built

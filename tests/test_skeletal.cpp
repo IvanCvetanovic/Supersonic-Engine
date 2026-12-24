@@ -3118,6 +3118,41 @@ static void testAnOverrideIsResolvedByNameAndOneThatIsNoJointIsNamedOnce() {
     CHECK_MSG(posesEqualBits(t.pose(), plain), "with the component off the pose is the clip's again");
 }
 
+// An override lies over a clip. An animator naming no clip the rig has (a mistyped name; an empty one means the first) stays in bind pose, override
+// or not, and says so once for that name.
+static void testAnOverrideWithoutAClipSaysSoOnce() {
+    Turned t;
+    if (!t.rig) return;
+    const std::vector<glm::mat4> turnedByClip = t.pose();
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    const auto logged = [] {
+        size_t count = 0;
+        for (const auto& entry : Log::Snapshot())
+            if (entry.category == "AnimationSystem" && entry.message.find("turns nothing: it has no clip") != std::string::npos) ++count;
+        return count;
+    };
+    Log::Clear();
+    for (const char* clip : {"Nope", "Other"}) {
+        t.w.registry.get<AnimatorComponent>(t.character).clipName = clip;
+        t.override1("Upper", tip);
+        for (int i = 0; i < 3; ++i) {
+            const std::vector<glm::mat4> pose = t.pose();
+            for (const glm::mat4& joint : pose) CHECK_MSG(matNear(joint, glm::mat4(1.0f)), "bind pose, override or not");
+        }
+    }
+    CHECK_MSG(logged() == 2u, "said once for each name: " + std::to_string(logged()));
+    // No override, or an empty one, is nothing to say.
+    Log::Clear();
+    t.w.registry.get<AnimatorComponent>(t.character).clipName = "Third";
+    t.w.registry.get<JointOverrideComponent>(t.character) = JointOverrideComponent{};
+    t.pose();
+    t.w.registry.remove<JointOverrideComponent>(t.character);
+    t.pose();
+    CHECK_MSG(logged() == 0u, "nothing to say without an override: " + std::to_string(logged()));
+    t.w.registry.get<AnimatorComponent>(t.character).clipName = "Bend";
+    CHECK(posesNear(t.pose(), turnedByClip));
+}
+
 static void testAnOverrideIsNotStateAndIsNotSaved() {
     Turned t;
     if (!t.rig) return;
@@ -3245,6 +3280,7 @@ static void runTests() {
     testReplaceDropsTheClipsRotationAndWeightsBlend();
     testAnOverrideAppliesAfterTheCrossFadeAndTheSocketsAndBoundsFollow();
     testAnOverrideIsResolvedByNameAndOneThatIsNoJointIsNamedOnce();
+    testAnOverrideWithoutAClipSaysSoOnce();
     testAnOverrideIsNotStateAndIsNotSaved();
     clearReloadDir();
 }

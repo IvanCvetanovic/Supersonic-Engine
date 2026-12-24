@@ -2052,7 +2052,8 @@ struct JointOverride {
     float weight{1.0f};                          // 0 (or less) is as if it were not there, 1 (or more) is all of it
 };
 
-// What a layer turns a skinned entity's joints with. RUNTIME ONLY, on purpose: it is not in a scene, not in the state hash (it is written
+// What a layer turns a skinned entity's joints with. It lies over the clip the entity's animator plays, so an animator that names no clip the rig
+// has, and a rig with no clips (which gets no animator), turn nothing. RUNTIME ONLY, on purpose: it is not in a scene, not in the state hash (it is written
 // from the frame, not from a tick), and gone after a Stop or a load. A layer writes it in OnUpdate, which runs before the poses of the
 // same frame; AnimationSystem::EvaluatePoses applies it after the clip and its cross-fade and before anything reads the pose, so the
 // palette, the sockets and the render bounds follow. The first `count` entries apply, in order.

@@ -94,7 +94,7 @@ cards landing on the joined engine, newest group first.
 
 ### A layer can turn a joint over the clip (joint rotation overrides)    HK2 step 3, 24 December 2026
 Level:      Additive (Compile: the new component `JointOverrideComponent` and `JointOverride` in `core/Components.hpp`) and Data (nothing: it is in no scene)
-Changed:    A layer puts `JointOverrideComponent` on a skinned entity (up to 8 of {joint name, rotation, Additive or Replace, weight}, `count` of them read) and `AnimationSystem::EvaluatePoses`
+Changed:    A layer puts `JointOverrideComponent` on a skinned entity whose animator plays a clip the rig has (up to 8 of {joint name, rotation, Additive or Replace, weight}, `count` of them read; an animator that names no clip of the rig stays in bind pose and says so once, and a rig with no clips gets no animator and cannot be turned) and `AnimationSystem::EvaluatePoses`
             applies it to the pose after the clip and its cross-fade and before anything reads it, so the drawn mesh, the sockets on those joints and the render bounds follow. The rotation is
             in the joint's LOCAL space: Additive is the clip's rotation then this one (about the joint's own axes), Replace is this one instead of the clip's, weight 0 (or less, or not a number, or a
             zero rotation) is as if the entry were absent. A name the rig does not have is logged once and turns nothing. It applies only over a clip the rig has (a rig with no clip stays in
