@@ -25,6 +25,7 @@
 #include "renderer/MaterialSetLedger.hpp"
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/VulkanPipeline.hpp"
+#include "renderer/SceneLimits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1683,6 +1684,32 @@ static void testAMaterialSetHasFiveBindingsAndTheOverlayIsThird() {
     CHECK_EQ(VulkanPipeline::kStorageBuffersPerSceneSet, uint32_t{8});
 }
 
+// HK6 step 8: what set 0 asks of the fragment stage, read from the layout itself. The scene's depth is a sampled image with no sampler of its own, so
+// it is a fourteenth sampled image and no fourteenth sampler; both under the sixteen every device guarantees (renderer/SceneLimits.hpp).
+static void testTheSceneSetGivesTheDepthASampledImageAndNoSampler() {
+    for (const bool compact : {false, true}) {
+        uint32_t samplers = 0, sampledImages = 0;
+        bool depth = false;
+        for (const vk::DescriptorSetLayoutBinding& binding : VulkanPipeline::SceneSetLayoutBindings(compact)) {
+            if (binding.binding == VulkanPipeline::kSceneDepthBinding) {
+                depth = binding.descriptorType == vk::DescriptorType::eSampledImage && binding.descriptorCount == 1 &&
+                        binding.stageFlags == vk::ShaderStageFlags{vk::ShaderStageFlagBits::eFragment};
+            }
+            if (!(binding.stageFlags & vk::ShaderStageFlagBits::eFragment)) continue;
+            if (binding.descriptorType == vk::DescriptorType::eCombinedImageSampler) samplers += binding.descriptorCount;
+            if (binding.descriptorType == vk::DescriptorType::eCombinedImageSampler ||
+                binding.descriptorType == vk::DescriptorType::eSampledImage) {
+                sampledImages += binding.descriptorCount;
+            }
+        }
+        CHECK_MSG(depth, compact ? "compact set" : "full set");
+        CHECK_EQ(samplers + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSamplers);
+        CHECK_EQ(sampledImages + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSampledImages);
+    }
+    CHECK_EQ(kSceneFragmentSamplers, uint32_t{13});
+    CHECK_EQ(kSceneFragmentSampledImages, uint32_t{14});
+}
+
 // A game written before the gloss map asks for a sprite's set by four ids
 // (Magic Portals' --visit-levels does). Held at compile time, because the
 // registry cannot be built without a device: that call must still compile,
@@ -2409,6 +2436,7 @@ static void testABlendThisBuildDoesNotKnowMixes() {
 
 static void runTests() {
     testAMaterialSetHasFiveBindingsAndTheOverlayIsThird();
+    testTheSceneSetGivesTheDepthASampledImageAndNoSampler();
     testASlotWithNoTextureFallsBackToItsOwnNeutral();
     testAPremultipliedColourIsTakenWhole();
     testTheSwitchesTheSlotAndTheMaskShareAWordWithoutTouching();

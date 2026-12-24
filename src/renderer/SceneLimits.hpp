@@ -27,6 +27,13 @@ inline constexpr uint32_t kSceneFragmentOutputResources = kSceneFragmentStorageB
 inline constexpr uint32_t kCompactFragmentStorageBuffers = 4;
 inline constexpr uint32_t kCompactFragmentOutputResources = kCompactFragmentStorageBuffers + 1;
 
+// The fragment stage's samplers and sampled images, set 0 and set 1 together: Vulkan guarantees sixteen of each a stage. A combined image sampler is
+// one of both; the scene's depth (HK6, set 0 binding 14) is a sampled image with no sampler. VulkanPipeline.hpp holds these to the layouts.
+inline constexpr uint32_t kSceneFragmentSamplers = 13;
+inline constexpr uint32_t kSceneFragmentSampledImages = 14;
+static_assert(kSceneFragmentSamplers <= 16, "past the sixteen samplers a stage every device guarantees");
+static_assert(kSceneFragmentSampledImages <= 16, "past the sixteen sampled images a stage every device guarantees");
+
 // Empty when a GPU's two limits cover the scene layout (the compact one when
 // `compact`), else the words for the one that is short, to follow the GPU's name
 // in a message.

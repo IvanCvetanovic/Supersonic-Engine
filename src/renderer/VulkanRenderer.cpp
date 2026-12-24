@@ -566,9 +566,8 @@ bool VulkanRenderer::takeSceneDepthRequest(entt::registry& registry) {
     return wanted;
 }
 
-void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
-                                        const glm::mat4& viewProj, uint32_t width, uint32_t height) {
-    if (m_depthPrepass->NeedsImage(width, height)) {
+void VulkanRenderer::prepareSceneDepth(bool wanted, uint32_t width, uint32_t height) {
+    if (wanted && m_depthPrepass->NeedsImage(width, height)) {
         // The frame before this one may still be reading the old image.
         if (m_depthPrepass->HasImage()) {
             Profiler::DrainScope drain;
@@ -576,6 +575,34 @@ void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::r
         }
         m_depthPrepass->Build(width, height);
     }
+    // Zero for the stand-in, else the count of the image built: a view's handle may be recycled, its count is not.
+    const uint64_t read = wanted ? m_depthPrepass->Generation() : 0;
+    if (m_sceneDepthBound[m_currentFrame] != read) {
+        writeSceneDepthBinding(m_currentFrame, wanted ? m_depthPrepass->GetImageView() : m_depthPrepass->GetStandInView(), read);
+    }
+    m_sceneDepthExtent = m_sceneDepthBound[m_currentFrame] == 0 ? vk::Extent2D{1, 1}
+                                                                : vk::Extent2D{m_depthPrepass->Width(), m_depthPrepass->Height()};
+}
+
+// The write and the record of it are one step, so a caller cannot keep the record and lose the write.
+void VulkanRenderer::writeSceneDepthBinding(uint32_t frame, vk::ImageView view, uint64_t generation) {
+    vk::DescriptorImageInfo image{};
+    image.imageView = view;
+    image.imageLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    vk::WriteDescriptorSet write{};
+    write.dstSet = m_descriptorSets[frame];
+    write.dstBinding = VulkanPipeline::kSceneDepthBinding;
+    write.descriptorCount = 1;
+    write.descriptorType = vk::DescriptorType::eSampledImage;
+    write.pImageInfo = &image;
+    m_deviceRef.GetDevice().updateDescriptorSets(1, &write, 0, nullptr);
+    m_sceneDepthBound[frame] = generation;
+}
+
+void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
+                                        const glm::mat4& viewProj) {
+    const uint32_t width = m_depthPrepass->Width();
+    const uint32_t height = m_depthPrepass->Height();
     RenderSystem::GatherDepthPrepassDraws(registry, *m_meshRegistry, m_prepassDraws);
 
     vk::ClearValue farPlane{};
@@ -600,7 +627,7 @@ void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::r
     }
     DepthPrepass::RecordToShaderRead(commandBuffer, m_depthPrepass->GetImage());
     if (m_afterSceneDepthForTest) {
-        m_afterSceneDepthForTest(commandBuffer, m_depthPrepass->GetImage(), m_depthPrepass->Width(), m_depthPrepass->Height());
+        m_afterSceneDepthForTest(commandBuffer, m_depthPrepass->GetImage(), width, height);
     }
 }
 
@@ -1050,7 +1077,7 @@ void VulkanRenderer::createUniformBuffers() {
 }
 
 void VulkanRenderer::createDescriptorPool() {
-    std::array<vk::DescriptorPoolSize, 3> poolSizes{};
+    std::array<vk::DescriptorPoolSize, 4> poolSizes{};
     poolSizes[0].type = vk::DescriptorType::eUniformBuffer;
     poolSizes[0].descriptorCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
 
@@ -1074,6 +1101,10 @@ void VulkanRenderer::createDescriptorPool() {
     poolSizes[2].type = vk::DescriptorType::eStorageBuffer;
     poolSizes[2].descriptorCount =
         static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * VulkanPipeline::kStorageBuffersPerSceneSet;
+
+    // The scene's depth (binding 14): the one sampled image with no sampler.
+    poolSizes[3].type = vk::DescriptorType::eSampledImage;
+    poolSizes[3].descriptorCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * VulkanPipeline::kSampledImagesPerSceneSet;
 
     vk::DescriptorPoolCreateInfo poolInfo{};
     poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
@@ -1433,6 +1464,8 @@ void VulkanRenderer::createDescriptorSets() {
             declared.push_back(write);
         }
         m_deviceRef.GetDevice().updateDescriptorSets(declared, nullptr);
+        // Binding 14 is never left unwritten: the stand-in until a frame records the prepass.
+        writeSceneDepthBinding(static_cast<uint32_t>(i), m_depthPrepass->GetStandInView(), 0);
     }
     writeShadowDescriptors();
 
@@ -2179,6 +2212,11 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     vk::CommandBuffer cmd = m_commandBuffers[m_currentFrame];
     cmd.reset();
 
+    // Before any pass binds this frame's scene set: whether the frame records a depth prepass, and so what binding 14 reads. The fence was waited
+    // on, so the set is free to write.
+    const bool wantsSceneDepth = takeSceneDepthRequest(registry);
+    prepareSceneDepth(wantsSceneDepth, offscreen.GetWidth(), offscreen.GetHeight());
+
     // Every depth pass below reads this instead of the registry. Gathered
     // after the palettes, because a skinned caster carries the palette offset
     // this frame's gather just assigned it.
@@ -2411,8 +2449,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // The depth prepass, in a frame something asked for the scene's depth and in no other. Before the scene pass, in the same command buffer, so
     // that pass can read what it wrote; its time counts in the Scene row.
-    if (takeSceneDepthRequest(registry)) {
-        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view, offscreen.GetWidth(), offscreen.GetHeight());
+    if (wantsSceneDepth) {
+        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view);
     }
 
     // The scene pass and everything after it: bloom, composite, the editor's

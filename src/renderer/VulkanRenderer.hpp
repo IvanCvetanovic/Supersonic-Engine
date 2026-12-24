@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <array>
 #include <functional>
 #include <utility>
 #include <memory>
@@ -132,6 +133,8 @@ public:
     // A depth prepass of the opaque surfaces is recorded in a frame something asked for, and in no other. A game asks through the registry
     // (core/SceneDepthControl.hpp); this is the engine's own way to ask, and the same request: it is for the next frame DrawFrame records.
     void RequestSceneDepth() { m_sceneDepthRequested = true; }
+    // The size of what the last recorded frame's scene set binding 14 reads: 1x1 is the stand-in. No committed shader reads it yet.
+    vk::Extent2D GetSceneDepthExtent() const { return m_sceneDepthExtent; }
     // Test seam, not for a game: recorded after the prepass and before the scene pass, in the frame's command buffer, where a consumer would
     // read. The image is in eDepthStencilReadOnlyOptimal and must be left so.
     void SetAfterSceneDepthForTest(std::function<void(vk::CommandBuffer, vk::Image, uint32_t, uint32_t)> hook) {
@@ -308,8 +311,10 @@ private:
     void createGraphicsPipeline();
     // The depth prepass (HK6): whether this frame records one, taking the request, and the recording of it.
     bool takeSceneDepthRequest(entt::registry& registry);
+    void prepareSceneDepth(bool wanted, uint32_t width, uint32_t height);   // binding 14 of this frame's set
+    void writeSceneDepthBinding(uint32_t frame, vk::ImageView view, uint64_t generation);   // 0: the stand-in
     void recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
-                            const glm::mat4& viewProj, uint32_t width, uint32_t height);
+                            const glm::mat4& viewProj);
 
     void createUniformBuffers();
     void createDescriptorPool();
@@ -628,6 +633,10 @@ private:
     std::vector<RenderSystem::ShadowCaster> m_prepassDraws;
     std::function<void(vk::CommandBuffer, vk::Image, uint32_t, uint32_t)> m_afterSceneDepthForTest;
     bool m_sceneDepthRequested{false};
+    // What binding 14 of each frame's scene set holds (0: the stand-in, else the prepass image's count), and the size of what the last
+    // recorded frame's holds.
+    std::array<uint64_t, MAX_FRAMES_IN_FLIGHT> m_sceneDepthBound{};
+    vk::Extent2D m_sceneDepthExtent{1, 1};
 
     vk::CommandPool m_commandPool{nullptr};
     std::vector<vk::CommandBuffer> m_commandBuffers;

@@ -356,7 +356,7 @@ void VulkanPipeline::destroy() noexcept {
     }
 }
 
-void VulkanPipeline::createDescriptorSetLayout(bool compact) {
+std::vector<vk::DescriptorSetLayoutBinding> VulkanPipeline::SceneSetLayoutBindings(bool compact) {
     // ---- Set 0: per-frame scene data ----
     // binding 0: UBO with camera, lights and the cascade transforms.
     // binding 1: the cascaded shadow map array, sampled by the fragment stage.
@@ -490,8 +490,15 @@ void VulkanPipeline::createDescriptorSetLayout(bool compact) {
     shadow2DBinding.descriptorCount = 1;
     shadow2DBinding.stageFlags = vk::ShaderStageFlagBits::eFragment;
 
+    // The scene's depth (renderer/SceneDepth.hpp): a sampled image with no sampler, read with texelFetch. No committed shader reads it yet.
+    vk::DescriptorSetLayoutBinding sceneDepthBinding{};
+    sceneDepthBinding.binding = kSceneDepthBinding;
+    sceneDepthBinding.descriptorType = vk::DescriptorType::eSampledImage;
+    sceneDepthBinding.descriptorCount = kSampledImagesPerSceneSet;
+    sceneDepthBinding.stageFlags = vk::ShaderStageFlagBits::eFragment;
+
     std::vector<vk::DescriptorSetLayoutBinding> sceneBindings;
-    sceneBindings.reserve(14);
+    sceneBindings.reserve(15);
     for (const vk::DescriptorSetLayoutBinding& binding :
          {uboBinding, shadowBinding, paletteBinding, pointShadowBinding, spotShadowBinding}) {
         sceneBindings.push_back(binding);
@@ -501,9 +508,15 @@ void VulkanPipeline::createDescriptorSetLayout(bool compact) {
         for (const vk::DescriptorSetLayoutBinding& binding : clusterBindings) sceneBindings.push_back(binding);
     }
     for (const vk::DescriptorSetLayoutBinding& binding :
-         {environmentBindings[0], environmentBindings[1], uvTransformBinding, instanceBinding, light2DBinding, shadow2DBinding}) {
+         {environmentBindings[0], environmentBindings[1], uvTransformBinding, instanceBinding, light2DBinding, shadow2DBinding,
+          sceneDepthBinding}) {
         sceneBindings.push_back(binding);
     }
+    return sceneBindings;
+}
+
+void VulkanPipeline::createDescriptorSetLayout(bool compact) {
+    const std::vector<vk::DescriptorSetLayoutBinding> sceneBindings = SceneSetLayoutBindings(compact);
 
     // VulkanRenderer's pool is sized from kStorageBuffersPerSceneSet; a set that
     // declares more than the pool budgets fails only on drivers that enforce it.
@@ -520,12 +533,25 @@ void VulkanPipeline::createDescriptorSetLayout(bool compact) {
         throw std::logic_error("VulkanPipeline: the scene set gives the fragment stage " + std::to_string(fragmentStorageBuffers) +
                                " storage buffers but SceneLimits.hpp says " + std::to_string(fragmentExpected));
     }
-    // The pool is budgeted for the full set; the compact one declares three fewer.
-    const uint32_t declared = compact ? kStorageBuffersPerSceneSet - static_cast<uint32_t>(clusterBindings.size()) : kStorageBuffersPerSceneSet;
+    // The pool is budgeted for the full set; the compact one declares three fewer (the clustered lights).
+    const uint32_t declared = compact ? kStorageBuffersPerSceneSet - 3u : kStorageBuffersPerSceneSet;
     if (storageBuffers != declared) {
         throw std::logic_error("VulkanPipeline: the scene set declares " + std::to_string(storageBuffers) +
                                " storage buffers but kStorageBuffersPerSceneSet is " +
                                std::to_string(kStorageBuffersPerSceneSet));
+    }
+
+    // The pool is budgeted from these two numbers too.
+    uint32_t samplers = 0;
+    uint32_t sampledImages = 0;
+    for (const vk::DescriptorSetLayoutBinding& binding : sceneBindings) {
+        if (binding.descriptorType == vk::DescriptorType::eCombinedImageSampler) samplers += binding.descriptorCount;
+        if (binding.descriptorType == vk::DescriptorType::eSampledImage) sampledImages += binding.descriptorCount;
+    }
+    if (samplers != kSamplersPerSceneSet || sampledImages != kSampledImagesPerSceneSet) {
+        throw std::logic_error("VulkanPipeline: the scene set declares " + std::to_string(samplers) + " samplers and " +
+                               std::to_string(sampledImages) + " sampled images but says " + std::to_string(kSamplersPerSceneSet) +
+                               " and " + std::to_string(kSampledImagesPerSceneSet));
     }
 
     vk::DescriptorSetLayoutCreateInfo sceneInfo{};

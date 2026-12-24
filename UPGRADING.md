@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK6, step 8: the scene set gains binding 14, the scene depth as a sampled image with no sampler (additive)    HK6 step 8, 24 December 2026
+Level:      Compile (new `VulkanPipeline::kSceneDepthBinding`, `kSampledImagesPerSceneSet` and `SceneSetLayoutBindings`; new `kSceneFragmentSamplers` and `kSceneFragmentSampledImages` in `renderer/SceneLimits.hpp`; new `VulkanRenderer::GetSceneDepthExtent`) and Behaviour (the `Limits:` log line now ends its per-stage counts with what the scene stage uses of the last two).
+Changed:    Set 0, full and compact, declares one more binding, 14, a fragment-stage sampled image: the depth prepass's image in a frame that records it, else a 1x1 image holding 1.0. The fragment stage now asks for 14 sampled images (13 samplers, as before), under the 16 a stage every device guarantees. No committed shader reads the binding yet.
+Affects:    A game with its own scene shader that declares set 0 keeps working: a shader need not declare a binding it does not read. A game that builds its own `vk::DescriptorSet` for the engine's scene set layout must write binding 14 too if its shader reads it, and its pool needs one sampled image for each such set.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     do not ask.
+Verified:   `test_materials` (the layout of both sets and the two counts), `test_device` (the GPU's two limits against them), `test_gpupass` (what binding 14 reads with and without a request, after a resize, on both frames in flight), the same with the Khronos validation layer and synchronization validation; `tools/fixtures.py diff` against the tree before the wave shows 0 differing pixels.
+
 ### HK6, step 7: a depth prepass, recorded only when something asks for the scene's depth (additive)    HK6 step 7, 24 December 2026
 Level:      Compile (new `SceneDepthControl` in the registry context, `VulkanRenderer::RequestSceneDepth`, `RenderSystem::Stats::depthPrepassDraws`, `RenderSystem::GatherDepthPrepassDraws` and `RenderDepthPrepass`; new headers `core/SceneDepthControl.hpp`, `renderer/SceneDepth.hpp` and `renderer/DepthPrepass.hpp`).
 Changed:    In a frame something asked for the scene's depth, a one-sample depth image at the render target's size is written before the scene pass by the opaque surfaces (not by blended or cut-out ones), and left for a fragment shader to read. No shader reads it yet. A new `[Counts]` row, `Depth prepass draws`, appears only in a run that recorded one; the editor's GPU timers count its time in the Scene row.

@@ -38,6 +38,7 @@
 #include "renderer/VulkanBuffer.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanPipeline.hpp"
+#include "renderer/SceneLimits.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -50,6 +51,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -1404,6 +1406,16 @@ static void testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(D
     fs::remove_all(folder, ec);
 }
 
+// HK6 step 8: the scene stage's samplers and sampled images against what this GPU allows, printed so the next consumer of a binding sees the margin.
+static void testTheSceneStagesBudgetFitsThisGpu(DeviceFixture& f) {
+    const vk::PhysicalDeviceLimits limits = f.device->GetPhysicalDevice().getProperties().limits;
+    std::cout << "test_device: the scene stage uses " << kSceneFragmentSampledImages << " sampled images of "
+              << limits.maxPerStageDescriptorSampledImages << " a stage and " << kSceneFragmentSamplers << " samplers of "
+              << limits.maxPerStageDescriptorSamplers << std::endl;
+    CHECK(limits.maxPerStageDescriptorSampledImages >= kSceneFragmentSampledImages);
+    CHECK(limits.maxPerStageDescriptorSamplers >= kSceneFragmentSamplers);
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -1412,6 +1424,7 @@ int main() {
     // The control mode runs instead of the suite, because its whole point is an error the suite must never report.
     if (Supersonic::test::EnvironmentFlag("SUPERSONIC_TEST_SYNC_HAZARD")) return runTheSynchronizationHazardControl(*fixture);
 
+    testTheSceneStagesBudgetFitsThisGpu(*fixture);
     testAnUploadedImageReadsBackWhatWasUploaded(*fixture);
     testAMipChainEndsInTheAverageOfWhatItWasBuiltFrom(*fixture);
     testAReplacedTextureLeavesTheTableTheSizeItWas(*fixture);

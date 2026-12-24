@@ -2991,6 +2991,7 @@ void testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(DeviceFixture& f) {
         const int before = copy.records;
         h.Render(camera);
         CHECK_MSG(renderer.GetRenderStats().depthPrepassDraws == 0 && copy.records == before, name + ": nothing asked, nothing recorded");
+        CHECK_MSG(renderer.GetSceneDepthExtent() == vk::Extent2D(1, 1), name + ": and binding 14 reads the stand-in");
         const ImageF without = h.SceneHdr();
 
         renderer.RequestSceneDepth();
@@ -2998,6 +2999,7 @@ void testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(DeviceFixture& f) {
         CHECK_MSG(renderer.GetRenderStats().depthPrepassDraws == 2, name + ": the plane and the quad in front of it, not the blended or cut-out one, counted " +
                                                                        std::to_string(renderer.GetRenderStats().depthPrepassDraws));
         CHECK_MSG(copy.records == before + 1, name + ": the prepass was recorded once");
+        CHECK_MSG(renderer.GetSceneDepthExtent() == vk::Extent2D(kSize, kSize), name + ": binding 14 reads the image the prepass wrote");
         const ImageF with = h.SceneHdr();
         CHECK_MSG(without.data == with.data, name + ": the scene picture is the same, bit for bit");
 
@@ -3032,6 +3034,11 @@ void testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(DeviceFixture& f) {
     h.Render(sceneCamera());
     CHECK(renderer.GetRenderStats().depthPrepassDraws == 0 && copy.records == after);
     h.Registry().ctx().erase<SceneDepthControl*>();
+    // Both frames in flight go back to the stand-in, one after the other.
+    for (int i = 0; i < 2; ++i) {
+        h.Render(sceneCamera());
+        CHECK(renderer.GetSceneDepthExtent() == vk::Extent2D(1, 1));
+    }
 
     // A target of another size: the image is made again at it.
     h.Offscreen().RequestResize(96, 48);
@@ -3042,6 +3049,7 @@ void testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(DeviceFixture& f) {
     renderer.RequestSceneDepth();
     h.Render(wide);
     CHECK(copy.width == 96 && copy.height == 48);
+    CHECK(renderer.GetSceneDepthExtent() == vk::Extent2D(96, 48));
     if (copy.width == 96 && copy.height == 48) {
         const std::vector<float> depth = copy.Read();
         const Projected centre = projectTo(wide, at.plane, 96, 48);
