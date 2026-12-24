@@ -204,7 +204,7 @@ Verified:   `test_gameruntime` (the latch and the cap), `test_savegame` (the thr
 
 ### HK5, step 3: the lamps' shadow maps can have a size of their own (`GameManifest::lampShadowMapResolution`, `GameRuntime::ResolveShadowMapSizes`, `ShadowMapSizes`; additive)    HK5 step 3, 24 December 2026
 Level:      Compile (a new `GameManifest` member at the end, a new `VulkanRenderer` constructor taking `ShadowMapSizes`; the `uint32_t` form is unchanged).
-Changed:    `shadowMapResolution` keeps its meaning (0 the engine's 2048/1024/1024, N every map at N); the new `lampShadowMapResolution` sizes the point lamps' cube faces and the spot lamps' maps alone (0 follows the first). A run that states a size other than the default logs it; the default logs what it did. `VulkanRenderer(..., uint32_t, ...)` now clamps to 16..4096 as `ResolveShadowMapResolution` always did.
+Changed:    `shadowMapResolution` keeps its meaning (0 the engine's 2048/1024/1024, N every map at N); the new `lampShadowMapResolution` sizes the point lamps' cube faces and the spot lamps' maps alone (0 follows the first). A run that states a size other than the default logs it, with what the maps cost (`Shadow maps at NxN (M MiB).` when all three are one number; that line no longer says the game casts no shadow); the default logs what it did. `VulkanRenderer(..., uint32_t, ...)` now clamps to 16..4096 as `ResolveShadowMapResolution` always did.
 Affects:    Nothing that does not set it. Neither Penumbra nor Magic Portals is on this machine.
 To do:      Nothing. A game with a crisp sun and soft lamps sets `shadowMapResolution = 2048` and `lampShadowMapResolution = 512` (94 MiB instead of 120).
 Fallout:    None at the defaults.

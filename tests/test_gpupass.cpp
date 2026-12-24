@@ -2214,7 +2214,12 @@ void testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(DeviceFixture& f
 void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
     if (f.device->UsesCompactSceneSet()) return;   // no lit surface
     const ShadowMapSizes small{64, 64, 64};
+    // A launch at a stated size says the size, and claims nothing about what the game casts: --shadow-maps 4096 states a size too.
+    std::ostringstream launch;
+    std::streambuf* const beforeLaunch = std::cout.rdbuf(launch.rdbuf());
     FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+    std::cout.rdbuf(beforeLaunch);
+    CHECK_MSG(launch.str().find("Shadow maps at 64x64") != std::string::npos && launch.str().find("casts no shadow") == std::string::npos, launch.str());
     VulkanRenderer& renderer = h.Renderer();
 
     // The images at these sides: the sun's, the point lamps' cubes and the spot lamps' array.

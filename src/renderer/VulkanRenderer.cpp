@@ -74,15 +74,15 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
     createSyncObjects();
 
     m_meshRegistry = std::make_unique<MeshRegistry>(m_deviceRef, m_commandPool);
-    // Nothing is said for the default sizes: a run that states none prints what it always printed.
+    // Nothing is said for the default sizes: a run that states none prints what it always printed. A stated size says what it costs and nothing about what the game
+    // casts: a phone game states small maps because it casts none, and --shadow-maps states large ones to measure them.
     if (!(shadowSizes == ShadowMapSizes{})) {
+        const uint64_t mib = ShadowSettings::MemoryBytes(shadowSizes, ShadowSettings::ClampBudget(shadowBudget)) / (1024 * 1024);
         if (shadowSizes.sun == shadowSizes.point && shadowSizes.sun == shadowSizes.spot) {
-            SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps at " << shadowSizes.sun << "x" << shadowSizes.sun
-                                                  << " (the game asked for small ones: it casts no shadow).";
+            SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps at " << shadowSizes.sun << "x" << shadowSizes.sun << " (" << mib << " MiB).";
         } else {
             SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps: the sun's " << shadowSizes.sun << ", point lamps' " << shadowSizes.point
-                                                  << ", spot lamps' " << shadowSizes.spot << " ("
-                                                  << ShadowSettings::MemoryBytes(shadowSizes, ShadowSettings::ClampBudget(shadowBudget)) / (1024 * 1024) << " MiB).";
+                                                  << ", spot lamps' " << shadowSizes.spot << " (" << mib << " MiB).";
         }
     }
     m_launchShadowSizes = shadowSizes;
