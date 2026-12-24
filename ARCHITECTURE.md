@@ -6273,8 +6273,9 @@ device that stalls. By design: nothing may be lip-synced to the ledger, and noth
 **Streaming (HK19).** A long track need not be decoded whole. `AudioPlayParams::stream` (or `AudioClipInfo::Declare(name, true)`, which also has the
 ledger measure the name from its headers) makes `AudioEngine::Play` read an Ogg, MP3 or FLAC a piece at a time (`core/AudioStream.hpp`): the file stays
 in memory compressed, and a ring holds two seconds of it decoded, 4,096 frames at a time, in PLAY ORDER, a loop unrolled into it. The decoder calls are
-the whole decode's, so at pitch 1 a stream voice gives the whole clip's samples exactly; at any other pitch only a loop's seam differs (a stream
-interpolates its last frame toward the loop's first). Loop points of a stream are whole frames. A .wav, a name already held whole and a file whose length
+the whole decode's, so at pitch 1, with loop points on whole frames, a stream voice gives the whole clip's samples exactly; at any other pitch only a
+loop's seam differs (a stream interpolates its last frame toward the loop's first). Loop points of a stream are whole frames: one set in seconds is
+rounded to the nearest, where a whole clip keeps the fraction, so a loop point between two frames gives other samples from the first wrap on. A .wav, a name already held whole and a file whose length
 cannot be settled are played whole, the last saying so in the log. An MP3 stream is dr_mp3's on every platform, Windows included, where a whole MP3 is
 Media Foundation's. A streamed track is not in the clip cache: `HasClip`, `UnloadClip` and `AudioStats::clipCount` do not see it.
 An MP3 is moved by decoding forward to the frame (from the start when going back), which costs about a quarter of a second five minutes in: a `Play`

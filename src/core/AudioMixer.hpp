@@ -203,9 +203,9 @@ public:
     // ---- STREAM VOICES (card HK19) --------------------------------------------------------------------------------
     //
     // A voice that reads a track a piece at a time (core/AudioStream.hpp) instead of a clip. It is a voice like any other: every call above means
-    // for it what it means for a clip. Its loop points are whole frames; its samples are the whole clip's, except that at a pitch that is not 1
-    // the last frame of a loop interpolates toward the loop's first. Moving it, or changing what it loops, throws away what was decoded and waits
-    // for the refill.
+    // for it what it means for a clip. Its loop points are whole frames (one between two is rounded, which a clip's is not). With whole ones its
+    // samples are the whole clip's, except that at a pitch that is not 1 the last frame of a loop interpolates toward the loop's first. Moving it,
+    // or changing what it loops, throws away what was decoded and waits for the refill.
     //
     // A BLOCK THAT FINDS NOTHING DECODED is silent for that voice, which holds its place (and its fades) until there is, and is counted
     // (AudioStats::streamUnderruns), the refill after a play or a move excepted. The audio thread never waits.
