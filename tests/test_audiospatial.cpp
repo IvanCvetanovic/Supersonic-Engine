@@ -1761,6 +1761,66 @@ static void testPumpingIsForTheHeadlessEngineOnly() {
     CHECK_EQ(headlessEngine.HeadlessFramesPumped(), uint64_t{56});
 }
 
+// ---- MUFFLING (HK18) -------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A square at half the sample rate, the sound a low-pass takes out most: 16-bit mono.
+AudioClip buzzClip(size_t frames) {
+    AudioClip clip;
+    clip.channels = 1;
+    clip.sampleRate = 48000;
+    clip.bitsPerSample = 16;
+    clip.pcm.resize(frames * sizeof(int16_t));
+    for (size_t i = 0; i < frames; ++i) {
+        const int16_t v = i % 2 == 0 ? int16_t{16000} : int16_t{-16000};
+        std::memcpy(clip.pcm.data() + i * sizeof(int16_t), &v, sizeof(v));
+    }
+    return clip;
+}
+
+std::vector<float> pumpStereo(AudioEngine& engine, size_t frames) {
+    std::vector<float> out(frames * 2);
+    engine.PumpHeadless(frames, out.data());
+    return out;
+}
+
+double rmsOf(const std::vector<float>& samples) {
+    double sum = 0.0;
+    for (const float v : samples) sum += static_cast<double>(v) * v;
+    return samples.empty() ? 0.0 : std::sqrt(sum / static_cast<double>(samples.size()));
+}
+
+} // namespace
+
+static void testAVoiceIsMuffledThroughTheEngine() {
+    AudioEngine engine(headless());
+    AudioEngine reference(headless());
+    CHECK(engine.AddClip("generated:buzz", buzzClip(48000)) != nullptr);
+    CHECK(reference.AddClip("generated:buzz", buzzClip(48000)) != nullptr);
+    AudioPlayParams params = loopParams();
+    reference.Play("generated:buzz", params);
+    params.lowPassHz = 400.0f;
+    const auto voice = engine.Play("generated:buzz", params);
+    const auto both = [&](size_t frames) { return std::make_pair(pumpStereo(engine, frames), pumpStereo(reference, frames)); };
+    both(200);   // past the decay from the sample the filter started at
+    auto [muffled, dry] = both(1000);
+    CHECK_MSG(rmsOf(muffled) < 0.1 * rmsOf(dry), "from the first block: " + std::to_string(rmsOf(muffled)) + " against " + std::to_string(rmsOf(dry)));
+    // Opened again, it is the dry voice once the ramp has landed.
+    engine.SetVoiceLowPass(voice, 0.0f);
+    both(128);
+    auto [opened, again] = both(200);
+    CHECK_MSG(opened == again, "a cutoff of 0 opens the voice");
+    // And closed again (the engine remembers what the voice was last told, and must not take this for no change).
+    engine.SetVoiceLowPass(voice, 400.0f);
+    both(128);
+    CHECK_MSG(rmsOf(pumpStereo(engine, 500)) < 0.1 * rmsOf(pumpStereo(reference, 500)), "and closes it again");
+    engine.SetVoiceLowPass(voice, std::nanf(""));
+    engine.SetVoiceLowPass(AudioEngine::kInvalidVoice, 100.0f);
+    both(128);
+    CHECK_MSG(rmsOf(pumpStereo(engine, 500)) < 0.1 * rmsOf(pumpStereo(reference, 500)), "a NaN and no voice change nothing");
+}
+
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
     testPlayParamsStartAVoiceWithItsPanAndGroup();
@@ -1803,6 +1863,7 @@ static void runTests() {
     testTheEnginesLimiterTurnsDownWhatWouldBeCut();
     testPumpingIsForTheHeadlessEngineOnly();
     testTheLegacyPlayStartsAVoiceAtItsPitch();
+    testAVoiceIsMuffledThroughTheEngine();
 }
 
 TEST_MAIN("test_audiospatial", 319)

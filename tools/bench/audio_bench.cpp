@@ -5,7 +5,8 @@
 // Prints, for each scene, the milliseconds spent per second of audio and an FNV-1a checksum of the float output. The clips are
 // generated here from integers, so every machine builds the same ones. `default` is the mix as every game has it (no duck rule, the limiter off); its
 // checksum is held by `tools/check.sh bench` (tools/verify-bench-checksums.sh --suite audio), because no feature of the mixer may move it.
-// `limiter` and `duck` are the same voices with the new stage on: printed for their cost, pinned nowhere.
+// `limiter`, `duck` and `lowpass` (card HK18: every one of the 64 voices muffled, each at a cutoff of its own) are the same voices with the new
+// stage on: printed for their cost, pinned nowhere.
 // Then the `decode` rows (card HK19): what a whole decode of each fixture format costs and how much memory it takes, and the same for every
 // --decode file, which is how the owner measures the tracks of their own game. A file that will not decode is said and is not a failure.
 // A timing has no pass or fail and nothing fails here on one.
@@ -52,7 +53,7 @@ AudioClip makeClip(int index) {
     return clip;
 }
 
-enum class Scene { Default, Limiter, Duck };
+enum class Scene { Default, Limiter, Duck, LowPass };
 
 struct Result {
     double msPerSecond{0.0};
@@ -83,6 +84,7 @@ Result run(const std::vector<AudioClip>& clips, Scene scene, int seconds) {
         params.pitch = 0.7f + 0.05f * static_cast<float>(pitchStep);
         params.pan = -1.0f + 0.25f * static_cast<float>(panStep);
         params.group = static_cast<uint8_t>(i % 5 == 0 ? AudioGroups::Voice : AudioGroups::Sfx);
+        if (scene == Scene::LowPass) params.lowPassHz = 300.0f + 150.0f * static_cast<float>(i % 17);
         mixer.Add(clips[static_cast<size_t>(i % kClips)], params);
     }
     std::vector<float> block(kBlock * 2);
@@ -161,6 +163,7 @@ int main(int argc, char** argv) {
     report("default", Scene::Default);
     report("limiter", Scene::Limiter);
     report("duck", Scene::Duck);
+    report("lowpass", Scene::LowPass);
     decodeFixture("mono.wav", AudioFixtures::kMono16Wav, sizeof(AudioFixtures::kMono16Wav));
     decodeFixture("loop.ogg", AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg));
     decodeFixture("stereo.mp3", Mp3Fixtures::kStereo44k, sizeof(Mp3Fixtures::kStereo44k));

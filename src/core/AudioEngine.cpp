@@ -1062,6 +1062,14 @@ void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, f
     m_mixer->SetParameters(voice, volume, pitch, pan);
 }
 
+void AudioEngine::SetVoiceLowPass(VoiceId voice, float hz) {
+    if (!m_available || std::isnan(hz)) return;
+    const auto it = m_voicePaths.find(voice);
+    if (it == m_voicePaths.end() || it->second.lowPassHz == hz) return;
+    m_mixer->SetVoiceLowPass(voice, hz);
+    it->second.lowPassHz = hz;
+}
+
 void AudioEngine::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority) {
     if (!m_available) return;
     // A voice the engine does not hold (stopped, reaped, taken by the cap, or never started) is nothing to edit; the
@@ -1191,7 +1199,7 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayP
     if (id != kInvalidVoice) {
         // What the mixer made of the request: a group that is not one of the sixteen slots is Sfx (AudioMixer::Add).
         m_voicePaths.emplace(id, VoiceRecord{path, params.loop, params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx,
-                                             params.priority});
+                                             params.priority, numberOr(params.lowPassHz, 0.0f)});
     }
     return id;
 }

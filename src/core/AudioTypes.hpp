@@ -54,7 +54,19 @@ struct AudioPlayParams {
     // holds whole, a .wav, or a file whose length the headers cannot settle is played whole. A name declared with AudioClipInfo::Declare streams
     // without this. The mixer's own Add ignores it.
     bool stream{false};
+
+    // MUFFLING (HK18). A one-pole low-pass on this voice, at a cutoff in OUTPUT hertz (the pitch of the voice does not move it); 0, the default,
+    // is no filter, and the voice is the one it always was, sample for sample. See AudioLowPass and AudioMixer::SetVoiceLowPass.
+    float lowPassHz{0.0f};
 };
+
+// THE LOW-PASS (card HK18). The mixer clamps a cutoff to kMinHz; at or above kMaxFraction of the output rate, and at or below 0, the filter is
+// off. kOpenHz is where a distance rule (AudioSourceComponent::lowPassAtMaxHz) starts to close from: the top of hearing.
+namespace AudioLowPass {
+constexpr float kMinHz = 20.0f;
+constexpr double kMaxFraction = 0.45;
+constexpr float kOpenHz = 20000.0f;
+} // namespace AudioLowPass
 
 // The shape of a fade (AudioMixer::FadeTo, StopWithFade). Linear is a straight line in amplitude. EqualPower keeps the
 // POWER of the fade a straight line: a fade up follows the square root of the fade's progress and a fade down the

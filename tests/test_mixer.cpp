@@ -2988,6 +2988,323 @@ static void testTheLimiterSettingsAreClampedAndANaNRefused() {
     CHECK(out[9] == 1.0f && out[10] == 0.25f);
 }
 
+// ---- THE PER-VOICE LOW-PASS (HK18) ----------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+// The one-pole's coefficient at `hz` on a 48 kHz output, worked out here from the header's formula and not asked of the mixer.
+float lowPassA(double hz) { return static_cast<float>(1.0 - std::exp(-kTwoPi * hz / 48000.0)); }
+
+// A mono mixer's only voice, at the defaults, is heard as its filtered sample: volume 1, no pan and every gain 1.0.
+AudioPlayParams muffled(float hz, bool loop = false) {
+    AudioPlayParams params;
+    params.loop = loop;
+    params.lowPassHz = hz;
+    return params;
+}
+
+// A repeatable noise in [-1, 1) from a linear congruential generator (no libm, no <random>): content that changes every frame, so that a
+// filter state carried where it should not be shows.
+std::vector<float> noise(size_t frames) {
+    std::vector<float> samples(frames);
+    uint32_t state = 12345u;
+    for (float& sample : samples) {
+        state = state * 1664525u + 1013904223u;
+        sample = static_cast<float>(static_cast<int32_t>(state >> 16) - 32768) / 32768.0f;
+    }
+    return samples;
+}
+
+AudioClip stereoClip(const std::vector<float>& left, const std::vector<float>& right) {
+    std::vector<float> both;
+    for (size_t i = 0; i < left.size(); ++i) {
+        both.push_back(left[i]);
+        both.push_back(right[i]);
+    }
+    AudioClip clip = floatClip(both);
+    clip.channels = 2;
+    return clip;
+}
+
+} // namespace
+
+static void testTheLowPassAnswersAStepAsAOnePoleDoes() {
+    // Silence for one frame (the filter is entered with its state at that sample) and then 1 for ever.
+    std::vector<float> samples(3000, 1.0f);
+    samples[0] = 0.0f;
+    const AudioClip step = floatClip(samples);
+    for (const float hz : {500.0f, 1000.0f, 5000.0f}) {
+        AudioMixer mixer(48000, 1);
+        mixer.Add(step, muffled(hz));
+        const std::vector<float> out = render(mixer, 2001, {512, 1, 77}, 1);
+        const double a = lowPassA(hz);
+        CHECK_EQ(out[0], 0.0f);
+        double worst = 0.0;
+        for (size_t n = 0; n < 2000; ++n) {
+            const double want = 1.0 - std::pow(1.0 - a, static_cast<double>(n + 1));
+            worst = std::max(worst, std::abs(static_cast<double>(out[n + 1]) - want));
+        }
+        CHECK_MSG(worst < 1e-6, std::to_string(hz) + " Hz: the step response is 1 - (1 - a)^(n + 1), off by " + std::to_string(worst));
+    }
+    // What does not move passes untouched: DC, from the first frame.
+    const AudioClip level = floatClip(std::vector<float>(1000, 0.5f));
+    AudioMixer flat(48000, 1);
+    flat.Add(level, muffled(300.0f));
+    CHECK_MSG(sameBits(render(flat, 1000, {64, 300}, 1), std::vector<float>(1000, 0.5f)), "a level passes exactly, from the first frame");
+}
+
+static void testTheLowPassAttenuatesAToneByItsOwnResponse() {
+    const float hz = 1000.0f;
+    const double a = lowPassA(hz);
+    // Whole periods of 100, 40 and 10 frames (480, 1200 and 4800 Hz), measured over the last 1000 frames.
+    for (const int period : {100, 40, 10}) {
+        const double w = kTwoPi / period;
+        std::vector<float> samples(3000);
+        for (size_t i = 0; i < samples.size(); ++i) samples[i] = static_cast<float>(0.8 * std::sin(w * static_cast<double>(i)));
+        const AudioClip tone = floatClip(samples);
+        AudioMixer mixer(48000, 1);
+        mixer.Add(tone, muffled(hz));
+        const std::vector<float> out = render(mixer, 3000, {256, 61}, 1);
+        double re = 0.0, im = 0.0;
+        for (size_t n = 2000; n < 3000; ++n) {
+            re += out[n] * std::cos(w * static_cast<double>(n));
+            im += out[n] * std::sin(w * static_cast<double>(n));
+        }
+        const double got = 2.0 * std::hypot(re, im) / 1000.0 / 0.8;
+        const double want = a / std::sqrt(1.0 - 2.0 * (1.0 - a) * std::cos(w) + (1.0 - a) * (1.0 - a));
+        CHECK_MSG(std::abs(got - want) < 1e-3, "period " + std::to_string(period) + ": a gain of " + std::to_string(got) + ", not " +
+                                                   std::to_string(want));
+    }
+}
+
+static void testTheCutoffIsInOutputHertzWhateverThePitch() {
+    std::vector<float> samples(3000, 1.0f);
+    samples[0] = 0.0f;
+    const AudioClip step = floatClip(samples);
+    const AudioClip fast = floatClip(samples, 96000);   // stepped through at 2 frames a frame, like a pitch of 2
+    AudioMixer unmoved(48000, 1);
+    unmoved.Add(step, muffled(700.0f));
+    const std::vector<float> reference = render(unmoved, 1000, {100}, 1);
+    AudioPlayParams quick = muffled(700.0f);
+    quick.pitch = 2.0f;
+    AudioMixer bent(48000, 1);
+    bent.Add(step, quick);
+    CHECK_MSG(sameBits(render(bent, 1000, {100}, 1), reference), "a pitch of 2 does not move the cutoff");
+    AudioMixer resampled(48000, 1);
+    resampled.Add(fast, muffled(700.0f));
+    CHECK_MSG(sameBits(render(resampled, 1000, {100}, 1), reference), "nor does the clip's own rate");
+}
+
+static void testEachOutputChannelHasItsOwnState() {
+    const std::vector<float> busy = noise(2000);
+    const AudioClip left = stereoClip(busy, std::vector<float>(busy.size(), 0.0f));
+    AudioMixer mixer(48000, 2);
+    mixer.Add(left, muffled(1500.0f));
+    const std::vector<float> out = render(mixer, 1000, {128, 33}, 2);
+    bool rightSilent = true, leftHeard = false;
+    for (size_t i = 0; i < 1000; ++i) {
+        if (out[2 * i] != 0.0f) leftHeard = true;
+        if (out[2 * i + 1] != 0.0f) rightSilent = false;
+    }
+    CHECK_MSG(leftHeard && rightSilent, "a sound on one side only stays on one side: the two channels share no state");
+}
+
+// A retarget moves the coefficient in a straight line over kRampFrames frames, from where it is, and nothing steps. The reference below is a
+// second, plainer filter.
+static void testANewCutoffIsRampedAndNothingSteps() {
+    std::vector<float> samples(2000);
+    for (size_t i = 0; i < samples.size(); ++i) samples[i] = static_cast<float>(0.8 * std::sin(kTwoPi * 500.0 * static_cast<double>(i) / 48000.0));
+    const AudioClip tone = floatClip(samples);
+    AudioMixer mixer(48000, 1);
+    const AudioMixer::VoiceId voice = mixer.Add(tone, muffled(4000.0f));
+    std::vector<float> out = render(mixer, 1000, {300, 7}, 1);
+    mixer.SetVoiceLowPass(voice, 300.0f);
+    const std::vector<float> after = render(mixer, 1000, {77, 500}, 1);
+    out.insert(out.end(), after.begin(), after.end());
+
+    const float a0 = lowPassA(4000.0), a1 = lowPassA(300.0);
+    float z = samples[0];
+    double worst = 0.0;
+    bool stepped = false;
+    for (size_t n = 0; n < 2000; ++n) {
+        float a = a0;
+        if (n >= 1000) {
+            const size_t p = n - 1000;
+            a = p >= AudioMixer::kRampFrames ? a1 : a0 + (a1 - a0) * (static_cast<float>(p) * (1.0f / 128.0f));
+        }
+        z += a * (samples[n] - z);
+        worst = std::max(worst, std::abs(static_cast<double>(out[n]) - z));
+        // The bound a one-pole keeps: no output step is longer than a times the whole swing of the input.
+        if (n > 0 && std::abs(out[n] - out[n - 1]) > a * 1.6f + 1e-6f) stepped = true;
+    }
+    CHECK_MSG(worst < 1e-6, "the coefficient moves linearly over 128 frames: off by " + std::to_string(worst));
+    CHECK_MSG(!stepped, "no output step exceeds what the coefficient allows");
+}
+
+static void testAVoiceNobodyMuffledChangesNoBit() {
+    // 1.0 and 1e-8 by turns: a filter run at its "off" coefficient of 1 would work out 1e-8 - 1.0 = -1.0 and lose the small one.
+    std::vector<float> samples(1500);
+    for (size_t i = 0; i < samples.size(); ++i) samples[i] = i % 2 == 0 ? 1.0f : 1e-8f;
+    const AudioClip awkward = floatClip(samples);
+    const auto exact = [&](const AudioPlayParams& params, const std::string& what) {
+        AudioMixer mixer(48000, 1);
+        mixer.Add(awkward, params);
+        const std::vector<float> out = render(mixer, 1000, {129, 4}, 1);
+        bool same = true;
+        for (size_t i = 0; i < 1000; ++i) same = same && out[i] == samples[i];
+        CHECK_MSG(same, what + ": every sample is the clip's");
+    };
+    exact(AudioPlayParams{}, "no cutoff");
+    exact(muffled(0.0f), "a cutoff of 0");
+    exact(muffled(-5.0f), "a negative cutoff");
+    exact(muffled(std::numeric_limits<float>::quiet_NaN()), "a NaN cutoff");
+    exact(muffled(0.45f * 48000.0f), "a cutoff at 0.45 of the rate");
+    exact(muffled(30000.0f), "a cutoff past the rate");
+
+    // A voice that was muffled and is opened again: once the coefficient has landed, the filter is not run at all.
+    AudioMixer mixer(48000, 1);
+    const AudioMixer::VoiceId voice = mixer.Add(awkward, muffled(1000.0f));
+    render(mixer, 300, {100}, 1);
+    mixer.SetVoiceLowPass(voice, 0.0f);
+    render(mixer, AudioMixer::kRampFrames, {128}, 1);
+    const std::vector<float> opened = render(mixer, 500, {64}, 1);
+    bool same = true;
+    for (size_t i = 0; i < opened.size(); ++i) same = same && opened[i] == samples[300 + AudioMixer::kRampFrames + i];
+    CHECK_MSG(same, "after the ramp that opened it, the voice is the clip again");
+}
+
+static void testTheCutoffIsClampedAndANaNChangesNothing() {
+    const AudioClip busy = floatClip(noise(600));
+    const auto run = [&](float atStart, const std::optional<float>& later) {
+        AudioMixer mixer(48000, 1);
+        const AudioMixer::VoiceId voice = mixer.Add(busy, muffled(atStart));
+        if (later) mixer.SetVoiceLowPass(voice, *later);   // before the first block: applies at once
+        return render(mixer, 500, {64}, 1);
+    };
+    CHECK_MSG(sameBits(run(1.0f, {}), run(20.0f, {})), "below 20 Hz is 20 Hz");
+    CHECK_MSG(sameBits(run(0.0f, 1000.0f), run(1000.0f, {})), "a voice nobody has heard takes a cutoff at once");
+    CHECK_MSG(sameBits(run(1000.0f, std::numeric_limits<float>::quiet_NaN()), run(1000.0f, {})), "a NaN changes nothing");
+    CHECK_MSG(!sameBits(run(1000.0f, {}), run(0.0f, {})), "and 1000 Hz is heard");
+    AudioMixer mixer(48000, 1);
+    mixer.SetVoiceLowPass(AudioMixer::kInvalidVoice, 100.0f);   // a voice that is not there is nothing
+    mixer.SetVoiceLowPass(7u, 100.0f);
+    CHECK_EQ(mixer.VoiceCount(), size_t{0});
+}
+
+// A cutoff set while the voice is silent has landed by the time it is heard, as for an audible one, and the voice starts from what it is
+// playing and not from what it was playing when it went silent.
+static void testACutoffSetWhileMutedHasLandedWhenItIsHeardAgain() {
+    const std::vector<float> samples = noise(5000);
+    const AudioClip busy = floatClip(samples);
+    AudioMixer mixer(48000, 1);
+    const AudioMixer::VoiceId voice = mixer.Add(busy, muffled(4000.0f, true));
+    render(mixer, 100, {100}, 1);
+    mixer.SetParameters(voice, 0.0f, 1.0f, 0.0f);
+    render(mixer, 300, {100}, 1);
+    mixer.SetVoiceLowPass(voice, 600.0f);
+    render(mixer, 200, {50}, 1);
+    mixer.SetParameters(voice, 1.0f, 1.0f, 0.0f);
+    const std::vector<float> out = render(mixer, AudioMixer::kRampFrames, {16}, 1);
+    const float a = lowPassA(600.0);
+    float z = samples[601];   // the first frame with any level: the second of the volume's ramp
+    double worst = 0.0;
+    for (size_t p = 0; p < out.size(); ++p) {
+        if (p > 0) z += a * (samples[600 + p] - z);
+        const float level = static_cast<float>(p) * (1.0f / 128.0f);
+        worst = std::max(worst, std::abs(static_cast<double>(out[p]) - z * level));
+    }
+    CHECK_MSG(worst < 1e-6, "600 Hz from the first audible frame: off by " + std::to_string(worst));
+}
+
+static void testAVoiceBackFromTheCapStartsAfresh() {
+    // Plus one and then minus one, round and round: a state kept from the first half would be heard in the second.
+    std::vector<float> samples(2000, 1.0f);
+    for (size_t i = 1000; i < samples.size(); ++i) samples[i] = -1.0f;
+    const AudioClip square = floatClip(samples);
+    const AudioClip quiet = floatClip(std::vector<float>(100000, 0.0f));
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    mixer.Add(square, muffled(50.0f, true));
+    render(mixer, 500, {128}, 1);
+    AudioPlayParams important;
+    important.priority = 255;
+    const AudioMixer::VoiceId loud = mixer.Add(quiet, important);
+    render(mixer, 700, {128}, 1);   // the loop is silent now, and its cursor is at 1200, in the -1 half
+    mixer.Remove(loud);
+    const std::vector<float> out = render(mixer, 100, {100}, 1);
+    double worst = 0.0;
+    for (size_t p = 0; p < out.size(); ++p) {
+        const float level = static_cast<float>(p) * (1.0f / 128.0f);   // the cap's ramp back in
+        worst = std::max(worst, std::abs(static_cast<double>(out[p]) - (-1.0 * level)));
+    }
+    CHECK_MSG(worst < 1e-6, "back from the cap, the filter starts from the sample it finds: off by " + std::to_string(worst));
+}
+
+// The same calls at the same frames give the same bits however the blocks are cut, with filters engaging, opening, going silent and back.
+static void testABlockSplitChangesNoBitOfAMuffledMix() {
+    static const AudioClip busy = floatClip(noise(5000));
+    const auto timeline = [&](const std::vector<size_t>& blocks) {
+        AudioMixer mixer(48000, 2);
+        std::vector<float> out;
+        const auto run = [&](size_t frames) {
+            const std::vector<float> more = render(mixer, frames, blocks, 2);
+            out.insert(out.end(), more.begin(), more.end());
+        };
+        AudioPlayParams one = muffled(900.0f, true);
+        one.pan = -0.5f;
+        const AudioMixer::VoiceId a = mixer.Add(busy, one);
+        AudioPlayParams two = muffled(0.0f, true);
+        two.volume = 0.4f;
+        two.priority = 200;
+        const AudioMixer::VoiceId b = mixer.Add(busy, two);
+        run(300);
+        mixer.SetVoiceLowPass(b, 500.0f);
+        run(200);
+        mixer.SetParameters(a, 0.0f, 1.0f, -0.5f);
+        run(140);   // the volume reaches 0 at 128: one block size hears twelve silent blocks of it, another none
+        mixer.SetParameters(a, 1.0f, 1.0f, -0.5f);
+        run(200);
+        mixer.SetVoiceLowPass(a, 0.0f);
+        run(200);
+        mixer.SetParameters(a, 0.0f, 1.0f, -0.5f);
+        run(200);
+        mixer.SetVoiceLowPass(a, 300.0f);
+        run(30);
+        mixer.SetParameters(a, 1.0f, 1.0f, -0.5f);
+        run(200);
+        mixer.Pause(b);
+        run(300);
+        mixer.Resume(b);
+        run(300);
+        mixer.SetMaxVoices(1);   // a, the lower priority, goes silent
+        run(300);
+        mixer.SetMaxVoices(2);
+        run(300);
+        return out;
+    };
+    const std::vector<float> frameByFrame = timeline({1});
+    CHECK_MSG(sameBits(timeline({4096}), frameByFrame), "one big block and one frame at a time");
+    CHECK_MSG(sameBits(timeline({7, 64, 129}), frameByFrame), "and odd sizes");
+}
+
+static void testAMuffledSilenceEndsInExactZeros() {
+    // One hundred ones and then sixty thousand zeros at 20 Hz: left alone, the state would creep down into the subnormal numbers, which a
+    // processor works on many times slower, and stay there.
+    std::vector<float> samples(60100, 0.0f);
+    for (size_t i = 0; i < 100; ++i) samples[i] = 1.0f;
+    const AudioClip clip = floatClip(samples);
+    AudioMixer mixer(48000, 1);
+    mixer.Add(clip, muffled(20.0f));
+    const std::vector<float> out = render(mixer, 60000, {1024}, 1);
+    bool subnormal = false;
+    for (const float sample : out) subnormal = subnormal || std::fpclassify(sample) == FP_SUBNORMAL;
+    CHECK_MSG(!subnormal, "no sample is subnormal");
+    CHECK_EQ(out.back(), 0.0f);
+    CHECK_MSG(out[200] > 0.0f, "and the tail before that was heard");
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -3054,6 +3371,17 @@ static void runTests() {
     testTheLimiterKeepsTheShapeAHardClipFlattens();
     testTheLimiterCanBeSwitchedOffWhileItIsTurningDown();
     testTheLimiterSettingsAreClampedAndANaNRefused();
+    testTheLowPassAnswersAStepAsAOnePoleDoes();
+    testTheLowPassAttenuatesAToneByItsOwnResponse();
+    testTheCutoffIsInOutputHertzWhateverThePitch();
+    testEachOutputChannelHasItsOwnState();
+    testANewCutoffIsRampedAndNothingSteps();
+    testAVoiceNobodyMuffledChangesNoBit();
+    testTheCutoffIsClampedAndANaNChangesNothing();
+    testACutoffSetWhileMutedHasLandedWhenItIsHeardAgain();
+    testAVoiceBackFromTheCapStartsAfresh();
+    testABlockSplitChangesNoBitOfAMuffledMix();
+    testAMuffledSilenceEndsInExactZeros();
 }
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's

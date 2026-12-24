@@ -4613,6 +4613,51 @@ static void testTheLoopSeamOfAStreamInterpolatesTowardTheLoopStart() {
     std::remove(path.c_str());
 }
 
+// A stream voice is muffled as its clip would be (HK18): the filter runs on the sample, wherever the sample came from.
+static void testAMuffledStreamSoundsAsItsMuffledClip() {
+    const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
+    const AudioClip clip = wholeOf(c);
+    std::string error;
+    auto reader = AudioStreamReader::Open(c.bytes, ".flac", error);
+    CHECK_MSG(reader != nullptr, error);
+    if (!reader) return;
+    auto stream = std::make_shared<AudioStreamSource>(std::move(reader), clip.frames(), 0, 0, "muffled", AudioStreamConfig{});
+
+    AudioMixer mixer(8000, 2);
+    AudioMixer reference(8000, 2);
+    mixer.SetInlineStreamFill(true);
+    AudioPlayParams params;
+    params.loop = true;
+    params.lowPassHz = 800.0f;
+    const auto voice = mixer.AddStream(stream, params);
+    const auto whole = reference.Add(clip, params);
+    CHECK(voice != AudioMixer::kInvalidVoice);
+    std::vector<float> block(2 * 64), expected(2 * 64);
+    for (int i = 0; i < 12; ++i) {
+        if (i == 5) {
+            mixer.SetVoiceLowPass(voice, 250.0f);
+            reference.SetVoiceLowPass(whole, 250.0f);
+        }
+        mixer.Mix(block.data(), 64);
+        reference.Mix(expected.data(), 64);
+        sameBits(block, expected, "block " + std::to_string(i));
+    }
+    // And it is muffled: the same stream without the cutoff is another sound.
+    auto again = AudioStreamReader::Open(c.bytes, ".flac", error);
+    CHECK_MSG(again != nullptr, error);
+    if (!again) return;
+    AudioMixer dry(8000, 2);
+    dry.SetInlineStreamFill(true);
+    params.lowPassHz = 0.0f;
+    dry.AddStream(std::make_shared<AudioStreamSource>(std::move(again), clip.frames(), 0, 0, "dry", AudioStreamConfig{}), params);
+    AudioMixer muffledAgain(8000, 2);
+    params.lowPassHz = 800.0f;
+    muffledAgain.Add(clip, params);
+    dry.Mix(block.data(), 64);
+    muffledAgain.Mix(expected.data(), 64);
+    CHECK_MSG(!(block == expected), "muffled and dry differ");
+}
+
 // The mixer alone, with nobody filling but the test: what a device engine whose decoder is late does.
 static void testALateStreamIsSilentHoldsItsPlaceAndIsCounted() {
     const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
@@ -4961,6 +5006,7 @@ static void runStreamTests() {
     testAStreamedVoiceIsMovedToTheFrameAskedFor();
     testAStreamedVoiceReportsItsPlaceAndLength();
     testTheLoopSeamOfAStreamInterpolatesTowardTheLoopStart();
+    testAMuffledStreamSoundsAsItsMuffledClip();
     testALateStreamIsSilentHoldsItsPlaceAndIsCounted();
     testTheEngineSaysWhatStreamsAndWhatDoesNot();
     testAStreamTheWorkerFillsIsTheWholeClipToo();

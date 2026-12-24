@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -113,6 +114,18 @@ public:
 
     // Pitch applies at once; volume and pan ramp (see above), except on a voice that has not been mixed yet.
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);
+
+    // MUFFLING (HK18). A one-pole low-pass for each voice: y = y + a (x - y), run on the sample after interpolation and before the pan, one
+    // state for each output channel, with a = 1 - exp(-2 pi fc / rate) at the mixer's OUTPUT rate (so the cutoff is in output hertz whatever
+    // the voice's pitch). AudioPlayParams::lowPassHz sets it from the first frame; SetVoiceLowPass moves it, the coefficient sliding to its new
+    // value over kRampFrames frames like a volume (a voice nobody has heard takes it at once). AudioLowPass says when a cutoff is "off"; a
+    // voice that is off runs no filter and is not changed by a single bit. A filter starts, or starts again (a voice the cap silenced, or one
+    // that was at a gain of exactly zero), with its state at the sample it finds, so there is nothing to slide away from. Two honest limits:
+    // the exponential is libm's, so the coefficient may differ in the last bit between platforms (no audio is in any hash, and on one platform
+    // the output is the same bits however the blocks are cut), and a ramp that ends at "off" lands on a = 1, where y + 1 (x - y) is not exactly
+    // x for that one frame (about 1e-8, and the only place a muffled voice and an untouched one can differ).
+    // A NaN changes nothing, and so does an id that is not there.
+    void SetVoiceLowPass(VoiceId voice, float hz);
 
     // What Add fixed and a component can edit while its voice plays (S10 review): the loop flag, the group and the priority.
     // Loop and priority apply at once and are not heard: a loop turned off ends at the end of the clip (even if its cursor is
@@ -307,6 +320,9 @@ private:
         float valueAt(uint64_t p) const;
     };
 
+    // The channels a filter keeps a state for; a mixer built wider than this (no backend is) passes the rest through dry.
+    static constexpr size_t kFilterChannels = 8;
+
     struct Voice {
         VoiceId id{kInvalidVoice};
         const AudioClip* clip{nullptr};
@@ -352,6 +368,12 @@ private:
         double loopStart{0.0};
         double loopEnd{0.0};
         Fade fade;
+
+        // THE LOW-PASS (HK18). `lowPass` is the coefficient a in (0, 1], 1 being off; `lowState` the filter's y for each output channel,
+        // meaningful only while `lowPrimed` (false until the first frame that is filtered, and again after any frame that is not).
+        Ramp lowPass;
+        std::array<float, kFilterChannels> lowState{};
+        bool lowPrimed{false};
     };
 
     // Reads one channel of one source frame as a normalised float, whatever the
@@ -362,6 +384,8 @@ private:
     static float sampleInterpolated(const AudioClip& clip, double cursor, uint16_t channel);
 
     double stepFor(const AudioClip& clip, float pitch) const;
+    // The one-pole coefficient a for a cutoff at this mixer's rate; 1 for "off" (AudioLowPass). Not for a NaN, which is off here.
+    float lowPassCoefficient(float hz) const;
 
     // The voice with this id (the list is sorted by id), or null.
     Voice* find(VoiceId id);

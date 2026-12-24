@@ -10,6 +10,11 @@ namespace Supersonic {
 
 namespace {
 
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+// A filter state below this (about -400 dB) is nothing: a tail that only decays would otherwise sit in the subnormal numbers (HK18).
+constexpr float kInaudibleState = 1e-20f;
+
 size_t frameCount(const AudioClip& clip) {
     const uint32_t bytesPerFrame = clip.channels * (clip.bitsPerSample / 8u);
     if (bytesPerFrame == 0) return 0;
@@ -132,6 +137,14 @@ float numberOr(float value, float fallback) {
     return std::isnan(value) ? fallback : value;
 }
 
+float AudioMixer::lowPassCoefficient(float hz) const {
+    const auto rate = static_cast<double>(m_outputSampleRate);
+    const auto cutoff = static_cast<double>(hz);
+    // "Off" is 0 and below (and a NaN, which every comparison refuses), and anything at or past the top of the band.
+    if (!(cutoff > 0.0) || cutoff >= AudioLowPass::kMaxFraction * rate) return 1.0f;
+    return static_cast<float>(1.0 - std::exp(-kTwoPi * std::max(cutoff, static_cast<double>(AudioLowPass::kMinHz)) / rate));
+}
+
 double AudioMixer::stepFor(const AudioClip& clip, float pitch) const {
     const double rateRatio = static_cast<double>(clip.sampleRate) /
                              static_cast<double>(m_outputSampleRate);
@@ -224,6 +237,8 @@ AudioMixer::VoiceId AudioMixer::addVoice(const AudioClip& clip, size_t frames, u
     voice.loop = params.loop;
     voice.cap.setNow(1.0f);
     voice.pause.setNow(1.0f);
+    // A first cutoff, like a first volume, is not a ramp.
+    voice.lowPass.setNow(lowPassCoefficient(params.lowPassHz));
     // The transport's first state: a start the caller scheduled, a place in the clip to start from, the whole clip as the loop
     // and a fade-in that begins when the voice is first heard (after the delay).
     const auto sourceFrames = static_cast<double>(frames);
@@ -508,6 +523,16 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
     // A held voice whose gain just came back from zero may now have a slot to come back to, and one that went silent
     // has freed one.
     rebalance();
+}
+
+void AudioMixer::SetVoiceLowPass(VoiceId voice, float hz) {
+    if (std::isnan(hz)) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Voice* v = find(voice);
+    if (!v || !v->clip) return;
+    const float a = lowPassCoefficient(hz);
+    // Nothing has been heard of a voice that was never mixed, so there is no value to move from.
+    if (v->mixed) v->lowPass.retarget(a); else v->lowPass.setNow(a);
 }
 
 void AudioMixer::SetVoiceMode(VoiceId voice, bool loop, uint8_t group, uint8_t priority) {
@@ -868,6 +893,8 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     const float groupGain = groupsSettled ? chainAt(voice.group, kRampFrames) : 1.0f;
     // Whether a frame of this voice was processed at all: a voice that was frozen or still waiting for its start has not been heard.
     bool progressed = false;
+    // Whether this voice is muffled in this block at all (HK18): one that never was runs nothing of the filter.
+    const bool muffled = !(voice.lowPass.settled() && voice.lowPass.to == 1.0f);
 
     for (size_t frame = 0; frame < frames; ++frame) {
         // The frame's place in the block, for the groups' ramps, which are indexed by the block's start and not by the voice.
@@ -920,6 +947,10 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
                 if (!pausesOpen) pauseGain = voice.pause.now() * pauseChainAt(voice.group, p);
             }
             const float gain = (chain * voice.cap.now()) * pauseGain;
+            // The filter runs while the voice is heard. At a gain of exactly zero it is left alone and primed again afterwards, so that
+            // how a block is cut (which decides whether the voice is skipped as silent) never decides what the state holds.
+            const bool filtering = muffled && volume * gain != 0.0f && !(voice.lowPass.settled() && voice.lowPass.to == 1.0f);
+            const float a = filtering ? voice.lowPass.now() : 1.0f;
 
             for (uint16_t channel = 0; channel < channels; ++channel) {
                 float sample = 0.0f;
@@ -930,18 +961,31 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
                 } else {
                     sample = sampleInterpolated(clip, voice.cursor, channel);
                 }
+                if (filtering && channel < kFilterChannels) {
+                    float& state = voice.lowState[channel];
+                    if (!voice.lowPrimed) state = sample;
+                    state += a * (sample - state);
+                    if (std::fabs(state) < kInaudibleState) state = 0.0f;
+                    sample = state;
+                }
                 const float sided = (channels >= 2)
                                   ? sample * (channel == 0 ? left : right)
                                   : sample;
                 out[frame * channels + channel] += (sided * volume) * gain;
             }
+            voice.lowPrimed = filtering;
             voice.volume.advance(1);
             voice.left.advance(1);
             voice.right.advance(1);
             voice.cap.advance(1);
             voice.swap.advance(1);
             voice.pause.advance(1);
+        } else {
+            voice.lowPrimed = false;
         }
+        // The cutoff's ramp moves with the frames whether the voice is heard or not, as the cursor does: one set while it was silent
+        // has landed by the time it is heard.
+        if (muffled) voice.lowPass.advance(1);
 
         voice.cursor += voice.step;
 

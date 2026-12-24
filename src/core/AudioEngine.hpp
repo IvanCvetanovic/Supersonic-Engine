@@ -247,6 +247,9 @@ public:
     // a voice that had ended: not playing, and no path.
     std::size_t ReapFinishedVoices();
     void SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan);
+    // The cutoff of a voice's low-pass, in output hertz (AudioMixer::SetVoiceLowPass; 0 opens it). Costs nothing when nothing changed. A NaN,
+    // and a voice the engine does not hold, are nothing.
+    void SetVoiceLowPass(VoiceId voice, float hz);
     // The loop flag, group and priority of a voice that is playing (see AudioMixer::SetVoiceMode: loop and priority at once, a
     // group by a 128-frame crossfade). What AudioSystem::Update calls every frame for a component source, so that editing
     // Looping, Group or Priority in the Inspector reaches the voice that is already playing and not only the next one. Costs
@@ -353,6 +356,7 @@ private:
         bool loop{false};
         uint8_t group{AudioGroups::Sfx};
         uint8_t priority{128};
+        float lowPassHz{0.0f};   // the cutoff it was last told (HK18), for SetVoiceLowPass as SetVoiceMode has it for the rest
     };
     std::unordered_map<VoiceId, VoiceRecord> m_voicePaths;
     std::string m_noPath;

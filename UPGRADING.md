@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A low-pass for each voice (muffling)    HK18 steps 1-2, 24 December 2026
+Level:      Additive (Compile: `AudioPlayParams::lowPassHz`, `AudioEngine::SetVoiceLowPass`, `AudioMixer::SetVoiceLowPass`, `AudioLowPass` in `core/AudioTypes.hpp`, all appended)
+Changed:    A voice can be muffled: a one-pole low-pass (6 dB an octave) at a cutoff in output hertz, whatever the voice's pitch. `params.lowPassHz` sets it when the sound starts and `SetVoiceLowPass`
+            moves it while it plays, the coefficient sliding over 128 frames so that nothing clicks. 0 (the default) is off, and so is anything at or past 0.45 of the output rate; below 20 Hz is 20 Hz.
+Affects:    Nothing that does not ask. A voice that was never given a cutoff is the voice it was, sample for sample (`audio_bench`'s default checksum is unchanged).
+To do:      Nothing. To muffle a sound: `params.lowPassHz = 1200.0f`, or `audio.SetVoiceLowPass(voice, 1200.0f)`.
+Fallout:    `AudioPlayParams` grew at the end. There is no script call and no reverb (the reverb of the card's step 3 is not built: owner decision D17).
+Migrator:   none.
+Switch:     `lowPassHz` of 0.
+Verified:   `test_mixer`: the one-pole's step and tone response, the ramp of a new cutoff, state per channel, pitch not moving the cutoff, a voice with none exact, silent and cap-held voices, block
+            splits to the bit, a silent tail ending in exact zeros. `test_audio`: a muffled stream is its muffled clip. `test_audiospatial`: through the engine. Ears: not run (no sound device here).
+
 ### Device engines stream, on one decoding thread    HK19 step 5, 24 December 2026
 Level:      Additive (Compile: `AudioStreamWorker` in `core/AudioStream.hpp`, `AudioEngineOptions::streamWorker`, `AudioEngine::PauseStreamWorkerForTest`, `ResumeStreamWorkerForTest` and `DrainStreamWorkerForTest`).
 Changed:    A device engine plays a stream too: one thread of the engine's own, started with the first stream and joined at shutdown, tops up every ring 4,096 frames at a time. A move or a loop change on a device is heard after the refill (silence for some milliseconds); a headless engine without `streamWorker` decodes where it is pumped and has no gap. MP3 streams are read by dr_mp3 on every platform, Windows included, where a whole MP3 is Media Foundation's: the two differ by the encoder's priming at the start. A file edited under a stream is measured again at its next play.
