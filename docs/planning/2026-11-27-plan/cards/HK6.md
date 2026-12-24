@@ -38,6 +38,8 @@ occlusion (not scheduled). No shader reads binding 14, there is no quality setti
   to hand out the image's own size), the two projections swapped in the twin, the binding not written, the binding left on the image after the request stopped. The barrier left out gave 10
   `SYNC-HAZARD` and 15 `VUID` messages under synchronization validation.
 - `tools/fixtures.py diff` against the tree before the wave: 11 of 11 identical, with the full scene set and with `--compact-scene`.
+- `tools/check.sh validation` passes. Its first run failed on `test_gpupass`'s own descriptor pool for the scene set (no sampled image), which the
+  driver here had allowed; the pool now budgets `kSampledImagesPerSceneSet`, as a game's own pool for that layout must.
 
 Not observable yet: that the descriptor's own contents are right (no shader reads it); the first consumer's pictures are that test.
 

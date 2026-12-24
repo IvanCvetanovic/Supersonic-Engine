@@ -563,7 +563,8 @@ void testDepthReadsBackTheAnalyticDepth(DeviceFixture& f) {
     // binding written. The rest are not statically used, so they are not.
     std::vector<vk::DescriptorPoolSize> sizes = {{vk::DescriptorType::eUniformBuffer, 8},
                                                   {vk::DescriptorType::eCombinedImageSampler, 32},
-                                                  {vk::DescriptorType::eStorageBuffer, 16}};
+                                                  {vk::DescriptorType::eStorageBuffer, 16},
+                                                  {vk::DescriptorType::eSampledImage, VulkanPipeline::kSampledImagesPerSceneSet}};
     vk::DescriptorPoolCreateInfo poolInfo{};
     poolInfo.maxSets = 1;
     poolInfo.poolSizeCount = static_cast<uint32_t>(sizes.size());
