@@ -2813,6 +2813,59 @@ static void testTheHigherZTakesTheClick() {
     CHECK_MSG(!gameSees(blocking, pointerAt(kOnButton, false, false)), "raised over the button, the blocking panel takes it");
 }
 
+// Toggles, sliders and fields carry z into the same comparison: raised or level with a button they are what is under the pointer (the draw order
+// puts them over buttons), and lowered they are behind it. Each is checked at the hit test and at its own update, which compare the same way.
+static void testZOrdersTheOtherWidgetsForThePointer() {
+    const auto raise = [](entt::registry& registry, entt::entity entity, int32_t z) {
+        if (z != 0) registry.emplace<UIOrderComponent>(entity).z = z;
+    };
+    for (const bool widgetOnTop : {true, false}) {
+        // On top: both at z 1, the widget drawn over the button. Behind: the widget lowered below a button at z 0.
+        const int32_t widgetZ = widgetOnTop ? 1 : -1;
+        const int32_t buttonZ = widgetOnTop ? 1 : 0;
+        const std::string where = widgetOnTop ? "level with a button at z 1" : "lowered below a button";
+
+        entt::registry toggles;
+        const auto under = addButton(toggles, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        const auto box = addToggle(toggles, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        raise(toggles, under, buttonZ);
+        raise(toggles, box, widgetZ);
+        clickAt(toggles, kOnToggle);
+        CHECK_MSG(toggles.get<UIToggleComponent>(box).checked == widgetOnTop && toggles.get<UIToggleComponent>(box).hovered == widgetOnTop,
+                  "a toggle " + where);
+        CHECK_MSG(toggles.get<UIButtonComponent>(under).clicked != widgetOnTop, "the button under or over a toggle " + where);
+
+        entt::registry sliders;
+        const auto behind = addButton(sliders, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        const auto bar = addSlider(sliders, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        raise(sliders, behind, buttonZ);
+        raise(sliders, bar, widgetZ);
+        frameAt(sliders, kOnToggle, false, false);
+        frameAt(sliders, kOnToggle, true, false);
+        CHECK_MSG(sliders.get<UISliderComponent>(bar).dragging == widgetOnTop, "a slider " + where);
+        CHECK_MSG(sliders.get<UIButtonComponent>(behind).pressed != widgetOnTop, "the button under or over a slider " + where);
+
+        entt::registry fields;
+        const auto lid = addButton(fields, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        const auto name = addField(fields, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        raise(fields, lid, buttonZ);
+        raise(fields, name, widgetZ);
+        pressAt(fields, kOnToggle);
+        CHECK_MSG(fields.get<UITextFieldComponent>(name).focused == widgetOnTop && fields.get<UITextFieldComponent>(name).hovered == widgetOnTop,
+                  "a text field " + where);
+        CHECK_MSG(fields.get<UIButtonComponent>(lid).pressed != widgetOnTop, "the button under or over a text field " + where);
+    }
+
+    // And a raised widget is over one of a later type that is not raised.
+    entt::registry mixed;
+    const auto box = addToggle(mixed, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto name = addField(mixed, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    raise(mixed, box, 1);
+    pressAt(mixed, kOnToggle);
+    CHECK_MSG(!mixed.get<UITextFieldComponent>(name).focused, "a toggle raised over a text field takes the press");
+    CHECK(mixed.get<UIToggleComponent>(box).hovered);
+}
+
 // z is not a navigation order: the ring walks the screen, whatever is raised.
 static void testZDoesNotChangeTheWayTheRingWalks() {
     entt::registry registry;
@@ -2948,6 +3001,7 @@ static void runTests() {
     testAHiddenBlockingPanelOwnsNoPointer();
     testTheHudFlagIsGivenBackByStopAndIsNotState();
     testTheHigherZTakesTheClick();
+    testZOrdersTheOtherWidgetsForThePointer();
     testZDoesNotChangeTheWayTheRingWalks();
 }
 
