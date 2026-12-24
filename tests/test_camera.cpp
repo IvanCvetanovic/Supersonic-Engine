@@ -29,6 +29,7 @@
 #include "editor/EditorCamera.hpp"
 #include "editor/PlacementCommands.hpp"
 #include "editor/PlacementMath.hpp"
+#include "renderer/SceneDepth.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -2238,6 +2239,48 @@ static void testHomeAndEndAreTheScenesOnlyWhereTheViewportIsBeingWorkedIn() {
     CHECK(Placement::SceneKeysApply(true, true));
 }
 
+// HK6 step 6: the contract a consumer of the depth prepass reads it by (renderer/SceneDepth.hpp). The depths are the ones the camera's own matrices
+// write, so the twin is held to the projection the renderer uses and not to a formula written twice.
+static void testTheSceneDepthTwinInvertsBothProjections() {
+    for (const bool orthographic : {false, true}) {
+        CameraComponent camera;
+        camera.projection = orthographic ? CameraComponent::Projection::Orthographic : CameraComponent::Projection::Perspective;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        camera.orthoHeight = 6.0f;
+        const glm::mat4 proj = camera.getProjectionMatrix();
+        // A shader knows which by the same element: an orthographic matrix leaves w alone.
+        CHECK_EQ(SceneDepth::IsOrthographic(proj), orthographic);
+
+        float worst = 0.0f, worstDepth = 0.0f;
+        for (const float z : {0.1f, 0.3f, 1.0f, 7.0f, 42.0f, 99.0f, 100.0f}) {
+            const glm::vec4 clip = proj * glm::vec4(0.0f, 0.0f, -z, 1.0f);
+            const float depth = clip.z / clip.w;
+            worst = std::max(worst, std::abs(SceneDepth::ViewDistance(depth, 0.1f, 100.0f, orthographic) - z) / z);
+            worstDepth = std::max(worstDepth, std::abs(SceneDepth::DeviceDepth(z, 0.1f, 100.0f, orthographic) - depth));
+        }
+        CHECK(worst < 1e-3f);
+        CHECK(worstDepth < 1e-6f);
+        CHECK(std::abs(SceneDepth::ViewDistance(0.0f, 0.1f, 100.0f, orthographic) - 0.1f) < 1e-6f);
+        // Where the 1x1 stand-in reads (the clear value, 1): the far plane.
+        CHECK(std::abs(SceneDepth::ViewDistance(1.0f, 0.1f, 100.0f, orthographic) - 100.0f) < 1e-2f);
+    }
+    // The control: the perspective formula on an orthographic depth is far off, so the branch is not decoration.
+    const float ortho = SceneDepth::DeviceDepth(42.0f, 0.1f, 100.0f, true);
+    CHECK(std::abs(SceneDepth::ViewDistance(ortho, 0.1f, 100.0f, false) - 42.0f) > 30.0f);
+}
+
+static void testTheSceneDepthPixelMappingAndItsStandIn() {
+    // gl_FragCoord.xy / clusterParams.xy: the pixel's centre over the target's size.
+    const glm::vec2 uv = SceneDepth::UvOf(glm::vec2(0.5f, 179.5f), glm::vec2(320.0f, 180.0f));
+    CHECK(std::abs(uv.x - 0.5f / 320.0f) < 1e-7f);
+    CHECK(std::abs(uv.y - 179.5f / 180.0f) < 1e-7f);
+    // texelFetch takes the pixel, and must be clamped to what is bound: the stand-in is 1x1.
+    CHECK(SceneDepth::TexelOf(glm::vec2(319.5f, 179.5f), glm::ivec2(320, 180)) == glm::ivec2(319, 179));
+    CHECK(SceneDepth::TexelOf(glm::vec2(0.5f, 0.5f), glm::ivec2(320, 180)) == glm::ivec2(0, 0));
+    CHECK(SceneDepth::TexelOf(glm::vec2(12.5f, 7.5f), glm::ivec2(1, 1)) == glm::ivec2(0, 0));
+}
+
 static void runTests() {
     testWasdFliesTheCameraByDefault();
     testACameraAimedAtNothingStillHasAView();
@@ -2347,8 +2390,12 @@ static void runTests() {
     testTheGizmoMasksTheAxisThatPointsIntoTheScreen();
     testTheRelativeSnapWaitsForThePointerToMove();
     testHomeAndEndAreTheScenesOnlyWhereTheViewportIsBeingWorkedIn();
+
+    // HK6 step 6.
+    testTheSceneDepthTwinInvertsBothProjections();
+    testTheSceneDepthPixelMappingAndItsStandIn();
 }
 
-// The floor is the measured count: 895 checks (S23 and its review pass), the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on Linux
-// (MSVC has not run it). None of the cases branches on the configuration, a compiler or a window.
-TEST_MAIN("test_camera", 895)
+// The floor is the measured count: 911 checks. 895 (S23 and its review pass) were the same in GCC 13.3 Release, GCC 13.3 Debug and Clang 18.1.3 Release on
+// Linux (MSVC has not run it); HK6's 16 were counted in GCC 13.3 Release. None of the cases branches on the configuration, a compiler or a window.
+TEST_MAIN("test_camera", 911)
