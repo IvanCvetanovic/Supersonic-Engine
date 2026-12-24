@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK1, step 3: a full joint palette serves the skins on screen first (`AnimationSystem::GatherPalettes`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (only when the joint palette overflows), additive Compile (a defaulted last argument, the camera's `Frustum`)
+Changed:    When the active skinned models together need more matrices than the palette holds, the ones whose posed bounds meet the camera's frustum are served first and the others fill what room is left, each group in registry order; before, registry order alone decided, so units in the middle of the screen could stand frozen while unseen ones moved. It is priority, never exclusion, and by membership of the view, never by distance, so a palette base moves (and a shadow pass records again) only when a skin enters or leaves the view. Over capacity, a unit out of view whose shadow falls into it can cast a bind-pose shadow. When everything fits, the assignment and the palette bytes are exactly what they were.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_skeletal` (a transcribed copy of the old assignment as the oracle for a scene that fits), four planted faults; no game suite run.
+
 ### HK1, step 2: `skin_bench` and `AnimationLibrary::Insert` (additive)    the commit that carries this entry, 24 December 2026
 Level:      Additive (a new benchmark target behind `SUPERSONIC_BUILD_BENCHMARKS`, and `AnimationLibrary::Insert(key, skeleton, clips)` for a rig built in code); `tools/check.sh bench` builds and checks it too.
 Changed:    `tools/bench/skin_bench` times pose evaluation, the palette gather, the shadow cache's seed and the pass signatures against crowd size and joints per unit, with a checksum `tools/verify-skin-bench.sh` holds. Nothing a run does changes.

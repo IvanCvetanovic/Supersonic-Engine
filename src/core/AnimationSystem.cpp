@@ -15,6 +15,7 @@
 
 #include "core/Components.hpp"
 #include "core/SimCounts.hpp"
+#include "renderer/Frustum.hpp"
 
 namespace Supersonic {
 
@@ -597,22 +598,24 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
                                          std::vector<glm::mat4>& outPalette,
                                          uint32_t capacity,
-                                         uint32_t* dropped) {
+                                         uint32_t* dropped,
+                                         const Frustum* priority) {
     outPalette.clear();
     uint32_t written = 0;
     uint32_t leftOut = 0;
 
     const bool anyInactive = Activation::Any(registry);
+    const auto view = registry.view<SkinnedMeshComponent>();
 
-    for (auto entity : registry.view<SkinnedMeshComponent>()) {
-        auto& skin = registry.get<SkinnedMeshComponent>(entity);
+    const auto serve = [&](entt::entity entity) {
+        auto& skin = view.get<SkinnedMeshComponent>(entity);
         const auto count = static_cast<uint32_t>(skin.jointMatrices.size());
 
         // A switched-off skin is not drawn, so it spends none of the palette's capacity (it used to, in pool order, and
         // starved an active skin behind it). -1 draws unskinned, as the over-capacity branch below does.
         if (anyInactive && !Activation::IsActive(registry, entity)) {
             skin.paletteBase = -1;
-            continue;
+            return;
         }
 
         if (count == 0 || written + count > capacity) {
@@ -622,12 +625,46 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
             // ROOM that was lacking: an unskinned draw looks like a frozen unit.
             if (count != 0) ++leftOut;
             skin.paletteBase = -1;
-            continue;
+            return;
         }
 
         skin.paletteBase = static_cast<int32_t>(written);
         outPalette.insert(outPalette.end(), skin.jointMatrices.begin(), skin.jointMatrices.end());
         written += count;
+    };
+
+    // Is there a choice to make? Only when a view is given and the skins that would be served do not all fit (HK1).
+    bool choose = false;
+    if (priority != nullptr) {
+        uint64_t demand = 0;
+        for (auto entity : view) {
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            demand += view.get<SkinnedMeshComponent>(entity).jointMatrices.size();
+        }
+        choose = demand > capacity;
+    }
+
+    if (!choose) {
+        for (auto entity : view) serve(entity);
+    } else {
+        // Posed bounds, as the draw culls them. A skin the camera cannot see is served after every skin it can, in the same order,
+        // and by membership only, so that a base moves only when a skin crosses the frustum. One that cannot be drawn (hidden,
+        // switched off, or without a renderable or a transform) is in the second pass too.
+        const auto onScreen = [&](entt::entity entity) {
+            const auto* renderable = registry.try_get<RenderableComponent>(entity);
+            const auto* world = registry.try_get<WorldTransformComponent>(entity);
+            if (renderable == nullptr || world == nullptr || !renderable->isVisible) return false;
+            if (anyInactive && !Activation::IsActive(registry, entity)) return false;
+            glm::vec3 worldMin, worldMax;
+            Frustum::TransformAABB(world->matrix, renderable->localBoundsMin, renderable->localBoundsMax, worldMin, worldMax);
+            return priority->IntersectsAABB(worldMin, worldMax);
+        };
+        for (auto entity : view) {
+            if (onScreen(entity)) serve(entity);
+        }
+        for (auto entity : view) {
+            if (!onScreen(entity)) serve(entity);
+        }
     }
     if (dropped != nullptr) *dropped = leftOut;
     return written;

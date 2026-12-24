@@ -1854,11 +1854,14 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // uploaded a thousand.
     m_renderStats = RenderSystem::Stats{};
 
+    // What the camera sees: the draw list is culled by it below, and the palette favours it when the skins do not all fit (HK1).
+    const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
+
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
     uint32_t skinnedDropped = 0;
-    const uint32_t paletteCount =
-        AnimationSystem::GatherPalettes(registry, m_paletteScratch, kMaxPaletteMatrices, &skinnedDropped);
+    const uint32_t paletteCount = AnimationSystem::GatherPalettes(registry, m_paletteScratch, kMaxPaletteMatrices,
+                                                                  &skinnedDropped, &cameraFrustum);
     if (paletteCount > 0) {
         m_jointPaletteBuffers[m_currentFrame]->UploadData(
             m_paletteScratch.data(), sizeof(glm::mat4) * paletteCount);
@@ -1974,7 +1977,6 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // depth pass - an object behind the camera can still cast a shadow into
     // view, so culling the depth pass against the camera would make shadows pop
     // in and out.
-    const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
 
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
 

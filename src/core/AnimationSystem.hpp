@@ -10,6 +10,8 @@
 
 namespace Supersonic {
 
+class Frustum;
+
 // Skeletal animation: clock, pose evaluation and palette packing.
 //
 // Deliberately free of Vulkan, which is why the palette gather lives here rather
@@ -48,10 +50,17 @@ public:
     // fit get paletteBase = -1 and draw unskinned rather than reading past the
     // end of the buffer. `dropped`, when given, is set to the number of skins
     // left out for lack of ROOM (HK1): an empty or switched-off skin is not one.
+    //
+    // `priority`, the camera's frustum, is used only when every active skin together does NOT fit: the skins whose posed bounds it
+    // meets are served first and the others fill what room is left, both in registry order, so that the ones left standing are the
+    // ones nobody sees. It is priority and not exclusion, and by membership and never by distance, so a base moves only when a skin
+    // enters or leaves the view (a moved base re-records the shadow passes holding it). When everything fits, `priority` changes
+    // nothing. Over capacity, a skin out of view whose shadow is in it may cast its bind-pose shadow.
     static uint32_t GatherPalettes(entt::registry& registry,
                                    std::vector<glm::mat4>& outPalette,
                                    uint32_t capacity,
-                                   uint32_t* dropped = nullptr);
+                                   uint32_t* dropped = nullptr,
+                                   const Frustum* priority = nullptr);
 
     // Samples one clip at a time into local joint transforms. Exposed for tests.
     static void SampleClip(const Skeleton& skeleton, const AnimationClip& clip, float time,
