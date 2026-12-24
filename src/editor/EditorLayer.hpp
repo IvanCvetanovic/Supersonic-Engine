@@ -16,6 +16,7 @@
 #include "editor/EmitterInspector.hpp"
 #include "editor/ContentBrowserPanel.hpp"
 #include "editor/InputMapPanel.hpp"
+#include "editor/ExportDialog.hpp"
 #include "editor/TextureImportPanel.hpp"
 #include "editor/ThumbnailCache.hpp"
 #include "editor/EditorCamera.hpp"
@@ -360,6 +361,7 @@ private:
     SceneManager* m_sceneManager{nullptr};
     bool m_showSaveAs{false};
     bool m_showImportTiled{false};   // File > Import Tiled Map...: a path, read by TiledImport (S35)
+    ExportDialog m_exportDialog;     // File > Export...: the project's export presets (X5)
 
     bool m_consoleShowInfo{true};
     bool m_consoleShowWarnings{true};

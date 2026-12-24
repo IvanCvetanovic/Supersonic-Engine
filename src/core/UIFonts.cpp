@@ -189,8 +189,19 @@ bool Define(const std::string& name, const std::vector<std::string>& files) {
     return true;
 }
 
-TableResult LoadTable(const std::string& path) {
-    TableResult result;
+std::vector<std::string> Table::Files() const {
+    std::vector<std::string> files;
+    std::set<std::string> seen;
+    for (const auto& [name, list] : faces) {
+        for (const std::string& file : list) {
+            if (seen.insert(file).second) files.push_back(file);
+        }
+    }
+    return files;
+}
+
+Table ReadTable(const std::string& path) {
+    Table result;
     std::ifstream file(path, std::ios::binary);
     if (!file) {
         result.message = "the font table '" + path + "' cannot be opened";
@@ -208,7 +219,7 @@ TableResult LoadTable(const std::string& path) {
         return result;
     }
 
-    tablePath() = path;
+    result.hasFonts = true;
     const fs::path folder = fs::path(path).parent_path();
     for (const auto& [name, list] : root["Fonts"].AsObject()) {
         if (name.empty()) {
@@ -231,10 +242,25 @@ TableResult LoadTable(const std::string& path) {
             result.message = "the font table '" + path + "' face '" + name + "' is not a non-empty list of file names";
             return result;
         }
+        result.faces.emplace_back(name, std::move(files));
+    }
+    result.ok = true;
+    return result;
+}
+
+TableResult LoadTable(const std::string& path) {
+    TableResult result;
+    const Table table = ReadTable(path);
+    result.message = table.message;
+    if (!table.hasFonts) return result;
+
+    tablePath() = path;
+    // The faces before a bad one are defined, as they always were.
+    for (const auto& [name, files] : table.faces) {
         Define(name, files);   // cannot be refused: the name and every file name were checked above
         ++result.faces;
     }
-    result.ok = true;
+    result.ok = table.ok;
     return result;
 }
 

@@ -4,11 +4,20 @@
 // per key, a version from a newer engine, the path rules that keep an output and a clean-up inside the folders they name, the
 // exclude patterns, and that writing what was read gives the same bytes back.
 //
+// The second half is what a preset asks of the packager (editor/ExportRunner.hpp): every key reaching its option, the scene and the fonts a preset does
+// not name, one end-to-end export into a scratch project, and the dialog's model refusing to write over a file that is there.
+//
 // Nothing here needs a device or the repository's assets: every case works on text, or on a scratch folder of its own.
 
 #include "TestHarness.hpp"
 
 #include "core/ExportPreset.hpp"
+#include "core/GameRuntime.hpp"
+#include "core/UIFonts.hpp"
+#include "editor/ExportDialog.hpp"
+#include "editor/ExportRunner.hpp"
+
+#include <imgui.h>
 
 #include <filesystem>
 #include <fstream>
@@ -384,6 +393,228 @@ static void testTheDefaultPreset() {
     cleanup();
 }
 
+// ---- From a preset to the packager (X5, step 5) -----------------------------------------------------------------------
+
+static std::string relativeName(const std::string& name) {
+    return fs::path(name).lexically_normal().generic_string();
+}
+
+static std::vector<std::string> relativeNames(const std::vector<std::string>& names) {
+    std::vector<std::string> out;
+    for (const std::string& name : names) out.push_back(relativeName(name));
+    return out;
+}
+
+static void testEveryKeyOfAPresetReachesItsOption() {
+    cleanup();
+    UIFonts::Reset();
+    const fs::path root = scratchRoot() / "project";
+    writeAll(root / "assets" / "ui" / "table.json", "{\"Fonts\": {\"body\": [\"B.ttf\", \"C.ttf\"]}}");
+
+    ExportPreset p;
+    p.name = "All";
+    p.output = "dist/\xC3\x9Cll";
+    p.platform = HostExportPlatform();
+    p.startupScene = "assets/scenes/S.scene";
+    p.title = "Title";
+    p.width = 640;
+    p.height = 480;
+    p.fullscreen = true;
+    p.inputMap = "assets/input/x.inputmap";
+    p.fonts = "assets/ui/table.json";
+    p.trees = {"shaders", "levels"};
+    p.exclude = {"**/*.frag"};
+    p.executable = "build/game";
+    p.libraries = "build/lib";
+    p.copyLibraries = false;
+    p.writeManifest = false;
+    p.requireTrees = true;
+
+    PackageOptions o;
+    std::string error;
+    CHECK_MSG(PackageOptionsFor(p, root, "assets/scenes/Open.scene", o, error), error);
+    CHECK(o.strict);
+    CHECK(o.projectRoot == root);
+    CHECK(o.outputFolder == ExportPathFromUtf8("dist/\xC3\x9Cll"));
+    CHECK_MSG(o.startupScene == "assets/scenes/S.scene", "the preset's scene wins over the open one: " + o.startupScene);
+    CHECK(o.title == "Title" && o.width == 640 && o.height == 480 && o.fullscreen);
+    CHECK(o.inputMap == "assets/input/x.inputmap" && o.fontTable == "assets/ui/table.json");
+    CHECK_MSG((relativeNames(o.fontFiles) == std::vector<std::string>{"assets/ui/B.ttf", "assets/ui/C.ttf"}),
+              "the faces are the table's, from the project root");
+    CHECK((o.trees == std::vector<std::string>{"shaders", "levels"}) && (o.excludes == std::vector<std::string>{"**/*.frag"}));
+    CHECK(o.executable == fs::path("build/game") && o.libraryFolder == fs::path("build/lib"));
+    CHECK(!o.copyLibraries && !o.writeManifest && o.requireTrees);
+    CHECK_MSG(!UIFonts::Has("body") && UIFonts::TablePath().empty(), "reading a preset's table defines no face");
+
+    // A preset that names no scene takes the open one, given from the project root even when it was opened by its whole path.
+    ExportPreset bare;
+    bare.name = "Bare";
+    bare.output = "out";
+    CHECK(PackageOptionsFor(bare, root, "assets/scenes/Open.scene", o, error));
+    CHECK_MSG(o.startupScene == "assets/scenes/Open.scene", o.startupScene);
+    CHECK(PackageOptionsFor(bare, root, (root / "assets" / "scenes" / "Open.scene").string(), o, error));
+    CHECK_MSG(relativeName(o.startupScene) == "assets/scenes/Open.scene", o.startupScene);
+    CHECK(o.executable.empty() && o.libraryFolder.empty() && o.trees.empty() && o.copyLibraries && o.writeManifest && !o.requireTrees);
+    CHECK_MSG(o.fontTable.empty() && o.fontFiles.empty(), "no table anywhere is no table");
+
+    // With none named: the table at the conventional path, then the loaded one, which wins over it.
+    writeAll(root / "assets" / "fonts" / "fonts.json", "{\"Fonts\": {\"body\": [\"A.ttf\"]}}");
+    CHECK(PackageOptionsFor(bare, root, "", o, error));
+    CHECK_MSG(relativeName(o.fontTable) == "assets/fonts/fonts.json" && relativeNames(o.fontFiles) == std::vector<std::string>{"assets/fonts/A.ttf"},
+              o.fontTable);
+    writeAll(scratchRoot() / "loaded" / "mine.json", "{\"Fonts\": {\"title\": [\"Mine.ttf\"]}}");
+    CHECK(UIFonts::LoadTable((scratchRoot() / "loaded" / "mine.json").string()).ok);
+    CHECK(PackageOptionsFor(bare, root, "", o, error));
+    CHECK_MSG(o.fontTable == UIFonts::TablePath() && o.fontFiles == UIFonts::Files(), "the loaded table: " + o.fontTable);
+    UIFonts::Reset();
+    cleanup();
+}
+
+static void testAPresetForAnotherPlatformNeedsItsOwnProgram() {
+    const std::string other = std::string(HostExportPlatform()) == "windows" ? "linux" : "windows";
+    CHECK(std::string(HostExportPlatform()) == "windows" || std::string(HostExportPlatform()) == "linux" ||
+          std::string(HostExportPlatform()) == "macos");
+    ExportPreset p;
+    p.name = "Other";
+    p.output = "out";
+    p.platform = other;
+    PackageOptions o;
+    std::string error;
+    CHECK(!PackageOptionsFor(p, ".", "", o, error));
+    CHECK_MSG(error.find(other) != std::string::npos && error.find("Executable") != std::string::npos, error);
+    p.executable = "build/other/game";
+    CHECK_MSG(PackageOptionsFor(p, ".", "", o, error), "with a program of its own it can be packaged here: " + error);
+}
+
+static void testReadingAFontTableDefinesNothing() {
+    cleanup();
+    UIFonts::Reset();
+    const fs::path table = scratchRoot() / "f" / "fonts.json";
+    writeAll(table, "{\"Fonts\": {\"a\": [\"x.ttf\", \"y.ttf\"], \"b\": [\"y.ttf\", \"z.ttf\"]}}");
+    const UIFonts::Table read = UIFonts::ReadTable(table.string());
+    CHECK_MSG(read.ok && read.hasFonts, read.message);
+    CHECK_EQ(read.faces.size(), size_t{2});
+    const std::string folder = table.parent_path().generic_string();
+    CHECK((read.Files() == std::vector<std::string>{folder + "/x.ttf", folder + "/y.ttf", folder + "/z.ttf"}));
+    CHECK(!UIFonts::Has("a") && !UIFonts::Has("b") && UIFonts::TablePath().empty());
+
+    writeAll(table, "{\"Fonts\": {\"a\": [\"x.ttf\"], \"b\": []}}");
+    const UIFonts::Table bad = UIFonts::ReadTable(table.string());
+    CHECK_MSG(!bad.ok && bad.hasFonts && bad.faces.size() == 1 && bad.message.find("'b'") != std::string::npos, bad.message);
+    CHECK(!UIFonts::ReadTable((scratchRoot() / "none.json").string()).hasFonts);
+    cleanup();
+}
+
+static fs::path makeGameProject() {
+    const fs::path root = scratchRoot() / "game";
+    writeAll(root / "assets" / "shaders" / "a.spv", "spv");
+    writeAll(root / "assets" / "scenes" / "Main.scene", "scene");
+    writeAll(root / "assets" / "input" / "default.inputmap", "map");
+    writeAll(root / "bin" / "game", "program");
+    return root;
+}
+
+static void testTheModelRunsAPresetFromTheFile() {
+    cleanup();
+    UIFonts::Reset();
+    const fs::path root = makeGameProject();
+    ExportModel model(root);
+    model.Reload();
+    CHECK(model.State() == ExportPresetsLoad::Missing && model.Presets().empty());
+    CHECK(model.File() == root / kExportPresetsFilename);
+
+    std::string error;
+    CHECK_MSG(model.CreateDefault("assets/scenes/Main.scene", error), error);
+    CHECK(model.State() == ExportPresetsLoad::Loaded);
+    CHECK_EQ(model.Presets().size(), size_t{1});
+    if (model.Presets().size() != 1) return;
+    CHECK_MSG(model.Presets()[0].title == "game" && model.Presets()[0].startupScene == "assets/scenes/Main.scene" &&
+                  model.Presets()[0].inputMap == "assets/input/default.inputmap",
+              "the default is named after the project's folder: " + readAll(model.File()));
+
+    const std::string first = readAll(model.File());
+    error.clear();
+    CHECK_MSG(!model.CreateDefault("assets/scenes/Other.scene", error) && !error.empty(), "a file that is there is not written over");
+    CHECK(readAll(model.File()) == first);
+
+    // End to end: a preset with a program of its own into the project's dist/.
+    std::vector<ExportPreset> presets = model.Presets();
+    presets[0].executable = "bin/game";
+    CHECK_MSG(SaveExportPresets(model.File(), presets, error), error);
+    model.Reload();
+    const PackageReport report = model.Run(0, "");
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, report.message);
+    CHECK(readAll(root / "dist" / "Release" / "game") == "program");
+    CHECK(fs::exists(root / "dist" / "Release" / "package.manifest.json"));
+    GameManifest expected;
+    expected.isGame = true;
+    expected.title = "game";
+    expected.startupScene = "assets/scenes/Main.scene";
+    expected.inputMap = "assets/input/default.inputmap";
+    CHECK_MSG(readAll(root / "dist" / "Release" / GameRuntime::kManifestFilename) == GameRuntime::Serialize(expected),
+              readAll(root / "dist" / "Release" / GameRuntime::kManifestFilename));
+
+    CHECK_MSG(model.Run(7, "").status == PackageReport::Status::Refused, "an index that is not there is refused");
+
+    // A broken file is reported, never written over, and nothing runs from it.
+    writeAll(model.File(), "{\"Version\": 1, \"Presets\": [");
+    model.Reload();
+    CHECK_MSG(model.State() == ExportPresetsLoad::Broken && model.Presets().empty() && !model.Error().empty(), model.Error());
+    error.clear();
+    CHECK(!model.CreateDefault("", error) && !error.empty());
+    CHECK(readAll(model.File()) == "{\"Version\": 1, \"Presets\": [");
+    const PackageReport broken = model.Run(0, "");
+    CHECK_MSG(broken.status == PackageReport::Status::Refused && !broken.message.empty(), broken.message);
+    cleanup();
+}
+
+// The dialog itself, drawn in an ImGui context with no backend: every state draws without an assertion, says nothing until a button is pressed, and
+// reads and writes nothing by being drawn. (Its buttons call the model's CreateDefault and Run, held above; a click is a person's.)
+static void testTheDialogDrawsEveryState() {
+    cleanup();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280.0f, 720.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.IniFilename = nullptr;
+
+    const fs::path root = makeGameProject();
+    ExportDialog dialog(root);
+    const auto frames = [&](int count) {
+        std::string said;
+        for (int i = 0; i < count; ++i) {
+            ImGui::NewFrame();
+            bool isError = false;
+            said += dialog.OnImGuiRender("assets/scenes/Main.scene", isError);
+            ImGui::Render();
+        }
+        return said;
+    };
+    const auto vertices = [] {
+        int total = 0;
+        const ImDrawData* data = ImGui::GetDrawData();
+        for (int n = 0; n < data->CmdListsCount; ++n) total += data->CmdLists[n]->VtxBuffer.Size;
+        return total;
+    };
+    CHECK_MSG(frames(2).empty() && !dialog.IsOpen() && vertices() == 0, "a closed dialog draws nothing");
+
+    for (const char* text : {static_cast<const char*>(nullptr), "{\"Version\": 1, \"Presets\": [", "{\"Version\": 1, \"Presets\": []}",
+                             "{\"Version\": 1, \"Presets\": [{\"Name\": \"A\", \"Output\": \"a\"}, {\"Name\": \"B\", \"Output\": \"b\", \"Platform\": \"linux\"}]}"}) {
+        std::error_code ec;
+        fs::remove(root / kExportPresetsFilename, ec);
+        if (text != nullptr) writeAll(root / kExportPresetsFilename, text);
+        const std::string before = readAll(root / kExportPresetsFilename);
+        dialog.Open();
+        CHECK(frames(3).empty());
+        CHECK_MSG(dialog.IsOpen() && vertices() > 0, text == nullptr ? "with no file it draws" : text);
+        CHECK(readAll(root / kExportPresetsFilename) == before);
+        CHECK(fs::exists(root / kExportPresetsFilename) == (text != nullptr));
+    }
+    ImGui::DestroyContext();
+    cleanup();
+}
+
 static void runTests() {
     testAMinimalPresetTakesItsDefaults();
     testEveryKeyRoundTripsAndASecondWriteIsTheSameBytes();
@@ -398,6 +629,11 @@ static void runTests() {
     testTheExcludePatterns();
     testTheFileIsMissingBrokenOrLoaded();
     testTheDefaultPreset();
+    testEveryKeyOfAPresetReachesItsOption();
+    testAPresetForAnotherPlatformNeedsItsOwnProgram();
+    testReadingAFontTableDefinesNothing();
+    testTheModelRunsAPresetFromTheFile();
+    testTheDialogDrawsEveryState();
 }
 
 TEST_MAIN("test_exportpreset", 420)
