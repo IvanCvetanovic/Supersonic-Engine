@@ -372,6 +372,24 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: a host that runs the real SupersonicApp as a packaged game on tests/fixtures/hk2/joint_rig.scene with a layer that turns
+# one joint of the rig (card HK2), so that a scripted run shows the mesh, the socket props, the light and the sparks moving together. The
+# matrices are held by test_skeletal; run by hand (docs/planning/2026-11-27-plan/cards/HK2.md).
+add_executable(joint_override_host joint_override_host.cpp)
+target_link_libraries(joint_override_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(joint_override_host PRIVATE /W4)
+else()
+    target_compile_options(joint_override_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(joint_override_host PRIVATE /WX)
+    else()
+        target_compile_options(joint_override_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: a host that runs the real SupersonicApp in edit mode with a scene to place things in, the editor's placement toolbar in a chosen state, the 2D view
 # (or an axis view) and one entity selected (card S23), so that a scripted run (--hidden --frames N --screenshot-ui) shows the gizmo and the XY grid through ImGui's own
 # Vulkan backend and prints how many grid lines the last frame emitted. The arithmetic is held by test_camera; whether the grid and the gizmo draw on the real window is
