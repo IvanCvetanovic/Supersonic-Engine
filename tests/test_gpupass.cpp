@@ -46,6 +46,7 @@
 #include "core/Light2D.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/PresentChoice.hpp"
+#include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/DebugLabels.hpp"
@@ -69,6 +70,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -936,6 +938,253 @@ void testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(DeviceFixture& f) {
     f.device->FlushDeferredDestroys();
     fs::remove_all(directory, ec);
 }
+
+// ---- HK13: a HUD image updated without stopping the GPU --------------------------------------------------------------
+
+// What the window shows after one frame in which only ImGui draws: the harness's renderer, ImGui's background list and the swapchain read back. The swapchain is
+// cleared to (26, 26, 26) before ImGui, so what is outside an image is that.
+struct UIPicture {
+    std::vector<uint8_t> rgba;
+    uint32_t width{0};
+    uint32_t height{0};
+
+    std::array<int, 4> at(int x, int y) const {
+        if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= width || static_cast<uint32_t>(y) >= height) return {-1, -1, -1, -1};
+        const size_t i = (static_cast<size_t>(y) * width + static_cast<size_t>(x)) * 4;
+        return {rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]};
+    }
+};
+
+// One image drawn at whole pixels [x, x+w) x [y, y+h), white tinted, on the background list.
+struct UIDraw {
+    uint64_t handle{0};
+    float x{0.0f};
+    float y{0.0f};
+    float w{0.0f};
+    float h{0.0f};
+};
+
+UIPicture drawUIImages(DeviceFixture& f, FrameHarness& h, const std::vector<UIDraw>& draws) {
+    VulkanRenderer& renderer = h.Renderer();
+    h.Offscreen().ApplyPendingResize();
+    renderer.CaptureSwapchainThisFrame();
+    renderer.NewImGuiFrame();
+    for (const UIDraw& d : draws) {
+        ImGui::GetBackgroundDrawList()->AddImage(static_cast<ImTextureID>(d.handle), ImVec2(d.x, d.y), ImVec2(d.x + d.w, d.y + d.h));
+    }
+    ImGui::Render();
+    renderer.DrawFrame(h.Registry(), h.Offscreen(), ImGui::GetDrawData(), sceneCamera());
+    f.device->GetDevice().waitIdle();
+    UIPicture picture;
+    std::string error;
+    if (!renderer.ReadSwapchainCapture(picture.rgba, picture.width, picture.height, error)) CHECK_MSG(false, "the swapchain was read back: " + error);
+    return picture;
+}
+
+// width x height RGBA8, every texel a different colour, opaque, and `seed` in the blue channel so two patterns differ everywhere.
+std::vector<uint8_t> uiPattern(uint32_t width, uint32_t height, uint8_t seed) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const size_t i = (static_cast<size_t>(y) * width + x) * 4;
+            pixels[i] = static_cast<uint8_t>((x * 29u + 17u) & 0xffu);
+            pixels[i + 1] = static_cast<uint8_t>((y * 37u + 5u) & 0xffu);
+            pixels[i + 2] = seed;
+            pixels[i + 3] = 255;
+        }
+    }
+    return pixels;
+}
+
+// The image drawn at (x, y) at its own size is the image's bytes, pixel for pixel: the CPU oracle. A count of the pixels that differ.
+size_t pixelsThatDiffer(const UIPicture& picture, const std::vector<uint8_t>& image, uint32_t width, uint32_t height, int x, int y) {
+    size_t differ = 0;
+    for (uint32_t py = 0; py < height; ++py) {
+        for (uint32_t px = 0; px < width; ++px) {
+            const size_t i = (static_cast<size_t>(py) * width + px) * 4;
+            const std::array<int, 4> got = picture.at(x + static_cast<int>(px), y + static_cast<int>(py));
+            if (got[0] != image[i] || got[1] != image[i + 1] || got[2] != image[i + 2]) ++differ;
+        }
+    }
+    return differ;
+}
+
+// An update used to wait for the GPU three times (two layout transitions and a copy, each its own submit and waitIdle). It is now a copy on the CPU, recorded into the
+// next frame's command buffer, so it waits on nothing; the picture says the pixels still arrive.
+void testAUIImageUpdateWaitsOnNothingAndReachesTheScreen(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("an updated HUD image read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const std::vector<uint8_t> first = uiPattern(8, 8, 10);
+    const std::vector<uint8_t> second = uiPattern(8, 8, 200);
+    const uint64_t handle = store.Create(first.data(), 8, 8);
+    CHECK_MSG(handle != 0, "an image is made");
+    if (handle == 0) return;
+
+    drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});   // the first frame an image is used in records its descriptor
+    const UIPicture before = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(before, first, 8, 8, 4, 4) == 0, "the control: what Create was given is on the screen, pixel for pixel");
+
+    Profiler::BeginFrame();
+    const bool updated = store.Update(handle, second.data(), 8, 8);
+    const int drains = Profiler::QueueDrains();
+    CHECK_MSG(updated, "the update is accepted");
+    CHECK_MSG(drains == 0, "an update waits on the queue " + std::to_string(drains) + " time(s)");
+
+    const UIPicture after = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(after, second, 8, 8, 4, 4) == 0,
+              "the new pixels are on the screen in the frame after the update: " + std::to_string(pixelsThatDiffer(after, second, 8, 8, 4, 4)) + " differ");
+
+    store.Destroy(handle);
+}
+
+
+// What Update holds until a frame records it: the newest pixels for each handle, nothing for a size that does not match, and nothing for an image that is destroyed or
+// invalidated before the frame that would have copied it. A frame that is not drawn keeps the copies.
+void testAnUpdateIsHeldUntilAFrameRecordsItAndDroppedWithItsImage(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("held HUD updates read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const std::vector<uint8_t> a = uiPattern(8, 8, 1);
+    const std::vector<uint8_t> b = uiPattern(8, 8, 2);
+    const std::vector<uint8_t> c = uiPattern(8, 8, 3);
+    const uint64_t handle = store.Create(a.data(), 8, 8);
+    CHECK(handle != 0);
+    if (handle == 0) return;
+    CHECK_MSG(store.PendingUploads() == 0, "an image that was only made owes no copy");
+    drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+
+    // What does not match the image is refused and held nowhere.
+    const std::vector<uint8_t> big = uiPattern(9, 8, 4);
+    CHECK_MSG(!store.Update(handle, big.data(), 9, 8), "a change of size is refused");
+    CHECK_MSG(!store.Update(handle, nullptr, 8, 8), "no pixels is refused");
+    CHECK_MSG(!store.Update(handle + 12345, a.data(), 8, 8), "a handle that is not one of the store's is refused");
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+
+    // The latest update of a handle wins, and it is one copy however many times it was said.
+    CHECK(store.Update(handle, b.data(), 8, 8));
+    CHECK(store.Update(handle, c.data(), 8, 8));
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    const UIPicture latest = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(latest, c, 8, 8, 4, 4) == 0, "the last of two updates is the one on the screen");
+    CHECK_MSG(store.PendingUploads() == 0, "a frame that was drawn has recorded the copy");
+
+    // A frame that is not drawn keeps it: a present mode asked for rebuilds the swapchain and returns before anything is recorded.
+    CHECK(store.Update(handle, a.data(), 8, 8));
+    h.Renderer().RequestPresentPreference(PresentPreference::Vsync);
+    CHECK_MSG(h.Swapchain().PreferenceOwed(), "the rebuild is owed");
+    h.Render(sceneCamera());
+    CHECK_MSG(!h.Swapchain().PreferenceOwed(), "and that frame only rebuilt");
+    CHECK_MSG(store.PendingUploads() == 1, "a frame that records nothing keeps the copy");
+    const UIPicture afterRebuild = drawUIImages(f, h, {{handle, 4.0f, 4.0f, 8.0f, 8.0f}});
+    CHECK_MSG(pixelsThatDiffer(afterRebuild, a, 8, 8, 4, 4) == 0, "and the next drawn frame makes it");
+    h.Renderer().RequestPresentPreference(PresentPreference::Auto);
+    h.Render(sceneCamera());
+
+    // Destroy and Invalidate drop the copy with the image, so nothing is written into an image that is being freed.
+    CHECK(store.Update(handle, b.data(), 8, 8));
+    store.Destroy(handle);
+    CHECK_MSG(store.PendingUploads() == 0, "a destroyed image's copy is dropped");
+
+    const fs::path directory = scratchFile("uiimages-held", "");
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    const fs::path png = directory / "held.png";
+    stbi_write_png(png.generic_string().c_str(), 8, 8, 4, a.data(), 8 * 4);
+    const UIImageStore::PathImage held = store.Acquire(png.generic_string());
+    CHECK(held.handle != 0);
+    CHECK(store.Update(held.handle, b.data(), 8, 8));
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    CHECK(store.Invalidate(png.generic_string()));
+    CHECK_MSG(store.PendingUploads() == 0, "an invalidated image's copy is dropped");
+    drawUIImages(f, h, {});
+    drawUIImages(f, h, {});   // two more frames: what was deferred is collected, and no freed image was named
+    fs::remove_all(directory, ec);
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+}
+
+// A per-frame budget: what does not fit waits for the next frame, the oldest first, and one image always goes, however large, or an image bigger than the budget
+// would wait for ever. The deferral is said once.
+void testUploadsPastTheFramesBudgetWaitForTheNextFrame(DeviceFixture& f) {
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    if (!h.Renderer().CanCaptureSwapchain()) {
+        ::test::notChecked("the HUD upload budget read back from the screen: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    CHECK_EQ(store.UploadBudget(), static_cast<vk::DeviceSize>(8u * 1024u * 1024u));
+    const std::vector<uint8_t> oldA = uiPattern(8, 8, 1), newA = uiPattern(8, 8, 2), newerA = uiPattern(8, 8, 3);
+    const std::vector<uint8_t> oldB = uiPattern(8, 8, 4), newB = uiPattern(8, 8, 5);
+    const uint64_t first = store.Create(oldA.data(), 8, 8);
+    const uint64_t second = store.Create(oldB.data(), 8, 8);
+    CHECK(first != 0 && second != 0);
+    if (first == 0 || second == 0) return;
+    const std::vector<UIDraw> both = {{first, 4.0f, 4.0f, 8.0f, 8.0f}, {second, 20.0f, 4.0f, 8.0f, 8.0f}};
+    drawUIImages(f, h, both);
+
+    Log::Clear();
+    const auto saidDeferred = [] {
+        int said = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "UIImageStore" && entry.message.find("upload budget") != std::string::npos) ++said;
+        }
+        return said;
+    };
+    store.SetUploadBudget(8 * 8 * 4);   // room for one of them
+    CHECK(store.Update(first, newA.data(), 8, 8));
+    CHECK(store.Update(second, newB.data(), 8, 8));
+    CHECK(store.Update(first, newerA.data(), 8, 8));   // said again: the newest wins, and it keeps its place in the line
+    CHECK_EQ(store.PendingUploads(), size_t{2});
+
+    const UIPicture one = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(one, newerA, 8, 8, 4, 4) == 0, "the oldest goes first, with the newest pixels it was given");
+    CHECK_MSG(pixelsThatDiffer(one, oldB, 8, 8, 20, 4) == 0, "what does not fit waits");
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    CHECK_EQ(saidDeferred(), 1);
+
+    CHECK(store.Update(first, newA.data(), 8, 8));   // a new one behind the one that waits
+    const UIPicture two = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(two, newB, 8, 8, 20, 4) == 0, "the one that waited goes next");
+    CHECK_MSG(pixelsThatDiffer(two, newerA, 8, 8, 4, 4) == 0, "and the newer update waits behind it");
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+
+    const UIPicture three = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(three, newA, 8, 8, 4, 4) == 0, "until it too is written");
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+    CHECK_MSG(saidDeferred() == 1, "the deferral is said once, not every frame it happens");
+
+    // Larger than the whole budget: it still goes, one a frame.
+    store.SetUploadBudget(1);
+    CHECK(store.Update(first, oldA.data(), 8, 8));
+    CHECK(store.Update(second, oldB.data(), 8, 8));
+    const UIPicture four = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(four, oldA, 8, 8, 4, 4) == 0, "an image over the budget is written all the same");
+    CHECK_EQ(store.PendingUploads(), size_t{1});
+    const UIPicture five = drawUIImages(f, h, both);
+    CHECK_MSG(pixelsThatDiffer(five, oldB, 8, 8, 20, 4) == 0, "and the next one the frame after");
+    CHECK_EQ(store.PendingUploads(), size_t{0});
+
+    // A much bigger image than any before: the staging buffer of the slot grows and the picture is still the image.
+    store.SetUploadBudget(UIImageStore::kDefaultUploadBudget);
+    const std::vector<uint8_t> wideOld = uiPattern(64, 64, 7), wideNew = uiPattern(64, 64, 9);
+    const uint64_t wide = store.Create(wideOld.data(), 64, 64);
+    CHECK(wide != 0);
+    CHECK(store.Update(wide, wideNew.data(), 64, 64));
+    const UIPicture grown = drawUIImages(f, h, {{wide, 0.0f, 0.0f, 64.0f, 64.0f}});
+    CHECK_MSG(pixelsThatDiffer(grown, wideNew, 64, 64, 0, 0) == 0, "after the staging buffer grew, the large image is whole");
+
+    store.Destroy(first);
+    store.Destroy(second);
+    store.Destroy(wide);
+}
+
 
 void testTheHarnessLeavesNoPipelineCacheFileBehind(DeviceFixture& f) {
     // The renderer saves its pipeline cache when it is destroyed, to the path the harness gave it, and the
@@ -2245,6 +2494,9 @@ int main() {
             guarded("cursor shape", [&] { testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(f, h); });
         }
         guarded("ui image on the pass", [&] { testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(f); });
+        guarded("ui image update", [&] { testAUIImageUpdateWaitsOnNothingAndReachesTheScreen(f); });
+        guarded("ui image held", [&] { testAnUpdateIsHeldUntilAFrameRecordsItAndDroppedWithItsImage(f); });
+        guarded("ui image budget", [&] { testUploadsPastTheFramesBudgetWaitForTheNextFrame(f); });
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });

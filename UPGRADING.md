@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK13, step 2: `UIImageStore::Update` returns before the pixels have reached the GPU (no queue wait)    HK13 step 2, 24 December 2026
+Level:      Behaviour (`Update` no longer blocks) and Compile (new `UIImageStore` members).
+Changed:    `Update` copies the pixels and returns; the next frame that is drawn records the copy into its own command buffer, before the UI pass, behind a barrier. It used to submit three times and wait for the whole graphics queue each time (4 to 11 ms a call on one desktop GPU, 340 ms on an integrated one, as measured by a game). The pixels are on screen in the frame that follows the call, which is the same frame when the call is before `DrawFrame` (a game's layers and the editor). The newest call for a handle wins; a size change is still refused; a frame that is not drawn keeps the copy; `Destroy` and `Invalidate` drop it. A frame copies at most 8 MiB (`SetUploadBudget`; what does not fit waits, oldest first, one image always goes; said once in the log). New: `RecordPendingUploads`, `SetUploadBudget`, `UploadBudget`, `PendingUploads`, `UploadResult`, `kDefaultUploadBudget`.
+Affects:    A game that calls `UIImageStore::Update` (a minimap, a fog overlay, a portrait). The games' sources are not on the cloud box: Magic Portals does not use `UIImageStore` per the hidden-rows notes; grep Penumbra and Magic Portals at their pins for `Update(` on it before the merge.
+To do:      Nothing, unless a game used `Update` as a point where the GPU had caught up (it drained the queue three times), which nothing should.
+Fallout:    None expected: no pinned picture or hash draws an updated image.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_gpupass` on lavapipe: three queue waits per update before and none after, the new pixels read back from the screen, the held, dropped and budgeted copies; no game suite run, no GPU.
+
 ### HK5, step 5: `--shadow-maps <sun>[,<lamps>]` sizes the shadow maps for one run (additive)    HK5 step 5, 24 December 2026
 Level:      Compile (two new `LaunchOptions` members; an overload of `GameRuntime::ResolveShadowMapSizes` taking the flag's two numbers).
 Changed:    The flag stands for the manifest's `shadowMapResolution` and `lampShadowMapResolution` for one run, 16 to 4096 texels a side (one number sizes every map). Out of range or malformed is refused by name, and it is refused beside `--headless`.

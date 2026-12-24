@@ -13,6 +13,7 @@
 
 namespace Supersonic {
 
+class VulkanBuffer;
 class VulkanDevice;
 
 // Pixels a game owns, as something the UI can draw.
@@ -96,11 +97,36 @@ public:
     // must match the original - a resize is a new image, because the descriptor
     // ImGui is holding describes the old extent.
     //
-    // BLOCKS until the copy is done. The alternative is tracking which frames
-    // in flight still read the image, and for an overlay updated a few times a
-    // second the stall is smaller than the bookkeeping. Said plainly because it
-    // is the wrong trade for a texture updated every frame.
+    // RETURNS BEFORE THE GPU HAS THE PIXELS (HK13). It copies them (so the caller may free them at once) and the next frame that is drawn records the copy into
+    // its own command buffer (RecordPendingUploads), before the pass that samples the image, so they are on screen in that frame: the same frame as the call, when
+    // the call is before DrawFrame, as a game's layers and the editor's are. It waits on no queue. A later Update of the same handle before that frame replaces
+    // the earlier pixels (one copy, the newest). A frame that is not drawn (a rebuilt swapchain) keeps the copy; Destroy and Invalidate drop it.
+    //
+    // False, and nothing held, for a handle that is not the store's, no pixels, or a size that is not the image's.
     bool Update(uint64_t handle, const uint8_t* pixels, uint32_t width, uint32_t height);
+
+    // ---- The copies (HK13) ------------------------------------------------
+
+    // The most bytes one frame copies. What does not fit waits for the next frame, oldest first; one image always goes, however large, so none waits for ever.
+    // The default is a guess (a 1024 x 1024 image is 4 MiB); the deferral is said once in the log.
+    static constexpr vk::DeviceSize kDefaultUploadBudget = 8u * 1024u * 1024u;
+    void SetUploadBudget(vk::DeviceSize bytes) { m_uploadBudget = bytes; }
+    vk::DeviceSize UploadBudget() const { return m_uploadBudget; }
+
+    // Images whose newest pixels no frame has copied yet.
+    size_t PendingUploads() const { return m_queue.size(); }
+
+    // What one call of RecordPendingUploads did.
+    struct UploadResult {
+        uint32_t recorded{0};          // images copied
+        vk::DeviceSize bytes{0};       // and the bytes of the copies
+        uint32_t pending{0};           // images still waiting (the budget)
+    };
+
+    // Records the waiting copies into `cmd`, outside a render pass and before any pass that samples the images: a barrier from shader-read to transfer-destination
+    // (it waits for the fragment shaders of earlier frames on this queue), the copies, and the barrier back. The staging buffer is the one of `frameSlot`, grown by
+    // doubling and never shrunk, so NO COMMAND BUFFER RECORDED WITH THIS SLOT MAY STILL BE EXECUTING - the renderer calls it after that slot's fence wait.
+    UploadResult RecordPendingUploads(vk::CommandBuffer cmd, uint32_t frameSlot);
 
     // Frees an image. The handle is invalid afterwards and must not be drawn.
     //
@@ -121,11 +147,23 @@ private:
         uint32_t width{0};
         uint32_t height{0};
         uint64_t handle{0};
+
+        // The newest pixels not yet copied, and whether the handle is in m_queue (the vector keeps its capacity, so an image updated every frame allocates once).
+        std::vector<uint8_t> pending;
+        bool queued{false};
     };
+
+    VulkanBuffer& stagingFor(uint32_t frameSlot, vk::DeviceSize bytes);
 
     VulkanDevice& m_device;
     vk::CommandPool m_commandPool;
     std::unordered_map<uint64_t, Entry> m_images;
+
+    // Handles with pending pixels, in the order they first became pending.
+    std::vector<uint64_t> m_queue;
+    std::vector<std::unique_ptr<VulkanBuffer>> m_staging;   // by frame slot
+    vk::DeviceSize m_uploadBudget{kDefaultUploadBudget};
+    bool m_saidDeferred{false};
 
     // By normalised path. A failure is an entry with a zero handle.
     std::unordered_map<std::string, PathImage> m_paths;

@@ -2507,6 +2507,10 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     }
     stamp(GpuTimer::OverlayDone);
 
+    // The HUD images a game has changed since the last drawn frame (UIImageStore::Update): copied now, after this slot's fence wait (so its staging buffer is free)
+    // and outside any pass, before the one that samples them. Inside the UI zone of [Gpu], which pays for it.
+    m_uiImages->RecordPendingUploads(cmd, m_currentFrame);
+
     // ---------------------------------------------------------------------
     // PASS 2: Swapchain (ImGui)
     // ---------------------------------------------------------------------
