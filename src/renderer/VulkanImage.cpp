@@ -219,7 +219,12 @@ vk::Sampler VulkanImage::makeSampler(vk::Filter filter, vk::SamplerAddressMode a
     // Both were hardcoded off. Anisotropy is the filtering that matters at a
     // glancing angle, which is exactly where a mip chain alone goes blurry -
     // the two are complementary, not alternatives.
-    const bool anisotropy = m_deviceRef.SupportsAnisotropy();
+    // Not on a Nearest colour image: Nearest asks for the texels themselves, and anisotropic filtering takes several and averages them (lavapipe filtered such
+    // a sampler bilinearly, however large the picture was drawn). The shadow maps' depth samplers, which are Nearest where the format cannot be filtered, keep
+    // theirs: nothing here was measured on them.
+    const bool depth = m_format == vk::Format::eD16Unorm || m_format == vk::Format::eD32Sfloat || m_format == vk::Format::eX8D24UnormPack32 ||
+                       m_format == vk::Format::eD16UnormS8Uint || m_format == vk::Format::eD24UnormS8Uint || m_format == vk::Format::eD32SfloatS8Uint;
+    const bool anisotropy = m_deviceRef.SupportsAnisotropy() && (filter != vk::Filter::eNearest || depth);
     samplerInfo.anisotropyEnable = anisotropy ? VK_TRUE : VK_FALSE;
     samplerInfo.maxAnisotropy = anisotropy ? m_deviceRef.MaxAnisotropy() : 1.0f;
     samplerInfo.borderColor = vk::BorderColor::eIntOpaqueBlack;

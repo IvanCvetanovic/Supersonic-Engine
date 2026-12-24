@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A picture whose `.meta` says `"Filter": "nearest"` is drawn with its texels whole on surfaces and particles    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (pictures of a scene that draws a Nearest texture), no API or file change
+Changed:    Every sampler asked for anisotropic filtering, a Nearest one included, and what a driver does with the two together is its own business: lavapipe averaged, so a pixel-art sprite, tile or particle came out smeared between its texels. A Nearest colour texture now has no anisotropy, and a magnified texel is one flat block of its own colour. The shadow maps' samplers are as they were, the HUD (ImGui's own samplers, which had none) is as it was, and a linear texture keeps its anisotropy.
+Affects:    A game with a `"Filter": "nearest"` picture on a material or a particle emitter (pixel art): sharper on any driver that smeared it, unchanged on one that did not. Such a picture with a mip chain, seen squashed or at a glancing angle, now takes its level by the longer axis of its footprint, so it may step to a smaller level sooner; `"Mipmaps": false` keeps it at full size.
+To do:      Nothing. A game that had come to rely on the smeared look sets `"Filter": "linear"` in that picture's `.meta`.
+Fallout:    none. The eleven fixtures that predate Wave 6 and the three added by it render byte for byte as before (`tools/fixtures.py diff`, lavapipe); none of them draws a Nearest texture.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_gpupass` draws a 2 x 2 checker on a quad head on, squashed and leaning: with a Nearest `.meta` every covered pixel is one of the four texel colours (on lavapipe, 1,728 of 2,304 were not before the fix), and without one the same quad still mixes them.
+
 ### The sound readout, the `[Audio]` block and the editor's SOUND section say what the limiter and a duck do    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (added lines, only while the limiter has turned frames down or a duck holds a group), additive Compile (`AudioGroupRow::duck`, `AudioMixerSnapshot::groupDuck`, `FormatAudioLimiterLine`)
 Changed:    The perf overlay and report and the `[Audio]` block of an `--audio-stats` run gain `limiter N frames turned down, deepest X dB` once the limiter (`AudioEngine::SetLimiter`) has worked, and `duck Music 0.35, ...` while a duck rule holds a group down (the factor at the moment asked). The editor's SOUND section shows the limiter line and `(duck 0.35)` beside a ducked group's gain. A game that turns neither on reads exactly as before; the perf log line is unchanged.

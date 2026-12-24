@@ -3627,6 +3627,66 @@ void testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(DeviceFixt
 
 } // namespace
 
+// A texture whose .meta says Nearest shows its texels whole on a surface, however large or squashed it is drawn: every pixel of a quad with a 2 x 2 checker is one
+// of the four texel colours, never a mixture. (Anisotropy left on the sampler made lavapipe filter it bilinearly.) The control: with no .meta the same quad mixes.
+void testANearestTextureShowsItsTexelsWholeOnASurface(FrameHarness& h) {
+    // Red and green on the top row, blue and white below: 0 and 255 only, so the sRGB round trip changes none of them.
+    const std::vector<uint8_t> checker = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    const fs::path crisp = writeTexels("nearest4", 2, 2, checker);
+    const fs::path smooth = writeTexels("smooth4", 2, 2, checker);
+    {
+        std::ofstream meta(crisp.string() + ".meta", std::ios::binary);
+        meta << "{\n  \"Guid\": \"6b2c3d4e5f60718293a4b5c6d7e8f9a0\",\n  \"Hash\": \"0\",\n  \"Filter\": \"nearest\"\n}\n";
+    }
+    const glm::vec3 background(0.1f);
+
+    struct Shape {
+        const char* name;
+        glm::vec2 size;     // world units: 16 pixels each
+        float tilt;         // about the x axis, radians
+    };
+    // 24 pixels a texel; then squashed to 3 pixels a texel one way (an anisotropic footprint); then leaning back.
+    const Shape shapes[] = {{"square", {3.0f, 3.0f}, 0.0f}, {"squashed", {3.0f, 0.375f}, 0.0f}, {"leaning", {3.0f, 3.0f}, 1.2f}};
+    for (const Shape& shape : shapes) {
+        for (const bool nearest : {true, false}) {
+            h.ResetScene();
+            displayEncodedScene(h.Registry(), background);
+            MaterialComponent material;
+            material.unlit = true;
+            material.clampToEdge = true;
+            material.albedoTexturePath = (nearest ? crisp : smooth).generic_string();
+            const entt::entity quad = addQuad(h.Registry(), glm::vec2(0.0f), shape.size, material);
+            h.Registry().get<TransformComponent>(quad).rotation.x = shape.tilt;
+            h.Render(sceneCamera());
+            const Image8 picture = h.Composited();
+            uint32_t covered = 0, mixed = 0;
+            std::string first;
+            for (uint32_t y = 0; y < kSize; ++y) {
+                for (uint32_t x = 0; x < kSize; ++x) {
+                    const uint8_t r = picture.At(x, y, 0), g = picture.At(x, y, 1), b = picture.At(x, y, 2);
+                    // The background is a grey near 26; every pixel of the quad has a channel at 255 or is a mixture.
+                    if (std::abs(static_cast<int>(r) - 26) <= 1 && std::abs(static_cast<int>(g) - 26) <= 1 && std::abs(static_cast<int>(b) - 26) <= 1) continue;
+                    ++covered;
+                    const bool texel = (r == 255 && g == 0 && b == 0) || (r == 0 && g == 255 && b == 0) || (r == 0 && g == 0 && b == 255) ||
+                                       (r == 255 && g == 255 && b == 255);
+                    if (!texel && mixed++ == 0) first = "(" + std::to_string(x) + "," + std::to_string(y) + ") is " + describePixel(picture, x, y);
+                }
+            }
+            const std::string what = std::string(shape.name) + (nearest ? ", Nearest" : ", linear") + ": " + std::to_string(mixed) + " of " +
+                                     std::to_string(covered) + " pixels are not a texel's colour" + (first.empty() ? "" : ", first " + first);
+            CHECK_MSG(covered >= 200, what);
+            if (nearest) CHECK_MSG(mixed == 0, what);
+            else CHECK_MSG(mixed > covered / 4, what);
+            std::printf("  %s\n", what.c_str());
+        }
+    }
+    std::error_code ec;
+    for (const fs::path& path : {crisp, smooth}) {
+        fs::remove(path, ec);
+        fs::remove(path.string() + ".meta", ec);
+    }
+}
+
 int main() {
     const std::unique_ptr<DeviceFixture> fixture = StartDeviceSuite("test_gpupass");
     DeviceFixture& f = *fixture;
@@ -3656,6 +3716,7 @@ int main() {
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
+            guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
@@ -3688,5 +3749,5 @@ int main() {
     });
 
     CheckValidationSilent();
-    return ::test::summary("test_gpupass", 250);
+    return ::test::summary("test_gpupass", 262);
 }
