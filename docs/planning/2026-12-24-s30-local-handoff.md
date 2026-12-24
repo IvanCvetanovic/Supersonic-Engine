@@ -13,7 +13,7 @@ The work is [card S30](2026-11-27-plan/cards/S30.md) (its *As built* section lis
 | `a18654e` | step C: copies are named `<stem>.loaded<pid>-<serial><ext>` and dead processes' copies are swept |
 | `4e22dbe`, `adfe260` | step D: the editor's **Rebuild scripts** (`src/platform/Process.hpp`, `core/ScriptBuild.hpp`), the MSVC PDB rename |
 | `a10da6a` | step E: a packaged game loads the plugin only with `"ScriptPlugin": true` |
-| `7d21201` and the next commit of the lane | step F: the identity line and the reload note |
+| `7d21201`, `a9a2e53` | step F: the identity line (it names the plugin, not its per-process copy) and the reload note |
 
 ## What the cloud checked
 
