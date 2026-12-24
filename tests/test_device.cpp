@@ -64,12 +64,29 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 using namespace Supersonic;
 using Supersonic::test::DeviceFixture;
 using Supersonic::test::ReadImage;
 namespace fs = std::filesystem;
 
 namespace {
+
+// Every file the suite writes is under a folder of this process's own, which main removes when it is done. The names were fixed once, so two copies of the suite run side by side (the
+// release and the sanitizer trees) removed one another's files between writing and reading them.
+const fs::path& scratchRoot() {
+#if defined(_WIN32)
+    static const fs::path root = fs::temp_directory_path() / ("supersonic_test_device_" + std::to_string(_getpid()));
+#else
+    static const fs::path root = fs::temp_directory_path() / ("supersonic_test_device_" + std::to_string(getpid()));
+#endif
+    return root;
+}
 
 // The layout the material descriptor sets use: kMaterialBindingCount combined image
 // samplers, read in the fragment stage. Built here rather than taken from
@@ -365,7 +382,7 @@ static void testAHeightmapTerrainKeepsItsOwnMeshAndHandsBackWhatItDrawsWithoutOn
     // resolve loop after it must leave that mesh alone: its primitive branch would otherwise ask MeshRegistry::Acquire for a primitive it has never heard of and
     // draw the cube. Run for real because MeshRegistry needs a device (test_heightmap holds the sync's decisions on a fake).
     const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
-    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_heightmap";
+    const fs::path folder = scratchRoot() / "heightmap";
     std::error_code ec;
     fs::remove_all(folder, ec);
     fs::create_directories(folder, ec);
@@ -1099,12 +1116,9 @@ static void testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(DeviceFixture&
 }
 
 static void testThePipelineCacheWritesAFileAndReadsItBack(DeviceFixture& f) {
-    // Unique per run: two copies of the suite (the release and the sanitizer trees, run
-    // side by side) would otherwise write and delete one file under each other.
-    const fs::path path = fs::temp_directory_path() /
-        ("supersonic-device-test-pipeline-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".cache");
+    const fs::path path = scratchRoot() / "pipeline.cache";
     std::error_code ec;
+    fs::create_directories(scratchRoot(), ec);
     fs::remove(path, ec);
 
     {
@@ -1376,7 +1390,7 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
     // S31. The asset watcher's callback tells each registry a file changed; what each does with that is what makes an edit visible, and no case ran them on a
     // real file. Each leg: a file read, the same path edited and asked for again (the cached answer: an edit alone changes nothing, which is the bug
     // hot reload exists for), the path invalidated as the watcher's callback does, and asked for once more (the edited file).
-    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_reload";
+    const fs::path folder = scratchRoot() / "reload";
     std::error_code ec;
     fs::remove_all(folder, ec);
     fs::create_directories(folder, ec);
@@ -1527,7 +1541,7 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
 
 // X4, step 3 and 4: what a worker decoded ahead of the request is installed by the registries as what they read on the main thread is, and a failure is the registry's own.
 static void testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(DeviceFixture& f) {
-    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_prefetch";
+    const fs::path folder = scratchRoot() / "prefetch";
     std::error_code ec;
     fs::remove_all(folder, ec);
     fs::create_directories(folder, ec);
@@ -1659,7 +1673,7 @@ static void testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThread
 // consumer that asked: a normal map's flat normal, an ORM's neutral, an albedo's checker. The app's first installer asked for every picture with the checker, so a run with the cache on
 // cached the checker where a run with it off cached the flat normal, and drew another picture. The installer is Prewarm now, which leaves a refused picture to the consumer's own Acquire.
 static void testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(DeviceFixture& f) {
-    const fs::path folder = fs::temp_directory_path() / "supersonic_test_device_prefetch_refused";
+    const fs::path folder = scratchRoot() / "prefetch_refused";
     std::error_code ec;
     fs::remove_all(folder, ec);
     fs::create_directories(folder, ec);
@@ -1998,6 +2012,8 @@ int main() {
     // the engine's, so it asks. Zero in a build with no layers, trivially, and the line
     // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
     Supersonic::test::CheckValidationSilent();
+    std::error_code swept;
+    fs::remove_all(scratchRoot(), swept);
 
     // The floor is the count UNDER the validation layers: one check (that a build with no layers, asked for nothing, requests no debug
     // extension) exists only without them, so the suite makes 141 checks in a tree with none and 140 in the validation tree. S15's review pass
