@@ -40,6 +40,7 @@
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
 #include "core/UIInput.hpp"
+#include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
 #include "platform/Gamepads.hpp"
 #include "platform/InputPolling.hpp"
@@ -1375,7 +1376,12 @@ void SupersonicApp::Run() {
                 sample[i] = Profiler::Milliseconds(static_cast<ProfileZone>(i));
             }
             zoneSamples.push_back(sample);
-            statsSamples.push_back(m_renderer->GetRenderStats());
+            {
+                RenderSystem::Stats stats = m_renderer->GetRenderStats();
+                // The HUD's own count, which the renderer does not know (HK15): what the last frame's UISystem::Render left.
+                if (const auto* ui = m_registry.ctx().find<UIDrawCounts>()) stats.uiElementVisits = ui->elementVisits;
+                statsSamples.push_back(stats);
+            }
             if (const auto* sim = m_registry.ctx().find<SimCounts>()) simSamples.push_back(*sim);
             if (m_gpuTimersAsked) gpuSamples.push_back(m_renderer->GetGpuTimings());
             if (const auto* drawn = m_registry.ctx().find<DebugDrawStats>()) debugDrawSamples.push_back(*drawn);

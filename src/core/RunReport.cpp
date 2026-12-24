@@ -115,6 +115,8 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         // was split out and nothing printed: a frame that silently declined to draw part of the scene looked, in every counter
         // the engine had, like one that drew all of it.
         {"Dropped draws", &Stats::dropped},
+        // HK15: the HUD's element visits (UIDrawCounts, core/UISystem.hpp), zero and so left out with no HUD. Last, for the same reason.
+        {"UI element visits", &Stats::uiElementVisits},
     };
 
     std::ostringstream out = makeStream();

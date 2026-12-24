@@ -232,7 +232,8 @@ What it prints at the end is `[Profiler]` (CPU zones, median and worst), `[Count
 and `[Sim]` (what the simulation did: bodies by kind, broad-phase pairs, contact points, transform and
 animation work, scripts run; `core/SimCounts.hpp`), each as "Name: median (worst N)" with a row left out when it
 was zero all run. `[Counts]` ends with a `Dropped draws` row when the renderer refused any draw because an
-instance buffer was full. The text is made by pure functions (`core/RunReport.hpp`), held by `test_speed`.
+instance buffer was full, and after it with `UI element visits` when the scene has a HUD (HK15: how many elements the HUD's draw loops examined; each
+loop passes once per layer). The text is made by pure functions (`core/RunReport.hpp`), held by `test_speed`.
 
 Note that a plain `--frames` run sits in edit mode, so it exercises only the
 half of the engine that draws: no physics steps, no script runs, no particle

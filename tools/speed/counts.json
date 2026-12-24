@@ -221,6 +221,10 @@
           "Dropped draws": {
             "median": 0,
             "worst": 0
+          },
+          "UI element visits": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -346,6 +350,10 @@
             "worst": 15
           },
           "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI element visits": {
             "median": 0,
             "worst": 0
           }
@@ -475,6 +483,10 @@
           "Dropped draws": {
             "median": 0,
             "worst": 0
+          },
+          "UI element visits": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -600,6 +612,10 @@
             "worst": 18
           },
           "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI element visits": {
             "median": 0,
             "worst": 0
           }

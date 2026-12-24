@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### `[Counts]` prints the HUD's element visits    HK15 step 6, 24 December 2026
+Level:      Tooling (a new last row of the `[Counts]` block, "UI element visits") and Compile (`RenderSystem::Stats::uiElementVisits`, `UIDrawCounts` in `core/UISystem.hpp`)
+Changed:    A `--frames` run of a scene with a HUD prints how many elements the HUD's draw loops examined in a frame. A scene with no HUD prints no row, so every block without a HUD is as it was.
+Affects:    A script that parses `[Counts]` and refuses a row it does not know, on a scene with a HUD. `tools/speed/counts.json` has the row, as zeros.
+To do:      Nothing, unless you parse the block: add the row name, last.
+Fallout:    none.
+Migrator:   none.
+Switch:     none: it is a count.
+Verified:   `test_speed` (printed last and only when non-zero), `test_uilayer` (what it counts), `tools/speed.py record --counts` (only zero rows added).
+
 ### A string's size can be measured    HK15 step 3, 24 December 2026
 Level:      Additive (Compile: `UISystem::MeasureText` in `core/UISystem.hpp`)
 Changed:    `UISystem::MeasureText(registry, text, faceName, pixelSize, wrapWidthPixels = 0)` answers the pixels a string takes, from the drawing code's own face lookup and ImGui call: what a panel

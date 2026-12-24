@@ -394,6 +394,14 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(text.rfind("  Dropped draws") > text.rfind("  Shadow casters"),
               "the new row comes last, so the rows a parser already reads keep their places");
 
+    // HK15: the HUD's element visits. Left out when zero all run (every scene with no HUD), and LAST when there are any, after the refusal counter.
+    CHECK_MSG(text.find("UI element visits") == std::string::npos, "no HUD, no row");
+    std::vector<RenderSystem::Stats> withHud = refused;
+    for (auto& frame : withHud) frame.uiElementVisits = 80;
+    const std::string hud = RunReport::FormatCountsBlock(withHud);
+    CHECK_MSG(hud.find("  UI element visits: 80 (worst 80)\n") != std::string::npos, hud);
+    CHECK_MSG(hud.rfind("  UI element visits") > hud.rfind("  Dropped draws"), "last, so the rows a parser reads keep their places");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 }
 

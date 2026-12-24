@@ -667,6 +667,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& pointer,
             const UICanvas::UIKeyboard& keyboard,
             const glm::mat4& viewProj) {
+    // HK15: what [Counts] reads. Zeroed first, so every way out of this function (a hidden HUD, no window, no rectangle) says nothing was examined.
+    registry.ctx().insert_or_assign(UIDrawCounts{});
+
     // A HIDDEN HUD (UICanvas::UIHudSettings) draws nothing and lays nothing out, and the input pass still runs: it is what lets go of every flag, focus and drag the
     // shown HUD left behind, so nothing stays held until the day it is shown again.
     if (!UICanvas::HudVisible(registry)) {
@@ -704,12 +707,15 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // The focus navigation ended Update with (S14): which element, if any, wears the ring and the button's focused picture this frame.
     const entt::entity ringed = ringedEntity(registry);
 
+    uint32_t visits = 0;   // elements the loops below examine, over every layer
+
     // Once per layer, low to high, so a pause menu covers the HUD it is drawn
     // over. Within a layer: shapes, then panels, then text, so a label always
     // reads on top of its backdrop regardless of the order the entities happen
     // to be in, and a selection marker stays under the HUD it is not part of.
     for (const int32_t layer : layersPresent(registry)) {
     for (auto [entity, shape] : registry.view<UIShapeComponent>().each()) {
+        ++visits;
         if (!shape.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         // The layer test before the clip is pushed: an element on another
         // layer pushed and popped its clip rectangle once per layer present,
@@ -779,6 +785,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // Images first within a layer, so a panel can frame one and a label can
     // read on top of it. The same reasoning the type order already follows.
     for (auto [entity, image] : registry.view<UIImageComponent>().each()) {
+        ++visits;
         if (!image.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         if (image.path.empty() && image.texture == 0) continue;   // still uploading, or never set
         if (layerOf(registry, entity) != layer) continue;
@@ -855,6 +862,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }
 
     for (auto [entity, panel] : registry.view<UIPanelComponent>().each()) {
+        ++visits;
         if (!panel.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
         if (layerOf(registry, entity) != layer) continue;
@@ -886,6 +894,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     // Interaction ran above; this only draws what it decided.
     for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+        ++visits;
         if (!button.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
         if (layerOf(registry, entity) != layer) continue;
@@ -938,6 +947,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     // Toggles and sliders (S14), after the buttons and before the fields: the order UIInput ranks them in, so the one drawn on top is the one the pointer reaches.
     for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        ++visits;
         if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
@@ -986,6 +996,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }
 
     for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        ++visits;
         if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
@@ -1028,6 +1039,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // Fields between the buttons and the loose text, so a field's own contents
     // read over its box and under nothing.
     for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
+        ++visits;
         if (!field.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
         if (layerOf(registry, entity) != layer) continue;
@@ -1088,6 +1100,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }
 
     for (auto [entity, text] : registry.view<UITextComponent>().each()) {
+        ++visits;
         if (!text.visible || text.text.empty() || stacked.Hidden(entity) ||
             stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
@@ -1178,6 +1191,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }  // layer
 
     draw->PopClipRect();
+    registry.ctx().insert_or_assign(UIDrawCounts{visits});
 }
 
 void PrefetchImages(entt::registry& registry) {

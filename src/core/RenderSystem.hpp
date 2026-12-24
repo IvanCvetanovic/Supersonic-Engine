@@ -107,6 +107,10 @@ public:
         // says how many of the drawn were blended. Written by `Render`, which is
         // the only place the refusal is known.
         uint32_t particlesDropped{0};
+
+        // HK15: how many elements the HUD's draw loops examined this frame (UISystem::Render's UIDrawCounts, copied here by the app; the renderer never writes it,
+        // it is what [Counts] prints beside what the frame drew). Zero with no HUD, so the row is left out.
+        uint32_t uiElementVisits{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for

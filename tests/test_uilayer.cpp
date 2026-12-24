@@ -2956,6 +2956,34 @@ static void testAFillImageCoversTheGameRectangle() {
     CHECK_NEAR(sliced.maxX, 2560.0f);
 }
 
+// HK15: what [Counts] prints as "UI element visits": how many elements the draw loops of the last Render examined. Each loop goes over its view once per layer, so
+// the count is elements x layers (the thing that grows with a HUD spread over layers), and zero when the HUD is hidden or there is none.
+static void testTheDrawLoopsCountWhatTheyVisit() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto visits = [&registry]() {
+        frameBytes(registry, true);
+        const auto* counts = registry.ctx().find<UIDrawCounts>();
+        CHECK_MSG(counts != nullptr, "Render publishes its counts");
+        return counts != nullptr ? counts->elementVisits : 999999u;
+    };
+    CHECK_EQ(visits(), 0u);
+
+    for (int layer = 0; layer < 3; ++layer) {
+        const auto entity = registry.create();
+        registry.emplace<UIPanelComponent>(entity).offset = glm::vec2(20.0f, 100.0f * static_cast<float>(layer));
+        registry.emplace<UIOrderComponent>(entity).layer = layer;
+    }
+    const uint32_t three = visits();
+    CHECK_EQ(three, 9u);   // three elements, three layers
+
+    for (auto [entity, ordering] : registry.view<UIOrderComponent>().each()) ordering.layer = 0;
+    CHECK_EQ(visits(), 3u);   // one layer: each element once
+
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
+    CHECK_EQ(visits(), 0u);
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -3029,7 +3057,8 @@ static void runTests() {
     testAHiddenHudAddsNothingToTheFrameAndShownItIsWhatItWas();
     testAHiddenHudLaysNothingOutBeforeTheTick();
     testAFillImageCoversTheGameRectangle();
+    testTheDrawLoopsCountWhatTheyVisit();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 285)
+TEST_MAIN("test_uilayer", 293)

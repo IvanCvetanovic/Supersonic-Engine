@@ -6,12 +6,19 @@
 
 #include <glm/glm.hpp>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
 struct ImFont;
 
 namespace Supersonic {
+
+// What the last Render examined, in the registry context (HK15): the elements its draw loops went over, one per element per loop pass. Each loop passes over its
+// view once per layer, so a HUD spread over many layers examines each element that many times. [Counts] prints it as "UI element visits".
+struct UIDrawCounts {
+    uint32_t elementVisits{0};
+};
 
 // Draws the scene's UI components over the game.
 //
