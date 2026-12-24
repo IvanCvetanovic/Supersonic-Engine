@@ -23,6 +23,7 @@
 #include "core/SceneSerializer.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/MaterialSetLedger.hpp"
+#include "renderer/SurfaceContract.hpp"
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
@@ -38,6 +39,7 @@
 #include <iomanip>
 #include <iterator>
 #include <map>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1069,6 +1071,117 @@ static void testAMaterialWrittenBeforeTheBlendMixes() {
                   "a scene from before the blend loads mixing, as it drew");
     }
     cleanup();
+}
+
+// --- the surface shader contract (HK9) -------------------------------------
+//
+// A game's own fragment shader is compiled against surface_interface.glsl and
+// linked against the engine's vertex stage and descriptor sets. SPIR-V does not
+// report a mismatch: a varying that moved in shader.frag and not in the include
+// is a picture of the wrong numbers. So the two are read as text and held to each
+// other, and to the numbers in SurfaceContract.hpp.
+
+static std::string withoutComments(const std::string& path) {
+    std::ifstream file(path);
+    CHECK_MSG(file.good(), path + " must be readable from the working directory");
+    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    text = std::regex_replace(text, std::regex("//[^\n]*"), "");
+    return std::regex_replace(text, std::regex("/\\*([^*]|\\*+[^*/])*\\*+/"), "");
+}
+
+static std::string squeezed(const std::string& text) { return std::regex_replace(text, std::regex("\\s+"), " "); }
+
+// name -> "location type" of every `layout(location = n) [flat] in type name;`.
+static std::map<std::string, std::string> fragmentInputs(const std::string& source) {
+    std::map<std::string, std::string> found;
+    const std::regex line("layout\\s*\\(\\s*location\\s*=\\s*(\\d+)\\s*\\)\\s*(flat\\s+)?in\\s+(\\w+)\\s+(\\w+)\\s*;");
+    for (auto it = std::sregex_iterator(source.begin(), source.end(), line); it != std::sregex_iterator(); ++it) {
+        found[(*it)[4].str()] = (*it)[1].str() + " " + ((*it)[2].matched ? "flat " : "") + (*it)[3].str();
+    }
+    return found;
+}
+
+// name -> "set binding type" of every `layout(set = s, binding = b) uniform sampler... name;`.
+static std::map<std::string, std::string> materialSamplers(const std::string& source) {
+    std::map<std::string, std::string> found;
+    const std::regex line("layout\\s*\\(\\s*set\\s*=\\s*(\\d+)\\s*,\\s*binding\\s*=\\s*(\\d+)\\s*\\)\\s*uniform\\s+(sampler\\w+)\\s+(\\w+)\\s*;");
+    for (auto it = std::sregex_iterator(source.begin(), source.end(), line); it != std::sregex_iterator(); ++it) {
+        if ((*it)[1].str() == "1") found[(*it)[4].str()] = (*it)[1].str() + " " + (*it)[2].str() + " " + (*it)[3].str();
+    }
+    return found;
+}
+
+// The text of `struct InstanceData { ... };` and of the block that declares the array of them.
+static std::string instanceRecord(const std::string& source) {
+    std::smatch match;
+    const std::regex record("struct InstanceData \\{[^}]*\\};");
+    const std::regex buffer("layout\\s*\\([^)]*\\)\\s*readonly buffer InstanceBuffer \\{[^}]*\\};");
+    const std::string text = squeezed(source);
+    std::string out;
+    if (std::regex_search(text, match, record)) out += match.str();
+    if (std::regex_search(text, match, buffer)) out += " " + match.str();
+    return out;
+}
+
+static void testTheSurfaceInterfaceMatchesTheSceneShader() {
+    const std::string frag = withoutComments("assets/shaders/shader.frag");
+    const std::string include = withoutComments("src/renderer/surface/surface_interface.glsl");
+    namespace Contract = SurfaceContract;
+
+    // The six varyings of the engine's vertex stage and the instance it forwards.
+    const auto wanted = fragmentInputs(frag);
+    const auto declared = fragmentInputs(include);
+    CHECK_EQ(wanted.size(), size_t{7});
+    CHECK_EQ(declared.size(), wanted.size());
+    for (const auto& [name, where] : wanted) {
+        const auto found = declared.find(name);
+        CHECK_MSG(found != declared.end() && found->second == where,
+                  "the include declares " + name + " as the scene shader does (" + where + ")");
+    }
+    const auto at = [&](const std::string& name, uint32_t location) {
+        const auto found = declared.find(name);
+        CHECK_MSG(found != declared.end() && found->second.rfind(std::to_string(location) + " ", 0) == 0,
+                  "SurfaceContract.hpp's location of " + name);
+    };
+    at("fragNormal", Contract::kNormalLocation);
+    at("fragColor", Contract::kColorLocation);
+    at("fragTexCoord", Contract::kTexCoordLocation);
+    at("fragWorldPos", Contract::kWorldPosLocation);
+    at("fragTangent", Contract::kTangentLocation);
+    at("fragBitangent", Contract::kBitangentLocation);
+    at("fragInstance", Contract::kInstanceLocation);
+
+    // The five material maps, in the set they are bound in.
+    const auto sceneSamplers = materialSamplers(frag);
+    const auto includeSamplers = materialSamplers(include);
+    CHECK_EQ(sceneSamplers.size(), size_t{VulkanPipeline::kMaterialBindingCount});
+    CHECK_MSG(includeSamplers == sceneSamplers, "the include declares the material's maps as the scene shader does");
+
+    // The per draw record, member for member, and its buffer.
+    const std::string record = instanceRecord(frag);
+    CHECK_MSG(record.find("InstanceData instances[];") != std::string::npos, "the scene shader's record was found");
+    CHECK_MSG(instanceRecord(include) == record, "the include declares the record and its buffer as the scene shader does");
+    CHECK_MSG(record.find("set = 0, binding = " + std::to_string(Contract::kInstanceBinding) + ")") != std::string::npos,
+              "at SurfaceContract.hpp's binding");
+
+    const std::string flat = squeezed(include);
+    CHECK_MSG(flat.find("#include \"scene_ubo.glsl\"") != std::string::npos, "the scene block is the engine's own");
+    // The mapping of the twelve numbers onto the record (SurfaceContract.hpp).
+    CHECK(flat.find("#define SURFACE_PARAM0 (instances[fragInstance]." + std::string(Contract::kParam0Member) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_PARAM1 (instances[fragInstance]." + std::string(Contract::kParam1Member) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_PARAM2 (instances[fragInstance]." + std::string(Contract::kParam2Member) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_TIME_WORLD (ubo." + std::string(Contract::kWorldClockLane) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_TIME_REAL (ubo." + std::string(Contract::kRealClockLane) + ")") != std::string::npos);
+
+    // SurfaceFog is the stock fog, line for line, until HK7 puts both on one include.
+    const std::string sceneFlat = squeezed(frag);
+    for (const char* line : {"float viewDistance = length(ubo.cameraPosition.xyz - ",
+                             "float f = viewDistance * fogDensity;",
+                             "float visibility = clamp(exp2(-f * f), 0.0, 1.0);",
+                             "mix(ubo.fogColorAndDensity.rgb, color, visibility);"}) {
+        CHECK_MSG(sceneFlat.find(line) != std::string::npos, std::string("the scene shader's fog has: ") + line);
+        CHECK_MSG(flat.find(line) != std::string::npos, std::string("and SurfaceFog has: ") + line);
+    }
 }
 
 static void testTheShaderAgreesAboutWhereTheSlotLives() {
@@ -2397,6 +2510,7 @@ static void runTests() {
     testTwoTeamsShareOneModel();
     testOverridesSurviveASaveAndLoad();
     testTheShaderAgreesAboutWhereTheSlotLives();
+    testTheSurfaceInterfaceMatchesTheSceneShader();
     testAUvTransformSurvivesASaveAndLoad();
     testAMaterialWrittenBeforeThisExistedLoadsUntransformed();
     testTheBlendSurvivesASaveAndLoad();

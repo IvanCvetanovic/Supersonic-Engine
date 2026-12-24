@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK9, step 1: the contract a game's own surface shader is written against    the commit that carries this entry, 24 December 2026
+Level:      Additive (a GLSL include and a header; nothing includes them yet)
+Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member the scene block gets with a later shader batch: until then a shader that uses them does not compile.
+Affects:    nothing until a game writes a shader.
+To do:      nothing.
+Fallout:    none: no shader job includes the file, so no `.spv` changes.
+Migrator:   none.
+Switch:     not used unless a material names a shader.
+Verified:   `test_materials` (the include and `shader.frag` declare the same interface).
+
 ### HK10, step 4: a scene keeps the ground bias, and the inspector sets it    the commit that carries this entry, 24 December 2026
 Level:      Additive (one optional scene key)
 Changed:    The material record of a `.scene` or `.prefab` gained `GroundBias`, written only when true; the inspector shows a Ground Bias box under Transparent.
