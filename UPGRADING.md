@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A string's size can be measured    HK15 step 3, 24 December 2026
+Level:      Additive (Compile: `UISystem::MeasureText` in `core/UISystem.hpp`)
+Changed:    `UISystem::MeasureText(registry, text, faceName, pixelSize, wrapWidthPixels = 0)` answers the pixels a string takes, from the drawing code's own face lookup and ImGui call: what a panel
+            or a caret is sized by instead of a count of letters. It answers no value (and logs once) with no ImGui context or before the first frame, for a face that is defined and not built,
+            for a size below one pixel and inside a tick. A name the table never defined measures as the default font, as it is drawn.
+Affects:    Nothing that does not call it.
+To do:      Nothing. Multiply an authored font size by `UICanvas::ScaleOf`; call it from a layer's `OnUpdate`, never from the tick (a headless host has no ImGui, so it answers nothing there).
+Fallout:    none.
+Migrator:   none.
+Switch:     not calling it.
+Verified:   `test_uitext`: equal to a stack's row at scale 2 (wrapped and not), to where a button's caption is drawn, kana in the Japanese face, the refusals. Eyes on accented text: not run.
+
 ### A HUD image can fill the width or the height    HK15 step 2, 24 December 2026
 Level:      Data (additive: the scene keys `FillWidth` and `FillHeight` on `UIImage`, written only when true) and Compile (`UIImageComponent::fillWidth`, `fillHeight`, appended)
 Changed:    An image may be stretched to the game rectangle's whole width or height, as a panel may: the rectangle is stretched (before the UVs and the tint, so a nine-slice keeps its corners

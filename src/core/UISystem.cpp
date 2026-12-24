@@ -3,6 +3,8 @@
 #include "core/UIFonts.hpp"
 
 #include "core/Components.hpp"
+#include "core/EventQueue.hpp"
+#include "core/Log.hpp"
 #include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
@@ -10,7 +12,9 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -57,6 +61,18 @@ std::vector<int32_t> layersPresent(const entt::registry& registry) {
     std::sort(layers.begin(), layers.end());
     layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
     return layers;
+}
+
+// THE ONE CALL every string of the HUD is measured with, in pixels: the layout pass, the draw loops and MeasureText (HK15), so what a game is told and what is drawn
+// cannot drift apart. `wrapPixels` of 0 or less wraps nothing.
+ImVec2 textExtent(ImFont* face, float sizePixels, float wrapPixels, const char* text) {
+    return face->CalcTextSizeA(sizePixels, FLT_MAX, wrapPixels, text);
+}
+
+// A refused MeasureText says why once per reason and then keeps quiet: a layer that asks every frame must not fill the log.
+void refuseMeasure(const std::string& why) {
+    static std::set<std::string> said;
+    if (said.insert(why).second) SUPERSONIC_LOG_WARN("UISystem") << "MeasureText gives no size: " << why << std::endl;
 }
 
 // The face a component names (core/UIFonts.hpp), or `fallback` (the ImGui default font) when it names none, or names one that is not built. The empty name
@@ -404,9 +420,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // the answer to the wrap rather than something the author knows
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
-            const ImVec2 measured =
-                faceOr(text->font, font)->CalcTextSizeA(text->fontSize * scale, FLT_MAX, text->wrapWidth * scale,
-                                                         text->text.c_str());
+            const ImVec2 measured = textExtent(faceOr(text->font, font), text->fontSize * scale, text->wrapWidth * scale, text->text.c_str());
             out = glm::vec2(measured.x, measured.y) / scale;
             return true;
         }
@@ -601,6 +615,28 @@ glm::vec3 worldPositionOf(const entt::registry& registry, entt::entity entity) {
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale) {
     return layoutStacksImpl(registry, gameRect, font, scale);
+}
+
+std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::string& text, const std::string& faceName, float pixelSize,
+                                     float wrapWidthPixels) {
+    if (EventQueue::InTick(registry)) {
+        refuseMeasure("it was asked inside a tick, and a font's width is the window's and not the same on two machines");
+        return std::nullopt;
+    }
+    if (ImGui::GetCurrentContext() == nullptr || ImGui::GetFont() == nullptr) {
+        refuseMeasure("there is no ImGui context with a frame to measure in");
+        return std::nullopt;
+    }
+    if (!(pixelSize >= 1.0f) || !std::isfinite(pixelSize)) {
+        refuseMeasure("the pixel size is below 1 or not a number");
+        return std::nullopt;
+    }
+    if (!faceName.empty() && UIFonts::Has(faceName) && UIFonts::Resolve(faceName) == nullptr) {
+        refuseMeasure("the face '" + faceName + "' is defined and not built");
+        return std::nullopt;
+    }
+    const ImVec2 extent = textExtent(faceOr(faceName, ImGui::GetFont()), pixelSize, wrapWidthPixels, text.c_str());
+    return glm::vec2(extent.x, extent.y);
 }
 
 bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2& pointerPosition,
@@ -885,8 +921,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const float size = button.fontSize * scale;
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
-                const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f,
-                                                            button.label.c_str());
+                const ImVec2 measured = textExtent(face, size, 0.0f, button.label.c_str());
                 // Centred on the button rather than placed by anchor: a label
                 // is part of the button, not an element in its own right.
                 const glm::vec2 centre = (rect.min + rect.max) * 0.5f;
@@ -944,7 +979,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const float size = toggle.fontSize * scale;
         if (!toggle.label.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
-            const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, toggle.label.c_str());
+            const ImVec2 measured = textExtent(face, size, 0.0f, toggle.label.c_str());
             const ImVec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f);
             draw->AddText(face, size, origin, toColor(withAlpha(toggle.textColor, dim)), toggle.label.c_str());
         }
@@ -1019,7 +1054,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         const float padding = 10.0f * scale;
         ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
-        const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, shown.c_str());
+        const ImVec2 measured = textExtent(face, size, 0.0f, shown.c_str());
         const float baseline = (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f;
         const ImVec2 origin(rect.min.x + padding, baseline);
 
@@ -1040,7 +1075,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const std::string before = field.text.substr(
             0, static_cast<size_t>(std::max(0, field.caret)));
         const float caretX = origin.x +
-            face->CalcTextSizeA(size, FLT_MAX, 0.0f, before.c_str()).x;
+            textExtent(face, size, 0.0f, before.c_str()).x;
 
         // Blinking on the wall clock rather than on a frame counter, so it
         // keeps time when the frame rate does not - and it stays lit for the
@@ -1071,7 +1106,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // units convention exists to prevent.
         const float wrap = text.wrapWidth * scale;
         ImFont* face = faceOr(text.font, font);
-        const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, wrap, text.text.c_str());
+        const ImVec2 measured = textExtent(face, size, wrap, text.text.c_str());
 
         UIRect rect;
         if (text.worldSpace) {

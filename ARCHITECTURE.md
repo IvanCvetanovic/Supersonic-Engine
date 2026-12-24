@@ -5749,7 +5749,9 @@ window, the display scaling, the font files, the GPU's rasteriser and (for `Matc
 stack placed, not a measured width to decide whether a label fits, not a scale. The tick is the same on every machine and every window shape (replays, the state hash and
 the pinned checkpoints rest on it); the UI is a view of it. What a script may do is READ the UI's input events, which are recorded (`clickedThisTick`, a toggle's and a slider's value and its change edge; a text field's
 submit is NOT recorded, §10h), and write text into it. Where a game needs a layout-dependent decision, it makes it in the draw pass (a label's own overflow rule), not in a layer's `OnUpdate`.
-The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call.
+The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call. A game that sizes a panel or places a caret by a string's width asks `UISystem::MeasureText`
+(HK15), which measures with the drawing code's own face lookup and ImGui call and answers in pixels; it REFUSES (no value, one log line) without an ImGui context and frame,
+for a face that is defined and not built, for a size below one pixel, and inside a tick (`EventQueue::InTick`), which is this rule kept by the call itself.
 
 #### 10e. World text in a bitmap font reads UTF-8 (S13)
 

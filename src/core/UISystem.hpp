@@ -4,6 +4,11 @@
 
 #include "core/UICanvas.hpp"
 
+#include <glm/glm.hpp>
+
+#include <optional>
+#include <string>
+
 struct ImFont;
 
 namespace Supersonic {
@@ -84,6 +89,16 @@ bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2
 // first frame that draws them (a new path costs one synchronous read and upload, which is a hitch where a player can see it). Called by the app after a
 // scene load. Does nothing with no resolver published, and an image with no path is not asked about.
 void PrefetchImages(entt::registry& registry);
+
+// THE SIZE A STRING WILL TAKE (HK15), in PIXELS (not authored units), from the same face lookup and the same ImGui call the drawing code uses: what a game lays a panel
+// or a caret against instead of counting letters. `faceName` is a name of core/UIFonts.hpp, the empty one (and a name the table never defined) the default font, as it
+// is drawn; `pixelSize` is the drawn size (a component's fontSize * UICanvas::ScaleOf); `wrapWidthPixels` above 0 wraps as UITextComponent::wrapWidth does.
+//
+// It answers NOTHING (one log line, once per reason) where a number would be a guess: no ImGui context or no frame yet, a face that is defined and not built
+// (FlushPending has not run or no file of it could be read), a pixel size that is below 1 or not a number (nothing is drawn), and INSIDE A TICK. That last one is the
+// point: a font is the window's and not the same on two machines, so a tick that measured one would not replay (ARCHITECTURE.md 10d). Call it from a layer's OnUpdate.
+std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::string& text, const std::string& faceName, float pixelSize,
+                                     float wrapWidthPixels = 0.0f);
 
 } // namespace UISystem
 
