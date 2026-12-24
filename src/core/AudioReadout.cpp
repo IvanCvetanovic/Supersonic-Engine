@@ -51,8 +51,7 @@ std::vector<std::string> summaryLines(const AudioDiagnostics& d) {
             sides(d.master.highest, d.channels),
         "mix " + std::to_string(d.cost.blocks) + " blocks, " + std::to_string(d.cost.frames) + " frames, mean " + milliseconds(mean) +
             " ms, max " + milliseconds(d.cost.maxNanos) + " ms",
-        "stream " + std::to_string(d.stream.callbacks) + " callbacks, underruns " + counted(d.stream.underruns) + ", glitches " +
-            counted(d.stream.deviceGlitches) + ", latency " + latency(d.stream.latencySeconds),
+        FormatAudioStreamLine(d),
     };
 }
 
@@ -80,6 +79,11 @@ std::string voiceLine(const AudioDiagnostics& d, const AudioVoiceInfo& voice) {
 }
 
 } // namespace
+
+std::string FormatAudioStreamLine(const AudioDiagnostics& d) {
+    return "stream " + std::to_string(d.stream.callbacks) + " callbacks, underruns " + counted(d.stream.underruns) + ", glitches " +
+           counted(d.stream.deviceGlitches) + ", latency " + latency(d.stream.latencySeconds);
+}
 
 bool AudioWorthReporting(const AudioDiagnostics& diagnostics) {
     return diagnostics.available && diagnostics.stats.peakVoices > 0;

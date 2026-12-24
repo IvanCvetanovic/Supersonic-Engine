@@ -486,6 +486,18 @@ static void testTheVulkanOneZeroFlagIsRead() {
     CHECK_EQ(compact.maxFrames, 5);
 }
 
+static void testAudioStatsIsAskedForByItsFlag() {
+    // --audio-stats (S34): an [Audio] block at the end of a --frames run. Off unless asked, takes no value.
+    const auto plain = parse({"--frames", "60"});
+    CHECK(plain.ok && !plain.audioStats);
+    const auto asked = parse({"--audio-stats", "--frames", "30", "--no-audio"});
+    CHECK_MSG(asked.ok, asked.error);
+    CHECK(asked.audioStats && asked.noAudio);
+    CHECK_EQ(asked.maxFrames, 30);
+    CHECK(!asked.gpuTimers && !asked.debugLabels);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--audio-stats") != std::string::npos, "and the usage text names it");
+}
+
 static void testTheTwoPerformanceFlagsAreOffUnlessAsked() {
     // --gpu-timers (timestamp queries between the passes) and --debug-labels (names for a capture tool). Neither takes a value,
     // both are off in every ordinary run, and they are independent of each other and of the testing flags.
@@ -1074,6 +1086,7 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--vulkan-1-0", {"--vulkan-1-0"}},
         {"--compact-scene", {"--compact-scene"}},
         {"--gpu-timers", {"--gpu-timers"}},
+        {"--audio-stats", {"--audio-stats"}},
         {"--debug-labels", {"--debug-labels"}},
         {"--debug-draw", {"--debug-draw", "contacts"}},
         {"--debug-draw", {"--debug-draw", "colliders"}},   // each of the three switches alone is a reason, not only the last one tested
@@ -1441,6 +1454,7 @@ static void runTests() {
     testTheModeFlagsAreRead();
     testFullscreenAndWindowedTogetherAreRefused();
     testTheVulkanOneZeroFlagIsRead();
+    testAudioStatsIsAskedForByItsFlag();
     testTheTwoPerformanceFlagsAreOffUnlessAsked();
     testTheDebugDrawFlagNamesWhatToDraw();
     testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould();
@@ -1479,4 +1493,4 @@ static void runTests() {
 
 // The floor is the count (6557 on Linux since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6557)
+TEST_MAIN("test_launchoptions", 6568)

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <vector>
 
 namespace Supersonic {
 
@@ -66,6 +67,11 @@ public:
         // The frame rate of the dynamic-resolution tier in force (DynamicResolution::TierFps): ", tier 30" ends the size line.
         // 0, the default and every controller without tiers, adds nothing to it.
         float tierFps{0.0f};
+        // What the audio engine says of itself (core/AudioReadout.hpp), filled by the app once a sound has played: the report's
+        // `Sound:` section and the overlay's lines, and the segment that ends the perf log line. Both empty, the default, add
+        // nothing to either.
+        std::vector<std::string> audio;
+        std::string audioLine;
         // (New fields go last, so that no positional initialiser written before they existed changes meaning.)
     };
 

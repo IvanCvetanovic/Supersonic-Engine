@@ -107,7 +107,8 @@ void PerfOverlay::Observe(const FramePerfSample& sample, const Environment& envi
     }
     if (m_settings.logSeconds > 0.0f && m_logWindow.Ready(m_settings.logSeconds)) {
         const std::string line = FormatPerfLine(
-            m_logWindow.Take(), Describe(environment) + (environment.hasInput ? ", " + DescribeInput(environment) : std::string()));
+            m_logWindow.Take(), Describe(environment) + (environment.hasInput ? ", " + DescribeInput(environment) : std::string()) +
+                                    (environment.audioLine.empty() ? std::string() : ", " + environment.audioLine));
         SUPERSONIC_LOG_INFO("Perf") << line;
         m_recentLines.push_back(line);
         while (m_recentLines.size() > kRecentLines) m_recentLines.pop_front();
@@ -153,6 +154,11 @@ std::string PerfOverlay::BuildReport(const Environment& environment) const {
     if (!m_recentLines.empty()) {
         report += "\nRecent log lines:\n";
         for (const std::string& line : m_recentLines) report += line + "\n";
+    }
+    // Last, so that a report without sound is the report it always was.
+    if (!environment.audio.empty()) {
+        report += "\nSound:\n";
+        for (const std::string& line : environment.audio) report += "  " + line + "\n";
     }
     return report;
 }
@@ -207,6 +213,7 @@ void PerfOverlay::Draw(const Environment& environment) {
         ImGui::TextUnformatted((Describe(environment)).c_str());
         if (environment.hasInput) ImGui::TextUnformatted(DescribeInput(environment).c_str());
         if (!environment.gpu.empty()) ImGui::TextUnformatted(environment.gpu.c_str());
+        for (const std::string& line : environment.audio) ImGui::TextUnformatted(line.c_str());
 
         if (environment.hasController) {
             ImGui::TextUnformatted("size:");

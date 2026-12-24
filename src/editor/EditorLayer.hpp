@@ -6,6 +6,7 @@
 
 #include "imgui.h"
 
+#include "core/AudioTypes.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneManager.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -30,6 +31,8 @@
 #include "platform/Window.hpp"
 
 namespace Supersonic {
+
+class AudioEngine;
 
 // Owns the editor UI and the offscreen target the scene renders into.
 //
@@ -195,6 +198,9 @@ public:
     // CPU ones, labelled as GPU time: it is not a part of the CPU frame and does not add to it.
     void SetGpuTimings(const GpuTimings* timings) { m_gpuTimings = timings; }
 
+    // The engine whose sound the statistics panel's SOUND section shows (S34); null hides the section.
+    void SetAudioEngine(const AudioEngine* engine) { m_audioEngine = engine; }
+
 private:
     void drawStatusBar();
 
@@ -324,6 +330,11 @@ private:
     // The last timings that were valid: a frame whose read has not come back (the timer reads two frames late) must not
     // blank the rows, which would flicker.
     GpuTimings m_lastGpuTimings{};
+    // The SOUND section: what is shown is a copy asked for ten times a second, and only while the section is open.
+    const AudioEngine* m_audioEngine{nullptr};
+    AudioDiagnostics m_audioShown;
+    double m_audioDue{0.0};
+    void drawSoundSection();
 
     // Rolling frame-time history for the statistics graph. A single number
     // jitters too much to read; the shape of the last two seconds does not.

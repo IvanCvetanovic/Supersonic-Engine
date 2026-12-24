@@ -3258,6 +3258,44 @@ static void testTheOverlayPlacementIsThePictureByDefaultAndNeverInTheManifestsTe
               "and it ends with the window path once the overlay is drawn there");
 }
 
+// What the audio engine says of itself is in the report and on the log line only when there is something to say (S34).
+static void testTheAudioLinesJoinTheReportAndTheLogOnlyWhenThereAreSome() {
+    PerfOverlay::Environment environment;
+    environment.presentMode = "Fifo";
+    environment.windowWidth = 640;
+    environment.windowHeight = 360;
+    environment.sceneWidth = 640;
+    environment.sceneHeight = 360;
+    PerfOverlay::Settings settings;
+    settings.logSeconds = 1.0f;
+    PerfOverlay overlay(settings);
+    FramePerfSample sample;
+    sample.frameSeconds = 0.020f;
+    for (double t = 0.0; t < 1.5; t += sample.frameSeconds) overlay.Observe(sample, environment);
+    const std::string before = overlay.BuildReport(environment);
+    CHECK_MSG(before.find("Sound:") == std::string::npos && before.find("audio") == std::string::npos,
+              "a game that has played no sound reads nothing of it");
+
+    environment.audio = {"backend headless, 48000 Hz, 2 channel(s)", "beep.wav (Sfx) vol 1.00, 0.1 of 1.0 s"};
+    environment.audioLine = "audio headless: 1 voices (peak 1), master 0.100, mix max 0.010 ms, underruns 0";
+    const std::string with = overlay.BuildReport(environment);
+    CHECK_MSG(with == before + "\nSound:\n  backend headless, 48000 Hz, 2 channel(s)\n  beep.wav (Sfx) vol 1.00, 0.1 of 1.0 s\n",
+              "the Sound section is added to the end of the report and nothing before it moves, got\n" + with);
+    environment.audio.clear();
+    CHECK_MSG(overlay.BuildReport(environment) == before, "no lines, no section");
+
+    environment.audio = {"one line"};
+    for (double t = 0.0; t < 1.5; t += sample.frameSeconds) overlay.Observe(sample, environment);
+    const std::string logged = overlay.BuildReport(environment);
+    const std::string suffix = "Fifo, " + environment.audioLine + "\n";
+    CHECK_MSG(logged.find(suffix) != std::string::npos, "the log line ends with the audio segment, got\n" + logged);
+    environment.audioLine.clear();
+    for (double t = 0.0; t < 1.5; t += sample.frameSeconds) overlay.Observe(sample, environment);
+    const std::string after = overlay.BuildReport(environment);
+    CHECK_MSG(after.rfind("Fifo\n") != std::string::npos && after.find("Fifo, \n") == std::string::npos,
+              "and without one the line ends as it always did");
+}
+
 static void testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse() {
     // A Vulkan 1.0 loader (Android 8's) refuses an instance asking for anything
     // above 1.0; every later one accepts any version, and is asked for 1.2 as
@@ -4415,6 +4453,7 @@ static void runTests() {
     testTheGpuTimeIsInThePerfLineOnlyWhenItWasRead();
     testPerfVerdictSaysWhereTheFrameWaited();
     testThePerfOverlayKeepsAReportOfEachSizeMeasured();
+    testTheAudioLinesJoinTheReportAndTheLogOnlyWhenThereAreSome();
     testTheProfilerCountsAndTimesQueueDrains();
     testTheProfilerHasAZoneForTheAssetWatcherAndANameForEveryZone();
     testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText();
@@ -4453,4 +4492,4 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_gameruntime", 4114)
+TEST_MAIN("test_gameruntime", 4119)
