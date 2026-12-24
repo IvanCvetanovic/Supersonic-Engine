@@ -287,9 +287,10 @@ add_dependencies(test_hotreload test_hotreload_stub)
 # Real script plugins for test_hotreload, one library per case, all built from one source that
 # includes nothing but the ABI header (hotreload_plugin.cpp says what each kind is). GOOD fits this
 # engine; OLD is a plugin of the last major (it exports version 13 and no minor); NO_MINOR forgot
-# the minor export; NEWER was built against a minor this engine does not have. A path each, as a
+# the minor export; NEWER was built against a minor this engine does not have; SWAP_A and SWAP_B are
+# the two halves of a successful swap (which build ran is visible in what its script writes). A path each, as a
 # compile definition of the suite, the way the stub's is.
-foreach(_kind GOOD:0 OLD:1 NO_MINOR:2 NEWER:3)
+foreach(_kind GOOD:0 OLD:1 NO_MINOR:2 NEWER:3 SWAP_A:4 SWAP_B:5)
     string(REPLACE ":" ";" _parts "${_kind}")
     list(GET _parts 0 _name)
     list(GET _parts 1 _id)

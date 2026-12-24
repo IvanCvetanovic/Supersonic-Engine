@@ -281,6 +281,64 @@ static void testAPluginOfThisVersionLoadsAndItsScriptSeesTheLayoutItWasBuiltWith
               "unloading takes the plugin's scripts with it");
 }
 
+static void testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap() {
+    // THE SUCCESSFUL SWAP (S30): the whole point of hot reload, and no case held it. The plugin is rebuilt (here: replaced by the other half of the swap) while the
+    // engine runs, the second load is the one the scripts run in, what a script kept in its state is still there, the copy the old module was opened from is gone, and
+    // a script the new build no longer has is said to be missing once.
+    const std::string plugin = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_SWAP_A, "round_trip_plugin.so");
+    const std::string next = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_SWAP_B, "round_trip_next.so");
+    CHECK_MSG(!plugin.empty() && !next.empty(), "the test plugins were built and can be copied");
+    if (plugin.empty() || next.empty()) return;
+
+    const auto goneWarnings = [] {
+        size_t found = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level == Log::Level::Warning && mentions(entry.message, "No script named 'HotReloadGoneScript'")) ++found;
+        }
+        return found;
+    };
+    const auto copiesOfThePlugin = [&]() {
+        size_t found = 0;
+        std::error_code error;
+        for (const auto& entry : fs::directory_iterator(fs::path(plugin).parent_path(), error)) {
+            if (entry.path().filename().string().rfind("round_trip_plugin.loaded", 0) == 0) ++found;
+        }
+        return found;
+    };
+
+    HotReloadEngine engine;
+    engine.WatchPlugin(plugin);
+    CHECK_MSG(engine.IsLoaded() && engine.GetReloadCount() == 1, "the first half loads: " + engine.GetStatus());
+
+    entt::registry registry;
+    const entt::entity counter = registry.create();
+    registry.emplace<TransformComponent>(counter);
+    registry.emplace<ScriptComponent>(counter).scriptName = "HotReloadSwapScript";
+    const entt::entity leftBehind = registry.create();
+    registry.emplace<TransformComponent>(leftBehind);
+    registry.emplace<ScriptComponent>(leftBehind).scriptName = "HotReloadGoneScript";
+
+    for (int pass = 0; pass < 3; ++pass) ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.x == 3.0f, "three passes of the first build counted to three");
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.y == 1.0f, "and it is the first build");
+    const size_t warnedBefore = goneWarnings();
+
+    std::error_code ec;
+    fs::copy_file(next, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test can overwrite the watched file");
+    fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    for (int frame = 0; frame < 50 && engine.GetReloadCount() < 2; ++frame) engine.Poll();
+    CHECK_MSG(engine.GetReloadCount() == 2, "the changed file was loaded: " + engine.GetStatus());
+
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.x == 103.0f, "the second build runs and found the first's three in the state");
+    CHECK_MSG(registry.get<TransformComponent>(counter).position.y == 2.0f, "and it is the second build");
+    CHECK_MSG(copiesOfThePlugin() == 1, "one copy is left, the live one: the old module's went with it (found " + std::to_string(copiesOfThePlugin()) + ")");
+
+    for (int pass = 0; pass < 2; ++pass) ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(goneWarnings() == warnedBefore + 1, "the script the new build lacks is said to be missing once (" + std::to_string(goneWarnings() - warnedBefore) + " warnings)");
+}
+
 static void testARefusedReloadLeavesTheRunningPluginAlone() {
     // The plugin is rebuilt against the wrong version while the engine is running: the one
     // that works must keep working. (The new module is opened before the old one is let go.)
@@ -632,6 +690,7 @@ static void runTests() {
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
     testAPluginWithoutAMinorOrWithANewerOneIsRefused();
     testAPluginOfThisVersionLoadsAndItsScriptSeesTheLayoutItWasBuiltWith();
+    testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap();
     testARefusedReloadLeavesTheRunningPluginAlone();
     testABrokenPluginIsTriedOnceAndNotEveryOtherFrame();
     testABrokenPluginThatChangesIsTriedAgain();
@@ -645,6 +704,6 @@ static void runTests() {
     testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
 }
 
-// The floor is the count (116, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
+// The floor is the count (126, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
 // of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 116)
+TEST_MAIN("test_hotreload", 126)
