@@ -163,6 +163,10 @@ static void testTheOneClickShipsEveryProjectFileAndNothingElse() {
     expected.isGame = true;
     expected.title = "GameRelease";
     expected.startupScene = "assets/scenes/MainScene.scene";
+    // S30: the manifest asks for the script plugin exactly when one is among the libraries shipped, which is when one sits beside this suite.
+    std::error_code beside;
+    for (const char* name : {"GameScripts.so", "GameScripts.dll", "GameScripts.dylib"})
+        expected.scriptPlugin = expected.scriptPlugin || fs::exists(fs::path(ExecutablePath()).parent_path() / name, beside);
     const std::string written = readFile(out / GameRuntime::kManifestFilename);
     CHECK_MSG(written == GameRuntime::Serialize(expected), "the manifest is what Serialize makes of those keys:\n" + written);
 

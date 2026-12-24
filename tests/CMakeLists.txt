@@ -239,6 +239,9 @@ add_engine_test(test_audiotransport)
 # WORKING_DIRECTORY: the host case runs a headless SimulationHost over assets/scenes/MainScene.scene, and the format cases read
 # files beside the sources, which resolve against the repository root.
 set_tests_properties(test_audiotransport PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# SKIP_RETURN_CODE 77: the legs of the three audio suites that need a machine with NO audio device (or a file the disk will not hold) say NOT CHECKED on one that has one, and
+# the suite ends Skipped, never Failed and never as a pass.
+set_tests_properties(test_audio test_audiospatial test_audiotransport PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_scripts)
 set_tests_properties(test_scripts PROPERTIES SKIP_RETURN_CODE 77)
 # WORKING_DIRECTORY (S27): the sample EffectDemoScript plays assets/prefabs/SparkBurst.prefab, a path the script names and the test cannot change, so it resolves against the repository root.

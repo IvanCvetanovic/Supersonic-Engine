@@ -1332,7 +1332,7 @@ static void runTests() {
 
 constexpr int kMinChecks = 860;
 int main() {
-    if (const char* slot = std::getenv("SUPERSONIC_CHECKPOINT_SLOT")) return crossMachine(slot);
+    if (const std::optional<std::string> slot = ::test::environmentValue("SUPERSONIC_CHECKPOINT_SLOT")) return crossMachine(*slot);
     ::test::noModalDialogs();
     runTests();
     return ::test::summary("test_checkpoint", kMinChecks);
