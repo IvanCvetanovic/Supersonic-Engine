@@ -3,7 +3,7 @@
 //
 // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
 // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
-// the next edits touch. tests/fixtures/ holds nine small scenes that do, and tools/fixtures.py renders them and
+// the next edits touch. tests/fixtures/ holds ten small scenes that do, and tools/fixtures.py renders them and
 // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
 // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
 // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
@@ -255,6 +255,24 @@ Verdict skinned(entt::registry& registry) {
 }
 
 // A 2D light that reaches a lit sprite: the sprite is enabled, and its mask shares a bit with the light's layers.
+// HK1: more joint matrices than the palette held before (1,024), so that the manifest's budget shows in the picture.
+Verdict skinCrowd(entt::registry& registry) {
+    size_t matrices = 0;
+    std::string problem;
+    registry.view<AnimatorComponent, MeshComponent>().each([&](const AnimatorComponent&, const MeshComponent& mesh) {
+        if (mesh.filePath.empty()) return;
+        const GltfLoader::Scene scene = GltfLoader::Load(mesh.filePath);
+        if (!scene.ok || scene.skeletons.empty()) {
+            problem = mesh.filePath + " has no rig: " + scene.error;
+            return;
+        }
+        matrices += scene.skeletons[0].joints.size();
+    });
+    if (!problem.empty()) return no(problem);
+    if (matrices <= 1024) return no("only " + std::to_string(matrices) + " joint matrices, which the old palette held");
+    return yes();
+}
+
 Verdict light2d(entt::registry& registry) {
     uint8_t layers = 0;
     registry.view<Light2DComponent>().each([&](const Light2DComponent& light) {
@@ -339,6 +357,12 @@ void linearEncoding(entt::registry& registry) {
     settings.encoding = RenderSettings::SceneEncoding::LinearHdr;
     registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
 }
+void thinTheCrowd(entt::registry& registry) {
+    std::vector<entt::entity> animated;
+    for (auto entity : registry.view<AnimatorComponent>()) animated.push_back(entity);
+    for (size_t i = 0; i < animated.size() && i < 3; ++i) registry.remove<AnimatorComponent>(animated[i]);
+}
+
 void onlyAlpha(entt::registry& registry) {
     registry.view<MaterialComponent>().each([](MaterialComponent& material) {
         material.blend = MaterialComponent::BlendMode::Alpha;
@@ -375,6 +399,7 @@ const std::vector<TagDefinition>& tags() {
         {"displayencoded", displayEncoded, linearEncoding, true},
         {"sprite-blends", spriteBlends, onlyAlpha, true},
         {"rgb565", rgb565, noQuantize, true},
+        {"skin-crowd", skinCrowd, thinTheCrowd, true},
     };
     return table;
 }
@@ -413,7 +438,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 9, "nine fixtures (the card's list; the tenth, 2D shadows, is not authorable in a scene file)");
+    CHECK_MSG(fixtures == 10, "ten fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {

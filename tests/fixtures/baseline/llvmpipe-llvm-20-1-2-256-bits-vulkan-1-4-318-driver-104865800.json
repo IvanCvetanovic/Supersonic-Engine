@@ -78,6 +78,12 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "skin_crowd": {
+      "md5": "4e25997ec95430ac8db16b230c044ece",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }

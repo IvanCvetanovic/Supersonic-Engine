@@ -1,10 +1,10 @@
 {
   "format": 1,
   "rules": [
-    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the nine fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
+    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the ten fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
     "A fixture lives under tests/fixtures/, never assets/, which a packaged game copies. It has no RigidBody, Script or ParticleEmitter, so a solver or particle-RNG change cannot move it: only AllPasses and MainScene carry those.",
     "The pictures are captured as a game because the editor's viewport capture, which this catalogue first used, is not a picture of the scene: it drew one lit drawable cream whatever its material, the others translucent with the editor's grid showing through, and its size followed the editor's layout and imgui.ini. A fixture used to carry a Decoy cube as the third-from-last drawable to take the cream; as a game that artefact does not appear and the decoys are gone. Cream or translucent objects in a fixture's picture now mean the engine moved, not the capture path (docs/planning/2026-11-28-f13-local-handoff.md).",
-    "flips: each entry is a set of edits that takes the covered feature out of the scene (or turns it round), and the picture it renders must differ from the fixture's own. `tools/fixtures.py selftest` renders every flip. An edit names an entity by Tag (no `entity` means the scene header) and a dotted path.",
+    "flips: each entry is a set of edits that takes the covered feature out of the scene (or turns it round), and the picture it renders must differ from the fixture's own. `tools/fixtures.py selftest` renders every flip. An edit names an entity by Tag (no `entity` means the scene header) and a dotted path; a `manifest` edit changes keys of the game.manifest the engine is run with instead.",
     "covers: tags the CPU suite tests/test_fixturescenes.cpp holds against the scene as the serializer loads it, and loses when the feature is taken out of it."
   ],
   "references": [
@@ -52,6 +52,10 @@
      "shows": "The shape both live games render: a DisplayEncoded orthographic scene on a flat background colour, unlit transparent quads blended Alpha, Additive and Premultiplied, clamped to their edges, the output quantised to Rgb565. Colours are the authored display values, not tone-mapped.",
      "flips": [[{"set": "Rendering.Encoding", "to": "LinearHdr"}],
                [{"remove": "Rendering.Quantize"}],
-               [{"entity": "Additive Quad", "set": "Material.Blend", "to": "Alpha"}]]}
+               [{"entity": "Additive Quad", "set": "Material.Blend", "to": "Alpha"}]]},
+    {"name": "skin_crowd", "scene": "tests/fixtures/skin_crowd.scene", "frames": 12, "window": "640x360", "flags": [],
+     "covers": ["skin-crowd"],
+     "shows": "Thirteen towers of 100 joints each (tests/fixtures/crowd_rig.gltf, written by tools/make_crowd_rig.py), bent to the side by the Sway clip under a casting sun: 1,300 joint matrices, past the 1,024 the palette once held. With the budget at 1,024 three of them stand straight in their bind pose.",
+     "flips": [[{"manifest": {"SkinPaletteMatrices": 1024}}]]}
   ]
 }
