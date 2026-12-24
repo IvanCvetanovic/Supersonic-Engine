@@ -406,8 +406,9 @@ static void testEveryLoadSaysWhichFileWasOpenedByItsBytes() {
         HotReloadEngine engine;
         engine.WatchPlugin(plugin);
         CHECK_MSG(engine.IsLoaded(), engine.GetStatus());
-        // The copy is what was opened, and its bytes are the plugin's.
-        CHECK_MSG(hotReloadLines(Log::Level::Info, {"plugin identity: identity_plugin.loaded", asLoaded.c_str()}) == 1, "one identity line for the copied load: " + asLoaded);
+        // The copy is what was opened, its bytes are the plugin's, and the line names the plugin: a copy's name carries the process's number, which would differ run to run.
+        const std::string named = "plugin identity: identity_plugin.so" + asLoaded;
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {named.c_str()}) == 1, "one identity line for the copied load: " + named);
         CHECK_MSG(hotReloadLines(Log::Level::Info, {"loaded identity_plugin.so with "}) == 1, "beside the line that was there before, unchanged");
 
         // Other bytes, another line.
@@ -415,7 +416,8 @@ static void testEveryLoadSaysWhichFileWasOpenedByItsBytes() {
         fs::copy_file(SUPERSONIC_TEST_PLUGIN_SWAP_B, plugin, fs::copy_options::overwrite_existing, ec);
         const std::string rebuilt = identityOf(plugin);
         CHECK_MSG(!ec && rebuilt != asLoaded && engine.ReloadNow(), "a rebuilt plugin loads: " + engine.GetStatus());
-        CHECK_MSG(hotReloadLines(Log::Level::Info, {"plugin identity: identity_plugin.loaded", rebuilt.c_str()}) == 1, "and says its own bytes: " + rebuilt);
+        const std::string again = "plugin identity: identity_plugin.so" + rebuilt;
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {again.c_str()}) == 1, "and says its own bytes: " + again);
     }
 
     Log::Clear();
@@ -423,7 +425,7 @@ static void testEveryLoadSaysWhichFileWasOpenedByItsBytes() {
         HotReloadEngine engine;
         CHECK_MSG(engine.LoadInPlace(plugin), engine.GetStatus());
         const std::string line = "plugin identity: identity_plugin.so" + identityOf(plugin);
-        CHECK_MSG(hotReloadLines(Log::Level::Info, {line.c_str()}) == 1, "the file opened in place is named itself: " + line);
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {line.c_str()}) == 1, "the plugin opened in place says the same: " + line);
     }
 
     // What a replay that diverged is told when the plugin was loaded again while it ran.

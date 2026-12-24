@@ -1479,8 +1479,9 @@ the build by the `CMakeCache.txt` beside the program or above it, runs
 beside it, so nothing is found and nothing of the building machine is compiled in.
 
 **Which plugin ran.** After every successful load one line says
-`plugin identity: <file>, <n> bytes, fnv1a <16 hex>` of the file that was opened
-(the copy, or the plugin itself in place). A windowed replay that diverges after
+`plugin identity: <file>, <n> bytes, fnv1a <16 hex>`, naming the plugin, with the
+size and hash of the file that was opened (the copy, or the plugin in place; never
+the copy's name, which carries the process's number). A windowed replay that diverges after
 the plugin was loaded again during the run adds a note saying so
 (`PluginReloadNote`); the verdict lines keep their words.
 

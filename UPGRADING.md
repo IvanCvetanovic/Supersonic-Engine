@@ -95,7 +95,7 @@ cards landing on the joined engine, newest group first.
 ### S30: a loaded script plugin says its identity (`plugin identity:`, `AssetDatabase::HashFileAt`, `PluginReloadNote`)    the commit that carries this entry, 24 December 2026
 
 Level:      Behaviour
-Changed:    after every successful load of the script plugin, copied or in place, one more Info line: `[HotReload] plugin identity: <file>, <n> bytes, fnv1a <16 hex>.` of the file that was opened. A windowed replay that diverges after the plugin was loaded again during the run adds `Note: the script plugin was reloaded <n> time(s) during this run, so the scripts that ran may not be the ones recorded.` The `loaded ... with N script(s)` line and the verdict lines keep their words.
+Changed:    after every successful load of the script plugin, copied or in place, one more Info line: `[HotReload] plugin identity: <file>, <n> bytes, fnv1a <16 hex>.`, naming the plugin, with the size and hash of the file that was opened (the copy, or the plugin in place). A windowed replay that diverges after the plugin was loaded again during the run adds `Note: the script plugin was reloaded <n> time(s) during this run, so the scripts that ran may not be the ones recorded.` The `loaded ... with N script(s)` line and the verdict lines keep their words.
 Affects:    something that compares a game's whole stdout: it gains the line. No game test is known to.
 To do:      nothing.
 Fallout:    none expected; no hash, recording or picture depends on the lines.

@@ -325,13 +325,13 @@ void HotReloadEngine::announceLoaded(SupersonicScriptPluginRegisterFn registerFn
     SUPERSONIC_LOG_INFO("HotReload") << m_status << " (reload #" << m_reloadCount << ")." << std::endl;
 
     // Which plugin that was, by the bytes of the file that was opened (the copy, or the plugin itself in place), so two machines, or a recording and its replay,
-    // can be held against each other.
+    // can be held against each other. Named for the plugin and never for the copy, whose name carries the process's number: two runs of one build print one line.
     const fs::path& opened = m_shadowPath.empty() ? m_pluginPath : m_shadowPath;
     std::error_code ec;
     const std::uintmax_t bytes = fs::file_size(opened, ec);
     char hex[17];
     std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(AssetDatabase::HashFileAt(opened)));
-    SUPERSONIC_LOG_INFO("HotReload") << "plugin identity: " << displayPath(opened.filename()) << ", " << (ec ? 0 : bytes) << " bytes, fnv1a " << hex << "."
+    SUPERSONIC_LOG_INFO("HotReload") << "plugin identity: " << displayPath(m_pluginPath.filename()) << ", " << (ec ? 0 : bytes) << " bytes, fnv1a " << hex << "."
                                      << std::endl;
 }
 
