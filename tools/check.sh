@@ -47,6 +47,9 @@
 #                                 and the UI font table through the real app (S13: tools/verify-ui-fonts.sh: loaded, built into a real atlas, drawn, a game that lost its fonts stopped),
 #                                 and the decode cache's windowed path (X4: tools/verify-prefetch-host.sh: a level prepared in the window and a level not prepared, the cache's
 #                                 line, and the same last frame, with controls)
+#   tools/check.sh package        the engine's own project packaged by `SupersonicEngine --package` in a scratch copy (S33, tools/verify-package.sh): refusals that write
+#                                 nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run
+#                                 from an empty folder (NOT CHECKED without a display, a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1), with controls that must fail
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
@@ -880,6 +883,18 @@ check_frames() {
     esac
 }
 
+check_package() {
+    step "package: the command line packages the engine's own project, and the packaged game runs from an empty folder"
+    build_release_tree
+    local code=0
+    bash tools/verify-package.sh --exe "$BUILD_ROOT/release/SupersonicEngine" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "package: the launch is NOT CHECKED (above). This is not a pass." ;;
+        *)  return "$code" ;;
+    esac
+}
+
 check_device() {
     step "device: the suites that need a Vulkan device"
     build_release_tree
@@ -1588,6 +1603,7 @@ run() {
         headless) check_headless ;;
         corpus)  check_corpus ;;
         frames)  check_frames ;;
+        package) check_package ;;
         device)  check_device ;;
         validation) check_validation ;;
         fixtures)   check_fixtures ;;
@@ -1596,9 +1612,9 @@ run() {
         net)        check_net ;;
         terrain)    check_terrain ;;
         mingw)      check_mingw ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain mingw; do run "$s"; done ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames package device validation fixtures speed bench net terrain mingw; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench net terrain mingw all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames package device validation fixtures speed bench net terrain mingw all)" >&2; return 2 ;;
     esac
 }
 
