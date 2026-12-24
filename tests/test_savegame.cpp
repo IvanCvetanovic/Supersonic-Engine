@@ -2666,6 +2666,36 @@ static void testASlotThatIsNotAWorldIsRefusedBeforeItWipesOne() {
     drop(folder.parent_path());
 }
 
+// A slot is the other file a joint is written to. JointComponent::collideConnected was left out of it, so a restored world let the two ends of the joint
+// fall through each other where the saved one held them apart.
+static void testASlotGivesBackAJointThatLetsItsEndsCollide() {
+    const fs::path folder = scratch("joint") / "saves";
+    entt::registry original;
+    const World world = buildWorld(original, 2);
+    auto& joint = original.emplace<JointComponent>(world.crates[1]);
+    joint.type = JointComponent::Type::Distance;
+    joint.connectedBody = world.crates[0];
+    joint.collideConnected = true;
+    CHECK(sg::Write(folder, "Rope", original, optionsFor("Rope")).ok);
+
+    entt::registry target;
+    SceneManager manager;
+    target.ctx().emplace<SceneManager*>(&manager);
+    const sg::RestoreResult restored = sg::Restore(target, folder, "Rope");
+    CHECK_MSG(restored.queued, restored.error);
+    SerializationResult applied;
+    CHECK_MSG(manager.ApplyPending(target, applied) && applied.ok, applied.message);
+
+    int joints = 0;
+    for (auto entity : target.view<JointComponent>()) {
+        CHECK_MSG(target.get<JointComponent>(entity).collideConnected, "the restored joint still lets its two ends collide");
+        CHECK_MSG(target.valid(target.get<JointComponent>(entity).connectedBody), "and still has its other end");
+        ++joints;
+    }
+    CHECK_EQ(joints, 1);
+    drop(folder.parent_path());
+}
+
 // The tree of a big slot is the largest thing a restore makes (about 150 bytes a value, so about 600 MB at the cap): it is parsed once, moved out of the document it was parsed
 // in, and moved into the request. It was copied twice, which made the peak twice the figure the header stated. The suite cannot read a process's peak, so what it holds is the
 // move: the snapshot a queued Restore hands on is no longer in the result, and the envelope a caller still reads is intact in everything else.
@@ -4854,6 +4884,7 @@ static void runTests() {
     testEverySlotThatIsNotWholeIsRefusedWithAReason();
     testASlotThatIsNotAWorldIsRefusedBeforeItWipesOne();
     testARestoreMovesTheSnapshotOnAndDoesNotCopyItTwice();
+    testASlotGivesBackAJointThatLetsItsEndsCollide();
     testNoSlotAsksTheRegistryForMoreEntitiesThanItHas();
     testTheMetadataOfASlotIsReadTolerantlyAndCapped();
     testWhatTheGameSaysIsSanitisedAndNoClockIsRead();
@@ -4903,9 +4934,10 @@ static void runTests() {
 // its floor, which this exists to catch; raised with the cases. The oversize settings file (the slot store's rule, held for the settings): 29 checks more, 7 of them POSIX-only (2,138
 // measured here with the plugin and no locale, where the run before it measured 2,109), so the floors are 2104 + 29 and 1972 + 22.
 // HK5: the shadow choices add 86 checks that every platform runs.
+// The joint that lets its ends collide, through a slot: 6 more that every platform runs.
 #if defined(_WIN32)
-constexpr int kMinChecks = 1994 + 86;
+constexpr int kMinChecks = 1994 + 86 + 6;
 #else
-constexpr int kMinChecks = 2133 + 86;
+constexpr int kMinChecks = 2133 + 86 + 6;
 #endif
 TEST_MAIN("test_savegame", kMinChecks)

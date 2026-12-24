@@ -675,7 +675,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << ", \"BreakTorque\": " << jsonSafe(joint->breakTorque, "Joint.breakTorque")
             << ", \"SolveOrder\": " << joint->solveOrder
             << ", \"Stiffness\": " << joint->stiffness
-            << ", \"Enabled\": " << (joint->enabled ? "true" : "false") << " },\n";
+            << ", \"Enabled\": " << (joint->enabled ? "true" : "false");
+        // Only when it is set: a world that never set it writes the line it always wrote, byte for byte.
+        if (joint->collideConnected) out << ", \"CollideConnected\": true";
+        out << " },\n";
         // `broken` is deliberately not written. A scene that reloaded with its
         // joints already snapped would be a level you could only play once.
     }
@@ -1694,6 +1697,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         joint.breakTorque = node["Joint"]["BreakTorque"].AsFloat(0.0f);
         joint.stiffness = node["Joint"]["Stiffness"].AsFloat(0.8f);
         joint.enabled = node["Joint"]["Enabled"].AsBool(true);
+        joint.collideConnected = node["Joint"]["CollideConnected"].AsBool(false);
         // connectedBody stays null here and is filled in by SceneSerializer,
         // which is the only thing that knows what an index into its entity
         // array means.

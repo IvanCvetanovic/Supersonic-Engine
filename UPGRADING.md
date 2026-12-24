@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A saved joint keeps `collideConnected` (a scene, a prefab, a save slot)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour and Data (a new optional key in the `Joint` object).
+Changed:    The writer left `JointComponent::collideConnected` out and the reader did not read it, so a joint that let its two ends collide came back false from a scene file, a prefab, a save slot and every in-memory snapshot (Play and Stop, undo). The `Joint` object now carries `"CollideConnected": true` when it is set, and nothing when it is not.
+Affects:    A game whose saved files were written with the flag set: it was never in the file, so those files still load it false and have to be saved again from the authored world. From now on the two ends touch after a load, where they passed through each other. A file that never set the flag is byte for byte what it was; an engine older than this reads the key as nothing.
+To do:      Save again any scene or prefab whose joints set `collideConnected`.
+Fallout:    A test that pinned the old loaded behaviour (the two ends passing through each other after a load) moves; no pinned value of the engine's moved.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_serialize` (a scene file and a prefab, both ways, and the key only when set), `test_savegame` (a slot); no game suite run.
+
 ### HK6, step 8: the scene set gains binding 14, the scene depth as a sampled image with no sampler (additive)    HK6 step 8, 24 December 2026
 Level:      Compile (new `VulkanPipeline::kSceneDepthBinding`, `kSampledImagesPerSceneSet` and `SceneSetLayoutBindings`; new `kSceneFragmentSamplers` and `kSceneFragmentSampledImages` in `renderer/SceneLimits.hpp`; new `VulkanRenderer::GetSceneDepthExtent`) and Behaviour (the `Limits:` log line now ends its per-stage counts with what the scene stage uses of the last two).
 Changed:    Set 0, full and compact, declares one more binding, 14, a fragment-stage sampled image: the depth prepass's image in a frame that records it, else a 1x1 image holding 1.0. The fragment stage now asks for 14 sampled images (13 samplers, as before), under the 16 a stage every device guarantees. No committed shader reads the binding yet.

@@ -26,6 +26,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <array>
 #include <limits>
@@ -865,6 +866,75 @@ static void testAWorldAnchoredJointWritesNoReference() {
     CHECK_EQ(found, 1);
 
     std::remove(path.c_str());
+}
+
+// JointComponent::collideConnected lets the two ends of a joint touch each other (a rope between two crates that must not pass through one another).
+// The writer left it out, so a scene, a prefab or a save slot read back with it false and the two ends fell through each other.
+// Written only when true: a file saved by a world that never set it is the file it always was.
+static void testAJointsCollideConnectedSurvivesAFileAndIsWrittenOnlyWhenSet() {
+    const auto build = [](entt::registry& registry, bool collideConnected) {
+        const auto anchor = registry.create();
+        registry.emplace<TagComponent>(anchor, "Anchor");
+        registry.emplace<TransformComponent>(anchor, glm::vec3(0.0f, 6.0f, 0.0f));
+        const auto bob = registry.create();
+        registry.emplace<TagComponent>(bob, "Bob");
+        registry.emplace<TransformComponent>(bob, glm::vec3(0.0f, 4.0f, 0.0f));
+        auto& joint = registry.emplace<JointComponent>(bob);
+        joint.type = JointComponent::Type::Distance;
+        joint.connectedBody = anchor;
+        joint.collideConnected = collideConnected;
+        return std::pair{anchor, bob};
+    };
+    const auto readAll = [](const std::string& path) {
+        std::ifstream file(path, std::ios::binary);
+        std::stringstream text;
+        text << file.rdbuf();
+        return text.str();
+    };
+    const auto bobsJoint = [](entt::registry& registry) -> const JointComponent* {
+        for (auto entity : registry.view<TagComponent, JointComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == "Bob") return &registry.get<JointComponent>(entity);
+        }
+        return nullptr;
+    };
+
+    const std::string scenePath = "test_joint_collide_tmp.scene";
+    for (const bool set : {true, false}) {
+        entt::registry registry;
+        build(registry, set);
+        CHECK(SceneSerializer::Serialize(registry, scenePath).ok);
+        CHECK_MSG((readAll(scenePath).find("\"CollideConnected\"") != std::string::npos) == set,
+                  "the key is written when the joint collides and not otherwise");
+        entt::registry loaded;
+        const auto result = SceneSerializer::Deserialize(loaded, scenePath);
+        CHECK_MSG(result.ok, result.message);
+        const JointComponent* joint = bobsJoint(loaded);
+        CHECK_MSG(joint != nullptr, "the scene kept the joint");
+        if (joint) CHECK_MSG(joint->collideConnected == set, "a scene file gives back the collideConnected it was saved with");
+        std::remove(scenePath.c_str());
+    }
+
+    // A prefab of the pair as a tree: the anchor is the root, the bob hangs under it, so the joint's other end travels with the file.
+    const std::string prefabPath = "test_joint_collide_tmp.prefab";
+    for (const bool set : {true, false}) {
+        entt::registry registry;
+        const auto [anchor, bob] = build(registry, set);
+        TransformSystem::SetParent(registry, bob, anchor);
+        const auto saved = PrefabSerializer::SavePrefab(registry, anchor, prefabPath);
+        CHECK_MSG(saved.ok, saved.message);
+        CHECK_MSG((readAll(prefabPath).find("\"CollideConnected\"") != std::string::npos) == set,
+                  "a prefab follows the same rule");
+        PrefabSerializer::ClearCache();
+        entt::registry target;
+        SerializationResult loadResult;
+        const auto root = PrefabSerializer::InstantiatePrefab(target, prefabPath, &loadResult);
+        CHECK_MSG(root != entt::null && loadResult.ok, loadResult.message);
+        const JointComponent* joint = bobsJoint(target);
+        CHECK_MSG(joint != nullptr, "the prefab kept the joint");
+        if (joint) CHECK_MSG(joint->collideConnected == set, "a prefab gives back the collideConnected it was saved with");
+        std::remove(prefabPath.c_str());
+        PrefabSerializer::ClearCache();
+    }
 }
 
 static void testPrefabRoundTripsEveryField() {
@@ -5903,6 +5973,7 @@ static void runTests() {
     testAnUnimportedProjectSerialisesExactlyAsItAlwaysDid();
     testAJointsOtherEndSurvivesASceneRoundTrip();
     testAWorldAnchoredJointWritesNoReference();
+    testAJointsCollideConnectedSurvivesAFileAndIsWrittenOnlyWhenSet();
     testMissingPrefabReturnsNull();
     testAPrefabFromANewerBuildIsRefused();
 
@@ -5964,4 +6035,4 @@ static void runTests() {
 // HK18: the low-pass key adds seven, 1527 to 1534.
 // HK2 step 1: the animator keys add sixteen, 1549 to 1565.
 // (Wave 6 integration: the three lanes counted 1560, 1600 and 1565 on their own trees, so together 1527 + 33 + 73 + 38 = 1671.)
-TEST_MAIN("test_serialize", 1671)
+TEST_MAIN("test_serialize", 1691)
