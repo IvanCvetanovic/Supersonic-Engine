@@ -233,6 +233,10 @@
           "UI uploads waiting": {
             "median": 0,
             "worst": 0
+          },
+          "Depth prepass draws": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -370,6 +374,10 @@
             "worst": 0
           },
           "UI uploads waiting": {
+            "median": 0,
+            "worst": 0
+          },
+          "Depth prepass draws": {
             "median": 0,
             "worst": 0
           }
@@ -511,6 +519,10 @@
           "UI uploads waiting": {
             "median": 0,
             "worst": 0
+          },
+          "Depth prepass draws": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -648,6 +660,10 @@
             "worst": 0
           },
           "UI uploads waiting": {
+            "median": 0,
+            "worst": 0
+          },
+          "Depth prepass draws": {
             "median": 0,
             "worst": 0
           }

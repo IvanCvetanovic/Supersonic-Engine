@@ -700,6 +700,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_shadowQualityControl.Publish(m_renderer->GetShadowMapSizes());
     m_shadowQualityControl.PublishBudget(m_renderer->GetShadowCasterBudget());
     m_registry.ctx().insert_or_assign<ShadowQualityControl*>(&m_shadowQualityControl);
+    // And the request for the scene's depth as a texture (SceneDepthControl.hpp): per frame, taken by the renderer.
+    m_registry.ctx().insert_or_assign<SceneDepthControl*>(&m_sceneDepthControl);
 
     // Stable entity ids (core/EntityIds.hpp), for every registry the app runs: the editor's
     // and a packaged game's alike. Putting the registry in use is what makes a scene load, a
@@ -926,6 +928,7 @@ SupersonicApp::~SupersonicApp() {
     m_registry.ctx().erase<WindowControl*>();
     m_registry.ctx().erase<RenderScaleControl*>();
     m_registry.ctx().erase<ShadowQualityControl*>();
+    m_registry.ctx().erase<SceneDepthControl*>();
 
     // Order matters: the editor frees an ImGui descriptor set, which must
     // happen before ImGui_ImplVulkan_Shutdown runs in ~VulkanRenderer.

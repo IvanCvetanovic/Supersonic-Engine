@@ -66,6 +66,9 @@ public:
         // 18 at the default). ShadowSettings::PassCount.
         uint32_t shadowPasses{0};
 
+        // Draws the depth prepass recorded (HK6 stage B), zero in a frame that asked for no scene depth.
+        uint32_t depthPrepassDraws{0};
+
         // ---- State changes, which are what batching actually removes ------
         //
         // The draw-call counter records that batching happened; these record
@@ -748,6 +751,16 @@ public:
         const Frustum& lightFrustum,
         Stats& stats
     );
+
+    // What the depth prepass writes (HK6 stage B; renderer/SceneDepth.hpp): the surfaces the opaque pass draws, and no others. Visible, switched on,
+    // with a mesh, not blended (which writes no depth in the scene pass either) and not cut out: an alpha-tested surface would need the cut-out fragment
+    // shader seen from the camera, which is a later step. A multi-surface mesh with a cut-out surface contributes its other surfaces one by one.
+    // Casting a shadow is not asked. Records are ShadowCasters with no cutoff; culled at record time, against the camera's frustum. Clears `out`.
+    static void GatherDepthPrepassDraws(entt::registry& registry, MeshRegistry& meshes, std::vector<ShadowCaster>& out);
+
+    // Records them with the depth-only pipeline, the view-projection multiplied into each draw's push constant; counts stats.depthPrepassDraws.
+    static void RenderDepthPrepass(const std::vector<ShadowCaster>& draws, VulkanPipeline& pipeline, vk::CommandBuffer commandBuffer,
+                                   vk::DescriptorSet sceneSet, const glm::mat4& viewProj, const Frustum& frustum, Stats& stats);
 
     // World bounds of everything that can cast or receive, used to fit the
     // cascades' depth range along the light axis. Returns false when the scene

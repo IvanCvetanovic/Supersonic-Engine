@@ -17,6 +17,7 @@
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanBuffer.hpp"
+#include "renderer/DepthPrepass.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanOffscreen.hpp"
 #include "core/RenderSystem.hpp"
@@ -125,6 +126,17 @@ public:
     uint64_t ShadowRebuilds() const { return m_shadowRebuilds; }
     // Test seam, not for a game: the next replacement fails after it has made its first map.
     void FailNextShadowRebuildForTest() { m_failNextShadowRebuild = true; }
+
+    // ---- The scene's depth as a texture (HK6 stage B; renderer/SceneDepth.hpp) ----
+    //
+    // A depth prepass of the opaque surfaces is recorded in a frame something asked for, and in no other. A game asks through the registry
+    // (core/SceneDepthControl.hpp); this is the engine's own way to ask, and the same request: it is for the next frame DrawFrame records.
+    void RequestSceneDepth() { m_sceneDepthRequested = true; }
+    // Test seam, not for a game: recorded after the prepass and before the scene pass, in the frame's command buffer, where a consumer would
+    // read. The image is in eDepthStencilReadOnlyOptimal and must be left so.
+    void SetAfterSceneDepthForTest(std::function<void(vk::CommandBuffer, vk::Image, uint32_t, uint32_t)> hook) {
+        m_afterSceneDepthForTest = std::move(hook);
+    }
 
     VulkanRenderer(const VulkanRenderer&) = delete;
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
@@ -294,6 +306,10 @@ private:
     void createSyncObjects();
     void destroySyncObjects();
     void createGraphicsPipeline();
+    // The depth prepass (HK6): whether this frame records one, taking the request, and the recording of it.
+    bool takeSceneDepthRequest(entt::registry& registry);
+    void recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
+                            const glm::mat4& viewProj, uint32_t width, uint32_t height);
 
     void createUniformBuffers();
     void createDescriptorPool();
@@ -604,6 +620,14 @@ private:
     // cull mode that keeps both faces - neither of which a crate should pay
     // for, and eighteen depth passes a frame is where paying shows.
     std::unique_ptr<VulkanPipeline> m_shadowCutoutPipeline;
+
+    // The depth prepass (HK6): its images and render pass, the pipeline that writes them (the shadow pass's shaders, culling the back faces as
+    // the scene pass does and with no depth bias), this frame's draws, and whether something has asked for the next one.
+    std::unique_ptr<DepthPrepass> m_depthPrepass;
+    std::unique_ptr<VulkanPipeline> m_depthPrepassPipeline;
+    std::vector<RenderSystem::ShadowCaster> m_prepassDraws;
+    std::function<void(vk::CommandBuffer, vk::Image, uint32_t, uint32_t)> m_afterSceneDepthForTest;
+    bool m_sceneDepthRequested{false};
 
     vk::CommandPool m_commandPool{nullptr};
     std::vector<vk::CommandBuffer> m_commandBuffers;

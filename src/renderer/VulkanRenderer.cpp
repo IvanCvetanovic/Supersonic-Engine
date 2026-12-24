@@ -1,5 +1,6 @@
 #include "renderer/VulkanRenderer.hpp"
 #include "core/ShadowQualityControl.hpp"
+#include "core/SceneDepthControl.hpp"
 
 #include <chrono>
 #include "core/Activation.hpp"
@@ -284,6 +285,8 @@ VulkanRenderer::~VulkanRenderer() {
     destroyWindowOverlay();
     m_shadowPipeline.reset();
     m_shadowCutoutPipeline.reset();
+    m_depthPrepassPipeline.reset();
+    m_depthPrepass.reset();
     m_shadowMap.reset();
 
     destroySyncObjects();
@@ -555,6 +558,50 @@ void VulkanRenderer::createSyncObjects() {
               << MAX_FRAMES_IN_FLIGHT << " frames in flight, " << imageCount << " images)." << std::endl;
 }
 
+bool VulkanRenderer::takeSceneDepthRequest(entt::registry& registry) {
+    bool wanted = std::exchange(m_sceneDepthRequested, false);
+    if (SceneDepthControl* const* control = registry.ctx().find<SceneDepthControl*>(); control != nullptr && *control != nullptr) {
+        wanted = (*control)->Take() || wanted;
+    }
+    return wanted;
+}
+
+void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::registry& registry, const Frustum& cameraFrustum,
+                                        const glm::mat4& viewProj, uint32_t width, uint32_t height) {
+    if (m_depthPrepass->NeedsImage(width, height)) {
+        // The frame before this one may still be reading the old image.
+        if (m_depthPrepass->HasImage()) {
+            Profiler::DrainScope drain;
+            m_deviceRef.GetDevice().waitIdle();
+        }
+        m_depthPrepass->Build(width, height);
+    }
+    RenderSystem::GatherDepthPrepassDraws(registry, *m_meshRegistry, m_prepassDraws);
+
+    vk::ClearValue farPlane{};
+    farPlane.depthStencil = vk::ClearDepthStencilValue{1.0f, 0};
+    vk::RenderPassBeginInfo pass{};
+    pass.renderPass = m_depthPrepass->GetRenderPass();
+    pass.framebuffer = m_depthPrepass->GetFramebuffer();
+    pass.renderArea.extent = vk::Extent2D{width, height};
+    pass.clearValueCount = 1;
+    pass.pClearValues = &farPlane;
+
+    {
+        DebugLabels::Scope label(m_labels, commandBuffer, "Depth prepass");
+        commandBuffer.beginRenderPass(pass, vk::SubpassContents::eInline);
+        const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+        const vk::Rect2D scissor{{0, 0}, pass.renderArea.extent};
+        commandBuffer.setViewport(0, 1, &viewport);
+        commandBuffer.setScissor(0, 1, &scissor);
+        RenderSystem::RenderDepthPrepass(m_prepassDraws, *m_depthPrepassPipeline, commandBuffer, m_descriptorSets[m_currentFrame],
+                                         viewProj, cameraFrustum, m_renderStats);
+        commandBuffer.endRenderPass();
+    }
+    DepthPrepass::RecordToShaderRead(commandBuffer, m_depthPrepass->GetImage());
+    if (m_afterSceneDepthForTest) m_afterSceneDepthForTest(commandBuffer, m_depthPrepass->GetImage(), width, height);
+}
+
 void VulkanRenderer::createGraphicsPipeline() {
     if (!m_offscreenRenderPass) {
         throw std::runtime_error("Offscreen render pass must be set before creating the scene pipeline!");
@@ -748,6 +795,21 @@ void VulkanRenderer::createGraphicsPipeline() {
         "assets/shaders/shadow_cutout_frag.spv",
         cutoutOptions);
     requireDeviceSceneSet(*m_shadowCutoutPipeline, "shadow cutout");
+    pumpStartup();
+
+    // The depth prepass (HK6 stage B): the shadow pass's shaders from the camera, so no shader of its own. It culls the back faces, as the scene pass
+    // does (the shadow pass culls the front ones), and has no depth bias: what it writes is compared with the camera's depth, not the light's.
+    if (!m_depthPrepass) m_depthPrepass = std::make_unique<DepthPrepass>(m_deviceRef, m_commandPool);
+    VulkanPipeline::Options prepassOptions = shadowOptions;
+    prepassOptions.cullMode = vk::CullModeFlagBits::eBack;
+    prepassOptions.depthBias = false;
+    m_depthPrepassPipeline = std::make_unique<VulkanPipeline>(
+        m_deviceRef.GetDevice(),
+        m_depthPrepass->GetRenderPass(),
+        "assets/shaders/shadow_vert.spv",
+        "assets/shaders/shadow_frag.spv",
+        prepassOptions);
+    requireDeviceSceneSet(*m_depthPrepassPipeline, "depth prepass");
     pumpStartup();
 
     // Persist whatever the driver just compiled, so the next launch starts warm.
@@ -2344,6 +2406,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     shadowZone.Stop();
     stamp(GpuTimer::ShadowDone);
+
+    // The depth prepass, in a frame something asked for the scene's depth and in no other. Before the scene pass, in the same command buffer, so
+    // that pass can read what it wrote; its time counts in the Scene row.
+    if (takeSceneDepthRequest(registry)) {
+        recordDepthPrepass(cmd, registry, cameraFrustum, ubo.proj * ubo.view, offscreen.GetWidth(), offscreen.GetHeight());
+    }
 
     // The scene pass and everything after it: bloom, composite, the editor's
     // UI, and the submit and present that close the frame.

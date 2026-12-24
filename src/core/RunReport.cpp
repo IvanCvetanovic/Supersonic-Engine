@@ -119,6 +119,8 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"UI image uploads", &Stats::uiUploadsRecorded},
         {"UI upload bytes", &Stats::uiUploadBytes},
         {"UI uploads waiting", &Stats::uiUploadsPending},
+        // HK6: the depth prepass's draws, zero in a frame that asked for no scene depth.
+        {"Depth prepass draws", &Stats::depthPrepassDraws},
     };
 
     std::ostringstream out = makeStream();

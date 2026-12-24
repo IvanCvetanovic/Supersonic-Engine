@@ -10,6 +10,7 @@
 #include "core/DynamicResolution.hpp"
 #include "core/PerfOverlay.hpp"
 #include "core/RenderScaleControl.hpp"
+#include "core/SceneDepthControl.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/WorldShapes.hpp"
@@ -210,6 +211,7 @@ private:
     // the overlay's presets) so that a window's resize does not move the floor under it.
     RenderScaleControl m_renderScaleControl;
     ShadowQualityControl m_shadowQualityControl;   // HK5: published into the registry context
+    SceneDepthControl m_sceneDepthControl;         // HK6: published into the registry context
     float m_controllerStartScale{1.0f};
     DynamicResolutionConfig m_declaredResolution;   // as the game gave it, with the start size its budget chose
     std::uint32_t m_floorWindowHeight{0};

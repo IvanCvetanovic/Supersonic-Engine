@@ -34,6 +34,9 @@
 #include "DeviceFixture.hpp"
 #include "FrameHarness.hpp"
 #include "core/ShadowQualityControl.hpp"
+#include "core/Activation.hpp"
+#include "core/SceneDepthControl.hpp"
+#include "renderer/SceneDepth.hpp"
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
@@ -76,6 +79,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -2874,6 +2878,258 @@ void testTheLampShadowMapsAreMadeForTheBudget(DeviceFixture& f) {
     }
 }
 
+// ---- HK6 stage B step 7: the depth prepass ------------------------------------------------------------------------------------------
+
+// What a consumer of the prepass does, inside the frame that wrote it: waits on the FRAGMENT stage, where a shader would read, and copies the depth out.
+// Only the renderer's own barrier after the pass makes that wait enough, so synchronization validation reports a barrier left out, and plain
+// validation reports the layout it would have left behind.
+struct DepthCopy {
+    DeviceFixture& f;
+    std::unique_ptr<VulkanBuffer> host;
+    uint32_t width{0};
+    uint32_t height{0};
+    int records{0};
+
+    void Record(vk::CommandBuffer cmd, vk::Image image, uint32_t w, uint32_t h) {
+        width = w;
+        height = h;
+        ++records;
+        host = std::make_unique<VulkanBuffer>(f.device->GetAllocator(), vk::DeviceSize{w} * h * 4, vk::BufferUsageFlagBits::eTransferDst,
+                                              VMA_MEMORY_USAGE_GPU_TO_CPU, VMA_ALLOCATION_CREATE_MAPPED_BIT);
+        const auto barrier = [&](vk::ImageLayout from, vk::ImageLayout to, vk::PipelineStageFlags srcStage, vk::AccessFlags srcAccess,
+                                 vk::PipelineStageFlags dstStage, vk::AccessFlags dstAccess) {
+            vk::ImageMemoryBarrier b{};
+            b.oldLayout = from;
+            b.newLayout = to;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = image;
+            b.subresourceRange = vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1};
+            b.srcAccessMask = srcAccess;
+            b.dstAccessMask = dstAccess;
+            cmd.pipelineBarrier(srcStage, dstStage, {}, {}, {}, b);
+        };
+        barrier(vk::ImageLayout::eDepthStencilReadOnlyOptimal, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits::eFragmentShader,
+                vk::AccessFlags{}, vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferRead);
+        vk::BufferImageCopy region{};
+        region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eDepth, 0, 0, 1};
+        region.imageExtent = vk::Extent3D{w, h, 1};
+        cmd.copyImageToBuffer(image, vk::ImageLayout::eTransferSrcOptimal, host->GetBuffer(), region);
+        barrier(vk::ImageLayout::eTransferSrcOptimal, vk::ImageLayout::eDepthStencilReadOnlyOptimal, vk::PipelineStageFlagBits::eTransfer,
+                vk::AccessFlags{}, vk::PipelineStageFlagBits::eFragmentShader, vk::AccessFlagBits::eShaderRead);
+    }
+
+    std::vector<float> Read() const {
+        vmaInvalidateAllocation(f.device->GetAllocator(), host->GetAllocation(), 0, VK_WHOLE_SIZE);
+        std::vector<float> out(size_t{width} * height);
+        std::memcpy(out.data(), host->GetMappedData(), out.size() * sizeof(float));
+        return out;
+    }
+};
+
+// Where a world point lands, through the camera's own matrices: its pixel on a w x h target and the depth it is written with.
+struct Projected {
+    uint32_t x;
+    uint32_t y;
+    float depth;
+};
+Projected projectTo(const CameraComponent& camera, const glm::vec3& world, uint32_t w, uint32_t h) {
+    const glm::vec4 clip = camera.getProjectionMatrix() * camera.getViewMatrix() * glm::vec4(world, 1.0f);
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    return Projected{static_cast<uint32_t>((ndc.x * 0.5f + 0.5f) * static_cast<float>(w)),
+                     static_cast<uint32_t>((ndc.y * 0.5f + 0.5f) * static_cast<float>(h)), ndc.z};
+}
+
+entt::entity addQuadAt(entt::registry& registry, const glm::vec3& centre, const glm::vec2& size, const MaterialComponent& material) {
+    const entt::entity entity = addQuad(registry, glm::vec2(centre), size, material);
+    registry.get<TransformComponent>(entity).position.z = centre.z;
+    return entity;
+}
+
+// The scene the pictures below look at: an opaque plane at z = 0, an opaque quad in front of it that casts no shadow, and in front of both a
+// blended quad and a cut-out one, neither of which the prepass may write.
+struct DepthScene {
+    glm::vec3 plane{0.0f, 0.0f, 0.0f};
+    glm::vec3 near{0.6f, 0.6f, 1.0f};
+    glm::vec3 glass{-0.6f, -0.6f, 2.0f};
+    glm::vec3 cut{-0.6f, 0.6f, 2.0f};
+    glm::vec3 nowhere{1.9f, 1.9f, 0.0f};   // outside every quad, so the clear value
+};
+void buildDepthScene(entt::registry& registry, const DepthScene& at) {
+    linearScene(registry);
+    addQuadAt(registry, at.plane, glm::vec2(3.0f), flatColor(glm::vec3(0.2f, 0.4f, 0.6f)));
+    const entt::entity near = addQuadAt(registry, at.near, glm::vec2(0.8f), flatColor(glm::vec3(0.9f, 0.1f, 0.1f)));
+    registry.get<RenderableComponent>(near).castsShadow = false;
+    MaterialComponent glass = flatColor(glm::vec3(0.1f, 0.9f, 0.1f));
+    glass.transparent = true;
+    glass.albedoColor.a = 0.5f;
+    addQuadAt(registry, at.glass, glm::vec2(0.6f), glass);
+    MaterialComponent cut = flatColor(glm::vec3(0.9f, 0.9f, 0.1f));
+    cut.alphaCutoff = 0.5f;   // every texel passes it; the prepass leaves the surface out all the same
+    addQuadAt(registry, at.cut, glm::vec2(0.6f), cut);
+}
+
+void testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(DeviceFixture& f) {
+    DepthCopy copy{f, nullptr};
+    FrameHarness h(f, kSize, kSize);
+    const DepthScene at;
+    buildDepthScene(h.Registry(), at);
+    VulkanRenderer& renderer = h.Renderer();
+    renderer.SetAfterSceneDepthForTest([&](vk::CommandBuffer cmd, vk::Image image, uint32_t w, uint32_t h2) { copy.Record(cmd, image, w, h2); });
+
+    CameraComponent perspective = sceneCamera();
+    perspective.projection = CameraComponent::Projection::Perspective;
+    perspective.fov = 45.0f;
+    perspective.position = glm::vec3(0.0f, 0.0f, 6.0f);
+    perspective.nearPlane = 0.5f;
+    perspective.farPlane = 50.0f;
+
+    for (const CameraComponent& camera : {sceneCamera(), perspective}) {
+        const bool orthographic = camera.isOrthographic();
+        const std::string name = orthographic ? "orthographic" : "perspective";
+
+        const int before = copy.records;
+        h.Render(camera);
+        CHECK_MSG(renderer.GetRenderStats().depthPrepassDraws == 0 && copy.records == before, name + ": nothing asked, nothing recorded");
+        const ImageF without = h.SceneHdr();
+
+        renderer.RequestSceneDepth();
+        h.Render(camera);
+        CHECK_MSG(renderer.GetRenderStats().depthPrepassDraws == 2, name + ": the plane and the quad in front of it, not the blended or cut-out one, counted " +
+                                                                       std::to_string(renderer.GetRenderStats().depthPrepassDraws));
+        CHECK_MSG(copy.records == before + 1, name + ": the prepass was recorded once");
+        const ImageF with = h.SceneHdr();
+        CHECK_MSG(without.data == with.data, name + ": the scene picture is the same, bit for bit");
+
+        const std::vector<float> depth = copy.Read();
+        CHECK(copy.width == kSize && copy.height == kSize);
+        const auto at_ = [&](const Projected& p) { return depth[size_t{p.y} * copy.width + p.x]; };
+        const Projected plane = projectTo(camera, at.plane + glm::vec3(0.9f, -0.9f, 0.0f), kSize, kSize);
+        const Projected near = projectTo(camera, at.near, kSize, kSize);
+        const Projected glass = projectTo(camera, at.glass, kSize, kSize);
+        const Projected cut = projectTo(camera, at.cut, kSize, kSize);
+        CHECK_MSG(std::abs(at_(plane) - plane.depth) < 1e-5f, name + ": the plane's depth, read " + std::to_string(at_(plane)));
+        CHECK_MSG(std::abs(at_(near) - near.depth) < 1e-5f, name + ": the quad in front of it, though it casts no shadow, read " + std::to_string(at_(near)));
+        // Behind the blended and the cut-out quads is the plane, at the plane's own depth: a plane facing the eye has one depth everywhere.
+        CHECK_MSG(std::abs(at_(glass) - plane.depth) < 1e-5f, name + ": a blended surface writes nothing, read " + std::to_string(at_(glass)));
+        CHECK_MSG(std::abs(at_(cut) - plane.depth) < 1e-5f, name + ": a cut-out surface is not in the prepass, read " + std::to_string(at_(cut)));
+        CHECK_MSG(std::abs(at_(plane) - at_(near)) > 1e-3f, name + ": and the two depths differ, so the order of the two is read");
+        CHECK_MSG(depth[0] == 1.0f, name + ": where nothing is, the far plane");
+        // The contract's formula, on the depth that was really written.
+        const float n = camera.nearPlane, farPlane = camera.farPlane;
+        const float distance = SceneDepth::ViewDistance(at_(plane), n, farPlane, orthographic);
+        CHECK_MSG(std::abs(distance - camera.position.z) < 1e-2f, name + ": the read depth gives the eye's distance to the plane, " + std::to_string(distance));
+    }
+
+    // Asked through the registry, as a game asks: taken by one frame, and the next records nothing again.
+    SceneDepthControl control;
+    h.Registry().ctx().insert_or_assign<SceneDepthControl*>(&control);
+    control.Request();
+    h.Render(sceneCamera());
+    CHECK_EQ(renderer.GetRenderStats().depthPrepassDraws, uint32_t{2});
+    CHECK_MSG(!control.Requested(), "a request is for one frame");
+    const int after = copy.records;
+    h.Render(sceneCamera());
+    CHECK(renderer.GetRenderStats().depthPrepassDraws == 0 && copy.records == after);
+    h.Registry().ctx().erase<SceneDepthControl*>();
+
+    // A target of another size: the image is made again at it.
+    h.Offscreen().RequestResize(96, 48);
+    CameraComponent wide = sceneCamera();
+    wide.aspect = 2.0f;
+    renderer.RequestSceneDepth();
+    h.Render(wide, 2);
+    renderer.RequestSceneDepth();
+    h.Render(wide);
+    CHECK(copy.width == 96 && copy.height == 48);
+    if (copy.width == 96 && copy.height == 48) {
+        const std::vector<float> depth = copy.Read();
+        const Projected centre = projectTo(wide, at.plane, 96, 48);
+        CHECK(std::abs(depth[size_t{centre.y} * 96 + centre.x] - centre.depth) < 1e-5f);
+    }
+    renderer.SetAfterSceneDepthForTest({});
+}
+
+// Two materials in one file, the cut-out one FIRST: a whole-mesh draw, or the first section's, would write the holes.
+const char* kCutThenSolidGltf = R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [ { "mesh": 0 } ],
+  "materials": [ { "name": "leaf", "alphaMode": "MASK", "alphaCutoff": 0.5 }, { "name": "trunk" } ],
+  "meshes": [ { "primitives": [
+      { "attributes": { "POSITION": 0, "COLOR_0": 1 }, "indices": 2, "material": 0 },
+      { "attributes": { "POSITION": 0, "COLOR_0": 1 }, "indices": 2, "material": 1 } ] } ],
+  "buffers": [ { "byteLength": 56,
+      "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA/wAA/wD/AP8AAP//AAABAAIAAAA=" } ],
+  "bufferViews": [
+      { "buffer": 0, "byteOffset": 0,  "byteLength": 36 },
+      { "buffer": 0, "byteOffset": 36, "byteLength": 12 },
+      { "buffer": 0, "byteOffset": 48, "byteLength": 6 } ],
+  "accessors": [
+      { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] },
+      { "bufferView": 1, "componentType": 5121, "count": 3, "type": "VEC4", "normalized": true },
+      { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" } ]
+})";
+
+void testTheDepthPrepassGathersTheOpaqueSurfacesOnly(DeviceFixture& f) {
+    const fs::path model = scratchFile("cut-then-solid", ".gltf");
+    std::ofstream(model, std::ios::binary) << kCutThenSolidGltf;
+
+    FrameHarness h(f, kSize, kSize);
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    const entt::entity plain = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+    const entt::entity hidden = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+    registry.get<RenderableComponent>(hidden).isVisible = false;
+    const entt::entity off = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+    Activation::SetActive(registry, off, false);
+    std::vector<entt::entity> skinned;
+    for (int i = 0; i < 2; ++i) {
+        const entt::entity rig = addQuad(registry, glm::vec2(0.0f), glm::vec2(1.0f), flatColor(glm::vec3(1.0f)));
+        registry.emplace<SkinnedMeshComponent>(rig).jointMatrices.assign(3, glm::mat4(1.0f));
+        skinned.push_back(rig);
+    }
+    const entt::entity tree = registry.create();
+    registry.emplace<TransformComponent>(tree);
+    registry.emplace<MeshComponent>(tree, "Custom", model.string(), 0u, 0u);
+    registry.emplace<MaterialComponent>(tree, flatColor(glm::vec3(1.0f)));
+    registry.emplace<RenderableComponent>(tree);
+
+    h.Render(sceneCamera());
+
+    MeshRegistry& meshes = h.Renderer().GetMeshRegistry();
+    const GpuMesh* loaded = meshes.Get(registry.get<RenderableComponent>(tree).meshID);
+    const bool twoSections = loaded != nullptr && loaded->sections.size() == 2 && loaded->sections[0].material.alphaCutoff > 0.0f &&
+                             loaded->sections[1].material.alphaCutoff == 0.0f;
+    CHECK_MSG(twoSections, "the model is two sections, the cut-out one first");
+
+    std::vector<RenderSystem::ShadowCaster> draws;
+    RenderSystem::GatherDepthPrepassDraws(registry, meshes, draws);
+    CHECK_EQ(draws.size(), size_t{4});   // the plain quad, the two rigs, the trunk
+    if (draws.size() != 4 || !twoSections) return;
+    int rigs = 0, trunks = 0;
+    for (const RenderSystem::ShadowCaster& draw : draws) {
+        CHECK(draw.alphaCutoff == 0.0f);
+        CHECK(!draw.materialSet);
+        if (draw.meshID == registry.get<RenderableComponent>(tree).meshID) {
+            ++trunks;
+            CHECK_MSG(draw.firstIndex == loaded->sections[1].firstIndex && draw.indexCount == loaded->sections[1].indexCount,
+                      "the trunk's run of indices, not the whole mesh and not the leaves'");
+        }
+        for (const entt::entity rig : skinned) {
+            const auto& skin = registry.get<SkinnedMeshComponent>(rig);
+            if (draw.skinPaletteBase == static_cast<uint32_t>(skin.paletteBase) && draw.skinJointCount == 3) ++rigs;
+        }
+    }
+    CHECK_EQ(trunks, 1);
+    CHECK_MSG(rigs == 2 && registry.get<SkinnedMeshComponent>(skinned[1]).paletteBase != registry.get<SkinnedMeshComponent>(skinned[0]).paletteBase,
+              "each rig carries its own slice of the joint palette, and they differ");
+    CHECK(registry.valid(plain));
+    std::error_code ec;
+    fs::remove(model, ec);
+}
+
 } // namespace
 
 int main() {
@@ -2925,6 +3181,8 @@ int main() {
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
         guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
+        guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
+        guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
     });
 
     CheckValidationSilent();
