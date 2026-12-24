@@ -599,7 +599,9 @@ void VulkanRenderer::recordDepthPrepass(vk::CommandBuffer commandBuffer, entt::r
         commandBuffer.endRenderPass();
     }
     DepthPrepass::RecordToShaderRead(commandBuffer, m_depthPrepass->GetImage());
-    if (m_afterSceneDepthForTest) m_afterSceneDepthForTest(commandBuffer, m_depthPrepass->GetImage(), width, height);
+    if (m_afterSceneDepthForTest) {
+        m_afterSceneDepthForTest(commandBuffer, m_depthPrepass->GetImage(), m_depthPrepass->Width(), m_depthPrepass->Height());
+    }
 }
 
 void VulkanRenderer::createGraphicsPipeline() {
