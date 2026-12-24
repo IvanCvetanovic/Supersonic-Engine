@@ -119,6 +119,8 @@ public:
         uint32_t cubeDescriptors;   // the elements of the shader's cube array the descriptor writes cover: all of them, whatever the cubes
     };
     ShadowImageShape GetShadowImageShape() const;
+    // The scene block the last recorded frame was handed. test_gpupass reads it: a lane no committed shader reads yet (HK7's) is seen nowhere else.
+    const UniformBufferObject& GetLastSceneUniforms() const { return m_lastSceneUniforms; }
     // How many times the maps have been replaced.
     uint64_t ShadowRebuilds() const { return m_shadowRebuilds; }
     // Test seam, not for a game: the next replacement fails after it has made its first map.
@@ -459,6 +461,7 @@ private:
     // The maps for these sizes and this budget, between frames: see ApplyShadowResolution. False when the device could not make them.
     bool replaceShadowMaps(const ShadowMapSizes& sizes, const ShadowCasterBudget& budget);
     float m_shadowDistanceCap{0.0f};     // ShadowQualityControl's, as last taken
+    UniformBufferObject m_lastSceneUniforms{};
     uint64_t m_shadowRebuilds{0};
     bool m_failNextShadowRebuild{false};
     std::unique_ptr<PointShadowMap> m_pointShadowMap;

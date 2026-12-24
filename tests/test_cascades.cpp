@@ -520,11 +520,21 @@ static void testTheFogThinsUpwardAndNeverIsNotANumber() {
     }
 }
 
+static void testTheSceneBlocksMistLanesAreZeroUnlessThereIsALayer() {
+    CHECK(FogHeightLanes(3.0f, 0.25f) == glm::vec4(3.0f, 0.25f, 0.0f, 0.0f));
+    CHECK(FogHeightLanes(-7.5f, 2.0f) == glm::vec4(-7.5f, 2.0f, 0.0f, 0.0f));
+    // No falloff, a falloff that is not a layer, or a number that is not one: all zeros, whatever the other says.
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    for (const float falloff : {0.0f, -0.25f, nan, inf}) CHECK(FogHeightLanes(3.0f, falloff) == glm::vec4(0.0f));
+    for (const float base : {nan, inf, -inf}) CHECK(FogHeightLanes(base, 0.25f) == glm::vec4(0.0f));
+}
+
 static void runTests() {
     testNoFalloffIsTheOldFogToTheBit();
     testTheFogsClosedFormIsTheIntegralOfItsDensity();
     testTheFogIsContinuousAsTheFalloffGoesAway();
     testTheFogThinsUpwardAndNeverIsNotANumber();
+    testTheSceneBlocksMistLanesAreZeroUnlessThereIsALayer();
     testAnOrthographicSliceIsABoxAndNotAPyramid();
     testAPerspectiveSliceStillWidensWithDepth();
     testSplitsIncreaseAndReachTheShadowDistance();
@@ -542,4 +552,4 @@ static void runTests() {
     testTheDefaultsNamedAreTheDefaultsAndAReachThatIsNotANumberIsSixty();
 }
 
-TEST_MAIN("test_cascades", 118)
+TEST_MAIN("test_cascades", 127)

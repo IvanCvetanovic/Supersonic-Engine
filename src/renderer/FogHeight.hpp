@@ -45,6 +45,13 @@ inline float FogMeanDensity(float from, float to, float base, float falloff) {
     return (below + above * FogExpRatio(falloff * above)) / rise;
 }
 
+// The two numbers as the scene block's `fogHeight` holds them: (base, falloff, 0, 0), or all zero when there is no layer, so that a
+// shader tests falloff above zero and nothing else. A number that is not finite is no layer: it would reach exp() as it stands.
+inline glm::vec4 FogHeightLanes(float base, float falloff) {
+    if (!(falloff > 0.0f) || !std::isfinite(falloff) || !std::isfinite(base)) return glm::vec4(0.0f);
+    return glm::vec4(base, falloff, 0.0f, 0.0f);
+}
+
 // How much of a surface's own colour comes through the fog: 1 is clear. With a falloff that is not above zero this is
 // the scene shader's distance fog, to the bit.
 inline float FogVisibility(const glm::vec3& camera, const glm::vec3& point, float density, float base, float falloff) {

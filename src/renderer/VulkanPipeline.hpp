@@ -107,6 +107,11 @@ struct UniformBufferObject {
     // sixteen bytes either way.
     alignas(16) glm::vec4 environmentParams{0.0f, 1.0f, 0.0f, 0.0f};
 
+    // Height fog (HK7): x = the base height, y = the falloff; z and w are spare and zero. A falloff of 0 is no layer (renderer/FogHeight.hpp).
+    // Appended at the END, so every member above keeps the offset the committed shaders declare: they read a prefix of this block and take no
+    // notice of a longer tail. scene_ubo.glsl names it `fogHeight` when the shader batch that reads it lands (W6-1).
+    alignas(16) glm::vec4 fogHeight{0.0f};
+
     // The light array USED to live here, a fixed eight of them. It is a storage
     // buffer now (set 0, binding 5) so a scene may hold as many as it likes,
     // and lightCount.y says how many of the leading entries are directional -

@@ -2739,6 +2739,62 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
     }
 }
 
+// HK7 step 3: the mist layer's two numbers reach the scene block beside the fog's colour and density, zero when the scene has no layer. A layer that covers
+// the whole ray is the distance fog, so the picture is that fog's whether or not a shader reads the numbers yet (none committed does).
+void testTheMistLayerIsHandedToTheSceneBlock(DeviceFixture& f, FrameHarness& h) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    addQuad(registry, glm::vec2(0.0f), glm::vec2(4.0f, 4.0f), matte);
+
+    const auto render = [&](float density, float base, float falloff) {
+        RenderSettings settings = registry.ctx().get<RenderSettings>();
+        settings.fogDensity = density;
+        settings.fogColor[0] = 1.0f;
+        settings.fogColor[1] = 0.0f;
+        settings.fogColor[2] = 0.0f;
+        settings.fogBaseHeight = base;
+        settings.fogHeightFalloff = falloff;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+        h.Render(sceneCamera());
+        return h.SceneHdr();
+    };
+    const auto lanes = [&]() { return h.Renderer().GetLastSceneUniforms().fogHeight; };
+    const auto colour = [&]() { return h.Renderer().GetLastSceneUniforms().fogColorAndDensity; };
+
+    const ImageF clear = render(0.0f, 0.0f, 0.0f);
+    const ImageF distance = render(0.1f, 0.0f, 0.0f);
+    CHECK(lanes() == glm::vec4(0.0f));
+    CHECK(colour() == glm::vec4(1.0f, 0.0f, 0.0f, 0.1f));
+    CHECK_MSG(distance.At(kSize / 2, kSize / 2, 1) < 0.9f * clear.At(kSize / 2, kSize / 2, 1), "the control: the distance fog is seen");
+
+    // A layer above everything here: camera and quad are both below its base.
+    const ImageF covered = render(0.1f, 100.0f, 0.5f);
+    CHECK(lanes() == glm::vec4(100.0f, 0.5f, 0.0f, 0.0f));
+    CHECK(colour() == glm::vec4(1.0f, 0.0f, 0.0f, 0.1f));
+    size_t different = 0;
+    for (uint32_t y = 0; y < kSize; ++y) {
+        for (uint32_t x = 0; x < kSize; ++x) {
+            for (int c = 0; c < 3; ++c) different += covered.At(x, y, c) != distance.At(x, y, c) ? 1 : 0;
+        }
+    }
+    CHECK_EQ(different, size_t{0});
+
+    render(0.1f, 100.0f, 0.0f);
+    CHECK_MSG(lanes() == glm::vec4(0.0f), "a base with no falloff is no layer");
+
+    // A scene with no settings at all writes no fog and no layer.
+    registry.ctx().erase<RenderSettings>();
+    h.Render(sceneCamera());
+    CHECK(lanes() == glm::vec4(0.0f));
+    CHECK(colour() == glm::vec4(0.0f));
+}
+
 // HK8 step 4: the lamps' maps are made for the budget. A budget of 1 has one cube and one spot layer, 0 has one minimum-size placeholder of each (the shader's descriptors must name an image),
 // and the sizes a game asked for are still what it is told. A budget raised past what there is room for replaces the maps between frames, one lowered keeps them, a new size makes them for the
 // budget there is, and a replacement that fails keeps the maps and the budget there were.
@@ -2849,6 +2905,7 @@ int main() {
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });
+            guarded("mist layer uniforms", [&] { testTheMistLayerIsHandedToTheSceneBlock(f, h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
             guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });

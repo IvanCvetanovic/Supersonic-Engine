@@ -28,6 +28,7 @@
 #include "backends/imgui_impl_vulkan.h"
 #include "ImGuizmo.h"
 #include "renderer/WindowOverlay.hpp"
+#include "renderer/FogHeight.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1816,6 +1817,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     if (rendering != nullptr) {
         ubo.fogColorAndDensity = glm::vec4(rendering->fogColor[0], rendering->fogColor[1],
                                            rendering->fogColor[2], rendering->fogDensity);
+        // The mist layer's base and falloff (HK7), zero when there is none. No committed shader reads them yet.
+        ubo.fogHeight = FogHeightLanes(rendering->fogBaseHeight, rendering->fogHeightFalloff);
     } else {
         ubo.fogColorAndDensity = glm::vec4(0.0f);
     }
@@ -2102,6 +2105,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
 
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
+    m_lastSceneUniforms = ubo;
 
     vk::Result resetFenceRes = device.resetFences(1, &m_inFlightFences[m_currentFrame]);
     if (resetFenceRes != vk::Result::eSuccess) {
