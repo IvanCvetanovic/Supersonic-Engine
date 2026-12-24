@@ -755,6 +755,20 @@ draws its file's maps, with no switch. `shader.frag` does not sample it yet
 to the file, and until then a surface with a map glows by its colour and strength
 alone.
 
+**Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
+instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
+is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
+the weight map as DATA into binding 0 and soils A to D as colour into bindings
+1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
+(bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
+cleared and no cut-out; the set repeats, and the shadow caster is solid. The
+arithmetic is `core/SoilBlend.hpp`: the weight map's channels divided by their
+sum (nothing painted is soil A), read half a texel inside, each soil at the
+mesh UV times the scale. The emissive map, the overlay and the gloss are not
+used on such a surface. `shader.frag` does not sample it yet (batch W6-1):
+`kSoilBlendSampled` says so, and until then the sync hands nothing over and a
+surface with the block draws with its own maps.
+
 The gloss map is `MaterialComponent::glossTexturePath`, sampled as **data** by
 the 2D sprite path's highlight alone (below): white when unnamed, so a specular
 strength by itself is a uniform gloss, and black when named and unreadable, so a
