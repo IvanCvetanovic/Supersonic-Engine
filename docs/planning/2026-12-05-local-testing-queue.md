@@ -3429,3 +3429,13 @@ Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 only: 3 and 4 lamps 
 | [ ] | the integrated chip, both laptops and the R9700 | agent | W6.L10c Shadow cost per lamp: a scene with a sun, two point lamps and two spot lamps casting and something moving, `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers`, with `--shadow-casters 0`, `1` and `2` | The `[Gpu]` Shadow row falls with the budget; recorded, never gated. The log line says 64, 92 and 120 MiB of shadow maps (the last without a `Shadow casters:` line, which the default does not print) |
 | [ ] | one laptop | person | W6.L10d Eyes: the same scene in a window with `--shadow-casters 1`, walking between the lamps | The one shadow jumps from lamp to lamp when the nearest changes. Say whether that popping needs hysteresis |
 | [ ] | one laptop | person | W6.L10e A game asking `ShadowQualityControl::RequestCasterBudget` mid-play, raising from 0 to 2 and lowering back (HUSK when it adopts) | One hitch of a frame or a few on the raise, a `Shadow maps replaced:` line, shadows right from the next frame; nothing on the lowering |
+
+#### HK7, height fog, the C++ and data half (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK7.md](2026-11-27-plan/cards/HK7.md). Steps 1 to 3: nothing draws the mist until shader batch W6-1.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L09a HK7: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cascades`, `test_materials`, `test_serialize`, `test_undo`, `test_gpupass` | No warning, 0 failures |
+| [ ] | one laptop | person | W6.L09b The editor: Rendering > Fog with `Height Falloff` and `Base Height`; set falloff 0.2 and base 3, save, reload | The base is greyed at falloff 0; both values come back; the picture does not change (no shader reads them yet) |
+| [ ] | the integrated chip and both laptops | person and agent | W6.L09c After batch W6-1: a scene with hollows and `FogDensity` 0.03, falloff 0 and 0.3, eyes on the mist; `--gpu-timers` of each | Mist that fills the hollows and thins upward; the cost recorded, never gated; NOT CHECKED until the blobs exist |
