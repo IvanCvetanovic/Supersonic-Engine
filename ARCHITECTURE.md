@@ -5294,6 +5294,16 @@ One sharp edge, which `ScriptPluginApi.h` also says: after the last script of a 
 
 What it leaves alone, once-logged by name: no target, a target with no rig or whose rig has not been evaluated, a joint the skeleton does not have, a non-finite matrix, a switched-off prop or target, and every member of a cycle of sockets; the prop stays where the transform pass put it. Attachments are placed in dependency order whatever order the entities were made in, so a socketed prop may carry a socket of its own.
 
+#### Driving a rig: start phase, asking for a joint, turning one (HK2)
+
+Three things a game wants from a rig beyond playing a clip, all on the FRAME, none in the tick, the hash or a scene's replay.
+
+**Where a switched-to clip starts.** A switch used to start the new clip at 0. `AnimatorComponent::startPhase` (a fraction of the clip, wrapped if it loops and clamped if not, `0` by default) says where, and `keepPhase` starts it at the OUTGOING clip's phase instead, so walk to run does not skip a foot. Both are written to a scene only when set. The first adoption of a clip keeps the `time` a game set, as before.
+
+**What a layer may read, and when.** A layer's `OnUpdate` runs before `AnimationSystem::EvaluatePoses` of the same frame, so `jointMatrices` there, and in `ParticleSystem::Update` (which runs before the layers), are LAST frame's pose. `SocketSystem::JointWorld(registry, entity, joint, offset)` answers where a joint is in that pose (the rigs are the ones the app publishes in the registry's context as `const AnimationLibrary*`; a headless host publishes none and the answer is nothing). It is for a muzzle flash, a camera that looks at a head, a decal on a hand: **a shot's origin comes from tick state, the flash from the frame**, and a number read here never goes into the simulation. For the same reason an emitter that rides a socket, or hangs under an entity that does, takes its spawn point from `SocketSystem::SocketedWorld` (one frame behind, like the query) instead of from its own transforms, which put it nowhere near the joint; every other emitter is placed as it was. One that a tick made this frame, with no world matrix yet, is placed the same way. **Before a rig has been posed** (the first frame after a scene load, or while its mesh is still loading) there is no joint to ask, so a socket emitter spawns, and one that prewarms does its prewarm, at its own transforms; the particles are gone within a lifetime. A light on a socket follows it anyway, because the renderer reads the world matrix after `Apply`.
+
+**Turning a joint over the clip.** It lies over a clip: an animator that names none the rig has stays in bind pose (and says so once), and a rig with no clips gets no animator, so it cannot be turned. A `JointOverrideComponent` (up to 8 rotations by joint name, `Additive` over the clip's rotation about the joint's own axes or `Replace`, each with a weight) is applied by `EvaluatePoses` to the sampled and cross-faded pose before `PoseToLocals`, so the drawn mesh, the sockets on those joints and the widened bounds follow with no further code. A layer writes it in `OnUpdate`, so this frame's pose has it; an aim that must be the same in every run is gameplay state the game keeps itself and copies into the override. It is in the joint's LOCAL space: a rig whose torso axis points sideways needs the angle converted by the game (a model-space override is not built: it waits on the owner's eyes).
+
 #### The script ABI (14.12)
 
 `ctx->animationEx` (`SupersonicScriptAnimationEx`, an opaque and 11 slots, 12 pointers, appended after `widgets`) holds `tweenStart/Stop/IsActive/IsFinished` (id 0 meaning "any tween of the entity"), `spritePlay/Stop/Restart/SetFrame/IsFinished` and `spriteEventCount/At` (which fills a 32-byte `SupersonicAnimationEvent`), and the easing and target numbers as constants. Every call is tick scope; there is no skeletal call (above). Every slot taking an entity converts its token and does nothing for one that names nothing, and a context with no animation block (an older engine) is tolerated by the sample plugin, whose `AnimationDemoScript` drives a tween of each target and a flipbook's events (`assets/scenes/AnimationDemo.scene`, its replay pin `PIN_ANIMATIONDEMO` in `tools/check.sh`, recorded at the commit that added it). Layout, tick-versus-frame scope per call and the refusals are in the header.
@@ -5864,7 +5874,9 @@ window, the display scaling, the font files, the GPU's rasteriser and (for `Matc
 stack placed, not a measured width to decide whether a label fits, not a scale. The tick is the same on every machine and every window shape (replays, the state hash and
 the pinned checkpoints rest on it); the UI is a view of it. What a script may do is READ the UI's input events, which are recorded (`clickedThisTick`, a toggle's and a slider's value and its change edge; a text field's
 submit is NOT recorded, §10h), and write text into it. Where a game needs a layout-dependent decision, it makes it in the draw pass (a label's own overflow rule), not in a layer's `OnUpdate`.
-The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call.
+The comment on `LayoutStacks` in `core/UISystem.hpp` says the same at the call. A game that sizes a panel or places a caret by a string's width asks `UISystem::MeasureText`
+(HK15), which measures with the drawing code's own face lookup and ImGui call and answers in pixels; it REFUSES (no value, one log line) without an ImGui context and frame,
+for a face that is defined and not built, for a size below one pixel, and inside a tick (`EventQueue::InTick`), which is this rule kept by the call itself.
 
 #### 10e. World text in a bitmap font reads UTF-8 (S13)
 
@@ -6216,6 +6228,16 @@ from full volume to 0), and no gain or pan is ever a NaN, for any mix of infinit
 STARTED with; later updates ramp it (the voice core). Still reserved, not done: the forward axis is in the pose and nothing reads it
 (cone attenuation, Doppler, occlusion and reverb zones are not in S10), and `deltaTime` feeds only the headless pump and the retry timer.
 
+**Muffling (HK18).** Each voice has a one-pole low-pass, `y += a (x - y)` with `a = 1 - exp(-2 pi fc / fs)` at the mixer's OUTPUT rate, run
+on the sample after interpolation and before the pan, one state per output channel. It is off until a cutoff is given (`AudioPlayParams::lowPassHz`,
+`AudioEngine::SetVoiceLowPass`; 0, or at or past 0.45 of the rate, is off; below 20 Hz is 20 Hz), and a voice with none is not changed by a bit. A
+new cutoff moves the coefficient over `kRampFrames` frames, indexed by the frame like every ramp, so block splits change nothing; a ramp advances
+while a voice is silent, so it has landed when the voice is heard. A filter starts, and starts again after any frame at a gain of exactly zero (a
+muted voice, a voice the cap silenced), with its state at the sample it finds; a state below 1e-20 is zero, so a decaying tail never sits in the
+subnormals. A source's `lowPassAtMaxHz` closes the cutoff from 20 kHz at `referenceDistance` to that at `maxDistance`, linear in octaves along the
+range the gain uses and scaled by `spatialBlend`, whatever `rolloff` says; `AudioSystem::Update` tells the voice only when the rule is (or was) set,
+so a game's own cutoff on a source without it stays. There is no reverb and no send (the card's step 3 is not built).
+
 Voice lifetime is tied to the entity, not to the sound. `AudioSystem::Attach`
 stores the `AudioEngine*` in the registry context and connects
 `on_destroy<AudioSourceComponent>`, which EnTT fires while the component is
@@ -6237,7 +6259,10 @@ fractional cursor is what stops every pitch being quantised to a ratio the
 source rate happens to allow. Its semantics match the per-voice XAudio2 path the Windows backend had until S10, on purpose:
 volume clamped to [0, 1], pitch as a frequency ratio clamped to [0.5, 2],
 constant-power pan. Clamping happens after summing rather than per voice, so
-two half-volume sounds can still add up to full scale. The ALSA backend's
+two half-volume sounds can still add up to full scale; what that last clamp
+cuts is counted (`AudioStats::clippedSamples`, `nanSamples` for what was not a
+number and became silence, `peakBeforeClamp`) and said once in the log when the
+engine goes away. The ALSA backend's
 thread is not a job-system user: it is a `std::thread` paced by
 `snd_pcm_writei` blocking until the device has room, and it recovers from
 underruns but exits on an error `snd_pcm_recover` cannot fix, because spinning
@@ -6249,7 +6274,7 @@ pulls from it the same way, are the only audio code the engine runs off the game
 same whichever voices came and went in between; it is the order the survivors were ADDED in that the sum follows). A parameter change does not step: volume and the two side gains of the pan move linearly to
 their new value over `AudioMixer::kRampFrames` = 128 OUTPUT frames, counted from the first frame rendered after the change and
 indexed by the frame and never by the block, so the output is the same bits whether a backend asks for 512 frames at once or in seven
-odd calls (the one exception is the cap's return of a held loop, which is given its slot at the end of a block, below); a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
+odd calls (the two exceptions are the cap's return of a held loop, which is given its slot at the end of a block, and a duck rule, which is decided once a block, both below); a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
 mixer that has rendered nothing, for a group) takes its first value at once. Sixteen linear group gains (`AudioGroups`: Master,
 Music, Sfx, Ui, Voice, Ambient, ten more named by `DefineGroup`) ramp the same way; a voice is heard at its volume times its
 group's gain times Master's, and with every gain 1.0 and nothing ramping a single voice is the old arithmetic operation for
@@ -6274,14 +6299,34 @@ a LOOP never dies of it - it fades to silence and becomes a virtual voice that s
 silent voice, `AudioPlayStatus::Virtualised` for a newcomer - and comes back, best rank first, at the end of the block in which
 a slot frees (a finished one-shot, a `Remove`, a larger cap, a group taken to zero, a held voice whose own gain came back from
 zero). The decisions are made when a voice is added and at block boundaries, so they depend on the calls made and the blocks
-rendered and on nothing else (the mixer reads no clock): with a loop held, WHICH FRAME it starts coming back at is the block's, so the
-one thing that depends on how a run is split into blocks is a held loop's return (`test_mixer` pins it, and pins that nothing else does).
+rendered and on nothing else (the mixer reads no clock): with a loop held, WHICH FRAME it starts coming back at is the block's, so
+with no duck rule set the one thing that depends on how a run is split into blocks is a held loop's return (`test_mixer` pins it, and
+pins that nothing else does).
 On a tie the oldest voice is the one taken from and, among held loops, the best-ranked and then the oldest is the one that comes back. `AudioEngine::Play` reports why in an `AudioPlayStatus`; the legacy
 four-argument `Play` is priority 128, 192 for a loop. `AudioSystem::Update` reads the status: a refused looping source retries
 after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` and `ClipUnavailable` set `failedToLoad`. `GetStats()` says what the cap
 did: `voices` (not finished, not fading), `virtualVoices`, `peakVoices`, `stolen`, `refused`, `virtualised`, and `fading`, the stolen one-shots still in the mixer
 (out of reach of every other call, so this is the one place a stolen voice that was never swept out can be seen: it is 0 a block after the fade ends, and a
 number that does not fall back is a leak).
+
+**Ducking and the limiter (HK17).** Both are the mixer's, both are off until asked for, and with neither the output is bit for bit
+what it was (the `default` checksum of `tools/bench/audio_bench.cpp`, held by `tools/check.sh bench`). Neither is on the audio ledger or in the
+state hash, and a scene load keeps them: they are engine configuration.
+
+- *A duck rule* (`AudioEngine::SetDuck`, up to four: `AudioDuckRule` is a sidechain group, a target group, a depth, an attack, a hold and
+  a release) turns the target down while any voice of the sidechain is sounding: not finished, not taken or held by the cap, not paused,
+  above volume 0.001 (a fade's target counts) in a group whose gain is not zero. It is presence and not loudness (no sidechain
+  envelope). The factor is a ramp of its own beside the group's gain, so `GetGroupGain` still answers the game's number; a rule on Master
+  ducks everything; two rules on one target take the deeper. It is decided ONCE A BLOCK, at the top of `Mix` and before any voice: a voice
+  can only be added between blocks, so a line that starts at once ducks from its first frame, a delayed one from the start of the block
+  that holds its first frame (up to one block early, never late), and the hold is counted from the start of the first block that found the
+  sidechain silent (so up to a block late).
+- *The master limiter* (`AudioEngine::SetLimiter`, `AudioLimiterSettings`) sits between the sum of the voices and the clamp. A NaN
+  becomes silence first, then a frame whose loudest channel is past the ceiling turns ALL its channels down by one gain, at once (no
+  look-ahead, so no latency), and the gain climbs back by `1 / releaseFrames` a frame, frame by frame (no block size enters it), to
+  exactly 1.0. It runs on through silence and after it is switched off until it is back at 1.0. It counts `limitedFrames` and
+  `maxReductionDb`. An instant attack flattens the first rising flank of an over as a cut would; after that only the frames near each
+  peak are flat (fewer the higher the tone). It turns the whole mix down, not the loud voice.
 
 **The audio ledger and the two clocks (S11).** The rule: NOTHING FROM THE AUDIO DEVICE MAY REACH A SIMULATION RESULT. A device pulls its
 blocks when it likes, so "is that voice still playing" read from `AudioEngine::IsVoicePlaying`, a voice id, a position or a polled event is
@@ -6339,6 +6384,40 @@ on the first command and never at start-up, and answers from the tick clock and 
 **THE TWO CLOCKS.** The ledger is the truth for the simulation and the mixer is the truth for the ear. They agree to within a device buffer plus a decoder's
 latency, and disagree more across a world hold (the voice goes on sounding while the held ticks do not advance the ledger), a sound the cap refused, and a
 device that stalls. By design: nothing may be lip-synced to the ledger, and nothing in a tick may be read from the mixer.
+
+**Streaming (HK19).** A long track need not be decoded whole. `AudioPlayParams::stream` (or `AudioClipInfo::Declare(name, true)`, which also has the
+ledger measure the name from its headers) makes `AudioEngine::Play` read an Ogg, MP3 or FLAC a piece at a time (`core/AudioStream.hpp`): the file stays
+in memory compressed, and a ring holds two seconds of it decoded, 4,096 frames at a time, in PLAY ORDER, a loop unrolled into it. The decoder calls are
+the whole decode's, so at pitch 1, with loop points on whole frames, a stream voice gives the whole clip's samples exactly; at any other pitch only a
+loop's seam differs (a stream interpolates its last frame toward the loop's first). Loop points of a stream are whole frames: one set in seconds is
+rounded to the nearest, where a whole clip keeps the fraction, so a loop point between two frames gives other samples from the first wrap on. A .wav, a name already held whole and a file whose length
+cannot be settled are played whole, the last saying so in the log. An MP3 stream is dr_mp3's on every platform, Windows included, where a whole MP3 is
+Media Foundation's. A streamed track is not in the clip cache: `HasClip`, `UnloadClip` and `AudioStats::clipCount` do not see it.
+An MP3 is moved by decoding forward to the frame (from the start when going back), which costs about a quarter of a second five minutes in: a `Play`
+with a late start offset pays it on the calling thread (less than decoding the file whole would), and a move or a loop change on a device is silent
+that long.
+
+TWO SCHEDULERS decode, one per engine. A device engine has ONE thread of its own (`AudioStreamWorker`, not a job of the JobSystem, whose workers a long
+frame can starve), started with the first stream and joined at shutdown, which tops up every ring a chunk at a time and sleeps 10 ms when all are full.
+A headless engine decodes on the thread that pumps it, on the spot, so a capture is the same every run (`AudioEngineOptions::streamWorker` gives it the
+thread, for a test). The audio thread takes no lock the decoder holds: the ring's two ends are atomics and a move is a request written under a sequence
+number. A block that finds nothing decoded is silence for that voice, which holds its place and its fades, and is counted
+(`AudioStats::streamUnderruns`), the refill after a play or a move excepted.
+
+| Call on a stream voice | What the stream does |
+|---|---|
+| `Play` (offset, delay, fade-in) | decodes two chunks before the voice exists for the mixer |
+| pause, volume, pitch, pan, group, fades, stop | nothing: the voice's own, as for a clip |
+| loop wrap | nothing: a loop of ten seconds or less is decoded once and kept beside the ring (`AudioStreamConfig::loopKeepSeconds`), so going round it moves nothing; a longer one is moved back to behind the ring, ahead of time |
+| `SeekVoice`, a loop flag or loop point change | the ring is thrown away and refilled: on a device, silence for the refill |
+| silent or held by the voice cap | keeps decoding under it, so that it comes back where it would be |
+
+THE LENGTH of a streamed voice is the file header's word for a FLAC (STREAMINFO; walking the file to check costs what decoding it does, and one that is
+shorter than it says ends where it stops, with a log line) and otherwise what `AudioClip::ProbeLength` proves from the headers and frames without
+decoding the audio, once per file for as long as the file is unchanged. A file it cannot prove is played whole. For an Ogg that includes one trimmed
+or joined by stream copy (`ffmpeg -c copy`): its pages' positions are not what its packets decode to, and the probe counts the packets' block sizes to
+see it. `ProbeLength` is also what the ledger
+uses for a declared name, so what the simulation sees of a sound does not depend on whether it was streamed.
 
 **The script block (ABI 14.9).** `SupersonicScriptAudio` (`ctx->audio`, the context's thirteenth pointer; `ScriptPluginApi.h`) is the ledger as a plugin sees it:
 `play`, `playAt`, `stop`, `setVolume`, `setPitch`, `pause`, `seek`, `isPlaying`, `wasFinished` and `setGroupVolume`, with the block's `opaque` the registry. It adds to the ledger's own rules only the

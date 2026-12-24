@@ -14,9 +14,13 @@
 #include "core/AudioClip.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/AudioReadout.hpp"
+#include "core/AudioStream.hpp"
+#include "core/AssetPrefetch.hpp"
+#include "core/AudioClipInfo.hpp"
 #include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
 #include "AudioFixtures.hpp"
+#include "AudioStreamFixtures.hpp"
 #include "Mp3Fixtures.hpp"
 
 #include <algorithm>
@@ -33,6 +37,7 @@
 #include <filesystem>
 #include <fstream>
 #include <exception>
+#include <functional>
 #include <filesystem>
 #include <initializer_list>
 #include <iterator>
@@ -3314,6 +3319,23 @@ static int runMp3Directory(const std::string& directory, std::FILE* out) {
             continue;
         }
         ++decoded;
+        // The header probe a streamed track's length comes from (card HK19), against the decode it must equal (dr_mp3's, on every platform).
+        {
+            AudioClip whole;
+            AudioLength length;
+            std::string wholeError;
+            std::string probeError;
+            if (AudioClip::LoadForLength(path, whole, wholeError)) {
+                if (!AudioClip::ProbeLength(path, length, probeError)) {
+                    std::fprintf(out, "note %-44s the length cannot be probed, so a streamed track of it is decoded whole for its length: %s\n",
+                                 name.c_str(), probeError.c_str());
+                } else if (length.frames != whole.frames() || length.sampleRate != whole.sampleRate || length.channels != whole.channels) {
+                    std::fprintf(out, "FAIL %-44s the probe says %llu frames, the decode %llu\n", name.c_str(),
+                                 static_cast<unsigned long long>(length.frames), static_cast<unsigned long long>(whole.frames()));
+                    ++failures;
+                }
+            }
+        }
         const size_t frames = r.clip.pcm.size() / (2u * r.clip.channels);
         totalMs += r.loadMs;
         totalSeconds += static_cast<double>(frames) / r.clip.sampleRate;
@@ -3880,6 +3902,1286 @@ static void testAudioIsWorthReportingOnceAVoiceHasPlayed() {
     CHECK(AudioWorthReporting(engine.Diagnostics()));
 }
 
+// ---- STREAMING OF LONG MUSIC (card HK19) ----
+
+static AudioClip silenceClip(size_t frames, uint16_t channels) {
+    AudioClip clip;
+    clip.channels = channels;
+    clip.sampleRate = 8000;
+    clip.bitsPerSample = 16;
+    clip.pcm.assign(frames * channels * 2, 0);
+    return clip;
+}
+
+static void testStatsCountTheClipsHeld() {
+    AudioEngine engine(headlessEngine(8000));
+    CHECK_EQ(engine.GetStats().clipCount, 0u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{0});
+
+    engine.AddClip("generated:a", silenceClip(1000, 1));
+    engine.AddClip("generated:b", silenceClip(500, 2));
+    CHECK_EQ(engine.GetStats().clipCount, 2u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{4000});
+    CHECK_EQ(engine.Diagnostics().stats.clipCount, 2u);
+    CHECK_EQ(engine.Diagnostics().stats.clipBytes, uint64_t{4000});
+
+    // A load that failed is cached (as an empty clip) and is not a clip held.
+    CHECK(engine.LoadClip("test_audio/there/is/no/such/file.wav") == nullptr);
+    CHECK_EQ(engine.GetStats().clipCount, 2u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{4000});
+
+    engine.UnloadClip("generated:a");
+    CHECK_EQ(engine.GetStats().clipCount, 1u);
+    CHECK_EQ(engine.GetStats().clipBytes, uint64_t{2000});
+}
+
+static void testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte() {
+    AudioStats stats;
+    CHECK(DescribeResidentClips(stats).empty());
+    stats.clipCount = 3;
+    stats.clipBytes = 1024 * 1024;
+    CHECK_MSG(DescribeResidentClips(stats).empty(), "a megabyte is not above a megabyte");
+    stats.clipBytes = 1024 * 1024 + 1;
+    const std::string line = DescribeResidentClips(stats);
+    CHECK_MSG(!line.empty(), "above a megabyte the line is printed");
+    CHECK_MSG(line.find("3 clip(s)") != std::string::npos, line);
+    CHECK_MSG(line.find("1.0 MiB") != std::string::npos, line);
+    stats.clipBytes = 37 * 1024 * 1024 + 512 * 1024;
+    CHECK_MSG(DescribeResidentClips(stats).find("37.5 MiB") != std::string::npos, DescribeResidentClips(stats));
+}
+
+// ---- the header length probes (card HK19 step 2) ----
+
+struct ProbeCase {
+    const char* extension;
+    Bytes bytes;
+    std::string what;
+};
+
+static std::vector<ProbeCase> probeCases() {
+    const auto of = [](const char* extension, const uint8_t* first, size_t count, const char* what) {
+        return ProbeCase{extension, bytesOf(first, count), what};
+    };
+#define CASE(ext, name) of(ext, AudioFixtures::name, sizeof(AudioFixtures::name), #name)
+    std::vector<ProbeCase> cases = {
+        CASE(".wav", kMono16Wav), CASE(".wav", kSmplWav), CASE(".wav", kMono24Wav), CASE(".flac", kMono16Flac), CASE(".flac", kStereo16Flac),
+        CASE(".flac", kMono24Flac), CASE(".ogg", kLoopOgg), CASE(".ogg", kLoopStartOgg),
+    };
+#undef CASE
+    cases.push_back(of(".ogg", AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg), "kPagesOgg"));
+    cases.push_back(of(".flac", AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac), "kMultiFrameFlac"));
+    cases.push_back({".mp3", stereoTagged(), "kStereo44k"});
+    cases.push_back({".mp3", monoTagged(), "kMono22k"});
+    cases.push_back({".mp3", stereoUntagged(), "kStereo44k without its Info frame"});
+    cases.push_back({".mp3", monoUntagged(), "kMono22k without its Info frame"});
+    cases.push_back({".mp3", bytesOf(Mp3Fixtures::kMono24k, sizeof(Mp3Fixtures::kMono24k)), "kMono24k"});
+    return cases;
+}
+
+// Writes the bytes to a file, asks both ways, and removes it. `decoded` is what LoadForLength made of it.
+struct Asked {
+    bool decoded{false};
+    bool probed{false};
+    AudioClip clip;
+    AudioLength length;
+    std::string decodeError;
+    std::string probeError;
+};
+
+static Asked askBothWays(const char* extension, const Bytes& bytes) {
+    const std::string path = std::string("test_audio_probe_tmp") + extension;
+    writeBinary(path, bytes);
+    Asked a;
+    a.decoded = AudioClip::LoadForLength(path, a.clip, a.decodeError);
+    a.probed = AudioClip::ProbeLength(path, a.length, a.probeError);
+    std::remove(path.c_str());
+    return a;
+}
+
+// The probe is what the whole decode says, or it says it cannot tell. It never says a number the decode would not.
+static void checkTheProbeAgreesOrDeclines(const std::string& what, const Asked& a, bool mustAnswer) {
+    if (mustAnswer) CHECK_MSG(a.probed, what + ": " + a.probeError);
+    if (!a.probed) return;
+    CHECK_MSG(a.decoded, what + ": the probe answered for a file that does not decode (" + a.decodeError + ")");
+    if (!a.decoded) return;
+    CHECK_MSG(a.length.frames == a.clip.frames(),
+              what + ": frames " + std::to_string(a.length.frames) + " probed, " + std::to_string(a.clip.frames()) + " decoded");
+    CHECK_MSG(a.length.sampleRate == a.clip.sampleRate, what);
+    CHECK_MSG(a.length.channels == a.clip.channels, what);
+    CHECK_MSG(a.length.loopStart == a.clip.loopStartFrame && a.length.loopEnd == a.clip.loopEndFrame,
+              what + ": loop [" + std::to_string(a.length.loopStart) + ", " + std::to_string(a.length.loopEnd) + ") probed, [" +
+                  std::to_string(a.clip.loopStartFrame) + ", " + std::to_string(a.clip.loopEndFrame) + ") decoded");
+}
+
+static void testTheProbeSaysWhatTheWholeDecodeSays() {
+    for (const ProbeCase& c : probeCases()) {
+        const Asked a = askBothWays(c.extension, c.bytes);
+        CHECK_MSG(a.decoded, c.what + ": " + a.decodeError);
+        checkTheProbeAgreesOrDeclines(c.what, a, true);
+    }
+    // A refused clip is not a length: three channels are refused by both.
+    const Asked three = askBothWays(".flac", bytesOf(AudioFixtures::kThreeChannelFlac, sizeof(AudioFixtures::kThreeChannelFlac)));
+    CHECK(!three.decoded);
+    CHECK(!three.probed);
+    // A format the engine does not read, and a file that is not there.
+    AudioLength length;
+    std::string error;
+    CHECK(!AudioClip::ProbeLength("test_audio/there/is/no/such/file.ogg", length, error));
+    CHECK(!error.empty());
+    CHECK(!AudioClip::ProbeLength("test_audio.cpp", length, error));
+}
+
+// A file cut short, or with bytes after it: whatever the probe answers, it is what the decode says.
+static void testTheProbeOfADamagedFileAgreesWithTheDecodeOrDeclines() {
+    for (const ProbeCase& c : probeCases()) {
+        for (const size_t part : {size_t{3}, size_t{30}, size_t{50}, size_t{70}, size_t{90}, size_t{99}}) {
+            Bytes cut(c.bytes.begin(), c.bytes.begin() + static_cast<std::ptrdiff_t>(c.bytes.size() * part / 100));
+            checkTheProbeAgreesOrDeclines(c.what + " cut to " + std::to_string(part) + "%", askBothWays(c.extension, cut), false);
+        }
+        Bytes shortByOne(c.bytes.begin(), c.bytes.end() - 1);
+        checkTheProbeAgreesOrDeclines(c.what + " less its last byte", askBothWays(c.extension, shortByOne), false);
+        Bytes junk = c.bytes;
+        for (int i = 0; i < 200; ++i) junk.push_back(static_cast<uint8_t>(i * 29 + 7));
+        checkTheProbeAgreesOrDeclines(c.what + " with 200 bytes after it", askBothWays(c.extension, junk), false);
+        Bytes twice = c.bytes;
+        twice.insert(twice.end(), c.bytes.begin(), c.bytes.end());
+        checkTheProbeAgreesOrDeclines(c.what + " twice over", askBothWays(c.extension, twice), false);
+    }
+}
+
+// The Ogg pages of a file, as (offset, length) pairs, and the CRC of one, for the cases that rebuild a stream.
+static std::vector<std::pair<size_t, size_t>> oggPages(const Bytes& b) {
+    std::vector<std::pair<size_t, size_t>> pages;
+    size_t at = 0;
+    while (at + 27 <= b.size() && std::memcmp(b.data() + at, "OggS", 4) == 0) {
+        const size_t segments = b[at + 26];
+        size_t length = 27 + segments;
+        for (size_t i = 0; i < segments; ++i) length += b[at + 27 + i];
+        if (at + length > b.size()) break;
+        pages.emplace_back(at, length);
+        at += length;
+    }
+    return pages;
+}
+
+static uint32_t oggCrcOf(const uint8_t* first, size_t count) {
+    uint32_t crc = 0;
+    for (size_t i = 0; i < count; ++i) {
+        crc ^= static_cast<uint32_t>(first[i]) << 24;
+        for (int k = 0; k < 8; ++k) crc = (crc & 0x80000000u) != 0 ? (crc << 1) ^ 0x04c11db7u : crc << 1;
+    }
+    return crc;
+}
+
+static void setOggPageCrc(Bytes& b, size_t at, size_t length) {
+    for (int i = 0; i < 4; ++i) b[at + 22 + static_cast<size_t>(i)] = 0;
+    const uint32_t crc = oggCrcOf(b.data() + at, length);
+    for (int i = 0; i < 4; ++i) b[at + 22 + static_cast<size_t>(i)] = static_cast<uint8_t>(crc >> (8 * i));
+}
+
+static uint64_t oggGranuleAt(const Bytes& b, size_t at) {
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; --i) v = (v << 8) | b[at + 6 + static_cast<size_t>(i)];
+    return v;
+}
+
+static void testAnOggTheProbeCannotProveIsNotAnswered() {
+    const Bytes whole = bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg));
+    const auto pages = oggPages(whole);
+    CHECK_MSG(pages.size() >= 8, "the fixture has many pages");
+    if (pages.size() < 8) return;
+    // A page dropped from the middle: the last page's granule still says the whole length, and the decode gives less.
+    Bytes dropped = whole;
+    dropped.erase(dropped.begin() + static_cast<std::ptrdiff_t>(pages[5].first),
+                  dropped.begin() + static_cast<std::ptrdiff_t>(pages[5].first + pages[5].second));
+    const Asked d = askBothWays(".ogg", dropped);
+    CHECK_MSG(d.decoded && d.clip.frames() < 33075, "a dropped page makes a shorter clip, or this case tests nothing");
+    CHECK_MSG(!d.probed, "a page dropped from the middle cannot be probed");
+
+    // A stream that does not start at sample zero (cut out of a longer one): every granule carries an offset.
+    Bytes shifted = whole;
+    for (const auto& [at, length] : pages) {
+        const uint64_t granule = oggGranuleAt(shifted, at);
+        if (granule == 0 || granule == UINT64_MAX) continue;
+        const uint64_t moved = granule + 100000;
+        for (int i = 0; i < 8; ++i) shifted[at + 6 + static_cast<size_t>(i)] = static_cast<uint8_t>(moved >> (8 * i));
+        setOggPageCrc(shifted, at, length);
+    }
+    CHECK_MSG(!askBothWays(".ogg", shifted).probed, "a stream that starts past zero cannot be probed");
+
+    // Granules that fall short of what the packets decode to: a file trimmed with stream copy (`ffmpeg -ss -c copy`) keeps the packets before the
+    // cut and says their positions are less, stb_vorbis hands out every sample, and the last granule is shorter than the clip. The same for a
+    // stream joined from two or re-numbered part way, whose positions move at a later page, and for pages that move and move back.
+    const auto moveFrom = [&](size_t from, size_t to, int64_t by) {
+        Bytes moved = whole;
+        for (size_t i = from; i < to && i < pages.size(); ++i) {
+            const auto [at, length] = pages[i];
+            const uint64_t granule = oggGranuleAt(moved, at);
+            if (granule == 0 || granule == UINT64_MAX) continue;
+            const uint64_t changed = static_cast<uint64_t>(static_cast<int64_t>(granule) + by);
+            for (int k = 0; k < 8; ++k) moved[at + 6 + static_cast<size_t>(k)] = static_cast<uint8_t>(changed >> (8 * k));
+            setOggPageCrc(moved, at, length);
+        }
+        return moved;
+    };
+    struct Moved {
+        const char* what;
+        size_t from;
+        size_t to;
+        int64_t by;
+        bool longer;   // the whole decode is longer than the last granule says
+    };
+    for (const Moved& m : {Moved{"every position 200 early", 0, pages.size(), -200, true},
+                           Moved{"every position 2000 early", 0, pages.size(), -2000, true},
+                           Moved{"positions 128 early from the eighth page", 7, pages.size(), -128, true},
+                           Moved{"positions 128 late from the eighth page", 7, pages.size(), 128, false},
+                           Moved{"positions of pages 8 to 10 early", 7, 10, -128, false},
+                           Moved{"the last page's position 100 early", pages.size() - 1, pages.size(), -100, false}}) {
+        const Asked a = askBothWays(".ogg", moveFrom(m.from, m.to, m.by));
+        checkTheProbeAgreesOrDeclines(m.what, a, false);
+        if (m.longer) {
+            const uint64_t said = static_cast<uint64_t>(33075 + m.by);
+            CHECK_MSG(a.decoded && a.clip.frames() > said, std::string(m.what) + ": the decode is longer than the file says, or this tests nothing");
+            CHECK_MSG(!a.probed, std::string(m.what) + ": cannot be probed");
+        }
+    }
+
+    // One bit of an audio page flipped, and its CRC left wrong.
+    Bytes flipped = whole;
+    flipped[pages[6].first + pages[6].second - 3] ^= 0x10;
+    CHECK_MSG(!askBothWays(".ogg", flipped).probed, "a page whose CRC is wrong cannot be probed");
+
+    // The same intact stream with its CRCs rewritten by this file's own code is still the file (the helper is right).
+    Bytes rewritten = whole;
+    for (const auto& [at, length] : pages) setOggPageCrc(rewritten, at, length);
+    CHECK_MSG(rewritten == whole, "the CRC this file computes is the encoder's");
+    checkTheProbeAgreesOrDeclines("rewritten CRCs", askBothWays(".ogg", rewritten), true);
+
+    // Without its end-of-stream flag, or with bytes between two pages.
+    Bytes noEnd = whole;
+    noEnd[pages.back().first + 5] &= static_cast<uint8_t>(~0x04);
+    setOggPageCrc(noEnd, pages.back().first, pages.back().second);
+    CHECK_MSG(!askBothWays(".ogg", noEnd).probed, "a stream that does not say it ended cannot be probed");
+    Bytes gap = whole;
+    gap.insert(gap.begin() + static_cast<std::ptrdiff_t>(pages[7].first), size_t{5}, uint8_t{0});
+    CHECK_MSG(!askBothWays(".ogg", gap).probed, "bytes between pages cannot be probed");
+}
+
+static void testAFlacTheProbeCannotProveIsNotAnswered() {
+    const Bytes whole = bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac));
+    const Asked a = askBothWays(".flac", whole);
+    CHECK_EQ(a.length.frames, uint64_t{6000});
+
+    // A frame in the middle damaged: the end is still there, and the decode is short.
+    Bytes damaged = whole;
+    for (size_t i = 0; i < 16; ++i) damaged[whole.size() / 2 + i] ^= 0x5A;
+    const Asked d = askBothWays(".flac", damaged);
+    CHECK_MSG(d.decoded && d.clip.frames() < 6000, "the damage cost the decode frames, or this case tests nothing");
+    CHECK_MSG(!d.probed, "a damaged frame cannot be probed");
+
+    // STREAMINFO's total (36 bits, the low nibble of byte 21 and bytes 22 to 25 of the file) says less, more, or nothing.
+    for (const uint32_t claimed : {uint32_t{0}, uint32_t{5000}, uint32_t{7000}}) {
+        Bytes lied = whole;
+        lied[21] = static_cast<uint8_t>(lied[21] & 0xF0u);
+        for (int i = 0; i < 4; ++i) lied[22 + static_cast<size_t>(i)] = static_cast<uint8_t>(claimed >> (8 * (3 - i)));
+        const Asked l = askBothWays(".flac", lied);
+        CHECK_MSG(l.decoded, "the decode does not believe the total");
+        checkTheProbeAgreesOrDeclines("a STREAMINFO that says " + std::to_string(claimed), l, false);
+        CHECK_MSG(!l.probed, "a total that is not the stream's cannot be probed: " + std::to_string(claimed));
+    }
+}
+
+// ---- the stream reader and its ring (card HK19 step 3) ----
+
+// The fixtures that stream, with the whole decode each must give.
+static std::vector<ProbeCase> streamCases() {
+    std::vector<ProbeCase> cases;
+    for (ProbeCase& c : probeCases()) {
+        if (std::string(c.extension) != ".wav") cases.push_back(std::move(c));
+    }
+    return cases;
+}
+
+static AudioClip wholeOf(const ProbeCase& c) {
+    const std::string path = std::string("test_audio_stream_tmp") + c.extension;
+    writeBinary(path, c.bytes);
+    AudioClip clip;
+    std::string error;
+    CHECK_MSG(AudioClip::LoadForLength(path, clip, error), c.what + ": " + error);
+    std::remove(path.c_str());
+    return clip;
+}
+
+static void testAStreamReaderGivesTheWholeDecodesSamples() {
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        std::string error;
+        auto reader = AudioStreamReader::Open(c.bytes, c.extension, error);
+        CHECK_MSG(reader != nullptr, c.what + ": " + error);
+        if (!reader) continue;
+        CHECK_EQ(reader->Channels(), whole.channels);
+        CHECK_EQ(reader->SampleRate(), whole.sampleRate);
+        CHECK_EQ(reader->BitsPerSample(), whole.bitsPerSample);
+        const size_t bytesPerFrame = reader->BytesPerFrame();
+        // Asks of every size, small and large, make the same bytes.
+        Bytes got;
+        std::vector<uint8_t> piece;
+        const size_t asks[] = {1, 7, 4096, 100, 3, 1153, 575, 577};
+        for (size_t i = 0;; ++i) {
+            const size_t ask = asks[i % std::size(asks)];
+            piece.assign(ask * bytesPerFrame, 0xAB);
+            const size_t read = reader->Read(piece.data(), ask);
+            got.insert(got.end(), piece.begin(), piece.begin() + static_cast<std::ptrdiff_t>(read * bytesPerFrame));
+            if (read < ask) break;
+        }
+        CHECK_MSG(got == whole.pcm, c.what + ": " + std::to_string(got.size()) + " bytes streamed, " + std::to_string(whole.pcm.size()) + " whole");
+        uint8_t more[16] = {};
+        CHECK_MSG(reader->Read(more, 1) == 0, c.what + ": nothing after the end");
+    }
+}
+
+static void testAStreamReaderSeeksToTheFrameAskedFor() {
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        std::string error;
+        auto reader = AudioStreamReader::Open(c.bytes, c.extension, error);
+        if (!reader) continue;
+        const uint64_t frames = whole.frames();
+        const size_t bytesPerFrame = reader->BytesPerFrame();
+        // Forward, back, to the start, to where it is, and close to the end.
+        const uint64_t targets[] = {frames / 3, frames / 2, 1, 0, frames - 5, 17, frames / 5, frames / 5 + 100};
+        for (const uint64_t at : targets) {
+            CHECK_MSG(reader->Seek(at), c.what + ": seek to " + std::to_string(at));
+            const size_t want = static_cast<size_t>(std::min<uint64_t>(300, frames - at));
+            Bytes piece(want * bytesPerFrame);
+            const size_t read = reader->Read(piece.data(), want);
+            CHECK_MSG(read == want, c.what + " at " + std::to_string(at) + ": read " + std::to_string(read));
+            CHECK_MSG(std::memcmp(piece.data(), whole.pcm.data() + at * bytesPerFrame, read * bytesPerFrame) == 0,
+                      c.what + " at " + std::to_string(at) + ": the frames after a seek are the clip's");
+        }
+    }
+}
+
+// Takes `count` frames from the source in play order, filling as it goes, and checks each against `clipFrame(position)`; false when it cannot.
+static bool consume(AudioStreamSource& source, const AudioClip& whole, uint64_t first, uint64_t count,
+                    const std::function<uint64_t(uint64_t)>& clipFrame, const std::string& what) {
+    const size_t bytesPerFrame = whole.channels * (whole.bitsPerSample / 8u);
+    for (uint64_t position = first; position < first + count; ++position) {
+        const uint8_t* frame = nullptr;
+        AudioStreamSource::At at = source.Frame(position, frame);
+        if (at == AudioStreamSource::At::NotYet) {
+            source.Release(position);
+            source.Fill(1);
+            at = source.Frame(position, frame);
+        }
+        if (at != AudioStreamSource::At::Have) {
+            CHECK_MSG(false, what + ": position " + std::to_string(position) + " is not there");
+            return false;
+        }
+        const uint64_t expected = clipFrame(position);
+        if (std::memcmp(frame, whole.pcm.data() + expected * bytesPerFrame, bytesPerFrame) != 0) {
+            CHECK_MSG(false, what + ": position " + std::to_string(position) + " is not clip frame " + std::to_string(expected));
+            return false;
+        }
+    }
+    return true;
+}
+
+static std::unique_ptr<AudioStreamSource> sourceOf(const ProbeCase& c, const AudioClip& whole, const AudioStreamConfig& config) {
+    std::string error;
+    auto reader = AudioStreamReader::Open(c.bytes, c.extension, error);
+    CHECK_MSG(reader != nullptr, c.what + ": " + error);
+    if (!reader) return nullptr;
+    return std::make_unique<AudioStreamSource>(std::move(reader), whole.frames(), whole.loopStartFrame, whole.loopEndFrame, c.what, config);
+}
+
+// A tiny ring: 37 frames a chunk and as few places as there can be, so that a few hundred frames wrap it many times.
+static AudioStreamConfig tinyRing() {
+    AudioStreamConfig config;
+    config.chunkFrames = 37;
+    config.ringSeconds = 0.0;   // the floor: three places
+    return config;
+}
+
+static void testARingGivesThePlayOrderOfAOneShotAndOfALoop() {
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        const uint64_t n = whole.frames();
+        auto source = sourceOf(c, whole, tinyRing());
+        if (!source) continue;
+        CHECK_EQ(source->ChunkPlaces(), 3u);
+
+        // From the start to the end, once: the whole clip, then past the end.
+        source->Restart(0, false, 0, 0);
+        const uint64_t some = std::min<uint64_t>(n, 1500);
+        consume(*source, whole, 0, some, [](uint64_t p) { return p; }, c.what + " once");
+        if (some == n) {
+            const uint8_t* frame = nullptr;
+            source->Release(n);
+            source->Fill(3);
+            CHECK_MSG(source->Frame(n, frame) == AudioStreamSource::At::PastEnd, c.what + ": nothing after the end");
+            CHECK_MSG(source->Frame(n + 40, frame) == AudioStreamSource::At::PastEnd, c.what);
+        }
+
+        // A loop inside the clip, started before it: the intro once, then [start, end) again and again.
+        const uint64_t start = n / 4;
+        const uint64_t end = std::max<uint64_t>(n / 4 + 101, n / 2);
+        const uint64_t length = end - start;
+        const auto looped = [&](uint64_t first) {
+            return [first, start, end, length](uint64_t p) {
+                const uint64_t raw = first + p;
+                return raw < end ? raw : start + (raw - start) % length;
+            };
+        };
+        source->Restart(0, true, start, end);
+        consume(*source, whole, 0, end + 3 * length + 11, looped(0), c.what + " looped");
+        // Started inside the loop, on its end, and past it: each wraps as a voice's cursor does.
+        for (const uint64_t first : {start + 3, end - 1, end, end + 2 * length + 5}) {
+            source->Restart(first, true, start, end);
+            consume(*source, whole, 0, length + 40, [&](uint64_t p) {
+                uint64_t raw = first < end ? first : start + (first - start) % length;
+                raw += p;
+                return raw < end ? raw : start + (raw - start) % length;
+            }, c.what + " looped from " + std::to_string(first));
+        }
+        // A loop that does not fit the track is the whole of it.
+        source->Restart(n - 2, true, n / 2, n * 3);
+        consume(*source, whole, 0, 60, [&](uint64_t p) { return (n - 2 + p) < n ? n - 2 + p : n / 2 + (n - 2 + p - n) % (n - n / 2); }, c.what + " clamped");
+    }
+}
+
+static void testARingHoldsNoMoreThanItsPlacesAndStartsAgainWhenToldTo() {
+    const ProbeCase c{".ogg", bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)), "kPagesOgg"};
+    const AudioClip whole = wholeOf(c);
+    AudioStreamConfig config;
+    config.chunkFrames = 1000;
+    config.ringSeconds = 0.2;   // 22050 Hz: 4.41 thousand frames, five places
+    auto source = sourceOf(c, whole, config);
+    if (!source) return;
+    CHECK_EQ(source->ChunkPlaces(), 5u);
+    CHECK(source->Priming());
+    CHECK_EQ(source->Fill(100), 5u);
+    CHECK_EQ(source->ChunksHeld(), 5u);
+    CHECK_EQ(source->Fill(100), 0u);   // full
+    const uint8_t* frame = nullptr;
+    CHECK(source->Frame(4999, frame) == AudioStreamSource::At::Have);
+    CHECK(!source->Priming());
+    CHECK(source->Frame(5000, frame) == AudioStreamSource::At::NotYet);
+    source->Release(1999);   // the first chunk ends at 1000: one place is free
+    CHECK_EQ(source->ChunksHeld(), 4u);
+    CHECK_EQ(source->Fill(100), 1u);
+    CHECK(source->Frame(5000, frame) == AudioStreamSource::At::Have);
+
+    // Told to start again, everything held is gone and the next chunks are the new order's.
+    source->Restart(30000, false, 0, 0);
+    CHECK(source->Priming());
+    CHECK_EQ(source->ChunksHeld(), 0u);
+    CHECK(source->Frame(0, frame) == AudioStreamSource::At::NotYet);
+    consume(*source, whole, 0, 3000, [](uint64_t p) { return 30000 + p; }, "from 30000");
+    // What the source holds: the file and five chunks of stereo 16-bit frames.
+    CHECK_EQ(source->BytesHeld(), c.bytes.size() + 5u * 1000u * 4u);
+}
+
+// Passes everything to a real reader and counts what it was asked for.
+class CountingReader final : public AudioStreamReader {
+public:
+    explicit CountingReader(std::unique_ptr<AudioStreamReader> inner) : m_inner(std::move(inner)) {
+        m_channels = m_inner->Channels();
+        m_sampleRate = m_inner->SampleRate();
+        m_bits = m_inner->BitsPerSample();
+        m_headerLength = m_inner->HeaderLength();
+    }
+    size_t Read(uint8_t* pcm, size_t frames) override {
+        const size_t got = m_inner->Read(pcm, frames);
+        framesRead += got;
+        return got;
+    }
+    bool Seek(uint64_t frame) override {
+        ++seeks;
+        return m_inner->Seek(frame);
+    }
+    uint64_t framesRead{0};
+    uint32_t seeks{0};
+
+private:
+    std::unique_ptr<AudioStreamReader> m_inner;
+};
+
+// A short loop is decoded once and kept, so that going round costs no seek: an MP3's is a decode from the start of the file, and a short loop late in a
+// long track never caught up.
+static void testAShortLoopOfAStreamIsDecodedOnce() {
+    size_t tried = 0;
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        const uint64_t n = whole.frames();
+        if (n < 400) continue;
+        ++tried;
+        const uint64_t start = n / 2;
+        const uint64_t length = 101;
+        const uint64_t end = start + length;
+        const auto looped = [](uint64_t first, uint64_t from, uint64_t to) {
+            return [first, from, to](uint64_t p) {
+                const uint64_t raw = first + p;
+                return raw < to ? raw : from + (raw - from) % (to - from);
+            };
+        };
+        const auto counting = [&](const AudioStreamConfig& config, CountingReader*& reader) -> std::unique_ptr<AudioStreamSource> {
+            std::string error;
+            auto inner = AudioStreamReader::Open(c.bytes, c.extension, error);
+            CHECK_MSG(inner != nullptr, c.what + ": " + error);
+            if (!inner) return nullptr;
+            auto counted = std::make_unique<CountingReader>(std::move(inner));
+            reader = counted.get();
+            return std::make_unique<AudioStreamSource>(std::move(counted), n, 0, 0, c.what, config);
+        };
+        CountingReader* reader = nullptr;
+        auto source = counting(tinyRing(), reader);
+        if (!source) continue;
+
+        // Through the intro and twenty times round: the file is read up to the loop's end once, and never moved in.
+        source->Restart(0, true, start, end);
+        consume(*source, whole, 0, end + 20 * length, looped(0, start, end), c.what + " kept");
+        CHECK_MSG(reader->framesRead == end && reader->seeks == 0u,
+                  c.what + ": " + std::to_string(reader->framesRead) + " frames read, " + std::to_string(reader->seeks) + " seeks");
+        // Told to start again inside the same loop, it has it all.
+        source->Restart(start + 40, true, start, end);
+        consume(*source, whole, 0, 5 * length, looped(start + 40, start, end), c.what + " kept, started inside");
+        CHECK_MSG(reader->framesRead == end && reader->seeks == 0u, c.what + ": read again after a restart");
+        // Other loop points are another loop: what was kept is not it. Both moved, then only the end (nearer), then only the start.
+        for (const auto& [from, to] : {std::pair{start - 30, end + 7}, std::pair{start - 30, end}, std::pair{start - 10, end}}) {
+            const uint64_t before = reader->framesRead;
+            source->Restart(0, true, from, to);
+            consume(*source, whole, 0, to + 5 * (to - from), looped(0, from, to), c.what + " loop from " + std::to_string(from));
+            // Read once from the file's start to the loop's end, and not again.
+            CHECK_MSG(reader->framesRead - before == to, c.what + " loop from " + std::to_string(from) + ": " + std::to_string(reader->framesRead - before) + " read");
+        }
+
+        // Started inside a loop that is not kept yet: what it starts with is not the whole of it, so the loop is read from its own start the next time.
+        CountingReader* second = nullptr;
+        auto middle = counting(tinyRing(), second);
+        if (!middle) continue;
+        middle->Restart(start + 40, true, start, end);
+        consume(*middle, whole, 0, 20 * length, looped(start + 40, start, end), c.what + " from inside");
+        CHECK_MSG(second->framesRead == (length - 40) + length, c.what + ": " + std::to_string(second->framesRead) + " frames read from inside");
+
+        // A loop longer than what may be kept is read each time round, and gives the same frames.
+        AudioStreamConfig small = tinyRing();
+        small.loopKeepSeconds = (static_cast<double>(length) - 0.5) / static_cast<double>(whole.sampleRate);
+        CountingReader* third = nullptr;
+        auto unkept = counting(small, third);
+        if (!unkept) continue;
+        unkept->Restart(0, true, start, end);
+        consume(*unkept, whole, 0, end + 4 * length, looped(0, start, end), c.what + " too long to keep");
+        CHECK_MSG(third->framesRead >= end + 4 * length, c.what + ": a loop over the limit was kept");
+    }
+    CHECK(tried >= 6u);
+}
+
+// The end of the data is the end of the stream: a length that promised more, a file cut short.
+static void testAStreamThatRunsOutBeforeItsLengthEndsThere() {
+    const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
+    const AudioClip whole = wholeOf(c);
+    Bytes cut = c.bytes;
+    cut.resize(cut.size() * 6 / 10);
+    std::string error;
+    auto reader = AudioStreamReader::Open(cut, ".flac", error);
+    CHECK_MSG(reader != nullptr, error);
+    if (!reader) return;
+    AudioStreamSource source(std::move(reader), 6000, 0, 0, "cut", tinyRing());
+    source.Restart(0, false, 0, 0);
+    const uint8_t* frame = nullptr;
+    uint64_t heard = 0;
+    AudioStreamSource::At at = AudioStreamSource::At::Have;
+    for (uint64_t position = 0; position < 7000 && at == AudioStreamSource::At::Have; ++position) {
+        at = source.Frame(position, frame);
+        if (at == AudioStreamSource::At::NotYet) {
+            source.Release(position);
+            source.Fill(1);
+            at = source.Frame(position, frame);
+        }
+        if (at == AudioStreamSource::At::Have) ++heard;
+    }
+    CHECK(at == AudioStreamSource::At::PastEnd);
+    CHECK_MSG(heard > 0 && heard < 6000, std::to_string(heard) + " frames heard");
+
+    // A loop whose start the file no longer reaches ends too, and does not spin.
+    auto again = AudioStreamReader::Open(cut, ".flac", error);
+    if (!again) return;
+    AudioStreamSource looping(std::move(again), 6000, 0, 0, "cut loop", tinyRing());
+    looping.Restart(5500, true, 5500, 6000);
+    CHECK_EQ(looping.Fill(3), 1u);
+    CHECK(looping.Frame(0, frame) == AudioStreamSource::At::PastEnd);
+    CHECK_EQ(looping.Fill(3), 0u);
+    (void)whole;
+}
+
+// ---- a stream voice (card HK19 step 4) ----
+
+static std::string streamFile(const ProbeCase& c) {
+    const std::string path = std::string("test_audio_voice_tmp") + c.extension;
+    writeBinary(path, c.bytes);
+    return path;
+}
+
+// A headless engine at the clip's own rate, with a ring of `chunk` frames and as few places as there can be when `chunk` is not zero.
+static AudioEngineOptions streamEngine(uint32_t rate, uint32_t chunk = 0) {
+    AudioEngineOptions options = headlessEngine(rate);
+    options.autoPump = false;
+    if (chunk > 0) {
+        options.stream.chunkFrames = chunk;
+        options.stream.ringSeconds = 0.0;
+    }
+    return options;
+}
+
+// What `script` heard: it plays the file (streamed or whole) on a headless engine and pumps as it likes into `out`.
+using VoiceScript = std::function<void(AudioEngine&, AudioEngine::VoiceId, std::vector<float>&)>;
+
+static void pump(AudioEngine& engine, std::vector<float>& out, size_t frames) {
+    const size_t at = out.size();
+    out.resize(at + frames * 2);
+    engine.PumpHeadless(frames, out.data() + at);
+}
+
+static std::vector<float> heard(const std::string& path, bool stream, const AudioPlayParams& asked, uint32_t rate, uint32_t chunk,
+                                const VoiceScript& script, std::vector<AudioEvent>* events = nullptr, AudioStats* stats = nullptr) {
+    AudioEngine engine(streamEngine(rate, chunk));
+    AudioPlayParams params = asked;
+    params.stream = stream;
+    const AudioEngine::VoiceId voice = engine.Play(path, params, nullptr);
+    CHECK(voice != AudioEngine::kInvalidVoice);
+    CHECK_MSG(engine.HasClip(path) == !stream, path + (stream ? " streamed: not a clip the engine holds" : " whole"));
+    std::vector<float> out;
+    script(engine, voice, out);
+    if (events) engine.PollEvents(*events);
+    if (stats) *stats = engine.GetStats();
+    return out;
+}
+
+static bool sameBits(const std::vector<float>& a, const std::vector<float>& b, const std::string& what) {
+    if (a.size() != b.size()) {
+        CHECK_MSG(false, what + ": " + std::to_string(a.size()) + " samples against " + std::to_string(b.size()));
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::memcmp(&a[i], &b[i], sizeof(float)) != 0) {
+            CHECK_MSG(false, what + ": frame " + std::to_string(i / 2) + " is " + std::to_string(a[i]) + " streamed and " + std::to_string(b[i]) + " whole");
+            return false;
+        }
+    }
+    CHECK(!a.empty());
+    return true;
+}
+
+static float loudest(const std::vector<float>& samples) {
+    float peak = 0.0f;
+    for (const float v : samples) peak = std::max(peak, std::fabs(v));
+    return peak;
+}
+
+static void testAStreamedVoiceIsTheWholeClipSampleForSample() {
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = streamFile(c);
+        const AudioClip whole = wholeOf(c);
+        const uint32_t rate = whole.sampleRate;
+        const size_t n = static_cast<size_t>(whole.frames());
+        for (const bool loop : {false, true}) {
+            for (const uint32_t chunk : {0u, 61u}) {
+                AudioPlayParams params;
+                params.loop = loop;
+                const VoiceScript script = [&](AudioEngine& engine, AudioEngine::VoiceId, std::vector<float>& out) {
+                    pump(engine, out, loop ? n * 2 + 1234 : n + 500);
+                };
+                std::vector<AudioEvent> streamedEvents, wholeEvents;
+                AudioStats stats;
+                const auto a = heard(path, true, params, rate, chunk, script, &streamedEvents, &stats);
+                const auto b = heard(path, false, params, rate, chunk, script, &wholeEvents);
+                const std::string what = c.what + (loop ? " looped" : " once") + " chunk " + std::to_string(chunk);
+                sameBits(a, b, what);
+                CHECK_MSG(loudest(b) > 0.01f, what + ": there is something to hear");
+                CHECK_MSG(streamedEvents.size() == wholeEvents.size(), what + ": " + std::to_string(streamedEvents.size()) + " events");
+                for (size_t i = 0; i < std::min(streamedEvents.size(), wholeEvents.size()); ++i) CHECK(streamedEvents[i].kind == wholeEvents[i].kind);
+                CHECK_EQ(stats.streamUnderruns, uint64_t{0});
+                CHECK_EQ(stats.clipCount, uint32_t{0});
+            }
+        }
+        std::remove(path.c_str());
+    }
+}
+
+static void testAStreamedVoiceDoesNotCareHowTheBlocksAreCut() {
+    const ProbeCase c{".ogg", bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)), "kPagesOgg"};
+    const std::string path = streamFile(c);
+    AudioPlayParams params;
+    params.loop = true;   // the file names its loop: [4000, 24000)
+    const auto cut = [&](size_t block) {
+        return heard(path, true, params, 22050, 200, [block](AudioEngine& engine, AudioEngine::VoiceId, std::vector<float>& out) {
+            for (size_t done = 0; done < 60000;) {
+                const size_t take = std::min<size_t>(block, 60000 - done);
+                pump(engine, out, take);
+                done += take;
+            }
+        });
+    };
+    const auto whole = cut(60000);
+    sameBits(cut(4096), whole, "blocks of 4096");
+    sameBits(cut(1153), whole, "blocks of 1153");
+    sameBits(cut(1), whole, "blocks of 1");
+    std::remove(path.c_str());
+}
+
+// The moves a game makes on a playing voice, at pitch 1 and on whole frames, land a stream where they land the whole clip.
+static void testAStreamedVoiceIsMovedToTheFrameAskedFor() {
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = streamFile(c);
+        const AudioClip whole = wholeOf(c);
+        const uint32_t rate = whole.sampleRate;
+        const double n = static_cast<double>(whole.frames());
+        // Seconds that are exactly a whole number of frames, about `sixteenths` of the way in.
+        const auto at = [&](int sixteenths) {
+            double frame = std::floor(n * sixteenths / 16.0);
+            while (frame / rate * rate != frame) frame -= 1.0;
+            return frame / rate;
+        };
+        for (const uint32_t chunk : {0u, 61u}) {
+            AudioPlayParams params;
+            params.loop = true;
+            const VoiceScript script = [&](AudioEngine& engine, AudioEngine::VoiceId voice, std::vector<float>& out) {
+                CHECK(engine.SeekVoice(voice, at(8)));
+                pump(engine, out, 700);
+                CHECK(engine.SeekVoice(voice, at(2)));
+                pump(engine, out, 500);
+                CHECK(engine.SeekVoice(voice, at(12)));
+                pump(engine, out, 300);
+                engine.SetVoiceLoopPoints(voice, at(1), at(5));   // behind the cursor: it wraps into them
+                pump(engine, out, 900);
+                engine.SetVoiceLoop(voice, false);
+                pump(engine, out, 400);
+                engine.SetVoiceLoop(voice, true);
+                pump(engine, out, static_cast<size_t>(n));
+                engine.SetVoiceLoopPoints(voice, 0.0, 0.0);       // the whole clip again
+                pump(engine, out, static_cast<size_t>(n / 2));
+                CHECK(engine.SeekVoice(voice, at(17)));            // past the end of a loop
+                pump(engine, out, 800);
+                engine.PauseVoice(voice);
+                pump(engine, out, 600);
+                engine.ResumeVoice(voice);
+                pump(engine, out, 600);
+                engine.FadeVoice(voice, 0.25f, 0.05f);
+                pump(engine, out, 2000);
+                engine.SetVoiceParameters(voice, 0.0f, 1.0f, 0.0f);   // silent: the stream goes on under it
+                pump(engine, out, static_cast<size_t>(n) + 333);
+                engine.SetVoiceParameters(voice, 0.8f, 1.0f, -0.5f);
+                pump(engine, out, 900);
+                engine.SetVoiceMode(voice, false, AudioGroups::Music, 10);
+                pump(engine, out, static_cast<size_t>(n) + 100);
+                CHECK(!engine.IsVoicePlaying(voice));
+            };
+            AudioStats stats;
+            const auto a = heard(path, true, params, rate, chunk, script, nullptr, &stats);
+            const auto b = heard(path, false, params, rate, chunk, script);
+            sameBits(a, b, c.what + " moved, chunk " + std::to_string(chunk));
+            CHECK_EQ(stats.streamUnderruns, uint64_t{0});
+        }
+        std::remove(path.c_str());
+    }
+}
+
+// AudioSystem turns a source's loop flag with SetVoiceMode, every frame. A stream's ring is decoded in play order, loop unrolled, so it has to be
+// thrown away when the flag changes: into the loop, and out of it, the streamed voice sounds as the whole clip does.
+static void testAStreamedVoiceFollowsTheLoopFlagItsSourceSets() {
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = streamFile(c);
+        const AudioClip whole = wholeOf(c);
+        const uint32_t rate = whole.sampleRate;
+        const size_t n = static_cast<size_t>(whole.frames());
+        const auto at = [&](int sixteenths) {
+            double frame = std::floor(static_cast<double>(n) * sixteenths / 16.0);
+            while (frame / rate * rate != frame) frame -= 1.0;
+            return frame / rate;
+        };
+        for (const uint32_t chunk : {0u, 61u}) {
+            const VoiceScript script = [&](AudioEngine& engine, AudioEngine::VoiceId voice, std::vector<float>& out) {
+                engine.SetVoiceLoopPoints(voice, at(2), at(6));
+                pump(engine, out, n / 16);
+                engine.SetVoiceMode(voice, true, AudioGroups::Sfx, 192);    // into the loop, ahead of its end
+                pump(engine, out, n);
+                engine.SetVoiceMode(voice, false, AudioGroups::Sfx, 192);   // and out of it: past the end of the loop to the end of the clip
+                pump(engine, out, n + 100);
+                CHECK(!engine.IsVoicePlaying(voice));
+            };
+            const auto a = heard(path, true, AudioPlayParams{}, rate, chunk, script);
+            const auto b = heard(path, false, AudioPlayParams{}, rate, chunk, script);
+            sameBits(a, b, c.what + " loop flag set by its source, chunk " + std::to_string(chunk));
+        }
+        std::remove(path.c_str());
+    }
+}
+
+static void testAStreamedVoiceReportsItsPlaceAndLength() {
+    const ProbeCase c{".ogg", bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)), "kPagesOgg"};
+    const std::string path = streamFile(c);
+    const auto places = [&](bool stream) {
+        std::vector<double> out;
+        AudioEngine engine(streamEngine(22050, 500));
+        AudioPlayParams params;
+        params.stream = stream;
+        params.loop = true;
+        const auto voice = engine.Play(path, params, nullptr);
+        out.push_back(engine.VoiceDurationSeconds(voice));
+        for (int i = 0; i < 20; ++i) {
+            engine.PumpHeadless(3001);
+            out.push_back(engine.VoicePositionSeconds(voice));
+        }
+        return out;
+    };
+    const auto streamed = places(true);
+    CHECK(streamed == places(false));
+    CHECK_EQ(streamed.front(), 33075.0 / 22050.0);
+    std::remove(path.c_str());
+}
+
+// At a pitch that is not 1 the frame after a loop's last is its first, which is what a loop should interpolate toward. The whole clip
+// interpolates toward the frame past the loop end (its last, when the loop is the whole of it). Pinned.
+static void testTheLoopSeamOfAStreamInterpolatesTowardTheLoopStart() {
+    const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
+    const std::string path = streamFile(c);
+    AudioPlayParams params;
+    params.loop = true;
+    const VoiceScript script = [](AudioEngine& engine, AudioEngine::VoiceId voice, std::vector<float>& out) {
+        engine.SetVoiceLoopPoints(voice, 100.0 / 8000.0, 200.0 / 8000.0);
+        pump(engine, out, 700);
+    };
+    // Twice the clip's rate: every second output frame lies halfway between two of the clip's.
+    const auto streamed = heard(path, true, params, 16000, 61, script);
+    const auto whole = heard(path, false, params, 16000, 61, script);
+    // Output frame 2 * f is the clip's frame f, on the first pass.
+    for (const size_t channel : {0u, 1u}) {
+        const auto at = [channel](const std::vector<float>& out, size_t frame) { return out[frame * 2 + channel]; };
+        CHECK(std::fabs(at(streamed, 399) - (at(whole, 398) + at(whole, 200)) * 0.5f) <= 1e-6f);   // 199.5: between 199 and 100
+        CHECK_EQ(at(streamed, 398), at(whole, 398));
+        CHECK_EQ(at(streamed, 400), at(whole, 400));
+    }
+    bool differ = false;
+    size_t differing = 0;
+    for (size_t i = 0; i < streamed.size(); ++i) {
+        if (streamed[i] != whole[i]) {
+            differ = true;
+            ++differing;
+            const size_t frame = i / 2;
+            CHECK_MSG(frame >= 399 && (frame - 399) % 200 == 0, "only the seam differs, not frame " + std::to_string(frame));
+        }
+    }
+    CHECK_MSG(differ && differing <= 6, std::to_string(differing));
+    std::remove(path.c_str());
+}
+
+// A stream voice is muffled as its clip would be (HK18): the filter runs on the sample, wherever the sample came from.
+static void testAMuffledStreamSoundsAsItsMuffledClip() {
+    const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
+    const AudioClip clip = wholeOf(c);
+    std::string error;
+    auto reader = AudioStreamReader::Open(c.bytes, ".flac", error);
+    CHECK_MSG(reader != nullptr, error);
+    if (!reader) return;
+    auto stream = std::make_shared<AudioStreamSource>(std::move(reader), clip.frames(), 0, 0, "muffled", AudioStreamConfig{});
+
+    AudioMixer mixer(8000, 2);
+    AudioMixer reference(8000, 2);
+    mixer.SetInlineStreamFill(true);
+    AudioPlayParams params;
+    params.loop = true;
+    params.lowPassHz = 800.0f;
+    const auto voice = mixer.AddStream(stream, params);
+    const auto whole = reference.Add(clip, params);
+    CHECK(voice != AudioMixer::kInvalidVoice);
+    std::vector<float> block(2 * 64), expected(2 * 64);
+    for (int i = 0; i < 12; ++i) {
+        if (i == 5) {
+            mixer.SetVoiceLowPass(voice, 250.0f);
+            reference.SetVoiceLowPass(whole, 250.0f);
+        }
+        mixer.Mix(block.data(), 64);
+        reference.Mix(expected.data(), 64);
+        sameBits(block, expected, "block " + std::to_string(i));
+    }
+    // And it is muffled: the same stream without the cutoff is another sound.
+    auto again = AudioStreamReader::Open(c.bytes, ".flac", error);
+    CHECK_MSG(again != nullptr, error);
+    if (!again) return;
+    AudioMixer dry(8000, 2);
+    dry.SetInlineStreamFill(true);
+    params.lowPassHz = 0.0f;
+    dry.AddStream(std::make_shared<AudioStreamSource>(std::move(again), clip.frames(), 0, 0, "dry", AudioStreamConfig{}), params);
+    AudioMixer muffledAgain(8000, 2);
+    params.lowPassHz = 800.0f;
+    muffledAgain.Add(clip, params);
+    dry.Mix(block.data(), 64);
+    muffledAgain.Mix(expected.data(), 64);
+    CHECK_MSG(!(block == expected), "muffled and dry differ");
+}
+
+// The mixer alone, with nobody filling but the test: what a device engine whose decoder is late does.
+static void testALateStreamIsSilentHoldsItsPlaceAndIsCounted() {
+    const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
+    const AudioClip clip = wholeOf(c);
+    std::string error;
+    AudioStreamConfig config;
+    config.chunkFrames = 100;
+    config.ringSeconds = 0.0;
+    config.primeChunks = 2;
+    auto reader = AudioStreamReader::Open(c.bytes, ".flac", error);
+    CHECK_MSG(reader != nullptr, error);
+    if (!reader) return;
+    auto stream = std::make_shared<AudioStreamSource>(std::move(reader), clip.frames(), 0, 0, "late", config);
+
+    AudioMixer mixer(8000, 2);
+    AudioMixer reference(8000, 2);
+    AudioPlayParams params;
+    params.fadeInSeconds = 0.1f;   // the fade waits too
+    const auto voice = mixer.AddStream(stream, params);
+    reference.Add(clip, params);
+    CHECK(voice != AudioMixer::kInvalidVoice);
+    CHECK_EQ(stream->ChunksHeld(), 2u);   // prepared before it is heard
+
+    std::vector<float> block(2 * 50), expected(2 * 50);
+    const auto mixBoth = [&](const std::string& what) {
+        mixer.Mix(block.data(), 50);
+        reference.Mix(expected.data(), 50);
+        sameBits(block, expected, what);
+    };
+    const auto mixSilence = [&](const std::string& what) {
+        mixer.Mix(block.data(), 50);
+        CHECK_MSG(loudest(block) == 0.0f, what + ": silence");
+    };
+    for (int i = 0; i < 4; ++i) mixBoth("primed " + std::to_string(i));
+    CHECK_EQ(mixer.Stats().streamUnderruns, uint64_t{0});
+    mixSilence("nothing decoded");
+    mixSilence("still nothing");
+    CHECK_EQ(mixer.Stats().streamUnderruns, uint64_t{2});
+    CHECK_EQ(mixer.PositionSecondsOf(voice), 200.0 / 8000.0);
+    CHECK(stream->Fill(1) == 1u);
+    mixBoth("after the refill, where it stopped");
+    mixBoth("and on");
+    CHECK_EQ(mixer.Stats().streamUnderruns, uint64_t{2});
+
+    // A move waits for its refill, and that wait is not an underrun.
+    CHECK(mixer.SeekSeconds(voice, 3000.0 / 8000.0));
+    reference.SeekSeconds(voice, 3000.0 / 8000.0);
+    mixSilence("after a seek, before the refill");
+    CHECK_EQ(mixer.Stats().streamUnderruns, uint64_t{2});
+    CHECK(stream->Fill(3) >= 1u);
+    mixBoth("after a seek");
+    CHECK_EQ(mixer.Stats().streamUnderruns, uint64_t{2});
+
+    // The frame after a half frame is needed: without it the voice waits rather than make something up.
+    mixer.SetParameters(voice, 1.0f, 0.5f, 0.0f);
+    for (int i = 0; i < 40; ++i) mixer.Mix(block.data(), 50);
+    CHECK(mixer.Stats().streamUnderruns > 2u);
+}
+
+static void testTheEngineSaysWhatStreamsAndWhatDoesNot() {
+    const ProbeCase ogg{".ogg", bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)), "kPagesOgg"};
+    const std::string path = streamFile(ogg);
+    const std::string wav = "test_audio_voice_tmp.wav";
+    writeWav(wav, 8000, false);
+    {
+        AudioEngine engine(streamEngine(48000));
+        AudioPlayParams params;
+        params.stream = true;
+        // A WAV is its samples already: it is held, as ever.
+        CHECK(engine.Play(wav, params, nullptr) != AudioEngine::kInvalidVoice);
+        CHECK(engine.HasClip(wav));
+        AudioPlayStatus status = AudioPlayStatus::Started;
+        CHECK_EQ(engine.Play("test_audio_voice_missing.ogg", params, &status), AudioEngine::kInvalidVoice);
+        CHECK(status == AudioPlayStatus::ClipUnavailable);
+
+        // A stream voice is stopped by its path like any other, and the engine holds no clip of it.
+        const auto voice = engine.Play(path, params, nullptr);
+        CHECK(voice != AudioEngine::kInvalidVoice);
+        CHECK(engine.PathOf(voice) == path);
+        CHECK(!engine.HasClip(path));
+        CHECK_EQ(engine.GetStats().clipCount, uint32_t{1});
+        engine.PumpHeadless(1000);
+        CHECK_EQ(engine.StopVoicesUsing(path).size(), size_t{1});
+        CHECK(!engine.IsVoicePlaying(voice));
+        CHECK(!engine.UnloadClip(path));   // there was none
+    }
+    {
+        // A name declared streamed streams without being asked each time, and nothing decodes it ahead whole.
+        AudioClipInfo::Declare(path, true);
+        AudioEngine engine(streamEngine(48000));
+        CHECK(engine.Play(path, false, 1.0f, 1.0f) != AudioEngine::kInvalidVoice);
+        CHECK(!engine.HasClip(path));
+        CHECK(!AssetPrefetch::Get().RequestClip(path));
+        AudioClipInfo::Declare(path, false);
+        CHECK(engine.Play(path, false, 1.0f, 1.0f) != AudioEngine::kInvalidVoice);
+        CHECK(engine.HasClip(path));
+        // And a clip already held is played from memory: there is nothing to save.
+        AudioPlayParams params;
+        params.stream = true;
+        CHECK(engine.Play(path, params, nullptr) != AudioEngine::kInvalidVoice);
+        CHECK_EQ(engine.GetStats().clipCount, uint32_t{1});
+    }
+    std::remove(path.c_str());
+    std::remove(wav.c_str());
+}
+
+// ---- the worker thread (card HK19 step 5) ----
+
+static AudioEngineOptions workerEngine(uint32_t rate, uint32_t chunk) {
+    AudioEngineOptions options = streamEngine(rate, chunk);
+    options.streamWorker = true;
+    return options;
+}
+
+static ProbeCase streamCase(const std::string& what) {
+    for (ProbeCase& c : streamCases()) {
+        if (c.what == what) return std::move(c);
+    }
+    CHECK_MSG(false, "no fixture called " + what);
+    return {".ogg", {}, what};
+}
+
+// The worker decodes, the test waits for it between blocks, and what is heard is the whole clip: through a loop, a seek and a loop change.
+static void testAStreamTheWorkerFillsIsTheWholeClipToo() {
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = streamFile(c);
+        const AudioClip whole = wholeOf(c);
+        const uint32_t rate = whole.sampleRate;
+        const auto run = [&](bool stream) {
+            AudioEngine engine(stream ? workerEngine(rate, 200) : streamEngine(rate));
+            AudioPlayParams params;
+            params.stream = stream;
+            params.loop = true;
+            const auto voice = engine.Play(path, params, nullptr);
+            std::vector<float> out;
+            for (int i = 0; i < 60; ++i) {
+                if (i == 20) {
+                    double frame = std::floor(static_cast<double>(whole.frames()) / 3.0);
+                    while (frame / rate * rate != frame) frame -= 1.0;
+                    CHECK(engine.SeekVoice(voice, frame / rate));
+                }
+                if (i == 40) engine.SetVoiceLoop(voice, false);
+                engine.DrainStreamWorkerForTest();
+                pump(engine, out, 300);   // less than two chunks and a half: always there after a drain
+            }
+            CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
+            return out;
+        };
+        sameBits(run(true), run(false), c.what + " with the worker");
+        std::remove(path.c_str());
+    }
+}
+
+static void testAPausedWorkerLeavesSilenceAndTheVoiceWaits() {
+    const ProbeCase c = streamCase("kMultiFrameFlac");
+    const std::string path = streamFile(c);
+    AudioEngine reference(streamEngine(8000));
+    AudioPlayParams params;
+    reference.Play(path, params, nullptr);
+    std::vector<float> wanted;
+    pump(reference, wanted, 2000);
+
+    AudioEngine engine(workerEngine(8000, 200));
+    engine.PauseStreamWorkerForTest();
+    params.stream = true;
+    const auto voice = engine.Play(path, params, nullptr);
+    std::vector<float> out;
+    pump(engine, out, 400);   // the two chunks made ready at the play
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
+    std::vector<float> silent;
+    pump(engine, silent, 100);
+    pump(engine, silent, 100);
+    CHECK(loudest(silent) == 0.0f);
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{2});
+    CHECK_EQ(engine.VoicePositionSeconds(voice), 400.0 / 8000.0);
+    engine.ResumeStreamWorkerForTest();
+    while (out.size() < wanted.size()) {
+        engine.DrainStreamWorkerForTest();
+        pump(engine, out, 200);
+    }
+    sameBits(out, wanted, "after the worker came back");
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{2});
+    std::remove(path.c_str());
+}
+
+// Voices come and go while the worker decodes them, and the engine ends with some still playing. What this is for is the thread sanitizer and
+// the address sanitizer (tools/check.sh tsan, asan); here it has to finish.
+static void testStreamsComeAndGoUnderTheWorker() {
+    std::vector<std::string> paths;
+    for (const ProbeCase& c : streamCases()) {
+        const std::string path = "test_audio_churn_" + std::to_string(paths.size()) + c.extension;
+        writeBinary(path, c.bytes);
+        paths.push_back(path);
+    }
+    uint32_t played = 0;
+    {
+        AudioEngine engine(workerEngine(48000, 64));
+        std::vector<AudioEngine::VoiceId> voices;
+        AudioPlayParams params;
+        params.stream = true;
+        std::vector<float> out(2 * 512);
+        for (int round = 0; round < 120; ++round) {
+            params.loop = (round % 3) != 0;
+            const auto voice = engine.Play(paths[static_cast<size_t>(round) % paths.size()], params, nullptr);
+            if (voice != AudioEngine::kInvalidVoice) {
+                voices.push_back(voice);
+                ++played;
+            }
+            engine.PumpHeadless(1 + (static_cast<size_t>(round) * 97) % 511, out.data());
+            if (!voices.empty()) {
+                const auto pick = voices[static_cast<size_t>(round * 7) % voices.size()];
+                if (round % 5 == 0) engine.SeekVoice(pick, 0.001 * (round % 50));
+                if (round % 7 == 0) engine.SetVoiceLoop(pick, (round % 14) == 0);
+                if (round % 11 == 0) engine.Stop(pick);
+            }
+            if (round % 13 == 0) engine.ReapFinishedVoices();
+            if (round % 29 == 0) engine.DrainStreamWorkerForTest();
+        }
+        CHECK(engine.GetStats().voices > 0);   // the engine is destroyed with these playing
+    }
+    CHECK_EQ(played, uint32_t{120});
+    for (const std::string& path : paths) std::remove(path.c_str());
+}
+
+// The mixer reads the ring while the producer is in the middle of a chunk, and moves the voice there. Either call would deadlock here if the
+// consumer's side took the producer's lock, so that it returns is the check: there is no clock in it.
+static void testTheAudioSideNeverWaitsForTheProducer() {
+    const ProbeCase c = streamCase("kMultiFrameFlac");
+    std::string error;
+    auto reader = AudioStreamReader::Open(c.bytes, ".flac", error);
+    CHECK_MSG(reader != nullptr, error);
+    if (!reader) return;
+    AudioStreamConfig config;
+    config.chunkFrames = 100;
+    config.ringSeconds = 0.0;
+    auto stream = std::make_shared<AudioStreamSource>(std::move(reader), 6000, 0, 0, "probe", config);
+    AudioMixer mixer(8000, 2);
+    AudioPlayParams params;
+    const auto voice = mixer.AddStream(stream, params);
+    std::vector<float> block(2 * 250);
+    int inside = 0;
+    stream->SetProduceProbeForTest([&] {
+        ++inside;
+        mixer.Mix(block.data(), 250);
+        mixer.SeekSeconds(voice, 0.25);
+        mixer.SetLoop(voice, inside % 2 == 0);
+        mixer.Mix(block.data(), 50);
+    });
+    mixer.Mix(block.data(), 100);
+    CHECK_EQ(stream->Fill(1), 1u);
+    CHECK_EQ(inside, 1);
+    stream->SetProduceProbeForTest({});
+    // What was being made when the voice moved is not heard; what is made after is.
+    stream->Fill(3);
+    mixer.Mix(block.data(), 50);
+    CHECK(loudest(block) > 0.0f);
+}
+
+static void testAFileChangedUnderAStreamIsReadAgain() {
+    const ProbeCase first = streamCase("kPagesOgg");
+    const ProbeCase second = streamCase("kLoopOgg");
+    const std::string path = "test_audio_edit_tmp.ogg";
+    const AudioClip newer = wholeOf(second);
+    const auto heardOnce = [&](AudioEngine& engine) {
+        AudioPlayParams params;
+        params.stream = true;
+        engine.Play(path, params, nullptr);
+        std::vector<float> out;
+        CHECK_MSG(!engine.HasClip(path), "still a stream");
+        pump(engine, out, static_cast<size_t>(newer.frames()) + 100);
+        engine.ReapFinishedVoices();
+        return out;
+    };
+    writeBinary(path, second.bytes);
+    AudioEngine fresh(streamEngine(newer.sampleRate));
+    const std::vector<float> wanted = heardOnce(fresh);
+    CHECK(loudest(wanted) > 0.0f);
+
+    for (const bool reload : {true, false}) {
+        writeBinary(path, first.bytes);
+        AudioEngine engine(streamEngine(newer.sampleRate));
+        entt::registry registry;
+        const auto entity = registry.create();
+        auto& source = registry.emplace<AudioSourceComponent>(entity);
+        source.soundFile = path;
+        AudioPlayParams params;
+        params.stream = true;
+        params.loop = true;
+        source.voice = engine.Play(path, params, nullptr);
+        const AudioEngine::VoiceId old = source.voice;
+        engine.PumpHeadless(500);
+
+        writeBinary(path, second.bytes);
+        if (reload) {
+            CHECK_EQ(AudioSystem::ReloadClip(registry, engine, path), size_t{1});
+            CHECK(!engine.IsVoicePlaying(old));
+        } else {
+            engine.Stop(old);   // the length it measured before is of another file: it is measured again
+        }
+        sameBits(heardOnce(engine), wanted, reload ? "after a reload" : "after an edit nobody announced");
+    }
+    std::remove(path.c_str());
+}
+
+// A FLAC states its length in its header, and a stream takes its word: walking the file to check would cost what decoding it whole does. A file
+// that is shorter than it says plays what it has and ends.
+static void testACutFlacStreamsAndEndsWhereItStops() {
+    const ProbeCase c = streamCase("kMultiFrameFlac");
+    ProbeCase cut = c;
+    cut.bytes.resize(cut.bytes.size() * 6 / 10);
+    const std::string path = "test_audio_cut_tmp.flac";
+    writeBinary(path, cut.bytes);
+    AudioEngine engine(streamEngine(8000));
+    AudioPlayParams params;
+    params.stream = true;
+    params.loop = true;
+    const auto voice = engine.Play(path, params, nullptr);
+    CHECK(voice != AudioEngine::kInvalidVoice);
+    CHECK(!engine.HasClip(path));
+    CHECK_EQ(engine.VoiceDurationSeconds(voice), 6000.0 / 8000.0);
+    std::vector<float> out;
+    pump(engine, out, 7000);
+    CHECK(loudest(out) > 0.0f);
+    CHECK(!engine.IsVoicePlaying(voice));
+    std::vector<AudioEvent> events;
+    engine.PollEvents(events);
+    CHECK(events.size() == 1u && events.front().kind == AudioEventKind::Finished);
+    CHECK_EQ(engine.GetStats().streamUnderruns, uint64_t{0});
+    std::remove(path.c_str());
+}
+
+static void runStreamTests() {
+    testStatsCountTheClipsHeld();
+    testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte();
+    testTheProbeSaysWhatTheWholeDecodeSays();
+    testTheProbeOfADamagedFileAgreesWithTheDecodeOrDeclines();
+    testAnOggTheProbeCannotProveIsNotAnswered();
+    testAFlacTheProbeCannotProveIsNotAnswered();
+    testAStreamReaderGivesTheWholeDecodesSamples();
+    testAStreamReaderSeeksToTheFrameAskedFor();
+    testARingGivesThePlayOrderOfAOneShotAndOfALoop();
+    testARingHoldsNoMoreThanItsPlacesAndStartsAgainWhenToldTo();
+    testAShortLoopOfAStreamIsDecodedOnce();
+    testAStreamThatRunsOutBeforeItsLengthEndsThere();
+    testAStreamedVoiceIsTheWholeClipSampleForSample();
+    testAStreamedVoiceDoesNotCareHowTheBlocksAreCut();
+    testAStreamedVoiceIsMovedToTheFrameAskedFor();
+    testAStreamedVoiceFollowsTheLoopFlagItsSourceSets();
+    testAStreamedVoiceReportsItsPlaceAndLength();
+    testTheLoopSeamOfAStreamInterpolatesTowardTheLoopStart();
+    testAMuffledStreamSoundsAsItsMuffledClip();
+    testALateStreamIsSilentHoldsItsPlaceAndIsCounted();
+    testTheEngineSaysWhatStreamsAndWhatDoesNot();
+    testAStreamTheWorkerFillsIsTheWholeClipToo();
+    testAPausedWorkerLeavesSilenceAndTheVoiceWaits();
+    testStreamsComeAndGoUnderTheWorker();
+    testTheAudioSideNeverWaitsForTheProducer();
+    testAFileChangedUnderAStreamIsReadAgain();
+    testACutFlacStreamsAndEndsWhereItStops();
+}
+
 static void runDiagnosticsTests() {
     testTheDiagnosticsSayWhatAHeadlessEngineIsDoing();
     testDiagnosticsAskedForDuringAMixAreTheLastOnesAndSaySo();
@@ -3950,6 +5252,7 @@ int main(int argc, char** argv) {
     std::printf("  %d checks in the formats group\n", ::test::g_checks - afterMp3);
     const int afterFormats = ::test::g_checks;
     runDiagnosticsTests();
+    runStreamTests();
     std::printf("  %d checks in the diagnostics group\n", ::test::g_checks - afterFormats);
-    return ::test::summary("test_audio", 797);
+    return ::test::summary("test_audio", 2700);
 }

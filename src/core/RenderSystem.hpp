@@ -146,6 +146,10 @@ public:
         // The draws the particle pass needed when it needed MORE THAN ONE (HK14: a run per change of texture, blend or lighting in the sorted list); 0 when the
         // particles were one draw or there were none, so that a scene of plain emitters prints no row and counts.json keeps its values. LAST, as above.
         uint32_t particleRuns{0};
+
+        // HK15: how many elements the HUD's draw loops examined this frame (UISystem::Render's UIDrawCounts, copied here by the app; the renderer never writes it,
+        // it is what [Counts] prints beside what the frame drew). Zero with no HUD, so the row is left out.
+        uint32_t uiElementVisits{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for

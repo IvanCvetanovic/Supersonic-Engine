@@ -1,13 +1,16 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "core/AudioClip.hpp"
+#include "core/AudioStream.hpp"
 #include "core/AudioTypes.hpp"
 
 namespace Supersonic {
@@ -47,6 +50,7 @@ float numberOr(float value, float fallback);
 //    not ramped (it bends, it does not click).
 //    THE ONE EXCEPTION is a voice that has not been mixed yet: there is nothing to be continuous with, so its
 //    first parameters apply at once, and so does the first SetGroupGain of a mixer that has rendered nothing.
+//    (What IS decided by the block is named where it is: a held loop's return under the voice cap, and a duck rule.)
 //    A caller that sets parameters after a block was mixed and reads frame 0 of the next gets the OLD value.
 //  - A group of sixteen linear gains, ramped the same way. A voice is heard at its volume times its group's gain
 //    times Master's (slot 0). With every gain 1.0 and nothing ramping, a single voice is the old mixer's arithmetic
@@ -110,6 +114,18 @@ public:
 
     // Pitch applies at once; volume and pan ramp (see above), except on a voice that has not been mixed yet.
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);
+
+    // MUFFLING (HK18). A one-pole low-pass for each voice: y = y + a (x - y), run on the sample after interpolation and before the pan, one
+    // state for each output channel, with a = 1 - exp(-2 pi fc / rate) at the mixer's OUTPUT rate (so the cutoff is in output hertz whatever
+    // the voice's pitch). AudioPlayParams::lowPassHz sets it from the first frame; SetVoiceLowPass moves it, the coefficient sliding to its new
+    // value over kRampFrames frames like a volume (a voice nobody has heard takes it at once). AudioLowPass says when a cutoff is "off"; a
+    // voice that is off runs no filter and is not changed by a single bit. A filter starts, or starts again (a voice the cap silenced, or one
+    // that was at a gain of exactly zero), with its state at the sample it finds, so there is nothing to slide away from. Two honest limits:
+    // the exponential is libm's, so the coefficient may differ in the last bit between platforms (no audio is in any hash, and on one platform
+    // the output is the same bits however the blocks are cut), and a ramp that ends at "off" lands on a = 1, where y + 1 (x - y) is not exactly
+    // x for that one frame (about 1e-8, and the only place a muffled voice and an untouched one can differ).
+    // A NaN changes nothing, and so does an id that is not there.
+    void SetVoiceLowPass(VoiceId voice, float hz);
 
     // What Add fixed and a component can edit while its voice plays (S10 review): the loop flag, the group and the priority.
     // Loop and priority apply at once and are not heard: a loop turned off ends at the end of the clip (even if its cursor is
@@ -183,6 +199,19 @@ public:
     void Resume(VoiceId voice);
     bool IsPaused(VoiceId voice) const;
     bool SeekSeconds(VoiceId voice, double seconds);
+
+    // ---- STREAM VOICES (card HK19) --------------------------------------------------------------------------------
+    //
+    // A voice that reads a track a piece at a time (core/AudioStream.hpp) instead of a clip. It is a voice like any other: every call above means
+    // for it what it means for a clip. Its loop points are whole frames (one between two is rounded, which a clip's is not). With whole ones its
+    // samples are the whole clip's, except that at a pitch that is not 1 the last frame of a loop interpolates toward the loop's first. Moving it,
+    // or changing what it loops, throws away what was decoded and waits for the refill.
+    //
+    // A BLOCK THAT FINDS NOTHING DECODED is silent for that voice, which holds its place (and its fades) until there is, and is counted
+    // (AudioStats::streamUnderruns), the refill after a play or a move excepted. The audio thread never waits.
+    VoiceId AddStream(std::shared_ptr<AudioStreamSource> stream, const AudioPlayParams& params, AudioPlayStatus* status = nullptr);
+    // For a mixer that is pumped by hand (no audio thread): a frame that is not there is decoded on the spot.
+    void SetInlineStreamFill(bool on);
     void SetLoop(VoiceId voice, bool loop);
     void SetLoopPointsSeconds(VoiceId voice, double startSeconds, double endSeconds);
     void FadeTo(VoiceId voice, float volume, float seconds, FadeShape shape = FadeShape::Linear);
@@ -193,6 +222,28 @@ public:
     bool IsGroupPaused(uint8_t group) const;
     void SetGroupGain(uint8_t group, float gain, float seconds);
     size_t TakeEvents(std::vector<AudioEvent>& out);
+
+    // ---- DUCKING (card HK17) -------------------------------------------------------------------------------------
+    //
+    // Up to AudioDuckLimits::kRules rules (see AudioDuckRule), each in a slot. SetDuck is false, and changes nothing, for a slot or a group
+    // that does not exist and for a NaN depth. ClearDuck lets the target back up over the rule's own release.
+    //
+    // THE DECISION IS MADE ONCE A BLOCK, at the top of Mix, before any voice is mixed; the ramps it starts are frame-exact. A voice can only
+    // enter the mixer between blocks, so a sidechain that starts at once ducks from its own first frame; a DELAYED one ducks from the start
+    // of the block its first frame falls in (up to one block early, never late). One that stops is seen at the next block start, and the
+    // hold and the release are counted from there, so they begin up to a block late. Two rules on one target take the deeper (smaller)
+    // factor; a rise is made over the release of the rule that had taken it that far down.
+    bool SetDuck(uint32_t slot, const AudioDuckRule& rule);
+    void ClearDuck(uint32_t slot);
+    // The rule in the slot (depth clamped, a bad time 0), or nothing.
+    std::optional<AudioDuckRule> GetDuck(uint32_t slot) const;
+
+    // ---- THE MASTER LIMITER (card HK17; AudioLimiterSettings says what it does) ----------------------------------
+    //
+    // SetLimiter is false, and changes nothing, for a NaN. Switched off while it is turning down, it releases to exactly 1.0 and then
+    // stops; the release also runs on through silence after the voices have ended, so no later voice meets a gain left over.
+    bool SetLimiter(const AudioLimiterSettings& settings);
+    AudioLimiterSettings Limiter() const;
 
     // ---- WHAT A DEBUG PANEL READS (S34) ----------------------------------------------------------------------------
     //
@@ -269,9 +320,16 @@ private:
         float valueAt(uint64_t p) const;
     };
 
+    // The channels a filter keeps a state for; a mixer built wider than this (no backend is) passes the rest through dry.
+    static constexpr size_t kFilterChannels = 8;
+
     struct Voice {
         VoiceId id{kInvalidVoice};
         const AudioClip* clip{nullptr};
+        // A stream voice's track (null for a clip), of which `clip` is only the header. `streamOffset` is what is added to the cursor's whole
+        // frame to have its place in the stream's play order.
+        std::shared_ptr<AudioStreamSource> stream;
+        int64_t streamOffset{0};
 
         // In source frames. Fractional because pitch and sample-rate conversion
         // are the same operation: step through the source faster or slower and
@@ -310,6 +368,12 @@ private:
         double loopStart{0.0};
         double loopEnd{0.0};
         Fade fade;
+
+        // THE LOW-PASS (HK18). `lowPass` is the coefficient a in (0, 1], 1 being off; `lowState` the filter's y for each output channel,
+        // meaningful only while `lowPrimed` (false until the first frame that is filtered, and again after any frame that is not).
+        Ramp lowPass;
+        std::array<float, kFilterChannels> lowState{};
+        bool lowPrimed{false};
     };
 
     // Reads one channel of one source frame as a normalised float, whatever the
@@ -320,18 +384,41 @@ private:
     static float sampleInterpolated(const AudioClip& clip, double cursor, uint16_t channel);
 
     double stepFor(const AudioClip& clip, float pitch) const;
+    // The one-pole coefficient a for a cutoff at this mixer's rate; 1 for "off" (AudioLowPass). Not for a NaN, which is off here.
+    float lowPassCoefficient(float hz) const;
 
     // The voice with this id (the list is sorted by id), or null.
     Voice* find(VoiceId id);
     const Voice* find(VoiceId id) const;
 
-    // The gain a group slot contributes `p` frames into the block being rendered, times Master's.
+    // The gain a group slot contributes `p` frames into the block being rendered, times Master's, each with its duck.
     float chainAt(uint8_t group, uint32_t p) const;
     // The same for the group's pause ramp (Master's too), and whether it is frozen by then: settled at zero.
     float pauseChainAt(uint8_t group, uint32_t p) const;
     bool groupFrozenAt(uint8_t group, uint32_t p) const;
 
+    // Both Adds. `frames` is the track's length, `loopStart`/`loopEnd` the loop its file names (equal for none).
+    VoiceId addVoice(const AudioClip& clip, size_t frames, uint64_t loopStart, uint64_t loopEnd, std::shared_ptr<AudioStreamSource> stream,
+                     const AudioPlayParams& params, AudioPlayStatus* status);
+    static size_t lengthOf(const Voice& voice);
+    static uint64_t streamPosition(const Voice& voice);
+    static void restartStream(Voice& voice);
+    static float sampleOfFrame(const uint8_t* frame, uint16_t bitsPerSample, uint16_t channels, uint16_t channel);
+    // The bytes of the frame under a stream voice's cursor and of the one after it. False when they are not there to be heard: the voice has
+    // ended, or has to wait.
+    bool streamFrames(Voice& voice, const uint8_t*& here, const uint8_t*& next);
+    AudioStreamSource::At awaitFrame(AudioStreamSource& stream, uint64_t keep, uint64_t position, const uint8_t*& frame);
+
     void mixVoice(Voice& voice, float* out, size_t frames);
+    // The limiter's stage (HK17), between the sum of the voices and the clamp; with the mutex held. Makes a NaN silence before it works
+    // out a gain, so that one cannot poison it.
+    void limitLocked(float* out, size_t frames);
+
+    // --- ducking (HK17); both called with the mutex held, before the voices of a block are mixed ---
+    // Whether any voice of `group` is sounding in the block of `frames` frames about to be rendered (AudioDuckRule says what that is).
+    bool sidechainSounds(uint8_t group, size_t frames) const;
+    // Decides every rule for the block, and retargets the duck ramps of the groups they turn down or let back up.
+    void applyDucking(size_t frames);
 
     // --- the voice cap; every one of these is called with the mutex held ---
     // Volume times group times Master, as targets (not where a ramp has got to): what the ranking is made of.
@@ -364,11 +451,36 @@ private:
     uint16_t m_outputChannels;
 
     mutable std::mutex m_mutex;
+    bool m_inlineStreamFill{false};
+    uint64_t m_streamUnderruns{0};
     std::vector<Voice> m_voices;   // in id order, always
     VoiceId m_nextId{1};
 
     Ramp m_groups[AudioGroups::kSlots];   // all 1.0, settled
     Ramp m_groupPause[AudioGroups::kSlots];   // all 1.0 (playing), settled; 0 is paused
+
+    // The duck rules (HK17), and one factor a group beside its gain: 1.0, settled, for a group no rule has turned down.
+    struct DuckSlot {
+        bool set{false};
+        AudioDuckRule rule;               // as GetDuck answers it
+        uint32_t attackFrames{kRampFrames};
+        uint32_t releaseFrames{kRampFrames};
+        uint64_t holdFrames{0};
+        bool engaged{false};              // its sidechain is sounding, or has been silent for less than the hold
+        bool silent{false};               // engaged and no longer sounding: the hold is running
+        uint64_t silentSince{0};          // m_framesRendered at the first block start it was not sounding
+    };
+    DuckSlot m_ducks[AudioDuckLimits::kRules];
+    Ramp m_groupDuck[AudioGroups::kSlots];
+    uint32_t m_duckRelease[AudioGroups::kSlots]{};   // the release of the rule that took the group as far down as it is
+
+    // The limiter (HK17): its settings, the gain a frame may recover by, the gain now (exactly 1.0 when it has nothing to do) and what
+    // it has done.
+    AudioLimiterSettings m_limiter;
+    float m_limiterStep{1.0f};
+    float m_limiterGain{1.0f};
+    float m_limiterMinGain{1.0f};
+    uint64_t m_limitedFrames{0};
     uint64_t m_framesRendered{0};
 
     uint32_t m_maxAudible{AudioVoiceLimits::kDefaultAudible};
@@ -376,6 +488,10 @@ private:
     uint64_t m_stolenCount{0};
     uint64_t m_refusedCount{0};
     uint64_t m_virtualisedCount{0};
+    // What the last stage of Mix has cut (AudioStats says what each is).
+    uint64_t m_clippedSamples{0};
+    uint64_t m_nanSamples{0};
+    float m_peakBeforeClamp{0.0f};
     std::vector<VoiceId> m_stolenIds;
     std::deque<AudioEvent> m_events;
     uint64_t m_eventsDropped{0};

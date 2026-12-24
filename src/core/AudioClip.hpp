@@ -7,6 +7,16 @@
 
 namespace Supersonic {
 
+// A CLIP'S NUMBERS WITHOUT ITS SAMPLES (card HK19): what AudioClip::ProbeLength reads from a file's headers, the four things the audio
+// ledger's length service keeps (core/AudioClipInfo.hpp) and the channel count.
+struct AudioLength {
+    uint64_t frames{0};
+    uint32_t sampleRate{0};
+    uint16_t channels{0};
+    uint64_t loopStart{0};   // AudioClip::loopStartFrame and loopEndFrame, (0, 0) for none
+    uint64_t loopEnd{0};
+};
+
 // Decoded PCM audio.
 //
 // The engine previously linked no audio library of any kind, so there was
@@ -145,6 +155,17 @@ struct AudioClip {
     // and decoded here on the calling thread. A stream cut short or damaged part way through decodes as far as it goes, and
     // one that would decode to more than 256 MiB is refused; FLAC inside an Ogg container is not read.
     static bool LoadFlac(const std::string& path, AudioClip& out, std::string& error);
+
+    // THE LENGTH OF A FILE WITHOUT SYNTHESISING ITS SAMPLES (card HK19): for a track that is streamed, which the ledger must measure without
+    // decoding it all. True only with exactly the numbers LoadForLength(path) would give (an MP3 through dr_mp3, on every platform). False when
+    // the headers cannot prove them, in `error` why: the caller then decodes whole, for the length only. Not proven, among others, are an Ogg
+    // stream with a page missing, damaged or added, or whose page positions are not what its packets decode to (it does not start at sample 0, it
+    // was trimmed or joined by stream copy, or does not say where it ends; the frames are counted from the packets' block sizes); a FLAC whose STREAMINFO
+    // gives no total, a wrong one or whose frames do not add up to it; an MP3 whose frames change format; and anything LoadForLength refuses. One
+    // exception is known: an MP3 damaged inside a frame's compressed data, with its frame headers intact, can probe a frame or two longer than it
+    // decodes (the probe does not reconstruct the audio, so it cannot see that the decoder would drop a frame); that answer is the same on every
+    // machine. A WAV has nothing to synthesise and is loaded.
+    static bool ProbeLength(const std::string& path, AudioLength& out, std::string& error);
 
     // Decodes by the file's extension: .wav through LoadWav, .mp3 through
     // LoadMp3, .ogg through LoadOgg, .flac through LoadFlac, anything else

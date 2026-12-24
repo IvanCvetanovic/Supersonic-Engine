@@ -23,18 +23,25 @@
 #include "core/EventQueue.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/ComponentCodec.hpp"
+#include "core/Easing.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
+#include "core/LightSelection.hpp"
 #include "core/Log.hpp"
+#include "core/ParticleSystem.hpp"
+#include "core/PlayMode.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/SpriteEvents.hpp"
+#include "core/StateHash.hpp"
 #include "core/TweenComponent.hpp"
+#include "core/TweenSystem.hpp"
 #include "editor/InspectorPanel.hpp"
 #include "renderer/Frustum.hpp"
 
+#include <array>
 #include <glm/gtc/epsilon.hpp>
 #include <imgui.h>
 
@@ -2724,6 +2731,753 @@ static void testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens() {
     CHECK_MSG(inspectorPicture(panel, w.registry, tweened) > noTween, "a tween with numbers no table has still draws");
 }
 
+// --- HK2, step 1: where a switched-to clip starts -------------------------------------------------------------------
+
+// An entity playing `clip` of the fixture (Bend is 2 s, Twist 1.2 s), adopted by one advance so that the next change of clipName is a switch. No cross-fade unless asked.
+static entt::entity playingAt(entt::registry& registry, AnimationLibrary& library, const char* clip, float time) {
+    const auto entity = makeAnimatedAt(registry, library, kFixture);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.clipName = clip;
+    animator.blendDuration = 0.0f;
+    animator.speed = 0.0f; // the clock stands still, so the start time is read exactly
+    animator.time = time;
+    AnimationSystem::Advance(registry, library, 0.1f);
+    return entity;
+}
+
+// Switches to `clip` and advances once (a zero delta returns before a switch is seen, so it is not zero).
+static float switchedTo(entt::registry& registry, AnimationLibrary& library, entt::entity entity, const char* clip) {
+    registry.get<AnimatorComponent>(entity).clipName = clip;
+    AnimationSystem::Advance(registry, library, 0.01f);
+    return registry.get<AnimatorComponent>(entity).time;
+}
+
+static void testASwitchStartsAtThePhaseItIsAskedFor() {
+    {
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        registry.get<AnimatorComponent>(entity).startPhase = 0.5f;
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 1.0f);
+    }
+    {
+        // The control: at the defaults a switch starts at zero, as it always did.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 0.0f);
+    }
+    {
+        // The clock runs on from the phase: with a speed of 1 the same switch reads the phase plus the advance.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.startPhase = 0.5f;
+        animator.speed = 1.0f;
+        CHECK_NEAR(switchedTo(registry, library, entity, "Bend"), 1.01f);
+    }
+    {
+        // A cross-fade starts the incoming clip at the phase and keeps the outgoing one where it was.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Twist", 0.3f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.startPhase = 0.25f;
+        animator.blendDuration = 0.5f;
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 0.5f);
+        CHECK_EQ(animator.blendFromTime, 0.3f);
+        CHECK_MSG(animator.blendRemaining > 0.0f && animator.blendFromClip == "Twist", "the fade is running");
+    }
+}
+
+// A switch from Twist to Bend (2 s) with this phase and loop flag.
+static float startOfBendAt(float phase, bool loop) {
+    entt::registry registry;
+    AnimationLibrary library;
+    const auto entity = playingAt(registry, library, "Twist", 0.3f);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.startPhase = phase;
+    animator.loop = loop;
+    return switchedTo(registry, library, entity, "Bend");
+}
+
+static void testAStartPhaseOutsideItsRangeWrapsOrClamps() {
+    CHECK_EQ(startOfBendAt(1.25f, true), 0.5f);
+    CHECK_EQ(startOfBendAt(-0.25f, true), 1.5f);
+    CHECK_EQ(startOfBendAt(1.0f, true), 0.0f); // the end of a loop is its beginning
+    CHECK_EQ(startOfBendAt(1.25f, false), 2.0f);
+    CHECK_EQ(startOfBendAt(-0.25f, false), 0.0f);
+    CHECK_EQ(startOfBendAt(1.0f, false), 2.0f);
+    CHECK_EQ(startOfBendAt(std::numeric_limits<float>::quiet_NaN(), true), 0.0f);
+    CHECK_EQ(startOfBendAt(std::numeric_limits<float>::infinity(), false), 0.0f);
+}
+
+static void testAKeptPhaseCarriesTheOutgoingClipsPhase() {
+    {
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Bend", 1.0f); // half way through 2 s
+        registry.get<AnimatorComponent>(entity).keepPhase = true;
+        CHECK_NEAR(switchedTo(registry, library, entity, "Twist"), 0.6f); // half way through 1.2 s
+        CHECK_NEAR(switchedTo(registry, library, entity, "Bend"), 1.0f);  // and back
+    }
+    {
+        // Kept, it wins over the start phase; and a cross-fade keeps the outgoing time, so both clips start in step.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Bend", 0.5f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.keepPhase = true;
+        animator.startPhase = 0.9f;
+        animator.blendDuration = 0.5f;
+        CHECK_NEAR(switchedTo(registry, library, entity, "Twist"), 0.3f); // a quarter of 1.2 s
+        CHECK_EQ(animator.blendFromTime, 0.5f);
+        // Interrupted while fading, the phase kept is the winning clip's (the incoming one's) own.
+        CHECK_NEAR(switchedTo(registry, library, entity, "Bend"), 0.5f);
+    }
+    {
+        // An outgoing name the rig does not have has no phase to keep: the start phase applies.
+        entt::registry registry;
+        AnimationLibrary library;
+        const auto entity = playingAt(registry, library, "Nope", 0.7f);
+        auto& animator = registry.get<AnimatorComponent>(entity);
+        animator.keepPhase = true;
+        animator.startPhase = 0.5f;
+        CHECK_EQ(switchedTo(registry, library, entity, "Bend"), 1.0f);
+        // And a new name the rig does not have starts at zero (there is no duration to take a phase of).
+        CHECK_EQ(switchedTo(registry, library, entity, "Gone"), 0.0f);
+    }
+}
+
+static void testTheFirstAdoptionKeepsATimeAGameSet() {
+    entt::registry registry;
+    AnimationLibrary library;
+    const auto entity = makeAnimatedAt(registry, library, kFixture);
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+    animator.startPhase = 0.5f;
+    animator.keepPhase = true;
+    animator.time = 0.3f;
+    AnimationSystem::Advance(registry, library, 0.1f);
+    CHECK_NEAR(animator.time, 0.4f);
+}
+
+// --- HK2, step 2: a joint's world transform, and an emitter at it -----------------------------------------------------
+
+static bool vecNear(const glm::vec3& a, const glm::vec3& b, float tolerance = 1e-3f) { return glm::length(a - b) <= tolerance; }
+
+static void testAJointsWorldTransformIsWhatASocketPropGets() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 1.0f, -2.0f), 0.5f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+    auto& attach = w.registry.get<BoneAttachComponent>(prop);
+    attach.offsetRotation = glm::vec3(0.2f, 0.0f, 0.1f);
+    attach.offsetScale = glm::vec3(1.0f, 2.0f, 1.0f);
+    frameUpToSockets(w);
+
+    const auto byName = SocketSystem::JointWorld(w.registry, w.library, character, "Upper", SocketSystem::OffsetMatrix(attach));
+    const Skeleton* rig = w.library.GetSkeleton(w.registry.get<SkinnedMeshComponent>(character).skeletonID);
+    const auto byIndex = SocketSystem::JointWorld(w.registry, w.library, character, SocketSystem::FindJoint(*rig, "Upper"), SocketSystem::OffsetMatrix(attach));
+    CHECK_MSG(byName.has_value() && byIndex.has_value(), "the joint is found by name and by index");
+    SocketSystem::Apply(w.registry, w.library);
+    if (byName) CHECK_MSG(matBits(*byName, worldOf(w.registry, prop)), "the query is what Apply gives a prop with the same offset: got " + matText(*byName) + "wanted " + matText(worldOf(w.registry, prop)));
+    if (byName && byIndex) CHECK_MSG(matBits(*byName, *byIndex), "and by index the same");
+    SocketSystem::Restore(w.registry);
+
+    // With no offset, it is world * joint.
+    const auto bare = SocketSystem::JointWorld(w.registry, w.library, character, "Lower");
+    CHECK_MSG(bare && matNear(*bare, worldOf(w.registry, character) * jointOf(w, character, "Lower")), "no offset is the joint itself");
+
+    // The pose it reads is the LAST evaluated one: moving the clock without evaluating changes nothing, evaluating does.
+    w.registry.get<AnimatorComponent>(character).time = 0.4f;
+    const auto stale = SocketSystem::JointWorld(w.registry, w.library, character, "Upper");
+    AnimationSystem::EvaluatePoses(w.registry, w.library);
+    const auto fresh = SocketSystem::JointWorld(w.registry, w.library, character, "Upper");
+    CHECK_MSG(byName && stale && fresh && matNear(*stale, *byName * glm::inverse(SocketSystem::OffsetMatrix(attach))), "one frame behind: it reads the pose last composed");
+    CHECK_MSG(stale && fresh && !matNear(*stale, *fresh, 1e-3f), "and the next pose is another place");
+}
+
+static size_t jointLogLines(const std::string& what) {
+    size_t count = 0;
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.category == "SocketSystem" && entry.message.find(what) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+static void testAJointThatIsNotThereAnswersNothingAndIsNamedOnce() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto bystander = w.registry.create();
+    w.registry.emplace<TransformComponent>(bystander);
+    frameUpToSockets(w);
+    Log::Clear();
+    for (int i = 0; i < 3; ++i) CHECK(!SocketSystem::JointWorld(w.registry, w.library, character, "Nowhere").has_value());
+    CHECK_MSG(jointLogLines("Nowhere") == 1u, "a joint that is not there is named once: " + std::to_string(jointLogLines("Nowhere")));
+    for (int i = 0; i < 2; ++i) CHECK(!SocketSystem::JointWorld(w.registry, w.library, character, 7).has_value());
+    CHECK_MSG(jointLogLines("7") == 1u, "and an index past the rig is too");
+    CHECK(!SocketSystem::JointWorld(w.registry, w.library, character, -1).has_value());
+    CHECK(!SocketSystem::JointWorld(w.registry, w.library, bystander, "Upper").has_value());   // no rig
+    CHECK(!SocketSystem::JointWorld(w.registry, w.library, entt::null, "Upper").has_value());
+    w.registry.emplace<InactiveComponent>(character);
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, w.library, character, "Upper").has_value(), "a switched-off entity has no joint to ask for");
+    w.registry.remove<InactiveComponent>(character);
+    CHECK(SocketSystem::JointWorld(w.registry, w.library, character, "Upper").has_value());
+}
+
+// An entity with an emitter that spawns one particle where it is, at no speed but the engine's own drift.
+static void addBurstEmitter(SocketWorld& w, entt::entity entity) {
+    auto& emitter = w.registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.maxParticles = 1;
+    emitter.emitRate = 0.0f;
+    emitter.velocityRange = glm::vec3(0.0f);
+    ParticleSystem::Burst(emitter, 1);
+}
+
+// Where the emitter's particle was born (the tiny step moves it by under a tenth of a millimetre).
+static glm::vec3 bornAt(SocketWorld& w, entt::entity entity, const AnimationLibrary* library) {
+    ParticleSystem::Update(w.registry, 1.0e-5f, library);
+    const auto& emitter = w.registry.get<ParticleEmitterComponent>(entity);
+    if (emitter.particles.empty() || !emitter.particles[0].active) return glm::vec3(1.0e6f);
+    return emitter.particles[0].position;
+}
+
+static void testAnEmitterOnASocketSpawnsAtTheJoint() {
+    for (const bool childOfProp : {false, true}) {
+        SocketWorld w;
+        const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.5f, "Bend", 1.0f);
+        const auto prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+        entt::entity source = prop;
+        if (childOfProp) {
+            source = w.registry.create();
+            w.registry.emplace<TransformComponent>(source).position = glm::vec3(0.0f, 0.5f, 0.0f);
+            w.registry.emplace<HierarchyComponent>(source, prop);
+        }
+        addBurstEmitter(w, source);
+        frameUpToSockets(w);
+
+        const glm::mat4 socket = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(prop));
+        const glm::mat4 local = childOfProp ? w.registry.get<TransformComponent>(source).getModelMatrix() : glm::mat4(1.0f);
+        const glm::vec3 want = glm::vec3((socket * local)[3]);
+        const glm::vec3 got = bornAt(w, source, &w.library);
+        CHECK_MSG(vecNear(got, want), std::string(childOfProp ? "a child of a socket prop" : "a socket prop") + " spawns at the joint: got " +
+                                          std::to_string(got.x) + "," + std::to_string(got.y) + "," + std::to_string(got.z) + " wanted " +
+                                          std::to_string(want.x) + "," + std::to_string(want.y) + "," + std::to_string(want.z));
+
+        // The control, and the gap this closes: with no library the emitter is placed by its transforms, nowhere near the joint.
+        auto& emitter = w.registry.get<ParticleEmitterComponent>(source);
+        ParticleSystem::ResetRuntime(emitter);
+        ParticleSystem::Burst(emitter, 1);
+        CHECK_MSG(!vecNear(bornAt(w, source, nullptr), want, 1.0f), "without the library it is at the transforms' place, as it was");
+    }
+}
+
+// The app's order: a tick makes the muzzle flash AFTER the frame's transform pass has run, and the particle update comes before the next
+// one, so a prop (or what hangs under it) has no world matrix yet. It must still be born at the joint, not at its own transforms.
+static void testASocketEmitterMadeThisFrameSpawnsAtTheJoint() {
+    for (const int shape : {0, 1, 2}) {   // the prop itself; a child of an existing prop; a child made with its prop
+        SocketWorld w;
+        const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.5f, "Bend", 1.0f);
+        entt::entity prop = entt::null;
+        if (shape == 1) prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+        frameUpToSockets(w);
+        if (shape != 1) prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+        entt::entity source = prop;
+        if (shape != 0) {
+            source = w.registry.create();
+            w.registry.emplace<TransformComponent>(source).position = glm::vec3(0.0f, 0.5f, 0.0f);
+            w.registry.emplace<HierarchyComponent>(source, prop);
+        }
+        addBurstEmitter(w, source);
+        CHECK_MSG(!w.registry.all_of<WorldTransformComponent>(source), "this case is nothing if the new entity has a world matrix");
+
+        const glm::mat4 socket = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(prop));
+        const glm::mat4 local = shape != 0 ? w.registry.get<TransformComponent>(source).getModelMatrix() : glm::mat4(1.0f);
+        const glm::vec3 want = glm::vec3((socket * local)[3]);
+        const glm::vec3 got = bornAt(w, source, &w.library);
+        CHECK_MSG(vecNear(got, want), "shape " + std::to_string(shape) + " spawns at the joint: got " + std::to_string(got.x) + "," +
+                                          std::to_string(got.y) + "," + std::to_string(got.z) + " wanted " + std::to_string(want.x) + "," +
+                                          std::to_string(want.y) + "," + std::to_string(want.z));
+    }
+}
+
+static void testAnEmitterOnASocketTakesTheJointsOrientationToo() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper");
+    w.registry.get<BoneAttachComponent>(prop).offsetRotation = glm::vec3(1.3f, 0.0f, 0.0f);
+    addBurstEmitter(w, prop);
+    auto& emitter = w.registry.get<ParticleEmitterComponent>(prop);
+    emitter.direction = EmitterDirection::Axis;
+    emitter.directionAxis = glm::vec3(0.0f, 1.0f, 0.0f);
+    emitter.speedMin = emitter.speedMax = 4.0f;
+    frameUpToSockets(w);
+    ParticleSystem::Update(w.registry, 1.0e-5f, &w.library);
+    const glm::mat4 socket = worldOf(w.registry, character) * jointOf(w, character, "Upper") * SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(prop));
+    const glm::vec3 axis = glm::normalize(glm::vec3(socket[1]));
+    CHECK_MSG(!emitter.particles.empty() && emitter.particles[0].active, "it spawned");
+    if (emitter.particles.empty()) return;
+    CHECK_MSG(glm::length(glm::cross(axis, glm::vec3(0.0f, 1.0f, 0.0f))) > 0.5f, "the socket's own up is well off the world's");
+    CHECK_MSG(vecNear(emitter.particles[0].velocity, axis * 4.0f, 1e-2f), "the direction is the socket's: (" + std::to_string(emitter.particles[0].velocity.x) + "," +
+                                                                             std::to_string(emitter.particles[0].velocity.y) + "," + std::to_string(emitter.particles[0].velocity.z) + ")");
+}
+
+static void testALightOnASocketIsWhereTheSocketPutsIt() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.0f, "Bend", 1.0f);
+    const auto lamp = makeProp(w, character, "Upper", glm::vec3(0.0f, 0.4f, 0.0f));
+    w.registry.emplace<LightComponent>(lamp).type = static_cast<int>(LightType::Point);
+    frameUpToSockets(w);
+    const glm::vec3 transformsPlace = LightWorldPosition(w.registry, lamp);
+    SocketSystem::Apply(w.registry, w.library);
+    const auto asked = SocketSystem::JointWorld(w.registry, w.library, character, "Upper", SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(lamp)));
+    CHECK_MSG(asked && vecNear(LightWorldPosition(w.registry, lamp), glm::vec3((*asked)[3])), "the light is at the joint once the pass has run");
+    CHECK_MSG(!vecNear(LightWorldPosition(w.registry, lamp), transformsPlace, 1.0f), "which is not where its transforms put it");
+}
+
+static void testAnEmitterThatRidesNoSocketIsPlacedAsItWas() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.0f, "Bend", 1.0f);
+    const auto child = w.registry.create();   // under the skinned entity, riding nothing
+    w.registry.emplace<TransformComponent>(child).position = glm::vec3(0.0f, 2.0f, 0.0f);
+    w.registry.emplace<HierarchyComponent>(child, character);
+    addBurstEmitter(w, child);
+    const auto lost = makeProp(w, character, "Nowhere");  // a socket that cannot be placed: an ordinary child
+    addBurstEmitter(w, lost);
+    frameUpToSockets(w);
+    CHECK_MSG(vecNear(bornAt(w, child, &w.library), glm::vec3(10.0f, 2.0f, 0.0f)), "a child of the unit, on no socket, is where the transforms put it");
+    CHECK(!SocketSystem::SocketedWorld(w.registry, w.library, child).has_value());
+    CHECK_MSG(vecNear(w.registry.get<ParticleEmitterComponent>(lost).particles.empty() ? glm::vec3(1.0e6f) : w.registry.get<ParticleEmitterComponent>(lost).particles[0].position,
+                      glm::vec3(110.0f, 100.0f, 100.0f)), "and so is a prop whose joint the rig does not have");
+    CHECK(!SocketSystem::SocketedWorld(w.registry, w.library, lost).has_value());
+}
+
+// Two and three levels under a socketed prop, each turned, so that only the order the transform pass composes in (parent first) is right: what
+// Apply draws and what SocketedWorld answers.
+static void testDescendantsOfASocketedPropComposeInOrder() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.5f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+    std::array<entt::entity, 3> below{};
+    entt::entity parent = prop;
+    for (size_t i = 0; i < below.size(); ++i) {
+        below[i] = w.registry.create();
+        auto& transform = w.registry.emplace<TransformComponent>(below[i]);
+        transform.position = glm::vec3(0.3f + 0.2f * static_cast<float>(i), 1.0f, -0.4f * static_cast<float>(i));
+        transform.rotation = glm::vec3(0.4f, 0.9f * static_cast<float>(i + 1), 0.2f);
+        transform.scale = glm::vec3(1.0f + 0.5f * static_cast<float>(i), 1.0f, 1.0f);
+        w.registry.emplace<HierarchyComponent>(below[i], parent);
+        parent = below[i];
+    }
+    frameUpToSockets(w);
+    std::array<std::optional<glm::mat4>, 3> asked;
+    for (size_t i = 0; i < below.size(); ++i) asked[i] = SocketSystem::SocketedWorld(w.registry, w.library, below[i]);
+    SocketSystem::Apply(w.registry, w.library);
+    glm::mat4 want = worldOf(w.registry, prop);
+    for (size_t i = 0; i < below.size(); ++i) {
+        want = want * w.registry.get<TransformComponent>(below[i]).getModelMatrix();
+        const std::string depth = "level " + std::to_string(i + 1);
+        CHECK_MSG(matNear(worldOf(w.registry, below[i]), want), depth + ": drawn at " + matText(worldOf(w.registry, below[i])) + "wanted " + matText(want));
+        CHECK_MSG(asked[i] && matNear(*asked[i], want), depth + ": asked " + (asked[i] ? matText(*asked[i]) : std::string("nothing")) + "wanted " + matText(want));
+    }
+}
+
+static void testASocketOnASocketAndACycleOfThemAreAnswered() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(5.0f, 0.0f, 0.0f), 0.3f, "Bend", 1.0f);
+    // A skinned weapon held in the hand (its own rig, playing Twist), with a flash point on its joint.
+    const auto weapon = makeProp(w, character, "Upper");
+    w.registry.emplace<MeshComponent>(weapon).filePath = kFixture;
+    auto& animator = w.registry.emplace<AnimatorComponent>(weapon);
+    animator.clipName = "Twist";
+    animator.time = 0.6f;
+    animator.blendDuration = 0.0f;
+    w.registry.emplace<RenderableComponent>(weapon);
+    const auto flash = makeProp(w, weapon, "Upper", glm::vec3(0.0f, 0.3f, 0.0f));
+    addBurstEmitter(w, flash);
+    frameUpToSockets(w);
+
+    const auto asked = SocketSystem::JointWorld(w.registry, w.library, weapon, "Upper", SocketSystem::OffsetMatrix(w.registry.get<BoneAttachComponent>(flash)));
+    const auto placed = SocketSystem::SocketedWorld(w.registry, w.library, flash);
+    const glm::vec3 born = bornAt(w, flash, &w.library);
+    SocketSystem::Apply(w.registry, w.library);
+    const glm::mat4 want = worldOf(w.registry, flash);
+    CHECK_MSG(asked && matNear(*asked, want), "the joint of a socketed rig is where Apply draws it: " + (asked ? matText(*asked) : std::string("nothing")) + "wanted " + matText(want));
+    CHECK_MSG(placed && matNear(*placed, want), "and so is the flash");
+    CHECK_MSG(vecNear(born, glm::vec3(want[3])), "which the emitter spawns at");
+    SocketSystem::Restore(w.registry);
+
+    // A cycle: two props that follow each other. Nothing hangs, nothing is placed, the emitter is left to its transforms.
+    SocketWorld c;
+    const auto a = makeSkinnedAt(c, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    const auto b = makeSkinnedAt(c, kFixture, glm::vec3(0.0f), 0.0f, "Bend", 1.0f);
+    EntityIds::Assign(c.registry, a);
+    EntityIds::Assign(c.registry, b);
+    c.registry.emplace<BoneAttachComponent>(a).joint = "Upper";
+    c.registry.emplace<BoneAttachComponent>(b).joint = "Upper";
+    c.registry.get<BoneAttachComponent>(a).skinned.id = EntityIds::Of(c.registry, b);
+    c.registry.get<BoneAttachComponent>(b).skinned.id = EntityIds::Of(c.registry, a);
+    addBurstEmitter(c, a);
+    frameUpToSockets(c);
+    CHECK(!SocketSystem::SocketedWorld(c.registry, c.library, a).has_value());
+    CHECK(!SocketSystem::SocketedWorld(c.registry, c.library, b).has_value());
+    CHECK_MSG(vecNear(bornAt(c, a, &c.library), glm::vec3(0.0f)), "the emitter is where its transform puts it");
+}
+
+// --- HK2, step 3: joint rotation overrides --------------------------------------------------------------------------
+
+// The fixture posed by `clip` at `time` with rotations laid over it by name, composed here from the clip's own keys: what EvaluatePoses should make,
+// built without it.
+struct Turn {
+    const char* joint;
+    glm::quat rotation;
+    bool replace;
+    float weight;
+};
+
+static std::vector<glm::mat4> referencePose(const Skeleton& rig, const AnimationClip& clip, float time, const std::vector<Turn>& turns,
+                                            std::vector<glm::mat4>* outLocals = nullptr) {
+    std::vector<JointPose> pose;
+    AnimationSystem::SamplePose(rig, clip, time, pose);
+    for (const Turn& turn : turns) {
+        const int i = SocketSystem::FindJoint(rig, turn.joint);
+        if (i < 0) continue;
+        JointPose& joint = pose[static_cast<size_t>(i)];
+        const glm::quat q = glm::normalize(turn.rotation);
+        if (turn.replace) joint.rotation = turn.weight >= 1.0f ? q : glm::normalize(glm::slerp(joint.rotation, q, turn.weight));
+        else joint.rotation = glm::normalize(joint.rotation * (turn.weight >= 1.0f ? q : glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q, turn.weight)));
+    }
+    std::vector<glm::mat4> locals;
+    std::vector<glm::mat4> matrices;
+    AnimationSystem::PoseToLocals(pose, locals);
+    AnimationSystem::ComposePose(rig, locals, matrices);
+    if (outLocals) *outLocals = locals;
+    return matrices;
+}
+
+struct Turned {
+    SocketWorld w;
+    entt::entity character{entt::null};
+    const Skeleton* rig{nullptr};
+    const AnimationClip* clip{nullptr};
+    int lower{-1};
+    int upper{-1};
+
+    explicit Turned(float time = 0.7f) {
+        character = makeSkinnedAt(w, kFixture, glm::vec3(2.0f, 0.0f, 1.0f), 0.4f, "Bend", time);
+        frameUpToSockets(w);
+        const auto& skin = w.registry.get<SkinnedMeshComponent>(character);
+        rig = w.library.GetSkeleton(skin.skeletonID);
+        clip = w.library.FindClip(skin.skeletonID, "Bend");
+        lower = SocketSystem::FindJoint(*rig, "Lower");
+        upper = SocketSystem::FindJoint(*rig, "Upper");
+    }
+    const std::vector<glm::mat4>& pose() {
+        AnimationSystem::EvaluatePoses(w.registry, w.library);
+        return w.registry.get<SkinnedMeshComponent>(character).jointMatrices;
+    }
+    float time() { return w.registry.get<AnimatorComponent>(character).time; }
+    JointOverrideComponent& override1(const char* joint, const glm::quat& q, JointOverride::Mode mode = JointOverride::Mode::Additive, float weight = 1.0f) {
+        auto& overrides = w.registry.get_or_emplace<JointOverrideComponent>(character);
+        overrides = JointOverrideComponent{};
+        overrides.overrides[0] = JointOverride{joint, q, mode, weight};
+        overrides.count = 1;
+        return overrides;
+    }
+};
+
+static bool posesEqualBits(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (!matBits(a[i], b[i])) return false;
+    return true;
+}
+
+static bool posesNear(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b, float epsilon = 1e-4f) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (!matNear(a[i], b[i], epsilon)) return false;
+    return true;
+}
+
+static void testNoOverrideAndAnEmptyOneAreTheClipBitForBit() {
+    Turned t;
+    CHECK_MSG(t.rig != nullptr && t.clip != nullptr && t.lower == 0 && t.upper == 1, "the fixture's chain is Lower then Upper");
+    if (!t.rig || !t.clip) return;
+    const auto reference = referencePose(*t.rig, *t.clip, t.time(), {});
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "with no component the pose is the clip's, to the bit");
+
+    t.w.registry.emplace<JointOverrideComponent>(t.character);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "an empty list changes nothing");
+
+    const glm::quat quarter = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0, 0, 1));
+    t.override1("Upper", quarter, JointOverride::Mode::Additive, 0.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "weight 0 is as if it were not there");
+    t.override1("Upper", quarter, JointOverride::Mode::Replace, -1.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "so is a weight below 0");
+    t.override1("Upper", quarter, JointOverride::Mode::Additive, std::numeric_limits<float>::quiet_NaN());
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "and one that is not a number");
+    t.override1("Upper", glm::quat(0.0f, 0.0f, 0.0f, 0.0f), JointOverride::Mode::Replace, 1.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "and a rotation that is none");
+    t.override1("Upper", glm::quat(std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 0.0f), JointOverride::Mode::Replace, 1.0f);
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "nor an infinite one");
+    auto& overrides = t.override1("Upper", quarter);
+    overrides.count = 0;
+    CHECK_MSG(posesEqualBits(t.pose(), reference), "entries past the count are not read");
+}
+
+static void testAnAdditiveTurnMovesTheJointAndItsChildrenAndNotItsParent() {
+    Turned t;
+    if (!t.rig || !t.clip) return;
+    const std::vector<glm::mat4> plain = t.pose();
+    const glm::quat quarter = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0, 0, 1));
+
+    // On the child only.
+    t.override1("Upper", quarter);
+    const std::vector<glm::mat4> upper = t.pose();
+    CHECK_MSG(matBits(upper[0], plain[0]), "the parent does not move");
+    CHECK_MSG(!matNear(upper[1], plain[1], 1e-2f), "the joint does");
+    CHECK_MSG(posesNear(upper, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", quarter, false, 1.0f}})), "by the clip's rotation then this one");
+
+    // On the parent: the child goes with it, and the offset to it turns by exactly a quarter turn about the parent's own z.
+    t.override1("Lower", quarter);
+    const std::vector<glm::mat4> lower = t.pose();
+    const glm::mat4 lowerBefore = AnimationSystem::JointModelMatrix(*t.rig, plain, 0);
+    const glm::mat4 lowerAfter = AnimationSystem::JointModelMatrix(*t.rig, lower, 0);
+    const glm::vec3 offsetBefore = glm::vec3(AnimationSystem::JointModelMatrix(*t.rig, plain, 1)[3] - lowerBefore[3]);
+    const glm::vec3 offsetAfter = glm::vec3(AnimationSystem::JointModelMatrix(*t.rig, lower, 1)[3] - lowerAfter[3]);
+    const glm::vec3 axis = glm::normalize(glm::vec3(lowerBefore[2]));
+    const glm::vec3 wantOffset = glm::vec3(glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), axis) * glm::vec4(offsetBefore, 0.0f));
+    CHECK_MSG(glm::length(offsetAfter - wantOffset) < 1e-3f, "the child turns about the joint's z by a quarter turn: got " + std::to_string(offsetAfter.x) + "," +
+                                                               std::to_string(offsetAfter.y) + "," + std::to_string(offsetAfter.z));
+    CHECK_MSG(glm::length(offsetAfter - offsetBefore) > 0.5f, "which is a real move");
+    CHECK_MSG(glm::length(glm::vec3(lowerAfter[3] - lowerBefore[3])) < 1e-5f, "the joint turns about its own origin");
+
+    // ABOUT ITS OWN AXES: after the clip's rotation, not before it. An x turn over a clip that turns about z tells the two apart.
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    t.override1("Upper", tip);
+    const std::vector<glm::mat4> tipped = t.pose();
+    CHECK_MSG(posesNear(tipped, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, false, 1.0f}})), "clip then turn");
+    std::vector<JointPose> pose;
+    std::vector<glm::mat4> locals;
+    std::vector<glm::mat4> other;
+    AnimationSystem::SamplePose(*t.rig, *t.clip, t.time(), pose);
+    pose[1].rotation = glm::normalize(tip * pose[1].rotation);
+    AnimationSystem::PoseToLocals(pose, locals);
+    AnimationSystem::ComposePose(*t.rig, locals, other);
+    CHECK_MSG(!matNear(tipped[1], other[1], 1e-2f), "not the turn then the clip");
+}
+
+static void testReplaceDropsTheClipsRotationAndWeightsBlend() {
+    Turned t;
+    if (!t.rig || !t.clip) return;
+    const std::vector<glm::mat4> plain = t.pose();
+    const glm::quat none(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    t.override1("Upper", none, JointOverride::Mode::Replace);
+    CHECK_MSG(posesNear(t.pose(), referencePose(*t.rig, *t.clip, t.time(), {{"Upper", none, true, 1.0f}})), "replaced by the identity");
+    CHECK_MSG(!matNear(t.pose()[1], plain[1], 1e-2f), "which drops the clip's bend");
+    t.override1("Upper", tip, JointOverride::Mode::Replace);
+    const std::vector<glm::mat4> replaced = t.pose();
+    CHECK_MSG(posesNear(replaced, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, true, 1.0f}})), "replaced by a turn");
+    t.override1("Upper", tip, JointOverride::Mode::Additive);
+    CHECK_MSG(!matNear(t.pose()[1], replaced[1], 1e-2f), "which is not the additive one");
+    for (const bool replace : {false, true}) {
+        const auto mode = replace ? JointOverride::Mode::Replace : JointOverride::Mode::Additive;
+        t.override1("Upper", tip, mode, 0.5f);
+        const std::vector<glm::mat4> half = t.pose();
+        CHECK_MSG(posesNear(half, referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, replace, 0.5f}})), "half way");
+        CHECK_MSG(!matNear(half[1], plain[1], 1e-2f), "and it moved");
+        t.override1("Upper", tip, mode, 1.0f);
+        CHECK_MSG(!matNear(half[1], t.pose()[1], 1e-2f), "and not all the way");
+        t.override1("Upper", tip, mode, 7.0f);
+        CHECK_MSG(posesEqualBits(t.pose(), referencePose(*t.rig, *t.clip, t.time(), {{"Upper", tip, replace, 1.0f}})), "more than all of it is all of it");
+    }
+
+    // Two on one joint apply in the order listed.
+    auto& overrides = t.w.registry.get_or_emplace<JointOverrideComponent>(t.character);
+    overrides = JointOverrideComponent{};
+    overrides.overrides[0] = JointOverride{"Upper", tip, JointOverride::Mode::Replace, 1.0f};
+    overrides.overrides[1] = JointOverride{"Upper", glm::angleAxis(0.5f, glm::vec3(0, 1, 0)), JointOverride::Mode::Additive, 1.0f};
+    overrides.count = 2;
+    CHECK_MSG(posesNear(t.pose(), referencePose(*t.rig, *t.clip, t.time(),
+                                                {{"Upper", tip, true, 1.0f}, {"Upper", glm::angleAxis(0.5f, glm::vec3(0, 1, 0)), false, 1.0f}})),
+              "replace then add");
+    // A count past the list is the whole list and no more.
+    overrides.count = 1000;
+    CHECK_MSG(!t.pose().empty(), "and does not read past it");
+}
+
+static void testAnOverrideAppliesAfterTheCrossFadeAndTheSocketsAndBoundsFollow() {
+    {
+        Turned t;
+        if (!t.rig) return;
+        auto& animator = t.w.registry.get<AnimatorComponent>(t.character);
+        AnimationSystem::Advance(t.w.registry, t.w.library, 0.001f);   // adopt Bend, so the change below is a switch
+        animator.clipName = "Twist";
+        animator.blendDuration = 1.0f;
+        AnimationSystem::Advance(t.w.registry, t.w.library, 0.4f);
+        CHECK_MSG(animator.blendRemaining > 0.0f, "a fade is running");
+        const std::vector<glm::mat4> fading = t.pose();
+        const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+        t.override1("Upper", tip);
+        const std::vector<glm::mat4> turned = t.pose();
+        std::vector<JointPose> from, to, blended;
+        const AnimationClip* bend = t.w.library.FindClip(t.w.registry.get<SkinnedMeshComponent>(t.character).skeletonID, "Bend");
+        const AnimationClip* twist = t.w.library.FindClip(t.w.registry.get<SkinnedMeshComponent>(t.character).skeletonID, "Twist");
+        AnimationSystem::SamplePose(*t.rig, *twist, animator.time, to);
+        AnimationSystem::SamplePose(*t.rig, *bend, animator.blendFromTime, from);
+        AnimationSystem::BlendPoses(from, to, 1.0f - animator.blendRemaining / animator.blendTotal, blended);
+        blended[1].rotation = glm::normalize(blended[1].rotation * tip);
+        std::vector<glm::mat4> locals, want;
+        AnimationSystem::PoseToLocals(blended, locals);
+        AnimationSystem::ComposePose(*t.rig, locals, want);
+        CHECK_MSG(posesNear(turned, want), "the turn is over the blended pose");
+        CHECK_MSG(!posesNear(turned, fading, 1e-2f), "and it shows");
+    }
+    {
+        Turned t;
+        if (!t.rig) return;
+        const auto prop = makeProp(t.w, t.character, "Upper", glm::vec3(0.0f, 0.6f, 0.0f));
+        TransformSystem::UpdateWorldTransforms(t.w.registry);
+        t.pose();
+        SocketSystem::Apply(t.w.registry, t.w.library);
+        const glm::mat4 before = worldOf(t.w.registry, prop);
+        SocketSystem::Restore(t.w.registry);
+        auto& renderable = t.w.registry.get<RenderableComponent>(t.character);
+        const glm::vec3 boundsMin = renderable.localBoundsMin, boundsMax = renderable.localBoundsMax;
+
+        t.override1("Upper", glm::angleAxis(2.2f, glm::vec3(0, 0, 1)));
+        const std::vector<glm::mat4> turned = t.pose();
+        SocketSystem::Apply(t.w.registry, t.w.library);
+        const glm::mat4 after = worldOf(t.w.registry, prop);
+        CHECK_MSG(!matNear(before, after, 1e-2f), "a prop on the joint moves with it");
+        CHECK_MSG(matNear(after, worldOf(t.w.registry, t.character) * AnimationSystem::JointModelMatrix(*t.rig, turned, 1) *
+                              SocketSystem::OffsetMatrix(t.w.registry.get<BoneAttachComponent>(prop))),
+                  "to where the turned joint is");
+        SocketSystem::Restore(t.w.registry);
+        CHECK_MSG(renderable.localBoundsMin != boundsMin || renderable.localBoundsMax != boundsMax, "and the render bounds follow the turned pose");
+    }
+}
+
+static void testAnOverrideIsResolvedByNameAndOneThatIsNoJointIsNamedOnce() {
+    Turned t;
+    if (!t.rig) return;
+    const std::vector<glm::mat4> plain = t.pose();
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    const auto logged = [](const std::string& what) {
+        size_t count = 0;
+        for (const auto& entry : Log::Snapshot())
+            if (entry.category == "AnimationSystem" && entry.message.find(what) != std::string::npos) ++count;
+        return count;
+    };
+    Log::Clear();
+    t.override1("Elbow", tip);
+    for (int i = 0; i < 3; ++i) CHECK_MSG(posesEqualBits(t.pose(), plain), "a name that is no joint turns nothing");
+    CHECK_MSG(logged("Elbow") == 1u, "and is named once: " + std::to_string(logged("Elbow")));
+    // The layer rewrites the list: a new name is looked up, an old one is still not named again.
+    t.override1("Upper", tip);
+    CHECK_MSG(!matNear(t.pose()[1], plain[1], 1e-2f), "a changed name is resolved");
+    t.override1("Elbow", tip);
+    t.pose();
+    CHECK_MSG(logged("Elbow") == 1u, "and the bad one is not said again");
+    t.override1("Lower", tip);
+    CHECK_MSG(!matNear(t.pose()[0], plain[0], 1e-2f), "a name moved to the other joint turns that one");
+
+    // A reloaded rig (a new generation) is looked up again.
+    clearReloadDir();
+    installRig(kFixture, "assets/models/bender.bin");
+    const auto other = makeAnimatedAt(t.w.registry, t.w.library, kReloadRig);
+    t.w.registry.get<AnimatorComponent>(other).clipName = "Bend";
+    t.w.registry.emplace<JointOverrideComponent>(other).overrides[0] = JointOverride{"Upper", tip, JointOverride::Mode::Additive, 1.0f};
+    t.w.registry.get<JointOverrideComponent>(other).count = 1;
+    AnimationSystem::EvaluatePoses(t.w.registry, t.w.library);
+    CHECK(t.w.library.Reload(kReloadRig));
+    AnimationSystem::SyncSkeletons(t.w.registry, t.w.library);
+    AnimationSystem::EvaluatePoses(t.w.registry, t.w.library);
+    CHECK_MSG(!matNear(t.w.registry.get<SkinnedMeshComponent>(other).jointMatrices[1], plain[1], 1e-2f), "still turned after a reload");
+    // Taken off, the entity is the clip's again.
+    t.w.registry.remove<JointOverrideComponent>(t.character);
+    CHECK_MSG(posesEqualBits(t.pose(), plain), "with the component off the pose is the clip's again");
+}
+
+// An override lies over a clip. An animator naming no clip the rig has (a mistyped name; an empty one means the first) stays in bind pose, override
+// or not, and says so once for that name.
+static void testAnOverrideWithoutAClipSaysSoOnce() {
+    Turned t;
+    if (!t.rig) return;
+    const std::vector<glm::mat4> turnedByClip = t.pose();
+    const glm::quat tip = glm::angleAxis(0.9f, glm::vec3(1, 0, 0));
+    const auto logged = [] {
+        size_t count = 0;
+        for (const auto& entry : Log::Snapshot())
+            if (entry.category == "AnimationSystem" && entry.message.find("turns nothing: it has no clip") != std::string::npos) ++count;
+        return count;
+    };
+    Log::Clear();
+    for (const char* clip : {"Nope", "Other"}) {
+        t.w.registry.get<AnimatorComponent>(t.character).clipName = clip;
+        t.override1("Upper", tip);
+        for (int i = 0; i < 3; ++i) {
+            const std::vector<glm::mat4> pose = t.pose();
+            for (const glm::mat4& joint : pose) CHECK_MSG(matNear(joint, glm::mat4(1.0f)), "bind pose, override or not");
+        }
+    }
+    CHECK_MSG(logged() == 2u, "said once for each name: " + std::to_string(logged()));
+    // No override, or an empty one, is nothing to say.
+    Log::Clear();
+    t.w.registry.get<AnimatorComponent>(t.character).clipName = "Third";
+    t.w.registry.get<JointOverrideComponent>(t.character) = JointOverrideComponent{};
+    t.pose();
+    t.w.registry.remove<JointOverrideComponent>(t.character);
+    t.pose();
+    CHECK_MSG(logged() == 0u, "nothing to say without an override: " + std::to_string(logged()));
+    t.w.registry.get<AnimatorComponent>(t.character).clipName = "Bend";
+    CHECK(posesNear(t.pose(), turnedByClip));
+}
+
+static void testAnOverrideIsNotStateAndIsNotSaved() {
+    Turned t;
+    if (!t.rig) return;
+    const std::string saved = SceneSerializer::SerializeToString(t.w.registry);
+    const uint64_t bare = StateHash::Compute(t.w.registry);
+    t.override1("Upper", glm::angleAxis(0.9f, glm::vec3(1, 0, 0)));
+    t.pose();
+    CHECK_MSG(StateHash::Compute(t.w.registry) == bare, "an override is not state: the hash does not see it");
+    CHECK_MSG(SceneSerializer::SerializeToString(t.w.registry) == saved, "and a scene does not hold it");
+    // The control: a running tween on the same entity is state, so the hash can see such a thing.
+    const float from[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float to[4] = {5.0f, 0.0f, 0.0f, 0.0f};
+    TweenSystem::Start(t.w.registry, t.character, TweenTarget::Position, Easing::kLinear, from, to, 1.0f, TweenLoop::Once);
+    CHECK_MSG(StateHash::Compute(t.w.registry) != bare, "(control) a tween is");
+
+    PlayMode play;
+    CHECK(play.Play(t.w.registry).ok);
+    CHECK_MSG(t.w.registry.storage<JointOverrideComponent>().size() == 1u, "(the override is on while playing)");
+    CHECK(play.Stop(t.w.registry).ok);
+    CHECK_MSG(t.w.registry.storage<JointOverrideComponent>().size() == 0u, "and gone after a Stop");
+}
+
+static void testALayerAsksWithoutHoldingTheRigs() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(3.0f, 0.0f, 0.0f), 0.2f, "Bend", 0.8f);
+    frameUpToSockets(w);
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, character, "Upper"), "with no rigs published there is no answer");
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, character, 1), "by name or by number");
+    w.registry.ctx().insert_or_assign<const AnimationLibrary*>(&w.library);
+    const glm::mat4 offset = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.3f, 0.0f));
+    const auto byName = SocketSystem::JointWorld(w.registry, character, "Upper", offset);
+    const auto explicitly = SocketSystem::JointWorld(w.registry, w.library, character, "Upper", offset);
+    CHECK_MSG(byName && explicitly && matBits(*byName, *explicitly), "published, a layer gets the same answer");
+    const auto byIndex = SocketSystem::JointWorld(w.registry, character, 1, offset);
+    CHECK_MSG(byIndex && byName && matBits(*byIndex, *byName), "by number too");
+    const auto plain = SocketSystem::JointWorld(w.registry, character, "Upper");
+    CHECK_MSG(plain && byName && !matNear(*plain, *byName, 1e-2f), "the offset is read");
+    w.registry.ctx().insert_or_assign<const AnimationLibrary*>(nullptr);
+    CHECK_MSG(!SocketSystem::JointWorld(w.registry, character, "Upper"), "and a null one is none");
+}
+
 static void runTests() {
     testAModelWithClipsIsGivenSomethingToPlayThemWith();
     testAMeshWithNoRigIsLeftAlone();
@@ -2797,7 +3551,31 @@ static void runTests() {
     testAChildWithNoTransformIsLeftAloneAndTheRestStillFollows();
     testAPickerListsEveryJointAndSaysWhichOnesANameCanReach();
     testTheInspectorDrawsTheSocketTheSpriteEventsAndTheRunningTweens();
+    testASwitchStartsAtThePhaseItIsAskedFor();
+    testAStartPhaseOutsideItsRangeWrapsOrClamps();
+    testAKeptPhaseCarriesTheOutgoingClipsPhase();
+    testTheFirstAdoptionKeepsATimeAGameSet();
+    testAJointsWorldTransformIsWhatASocketPropGets();
+    testAJointThatIsNotThereAnswersNothingAndIsNamedOnce();
+    testAnEmitterOnASocketSpawnsAtTheJoint();
+    testASocketEmitterMadeThisFrameSpawnsAtTheJoint();
+    testAnEmitterOnASocketTakesTheJointsOrientationToo();
+    testAnEmitterThatRidesNoSocketIsPlacedAsItWas();
+    testALightOnASocketIsWhereTheSocketPutsIt();
+    testALayerAsksWithoutHoldingTheRigs();
+    testDescendantsOfASocketedPropComposeInOrder();
+    testASocketOnASocketAndACycleOfThemAreAnswered();
+    testNoOverrideAndAnEmptyOneAreTheClipBitForBit();
+    testAnAdditiveTurnMovesTheJointAndItsChildrenAndNotItsParent();
+    testReplaceDropsTheClipsRotationAndWeightsBlend();
+    testAnOverrideAppliesAfterTheCrossFadeAndTheSocketsAndBoundsFollow();
+    testAnOverrideIsResolvedByNameAndOneThatIsNoJointIsNamedOnce();
+    testAnOverrideWithoutAClipSaysSoOnce();
+    testAnOverrideIsNotStateAndIsNotSaved();
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 478)
+// (Wave 6 integration: the gather lane counted 530 on its own tree and the av lane 611, so the two together are 465 + 65 + 146 = 676.)
+// HK2 step 1: the start phase and keep-phase cases add twenty-two, 465 to 487; step 2: the joint query and the socket emitter add thirty-seven, 487 to 524; step 3: the overrides add
+// fifty-four, 524 to 578; a layer asking through the published rigs adds six, 578 to 584.
+TEST_MAIN("test_skeletal", 676)

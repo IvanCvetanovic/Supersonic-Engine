@@ -1862,6 +1862,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             int rolloff = static_cast<int>(audio.rolloff);
             if (ImGui::Combo("Rolloff", &rolloff, kRolloffNames, 4)) audio.rolloff = static_cast<AudioRolloff>(rolloff);
             ImGui::DragFloat("Rolloff Factor", &audio.rolloffFactor, 0.05f, 0.0f, 10.0f);
+            // HK18. The low-pass the sound has at Max Distance: it closes from open at Reference Distance to this, along the same range as
+            // the volume, so a far fight sounds far and not only quiet. 0 is no filter.
+            ImGui::DragFloat("Low Pass at Max (Hz)", &audio.lowPassAtMaxHz, 10.0f, 0.0f, 20000.0f, "%.0f");
+            ImGui::TextDisabled("0 is off. 400 to 2000 Hz muffles; 20000 or more never filters.");
             // The group the sound is heard through (Master, Music, Sfx, Ui, Voice, Ambient, or one a game defined); a name that
             // is no group is Sfx.
             ImGui::InputText("Group", audio.group.data(), audio.group.capacity() + 1, ImGuiInputTextFlags_CallbackResize, &resizeLayerName,
@@ -2544,6 +2548,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Speed", &animator.speed, 0.05f, -4.0f, 4.0f);
             ImGui::DragFloat("Blend", &animator.blendDuration, 0.01f, 0.0f, 2.0f, "%.2f s");
             ImGui::TextDisabled("Cross-fade when the clip changes. 0 snaps.");
+            ImGui::DragFloat("Start phase", &animator.startPhase, 0.005f, 0.0f, 1.0f, "%.2f");
+            ImGui::Checkbox("Keep phase", &animator.keepPhase);
+            ImGui::TextDisabled("Where a new clip starts: this fraction of it, or the outgoing clip's.");
             if (animator.blendRemaining > 0.0f) {
                 ImGui::TextDisabled("Blending from '%s' (%.2fs left)",
                                     animator.blendFromClip.c_str(),
@@ -2895,6 +2902,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             drawAnchorCombo("Anchor##image", image.anchor);
             ImGui::DragFloat2("Offset##image", glm::value_ptr(image.offset), 1.0f, -4000.0f, 4000.0f);
             ImGui::DragFloat2("Size##image", glm::value_ptr(image.size), 1.0f, 0.0f, 8000.0f);
+            ImGui::Checkbox("Fill Width##image", &image.fillWidth);
+            ImGui::SameLine();
+            ImGui::Checkbox("Fill Height##image", &image.fillHeight);
             ImGui::DragFloat2("UV Min##image", glm::value_ptr(image.uvMin), 0.005f, 0.0f, 1.0f);
             ImGui::DragFloat2("UV Max##image", glm::value_ptr(image.uvMax), 0.005f, 0.0f, 1.0f);
             ImGui::ColorEdit4("Tint##image", glm::value_ptr(image.tint));
@@ -2943,6 +2953,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::TextDisabled("menu over a HUD wants a higher number here.");
             ImGui::TextDisabled("Two fields because a menu's buttons need both: a rank");
             ImGui::TextDisabled("in the column AND the layer the whole menu is on.");
+            ImGui::DragInt("Z", &ordering.z, 0.2f, -1000, 1000);
+            ImGui::TextDisabled("Order within the layer, over the type order: low drawn first.");
         }
     }
 

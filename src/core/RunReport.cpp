@@ -134,6 +134,8 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"Surface shader fallbacks", &Stats::surfaceFallbacks},
         // And the particle pass's draws when it took more than one (HK14), last again.
         {"Particle runs", &Stats::particleRuns},
+        // HK15: the HUD's element visits (UIDrawCounts, core/UISystem.hpp), zero and so left out with no HUD. Last, for the same reason.
+        {"UI element visits", &Stats::uiElementVisits},
     };
 
     std::ostringstream out = makeStream();

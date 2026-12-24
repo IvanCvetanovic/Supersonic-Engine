@@ -21,6 +21,8 @@ struct AudioListenerPose {
 struct AudioSpatialResult {
     float gain{1.0f};
     float pan{0.0f};
+    // The low-pass cutoff the distance rule asks for, in hertz; 0 is no filter (AudioSourceComponent::lowPassAtMaxHz).
+    float lowPassHz{0.0f};
 };
 
 class AudioSystem {
@@ -62,7 +64,8 @@ public:
     //  - the pan is the direction to the source dotted with the listener's right axis, 0 when the source is on the listener;
     //  - a source position that is not a number is silent and centred (never NaN).
     static AudioSpatialResult ComputeSpatial(const AudioListenerPose& listener, const glm::vec3& sourcePosition, float spatialBlend,
-                                             AudioRolloff rolloff, float rolloffFactor, float referenceDistance, float maxDistance);
+                                             AudioRolloff rolloff, float rolloffFactor, float referenceDistance, float maxDistance,
+                                             float lowPassAtMaxHz = 0.0f);
 
     // Whether a source should be sounding this frame: authored to play AND its entity switched on in the hierarchy
     // (core/Activation.hpp). `anyInactive` is Activation::Any(registry), read once by the caller for the whole pass.

@@ -438,6 +438,14 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(runs.rfind("  Particle runs") > runs.rfind("  Surface shader fallbacks"), "the newest row is the last");
     CHECK_MSG(fallbacks.find("Particle runs") == std::string::npos, "a run whose particles were one draw prints none");
 
+    // HK15: the HUD's element visits. Left out when zero all run (every scene with no HUD), and LAST when there are any, after the refusal counter.
+    CHECK_MSG(text.find("UI element visits") == std::string::npos, "no HUD, no row");
+    std::vector<RenderSystem::Stats> withHud = refused;
+    for (auto& frame : withHud) frame.uiElementVisits = 80;
+    const std::string hud = RunReport::FormatCountsBlock(withHud);
+    CHECK_MSG(hud.find("  UI element visits: 80 (worst 80)\n") != std::string::npos, hud);
+    CHECK_MSG(hud.rfind("  UI element visits") > hud.rfind("  Dropped draws"), "last, so the rows a parser reads keep their places");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 
     // HK13: the HUD image copies. None, no rows (the four speed scenes draw no UI image, so their counts do not move); some, three rows after "Dropped draws".

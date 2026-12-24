@@ -81,6 +81,7 @@ bool EditorLayer::OpenInputMap(const std::string& path) {
 }
 
 void EditorLayer::SetAnimationLibrary(AnimationLibrary* library) {
+    m_animationLibrary = library;
     m_inspectorPanel.SetAnimationLibrary(library);
 }
 
@@ -1075,7 +1076,8 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
     // The selected emitter's preview (X6): after the inspector, so a Play pressed this frame is stepped this frame, and by the selection as it
     // is NOW (the inspector may have deleted or deselected). Edit mode only; entering Play ends it (PlayMode::Play also resets every emitter).
-    m_emitterPreview.Drive(registry, m_hierarchyPanel.GetSelectedEntity(), !m_playMode || m_playMode->IsEditing(), ImGui::GetIO().DeltaTime);
+    m_emitterPreview.Drive(registry, m_hierarchyPanel.GetSelectedEntity(), !m_playMode || m_playMode->IsEditing(), ImGui::GetIO().DeltaTime,
+                           m_animationLibrary);
 
     if (const auto browserStatus = m_contentBrowserPanel.OnImGuiRender(); !browserStatus.empty()) {
         SetStatus(browserStatus, true);

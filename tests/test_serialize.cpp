@@ -3392,6 +3392,66 @@ static void testAWorldSpaceLabelSurvivesASaveAndALoad() {
     CHECK_MSG(plainText.find(expectedBlock) != std::string::npos, "the UIText block of a screen-space label is the bytes it always was: " + plainText);
 }
 
+// HK15: order within a layer. Written only when it is not zero, so a ranked scene saved before z exists saves as it did.
+static void testAUiOrderKeepsItsZOnlyWhenItHasOne() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Ranked");
+    auto& ordering = registry.emplace<UIOrderComponent>(entity);
+    ordering.order = 3;
+    ordering.layer = 9;
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("\"UIOrder\"") != std::string::npos && plain.find("\"Z\"") == std::string::npos, "a z of 0 writes no key: " + plain);
+    entt::registry reread;
+    CHECK(SceneSerializer::DeserializeFromString(reread, plain).ok);
+    CHECK_MSG(SceneSerializer::SerializeToString(reread) == plain, "and round trips byte for byte");
+
+    ordering.z = -7;
+    const std::string ranked = SceneSerializer::SerializeToString(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, ranked).ok);
+    int found = 0;
+    for (auto [e, back] : loaded.view<UIOrderComponent>().each()) {
+        CHECK_MSG(back.order == 3 && back.layer == 9 && back.z == -7, "order, layer and z all come back, each in its place");
+        ++found;
+    }
+    CHECK_EQ(found, 1);
+}
+
+// HK15: an image may fill the width or the height, as a panel does. The keys are written only when true, so a scene without them saves byte for byte as it did.
+static void testAUiImageKeepsItsFillOnlyWhenItHasOne() {
+    entt::registry registry;
+    const auto add = [&](const char* name, bool width, bool height) {
+        const auto entity = registry.create();
+        registry.emplace<TagComponent>(entity, name);
+        auto& image = registry.emplace<UIImageComponent>(entity);
+        image.fillWidth = width;
+        image.fillHeight = height;
+        return entity;
+    };
+    add("Plain", false, false);
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("\"UIImage\"") != std::string::npos, "the premise: the image is written");
+    CHECK_MSG(plain.find("Fill") == std::string::npos, "an image that fills nothing writes neither key: " + plain);
+    entt::registry reread;
+    CHECK(SceneSerializer::DeserializeFromString(reread, plain).ok);
+    CHECK_MSG(SceneSerializer::SerializeToString(reread) == plain, "and round trips byte for byte");
+
+    add("Wide", true, false);
+    add("Tall", false, true);
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, saved).ok);
+    int found = 0;
+    for (auto [e, tag, image] : loaded.view<TagComponent, UIImageComponent>().each()) {
+        const bool width = tag.tag == "Wide";
+        const bool height = tag.tag == "Tall";
+        CHECK_MSG(image.fillWidth == width && image.fillHeight == height, "each image keeps its own two flags: " + tag.tag);
+        ++found;
+    }
+    CHECK_MSG(found == 3, "all three came back");
+}
+
 // S13: a HUD image is a saved component. Its path is written as an asset reference (path and identity), its authored fields as numbers, its derived size
 // never (a zero texture size is not written), and the runtime handle and any filter never: how the file is sampled is its .meta's.
 static void testAUiImageKeepsItsPathAndSlices() {
@@ -4490,6 +4550,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
         audio.rolloffFactor = 2.5f;
         audio.group = i == 3 ? std::string(R"(Odd "Name" \ Group)") : std::string("Music");
         audio.priority = static_cast<uint8_t>(200 + i);
+        audio.lowPassAtMaxHz = 300.0f + static_cast<float>(i);   // HK18
     }
     const ListenerSpace spaces[] = {ListenerSpace::Spatial3D, ListenerSpace::PlaneXY, ListenerSpace::PlaneXZ};
     for (int i = 0; i < 3; ++i) {
@@ -4526,6 +4587,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
             CHECK_NEAR(audio->rolloffFactor, 2.5f);
             CHECK_MSG(audio->group == (i == 3 ? std::string(R"(Odd "Name" \ Group)") : std::string("Music")), tag + " keeps its group: " + audio->group);
             CHECK_EQ(static_cast<int>(audio->priority), 200 + i);
+            CHECK_EQ(audio->lowPassAtMaxHz, 300.0f + static_cast<float>(i));
         } else if (tag.rfind("Listener", 0) == 0) {
             const int i = tag.back() - '0';
             const auto* listener = loaded.try_get<AudioListenerComponent>(entity);
@@ -4549,6 +4611,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
     audio.rolloffFactor = 3.0f;
     audio.group = "Ambient";
     audio.priority = 40;
+    audio.lowPassAtMaxHz = 750.0f;
     world.emplace<AudioListenerComponent>(original).space = ListenerSpace::PlaneXZ;
     const std::string prefab = "test_audio_fields_tmp.prefab";
     CHECK(PrefabSerializer::SavePrefab(world, original, prefab).ok);
@@ -4558,7 +4621,7 @@ static void testAudioSourceAndListenerNewFieldsRoundTrip() {
     CHECK_MSG(loadResult.ok && clone != entt::null, loadResult.message);
     if (clone != entt::null) {
         const auto* a = world.try_get<AudioSourceComponent>(clone);
-        CHECK_MSG(a != nullptr && a->spatialBlend == 0.5f && a->rolloff == AudioRolloff::Logarithmic && a->rolloffFactor == 3.0f && a->group == "Ambient" && a->priority == 40,
+        CHECK_MSG(a != nullptr && a->spatialBlend == 0.5f && a->rolloff == AudioRolloff::Logarithmic && a->rolloffFactor == 3.0f && a->group == "Ambient" && a->priority == 40 && a->lowPassAtMaxHz == 750.0f,
                   "a prefab instance keeps the new source fields");
         const auto* l = world.try_get<AudioListenerComponent>(clone);
         CHECK_MSG(l != nullptr && l->space == ListenerSpace::PlaneXZ, "and the listener's space");
@@ -4652,6 +4715,7 @@ static void testOldSceneWithoutNewKeysLoadsWithDefaults() {
         CHECK_MSG(audio.spatialBlend == 1.0f && audio.rolloff == AudioRolloff::Inverse && audio.rolloffFactor == 1.0f && audio.group == "Sfx" && audio.priority == 128,
                   "a source without the new keys is fully positional, inverse, factor 1, in Sfx, at priority 128");
         CHECK_MSG(audio.volume == 0.3f && !audio.isPlaying && !audio.loop && audio.maxDistance == 50.0f, "and keeps what it had");
+        CHECK_MSG(audio.lowPassAtMaxHz == 0.0f, "and is not muffled");
     }
     for (const auto entity : registry.view<AudioListenerComponent>()) {
         ++seen;
@@ -4662,7 +4726,7 @@ static void testOldSceneWithoutNewKeysLoadsWithDefaults() {
 
     // Written again it is the text it was: not one of the new keys appears for a default.
     const std::string again = SceneSerializer::SerializeToString(registry);
-    for (const char* key : {"SpatialBlend", "\"Rolloff\"", "RolloffFactor", "\"Group\"", "\"Priority\"", "\"Space\""}) {
+    for (const char* key : {"SpatialBlend", "\"Rolloff\"", "RolloffFactor", "\"Group\"", "\"Priority\"", "\"Space\"", "LowPassAtMaxHz"}) {
         CHECK_MSG(again.find(key) == std::string::npos, std::string("a default is not written: ") + key);
     }
 }
@@ -4704,8 +4768,10 @@ static void testRuntimeAudioStateIsNotSerialised() {
     audio.retryAfter = 0.2f;
     audio.voice = 7;
     audio.failedToLoad = true;
+    audio.lowPassDriven = true;
 
     const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("owPassDriven") == std::string::npos, "lowPassDriven is runtime state too");
     CHECK_MSG(text.find("finished_clip_name") == std::string::npos && text.find("inishedFile") == std::string::npos && text.find("etryAfter") == std::string::npos &&
                   text.find("\"Voice\"") == std::string::npos && text.find("ailedToLoad") == std::string::npos,
               "finishedFile, retryAfter, voice and failedToLoad are runtime state and are never written");
@@ -4716,7 +4782,7 @@ static void testRuntimeAudioStateIsNotSerialised() {
     for (const auto e : loaded.view<AudioSourceComponent>()) {
         const auto& a = loaded.get<AudioSourceComponent>(e);
         ++seen;
-        CHECK_MSG(a.finishedFile.empty() && a.retryAfter == 0.0f && a.voice == 0xFFFFFFFFu && !a.failedToLoad, "and a loaded source starts with none of it");
+        CHECK_MSG(a.finishedFile.empty() && a.retryAfter == 0.0f && a.voice == 0xFFFFFFFFu && !a.failedToLoad && !a.lowPassDriven, "and a loaded source starts with none of it");
     }
     CHECK_EQ(seen, 1);
 }
@@ -5705,6 +5771,72 @@ static void testALevelOfDetailSurvivesASaveAndALoadAndASceneWithNoneSavesTheSame
     std::remove(path.c_str());
 }
 
+// HK2: an animator's start phase and keep-phase switch are keys a scene holds only when a game asks for them.
+static std::string squeezedAnimatorBlockOf(entt::registry& registry) {
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    const size_t from = text.find("\"Animator\"");
+    if (from == std::string::npos) return "(no animator)";
+    std::string block;
+    for (size_t i = from; i < text.size(); ++i) {
+        if (!std::isspace(static_cast<unsigned char>(text[i]))) block += text[i];
+        if (text[i] == '}') break;
+    }
+    return block;
+}
+
+static void testAnAnimatorsStartPhaseAndKeepPhaseAreWrittenOnlyWhenAskedFor() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& animator = registry.emplace<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+
+    // The bytes the writer made before the two fields existed: a default animator adds nothing to them.
+    CHECK_MSG(squeezedAnimatorBlockOf(registry) ==
+                  "\"Animator\":{\"Clip\":\"Bend\",\"Time\":0,\"Speed\":1,\"Loop\":true,\"BlendDuration\":0.25,\"Playing\":true}",
+              "a default animator writes what it always did: " + squeezedAnimatorBlockOf(registry));
+
+    animator.startPhase = 0.25f;
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("\"StartPhase\":0.25") != std::string::npos, "a start phase is written");
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("KeepPhase") == std::string::npos, "alone");
+    animator.startPhase = 0.0f;
+    animator.keepPhase = true;
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("\"KeepPhase\":true") != std::string::npos, "keep-phase is written");
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("StartPhase") == std::string::npos, "alone");
+    animator.startPhase = 0.625f;
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("\"StartPhase\":0.625,\"KeepPhase\":true,\"Playing\":true}") != std::string::npos,
+              "both, before the last key: " + squeezedAnimatorBlockOf(registry));
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    bool found = false;
+    for (const auto other : loaded.view<AnimatorComponent>()) {
+        const auto& back = loaded.get<AnimatorComponent>(other);
+        CHECK_EQ(back.startPhase, 0.625f);
+        CHECK(back.keepPhase);
+        found = true;
+    }
+    CHECK_MSG(found, "the animator came back");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and writes the same text again");
+
+    // A number that is not one is not written (a scene file that cannot be read back is worse than a lost phase).
+    animator.startPhase = std::numeric_limits<float>::quiet_NaN();
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("StartPhase") == std::string::npos, "a NaN phase writes no key");
+    CHECK_MSG(squeezedAnimatorBlockOf(registry).find("nan") == std::string::npos, "and no nan");
+
+    // A scene from before the keys existed loads with the defaults, over an entity that had something else.
+    animator.startPhase = 0.0f;
+    animator.keepPhase = false;
+    const std::string old = SceneSerializer::SerializeToString(registry);
+    entt::registry from;
+    CHECK(SceneSerializer::DeserializeFromString(from, old).ok);
+    for (const auto other : from.view<AnimatorComponent>()) {
+        CHECK_EQ(from.get<AnimatorComponent>(other).startPhase, 0.0f);
+        CHECK(!from.get<AnimatorComponent>(other).keepPhase);
+    }
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -5791,6 +5923,8 @@ static void runTests() {
     testAFontNameIsSavedOnlyWhenNamed();
     testBlocksGameIsSavedOnlyWhenItIsNotTheDefault();
     testAUiImageKeepsItsPathAndSlices();
+    testAUiImageKeepsItsFillOnlyWhenItHasOne();
+    testAUiOrderKeepsItsZOnlyWhenItHasOne();
     // S14.
     testASkinAToggleAndASliderAreSavedByWhatIsAuthoredAndOnlyWhenSet();
     testTheFixtureSettingsMenuLoadsWithEveryWidgetItsScriptAndTheHandoffNameAndSurvivesASaveAndALoad();
@@ -5818,6 +5952,8 @@ static void runTests() {
     testAHandEditedGlobalsBlockLoadsWhatItCanAndSaysWhatItSkipped();
     // HK3.
     testALevelOfDetailSurvivesASaveAndALoadAndASceneWithNoneSavesTheSameBytes();
+    // HK2.
+    testAnAnimatorsStartPhaseAndKeepPhaseAreWrittenOnlyWhenAskedFor();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
@@ -5825,4 +5961,7 @@ static void runTests() {
 // (Wave 4 integration: S20 steps 1 to 3 added 14 checks to the 1446 the base counted and S19 added 67, so the two together are 1446 + 14 + 67 = 1527, measured on the merged tree.)
 // (HK5 step 1: the shadow settings' case adds fourteen, 1527 to 1541.)
 // (Wave 6 integration: the frame lane counted 1560 on its own tree and the gather lane 1600, so the two together are 1527 + 33 + 73 = 1633.)
-TEST_MAIN("test_serialize", 1633)
+// HK18: the low-pass key adds seven, 1527 to 1534.
+// HK2 step 1: the animator keys add sixteen, 1549 to 1565.
+// (Wave 6 integration: the three lanes counted 1560, 1600 and 1565 on their own trees, so together 1527 + 33 + 73 + 38 = 1671.)
+TEST_MAIN("test_serialize", 1671)

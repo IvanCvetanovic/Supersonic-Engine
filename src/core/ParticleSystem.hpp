@@ -8,11 +8,13 @@
 
 namespace Supersonic {
 
+class AnimationLibrary;
+
 class ParticleSystem {
 public:
     // Stateless: every particle lives in its emitter's component, so the system
     // holds no process-global state and two emitters cannot starve each other.
-    static void Update(entt::registry& registry, float deltaTime);
+    static void Update(entt::registry& registry, float deltaTime, const AnimationLibrary* library = nullptr);
 
     // The velocity the spawn-th particle of an emitter is BORN with, as a pure function of (the root seed, the
     // emitter's salt, the spawn's number, the emitter's velocityRange). Three stateless draws -
@@ -112,7 +114,7 @@ public:
     // started (the preview row's Play is what starts it). Its particles are integrated here, serially. Does nothing for an entity with no
     // emitter or no transform, or that is switched off (itself or an ancestor: `Activation`, as `Update` skips it). The editor calls it for
     // the selected emitter only.
-    static void Preview(entt::registry& registry, entt::entity entity, float deltaTime);
+    static void Preview(entt::registry& registry, entt::entity entity, float deltaTime, const AnimationLibrary* library = nullptr);
 
     // What a prewarm plays: `steps` equal steps of `stepTime` seconds (`steps` 0: nothing to play, a lifetime that is not a length of
     // time). The span is `particleLifetime` seconds up to `kMaxPrewarmSeconds`, in at most 600 steps, and the steps are cut so that

@@ -266,6 +266,7 @@ private:
     SceneHierarchyPanel m_hierarchyPanel;
     InspectorPanel m_inspectorPanel;
     EmitterInspector::EmitterPreview m_emitterPreview;
+    const AnimationLibrary* m_animationLibrary{nullptr};   // the rigs, for a preview on a socket (HK2)
     ContentBrowserPanel m_contentBrowserPanel;
     InputMapPanel m_inputMapPanel;
     TextureImportPanel m_textureImportPanel;

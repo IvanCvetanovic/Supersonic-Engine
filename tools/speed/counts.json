@@ -269,6 +269,10 @@
           "Particle runs": {
             "median": 0,
             "worst": 0
+          },
+          "UI element visits": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -442,6 +446,10 @@
             "worst": 0
           },
           "Particle runs": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI element visits": {
             "median": 0,
             "worst": 0
           }
@@ -619,6 +627,10 @@
           "Particle runs": {
             "median": 0,
             "worst": 0
+          },
+          "UI element visits": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -792,6 +804,10 @@
             "worst": 0
           },
           "Particle runs": {
+            "median": 0,
+            "worst": 0
+          },
+          "UI element visits": {
             "median": 0,
             "worst": 0
           }

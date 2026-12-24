@@ -40,6 +40,7 @@
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
 #include "core/UIInput.hpp"
+#include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
 #include "platform/Gamepads.hpp"
 #include "platform/InputPolling.hpp"
@@ -238,6 +239,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     audioOptions.headless = options.noAudio;
     m_audioEngine = std::make_unique<AudioEngine>(audioOptions);
     m_animationLibrary = std::make_unique<AnimationLibrary>();
+    // For a layer that asks where a joint is (SocketSystem::JointWorld): it holds no library of its own.
+    m_registry.ctx().insert_or_assign<const AnimationLibrary*>(m_animationLibrary.get());
     m_materialLibrary = std::make_unique<MaterialLibrary>();
 
     // So saving a material from the inspector does not read itself back as an
@@ -946,6 +949,7 @@ SupersonicApp::~SupersonicApp() {
     m_windowControl.reset();
     m_window.reset();
     m_audioEngine.reset();
+    m_registry.ctx().erase<const AnimationLibrary*>();
     m_animationLibrary.reset();
     m_materialLibrary.reset();
 
@@ -1386,7 +1390,12 @@ void SupersonicApp::Run() {
                 sample[i] = Profiler::Milliseconds(static_cast<ProfileZone>(i));
             }
             zoneSamples.push_back(sample);
-            statsSamples.push_back(m_renderer->GetRenderStats());
+            {
+                RenderSystem::Stats stats = m_renderer->GetRenderStats();
+                // The HUD's own count, which the renderer does not know (HK15): what the last frame's UISystem::Render left.
+                if (const auto* ui = m_registry.ctx().find<UIDrawCounts>()) stats.uiElementVisits = ui->elementVisits;
+                statsSamples.push_back(stats);
+            }
             if (const auto* sim = m_registry.ctx().find<SimCounts>()) simSamples.push_back(*sim);
             if (m_gpuTimersAsked) gpuSamples.push_back(m_renderer->GetGpuTimings());
             if (const auto* drawn = m_registry.ctx().find<DebugDrawStats>()) debugDrawSamples.push_back(*drawn);
@@ -2014,7 +2023,8 @@ void SupersonicApp::Run() {
             SurfaceClock::Get(m_registry).Advance(timeControl.worldDelta, deltaTime);
             // A clip's `cue:<path>` events become requests for the audio system's NEXT update (a clip's `fx:` events are refused: S27).
             AnimationFeedback::DispatchSkeletal(m_registry);
-            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }
+            // With the library, an emitter on a socket spawns at the joint as last frame drew it (HK2).
+            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta, m_animationLibrary.get()); }
 
             // The per-frame half (the layers' OnUpdate, handed the frame's delta), after the engine's own systems and before the
             // world transforms are resolved below - so a layer that moves something has it rendered this frame rather than next.

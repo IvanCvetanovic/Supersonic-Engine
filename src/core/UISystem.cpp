@@ -3,6 +3,8 @@
 #include "core/UIFonts.hpp"
 
 #include "core/Components.hpp"
+#include "core/EventQueue.hpp"
+#include "core/Log.hpp"
 #include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
@@ -10,7 +12,11 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
+#include <iterator>
+#include <map>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -38,25 +44,47 @@ int32_t layerOf(const entt::registry& registry, entt::entity entity) {
     return 0;
 }
 
-// Every distinct layer in the scene, low to high.
+// Every UI element, gathered once a frame by where it draws (HK15): its layer and its z within that layer (UIOrderComponent, absent is zero and zero), and within one
+// of those one list per kind, each in the view's own order. The draw loops walk those lists rather than passing over the whole view once per layer, which examined 2,000 elements 80,000 times on a HUD of
+// 40 layers and cost about 0.8 ms a frame on the cloud box (tools/bench/ui_bench); the picture is the same, vertex for vertex.
 //
-// Godot spells this CanvasLayer.layer, and Wolf Brigade uses exactly three
-// values: the HUD at the default, the pause menu at 9 and the game-over overlay
-// at 10. Without it a pause menu draws underneath the HUD it is meant to cover,
-// which reads as the menu being broken rather than as a z-order question.
-//
-// Returns a single zero when nothing is ranked, so the common scene runs the
-// draw loops once and pays nothing for a feature it is not using.
-std::vector<int32_t> layersPresent(const entt::registry& registry) {
-    std::vector<int32_t> layers;
-    for (auto [entity, ordering] : registry.view<UIOrderComponent>().each()) {
-        (void)entity;
-        layers.push_back(ordering.layer);
-    }
-    layers.push_back(0);
-    std::sort(layers.begin(), layers.end());
-    layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
-    return layers;
+// Godot spells the layer CanvasLayer.layer, and Wolf Brigade uses exactly three values: the HUD at the default, the pause menu at 9 and the game-over overlay at 10.
+// Without layers a pause menu draws underneath the HUD it is meant to cover, which reads as the menu being broken rather than as a z-order question.
+struct LayerElements {
+    std::vector<entt::entity> shapes, images, panels, buttons, toggles, sliders, fields, texts;
+};
+
+// Keyed by (layer, z), which std::map walks low to high: the layer first, then z inside it.
+using DrawRank = std::pair<int32_t, int32_t>;
+
+DrawRank rankOf(const entt::registry& registry, entt::entity entity) {
+    const auto* ordering = registry.try_get<UIOrderComponent>(entity);
+    return ordering != nullptr ? DrawRank{ordering->layer, ordering->z} : DrawRank{0, 0};
+}
+
+std::map<DrawRank, LayerElements> elementsByRank(entt::registry& registry) {
+    std::map<DrawRank, LayerElements> ranks;
+    for (const entt::entity e : registry.view<UIShapeComponent>()) ranks[rankOf(registry, e)].shapes.push_back(e);
+    for (const entt::entity e : registry.view<UIImageComponent>()) ranks[rankOf(registry, e)].images.push_back(e);
+    for (const entt::entity e : registry.view<UIPanelComponent>()) ranks[rankOf(registry, e)].panels.push_back(e);
+    for (const entt::entity e : registry.view<UIButtonComponent>()) ranks[rankOf(registry, e)].buttons.push_back(e);
+    for (const entt::entity e : registry.view<UIToggleComponent>()) ranks[rankOf(registry, e)].toggles.push_back(e);
+    for (const entt::entity e : registry.view<UISliderComponent>()) ranks[rankOf(registry, e)].sliders.push_back(e);
+    for (const entt::entity e : registry.view<UITextFieldComponent>()) ranks[rankOf(registry, e)].fields.push_back(e);
+    for (const entt::entity e : registry.view<UITextComponent>()) ranks[rankOf(registry, e)].texts.push_back(e);
+    return ranks;
+}
+
+// THE ONE CALL every string of the HUD is measured with, in pixels: the layout pass, the draw loops and MeasureText (HK15), so what a game is told and what is drawn
+// cannot drift apart. `wrapPixels` of 0 or less wraps nothing.
+ImVec2 textExtent(ImFont* face, float sizePixels, float wrapPixels, const char* text) {
+    return face->CalcTextSizeA(sizePixels, FLT_MAX, wrapPixels, text);
+}
+
+// A refused MeasureText says why once per reason and then keeps quiet: a layer that asks every frame must not fill the log.
+void refuseMeasure(const std::string& why) {
+    static std::set<std::string> said;
+    if (said.insert(why).second) SUPERSONIC_LOG_WARN("UISystem") << "MeasureText gives no size: " << why << std::endl;
 }
 
 // The face a component names (core/UIFonts.hpp), or `fallback` (the ImGui default font) when it names none, or names one that is not built. The empty name
@@ -404,9 +432,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // the answer to the wrap rather than something the author knows
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
-            const ImVec2 measured =
-                faceOr(text->font, font)->CalcTextSizeA(text->fontSize * scale, FLT_MAX, text->wrapWidth * scale,
-                                                         text->text.c_str());
+            const ImVec2 measured = textExtent(faceOr(text->font, font), text->fontSize * scale, text->wrapWidth * scale, text->text.c_str());
             out = glm::vec2(measured.x, measured.y) / scale;
             return true;
         }
@@ -603,6 +629,28 @@ UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gam
     return layoutStacksImpl(registry, gameRect, font, scale);
 }
 
+std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::string& text, const std::string& faceName, float pixelSize,
+                                     float wrapWidthPixels) {
+    if (EventQueue::InTick(registry)) {
+        refuseMeasure("it was asked inside a tick, and a font's width is the window's and not the same on two machines");
+        return std::nullopt;
+    }
+    if (ImGui::GetCurrentContext() == nullptr || ImGui::GetFont() == nullptr) {
+        refuseMeasure("there is no ImGui context with a frame to measure in");
+        return std::nullopt;
+    }
+    if (!(pixelSize >= 1.0f) || !std::isfinite(pixelSize)) {
+        refuseMeasure("the pixel size is below 1 or not a number");
+        return std::nullopt;
+    }
+    if (!faceName.empty() && UIFonts::Has(faceName) && UIFonts::Resolve(faceName) == nullptr) {
+        refuseMeasure("the face '" + faceName + "' is defined and not built");
+        return std::nullopt;
+    }
+    const ImVec2 extent = textExtent(faceOr(faceName, ImGui::GetFont()), pixelSize, wrapWidthPixels, text.c_str());
+    return glm::vec2(extent.x, extent.y);
+}
+
 bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2& pointerPosition,
                          bool pointerDown, bool cursorFree) {
     const auto* viewport = registry.ctx().find<ViewportInfo>();
@@ -631,6 +679,16 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& pointer,
             const UICanvas::UIKeyboard& keyboard,
             const glm::mat4& viewProj) {
+    // HK15: what [Counts] reads. Zeroed first, so every way out of this function (a hidden HUD, no window, no rectangle) says nothing was examined.
+    registry.ctx().insert_or_assign(UIDrawCounts{});
+
+    // A HIDDEN HUD (UICanvas::UIHudSettings) draws nothing and lays nothing out, and the input pass still runs: it is what lets go of every flag, focus and drag the
+    // shown HUD left behind, so nothing stays held until the day it is shown again.
+    if (!UICanvas::HudVisible(registry)) {
+        UIInput::Update(registry, gameRect, pointer, keyboard, UICanvas::StackedLayout{});
+        return;
+    }
+
     const glm::vec2 screenSize = gameRect.size();
     if (screenSize.x < 1.0f || screenSize.y < 1.0f) return;
 
@@ -661,17 +719,20 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // The focus navigation ended Update with (S14): which element, if any, wears the ring and the button's focused picture this frame.
     const entt::entity ringed = ringedEntity(registry);
 
-    // Once per layer, low to high, so a pause menu covers the HUD it is drawn
-    // over. Within a layer: shapes, then panels, then text, so a label always
+    uint32_t visits = 0;   // elements the loops below examine
+
+    // Once per layer and z, low to high, so a pause menu covers the HUD it is drawn
+    // over. Within a layer and z: shapes, then panels, then text, so a label always
     // reads on top of its backdrop regardless of the order the entities happen
     // to be in, and a selection marker stays under the HUD it is not part of.
-    for (const int32_t layer : layersPresent(registry)) {
-    for (auto [entity, shape] : registry.view<UIShapeComponent>().each()) {
+    const std::map<DrawRank, LayerElements> ranks = elementsByRank(registry);
+    for (auto rank = ranks.begin(); rank != ranks.end(); ++rank) {
+        const int32_t layer = rank->first.first;
+        const LayerElements& elements = rank->second;
+    for (const entt::entity entity : elements.shapes) {
+        auto& shape = registry.get<UIShapeComponent>(entity);
+        ++visits;
         if (!shape.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
-        // The layer test before the clip is pushed: an element on another
-        // layer pushed and popped its clip rectangle once per layer present,
-        // drawing nothing between the two.
-        if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
 
         // The anchor point, in pixels. Everything below is measured from here.
@@ -735,15 +796,16 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     // Images first within a layer, so a panel can frame one and a label can
     // read on top of it. The same reasoning the type order already follows.
-    for (auto [entity, image] : registry.view<UIImageComponent>().each()) {
+    for (const entt::entity entity : elements.images) {
+        auto& image = registry.get<UIImageComponent>(entity);
+        ++visits;
         if (!image.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         if (image.path.empty() && image.texture == 0) continue;   // still uploading, or never set
-        if (layerOf(registry, entity) != layer) continue;
 
         // WHICH PICTURE (S13). A path is asked of the resolver in the registry context (the store's, in a running app) and its answer replaces the generated
         // handle in `texture`, which is ignored while a path is set. The file's size stands in for an authored texture size of zero, for this draw only: it is
         // never written back into the component (the scene would keep a number that goes stale when the art is re-exported at another size). Asked AFTER the
-        // cheap tests above, so a layer that does not draw this image does not ask for it.
+        // cheap tests above, so an image that is hidden or clipped away is not asked about.
         uint64_t texture = image.texture;
         glm::vec2 textureSize = image.textureSize;
         bool nearest = false;
@@ -758,8 +820,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         const ClipScope clip(draw, stacked, entity);
 
-        const UIRect rect = placedRect(stacked, entity, image.anchor, image.offset,
-                                       image.size, gameRect, scale);
+        // HK15: filled before the UVs and the tint, exactly as a panel is. The rectangle is stretched and the picture's coordinates are not, so a nine-slice
+        // keeps its corners and a plain image stretches with its box.
+        const UIRect rect = UICanvas::Stretch(placedRect(stacked, entity, image.anchor, image.offset, image.size, gameRect, scale),
+                                              gameRect, image.fillWidth, image.fillHeight);
 
         // Rounded needs the rounded overload, and ImGui only offers that one
         // without UVs - so a rounded image shows the whole texture. Said here
@@ -809,10 +873,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
     }
 
-    for (auto [entity, panel] : registry.view<UIPanelComponent>().each()) {
+    for (const entt::entity entity : elements.panels) {
+        auto& panel = registry.get<UIPanelComponent>(entity);
+        ++visits;
         if (!panel.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         const UIRect rect = UICanvas::Stretch(
             placedRect(stacked, entity, panel.anchor, panel.offset, panel.size, gameRect, scale),
@@ -840,10 +905,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
 
     // Interaction ran above; this only draws what it decided.
-    for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+    for (const entt::entity entity : elements.buttons) {
+        auto& button = registry.get<UIButtonComponent>(entity);
+        ++visits;
         if (!button.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         // The same placement UIInput used, from the same component - not a
         // second calculation that could disagree with it.
@@ -876,8 +942,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const float size = button.fontSize * scale;
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
-                const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f,
-                                                            button.label.c_str());
+                const ImVec2 measured = textExtent(face, size, 0.0f, button.label.c_str());
                 // Centred on the button rather than placed by anchor: a label
                 // is part of the button, not an element in its own right.
                 const glm::vec2 centre = (rect.min + rect.max) * 0.5f;
@@ -893,9 +958,10 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }
 
     // Toggles and sliders (S14), after the buttons and before the fields: the order UIInput ranks them in, so the one drawn on top is the one the pointer reaches.
-    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+    for (const entt::entity entity : elements.toggles) {
+        auto& toggle = registry.get<UIToggleComponent>(entity);
+        ++visits;
         if (!toggle.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
-        if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
 
         const UIRect rect = placedRect(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect, scale);
@@ -935,15 +1001,16 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const float size = toggle.fontSize * scale;
         if (!toggle.label.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
-            const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, toggle.label.c_str());
+            const ImVec2 measured = textExtent(face, size, 0.0f, toggle.label.c_str());
             const ImVec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f);
             draw->AddText(face, size, origin, toColor(withAlpha(toggle.textColor, dim)), toggle.label.c_str());
         }
     }
 
-    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+    for (const entt::entity entity : elements.sliders) {
+        auto& slider = registry.get<UISliderComponent>(entity);
+        ++visits;
         if (!slider.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
-        if (layerOf(registry, entity) != layer) continue;
         const ClipScope clip(draw, stacked, entity);
 
         const UIRect rect = placedRect(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale);
@@ -983,10 +1050,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
     // Fields between the buttons and the loose text, so a field's own contents
     // read over its box and under nothing.
-    for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
+    for (const entt::entity entity : elements.fields) {
+        auto& field = registry.get<UITextFieldComponent>(entity);
+        ++visits;
         if (!field.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         const UIRect rect = placedRect(stacked, entity, field.anchor, field.offset,
                                        field.size, gameRect, scale);
@@ -1010,7 +1078,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         const float padding = 10.0f * scale;
         ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
-        const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, 0.0f, shown.c_str());
+        const ImVec2 measured = textExtent(face, size, 0.0f, shown.c_str());
         const float baseline = (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f;
         const ImVec2 origin(rect.min.x + padding, baseline);
 
@@ -1031,7 +1099,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const std::string before = field.text.substr(
             0, static_cast<size_t>(std::max(0, field.caret)));
         const float caretX = origin.x +
-            face->CalcTextSizeA(size, FLT_MAX, 0.0f, before.c_str()).x;
+            textExtent(face, size, 0.0f, before.c_str()).x;
 
         // Blinking on the wall clock rather than on a frame counter, so it
         // keeps time when the frame rate does not - and it stays lit for the
@@ -1043,11 +1111,12 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         }
     }
 
-    for (auto [entity, text] : registry.view<UITextComponent>().each()) {
+    for (const entt::entity entity : elements.texts) {
+        auto& text = registry.get<UITextComponent>(entity);
+        ++visits;
         if (!text.visible || text.text.empty() || stacked.Hidden(entity) ||
             stacked.Clipped(entity)) continue;
         const ClipScope clip(draw, stacked, entity);
-        if (layerOf(registry, entity) != layer) continue;
 
         const float size = text.fontSize * scale;
         if (size < 1.0f) continue;
@@ -1062,7 +1131,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // units convention exists to prevent.
         const float wrap = text.wrapWidth * scale;
         ImFont* face = faceOr(text.font, font);
-        const ImVec2 measured = face->CalcTextSizeA(size, FLT_MAX, wrap, text.text.c_str());
+        const ImVec2 measured = textExtent(face, size, wrap, text.text.c_str());
 
         UIRect rect;
         if (text.worldSpace) {
@@ -1119,7 +1188,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // The focus ring (S14, stage 4): an outline stood off the focused element, on ITS layer and after everything else on it, so a menu's ring is over the menu and under
     // whatever is raised above it, and confined to the clip its element has, so a row half scrolled out of a list has half a ring. Thickness and padding are authored
     // units and scale with the UI like every other size here.
-    if (ringed != entt::null && layerOf(registry, ringed) == layer) {
+    const auto next = std::next(rank);
+    const bool lastOfLayer = next == ranks.end() || next->first.first != layer;   // HK15: the ring is over every z of its layer
+    if (lastOfLayer && ringed != entt::null && layerOf(registry, ringed) == layer) {
         const auto& ring = registry.ctx().get<UICanvas::UINavigationSettings>();
         UIRect target;
         float rounding = 0.0f;
@@ -1134,6 +1205,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }  // layer
 
     draw->PopClipRect();
+    registry.ctx().insert_or_assign(UIDrawCounts{visits});
 }
 
 void PrefetchImages(entt::registry& registry) {

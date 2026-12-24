@@ -184,4 +184,71 @@ bool DecodeMp3(const uint8_t* data, std::size_t size, Mp3Pcm& out, std::string& 
     return true;
 }
 
+bool ProbeMp3(const uint8_t* data, std::size_t size, uint64_t& frames, uint16_t& channels, uint32_t& sampleRate, std::string& reason,
+              std::size_t maxPcmBytes) {
+    frames = 0;
+    channels = 0;
+    sampleRate = 0;
+    if (data == nullptr || size == 0 || size > static_cast<std::size_t>(INT_MAX)) {
+        reason = "is empty or too large to probe";
+        return false;
+    }
+    Mp3Stream stream;
+    if (!stream.Open(data, size)) {
+        reason = "is not an MP3 this engine can decode (no valid MPEG audio frame found)";
+        return false;
+    }
+    const drmp3& mp3 = stream.Get();
+    const uint32_t ch = mp3.channels;
+    const uint32_t rate = mp3.sampleRate;
+    if (ch == 0 || ch > 2 || rate < kMinSampleRate || rate > kMaxSampleRate) {
+        reason = "has a channel count or sample rate the engine does not play";
+        return false;
+    }
+
+    // THE SAME WALK AS drmp3_decode_next_frame_ex__memory, from where the stream's audio begins, with no output buffer: dr_mp3 then does not
+    // synthesise, and counts exactly the frames it would have (a frame that gives no samples but has a length is skipped, nothing at all ends
+    // the walk). The decoder state is a fresh one, which is what the stream has after its first frame (or after its Info frame was thrown away).
+    auto decoder = std::make_unique<drmp3dec>();
+    drmp3dec_init(decoder.get());
+    std::size_t at = static_cast<std::size_t>(mp3.streamStartOffset);
+    const std::size_t end = mp3.memory.dataSize;
+    uint64_t raw = 0;
+    while (at < end) {
+        drmp3dec_frame_info info{};
+        const int samples = drmp3dec_decode_frame(decoder.get(), mp3.memory.pData + at, static_cast<int>(end - at), nullptr, &info);
+        if (samples > 0) {
+            if (static_cast<uint32_t>(info.channels) != ch || static_cast<uint32_t>(info.sample_rate) != rate) {
+                reason = "changes format part way through";
+                return false;
+            }
+            raw += static_cast<uint64_t>(samples);
+            if (raw > maxPcmBytes) break;   // past the cap whatever the trimming: the check below refuses it
+        } else if (info.frame_bytes <= 0) {
+            break;
+        }
+        if (info.frame_bytes <= 0) break;
+        at += static_cast<std::size_t>(info.frame_bytes);
+    }
+
+    // What dr_mp3 delivers of those: from the encoder delay to the padding (drmp3_read_pcm_frames_raw).
+    uint64_t upTo = raw;
+    if (mp3.totalPCMFrameCount != DRMP3_UINT64_MAX && mp3.totalPCMFrameCount > mp3.paddingInPCMFrames) {
+        upTo = std::min<uint64_t>(upTo, mp3.totalPCMFrameCount - mp3.paddingInPCMFrames);
+    }
+    const uint64_t delivered = upTo > mp3.delayInPCMFrames ? upTo - mp3.delayInPCMFrames : 0;
+    if (delivered == 0) {
+        reason = "decoded to no audio at all";
+        return false;
+    }
+    if (delivered > maxPcmBytes / (ch * 2u)) {
+        reason = "decodes to more audio than this engine will hold in one clip";
+        return false;
+    }
+    frames = delivered;
+    channels = static_cast<uint16_t>(ch);
+    sampleRate = rate;
+    return true;
+}
+
 } // namespace Supersonic::detail

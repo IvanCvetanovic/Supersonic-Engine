@@ -8,6 +8,7 @@
 #include "TestHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/EventQueue.hpp"
 #include "core/Log.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIFonts.hpp"
@@ -1167,6 +1168,164 @@ static void testAStackMeasuresALabelInItsOwnFace() {
     UIFonts::Reset();
 }
 
+// --- HK15: UISystem::MeasureText -----------------------------------------------------------------------------------------------------------------------------
+//
+// The pixels a string will take, from the same face lookup and the same ImGui call the drawing code uses, so a game sizes a panel or places a caret by it instead
+// of by a count of letters. It refuses, with an empty answer and one log line, where a number would be a guess: no ImGui to measure with, a face that is not built,
+// and inside a tick (a font belongs to the window, so a simulation that measured one would not replay).
+
+static int measureRefusals(const std::string& what) {
+    int count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == "UISystem" && entry.message.find("MeasureText") != std::string::npos && entry.message.find(what) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+static void testMeasureTextIsWhatTheDrawingCodeMeasures() {
+    defineTheFixtureFaces();
+    HeadlessImGui imgui;
+    UIFonts::FlushPending();
+    CHECK_MSG(UIFonts::Resolve("body") != nullptr && UIFonts::Resolve("arabic") != nullptr, "faces built");
+    entt::registry registry;
+    ImGui::NewFrame();
+
+    // Against the layout pass, which measures a label in a stack with the drawing code's own call, at a screen twice the reference height (scale 2).
+    const UIRect screen{glm::vec2(0.0f), glm::vec2(3840.0f, 2160.0f)};
+    const float scale = UICanvas::ScaleOf(registry, screen);
+    CHECK_NEAR(scale, 2.0f);
+    for (const bool wrapped : {false, true}) {
+        entt::registry hud;
+        const auto stack = hud.create();
+        hud.emplace<UIStackComponent>(stack);
+        const auto child = hud.create();
+        auto& text = hud.emplace<UITextComponent>(child);
+        text.text = "A long enough line of words that wraps at least once when asked, \xE3\x81\x82\xE3\x81\x84";
+        text.font = "body";
+        text.fontSize = 32.0f;
+        text.wrapWidth = wrapped ? 200.0f : 0.0f;
+        hud.emplace<HierarchyComponent>(child).parent = stack;
+        const UICanvas::StackedLayout layout = UISystem::LayoutStacks(hud, screen, ImGui::GetFont(), scale);
+        const auto found = layout.rects.find(child);
+        CHECK_MSG(found != layout.rects.end(), "the premise: the label has a row");
+        if (found == layout.rects.end()) continue;
+        const auto measured = UISystem::MeasureText(registry, text.text, "body", 64.0f, wrapped ? 400.0f : 0.0f);
+        CHECK_MSG(measured.has_value(), "a built face is measured");
+        if (!measured) continue;
+        CHECK_NEAR(found->second.size().x, measured->x);
+        CHECK_NEAR(found->second.size().y, measured->y);
+        if (wrapped) CHECK_MSG(measured->y > 64.0f * 1.5f && measured->x <= 400.0f + 1.0f, "the premise: it wrapped, inside the wrap width");
+    }
+
+    // Against the draw data: a button's caption is centred on the button by its measure, so the first glyph sits where MeasureText says it does.
+    entt::registry hud;
+    const auto entity = hud.create();
+    auto& button = hud.emplace<UIButtonComponent>(entity);
+    button.label = "Wide label";
+    button.font = "arabic";
+    button.fontSize = 48.0f;
+    button.anchor = UIAnchor::TopLeft;
+    button.offset = glm::vec2(100.0f, 100.0f);
+    button.size = glm::vec2(800.0f, 120.0f);
+    button.textColor = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+    ImGui::EndFrame();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1920.0f, 1080.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(-4000.0f);
+    UISystem::Render(hud, UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    float leftmost = 1e9f;
+    const ImDrawList* list = ImGui::GetWindowDrawList();
+    for (const ImDrawVert& vertex : list->VtxBuffer) {
+        if (vertex.col == IM_COL32(0, 255, 0, 255)) leftmost = std::min(leftmost, vertex.pos.x);
+    }
+    ImGui::End();
+    const auto caption = UISystem::MeasureText(registry, button.label, "arabic", 48.0f);
+    ImFont* face = UIFonts::Resolve("arabic");
+    CHECK(caption.has_value() && face != nullptr);
+    if (caption && face != nullptr) {
+        const ImFontGlyph* first = face->GetFontBaked(48.0f)->FindGlyph('W');
+        const float origin = std::trunc(500.0f - caption->x * 0.5f);   // the button's centre is 500; ImGui truncates a text origin to a whole pixel
+        CHECK_MSG(std::fabs(leftmost - (origin + first->X0)) < 0.01f,
+                  "the drawn caption starts where its measure puts it (" + std::to_string(leftmost) + " against " + std::to_string(origin + first->X0) + ")");
+    }
+    ImGui::EndFrame();
+    UIFonts::Reset();
+}
+
+static void testMeasureTextSeesTheScriptsItsFaceHolds() {
+    defineTheFixtureFaces();
+    HeadlessImGui imgui;
+    UIFonts::FlushPending();
+    entt::registry registry;
+    ImGui::NewFrame();
+    const std::string japanese = "\xE3\x81\x93\xE3\x82\x93\xE3\x81\xAB\xE3\x81\xA1\xE3\x81\xAF";   // five kana
+    const auto merged = UISystem::MeasureText(registry, japanese, "body", 40.0f);
+    const auto latinOnly = UISystem::MeasureText(registry, japanese, "arabic", 40.0f);
+    CHECK(merged.has_value() && latinOnly.has_value());
+    if (merged && latinOnly) {
+        // A face without the glyphs draws a replacement glyph in their place, which is narrower than the kana here: the merged face measures the Japanese face's own widths.
+        const auto japaneseOnly = UISystem::MeasureText(registry, japanese, "japanese", 40.0f);
+        CHECK_MSG(japaneseOnly && merged->x == japaneseOnly->x && merged->x > latinOnly->x,
+                  "five kana are wider in the face that holds them than in the Latin-only one (" + std::to_string(merged->x) + " against " + std::to_string(latinOnly->x) + ")");
+    }
+    // Not a count of bytes or of letters: an e with an acute accent (two bytes) is one glyph as wide as an e in the default face, and an i is narrower than a W in a
+    // proportional one.
+    const auto accented = UISystem::MeasureText(registry, "\xC3\xA9", "", 26.0f);
+    const auto plain = UISystem::MeasureText(registry, "e", "", 26.0f);
+    CHECK_MSG(accented && plain && accented->x == plain->x, "one glyph each in the default font");
+    const auto narrow = UISystem::MeasureText(registry, "iiii", "arabic", 40.0f);
+    const auto wide = UISystem::MeasureText(registry, "WWWW", "arabic", 40.0f);
+    CHECK_MSG(narrow && wide && wide->x > narrow->x * 2.0f, "glyph widths, not a count");
+    // The empty name, and a name the table never defined, are the default font, as the drawing code draws them.
+    const ImVec2 byDefault = ImGui::GetFont()->CalcTextSizeA(30.0f, FLT_MAX, 0.0f, "Menu");
+    const auto empty = UISystem::MeasureText(registry, "Menu", "", 30.0f);
+    const auto unknown = UISystem::MeasureText(registry, "Menu", "not_in_the_table", 30.0f);
+    CHECK_MSG(empty && empty->x == byDefault.x && empty->y == byDefault.y, "the default font");
+    CHECK_MSG(unknown && unknown->x == byDefault.x && unknown->y == byDefault.y, "and an unknown name draws, and measures, in it");
+    ImGui::EndFrame();
+    UIFonts::Reset();
+}
+
+static void testMeasureTextRefusesWhereANumberWouldBeAGuess() {
+    UIFonts::Reset();
+    entt::registry registry;
+    Log::Clear();
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "", 30.0f).has_value(), "with no ImGui context there is nothing to measure with");
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "", 30.0f).has_value(), "again");
+    CHECK_MSG(measureRefusals("ImGui") == 1, "and it says so once (" + std::to_string(measureRefusals("ImGui")) + ")");
+
+    HeadlessImGui imgui;
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "", 30.0f).has_value(), "nor before the first frame, when there is no font yet");
+
+    ImGui::NewFrame();
+    CHECK_MSG(UISystem::MeasureText(registry, "Menu", "", 30.0f).has_value(), "the control: in a frame it measures");
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "", 0.5f).has_value(), "below one pixel nothing is drawn, so there is no size to give");
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "", std::nanf("")).has_value(), "nor for a size that is not a number");
+
+    Log::Clear();
+    CHECK(UIFonts::Define("later", {kJapanese}));
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "later", 30.0f).has_value(), "a face that is defined and not built yet is not measured by the default font");
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "later", 30.0f).has_value(), "twice");
+    CHECK_MSG(measureRefusals("later") == 1, "named once");
+    ImGui::EndFrame();
+    UIFonts::FlushPending();
+    ImGui::NewFrame();
+    CHECK_MSG(UISystem::MeasureText(registry, "Menu", "later", 30.0f).has_value(), "and measured once it is built");
+
+    Log::Clear();
+    EventQueue::BeginTick(registry);
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "", 30.0f).has_value(), "inside a tick it refuses");
+    CHECK_MSG(!UISystem::MeasureText(registry, "Menu", "", 30.0f).has_value(), "twice");
+    EventQueue::EndTick(registry);
+    CHECK_MSG(measureRefusals("tick") == 1, "saying why, once");
+    CHECK_MSG(UISystem::MeasureText(registry, "Menu", "", 30.0f).has_value(), "and measures again after the tick");
+    ImGui::EndFrame();
+    UIFonts::Reset();
+}
+
 static void runTests() {
     testDefineRefusesWhatCannotBeAFaceAndRemembersWhatCan();
     testTheFixtureTableLoadsRelativeToItsOwnFolder();
@@ -1187,7 +1346,12 @@ static void runTests() {
     testALabelNamingAFaceIsDrawnInIt();
     testAButtonCaptionAndAFieldNamingAFaceAreMeasuredAndDrawnInIt();
     testAStackMeasuresALabelInItsOwnFace();
+
+    // HK15: MeasureText.
+    testMeasureTextIsWhatTheDrawingCodeMeasures();
+    testMeasureTextSeesTheScriptsItsFaceHolds();
+    testMeasureTextRefusesWhereANumberWouldBeAGuess();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uitext", 408)
+TEST_MAIN("test_uitext", 445)

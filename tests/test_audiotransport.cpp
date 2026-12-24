@@ -7,6 +7,7 @@
 // is exactly as long as the test says and a run is the same on every machine.
 
 #include "AudioFixtures.hpp"
+#include "AudioStreamFixtures.hpp"
 #include "Mp3Fixtures.hpp"
 #include "TestHarness.hpp"
 #include "core/AudioClipInfo.hpp"
@@ -1419,6 +1420,88 @@ fs::path scratchDir() {
     std::error_code ignored;
     fs::create_directories(dir, ignored);
     return dir;
+}
+
+bool writeBytesTo(const fs::path& path, const uint8_t* first, size_t count) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(first), static_cast<std::streamsize>(count));
+    return static_cast<bool>(out);
+}
+
+// Card HK19: the trap a streamed track has to get round. A file nothing declared is DECODED WHOLE by the length service the first time the ledger
+// asks for it (a tick), whatever the engine then does with it.
+void testAPlayThroughTheLedgerDecodesAnUndeclaredLongClipWholeForItsLength() {
+    AudioClipInfo::Clear();
+    const fs::path file = scratchDir() / "long-undeclared.ogg";
+    CHECK(writeBytesTo(file, AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)));
+    const uint64_t before = AudioClipInfo::WholeDecodes();
+    LedgerWorld w;
+    const AudioHandle handle = w.ledger().Play(file.string(), AudioPlayParams{});
+    CHECK(handle != 0);
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), before + 1);
+    AudioClipInfo::Info info;
+    CHECK(AudioClipInfo::Get(file.string(), info));
+    CHECK_EQ(info.frames, uint64_t{33075});
+    CHECK_EQ(info.channels, uint16_t{2});
+    CHECK_EQ(info.loopStart, uint64_t{4000});
+    CHECK_EQ(info.loopEnd, uint64_t{24000});
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), before + 1);   // and keeps the answer
+    std::error_code ignored;
+    fs::remove(file, ignored);
+}
+
+// Declared streamed, the same file is measured from its headers: no whole decode, the same three numbers and the same loop.
+void testADeclaredStreamIsMeasuredWithoutDecodingItWhole() {
+    AudioClipInfo::Clear();
+    const fs::path file = scratchDir() / "long-declared.ogg";
+    CHECK(writeBytesTo(file, AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)));
+    CHECK(!AudioClipInfo::IsStreamed(file.string()));
+    AudioClipInfo::Declare(file.string(), true);
+    CHECK(AudioClipInfo::IsStreamed(file.string()));
+
+    const uint64_t before = AudioClipInfo::WholeDecodes();
+    LedgerWorld w;
+    const AudioHandle handle = w.ledger().Play(file.string(), AudioPlayParams{});
+    CHECK(handle != 0);
+    AudioClipInfo::Info info;
+    CHECK(AudioClipInfo::Get(file.string(), info));
+    CHECK_EQ(info.frames, uint64_t{33075});
+    CHECK_EQ(info.sampleRate, 22050u);
+    CHECK_EQ(info.channels, uint16_t{2});
+    CHECK_EQ(info.loopStart, uint64_t{4000});
+    CHECK_EQ(info.loopEnd, uint64_t{24000});
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), before);
+
+    // An unload or a reload of the file forgets the answer, not the declaration: the next ask probes again.
+    AudioClipInfo::ForgetDecoded(file.string());
+    CHECK(AudioClipInfo::IsStreamed(file.string()));
+    CHECK(AudioClipInfo::Get(file.string(), info));
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), before);
+    AudioClipInfo::Forget(file.string());
+    CHECK(AudioClipInfo::IsStreamed(file.string()));
+
+    // A file the headers cannot prove (a page gone from the middle) is decoded for its length, and says what the decode says.
+    const fs::path damaged = scratchDir() / "damaged-declared.ogg";
+    std::vector<uint8_t> bytes(AudioStreamFixtures::kPagesOgg, AudioStreamFixtures::kPagesOgg + sizeof(AudioStreamFixtures::kPagesOgg));
+    bytes.erase(bytes.begin() + 5000, bytes.begin() + 5700);
+    CHECK(writeBytesTo(damaged, bytes.data(), bytes.size()));
+    AudioClipInfo::Declare(damaged.string(), true);
+    AudioClip whole;
+    std::string error;
+    CHECK(AudioClip::LoadForLength(damaged.string(), whole, error));
+    CHECK(AudioClipInfo::Get(damaged.string(), info));
+    CHECK_EQ(AudioClipInfo::WholeDecodes(), before + 1);
+    CHECK_EQ(info.frames, whole.frames());
+
+    // A declaration taken back, and a Clear, are no declaration.
+    AudioClipInfo::Declare(file.string(), false);
+    CHECK(!AudioClipInfo::IsStreamed(file.string()));
+    AudioClipInfo::Declare(file.string(), true);
+    AudioClipInfo::Clear();
+    CHECK(!AudioClipInfo::IsStreamed(file.string()));
+    std::error_code ignored;
+    fs::remove(file, ignored);
+    fs::remove(damaged, ignored);
 }
 
 // A 16-bit PCM WAV file of `clip` (mono or stereo), for the paths a clip can come from.
@@ -5075,6 +5158,9 @@ static void runTests() {
     testAnMp3IsMeasuredByDrMp3OnEveryPlatformWhateverPlaysIt();
     testWhatAGameTellsTheLengthServiceIsNotForgottenByAnUnloadOrAReload();
     testWhatTheLedgerAndTheLengthServiceBoundAndDropIsSaidOnce();
+    // Card HK19: what the ledger's length service costs
+    testAPlayThroughTheLedgerDecodesAnUndeclaredLongClipWholeForItsLength();
+    testADeclaredStreamIsMeasuredWithoutDecodingItWhole();
 }
 
-TEST_MAIN("test_audiotransport", 1567)
+TEST_MAIN("test_audiotransport", 1590)

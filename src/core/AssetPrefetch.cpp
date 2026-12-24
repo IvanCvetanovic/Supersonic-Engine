@@ -1,4 +1,5 @@
 #include "core/AssetPrefetch.hpp"
+#include "core/AudioClipInfo.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -111,7 +112,8 @@ bool AssetPrefetch::RequestMesh(const std::string& path) {
 }
 
 bool AssetPrefetch::RequestClip(const std::string& path) {
-    if (path.empty()) return false;
+    // A name declared streamed is never decoded whole ahead of its play (HK19).
+    if (path.empty() || AudioClipInfo::IsStreamed(path)) return false;
     return request(PrefetchKind::Clip, ClipKey(path), path, false);
 }
 

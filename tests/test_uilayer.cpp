@@ -1352,6 +1352,39 @@ bool hasUv(const ImageDraw& draw, float u, float v) {
     return false;
 }
 
+// HK15: a fill image. Draws one image with the handle 0x1234 on a screen of the given size, and the rectangle and UVs its vertices cover.
+struct DrawnBox {
+    float minX{1e9f}, minY{1e9f}, maxX{-1e9f}, maxY{-1e9f};
+    float minU{1e9f}, minV{1e9f}, maxU{-1e9f}, maxV{-1e9f};
+    int quads{0};
+};
+
+DrawnBox drawImageBox(entt::registry& registry, const glm::vec2& screenSize) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(screenSize.x, screenSize.y));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(-4000.0f);
+    UISystem::Render(registry, UIRect{glm::vec2(0.0f), screenSize}, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+    const ImageDraw draw = imageDrawnWith(static_cast<ImTextureID>(0x1234));
+    DrawnBox box;
+    box.quads = draw.quads;
+    for (const ImDrawVert& v : draw.vertices) {
+        box.minX = std::min(box.minX, v.pos.x);
+        box.maxX = std::max(box.maxX, v.pos.x);
+        box.minY = std::min(box.minY, v.pos.y);
+        box.maxY = std::max(box.maxY, v.pos.y);
+        box.minU = std::min(box.minU, v.uv.x);
+        box.maxU = std::max(box.maxU, v.uv.x);
+        box.minV = std::min(box.minV, v.uv.y);
+        box.maxV = std::max(box.maxV, v.uv.y);
+    }
+    return box;
+}
+
 } // namespace
 
 static void testAnImageByPathUsesTheResolverAndItsSize() {
@@ -2765,6 +2798,302 @@ static void testTheRingIsConfinedToTheClipOfItsElement() {
     CHECK_MSG(commands > 0 && every, "but it is drawn under the clip its container gives it: the viewport's right and bottom edges, 500 and 300");
 }
 
+// --- HK15: a hidden HUD -------------------------------------------------------------------------------------------------------------------------------------
+//
+// The draw half (test_uiinput has the input half): with UICanvas::UIHudSettings{false} the HUD adds NOTHING to the frame, and with the flag true or absent it adds
+// exactly what it did before the flag existed. "The same picture" is the draw data byte for byte: vertices, indices and each command's clip, count and texture.
+
+// Everything one frame's draw data holds, as bytes. `withUi` false is the same window with UISystem::Render not called at all, which is what "nothing" means here.
+static std::string frameBytes(entt::registry& registry, bool withUi) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1920.0f, 1080.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    if (withUi) {
+        UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, kAway, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    }
+    ImGui::End();
+    ImGui::Render();
+
+    std::string bytes;
+    const auto append = [&bytes](const void* data, size_t size) { bytes.append(static_cast<const char*>(data), size); };
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        append(commands->VtxBuffer.Data, static_cast<size_t>(commands->VtxBuffer.size_in_bytes()));
+        append(commands->IdxBuffer.Data, static_cast<size_t>(commands->IdxBuffer.size_in_bytes()));
+        for (const ImDrawCmd& cmd : commands->CmdBuffer) {
+            append(&cmd.ClipRect, sizeof(cmd.ClipRect));
+            append(&cmd.ElemCount, sizeof(cmd.ElemCount));
+            append(&cmd.VtxOffset, sizeof(cmd.VtxOffset));
+            append(&cmd.IdxOffset, sizeof(cmd.IdxOffset));
+            append(&cmd.TexRef._TexData, sizeof(cmd.TexRef._TexData));
+            append(&cmd.TexRef._TexID, sizeof(cmd.TexRef._TexID));
+        }
+    }
+    return bytes;
+}
+
+// One of every element the HUD draws, a stack among them.
+static void buildOneOfEverything(entt::registry& registry) {
+    buildScene(registry, true);   // two panels and a button, one panel on layer 9
+    const auto words = registry.create();
+    registry.emplace<UITextComponent>(words).text = "Score 1234";
+    const auto picture = registry.create();
+    auto& image = registry.emplace<UIImageComponent>(picture);
+    image.texture = 0x77;
+    image.offset = glm::vec2(500.0f, 300.0f);
+    const auto ring = registry.create();
+    auto& shape = registry.emplace<UIShapeComponent>(ring);
+    shape.worldSpace = false;
+    shape.anchor = UIAnchor::Center;
+    const auto box = registry.create();
+    registry.emplace<UIToggleComponent>(box).offset = glm::vec2(900.0f, 40.0f);
+    const auto bar = registry.create();
+    registry.emplace<UISliderComponent>(bar).offset = glm::vec2(900.0f, 140.0f);
+    const auto entry = registry.create();
+    registry.emplace<UITextFieldComponent>(entry).offset = glm::vec2(900.0f, 240.0f);
+    const auto stack = registry.create();
+    registry.emplace<UIStackComponent>(stack).anchor = UIAnchor::BottomRight;
+    const auto child = registry.create();
+    registry.emplace<UITextComponent>(child).text = "in a stack";
+    registry.emplace<HierarchyComponent>(child).parent = stack;
+}
+
+static void testAHiddenHudAddsNothingToTheFrameAndShownItIsWhatItWas() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    buildOneOfEverything(registry);
+
+    frameBytes(registry, true);   // once, so every glyph the frames need is in the atlas before the frames being compared
+    const std::string bare = frameBytes(registry, false);
+    const std::string shown = frameBytes(registry, true);
+    CHECK_MSG(shown.size() > bare.size() && shown != bare, "the control: a shown HUD adds to the frame");
+    CHECK_MSG(frameBytes(registry, true) == shown, "and adds the same thing twice running (the comparison can be trusted)");
+
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
+    CHECK_MSG(frameBytes(registry, true) == bare, "hidden, the frame is the window's alone: no command, vertex or index of the HUD's");
+
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{true});
+    CHECK_MSG(frameBytes(registry, true) == shown, "shown again, it is byte for byte what it was with no setting at all: nothing was lost");
+}
+
+static void testAHiddenHudLaysNothingOutBeforeTheTick() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    registry.ctx().emplace<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+    const auto cover = registry.create();
+    auto& panel = registry.emplace<UIPanelComponent>(cover);
+    panel.offset = glm::vec2(0.0f);
+    panel.size = glm::vec2(1920.0f, 1080.0f);
+    panel.blocksGame = true;
+
+    ImGui::NewFrame();
+    const bool shownLaidOut = UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(900.0f, 500.0f), false, true);
+    CHECK_MSG(shownLaidOut, "the control: a shown blocking panel is laid out");
+    CHECK_MSG(!registry.ctx().get<ViewportInfo>().pointerOverGame, "and takes the pointer from the game");
+
+    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
+    CHECK_MSG(!UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(900.0f, 500.0f), false, true), "hidden, nothing is laid out");
+    CHECK_MSG(registry.ctx().get<ViewportInfo>().pointerOverGame, "and the game keeps the pointer");
+    ImGui::EndFrame();
+}
+
+// HK15: an image may fill the width or the height of the game's rectangle, as a panel does, at any aspect, and the picture is stretched by the rectangle, never by
+// its coordinates: the UVs stay the authored ones.
+static void testAFillImageCoversTheGameRectangle() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto entity = registry.create();
+    auto& image = registry.emplace<UIImageComponent>(entity);
+    image.texture = 0x1234;
+    image.anchor = UIAnchor::TopLeft;
+    image.offset = glm::vec2(100.0f, 200.0f);
+    image.size = glm::vec2(64.0f, 32.0f);
+    image.uvMin = glm::vec2(0.25f, 0.125f);
+    image.uvMax = glm::vec2(0.75f, 0.875f);
+
+    const glm::vec2 wide(2560.0f, 1080.0f);
+    const DrawnBox plain = drawImageBox(registry, wide);
+    CHECK_NEAR(plain.minX, 100.0f);
+    CHECK_NEAR(plain.maxX, 164.0f);
+    CHECK_NEAR(plain.minY, 200.0f);
+    CHECK_NEAR(plain.maxY, 232.0f);
+
+    image.fillWidth = true;
+    for (const glm::vec2 screen : {glm::vec2(2560.0f, 1080.0f), glm::vec2(1440.0f, 1080.0f)}) {
+        const DrawnBox filled = drawImageBox(registry, screen);
+        CHECK_NEAR(filled.minX, 0.0f);
+        CHECK_NEAR(filled.maxX, screen.x);
+        CHECK_NEAR(filled.minY, 200.0f);   // only the width was filled
+        CHECK_NEAR(filled.maxY, 232.0f);
+        CHECK_MSG(filled.quads == 1, "one quad");
+        CHECK_NEAR(filled.minU, 0.25f);
+        CHECK_NEAR(filled.maxU, 0.75f);
+        CHECK_NEAR(filled.minV, 0.125f);
+        CHECK_NEAR(filled.maxV, 0.875f);
+    }
+
+    image.fillWidth = false;
+    image.fillHeight = true;
+    const DrawnBox tall = drawImageBox(registry, wide);
+    CHECK_NEAR(tall.minY, 0.0f);
+    CHECK_NEAR(tall.maxY, 1080.0f);
+    CHECK_NEAR(tall.minX, 100.0f);
+    CHECK_NEAR(tall.maxX, 164.0f);
+
+    // A nine-slice fills the same way, its corners the same size and the same coordinates whatever the width.
+    image.fillHeight = false;
+    image.fillWidth = true;
+    image.uvMin = glm::vec2(0.0f);
+    image.uvMax = glm::vec2(1.0f);
+    image.border = UIImageComponent::Border{8.0f, 8.0f, 8.0f, 8.0f};
+    image.textureSize = glm::vec2(64.0f, 64.0f);
+    const DrawnBox sliced = drawImageBox(registry, wide);
+    CHECK_MSG(sliced.quads == 9, "nine patches");
+    CHECK_NEAR(sliced.minX, 0.0f);
+    CHECK_NEAR(sliced.maxX, 2560.0f);
+}
+
+// HK15: what [Counts] prints as "UI element visits": how many elements the draw loops of the last Render examined. The elements are gathered by layer first, so each
+// is examined once however many layers there are (a pass over every view per layer was 3 x 3 here), and zero when the HUD is hidden or there is none.
+static void testTheDrawLoopsCountWhatTheyVisit() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const auto visits = [&registry]() {
+        frameBytes(registry, true);
+        const auto* counts = registry.ctx().find<UIDrawCounts>();
+        CHECK_MSG(counts != nullptr, "Render publishes its counts");
+        return counts != nullptr ? counts->elementVisits : 999999u;
+    };
+    CHECK_EQ(visits(), 0u);
+
+    for (int layer = 0; layer < 3; ++layer) {
+        const auto entity = registry.create();
+        registry.emplace<UIPanelComponent>(entity).offset = glm::vec2(20.0f, 100.0f * static_cast<float>(layer));
+        registry.emplace<UIOrderComponent>(entity).layer = layer;
+    }
+    const uint32_t three = visits();
+    CHECK_EQ(three, 3u);   // three elements on three layers: each once
+
+    for (auto [entity, ordering] : registry.view<UIOrderComponent>().each()) ordering.layer = 0;
+    CHECK_EQ(visits(), 3u);   // one layer: the same
+
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
+    CHECK_EQ(visits(), 0u);
+}
+
+// --- HK15: order within a layer (UIOrderComponent::z) ------------------------------------------------------------------------------------------------------
+
+// The index, in the frame's vertices, of the first one of `colour` (-1 when there is none). Later in the list is drawn over earlier.
+static int firstVertexOf(ImU32 colour) {
+    const ImDrawData* data = ImGui::GetDrawData();
+    int base = 0;
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        for (int i = 0; i < commands->VtxBuffer.Size; ++i) {
+            if (commands->VtxBuffer[i].col == colour) return base + i;
+        }
+        base += commands->VtxBuffer.Size;
+    }
+    return -1;
+}
+
+// A red panel, a blue button and a green image over one another on one layer, z as given (a z of 0 puts no UIOrderComponent at all).
+static void buildStacked(entt::registry& registry, int panelZ, int buttonZ, int imageZ) {
+    const auto put = [&registry](entt::entity entity, int z) {
+        if (z != 0) registry.emplace<UIOrderComponent>(entity).z = z;
+    };
+    const auto panel = registry.create();
+    auto& plate = registry.emplace<UIPanelComponent>(panel);
+    plate.offset = glm::vec2(100.0f, 100.0f);
+    plate.size = glm::vec2(200.0f, 100.0f);
+    plate.color = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+    plate.cornerRadius = 0.0f;
+    plate.drawTrack = false;
+    put(panel, panelZ);
+    const auto button = registry.create();
+    auto& knob = registry.emplace<UIButtonComponent>(button);
+    knob.offset = glm::vec2(100.0f, 100.0f);
+    knob.size = glm::vec2(200.0f, 100.0f);
+    knob.color = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+    knob.cornerRadius = 0.0f;
+    knob.label.clear();
+    put(button, buttonZ);
+    const auto picture = registry.create();
+    auto& image = registry.emplace<UIImageComponent>(picture);
+    image.texture = 0x1234;
+    image.offset = glm::vec2(100.0f, 100.0f);
+    image.size = glm::vec2(200.0f, 100.0f);
+    image.tint = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+    put(picture, imageZ);
+}
+
+static void testZOrdersTheDrawingWithinALayer() {
+    HeadlessImGui imgui;
+    const ImU32 red = IM_COL32(255, 0, 0, 255), blue = IM_COL32(0, 0, 255, 255), green = IM_COL32(0, 255, 0, 255);
+
+    entt::registry plain;
+    buildStacked(plain, 0, 0, 0);
+    frameBytes(plain, true);
+    frameBytes(plain, true);
+    CHECK_MSG(firstVertexOf(green) >= 0 && firstVertexOf(green) < firstVertexOf(red) && firstVertexOf(red) < firstVertexOf(blue),
+              "the control: unranked, the type order: the image, then the panel, then the button on top");
+
+    // The image on top, then the panel, then the button underneath: the reverse of the types.
+    entt::registry ranked;
+    buildStacked(ranked, 2, 1, 3);
+    frameBytes(ranked, true);
+    CHECK_MSG(firstVertexOf(blue) >= 0 && firstVertexOf(blue) < firstVertexOf(red) && firstVertexOf(red) < firstVertexOf(green),
+              "button (z 1), then panel (z 2), then image (z 3) on top");
+
+    // A negative z goes under the elements nobody ranked.
+    entt::registry under;
+    buildStacked(under, 0, -1, 0);
+    frameBytes(under, true);
+    CHECK_MSG(firstVertexOf(blue) < firstVertexOf(green) && firstVertexOf(blue) < firstVertexOf(red), "z -1 is under z 0");
+
+    // All z zero, with or without a UIOrderComponent saying so, is the picture it was: byte for byte.
+    entt::registry zeroed;
+    buildStacked(zeroed, 0, 0, 0);
+    for (const auto entity : zeroed.view<UIPanelComponent>()) zeroed.emplace<UIOrderComponent>(entity).z = 0;
+    CHECK_MSG(frameBytes(zeroed, true) == frameBytes(plain, true), "z 0 everywhere draws what no z draws");
+}
+
+// The layer still wins over z, and z stays inside its layer.
+static void testALayerIsOverEveryZOfTheLayerUnderIt() {
+    HeadlessImGui imgui;
+    const ImU32 red = IM_COL32(255, 0, 0, 255), blue = IM_COL32(0, 0, 255, 255);
+    entt::registry registry;
+    buildStacked(registry, 0, 0, 0);
+    for (const auto entity : registry.view<UIPanelComponent>()) registry.emplace<UIOrderComponent>(entity).layer = 1;
+    for (const auto entity : registry.view<UIButtonComponent>()) registry.emplace<UIOrderComponent>(entity).z = 1000;
+    frameBytes(registry, true);
+    frameBytes(registry, true);
+    CHECK_MSG(firstVertexOf(blue) < firstVertexOf(red), "a z of 1000 on layer 0 is under the panel of layer 1");
+}
+
+// The focus ring is drawn after every z of its element's layer, as it was after everything on the layer.
+static void testTheRingIsOverEveryZOfItsLayer() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    buildStacked(registry, 5, 0, 0);
+    UICanvas::UINavigationSettings settings;
+    settings.enabled = true;
+    settings.ringColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+    registry.ctx().insert_or_assign(settings);
+    UICanvas::UINavInput down;
+    down.down = true;
+    registry.ctx().insert_or_assign(down);
+    frameBytes(registry, true);
+    registry.ctx().insert_or_assign(UICanvas::UINavInput{});
+    frameBytes(registry, true);
+    const int ring = firstVertexOf(IM_COL32(255, 0, 255, 255));
+    CHECK_MSG(ring >= 0, "the premise: the button is ringed");
+    CHECK_MSG(ring > firstVertexOf(IM_COL32(255, 0, 0, 255)), "the ring is over the panel raised above the button");
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -2833,7 +3162,16 @@ static void runTests() {
     testAToggleAndASliderAreRingedToo();
     testTheRingIsDrawnOnTheLayerOfItsElementOverWhatIsBelowAndUnderWhatIsAbove();
     testTheRingIsConfinedToTheClipOfItsElement();
+
+    // HK15: a hidden HUD.
+    testAHiddenHudAddsNothingToTheFrameAndShownItIsWhatItWas();
+    testAHiddenHudLaysNothingOutBeforeTheTick();
+    testAFillImageCoversTheGameRectangle();
+    testTheDrawLoopsCountWhatTheyVisit();
+    testZOrdersTheDrawingWithinALayer();
+    testALayerIsOverEveryZOfTheLayerUnderIt();
+    testTheRingIsOverEveryZOfItsLayer();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 248)
+TEST_MAIN("test_uilayer", 300)

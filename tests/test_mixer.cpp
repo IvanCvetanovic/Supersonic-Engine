@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <limits>
 #include <memory>
@@ -2318,6 +2320,991 @@ static void testASnapshotNeverWaitsForTheMix() {
     CHECK_EQ(after.voices.size(), size_t{1});
 }
 
+// ---- WHAT THE FINAL STAGE CUTS (card HK17, step 1) ------------------------------------------------------------
+
+// A 32-bit float clip of exactly these samples: a float WAV can hold any number, NaN and infinity included.
+AudioClip floatClip(const std::vector<float>& samples, uint32_t rate = 48000) {
+    AudioClip clip;
+    clip.channels = 1;
+    clip.sampleRate = rate;
+    clip.bitsPerSample = 32;
+    clip.pcm.resize(samples.size() * sizeof(float));
+    std::memcpy(clip.pcm.data(), samples.data(), clip.pcm.size());
+    return clip;
+}
+
+static void testTheOversTheFinalStageCutsAreCounted() {
+    constexpr size_t N = 1000;
+    const AudioClip clip = constantClip(N, 0.6f);
+    // The sum of three, computed here: the 16-bit sample the clip holds, added in id order into a buffer of zeros.
+    const float v = static_cast<float>(static_cast<int16_t>(0.6f * 32767.0f)) / 32768.0f;
+    const float sum = ((0.0f + v) + v) + v;
+
+    AudioMixer mixer(48000, 1);
+    for (int i = 0; i < 3; ++i) mixer.Add(clip, true, 1.0f, 1.0f);
+    CHECK_MSG(mixer.Stats().clippedSamples == 0 && mixer.Stats().peakBeforeClamp == 0.0f, "nothing is counted before anything is mixed");
+    const std::vector<float> out = render(mixer, N, {256, 1, 37}, 1);
+    const AudioStats stats = mixer.Stats();
+    CHECK_EQ(stats.clippedSamples, uint64_t{N});
+    CHECK_MSG(stats.peakBeforeClamp == sum, "the largest |sum| seen, got " + std::to_string(stats.peakBeforeClamp) + " want " + std::to_string(sum));
+    CHECK_EQ(stats.nanSamples, uint64_t{0});
+    CHECK_MSG(out[0] == 1.0f && out[N - 1] == 1.0f, "and what is heard is the cut, as before");
+
+    // It is a count since the mixer was made: a second stretch adds to it, and voices ending takes nothing back.
+    render(mixer, 100, {64}, 1);
+    CHECK_EQ(mixer.Stats().clippedSamples, uint64_t{N + 100});
+
+    // Both channels of a stereo frame count: each side is past full scale.
+    AudioMixer stereo(48000, 2);
+    for (int i = 0; i < 3; ++i) {
+        AudioPlayParams params;
+        params.loop = true;
+        params.pan = -1.0f;   // the left side only, at full gain: the right is silent
+        stereo.Add(clip, params);
+    }
+    render(stereo, 100, {100}, 2);
+    CHECK_EQ(stereo.Stats().clippedSamples, uint64_t{100});
+}
+
+static void testExactlyFullScaleIsNotAnOverAndNotANumberIsCountedApart() {
+    const AudioClip half = floatClip({0.5f, 0.5f, 0.5f, 0.5f});
+    AudioMixer mixer(48000, 1);
+    mixer.Add(half, false, 1.0f, 1.0f);
+    mixer.Add(half, false, 1.0f, 1.0f);
+    render(mixer, 4, {4}, 1);
+    CHECK_MSG(mixer.Stats().clippedSamples == 0, "a sum of exactly 1.0 is not cut, so it is not an over");
+    CHECK_MSG(mixer.Stats().peakBeforeClamp == 1.0f, "and is the peak");
+
+    // The interpolator reads the frame after even at a step of exactly 1.0, so a NaN (and an infinity, whose difference times
+    // zero is a NaN) spreads to the frame before it: each kind of sample gets a clip of its own.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const AudioClip broken = floatClip({nan, nan, nan});
+    const AudioClip over = floatClip({-1.5f, -1.5f});
+    AudioMixer counted(48000, 1);
+    counted.Add(broken, false, 1.0f, 1.0f);
+    render(counted, 3, {3}, 1);
+    CHECK_EQ(counted.Stats().nanSamples, uint64_t{3});
+    CHECK_MSG(counted.Stats().clippedSamples == 0 && counted.Stats().peakBeforeClamp == 0.0f, "a NaN is neither an over nor a peak");
+    counted.Add(over, false, 1.0f, 1.0f);
+    render(counted, 2, {2}, 1);
+    CHECK_EQ(counted.Stats().clippedSamples, uint64_t{2});
+    CHECK_MSG(counted.Stats().peakBeforeClamp == 1.5f && counted.Stats().nanSamples == 3, "the size of a negative over is its magnitude");
+
+    // The sum can overflow to infinity even though no sample is one: that is an over, and the largest number there is.
+    const AudioClip huge = floatClip({3e38f, 3e38f});
+    AudioMixer overflowing(48000, 1);
+    overflowing.Add(huge, false, 1.0f, 1.0f);
+    overflowing.Add(huge, false, 1.0f, 1.0f);
+    render(overflowing, 2, {2}, 1);
+    CHECK_EQ(overflowing.Stats().clippedSamples, uint64_t{2});
+    CHECK(overflowing.Stats().peakBeforeClamp == inf);
+    CHECK_EQ(overflowing.Stats().nanSamples, uint64_t{0});
+}
+
+// ---- DUCKING (card HK17, step 2) ------------------------------------------------------------------------------
+//
+// Music at 0.5 in the Music group and speech at 0.2 in the Voice group, both constant float clips on a MONO mixer (so no pan), with every
+// group gain 1: a frame is 0.5 * duck(frame) + 0.2 while the speech sounds, where duck is computed HERE as a straight line. The rule:
+// depth 0.35, attack 480 frames, hold 960, release 1920.
+
+constexpr float kMusic = 0.5f;
+constexpr float kSpeech = 0.2f;
+constexpr float kDepth = 0.35f;
+constexpr uint32_t kAttack = 480, kHold = 960, kRelease = 1920;
+
+AudioDuckRule musicUnderVoice() {
+    AudioDuckRule rule;
+    rule.sidechain = AudioGroups::Voice;
+    rule.target = AudioGroups::Music;
+    rule.gain = kDepth;
+    rule.attackSeconds = 0.01f;    // 480 frames at 48 kHz
+    rule.holdSeconds = 0.02f;      // 960
+    rule.releaseSeconds = 0.04f;   // 1920
+    return rule;
+}
+
+AudioPlayParams inGroup(uint8_t group, bool loop = false, float volume = 1.0f) {
+    AudioPlayParams params;
+    params.group = group;
+    params.loop = loop;
+    params.volume = volume;
+    return params;
+}
+
+// A straight line from `from` to `to` over `length` frames, `frame` frames in.
+float line(float from, float to, uint32_t frame, uint32_t length) {
+    return frame >= length ? to : from + (to - from) * (static_cast<float>(frame) / static_cast<float>(length));
+}
+
+const AudioClip& musicClip() {
+    static const AudioClip clip = floatClip(std::vector<float>(100000, kMusic));
+    return clip;
+}
+const AudioClip& speechClip(size_t frames) {
+    static std::map<size_t, AudioClip> clips;
+    auto it = clips.find(frames);
+    if (it == clips.end()) it = clips.emplace(frames, floatClip(std::vector<float>(frames, kSpeech))).first;
+    return it->second;
+}
+
+// Renders `frames` more into `out` (mono), in the blocks given, cycled; the last block is cut to fit, so every call ends on a block boundary.
+void renderOnto(AudioMixer& mixer, std::vector<float>& out, size_t frames, const std::vector<size_t>& blocks) {
+    const std::vector<float> more = render(mixer, frames, blocks, 1);
+    out.insert(out.end(), more.begin(), more.end());
+}
+
+// The speech line of 2000 frames starting at frame 4096, then silence: the whole timeline, segment by segment, so that the moments the
+// decisions are made at (the line's start, its end, the hold's end) are block boundaries in every split.
+std::vector<float> speechOverMusic(const std::vector<size_t>& blocks) {
+    AudioMixer mixer(48000, 1);
+    CHECK(mixer.SetDuck(0, musicUnderVoice()));
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 4096, blocks);
+    mixer.Add(speechClip(2000), inGroup(AudioGroups::Voice));
+    renderOnto(mixer, out, 2000, blocks);
+    renderOnto(mixer, out, kHold, blocks);
+    renderOnto(mixer, out, kRelease + 1000, blocks);
+    return out;
+}
+
+static void testTheMusicStepsBackForSpeechAndReturns() {
+    const std::vector<float> out = speechOverMusic({1024});
+    float worst = 0.0f;
+    size_t wrongAt = 0;
+    for (size_t f = 0; f < out.size(); ++f) {
+        float want = kMusic;
+        if (f >= 4096 && f < 6096) want = kMusic * line(1.0f, kDepth, static_cast<uint32_t>(f - 4096), kAttack) + kSpeech;
+        else if (f >= 6096 && f < 6096 + kHold) want = kMusic * kDepth;
+        else if (f >= 6096 + kHold) want = kMusic * line(kDepth, 1.0f, static_cast<uint32_t>(f - 6096 - kHold), kRelease);
+        const float error = std::abs(out[f] - want);
+        if (error > worst) { worst = error; wrongAt = f; }
+    }
+    CHECK_MSG(worst <= 1e-6f, "the duck, hold and release follow the formula: worst " + std::to_string(worst) + " at frame " + std::to_string(wrongAt));
+    for (const std::vector<size_t>& blocks : {std::vector<size_t>{1}, std::vector<size_t>{4096}, std::vector<size_t>{333, 7, 64}}) {
+        CHECK_MSG(sameBits(speechOverMusic(blocks), out), "the same bits whatever the blocks, first block " + std::to_string(blocks[0]));
+    }
+}
+
+// A voice can only enter the mixer between blocks (Add waits for the block being mixed), so a sidechain that starts at once ducks from its own
+// first frame. A DELAYED one is seen by the block its first frame falls in: ducked from that block's start, up to a block early and never late.
+static void testADelayedSpeechLineDucksNoLaterThanItsFirstFrame() {
+    const auto run = [](size_t block) {
+        AudioMixer mixer(48000, 1);
+        mixer.SetDuck(0, musicUnderVoice());
+        mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+        AudioPlayParams speech = inGroup(AudioGroups::Voice);
+        speech.startDelaySeconds = 1000.0f / 48000.0f;
+        mixer.Add(speechClip(4000), speech);
+        return render(mixer, 3000, {block}, 1);
+    };
+    const std::vector<float> exact = run(1);
+    CHECK_MSG(exact[999] == kMusic, "frame by frame, nothing is ducked before the speech");
+    CHECK_MSG(std::abs(exact[1000] - (kMusic + kSpeech)) <= 1e-6f, "the duck starts on the speech's first frame (at its ramp's start)");
+    CHECK_MSG(std::abs(exact[1480] - (kMusic * kDepth + kSpeech)) <= 1e-6f, "and is at its depth 480 frames later");
+    const std::vector<float> wide = run(4096);
+    CHECK_MSG(std::abs(wide[500] - kMusic * line(1.0f, kDepth, 500, kAttack)) <= 1e-6f, "in one block the duck starts at the block's start, before the speech");
+    CHECK_MSG(std::abs(wide[1000] - (kMusic * kDepth + kSpeech)) <= 1e-6f, "and is never late");
+    const std::vector<float> odd = run(300);
+    // The block [900, 1200) holds frame 1000: the duck starts at 900.
+    CHECK_MSG(odd[899] == kMusic && std::abs(odd[1000] - (kMusic * line(1.0f, kDepth, 100, kAttack) + kSpeech)) <= 1e-6f,
+              "in blocks of 300 it starts at the block's start, 900");
+}
+
+// The release is decided at a block start too: a line that ends inside a block is held from the next block start on.
+static void testTheHoldIsCountedFromTheNextBlockStart() {
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, musicUnderVoice());
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(1500), inGroup(AudioGroups::Voice));
+    const std::vector<float> out = render(mixer, 8000, {1000}, 1);
+    // The line ends at frame 1500; the next block start is 2000, so the release begins at the first block start >= 2000 + 960, 3000.
+    CHECK_MSG(out[2999] == kMusic * kDepth, "held until the block at 3000");
+    CHECK_MSG(out[3001] > kMusic * kDepth, "and releasing from there");
+}
+
+static void testTwoLinesInsideTheHoldNeverLetTheMusicRise() {
+    AudioMixer mixer(48000, 1);
+    AudioDuckRule rule = musicUnderVoice();
+    rule.holdSeconds = 0.3f;   // 14400 frames
+    mixer.SetDuck(0, rule);
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(4000), inGroup(AudioGroups::Voice));
+    AudioPlayParams second = inGroup(AudioGroups::Voice);
+    second.startDelaySeconds = (4000.0f + 4800.0f) / 48000.0f;   // 100 ms of silence between the two
+    mixer.Add(speechClip(4000), second);
+    const std::vector<float> out = render(mixer, 12800, {512}, 1);
+    bool rose = false;
+    for (size_t f = kAttack; f < 12800; ++f) {
+        const bool speaking = f < 4000 || f >= 8800;
+        if (std::abs(out[f] - (kMusic * kDepth + (speaking ? kSpeech : 0.0f))) > 1e-6f) rose = true;
+    }
+    CHECK_MSG(!rose, "the music stays down from the first line's attack to the end of the second, silence between included");
+}
+
+static void testAPausedOrAbsentSidechainDoesNotDuck() {
+    // Pausing the sidechain's group releases the duck, and resuming ducks again.
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, musicUnderVoice());
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    const AudioMixer::VoiceId speech = mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {100});
+    CHECK(std::abs(out.back() - (kMusic * kDepth + kSpeech)) <= 1e-6f);
+    mixer.SetGroupPaused(AudioGroups::Voice, true, 0.0f);
+    renderOnto(mixer, out, 4000, {100});
+    CHECK_MSG(out.back() == kMusic, "after the hold and the release the music is back, got " + std::to_string(out.back()));
+    mixer.SetGroupPaused(AudioGroups::Voice, false, 0.0f);
+    renderOnto(mixer, out, 1000, {100});
+    CHECK(std::abs(out.back() - (kMusic * kDepth + kSpeech)) <= 1e-6f);
+    // The voice's own pause does the same, and so does Master's group pause (which freezes everything).
+    mixer.Pause(speech);
+    renderOnto(mixer, out, 4000, {100});
+    CHECK_MSG(out.back() == kMusic, "a paused voice is not sounding");
+    mixer.Resume(speech);
+    renderOnto(mixer, out, 1000, {100});
+    CHECK(std::abs(out.back() - (kMusic * kDepth + kSpeech)) <= 1e-6f);
+
+    // A voice at volume 0, or a hair above, is not speech; one that is faded up from silence is from its first block; a voice in a muted
+    // group is not heard, so it does not duck either.
+    const auto musicWith = [](const std::function<void(AudioMixer&)>& add, size_t frames = 1000) {
+        AudioMixer m(48000, 1);
+        m.SetDuck(0, musicUnderVoice());
+        m.Add(musicClip(), inGroup(AudioGroups::Music, true));
+        add(m);
+        return render(m, frames, {100}, 1).back();
+    };
+    CHECK_MSG(musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0f)); }) == kMusic, "a silent voice does not duck");
+    CHECK_MSG(musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0005f)); }) < kMusic + 0.001f &&
+                  musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0005f)); }) > kMusic,
+              "nor does one at 0.0005: only its own 0.0001 is added");
+    CHECK_MSG(musicWith([](AudioMixer& m) { m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.002f)); }) < kMusic * 0.5f, "one at 0.002 does");
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  const AudioMixer::VoiceId v = m.Add(speechClip(5000), inGroup(AudioGroups::Voice, false, 0.0f));
+                  m.FadeTo(v, 1.0f, 1.0f);
+              }) < kMusic * 0.5f, "a line fading in from silence ducks while it fades");
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  const AudioMixer::VoiceId v = m.Add(speechClip(5000), inGroup(AudioGroups::Voice));
+                  m.StopWithFade(v, 1.0f);
+              }) < kMusic * 0.5f + kSpeech, "a line fading out still ducks");
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  m.SetGroupGain(AudioGroups::Voice, 0.0f);
+                  m.Add(speechClip(5000), inGroup(AudioGroups::Voice));
+              }) == kMusic, "a muted group's voices do not duck");
+
+    // Silenced by the voice cap: a held loop is not sounding.
+    CHECK_MSG(musicWith([](AudioMixer& m) {
+                  m.SetMaxVoices(1);
+                  AudioPlayParams quiet = inGroup(AudioGroups::Voice, true);
+                  quiet.priority = 10;
+                  m.Add(speechClip(5000), quiet);
+              }) == kMusic, "a voice the cap holds silent does not duck");
+    // Taken by the cap: a one-shot fading out under its replacement is not there.
+    AudioMixer capped(48000, 1);
+    capped.SetMaxVoices(2);
+    capped.SetDuck(0, musicUnderVoice());
+    capped.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    AudioPlayParams low = inGroup(AudioGroups::Voice);
+    low.priority = 10;
+    capped.Add(speechClip(50000), low);
+    render(capped, 1000, {100}, 1);
+    AudioPlayParams loud = inGroup(AudioGroups::Sfx, false, 0.001f);
+    loud.priority = 250;
+    capped.Add(speechClip(5000), loud);
+    std::vector<float> after;
+    renderOnto(capped, after, 4000, {100});
+    CHECK_MSG(std::abs(after.back() - (kMusic + kSpeech * 0.001f)) <= 1e-6f, "a taken line releases the duck, got " + std::to_string(after.back()));
+}
+
+static void testADuckIsItsOwnFactorAndTheGroupGainStaysTheGames() {
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, musicUnderVoice());
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {100});
+    mixer.SetGroupGain(AudioGroups::Music, 0.5f);
+    renderOnto(mixer, out, 1000, {100});
+    CHECK_MSG(std::abs(out.back() - (kMusic * 0.5f * kDepth + kSpeech)) <= 1e-6f, "the game's gain and the duck multiply");
+    CHECK_MSG(mixer.GroupGain(AudioGroups::Music) == 0.5f, "and GetGroupGain answers the game's own number, never the ducked one");
+
+    // A rule over Master turns everything down, the sidechain itself included.
+    AudioMixer master(48000, 1);
+    AudioDuckRule all = musicUnderVoice();
+    all.target = AudioGroups::Master;
+    master.SetDuck(3, all);
+    master.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    master.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    CHECK(std::abs(render(master, 1000, {100}, 1).back() - (kMusic + kSpeech) * kDepth) <= 1e-6f);
+}
+
+static void testTwoRulesOnOneTargetTakeTheDeeper() {
+    AudioDuckRule shallow = musicUnderVoice();
+    shallow.gain = 0.5f;
+    shallow.releaseSeconds = 0.04f;   // 1920
+    AudioDuckRule deep = musicUnderVoice();
+    deep.sidechain = AudioGroups::Ui;
+    deep.gain = 0.2f;
+    deep.attackSeconds = 0.005f;      // 240
+    deep.releaseSeconds = 0.01f;      // 480
+    AudioMixer mixer(48000, 1);
+    mixer.SetDuck(0, shallow);
+    mixer.SetDuck(1, deep);
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    const AudioMixer::VoiceId talk = mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    // Blocks of 40, so that every moment a decision is made at (and the hold's end) is a block start.
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {40});
+    CHECK(std::abs(out.back() - (kMusic * 0.5f + kSpeech)) <= 1e-6f);
+    const AudioMixer::VoiceId click = mixer.Add(speechClip(50000), inGroup(AudioGroups::Ui, true, 0.0005f * 10.0f));
+    renderOnto(mixer, out, 1000, {40});
+    const float ui = kSpeech * 0.005f;
+    CHECK_MSG(std::abs(out[1000 + 120] - (kMusic * line(0.5f, 0.2f, 120, 240) + kSpeech + ui)) <= 1e-6f, "the deeper rule's own attack");
+    CHECK(std::abs(out.back() - (kMusic * 0.2f + kSpeech + ui)) <= 1e-6f);
+    mixer.Remove(click);
+    renderOnto(mixer, out, 2000, {40});
+    // The click's rule holds 960, then releases over ITS 480 up to the other rule's depth, and stops there.
+    CHECK_MSG(std::abs(out[2000 + 960 + 240] - (kMusic * line(0.2f, 0.5f, 240, 480) + kSpeech)) <= 1e-6f, "released by the rule that had ducked it that far");
+    CHECK(std::abs(out.back() - (kMusic * 0.5f + kSpeech)) <= 1e-6f);
+    mixer.Remove(talk);
+    renderOnto(mixer, out, 3000, {40});
+    CHECK_MSG(std::abs(out[4000 + 960 + 960] - kMusic * line(0.5f, 1.0f, 960, 1920)) <= 1e-6f, "and the other releases over its own time");
+    CHECK(out.back() == kMusic);
+
+    // Which slot holds the deeper rule does not matter.
+    AudioMixer swapped(48000, 1);
+    swapped.SetDuck(0, deep);
+    swapped.SetDuck(1, shallow);
+    swapped.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    swapped.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    swapped.Add(speechClip(50000), inGroup(AudioGroups::Ui, true, 0.0005f * 10.0f));
+    CHECK(std::abs(render(swapped, 1000, {40}, 1).back() - (kMusic * 0.2f + kSpeech + ui)) <= 1e-6f);
+}
+
+static void testClearingARuleReleasesItAndGettersAnswerWhatWasSet() {
+    AudioMixer mixer(48000, 1);
+    CHECK_MSG(!mixer.GetDuck(0).has_value(), "no rule is set on a new mixer");
+    CHECK(mixer.SetDuck(1, musicUnderVoice()));
+    const std::optional<AudioDuckRule> read = mixer.GetDuck(1);
+    CHECK(read.has_value() && read->sidechain == AudioGroups::Voice && read->target == AudioGroups::Music && read->gain == kDepth &&
+          read->attackSeconds == 0.01f && read->holdSeconds == 0.02f && read->releaseSeconds == 0.04f);
+    AudioDuckRule odd = musicUnderVoice();
+    odd.gain = 3.0f;
+    odd.attackSeconds = -1.0f;
+    odd.holdSeconds = std::nanf("");
+    CHECK(mixer.SetDuck(2, odd));
+    CHECK_MSG(mixer.GetDuck(2)->gain == 1.0f && mixer.GetDuck(2)->attackSeconds == 0.0f && mixer.GetDuck(2)->holdSeconds == 0.0f,
+              "the gain is clamped to [0, 1], a negative or NaN time is 0");
+    AudioDuckRule bad = musicUnderVoice();
+    bad.gain = std::nanf("");
+    CHECK_MSG(!mixer.SetDuck(1, bad) && mixer.GetDuck(1)->gain == kDepth, "a NaN gain changes nothing");
+    bad = musicUnderVoice();
+    bad.sidechain = 16;
+    CHECK(!mixer.SetDuck(1, bad));
+    bad = musicUnderVoice();
+    bad.target = 16;
+    CHECK(!mixer.SetDuck(1, bad));
+    CHECK(!mixer.SetDuck(AudioDuckLimits::kRules, musicUnderVoice()));
+    CHECK(!mixer.GetDuck(AudioDuckLimits::kRules).has_value());
+    mixer.ClearDuck(AudioDuckLimits::kRules);   // nothing
+    mixer.ClearDuck(2);
+    CHECK(!mixer.GetDuck(2).has_value() && mixer.GetDuck(1).has_value());
+
+    mixer.Add(musicClip(), inGroup(AudioGroups::Music, true));
+    mixer.Add(speechClip(50000), inGroup(AudioGroups::Voice, true));
+    std::vector<float> out;
+    renderOnto(mixer, out, 1000, {100});
+    mixer.ClearDuck(1);
+    renderOnto(mixer, out, 2500, {100});
+    CHECK_MSG(std::abs(out[1000 + 960] - (kMusic * line(kDepth, 1.0f, 960, kRelease) + kSpeech)) <= 1e-6f, "a cleared rule releases over its release");
+    CHECK(std::abs(out.back() - (kMusic + kSpeech)) <= 1e-6f);
+
+    // A rule that is moved to another sidechain while it holds the music down does not hold it for the old one's sake.
+    CHECK(mixer.SetDuck(1, musicUnderVoice()));
+    renderOnto(mixer, out, 1000, {100});
+    AudioDuckRule elsewhere = musicUnderVoice();
+    elsewhere.sidechain = AudioGroups::Ambient;   // nothing sounds in it
+    CHECK(mixer.SetDuck(1, elsewhere));
+    const size_t moved = out.size();
+    renderOnto(mixer, out, 2500, {100});
+    CHECK_MSG(out[moved + 100] > kMusic * kDepth + kSpeech + 1e-4f, "it releases at once, no hold: " + std::to_string(out[moved + 100]));
+}
+
+// The ducked voice keeps its place: a duck to nothing is silence, not a stop.
+static void testAVoiceDuckedToNothingKeepsItsPlace() {
+    const AudioClip saw = sawClip16(100000);
+    const auto run = [&](bool ducking) {
+        AudioMixer mixer(48000, 1);
+        AudioDuckRule rule = musicUnderVoice();
+        rule.gain = 0.0f;
+        if (ducking) mixer.SetDuck(0, rule);
+        mixer.Add(saw, inGroup(AudioGroups::Music, true));
+        mixer.Add(speechClip(2000), inGroup(AudioGroups::Voice, false, 0.002f));
+        return render(mixer, 8000, {256}, 1);
+    };
+    const std::vector<float> ducked = run(true);
+    const std::vector<float> plain = run(false);
+    CHECK_MSG(ducked[1500] != plain[1500] && std::abs(ducked[1500]) < 0.001f, "silent while ducked");
+    bool sameAfter = true;
+    for (size_t f = 2000 + 256 + kHold + kRelease; f < 8000; ++f) sameAfter = sameAfter && ducked[f] == plain[f];
+    CHECK_MSG(sameAfter, "and after the release it is exactly where it would have been");
+}
+
+// With no rule, and with a rule that no voice ever meets, every sample is what it was.
+static void testARuleNobodyMeetsChangesNoBit() {
+    const AudioClip saw = sawClip16(3000, 2);
+    const auto run = [&](int which) {
+        AudioMixer mixer(48000, 2);
+        if (which == 1) mixer.SetDuck(0, musicUnderVoice());
+        if (which == 2) { mixer.SetDuck(0, musicUnderVoice()); mixer.ClearDuck(0); }
+        mixer.Add(saw, true, 0.7f, 1.3f);
+        AudioPlayParams music = inGroup(AudioGroups::Music, true, 0.4f);
+        music.pan = 0.3f;
+        mixer.Add(saw, music);
+        std::vector<float> out = render(mixer, 4096, {100, 333});
+        mixer.SetGroupGain(AudioGroups::Music, 0.25f);
+        const std::vector<float> more = render(mixer, 1000, {64});
+        out.insert(out.end(), more.begin(), more.end());
+        return out;
+    };
+    const std::vector<float> none = run(0);
+    CHECK(sameBits(run(1), none));
+    CHECK(sameBits(run(2), none));
+}
+
+// ---- THE LIMITER (card HK17, step 3) --------------------------------------------------------------------------
+//
+// Off by default. On, one gain for every channel of a frame drops at once to what keeps the frame at the ceiling and comes back by 1/release
+// frames a frame: a float advanced frame by frame, so no block size enters it. The clamp stays behind it.
+
+AudioLimiterSettings limiterOn(float ceiling = 1.0f, float releaseSeconds = 0.05f) {
+    AudioLimiterSettings settings;
+    settings.enabled = true;
+    settings.ceiling = ceiling;
+    settings.releaseSeconds = releaseSeconds;
+    return settings;
+}
+
+// Frames of samples `a` then frames of samples `b`, as one mono float clip.
+AudioClip twoLevels(size_t first, float a, size_t second, float b) {
+    std::vector<float> samples(first, a);
+    samples.insert(samples.end(), second, b);
+    return floatClip(samples);
+}
+
+static void testADisabledOrIdleLimiterChangesNoBit() {
+    const AudioClip saw = sawClip16(3000, 2);
+    const AudioClip loud = constantClip(500, 0.9f);
+    const auto run = [&](int which) {
+        AudioMixer mixer(48000, 2);
+        if (which == 1) CHECK(mixer.SetLimiter(AudioLimiterSettings{}));   // the default: off
+        if (which == 2) CHECK(mixer.SetLimiter(limiterOn()));
+        mixer.Add(saw, true, 0.6f, 1.1f);
+        if (which != 2) { mixer.Add(loud, false, 1.0f, 1.0f); mixer.Add(loud, false, 1.0f, 1.0f); mixer.Add(loud, false, 1.0f, 1.0f); }
+        return render(mixer, 4096, {100, 333});
+    };
+    CHECK_MSG(sameBits(run(1), run(0)), "a disabled limiter is the hard clip, sample for sample");
+    // Under the ceiling an enabled limiter never leaves a gain of exactly 1.0.
+    AudioMixer plain(48000, 2);
+    AudioMixer limited(48000, 2);
+    limited.SetLimiter(limiterOn());
+    plain.Add(saw, true, 0.6f, 1.1f);
+    limited.Add(saw, true, 0.6f, 1.1f);
+    CHECK(sameBits(render(plain, 4096, {100, 333}), render(limited, 4096, {1024})));
+    CHECK(limited.Stats().limitedFrames == 0 && limited.Stats().maxReductionDb == 0.0f);
+    CHECK_MSG(plain.Stats().limitedFrames == 0 && plain.Stats().maxReductionDb == 0.0f, "nothing is counted without it");
+}
+
+static void testTheLimiterHoldsOversAtTheCeilingAndCountsThem() {
+    constexpr size_t N = 1000;
+    const AudioClip clip = constantClip(N, 0.6f);
+    const float v = static_cast<float>(static_cast<int16_t>(0.6f * 32767.0f)) / 32768.0f;
+    const float sum = ((0.0f + v) + v) + v;
+
+    AudioMixer mixer(48000, 1);
+    mixer.SetLimiter(limiterOn());
+    for (int i = 0; i < 3; ++i) mixer.Add(clip, true, 1.0f, 1.0f);
+    const std::vector<float> out = render(mixer, N, {256, 1, 37}, 1);
+    bool within = true;
+    for (const float x : out) within = within && x <= 1.0f && x >= 1.0f - 1e-6f;
+    CHECK_MSG(within, "every over comes out at the ceiling and none above it");
+    const AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.clippedSamples == 0, "nothing is left for the clamp to cut");
+    CHECK_EQ(stats.limitedFrames, uint64_t{N});
+    CHECK_MSG(std::abs(stats.maxReductionDb - 20.0f * std::log10(sum)) < 1e-3f, "the deepest reduction, in dB: " + std::to_string(stats.maxReductionDb));
+
+    // A lower ceiling, against NaNs and sums that overflow: finite, never past the ceiling, and counted apart.
+    const AudioClip huge = floatClip({3e38f, 3e38f, 3e38f, 0.25f, 0.25f});
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const AudioClip broken = floatClip({nan, 0.25f, 0.25f, 0.25f, 0.25f});
+    AudioMixer low(48000, 1);
+    low.SetLimiter(limiterOn(0.5f));
+    low.Add(huge, false, 1.0f, 1.0f);
+    low.Add(huge, false, 1.0f, 1.0f);
+    low.Add(broken, false, 1.0f, 1.0f);
+    const std::vector<float> wild = render(low, 5, {5}, 1);
+    bool bounded = true;
+    for (const float x : wild) bounded = bounded && std::isfinite(x) && std::abs(x) <= 0.5f;
+    CHECK_MSG(bounded, "no sample exceeds the ceiling, whatever went in");
+    // Frame 0 sums to inf + NaN, a NaN; frames 1 and 2 to inf.
+    CHECK_MSG(low.Stats().nanSamples == 1 && low.Stats().clippedSamples == 2, "each is counted once: " + std::to_string(low.Stats().nanSamples) + " NaN, " +
+                                                                               std::to_string(low.Stats().clippedSamples) + " cut");
+    CHECK_MSG(wild[3] != 0.0f, "and the mix is heard again after an infinity: it is not left at a gain of zero");
+
+    // The clip that is half a level over in one channel turns the other down by the same gain.
+    AudioMixer stereo(48000, 2);
+    stereo.SetLimiter(limiterOn());
+    AudioPlayParams left;
+    left.pan = -1.0f;
+    AudioPlayParams right;
+    right.pan = 1.0f;
+    const AudioClip two = floatClip(std::vector<float>(100, 2.0f));
+    const AudioClip quarter = floatClip(std::vector<float>(100, 0.25f));
+    stereo.Add(two, left);
+    stereo.Add(quarter, right);
+    const std::vector<float> both = render(stereo, 100, {100}, 2);
+    CHECK_MSG(std::abs(both[100] - 1.0f) <= 1e-6f && std::abs(both[101] - 0.125f) <= 1e-6f, "one gain for both channels");
+
+    // And the same the other way round: it is the loudest channel of the frame, not the first.
+    AudioMixer mirrored(48000, 2);
+    mirrored.SetLimiter(limiterOn());
+    mirrored.Add(quarter, left);
+    mirrored.Add(two, right);
+    const std::vector<float> swappedSides = render(mirrored, 100, {100}, 2);
+    CHECK(std::abs(swappedSides[100] - 0.125f) <= 1e-6f && std::abs(swappedSides[101] - 1.0f) <= 1e-6f);
+}
+
+// The gain comes back by exactly 1/release frames a frame: 1024 frames of release, a dip to 0.5, so exactly 512 frames to 1.0.
+static void testTheReleaseEndsAtExactlyOne() {
+    const AudioClip clip = twoLevels(100, 2.0f, 2000, 0.25f);
+    const auto run = [&](const std::vector<size_t>& blocks) {
+        AudioMixer mixer(48000, 1);
+        mixer.SetLimiter(limiterOn(1.0f, 1024.0f / 48000.0f));
+        mixer.Add(clip, false, 1.0f, 1.0f);
+        std::vector<float> out = render(mixer, 2100, blocks, 1);
+        CHECK_EQ(mixer.Stats().limitedFrames, uint64_t{100 + 511});
+        CHECK(std::abs(mixer.Stats().maxReductionDb - 20.0f * std::log10(2.0f)) < 1e-4f);
+        return out;
+    };
+    const std::vector<float> out = run({1000});
+    CHECK(out[0] == 1.0f && out[99] == 1.0f);
+    CHECK_MSG(out[100] == 0.25f * (0.5f + 1.0f / 1024.0f), "the first frame after the over has recovered one step");
+    CHECK_MSG(out[610] == 0.25f * (1.0f - 1.0f / 1024.0f), "one step short after 511");
+    CHECK_MSG(out[611] == 0.25f && out[2099] == 0.25f, "and exactly 1.0 from the 512th on");
+    CHECK(sameBits(run({1}), out));
+    CHECK(sameBits(run({4096}), out));
+    CHECK(sameBits(run({7, 333}), out));
+}
+
+// The release runs on through silence, to the same frame whatever the blocks, so no later voice meets a gain left over.
+static void testTheReleaseRunsOnWhenTheVoicesHaveEnded() {
+    const AudioClip over = floatClip(std::vector<float>(100, 2.0f));
+    const AudioClip quiet = floatClip(std::vector<float>(100, 0.25f));
+    const auto run = [&](const std::vector<size_t>& blocks) {
+        AudioMixer mixer(48000, 1);
+        mixer.SetLimiter(limiterOn(1.0f, 1024.0f / 48000.0f));
+        const AudioMixer::VoiceId loud = mixer.Add(over, false, 1.0f, 1.0f);
+        std::vector<float> out;
+        renderOnto(mixer, out, 100, blocks);
+        mixer.Remove(loud);   // the engine reaps a finished voice; the mixer holds none now
+        renderOnto(mixer, out, 400, blocks);
+        mixer.Add(quiet, false, 1.0f, 1.0f);
+        renderOnto(mixer, out, 100, blocks);
+        return out;
+    };
+    const std::vector<float> out = run({64});
+    // 0.5 + (400 + 1) steps at the first frame of the quiet voice.
+    CHECK_MSG(out[500] == 0.25f * (0.5f + 401.0f / 1024.0f), "400 silent frames recovered 400 steps, got " + std::to_string(out[500]));
+    CHECK(sameBits(run({1}), out));
+    CHECK(sameBits(run({1000}), out));
+    CHECK(sameBits(run({33}), out));
+}
+
+// The shape of the over: the hard clip flattens a sine at 1.8 for a third of every half-cycle. The limiter flattens the FIRST rising flank
+// (the gain drops as fast as the signal grows, and there is no look-ahead to drop it sooner) and then only the last frames to each peak.
+static void testTheLimiterKeepsTheShapeAHardClipFlattens() {
+    std::vector<float> sine(4800);
+    for (size_t i = 0; i < sine.size(); ++i) sine[i] = 1.8f * static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * 1000.0 * static_cast<double>(i) / 48000.0));
+    const AudioClip clip = floatClip(sine);
+    const auto longestRun = [](const std::vector<float>& out, size_t from, size_t to) {
+        size_t longest = 0, run = 0;
+        for (size_t i = from; i < to; ++i) {
+            run = std::abs(out[i]) >= 1.0f - 1e-6f ? run + 1 : 0;
+            longest = std::max(longest, run);
+        }
+        return longest;
+    };
+    AudioMixer hard(48000, 1);
+    hard.Add(clip, false, 1.0f, 1.0f);
+    const std::vector<float> clipped = render(hard, 4800, {512}, 1);
+    AudioMixer soft(48000, 1);
+    soft.SetLimiter(limiterOn());
+    soft.Add(clip, false, 1.0f, 1.0f);
+    const std::vector<float> limited = render(soft, 4800, {512}, 1);
+    CHECK_MSG(longestRun(clipped, 0, 4800) >= 14, "the hard clip's flat tops, " + std::to_string(longestRun(clipped, 0, 4800)) + " frames");
+    CHECK_MSG(longestRun(limited, 24, 4800) <= 3, "after the first peak the limiter's are a few frames, " + std::to_string(longestRun(limited, 24, 4800)));
+    CHECK_MSG(longestRun(limited, 0, 24) >= 5, "the first rising flank is flat, as an instant attack makes it: " + std::to_string(longestRun(limited, 0, 24)));
+}
+
+static void testTheLimiterCanBeSwitchedOffWhileItIsTurningDown() {
+    const AudioClip clip = twoLevels(100, 2.0f, 2000, 0.25f);
+    AudioMixer mixer(48000, 1);
+    mixer.SetLimiter(limiterOn(1.0f, 1024.0f / 48000.0f));
+    mixer.Add(clip, false, 1.0f, 1.0f);
+    std::vector<float> out;
+    renderOnto(mixer, out, 300, {100});   // 200 steps into the release
+    AudioLimiterSettings off = limiterOn(1.0f, 1024.0f / 48000.0f);
+    off.enabled = false;
+    CHECK(mixer.SetLimiter(off));
+    renderOnto(mixer, out, 600, {100});
+    CHECK_MSG(out[300] == 0.25f * (0.5f + 201.0f / 1024.0f), "switched off, it keeps releasing from where it was");
+    CHECK_MSG(out[611] == 0.25f && out[899] == 0.25f, "to exactly 1.0, on the same frame");
+    CHECK_EQ(mixer.Stats().limitedFrames, uint64_t{611});
+
+    // And once it is back at 1.0 it no longer runs: an over is cut by the clamp.
+    const AudioClip over = floatClip(std::vector<float>(100, 2.0f));
+    mixer.Add(over, false, 1.0f, 1.0f);
+    std::vector<float> after = render(mixer, 100, {100}, 1);
+    CHECK_MSG(after[50] == 1.0f && mixer.Stats().clippedSamples > 0 && mixer.Stats().limitedFrames == 611, "off is off");
+}
+
+static void testTheLimiterSettingsAreClampedAndANaNRefused() {
+    AudioMixer mixer(48000, 1);
+    CHECK(!mixer.Limiter().enabled && mixer.Limiter().ceiling == 1.0f && mixer.Limiter().releaseSeconds == 0.05f);
+    CHECK(mixer.SetLimiter(limiterOn(2.0f, -1.0f)));
+    CHECK(mixer.Limiter().enabled && mixer.Limiter().ceiling == 1.0f && mixer.Limiter().releaseSeconds == 0.0f);
+    CHECK(mixer.SetLimiter(limiterOn(0.0f, 0.1f)));
+    CHECK(mixer.Limiter().ceiling == AudioLimiterSettings::kMinCeiling && mixer.Limiter().releaseSeconds == 0.1f);
+    CHECK(!mixer.SetLimiter(limiterOn(std::nanf(""), 0.2f)));
+    CHECK(!mixer.SetLimiter(limiterOn(0.5f, std::nanf(""))));
+    CHECK(mixer.Limiter().ceiling == AudioLimiterSettings::kMinCeiling && mixer.Limiter().releaseSeconds == 0.1f);
+
+    // No release at all: the gain is back on the very next frame.
+    mixer.SetLimiter(limiterOn(1.0f, 0.0f));
+    const AudioClip clip = twoLevels(10, 2.0f, 10, 0.25f);
+    mixer.Add(clip, false, 1.0f, 1.0f);
+    const std::vector<float> out = render(mixer, 20, {20}, 1);
+    CHECK(out[9] == 1.0f && out[10] == 0.25f);
+}
+
+// ---- THE PER-VOICE LOW-PASS (HK18) ----------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+
+// The one-pole's coefficient at `hz` on a 48 kHz output, worked out here from the header's formula and not asked of the mixer.
+float lowPassA(double hz) { return static_cast<float>(1.0 - std::exp(-kTwoPi * hz / 48000.0)); }
+
+// A mono mixer's only voice, at the defaults, is heard as its filtered sample: volume 1, no pan and every gain 1.0.
+AudioPlayParams muffled(float hz, bool loop = false) {
+    AudioPlayParams params;
+    params.loop = loop;
+    params.lowPassHz = hz;
+    return params;
+}
+
+// A repeatable noise in [-1, 1) from a linear congruential generator (no libm, no <random>): content that changes every frame, so that a
+// filter state carried where it should not be shows.
+std::vector<float> noise(size_t frames) {
+    std::vector<float> samples(frames);
+    uint32_t state = 12345u;
+    for (float& sample : samples) {
+        state = state * 1664525u + 1013904223u;
+        sample = static_cast<float>(static_cast<int32_t>(state >> 16) - 32768) / 32768.0f;
+    }
+    return samples;
+}
+
+AudioClip stereoClip(const std::vector<float>& left, const std::vector<float>& right) {
+    std::vector<float> both;
+    for (size_t i = 0; i < left.size(); ++i) {
+        both.push_back(left[i]);
+        both.push_back(right[i]);
+    }
+    AudioClip clip = floatClip(both);
+    clip.channels = 2;
+    return clip;
+}
+
+} // namespace
+
+static void testTheLowPassAnswersAStepAsAOnePoleDoes() {
+    // Silence for one frame (the filter is entered with its state at that sample) and then 1 for ever.
+    std::vector<float> samples(3000, 1.0f);
+    samples[0] = 0.0f;
+    const AudioClip step = floatClip(samples);
+    for (const float hz : {500.0f, 1000.0f, 5000.0f}) {
+        AudioMixer mixer(48000, 1);
+        mixer.Add(step, muffled(hz));
+        const std::vector<float> out = render(mixer, 2001, {512, 1, 77}, 1);
+        const double a = lowPassA(hz);
+        CHECK_EQ(out[0], 0.0f);
+        double worst = 0.0;
+        for (size_t n = 0; n < 2000; ++n) {
+            const double want = 1.0 - std::pow(1.0 - a, static_cast<double>(n + 1));
+            worst = std::max(worst, std::abs(static_cast<double>(out[n + 1]) - want));
+        }
+        CHECK_MSG(worst < 1e-6, std::to_string(hz) + " Hz: the step response is 1 - (1 - a)^(n + 1), off by " + std::to_string(worst));
+    }
+    // What does not move passes untouched: DC, from the first frame.
+    const AudioClip level = floatClip(std::vector<float>(1000, 0.5f));
+    AudioMixer flat(48000, 1);
+    flat.Add(level, muffled(300.0f));
+    CHECK_MSG(sameBits(render(flat, 1000, {64, 300}, 1), std::vector<float>(1000, 0.5f)), "a level passes exactly, from the first frame");
+}
+
+static void testTheLowPassAttenuatesAToneByItsOwnResponse() {
+    const float hz = 1000.0f;
+    const double a = lowPassA(hz);
+    // Whole periods of 100, 40 and 10 frames (480, 1200 and 4800 Hz), measured over the last 1000 frames.
+    for (const int period : {100, 40, 10}) {
+        const double w = kTwoPi / period;
+        std::vector<float> samples(3000);
+        for (size_t i = 0; i < samples.size(); ++i) samples[i] = static_cast<float>(0.8 * std::sin(w * static_cast<double>(i)));
+        const AudioClip tone = floatClip(samples);
+        AudioMixer mixer(48000, 1);
+        mixer.Add(tone, muffled(hz));
+        const std::vector<float> out = render(mixer, 3000, {256, 61}, 1);
+        double re = 0.0, im = 0.0;
+        for (size_t n = 2000; n < 3000; ++n) {
+            re += out[n] * std::cos(w * static_cast<double>(n));
+            im += out[n] * std::sin(w * static_cast<double>(n));
+        }
+        const double got = 2.0 * std::hypot(re, im) / 1000.0 / 0.8;
+        const double want = a / std::sqrt(1.0 - 2.0 * (1.0 - a) * std::cos(w) + (1.0 - a) * (1.0 - a));
+        CHECK_MSG(std::abs(got - want) < 1e-3, "period " + std::to_string(period) + ": a gain of " + std::to_string(got) + ", not " +
+                                                   std::to_string(want));
+    }
+}
+
+static void testTheCutoffIsInOutputHertzWhateverThePitch() {
+    std::vector<float> samples(3000, 1.0f);
+    samples[0] = 0.0f;
+    const AudioClip step = floatClip(samples);
+    const AudioClip fast = floatClip(samples, 96000);   // stepped through at 2 frames a frame, like a pitch of 2
+    AudioMixer unmoved(48000, 1);
+    unmoved.Add(step, muffled(700.0f));
+    const std::vector<float> reference = render(unmoved, 1000, {100}, 1);
+    AudioPlayParams quick = muffled(700.0f);
+    quick.pitch = 2.0f;
+    AudioMixer bent(48000, 1);
+    bent.Add(step, quick);
+    CHECK_MSG(sameBits(render(bent, 1000, {100}, 1), reference), "a pitch of 2 does not move the cutoff");
+    AudioMixer resampled(48000, 1);
+    resampled.Add(fast, muffled(700.0f));
+    CHECK_MSG(sameBits(render(resampled, 1000, {100}, 1), reference), "nor does the clip's own rate");
+}
+
+static void testEachOutputChannelHasItsOwnState() {
+    const std::vector<float> busy = noise(2000);
+    const AudioClip left = stereoClip(busy, std::vector<float>(busy.size(), 0.0f));
+    AudioMixer mixer(48000, 2);
+    mixer.Add(left, muffled(1500.0f));
+    const std::vector<float> out = render(mixer, 1000, {128, 33}, 2);
+    bool rightSilent = true, leftHeard = false;
+    for (size_t i = 0; i < 1000; ++i) {
+        if (out[2 * i] != 0.0f) leftHeard = true;
+        if (out[2 * i + 1] != 0.0f) rightSilent = false;
+    }
+    CHECK_MSG(leftHeard && rightSilent, "a sound on one side only stays on one side: the two channels share no state");
+}
+
+// A retarget moves the coefficient in a straight line over kRampFrames frames, from where it is, and nothing steps. The reference below is a
+// second, plainer filter.
+static void testANewCutoffIsRampedAndNothingSteps() {
+    std::vector<float> samples(2000);
+    for (size_t i = 0; i < samples.size(); ++i) samples[i] = static_cast<float>(0.8 * std::sin(kTwoPi * 500.0 * static_cast<double>(i) / 48000.0));
+    const AudioClip tone = floatClip(samples);
+    AudioMixer mixer(48000, 1);
+    const AudioMixer::VoiceId voice = mixer.Add(tone, muffled(4000.0f));
+    std::vector<float> out = render(mixer, 1000, {300, 7}, 1);
+    mixer.SetVoiceLowPass(voice, 300.0f);
+    const std::vector<float> after = render(mixer, 1000, {77, 500}, 1);
+    out.insert(out.end(), after.begin(), after.end());
+
+    const float a0 = lowPassA(4000.0), a1 = lowPassA(300.0);
+    float z = samples[0];
+    double worst = 0.0;
+    bool stepped = false;
+    for (size_t n = 0; n < 2000; ++n) {
+        float a = a0;
+        if (n >= 1000) {
+            const size_t p = n - 1000;
+            a = p >= AudioMixer::kRampFrames ? a1 : a0 + (a1 - a0) * (static_cast<float>(p) * (1.0f / 128.0f));
+        }
+        z += a * (samples[n] - z);
+        worst = std::max(worst, std::abs(static_cast<double>(out[n]) - z));
+        // The bound a one-pole keeps: no output step is longer than a times the whole swing of the input.
+        if (n > 0 && std::abs(out[n] - out[n - 1]) > a * 1.6f + 1e-6f) stepped = true;
+    }
+    CHECK_MSG(worst < 1e-6, "the coefficient moves linearly over 128 frames: off by " + std::to_string(worst));
+    CHECK_MSG(!stepped, "no output step exceeds what the coefficient allows");
+}
+
+static void testAVoiceNobodyMuffledChangesNoBit() {
+    // 1.0 and 1e-8 by turns: a filter run at its "off" coefficient of 1 would work out 1e-8 - 1.0 = -1.0 and lose the small one.
+    std::vector<float> samples(1500);
+    for (size_t i = 0; i < samples.size(); ++i) samples[i] = i % 2 == 0 ? 1.0f : 1e-8f;
+    const AudioClip awkward = floatClip(samples);
+    const auto exact = [&](const AudioPlayParams& params, const std::string& what) {
+        AudioMixer mixer(48000, 1);
+        mixer.Add(awkward, params);
+        const std::vector<float> out = render(mixer, 1000, {129, 4}, 1);
+        bool same = true;
+        for (size_t i = 0; i < 1000; ++i) same = same && out[i] == samples[i];
+        CHECK_MSG(same, what + ": every sample is the clip's");
+    };
+    exact(AudioPlayParams{}, "no cutoff");
+    exact(muffled(0.0f), "a cutoff of 0");
+    exact(muffled(-5.0f), "a negative cutoff");
+    exact(muffled(std::numeric_limits<float>::quiet_NaN()), "a NaN cutoff");
+    exact(muffled(0.45f * 48000.0f), "a cutoff at 0.45 of the rate");
+    exact(muffled(30000.0f), "a cutoff past the rate");
+
+    // A voice that was muffled and is opened again: once the coefficient has landed, the filter is not run at all.
+    AudioMixer mixer(48000, 1);
+    const AudioMixer::VoiceId voice = mixer.Add(awkward, muffled(1000.0f));
+    render(mixer, 300, {100}, 1);
+    mixer.SetVoiceLowPass(voice, 0.0f);
+    render(mixer, AudioMixer::kRampFrames, {128}, 1);
+    const std::vector<float> opened = render(mixer, 500, {64}, 1);
+    bool same = true;
+    for (size_t i = 0; i < opened.size(); ++i) same = same && opened[i] == samples[300 + AudioMixer::kRampFrames + i];
+    CHECK_MSG(same, "after the ramp that opened it, the voice is the clip again");
+}
+
+static void testTheCutoffIsClampedAndANaNChangesNothing() {
+    const AudioClip busy = floatClip(noise(600));
+    const auto run = [&](float atStart, const std::optional<float>& later) {
+        AudioMixer mixer(48000, 1);
+        const AudioMixer::VoiceId voice = mixer.Add(busy, muffled(atStart));
+        if (later) mixer.SetVoiceLowPass(voice, *later);   // before the first block: applies at once
+        return render(mixer, 500, {64}, 1);
+    };
+    CHECK_MSG(sameBits(run(1.0f, {}), run(20.0f, {})), "below 20 Hz is 20 Hz");
+    CHECK_MSG(sameBits(run(0.0f, 1000.0f), run(1000.0f, {})), "a voice nobody has heard takes a cutoff at once");
+    CHECK_MSG(sameBits(run(1000.0f, std::numeric_limits<float>::quiet_NaN()), run(1000.0f, {})), "a NaN changes nothing");
+    CHECK_MSG(!sameBits(run(1000.0f, {}), run(0.0f, {})), "and 1000 Hz is heard");
+    AudioMixer mixer(48000, 1);
+    mixer.SetVoiceLowPass(AudioMixer::kInvalidVoice, 100.0f);   // a voice that is not there is nothing
+    mixer.SetVoiceLowPass(7u, 100.0f);
+    CHECK_EQ(mixer.VoiceCount(), size_t{0});
+}
+
+// A cutoff set while the voice is silent has landed by the time it is heard, as for an audible one, and the voice starts from what it is
+// playing and not from what it was playing when it went silent.
+static void testACutoffSetWhileMutedHasLandedWhenItIsHeardAgain() {
+    const std::vector<float> samples = noise(5000);
+    const AudioClip busy = floatClip(samples);
+    AudioMixer mixer(48000, 1);
+    const AudioMixer::VoiceId voice = mixer.Add(busy, muffled(4000.0f, true));
+    render(mixer, 100, {100}, 1);
+    mixer.SetParameters(voice, 0.0f, 1.0f, 0.0f);
+    render(mixer, 300, {100}, 1);
+    mixer.SetVoiceLowPass(voice, 600.0f);
+    render(mixer, 200, {50}, 1);
+    mixer.SetParameters(voice, 1.0f, 1.0f, 0.0f);
+    const std::vector<float> out = render(mixer, AudioMixer::kRampFrames, {16}, 1);
+    const float a = lowPassA(600.0);
+    float z = samples[601];   // the first frame with any level: the second of the volume's ramp
+    double worst = 0.0;
+    for (size_t p = 0; p < out.size(); ++p) {
+        if (p > 0) z += a * (samples[600 + p] - z);
+        const float level = static_cast<float>(p) * (1.0f / 128.0f);
+        worst = std::max(worst, std::abs(static_cast<double>(out[p]) - z * level));
+    }
+    CHECK_MSG(worst < 1e-6, "600 Hz from the first audible frame: off by " + std::to_string(worst));
+}
+
+static void testAVoiceBackFromTheCapStartsAfresh() {
+    // Plus one and then minus one, round and round: a state kept from the first half would be heard in the second.
+    std::vector<float> samples(2000, 1.0f);
+    for (size_t i = 1000; i < samples.size(); ++i) samples[i] = -1.0f;
+    const AudioClip square = floatClip(samples);
+    const AudioClip quiet = floatClip(std::vector<float>(100000, 0.0f));
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    mixer.Add(square, muffled(50.0f, true));
+    render(mixer, 500, {128}, 1);
+    AudioPlayParams important;
+    important.priority = 255;
+    const AudioMixer::VoiceId loud = mixer.Add(quiet, important);
+    render(mixer, 700, {128}, 1);   // the loop is silent now, and its cursor is at 1200, in the -1 half
+    mixer.Remove(loud);
+    const std::vector<float> out = render(mixer, 100, {100}, 1);
+    double worst = 0.0;
+    for (size_t p = 0; p < out.size(); ++p) {
+        const float level = static_cast<float>(p) * (1.0f / 128.0f);   // the cap's ramp back in
+        worst = std::max(worst, std::abs(static_cast<double>(out[p]) - (-1.0 * level)));
+    }
+    CHECK_MSG(worst < 1e-6, "back from the cap, the filter starts from the sample it finds: off by " + std::to_string(worst));
+}
+
+// The same calls at the same frames give the same bits however the blocks are cut, with filters engaging, opening, going silent and back.
+static void testABlockSplitChangesNoBitOfAMuffledMix() {
+    static const AudioClip busy = floatClip(noise(5000));
+    const auto timeline = [&](const std::vector<size_t>& blocks) {
+        AudioMixer mixer(48000, 2);
+        std::vector<float> out;
+        const auto run = [&](size_t frames) {
+            const std::vector<float> more = render(mixer, frames, blocks, 2);
+            out.insert(out.end(), more.begin(), more.end());
+        };
+        AudioPlayParams one = muffled(900.0f, true);
+        one.pan = -0.5f;
+        const AudioMixer::VoiceId a = mixer.Add(busy, one);
+        AudioPlayParams two = muffled(0.0f, true);
+        two.volume = 0.4f;
+        two.priority = 200;
+        const AudioMixer::VoiceId b = mixer.Add(busy, two);
+        run(300);
+        mixer.SetVoiceLowPass(b, 500.0f);
+        run(200);
+        mixer.SetParameters(a, 0.0f, 1.0f, -0.5f);
+        run(140);   // the volume reaches 0 at 128: one block size hears twelve silent blocks of it, another none
+        mixer.SetParameters(a, 1.0f, 1.0f, -0.5f);
+        run(200);
+        mixer.SetVoiceLowPass(a, 0.0f);
+        run(200);
+        mixer.SetParameters(a, 0.0f, 1.0f, -0.5f);
+        run(200);
+        mixer.SetVoiceLowPass(a, 300.0f);
+        run(30);
+        mixer.SetParameters(a, 1.0f, 1.0f, -0.5f);
+        run(200);
+        mixer.Pause(b);
+        run(300);
+        mixer.Resume(b);
+        run(300);
+        mixer.SetMaxVoices(1);   // a, the lower priority, goes silent
+        run(300);
+        mixer.SetMaxVoices(2);
+        run(300);
+        return out;
+    };
+    const std::vector<float> frameByFrame = timeline({1});
+    CHECK_MSG(sameBits(timeline({4096}), frameByFrame), "one big block and one frame at a time");
+    CHECK_MSG(sameBits(timeline({7, 64, 129}), frameByFrame), "and odd sizes");
+}
+
+static void testAMuffledSilenceEndsInExactZeros() {
+    // One hundred ones and then sixty thousand zeros at 20 Hz: left alone, the state would creep down into the subnormal numbers, which a
+    // processor works on many times slower, and stay there.
+    std::vector<float> samples(60100, 0.0f);
+    for (size_t i = 0; i < 100; ++i) samples[i] = 1.0f;
+    const AudioClip clip = floatClip(samples);
+    AudioMixer mixer(48000, 1);
+    mixer.Add(clip, muffled(20.0f));
+    const std::vector<float> out = render(mixer, 60000, {1024}, 1);
+    bool subnormal = false;
+    for (const float sample : out) subnormal = subnormal || std::fpclassify(sample) == FP_SUBNORMAL;
+    CHECK_MSG(!subnormal, "no sample is subnormal");
+    CHECK_EQ(out.back(), 0.0f);
+    CHECK_MSG(out[200] > 0.0f, "and the tail before that was heard");
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -2365,9 +3352,39 @@ static void runTests() {
     testTheMixCostIsWhatTheClockSays();
     testASnapshotListsTheVoicesAsTheyAre();
     testASnapshotNeverWaitsForTheMix();
+    testTheOversTheFinalStageCutsAreCounted();
+    testExactlyFullScaleIsNotAnOverAndNotANumberIsCountedApart();
+    testTheMusicStepsBackForSpeechAndReturns();
+    testADelayedSpeechLineDucksNoLaterThanItsFirstFrame();
+    testTheHoldIsCountedFromTheNextBlockStart();
+    testTwoLinesInsideTheHoldNeverLetTheMusicRise();
+    testAPausedOrAbsentSidechainDoesNotDuck();
+    testADuckIsItsOwnFactorAndTheGroupGainStaysTheGames();
+    testTwoRulesOnOneTargetTakeTheDeeper();
+    testClearingARuleReleasesItAndGettersAnswerWhatWasSet();
+    testAVoiceDuckedToNothingKeepsItsPlace();
+    testARuleNobodyMeetsChangesNoBit();
+    testADisabledOrIdleLimiterChangesNoBit();
+    testTheLimiterHoldsOversAtTheCeilingAndCountsThem();
+    testTheReleaseEndsAtExactlyOne();
+    testTheReleaseRunsOnWhenTheVoicesHaveEnded();
+    testTheLimiterKeepsTheShapeAHardClipFlattens();
+    testTheLimiterCanBeSwitchedOffWhileItIsTurningDown();
+    testTheLimiterSettingsAreClampedAndANaNRefused();
+    testTheLowPassAnswersAStepAsAOnePoleDoes();
+    testTheLowPassAttenuatesAToneByItsOwnResponse();
+    testTheCutoffIsInOutputHertzWhateverThePitch();
+    testEachOutputChannelHasItsOwnState();
+    testANewCutoffIsRampedAndNothingSteps();
+    testAVoiceNobodyMuffledChangesNoBit();
+    testTheCutoffIsClampedAndANaNChangesNothing();
+    testACutoffSetWhileMutedHasLandedWhenItIsHeardAgain();
+    testAVoiceBackFromTheCapStartsAfresh();
+    testABlockSplitChangesNoBitOfAMuffledMix();
+    testAMuffledSilenceEndsInExactZeros();
 }
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's
-// clip-lifetime, live-mode and block-granular promotion cases, 640 after S11, 745 with S34's meters, mix time and snapshot), so a case
-// that stops running is seen.
-TEST_MAIN("test_mixer", 745)
+// clip-lifetime, live-mode and block-granular promotion cases, 640 after S11, 745 with S34's meters, mix time and snapshot, 872 with
+// HK17's counters, duck rule and limiter, 906 with HK18's low-pass), so a case that stops running is seen.
+TEST_MAIN("test_mixer", 906)

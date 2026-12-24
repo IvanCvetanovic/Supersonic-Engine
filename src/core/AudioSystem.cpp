@@ -360,7 +360,8 @@ AudioListenerPose AudioSystem::FindListener(entt::registry& registry) {
 }
 
 AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener, const glm::vec3& sourcePosition, float spatialBlend,
-                                               AudioRolloff rolloff, float rolloffFactor, float referenceDistance, float maxDistance) {
+                                               AudioRolloff rolloff, float rolloffFactor, float referenceDistance, float maxDistance,
+                                               float lowPassAtMaxHz) {
     const AudioSpatialResult silent{0.0f, 0.0f};
 
     glm::vec3 toSource = sourcePosition - listener.position;
@@ -438,6 +439,17 @@ AudioSpatialResult AudioSystem::ComputeSpatial(const AudioListenerPose& listener
     AudioSpatialResult result;
     result.gain = std::clamp(1.0f - blend + blend * attenuation, 0.0f, 1.0f);
     result.pan = std::clamp(pan * blend, -1.0f, 1.0f);
+
+    // THE DISTANCE RULE (HK18). The low-pass closes from the open cutoff at the reference distance to `lowPassAtMaxHz` at the maximum,
+    // halfway in octaves halfway there, along the range the gain uses (a reference past the maximum is read the same way, and a range of
+    // nothing has no rule); a partly positional source is partly muffled, and one that is not positional not at all.
+    const float closedAt = numberOr(lowPassAtMaxHz, 0.0f);
+    if (closedAt > 0.0f && closedAt < AudioLowPass::kOpenHz && maximum > reference && distance > reference) {
+        const float travelled = std::min((distance - reference) / (maximum - reference), 1.0f) * blend;
+        if (travelled > 0.0f) {
+            result.lowPassHz = AudioLowPass::kOpenHz * std::pow(std::max(closedAt, AudioLowPass::kMinHz) / AudioLowPass::kOpenHz, travelled);
+        }
+    }
     return result;
 }
 
@@ -541,7 +553,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         // not from where the last transform pass left it (a source moved this frame is heard there this frame).
         const glm::vec3 sourcePosition = glm::vec3(currentWorldMatrix(registry, entity)[3]);
         const AudioSpatialResult spatial = ComputeSpatial(listener, sourcePosition, source.spatialBlend, source.rolloff, source.rolloffFactor,
-                                                          source.referenceDistance, source.maxDistance);
+                                                          source.referenceDistance, source.maxDistance, source.lowPassAtMaxHz);
         // The cue's multipliers are the ones its sound was given when it started (1 for a source with no cue, and nothing is
         // multiplied then: the expression is the one it always was).
         const auto volumeFor = [&](float cueVolume) {
@@ -608,6 +620,8 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
             const uint8_t group = audio.GroupByName(source.group);
             params.group = group == AudioGroups::Invalid ? AudioGroups::Sfx : group;
             params.priority = source.priority;
+            params.lowPassHz = spatial.lowPassHz;
+            source.lowPassDriven = source.lowPassAtMaxHz > 0.0f;
             AudioPlayStatus status = AudioPlayStatus::Started;
             source.voice = audio.Play(*playFile, params, &status);
             if (source.voice == AudioEngine::kInvalidVoice) {
@@ -647,6 +661,12 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         const uint8_t group = audio.GroupByName(source.group);
         audio.SetVoiceMode(source.voice, source.loop, group == AudioGroups::Invalid ? AudioGroups::Sfx : group, source.priority);
         audio.SetVoiceParameters(source.voice, volume, usesCue ? source.pitch * source.cuePitch : source.pitch, pan);
+        // The distance rule's cutoff (HK18), and the one call that opens the voice again when the rule is taken off. A source without
+        // the rule is not told anything, so a game's own cutoff on its voice stays.
+        if (source.lowPassAtMaxHz > 0.0f || source.lowPassDriven) {
+            audio.SetVoiceLowPass(source.voice, spatial.lowPassHz);
+            source.lowPassDriven = source.lowPassAtMaxHz > 0.0f;
+        }
     }
 
     // What the simulation asked of audio through the ledger, as engine calls (a no-op for a registry with no ledger).

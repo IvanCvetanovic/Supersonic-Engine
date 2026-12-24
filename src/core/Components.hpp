@@ -22,6 +22,7 @@
 #include "core/UICanvas.hpp"
 #include "core/DetMath.hpp"
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <vulkan/vulkan.hpp>
 
@@ -2077,10 +2078,16 @@ struct AudioSourceComponent {
     // `soundFile` is not read; with none it is the source it always was. Written to a scene only when set.
     std::string cue;
 
+    // HK18. MUFFLING WITH DISTANCE: the low-pass cutoff in hertz this source has at maxDistance, or 0, the default, for no filter. See
+    // AudioSystem::ComputeSpatial for the curve from the reference distance to here. Written to a scene only when set.
+    float lowPassAtMaxHz{0.0f};
+
     // Runtime state owned by AudioSystem. 0xFFFFFFFF is AudioEngine::kInvalidVoice;
     // spelled out here so Components.hpp stays free of renderer/audio includes.
     uint32_t voice{0xFFFFFFFFu};
     bool failedToLoad{false};
+    // Runtime (HK18): the system set this voice's low-pass from the distance rule, so it opens it again when the rule is taken off.
+    bool lowPassDriven{false};
 
     // More runtime state, device-timed presentation that is NOT serialised and NOT hashed (a tick must not branch on
     // it). finishedFile: the file a NON-looping source has played to its end, or lost its voice to the cap in; while
@@ -2122,6 +2129,13 @@ struct AnimatorComponent {
     // run jumped between two unrelated poses in a single frame.
     float blendDuration{0.25f};
 
+    // Where a clip that has just been switched to starts (HK2): this fraction, 0 to 1, of the NEW clip's duration (a loop wraps it, a
+    // clip that plays once clamps it), or with `keepPhase` the fraction the outgoing clip had reached, which starts the two clips of a
+    // cross-fade in step (a walk into a run without a foot skip). Read at the switch only: the first adoption of a clip (a spawn, a
+    // load, Play, an undo) keeps `time` as it is. A scene holds the two only when they are not the default.
+    float startPhase{0.0f};
+    bool keepPhase{false};
+
     // Rate-limits the "no such clip" diagnostic to once per name change.
     bool warnedMissing{false};
 
@@ -2143,6 +2157,31 @@ struct AnimatorComponent {
     // clip change or a loop switched on clears it by itself; unserialised and unhashed like the transition state (skeletal
     // animation runs on the frame clock). `playing` is left alone: a finished clip holds its last pose, as it always did.
     bool finished{false};
+};
+
+// A rotation laid over one joint on top of the clip (HK2): a turret or a torso aimed while the walk plays. In the joint's LOCAL space,
+// that is about the axes the clip has turned the joint to.
+struct JointOverride {
+    enum class Mode : uint8_t {
+        Additive,  // the clip's rotation, then this one about the joint's own axes
+        Replace,   // this one instead of the clip's
+    };
+
+    std::string joint;                           // the joint's name, the first of it (as a socket's)
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    Mode mode{Mode::Additive};
+    float weight{1.0f};                          // 0 (or less) is as if it were not there, 1 (or more) is all of it
+};
+
+// What a layer turns a skinned entity's joints with. It lies over the clip the entity's animator plays, so an animator that names no clip the rig
+// has, and a rig with no clips (which gets no animator), turn nothing. RUNTIME ONLY, on purpose: it is not in a scene, not in the state hash (it is written
+// from the frame, not from a tick), and gone after a Stop or a load. A layer writes it in OnUpdate, which runs before the poses of the
+// same frame; AnimationSystem::EvaluatePoses applies it after the clip and its cross-fade and before anything reads the pose, so the
+// palette, the sockets and the render bounds follow. The first `count` entries apply, in order.
+struct JointOverrideComponent {
+    static constexpr uint32_t kMax = 8;
+    std::array<JointOverride, kMax> overrides{};
+    uint32_t count{0};
 };
 
 // Resolved rig for an entity. Entirely derived - AnimationSystem rebuilds it
@@ -2841,6 +2880,11 @@ struct UIOrderComponent {
     // fields, text - so a label still reads on top of its own backdrop without
     // anybody ranking it.
     int32_t layer{0};
+
+    // ORDER WITHIN A LAYER (HK15), low drawn first: an element of a higher z is over every element of a lower one on its layer, whatever their types, and the
+    // pointer goes to it first. Equal z keeps the type order above, so all zero is the picture it always was. Not `order`, which places a stack's children, and not
+    // focus navigation's order, which is by where things are.
+    int32_t z{0};
 };
 
 struct UITextComponent {
@@ -3012,6 +3056,11 @@ struct UIImageComponent {
     // written back here: the scene would otherwise keep a derived number that goes stale when the art is re-exported at another size. A value that is above zero on both
     // axes is an authored override and wins, for either kind of image. (For a generated image, which has no file to ask, a zero on either axis still means no slicing.)
     glm::vec2 textureSize{0.0f, 0.0f};
+
+    // HK15: stretched to the game rectangle's whole width or height, as UIPanelComponent's two flags do (UICanvas::Stretch), before the UVs and the tint:
+    // a background bar or a full-screen picture at any aspect. The rectangle is what stretches, never the picture's coordinates.
+    bool fillWidth{false};
+    bool fillHeight{false};
 
     bool visible{true};
 };

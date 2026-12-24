@@ -1586,6 +1586,136 @@ static size_t countLogLines(const std::string& category, const std::string& star
     return count;
 }
 
+// Card HK17, step 2: the duck rule through the engine, on a headless one.
+static void testTheEnginesDuckRuleTurnsTheMusicDownForSpeech() {
+    AudioEngine engine(headless(48000));
+    AudioClip level = sawClip(48000);
+    for (size_t i = 0; i < 48000; ++i) {
+        const int16_t value = 8192;   // 0.25 of full scale
+        std::memcpy(level.pcm.data() + i * sizeof(int16_t), &value, sizeof(value));
+    }
+    engine.AddClip("generated:level", level);
+    AudioDuckRule rule;
+    rule.sidechain = AudioGroups::Voice;
+    rule.target = AudioGroups::Music;
+    rule.gain = 0.5f;
+    rule.attackSeconds = 0.01f;
+    rule.holdSeconds = 0.0f;
+    rule.releaseSeconds = 0.01f;
+    CHECK(!engine.GetDuck(0).has_value());
+    CHECK(engine.SetDuck(0, rule));
+    CHECK(engine.GetDuck(0).has_value() && engine.GetDuck(0)->gain == 0.5f);
+    CHECK(!engine.SetDuck(AudioDuckLimits::kRules, rule));
+
+    AudioPlayParams music;
+    music.group = AudioGroups::Music;
+    music.loop = true;
+    AudioPlayParams speech;
+    speech.group = AudioGroups::Voice;
+    speech.loop = true;
+    engine.Play("generated:level", music);
+    const AudioEngine::VoiceId line = engine.Play("generated:level", speech);
+    std::vector<float> out(2048 * 2, 0.0f);
+    engine.PumpHeadless(2048, out.data());
+    const float side = 0.25f * std::sqrt(0.5f);
+    CHECK_MSG(std::abs(out[2047 * 2] - (side * 0.5f + side)) < 1e-5f, "ducked under the line, got " + std::to_string(out[2047 * 2]));
+    engine.Stop(line);
+    engine.PumpHeadless(2048, out.data());
+    CHECK_MSG(std::abs(out[2047 * 2] - side) < 1e-6f, "and back after it");
+    CHECK(engine.GetGroupGain(AudioGroups::Music) == 1.0f);
+    engine.ClearDuck(0);
+    CHECK(!engine.GetDuck(0).has_value());
+}
+
+// Whether any line of the engine's own category holds `text`.
+static bool logHas(const std::string& text) {
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.category == "AudioEngine" && entry.message.find(text) != std::string::npos) return true;
+    }
+    return false;
+}
+
+// Card HK17, step 1: what the final stage cuts, read through the engine and said at the end of a run.
+static void testTheEngineCountsWhatItCutsAndSaysSoOnce() {
+    AudioStats none;
+    CHECK_MSG(DescribeClipping(none).empty(), "a run that never cut a sample says nothing");
+    AudioStats busy;
+    busy.peakVoices = 40;
+    busy.peakBeforeClamp = 0.99f;
+    CHECK_MSG(DescribeClipping(busy).empty(), "and a loud one that stayed under full scale says nothing either");
+    AudioStats cut;
+    cut.clippedSamples = 33;
+    cut.peakBeforeClamp = 1.5f;
+    const std::string line = DescribeClipping(cut);
+    CHECK_MSG(line.find("33") != std::string::npos && line.find("1.5") != std::string::npos, "it names the count and the peak: " + line);
+    AudioStats limited;
+    limited.limitedFrames = 12;
+    limited.maxReductionDb = 3.5f;
+    const std::string turned = DescribeClipping(limited);
+    CHECK_MSG(turned.find("12") != std::string::npos && turned.find("3.5") != std::string::npos, "the limiter's work is said too: " + turned);
+    CHECK_MSG(turned.find("cut") == std::string::npos, "and a limiter that left nothing to cut does not speak of cuts: " + turned);
+    AudioStats broken;
+    broken.nanSamples = 7;
+    CHECK_MSG(DescribeClipping(broken).find("7") != std::string::npos, "a mix that held only NaN is worth saying too");
+
+    AudioClip loud = sawClip(480);
+    for (size_t i = 0; i < 480; ++i) {
+        const int16_t value = 24000;
+        std::memcpy(loud.pcm.data() + i * sizeof(int16_t), &value, sizeof(value));
+    }
+    Log::Clear();
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:loud", loud);
+        for (int i = 0; i < 3; ++i) CHECK(engine.Play("generated:loud", false, 1.0f, 1.0f) != AudioEngine::kInvalidVoice);
+        std::vector<float> out(480 * 2, 0.0f);
+        engine.PumpHeadless(480, out.data());
+        const AudioStats stats = engine.GetStats();
+        // Three of 24000/32768 at the centre's 1/sqrt(2): about 1.55 a side, on every frame of both channels.
+        CHECK_EQ(stats.clippedSamples, uint64_t{960});
+        CHECK_MSG(stats.peakBeforeClamp > 1.5f && stats.peakBeforeClamp < 1.6f, "peak " + std::to_string(stats.peakBeforeClamp));
+        CHECK_MSG(!logHas("960"), "nothing is said while the engine runs");
+    }
+    CHECK_MSG(logHas("960"), "and when it is torn down the count is logged");
+
+    Log::Clear();
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:quiet", sawClip(480));
+        engine.Play("generated:quiet", false, 0.5f, 1.0f);
+        engine.PumpHeadless(480);
+    }
+    CHECK_MSG(!logHas("full scale"), "an engine that never cut a sample says nothing about it");
+}
+
+// Card HK17, step 3: the limiter through the engine, on a headless one.
+static void testTheEnginesLimiterTurnsDownWhatWouldBeCut() {
+    AudioClip loud = sawClip(480);
+    for (size_t i = 0; i < 480; ++i) {
+        const int16_t value = 24000;
+        std::memcpy(loud.pcm.data() + i * sizeof(int16_t), &value, sizeof(value));
+    }
+    Log::Clear();
+    {
+        AudioEngine engine(headless(48000));
+        CHECK(!engine.GetLimiter().enabled && engine.GetLimiter().ceiling == 1.0f);
+        AudioLimiterSettings settings;
+        settings.enabled = true;
+        CHECK(engine.SetLimiter(settings));
+        CHECK(engine.GetLimiter().enabled);
+        engine.AddClip("generated:loud", loud);
+        for (int i = 0; i < 3; ++i) engine.Play("generated:loud", false, 1.0f, 1.0f);
+        std::vector<float> out(480 * 2, 0.0f);
+        engine.PumpHeadless(480, out.data());
+        bool within = true;
+        for (const float x : out) within = within && x <= 1.0f && x >= -1.0f;
+        CHECK(within && out[0] > 0.999f);
+        const AudioStats stats = engine.GetStats();
+        CHECK_MSG(stats.clippedSamples == 0 && stats.limitedFrames == 480, "turned down on every frame, cut on none");
+    }
+    CHECK_MSG(logHas("limiter"), "and the end of the run says the limiter worked");
+}
+
 static void testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed() {
     Log::Clear();
     {
@@ -1631,6 +1761,169 @@ static void testPumpingIsForTheHeadlessEngineOnly() {
     CHECK_EQ(headlessEngine.HeadlessFramesPumped(), uint64_t{56});
 }
 
+// ---- MUFFLING (HK18) -------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A square at half the sample rate, the sound a low-pass takes out most: 16-bit mono.
+AudioClip buzzClip(size_t frames) {
+    AudioClip clip;
+    clip.channels = 1;
+    clip.sampleRate = 48000;
+    clip.bitsPerSample = 16;
+    clip.pcm.resize(frames * sizeof(int16_t));
+    for (size_t i = 0; i < frames; ++i) {
+        const int16_t v = i % 2 == 0 ? int16_t{16000} : int16_t{-16000};
+        std::memcpy(clip.pcm.data() + i * sizeof(int16_t), &v, sizeof(v));
+    }
+    return clip;
+}
+
+std::vector<float> pumpStereo(AudioEngine& engine, size_t frames) {
+    std::vector<float> out(frames * 2);
+    engine.PumpHeadless(frames, out.data());
+    return out;
+}
+
+double rmsOf(const std::vector<float>& samples) {
+    double sum = 0.0;
+    for (const float v : samples) sum += static_cast<double>(v) * v;
+    return samples.empty() ? 0.0 : std::sqrt(sum / static_cast<double>(samples.size()));
+}
+
+} // namespace
+
+static void testTheDistanceRuleClosesTheCutoffFromTheReferenceToTheMaximum() {
+    const AudioListenerPose listener;   // the origin, looking down -Z, in 3D
+    const auto cutoff = [&](float distance, float atMax, float blend = 1.0f, AudioRolloff rolloff = AudioRolloff::Inverse, float reference = 2.0f,
+                            float maximum = 40.0f) {
+        return AudioSystem::ComputeSpatial(listener, glm::vec3(distance, 0.0f, 0.0f), blend, rolloff, 1.0f, reference, maximum, atMax).lowPassHz;
+    };
+    const auto near = [](float got, double want) { return std::abs(static_cast<double>(got) - want) <= want * 1e-4; };
+    CHECK_EQ(cutoff(0.0f, 400.0f), 0.0f);
+    CHECK_EQ(cutoff(2.0f, 400.0f), 0.0f);
+    // Halfway between the reference and the maximum is halfway in OCTAVES: the geometric mean of the open cutoff and the authored one.
+    CHECK_MSG(near(cutoff(21.0f, 400.0f), 20000.0 * std::sqrt(400.0 / 20000.0)), "halfway: " + std::to_string(cutoff(21.0f, 400.0f)));
+    CHECK_MSG(near(cutoff(40.0f, 400.0f), 400.0), "at the maximum, the authored cutoff");
+    CHECK_MSG(near(cutoff(500.0f, 400.0f), 400.0), "and no lower beyond it");
+    float last = 20001.0f;
+    bool falling = true;
+    for (int i = 1; i <= 80; ++i) {
+        const float value = cutoff(2.0f + static_cast<float>(i) * 38.0f / 80.0f, 400.0f);
+        falling = falling && value > 0.0f && value < last;
+        last = value;
+    }
+    CHECK_MSG(falling, "the cutoff only closes as the source walks away");
+    // The curve is distance and nothing else: the gain's model does not move it.
+    CHECK_EQ(cutoff(10.0f, 400.0f, 1.0f, AudioRolloff::None), cutoff(10.0f, 400.0f));
+    CHECK_EQ(cutoff(10.0f, 400.0f, 1.0f, AudioRolloff::Linear), cutoff(10.0f, 400.0f));
+    // A source that is partly positional is partly muffled, and one that is not is not.
+    CHECK_EQ(cutoff(40.0f, 400.0f, 0.0f), 0.0f);
+    CHECK_MSG(near(cutoff(40.0f, 400.0f, 0.5f), 20000.0 * std::sqrt(400.0 / 20000.0)), "half blend is half the octaves");
+    // Off: no authored cutoff, or one that is not below the open one.
+    for (const float off : {0.0f, -10.0f, std::nanf(""), 20000.0f, 50000.0f}) CHECK_EQ(cutoff(40.0f, off), 0.0f);
+    CHECK_MSG(near(cutoff(40.0f, 1.0f), 20.0), "an authored cutoff below 20 Hz is 20 Hz");
+    // The same range the gain uses: a reference past the maximum is read as 0.9 of it.
+    CHECK_EQ(cutoff(36.0f, 400.0f, 1.0f, AudioRolloff::Inverse, 60.0f), 0.0f);
+    CHECK_MSG(near(cutoff(38.0f, 400.0f, 1.0f, AudioRolloff::Inverse, 60.0f), 20000.0 * std::sqrt(400.0 / 20000.0)), "and halfway from there");
+    // No range at all (a maximum of 0) is silence beyond the reference, and no filter; so is a source nowhere.
+    CHECK_EQ(cutoff(10.0f, 400.0f, 1.0f, AudioRolloff::Inverse, 2.0f, 0.0f), 0.0f);
+    CHECK_EQ(AudioSystem::ComputeSpatial(listener, glm::vec3(std::nanf("")), 1.0f, AudioRolloff::Inverse, 1.0f, 2.0f, 40.0f, 400.0f).lowPassHz, 0.0f);
+    AudioListenerPose flat;
+    flat.space = ListenerSpace::PlaneXY;
+    CHECK_EQ(AudioSystem::ComputeSpatial(flat, glm::vec3(1.0f, 0.0f, 500.0f), 1.0f, AudioRolloff::Inverse, 1.0f, 2.0f, 40.0f, 400.0f).lowPassHz, 0.0f);
+    // A call that names no cutoff (a positional one-shot) has none.
+    CHECK_EQ(AudioSystem::ComputeSpatial(listener, glm::vec3(30.0f, 0.0f, 0.0f), 1.0f, AudioRolloff::Inverse, 1.0f, 2.0f, 40.0f).lowPassHz, 0.0f);
+}
+
+static void testAVoiceIsMuffledThroughTheEngine() {
+    AudioEngine engine(headless());
+    AudioEngine reference(headless());
+    CHECK(engine.AddClip("generated:buzz", buzzClip(48000)) != nullptr);
+    CHECK(reference.AddClip("generated:buzz", buzzClip(48000)) != nullptr);
+    AudioPlayParams params = loopParams();
+    reference.Play("generated:buzz", params);
+    params.lowPassHz = 400.0f;
+    const auto voice = engine.Play("generated:buzz", params);
+    const auto both = [&](size_t frames) { return std::make_pair(pumpStereo(engine, frames), pumpStereo(reference, frames)); };
+    both(200);   // past the decay from the sample the filter started at
+    auto [muffled, dry] = both(1000);
+    CHECK_MSG(rmsOf(muffled) < 0.1 * rmsOf(dry), "from the first block: " + std::to_string(rmsOf(muffled)) + " against " + std::to_string(rmsOf(dry)));
+    // Opened again, it is the dry voice once the ramp has landed.
+    engine.SetVoiceLowPass(voice, 0.0f);
+    both(128);
+    auto [opened, again] = both(200);
+    CHECK_MSG(opened == again, "a cutoff of 0 opens the voice");
+    // And closed again (the engine remembers what the voice was last told, and must not take this for no change).
+    engine.SetVoiceLowPass(voice, 400.0f);
+    both(128);
+    CHECK_MSG(rmsOf(pumpStereo(engine, 500)) < 0.1 * rmsOf(pumpStereo(reference, 500)), "and closes it again");
+    engine.SetVoiceLowPass(voice, std::nanf(""));
+    engine.SetVoiceLowPass(AudioEngine::kInvalidVoice, 100.0f);
+    both(128);
+    CHECK_MSG(rmsOf(pumpStereo(engine, 500)) < 0.1 * rmsOf(pumpStereo(reference, 500)), "a NaN and no voice change nothing");
+}
+
+static void testASourceWalkingAwayIsMuffled() {
+    // Two engines and two scenes that differ only in the source's lowPassAtMaxHz.
+    struct World {
+        AudioEngine engine{headless()};
+        entt::registry registry;
+        entt::entity source{entt::null};
+        AudioSourceComponent& component() { return registry.get<AudioSourceComponent>(source); }
+        void moveTo(float x) { registry.get<TransformComponent>(source).position = glm::vec3(x, 0.0f, 0.0f); }
+        // An Update, the ramps (volume, pan and cutoff, 128 frames), then what is heard.
+        std::vector<float> heard() {
+            AudioSystem::Update(registry, engine, 0.016f);
+            engine.PumpHeadless(256);
+            return pumpStereo(engine, 400);
+        }
+    };
+    const auto build = [](World& world, float atMax, float x) {
+        world.engine.AddClip("generated:buzz", buzzClip(48000));
+        addListener(world.registry, glm::vec3(0.0f));
+        world.source = addSource(world.registry, "generated:buzz", true, glm::vec3(x, 0.0f, 0.0f));
+        world.component().lowPassAtMaxHz = atMax;
+    };
+    World muffled, plain;
+    build(muffled, 400.0f, 1.0f);
+    build(plain, 0.0f, 1.0f);
+    CHECK_MSG(muffled.heard() == plain.heard(), "at the reference distance the rule is open");
+    muffled.moveTo(30.0f);
+    plain.moveTo(30.0f);
+    const std::vector<float> far = muffled.heard();
+    const std::vector<float> farDry = plain.heard();
+    CHECK_MSG(rmsOf(far) < 0.2 * rmsOf(farDry) && rmsOf(farDry) > 0.0,
+              "far away it is muffled: " + std::to_string(rmsOf(far)) + " against " + std::to_string(rmsOf(farDry)));
+    muffled.moveTo(1.0f);
+    plain.moveTo(1.0f);
+    CHECK_MSG(muffled.heard() == plain.heard(), "walking back opens it again");
+    // The rule taken off a sounding source opens it.
+    muffled.moveTo(30.0f);
+    plain.moveTo(30.0f);
+    muffled.heard();
+    plain.heard();
+    muffled.component().lowPassAtMaxHz = 0.0f;
+    CHECK_MSG(muffled.heard() == plain.heard(), "a source whose rule is removed is open");
+    // With the field at 0 the system leaves the voice's filter alone, so a game's own cutoff on a source's voice stays.
+    muffled.engine.SetVoiceLowPass(muffled.component().voice, 200.0f);
+    const std::vector<float> mine = muffled.heard();
+    const std::vector<float> still = muffled.heard();
+    const std::vector<float> dryNow = plain.heard();
+    plain.heard();
+    CHECK_MSG(rmsOf(mine) < 0.2 * rmsOf(dryNow) && rmsOf(still) < 0.2 * rmsOf(dryNow), "a game's cutoff is not undone by the source");
+
+    // A source that starts far away is muffled from its first frame, not from the next Update.
+    World born, bornDry;
+    build(born, 400.0f, 30.0f);
+    build(bornDry, 0.0f, 30.0f);
+    AudioSystem::Update(born.registry, born.engine, 0.016f);
+    AudioSystem::Update(bornDry.registry, bornDry.engine, 0.016f);
+    born.engine.PumpHeadless(150);   // past the decay from the sample the filter started at
+    bornDry.engine.PumpHeadless(150);
+    CHECK_MSG(rmsOf(pumpStereo(born.engine, 100)) < 0.2 * rmsOf(pumpStereo(bornDry.engine, 100)), "without a second Update");
+}
+
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
     testPlayParamsStartAVoiceWithItsPanAndGroup();
@@ -1668,8 +1961,15 @@ static void runTests() {
     testASourceSwitchedOffForgetsItsRetryWait();
     testAComponentSourcesPitchIsStartedWith();
     testTheEngineSaysInTheLogThatItHasNoDeviceAndWhenTheCapActed();
+    testTheEngineCountsWhatItCutsAndSaysSoOnce();
+    testTheEnginesDuckRuleTurnsTheMusicDownForSpeech();
+    testTheEnginesLimiterTurnsDownWhatWouldBeCut();
     testPumpingIsForTheHeadlessEngineOnly();
     testTheLegacyPlayStartsAVoiceAtItsPitch();
+    testTheDistanceRuleClosesTheCutoffFromTheReferenceToTheMaximum();
+    testAVoiceIsMuffledThroughTheEngine();
+    testASourceWalkingAwayIsMuffled();
 }
 
-TEST_MAIN("test_audiospatial", 291)
+// The floor is the count: 319 before HK18, 353 with its muffling cases.
+TEST_MAIN("test_audiospatial", 353)

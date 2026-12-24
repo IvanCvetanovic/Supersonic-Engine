@@ -484,6 +484,224 @@ Migrator:   none.
 Switch:     none.
 Verified:   `test_activation`, `test_speed`, `tools/speed.py record --counts --replace-counts` (a diff of added zero rows only); no game suite run.
 
+### A layer can turn a joint over the clip (joint rotation overrides)    HK2 step 3, 24 December 2026
+Level:      Additive (Compile: the new component `JointOverrideComponent` and `JointOverride` in `core/Components.hpp`) and Data (nothing: it is in no scene)
+Changed:    A layer puts `JointOverrideComponent` on a skinned entity whose animator plays a clip the rig has (up to 8 of {joint name, rotation, Additive or Replace, weight}, `count` of them read; an animator that names no clip of the rig stays in bind pose and says so once, and a rig with no clips gets no animator and cannot be turned) and `AnimationSystem::EvaluatePoses`
+            applies it to the pose after the clip and its cross-fade and before anything reads it, so the drawn mesh, the sockets on those joints and the render bounds follow. The rotation is
+            in the joint's LOCAL space: Additive is the clip's rotation then this one (about the joint's own axes), Replace is this one instead of the clip's, weight 0 (or less, or not a number, or a
+            zero rotation) is as if the entry were absent. A name the rig does not have is logged once and turns nothing. It applies only over a clip the rig has (a rig with no clip stays in
+            bind pose, override or not). RUNTIME ONLY: not in a scene, not in the state hash, gone after a Stop or a load; a Runtime checkpoint carries it as presentation (nothing), so a
+            layer that writes it every frame in `OnUpdate` is how it is used.
+Affects:    Nothing without the component: the pose is the clip's to the bit.
+To do:      Nothing. To aim a part of a model, write the component from your layer's `OnUpdate` (which runs before the poses of the same frame). If the aim must be the same in every run (it
+            decides a hit), keep the angle in gameplay state and copy it into the override; never read the pose back.
+Fallout:    none.
+Migrator:   none.
+Switch:     the component.
+Verified:   `test_skeletal` (bit for bit without it, the turn of a joint and its child, the order about its own axes, Replace and weights, after the cross-fade, sockets and bounds, names, not in the
+            hash (with a tween as the control) or the saved scene, gone after Stop), `test_checkpoint` (the storage rule). A picture on lavapipe: see the card.
+
+### An emitter on a socket spawns at the joint, and a joint can be asked where it is    HK2 step 2, 24 December 2026
+Level:      Behaviour (an emitter that rides a `BoneAttach` or hangs under one now spawns at the joint) and Compile (`SocketSystem::JointWorld`, `SocketSystem::SocketedWorld`;
+            `ParticleSystem::Update` and `Preview` take an optional `const AnimationLibrary*`, appended)
+Changed:    An emitter that is a socket prop, or a child of one, takes its spawn origin (and, for a shape or a direction, its orientation) from the joint at the last evaluated pose, so one frame behind, instead
+            of from its own transforms (which put it nowhere near the joint), one that a tick made this frame included. Before its rig has ever been posed (the first frame after a scene load, or while the mesh loads) there is no joint, and it spawns, and prewarms, at its own transforms. `SocketSystem::JointWorld(registry, library, entity, joint, offset)` answers where a joint of a skinned entity is as a
+            layer asks it (FRAME scope, one frame behind; a socket the entity itself rides included; nothing for a switched-off entity, a rig with no pose yet or a joint that is not there, which is
+            logged once). A layer calls `JointWorld(registry, entity, joint, offset)`: the app now publishes its rigs (`const AnimationLibrary*`) in the registry's context, and where none are published
+            (a headless host) the answer is nothing. It is never an input to a tick, a hash or a hit. A light on a socket prop already followed the joint (it reads the world matrix the socket pass writes) and still does.
+Affects:    A game that has an emitter on a socket. One that offset the emitter by hand to make up for the gap now gets the offset twice (the joint, then the offset), and removes it.
+            A game that calls `ParticleSystem::Update` itself and passes no library sees no change. Every emitter that rides no socket is placed as it was, to the bit.
+To do:      Remove a hand offset on an emitter under a socket prop.
+Fallout:    none found: neither live game uses an animator or a skinned mesh.
+Migrator:   none.
+Switch:     none: an emitter on a socket is what asks for it.
+Verified:   `test_skeletal` (the query against what the socket pass gives a prop with the same offset, bit for bit; the emitter's spawn and direction; the gap with no library; emitters on no socket as they were;
+            a socket on a socket and a cycle of sockets). No pin moves: particles are per frame and in no hash.
+
+### A switched-to clip can start partway in, or where the last one was    HK2 step 1, 24 December 2026
+Level:      Data (additive: the scene keys `StartPhase` and `KeepPhase` in `Animator`, written only when not default) and Compile (`AnimatorComponent::startPhase`, `keepPhase`, appended after `blendDuration`)
+Changed:    When `clipName` changes to another clip (a switch, faded or snapped), the new clip starts at `startPhase` (0 to 1) of its own duration instead of at 0; with `keepPhase` it starts at the phase the
+            outgoing clip had reached, taken of the new clip's duration (so a walk turns into a run without a foot skip), which wins over `startPhase` when the outgoing clip is one the rig has. A phase
+            outside the range wraps on a looping clip and clamps on one that plays once; a clip the rig does not have starts at 0 as before. The first adoption of a clip (a spawn, a load, Play, an undo)
+            keeps `time` as it is, whatever the two say. Both show in the inspector ("Start phase", "Keep phase").
+Affects:    Nothing that does not set them. A scene without them writes byte for byte what it did, and an older engine reading a scene with them ignores the keys. Code that builds an
+            `AnimatorComponent` with a braced list of its first members is unaffected only up to `blendDuration`.
+To do:      Nothing. To desynchronise a crowd, set `startPhase` per unit from its own id before switching its clip.
+Fallout:    none.
+Migrator:   none.
+Switch:     `startPhase` 0 and `keepPhase` false, the defaults.
+Verified:   `test_skeletal` (the start time of a switch with and without a fade, wrap and clamp, the kept phase, the untouched first adoption), `test_serialize` (the default animator's bytes, the keys alone and
+            together, an older scene), `test_undo` (undo, redo, Play/Stop). No picture moves: the fields are read only at a switch.
+
+### An order within a HUD layer (`z`)    HK15 step 5, 24 December 2026
+Level:      Data (additive: the scene key `Z` in `UIOrder`, written only when not zero) and Compile (`UIOrderComponent::z`, appended)
+Changed:    Within one layer, an element of a higher `z` is drawn over every element of a lower one whatever their types, and the pointer goes to it first (`UIInput` sorts by layer, then z, then type,
+            then the view's order, as the picture does). Equal z keeps the type order: shapes, images, panels, buttons, toggles, sliders, fields, text. A layer is still over every z of the layers
+            under it, the focus ring is still over everything on its element's layer, and focus navigation goes by where things are, not by z.
+            Shapes, images and text take no pointer at any z, as they never did on a higher layer: a picture raised over a button hides it and does not stop its click. `z` is the element's own and is not
+            inherited from the container it is in.
+Affects:    Nothing that does not set it. A HUD with every z at 0 draws the same draw lists and saves byte for byte as before; an older engine reading a newer scene ignores the key.
+To do:      Nothing. In the inspector: "Z" in "HUD Order".
+Fallout:    none.
+Migrator:   none.
+Switch:     `z` of 0.
+Verified:   `test_uilayer` (the vertex order, a layer over any z, the ring, z 0 byte for byte), `test_uiinput` (the click and the pointer owner, the ring's walk), `test_serialize`. Eyes: not run.
+
+### `[Counts]` prints the HUD's element visits    HK15 step 6, 24 December 2026
+Level:      Tooling (a new last row of the `[Counts]` block, "UI element visits") and Compile (`RenderSystem::Stats::uiElementVisits`, `UIDrawCounts` in `core/UISystem.hpp`)
+Changed:    A `--frames` run of a scene with a HUD prints how many elements the HUD's draw loops examined in a frame (each element once, whatever its layer: the loops gather by layer first,
+            which draws the same vertices as the pass-per-layer it replaced and costs 0.4 ms rather than 1.2 ms a frame for 2,000 elements on 40 layers on the cloud box). A scene with no HUD prints
+            no row, so every block without a HUD is as it was.
+Affects:    A script that parses `[Counts]` and refuses a row it does not know, on a scene with a HUD. `tools/speed/counts.json` has the row, as zeros.
+To do:      Nothing, unless you parse the block: add the row name, last.
+Fallout:    none.
+Migrator:   none.
+Switch:     none: it is a count.
+Verified:   `test_speed` (printed last and only when non-zero), `test_uilayer` (what it counts), `tools/speed.py record --counts` (only zero rows added); the picture: `tools/bench/ui_bench`'s draw-list checksums equal
+            before and after for 1, 10 and 40 layers. Milliseconds on the laptops: not run.
+
+### A string's size can be measured    HK15 step 3, 24 December 2026
+Level:      Additive (Compile: `UISystem::MeasureText` in `core/UISystem.hpp`)
+Changed:    `UISystem::MeasureText(registry, text, faceName, pixelSize, wrapWidthPixels = 0)` answers the pixels a string takes, from the drawing code's own face lookup and ImGui call: what a panel
+            or a caret is sized by instead of a count of letters. It answers no value (and logs once) with no ImGui context or before the first frame, for a face that is defined and not built,
+            for a size below one pixel and inside a tick. A name the table never defined measures as the default font, as it is drawn.
+Affects:    Nothing that does not call it.
+To do:      Nothing. Multiply an authored font size by `UICanvas::ScaleOf`; call it from a layer's `OnUpdate`, never from the tick (a headless host has no ImGui, so it answers nothing there).
+Fallout:    none.
+Migrator:   none.
+Switch:     not calling it.
+Verified:   `test_uitext`: equal to a stack's row at scale 2 (wrapped and not), to where a button's caption is drawn, kana in the Japanese face, the refusals. Eyes on accented text: not run.
+
+### A HUD image can fill the width or the height    HK15 step 2, 24 December 2026
+Level:      Data (additive: the scene keys `FillWidth` and `FillHeight` on `UIImage`, written only when true) and Compile (`UIImageComponent::fillWidth`, `fillHeight`, appended)
+Changed:    An image may be stretched to the game rectangle's whole width or height, as a panel may: the rectangle is stretched (before the UVs and the tint, so a nine-slice keeps its corners
+            and a plain picture stretches with its box), never the picture's coordinates.
+Affects:    Nothing that does not set it. A scene without the keys loads, draws and saves byte for byte as before; an older engine reading a newer scene ignores them.
+To do:      Nothing. In the inspector: "Fill Width" and "Fill Height" on a HUD Image.
+Fallout:    none.
+Migrator:   none.
+Switch:     both flags false.
+Verified:   `test_serialize` (the keys only when true, round trip), `test_undo`, `test_uilayer` (the drawn box at two aspect ratios, the UVs, a nine-slice).
+
+### The HUD can be hidden with one flag    HK15 step 1, 24 December 2026
+Level:      Additive (Compile: `UICanvas::UIHudSettings` and `UICanvas::HudVisible`, both in `core/UICanvas.hpp`)
+Changed:    A game's layer can hide the scene's HUD: `registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false})`. While it is false nothing of the UI components is drawn, no button, toggle, slider or
+            text field takes a click, a drag or the keyboard, the focus ring is gone, and a hidden blocking panel or button does NOT take the tap (`ViewportInfo::pointerOverGame` stays as the window said).
+            Every component keeps its state, so showing it again is exact. The editor's Stop puts back what Play found.
+Affects:    Nothing that does not set it. The flag is neither recorded in a replay nor hashed: a tick recorded with the HUD shown replays with it hidden (the recording carries `pointerOverGame` and the
+            clicks, and a replay installs them), and a tick recorded with it hidden replays with it shown. A layer's own ImGui drawing and a `ScreenOverlay` are not the HUD and are not hidden.
+To do:      Nothing. A click made while the HUD was shown, which no tick has taken yet, still reaches its tick.
+Fallout:    none.
+Migrator:   none.
+Switch:     `UIHudSettings{true}`, or none published.
+Verified:   `test_uiinput` (no click, drag, focus, ring or pointer while hidden; Stop; not hashed), `test_uilayer` (hidden, the frame's draw data is the window's alone, byte for byte; shown again it is what it was),
+            `test_replay` (both ways round).
+
+### A source that is far away can sound far (muffling with distance)    HK18 step 4, 24 December 2026
+Level:      Data (additive: the scene key `LowPassAtMaxHz` on `AudioSource`, written only when set) and Compile (`AudioSourceComponent::lowPassAtMaxHz`, `AudioSpatialResult::lowPassHz`, a last,
+            defaulted `lowPassAtMaxHz` parameter of `AudioSystem::ComputeSpatial`)
+Changed:    A source with `lowPassAtMaxHz` above 0 (and below 20000) is muffled as it walks away: the cutoff closes from open at `referenceDistance` to the value at `maxDistance`, halfway in
+            octaves halfway there, scaled by `spatialBlend` as the volume and pan are. It does not follow `rolloff`. 0 (the default) is no filter.
+Affects:    Nothing that does not set it. A scene without the key loads and plays as it did, and saves byte for byte as before; an older engine reading a newer scene ignores the key.
+To do:      Nothing. In the inspector: "Low Pass at Max (Hz)".
+Fallout:    A source whose rule is on has its voice's cutoff set by the system every frame, so a `SetVoiceLowPass` of your own on that voice is overridden; on a source with the field at 0 it stays.
+            Positional one-shots and script calls have no rule (they use the default component).
+Migrator:   none.
+Switch:     `lowPassAtMaxHz` of 0.
+Verified:   `test_audiospatial` (the curve by value; walking away and back on a headless engine), `test_serialize`, `test_undo`. Ears: not run.
+
+### A low-pass for each voice (muffling)    HK18 steps 1-2, 24 December 2026
+Level:      Additive (Compile: `AudioPlayParams::lowPassHz`, `AudioEngine::SetVoiceLowPass`, `AudioMixer::SetVoiceLowPass`, `AudioLowPass` in `core/AudioTypes.hpp`, all appended)
+Changed:    A voice can be muffled: a one-pole low-pass (6 dB an octave) at a cutoff in output hertz, whatever the voice's pitch. `params.lowPassHz` sets it when the sound starts and `SetVoiceLowPass`
+            moves it while it plays, the coefficient sliding over 128 frames so that nothing clicks. 0 (the default) is off, and so is anything at or past 0.45 of the output rate; below 20 Hz is 20 Hz.
+Affects:    Nothing that does not ask. A voice that was never given a cutoff is the voice it was, sample for sample (`audio_bench`'s default checksum is unchanged).
+To do:      Nothing. To muffle a sound: `params.lowPassHz = 1200.0f`, or `audio.SetVoiceLowPass(voice, 1200.0f)`.
+Fallout:    `AudioPlayParams` grew at the end. There is no script call and no reverb (the reverb of the card's step 3 is not built: owner decision D17).
+Migrator:   none.
+Switch:     `lowPassHz` of 0.
+Verified:   `test_mixer`: the one-pole's step and tone response, the ramp of a new cutoff, state per channel, pitch not moving the cutoff, a voice with none exact, silent and cap-held voices, block
+            splits to the bit, a silent tail ending in exact zeros. `test_audio`: a muffled stream is its muffled clip. `test_audiospatial`: through the engine. Ears: not run (no sound device here).
+
+### Device engines stream, on one decoding thread    HK19 step 5, 24 December 2026
+Level:      Additive (Compile: `AudioStreamWorker` in `core/AudioStream.hpp`, `AudioEngineOptions::streamWorker`, `AudioEngine::PauseStreamWorkerForTest`, `ResumeStreamWorkerForTest` and `DrainStreamWorkerForTest`).
+Changed:    A device engine plays a stream too: one thread of the engine's own, started with the first stream and joined at shutdown, tops up every ring 4,096 frames at a time. A move or a loop change on a device is heard after the refill (silence for some milliseconds; for an MP3, as long as decoding up to the new place takes, about a quarter of a second five minutes in); a headless engine without `streamWorker` decodes where it is pumped and has no gap. MP3 streams are read by dr_mp3 on every platform, Windows included, where a whole MP3 is Media Foundation's: the two differ by the encoder's priming at the start. A file edited under a stream is measured again at its next play.
+Affects:    Nothing that does not ask to stream.
+To do:      Nothing.
+Fallout:    A process that streams has one more thread.
+Migrator:   none.
+Switch:     `AudioPlayParams::stream` (false) and `AudioClipInfo::Declare`.
+Verified:   `test_audio`: with the worker the output is the whole clip's through a seek and a loop change; a paused worker leaves silence, the voice waits and is counted; voices come and go under it and the engine ends with some playing; the mixer reads and moves a voice while the producer is inside a chunk (it takes no lock there). The thread and address sanitizer runs of this suite are the integrator's. No device has been heard.
+
+### A voice that streams its file (additive; headless engines so far)    HK19 step 4, 24 December 2026
+Level:      Additive (Compile: `AudioPlayParams::stream`, `AudioStats::streamUnderruns`, `AudioEngineOptions::stream`, `AudioMixer::AddStream` and `SetInlineStreamFill`, `core/AudioStream.hpp` included by `AudioEngine.hpp` and `AudioMixer.hpp`).
+Changed:    `Play` with `params.stream`, or of a name declared with `AudioClipInfo::Declare`, reads an .ogg, .mp3 or .flac a piece at a time: the voice pauses, seeks, loops, fades, reports its place and ends as the whole clip would, and at pitch 1, with loop points on whole frames, gives the same samples. At any other pitch the last frame of a loop interpolates toward the loop's first (the whole clip interpolates toward the frame past the loop end). Loop points of a stream are whole frames: one set in seconds is rounded to the nearest, where a whole clip keeps the fraction. A loop of ten seconds or less is decoded once and kept while the voice lives (about 1.7 MB at most at 44.1 kHz stereo 16-bit). A `Play` of an MP3 with a late `startOffsetSeconds` decodes up to it before it returns. `AssetPrefetch::RequestClip` answers false for a declared name. A streamed track is not a clip the engine holds: `HasClip`, `UnloadClip` and `clipCount` mean what they meant for a name never loaded. A .wav, a name already held whole, or a file whose length its headers cannot settle is played whole (the last says so in the log). A FLAC stream takes STREAMINFO's word for its length (walking the file to check would cost what decoding it does): one shorter than it says plays what it has and ends, with a log line.
+Affects:    Nothing that does not ask to stream. A device engine does not stream yet (step 5): it plays whole.
+To do:      Nothing. To stream music: `params.stream = true`, or declare the name once.
+Fallout:    `AudioPlayParams`, `AudioStats` and `AudioEngineOptions` grew at the end, so code that builds them by position still compiles; code that compares their size does not exist in the engine.
+Migrator:   none.
+Switch:     `AudioPlayParams::stream` (false) and `AudioClipInfo::Declare`.
+Verified:   `test_audio`: for every format streamed output is the whole clip's sample for sample (once and looped, any ring size, any block split), through seeks, loop changes, pause, fade, silence and a group change; a ring nobody fills leaves silence, holds its place and is counted.
+
+### A compressed track read a piece at a time (additive)    HK19 step 3, 24 December 2026
+Level:      Additive (Compile: `AudioStreamReader`, `AudioStreamSource`, `AudioStreamConfig` in `core/AudioStream.hpp`; `detail::SkipId3` and `detail::FlacSamplesToBytes` in `core/FlacDecode.hpp`).
+Changed:    Ogg Vorbis, MP3 (dr_mp3) and FLAC can be read in pieces with the decoder calls of the whole decode, so the samples are the same ones, and seeks land on the frame asked for. A ring of decoded chunks holds a track in play order, a loop unrolled into it. Nothing plays through it yet.
+Affects:    Nothing.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_audio` (for every format and fixture the pieces are the whole decode's bytes at any size, and a seek reads the clip from that frame; the ring's play order of a one-shot, of loops started before, inside, at and past their end; its places are bounded and a cut file ends where it stops, without spinning).
+
+### A file's length from its headers, and names declared streamed (additive)    HK19 step 2, 24 December 2026
+Level:      Additive (Compile: `AudioLength`, `AudioClip::ProbeLength`, `AudioClipInfo::Declare` / `IsStreamed`).
+Changed:    `AudioClip::ProbeLength` reads frames, rate, channels and loop from a WAV, Ogg, MP3 or FLAC without synthesising its samples, or says it cannot tell. A name declared streamed (`AudioClipInfo::Declare(path, true)`) is measured that way by the length service, so the ledger's first ask costs no whole decode; a file the headers cannot prove is decoded for its length as before. Every other name is decoded as before.
+Affects:    Nothing that does not call `Declare`. Lengths are the decode's own numbers, checked on the fixtures and on damaged copies, with one known exception: an MP3 damaged inside a frame's data with its headers intact can probe a frame or two longer than it decodes (the same on every machine).
+To do:      Nothing. A game that streams a track declares it where it declares its names, before any tick plays it: `AudioClipInfo::Declare("music/theme.ogg", true);`. An Ogg trimmed or joined by stream copy (`ffmpeg -c copy`) is not proven: it is played whole and measured by decoding it. Re-encode it to stream it.
+Fallout:    None.
+Migrator:   none.
+Switch:     not declaring the name.
+Verified:   `test_audio` (every fixture and its cut, extended and doubled copies: the probe equals the whole decode or says it cannot tell; an Ogg with a page missing, a flipped bit, a shifted start, positions moved as a stream copy moves them, no end or bytes between pages, and a FLAC damaged or lying about its total, are refused) and `test_audiotransport` (a declared long file is not decoded; an unprovable one is). No game suite (neither game is on this box).
+
+### The engine says what its whole clips take in memory (additive)    HK19 step 1, 24 December 2026
+Level:      Additive (Compile: `AudioStats` gains `clipCount` and `clipBytes`; `DescribeResidentClips(stats)` in `core/AudioEngine.hpp`; `AudioClipInfo::WholeDecodes()`; `audio_bench` prints `decode` rows and takes `--decode <file>`).
+Changed:    `AudioEngine::GetStats()` (and `Diagnostics().stats`) answers how many clips it holds decoded and how many bytes their samples take. A run that held more than 1 MiB of samples says so once in the log when the engine is torn down ("The engine held N clip(s) decoded whole, X MiB of samples"). Nothing else changes.
+Affects:    A game with more than 1 MiB of samples (any with one long track) sees one more log line at the end of a run. Neither repository is on this box.
+To do:      Nothing. To measure your own tracks: `audio_bench --decode music/theme.ogg`.
+Fallout:    None expected: a suite that compares the whole log of such a run sees one more line.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_audio` (the counts and bytes against clips of known size; a failed load is not counted; the line's threshold) and `test_audiotransport` (a whole decode is what an undeclared long file costs the length service); `audio_bench`'s default checksum unchanged.
+
+### A master limiter, off by default (additive)    HK17 step 3, 24 December 2026
+Level:      Additive (Compile: `AudioLimiterSettings`, `AudioEngine::SetLimiter` / `GetLimiter` and the same on `AudioMixer`; `AudioStats` gains `limitedFrames` and `maxReductionDb`; the end-of-run log line says what the limiter did).
+Changed:    A game may switch on a limiter on the whole mix (ceiling 1.0, release 0.05 s by default): a frame past the ceiling turns every channel down by one gain, at once (no look-ahead, so no latency), which climbs back by a fixed step a frame to exactly 1.0; the clamp stays behind it. A mix that never passes the ceiling is bit for bit the same with it on. It takes gain from the whole mix, not from one voice. The first rising flank of an over is flattened as a cut would be; after it, only the frames near each peak are, and fewer the higher the tone (about 1 to 2 frames at 1 kHz, 5 to 6 at 440 Hz, about 44 at 100 Hz with the default release, where a cut keeps about 150). Engine configuration: a scene load keeps it; not on the ledger, not in the state hash.
+Affects:    Nothing that does not call `SetLimiter`: off, the last stage is the hard clip it was. Neither game calls it.
+To do:      Nothing. To replace the cut: `AudioLimiterSettings settings; settings.enabled = true; engine.SetLimiter(settings);`.
+Fallout:    None.
+Migrator:   none.
+Switch:     `enabled = false` (the default). Switched off while it is turning down, it releases to 1.0 and then stops.
+Verified:   `test_mixer` and `test_audiospatial` (closed-form gains, the same bits in any block split, the ceiling held against NaN and overflow); `audio_bench`'s default checksum unchanged. No game suite (neither game is on this box). Not listened to: the owner's laptops (docs/planning/2026-12-05-local-testing-queue.md, Wave 6), where the defaults are to be judged by ear.
+
+### A duck rule: one group steps back while another sounds (additive; no rule is set)    HK17 step 2, 24 December 2026
+Level:      Additive (Compile: `AudioDuckRule`, `AudioDuckLimits`, `AudioEngine::SetDuck` / `ClearDuck` / `GetDuck`, and the same on `AudioMixer`).
+Changed:    A game may set up to four rules: while any voice of the sidechain group is sounding, the target group (Master ducks everything) is turned down to a depth with an attack, a hold and a release, by the mixer. Its factor is beside the group's gain, so `GetGroupGain` still answers the game's number and a settings store (S20) never persists a duck. It is presence, not loudness: a voice counts when it is playing, unpaused, not silenced by the voice cap, above volume 0.001 and in a group not at 0. The decision is made once a block: a sidechain that starts at once ducks from its first frame, a delayed one from the start of the block its first frame falls in (up to one device period early, never late), and the hold is counted from the block start after it stops (so a release can begin up to a period late). Not on the audio ledger, not in the state hash, not cleared by a scene load.
+Affects:    Nothing that does not call `SetDuck`: with no rule every sample is what it was (`audio_bench`'s checksum, and `test_mixer`'s exact cases). Neither game sets one.
+To do:      Nothing. A game whose speech needs room over its music: `engine.SetDuck(0, rule)` once, with `rule.sidechain = AudioGroups::Voice` and `rule.target = AudioGroups::Music` (the defaults). A game that ducks by hand with `SetGroupGain` and the finished event (S10, S11) can drop that code.
+Fallout:    None.
+Migrator:   none.
+Switch:     none needed; no rule is the old mixer.
+Verified:   `test_mixer` and `test_audiospatial` (the gains against formulas in the tests, bit-identical across block splits). No game suite (neither game is on this box). Not listened to: the owner's laptops (docs/planning/2026-12-05-local-testing-queue.md, Wave 6).
+
+### The mixer counts what it cuts (additive)    HK17 step 1, 24 December 2026
+Level:      Additive (Compile: `AudioStats` gains `clippedSamples`, `nanSamples` and `peakBeforeClamp`; `DescribeClipping(stats)` in `core/AudioEngine.hpp`; the `audio_bench` target in the benchmarks).
+Changed:    `AudioEngine::GetStats()` answers how many output samples the mix's last stage has cut at [-1, 1] (and how many were not numbers), and the largest |sample| it was given. A run that cut any says so once in the log when the engine is torn down ("The mix went past full scale: ... sample(s) cut, peak ..."). No sample is different.
+Affects:    Both games call `AudioEngine` directly; one whose mix goes past full scale will see the one new log line. Neither repository is on this box.
+To do:      Nothing. To read the number: `engine.GetStats().clippedSamples`.
+Fallout:    None expected: a suite that compares the whole log of a loud run sees one more line.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_mixer` and `test_audiospatial` (the counts against oracles computed in the tests); `audio_bench`'s default checksum is the one recorded before the change. No game suite (neither game is on this box).
+
 ### Checkpoint saves: `SnapshotMode::Runtime` (additive; the default writes what it did)    S20R: the commits `S20R step 1` onward, 24 December 2026
 Level:      Additive (Compile: `SaveGame::SnapshotMode`, `WriteOptions::mode`, `RestoreOptions::{mode, engineVersion}`, `Envelope::{runtime, hasRuntime}`, `Compose`'s fourth argument, `core/RuntimeState.hpp`; `SceneManager::RequestRestore` and `SceneSerializer::DeserializeSnapshot` gain a defaulted argument).
 Changed:    A slot can be written as a checkpoint: a `Runtime` block beside the snapshot with what the scene codec leaves out (entity handles and pool order, sleep, controller, platform, camera, script, tween and interpolation state, the clock, a world hold, pending events, random streams, the audio ledger, contact memory, the pacer's remainder and a game's own contributors), so that a restored run continues bit for bit: same build, tick step and per-tick input. `Write` refuses (and leaves the old file) where that could not be: inside a tick, with commands or a load pending, with a non-finite value anywhere in the world (the scene text would write another number in its place; so would a camera rig or parallax value its field does not allow, and that is refused too), with a component storage or `StateHash` contributor that has no checkpoint partner, or without a simulation driver. `Restore` in Runtime mode refuses a slot with no block, a newer or damaged one, or one that names an unregistered contributor, and queues nothing. An EngineVersion that differs is a warning.

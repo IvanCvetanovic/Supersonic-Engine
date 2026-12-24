@@ -750,6 +750,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         // S27: a sound cue (core/SoundCue.hpp), written only when set, so a source without one is the text it always was. The
         // cue's own state (the clip it chose, the multipliers, the count) is runtime and is never written.
         if (!audio->cue.empty()) out << ",\n" << indent << "  \"Cue\": \"" << Json::Escape(audio->cue) << "\"";
+        // HK18: the distance rule's low-pass, written only when set.
+        if (audio->lowPassAtMaxHz != 0.0f) out << ",\n" << indent << "  \"LowPassAtMaxHz\": " << audio->lowPassAtMaxHz;
         out << "\n" << indent << "},\n";
     }
 
@@ -994,6 +996,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
             out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
         }
+        // HK15: only when true, so a scene that fills nothing saves byte for byte as before.
+        if (image->fillWidth) out << indent << "  \"FillWidth\": true,\n";
+        if (image->fillHeight) out << indent << "  \"FillHeight\": true,\n";
         out << indent << "  \"Visible\": " << (image->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -1004,7 +1009,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     if (const auto* ordering = registry.try_get<UIOrderComponent>(entity)) {
         out << indent << "\"UIOrder\": {\n";
         out << indent << "  \"Order\": " << ordering->order << ",\n";
-        out << indent << "  \"Layer\": " << ordering->layer << "\n";
+        out << indent << "  \"Layer\": " << ordering->layer;
+        // HK15: only when non-zero, so a scene ranked before z existed saves byte for byte as before.
+        if (ordering->z != 0) out << ",\n" << indent << "  \"Z\": " << ordering->z;
+        out << "\n";
         out << indent << "},\n";
     }
 
@@ -1241,6 +1249,11 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Speed\": " << animator->speed << ",\n";
         out << indent << "  \"Loop\": " << (animator->loop ? "true" : "false") << ",\n";
         out << indent << "  \"BlendDuration\": " << animator->blendDuration << ",\n";
+        // HK2: only when a game asks, so a scene that does not is written as it always was (a number that is not one is not written).
+        if (std::isfinite(animator->startPhase) && animator->startPhase != 0.0f) {
+            out << indent << "  \"StartPhase\": " << animator->startPhase << ",\n";
+        }
+        if (animator->keepPhase) out << indent << "  \"KeepPhase\": true,\n";
         out << indent << "  \"Playing\": " << (animator->playing ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -1749,6 +1762,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         audio.priority = static_cast<uint8_t>(std::clamp(asI32(a["Priority"].AsNumber(128.0)), 0, 255));
         // S27. A scene written before the key existed has none and reads as it always did.
         audio.cue = a["Cue"].AsString("");
+        // HK18. Absent in an older scene, which is no filter.
+        audio.lowPassAtMaxHz = a["LowPassAtMaxHz"].AsFloat(0.0f);
     }
 
     if (node.Has("UIText")) {
@@ -1963,12 +1978,15 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         }
         image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
         image.visible = im["Visible"].AsBool(true);
+        image.fillWidth = im["FillWidth"].AsBool(false);
+        image.fillHeight = im["FillHeight"].AsBool(false);
     }
 
     if (node.Has("UIOrder")) {
         auto& ordering = registry.emplace_or_replace<UIOrderComponent>(entity);
         ordering.order = asI32(node["UIOrder"]["Order"].AsFloat(0.0f));
         ordering.layer = asI32(node["UIOrder"]["Layer"].AsFloat(0.0f));
+        ordering.z = asI32(node["UIOrder"]["Z"].AsFloat(0.0f));
     }
 
     if (node.Has("Script")) {
@@ -2246,6 +2264,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         animator.speed = a["Speed"].AsFloat(1.0f);
         animator.loop = a["Loop"].AsBool(true);
         animator.blendDuration = a["BlendDuration"].AsFloat(0.25f);
+        animator.startPhase = a["StartPhase"].AsFloat(0.0f);
+        animator.keepPhase = a["KeepPhase"].AsBool(false);
         animator.playing = a["Playing"].AsBool(true);
     }
 

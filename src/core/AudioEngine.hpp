@@ -2,11 +2,14 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "core/AssetWatcher.hpp"
 #include "core/AudioClip.hpp"
+#include "core/AudioStream.hpp"
 #include "core/AudioTypes.hpp"
 
 namespace Supersonic {
@@ -16,6 +19,10 @@ class AudioMixer;
 // One sentence for the log at the end of a run, naming what the voice cap did: empty when it did nothing (no one-shot
 // was taken from or refused and no loop was silenced), so a game that never meant to meet the cap says so only if it did.
 std::string DescribeVoiceCapActivity(const AudioStats& stats);
+// The same for what the mixer's last stage cut (card HK17): empty when nothing was over full scale and nothing was not a number.
+std::string DescribeClipping(const AudioStats& stats);
+// The same for the samples the engine holds whole (card HK19): empty unless they are above one megabyte, so that a game of short effects says nothing.
+std::string DescribeResidentClips(const AudioStats& stats);
 
 // How an AudioEngine is built. Every field defaults to what the engine has always
 // done, so `AudioEngine engine;` is exactly what it was.
@@ -35,6 +42,14 @@ struct AudioEngineOptions {
     // of a frame, in a double, so sixty updates of 1/60 s render exactly 48000 frames). A test that
     // wants exact control passes false and calls PumpHeadless itself. Ignored by a device engine.
     bool autoPump{true};
+
+    // The ring of every stream voice of a HEADLESS engine (core/AudioStream.hpp): how much is decoded at a time, how much is held and how much is
+    // ready before the voice is heard. A test makes it tiny; a device engine's is always the default.
+    AudioStreamConfig stream{};
+
+    // A headless engine decodes its streams where it is pumped, so that a capture is the same every run. True gives it the worker thread a
+    // device engine has, which a test of the thread asks for. Ignored by a device engine.
+    bool streamWorker{false};
 };
 
 // Minimal audio output device.
@@ -93,7 +108,8 @@ public:
     // not headless (a device's thread owns its mixer). Single-threaded and clock-free, so the output
     // is bit-reproducible, and it does not depend on how a run is split into calls - EXCEPT that the voice cap gives a slot a
     // voice freed to a held loop at the end of the block that freed it (AudioMixer::rebalance), so with the cap acting and a loop
-    // held, the frame the loop starts coming back is the block's, and a run split differently starts it at a different frame.
+    // held, the frame the loop starts coming back is the block's, and a run split differently starts it at a different frame; and
+    // a duck rule (SetDuck) is decided once a block, so the frame a duck begins or ends on is the block's too.
     size_t PumpHeadless(size_t frames, float* interleavedOut = nullptr);
 
     // What AudioSystem::Update's auto-pump does: renders floor(carry + seconds * rate) frames and keeps
@@ -104,6 +120,10 @@ public:
     // Frames a headless engine has rendered since it was built, by PumpHeadless and the auto-pump alike
     // (what a test reads to hold the carry); 0 for an engine that is not headless.
     uint64_t HeadlessFramesPumped() const { return m_framesPumped; }
+    // TEST SEAMS for the stream worker (AudioStreamWorker's), of an engine that has one (AudioEngineOptions::streamWorker).
+    void PauseStreamWorkerForTest() { if (usesStreamWorker()) streamWorker().Pause(); }
+    void ResumeStreamWorkerForTest() { if (m_streamWorker) m_streamWorker->Resume(); }
+    void DrainStreamWorkerForTest() { if (m_streamWorker) m_streamWorker->Drain(); }
 
     // Loads and caches a clip. Returns nullptr if it could not be decoded.
     const AudioClip* LoadClip(const std::string& path);
@@ -190,6 +210,19 @@ public:
     // The gain a group was set to (not the point a ramp has reached): 1.0 until set, 0 for a slot that does not exist.
     float GetGroupGain(uint8_t group) const override;
 
+    // DUCKING (card HK17): the mixer turns one group down while another is sounding, by itself (see AudioDuckRule and AudioMixer::SetDuck,
+    // which says when the decision is made). Up to AudioDuckLimits::kRules rules, one a slot. These are engine settings, not the scene's:
+    // a scene load does not clear them. SetDuck is false for a slot or group that does not exist, a NaN depth, and an engine with no device;
+    // GetDuck is what is set, or nothing.
+    bool SetDuck(uint32_t slot, const AudioDuckRule& rule);
+    void ClearDuck(uint32_t slot);
+    std::optional<AudioDuckRule> GetDuck(uint32_t slot) const;
+
+    // THE MASTER LIMITER (card HK17; see AudioLimiterSettings). Engine configuration: a scene load keeps it. SetLimiter is false for a NaN
+    // and for an engine with no device; GetLimiter is what is set, or the default (off).
+    bool SetLimiter(const AudioLimiterSettings& settings);
+    AudioLimiterSettings GetLimiter() const;
+
     void Stop(VoiceId voice) override;
 
     // Frees every voice that has finished playing by itself. Returns how many.
@@ -214,6 +247,9 @@ public:
     // a voice that had ended: not playing, and no path.
     std::size_t ReapFinishedVoices();
     void SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan);
+    // The cutoff of a voice's low-pass, in output hertz (AudioMixer::SetVoiceLowPass; 0 opens it). Costs nothing when nothing changed. A NaN,
+    // and a voice the engine does not hold, are nothing.
+    void SetVoiceLowPass(VoiceId voice, float hz);
     // The loop flag, group and priority of a voice that is playing (see AudioMixer::SetVoiceMode: loop and priority at once, a
     // group by a 128-frame crossfade). What AudioSystem::Update calls every frame for a component source, so that editing
     // Looping, Group or Priority in the Inspector reaches the voice that is already playing and not only the next one. Costs
@@ -320,6 +356,7 @@ private:
         bool loop{false};
         uint8_t group{AudioGroups::Sfx};
         uint8_t priority{128};
+        float lowPassHz{0.0f};   // the cutoff it was last told (HK18), for SetVoiceLowPass as SetVoiceMode has it for the rest
     };
     std::unordered_map<VoiceId, VoiceRecord> m_voicePaths;
     std::string m_noPath;
@@ -337,6 +374,8 @@ private:
     // What Diagnostics last answered, handed out again (marked stale) while a block is being mixed, and the mixer's copy it is made from,
     // kept so that the room for its rows is made once (S34).
     mutable AudioMixerSnapshot m_snapshot;
+    // The clips held, added to the mixer's own numbers (AudioStats::clipCount, clipBytes).
+    void addClipTotals(AudioStats& stats) const;
     mutable AudioDiagnostics m_lastDiagnostics;
 
     // What the backend knows of its stream (S34): defined by each backend beside its Impl.
@@ -344,6 +383,22 @@ private:
 
     // Builds the device-less mixer of a headless engine. Called first by every backend's constructor.
     void initHeadless(const AudioEngineOptions& options);
+
+    // ---- STREAM VOICES (HK19) ----
+    // The stream for `path`, or null when it is played whole instead (said in the log when a stream was wanted and cannot be made).
+    std::shared_ptr<AudioStreamSource> openStream(const std::string& path);
+    bool canStream() const { return m_mixer != nullptr; }
+    // Tops up every stream's ring, as a worker would, on the pumping thread.
+    void fillStreams();
+    void dropEndedStreams();
+    // The streams that have a voice (the mixer holds each too, and lets go on its own thread; the last reference is always this one), and the
+    // length each file was measured at, so that only its first play walks it.
+    std::vector<std::shared_ptr<AudioStreamSource>> m_streams;
+    std::unordered_map<std::string, std::pair<AssetStat, AudioLength>> m_streamLengths;
+    AudioStreamConfig m_streamConfig;
+    bool m_streamWorkerAsked{false};
+    bool usesStreamWorker() const { return !m_headless || m_streamWorkerAsked; }
+    AudioStreamWorker& streamWorker();
 
     bool m_available{false};
     std::string m_status{"not initialised"};
@@ -367,6 +422,8 @@ private:
     double m_pumpCarry{0.0};
     uint64_t m_framesPumped{0};
     std::vector<float> m_pumpScratch;
+    // Made with the first stream of an engine that uses one. Declared after the mixer, so it is joined before the mixer is gone.
+    std::unique_ptr<AudioStreamWorker> m_streamWorker;
 
     std::unique_ptr<Impl> m_impl;
 };

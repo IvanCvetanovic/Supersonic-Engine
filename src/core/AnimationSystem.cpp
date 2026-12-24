@@ -4,11 +4,16 @@
 #include "core/ClipEvents.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Log.hpp"
+#include "core/SocketSystem.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -343,8 +348,19 @@ float advanceClock(float time, float delta, float duration, bool loop) {
     return std::clamp(advanced, 0.0f, duration);
 }
 
+// Where the clip just switched to starts (HK2): `startPhase` of its duration, or with `keepPhase` the phase the outgoing clip had reached
+// taken of the incoming one's. Wrapped or clamped as the clock is, so a loop's end is its beginning. A clip the rig does not have (or one with
+// no duration) has no phase to take, and starts at zero, as a switch always did; an outgoing name it does not have leaves `startPhase`.
+float switchStartTime(const AnimatorComponent& animator, const AnimationClip* incoming, const AnimationClip* outgoing) {
+    if (incoming == nullptr || !(incoming->duration > 0.0f)) return 0.0f;
+    float phase = animator.startPhase;
+    if (animator.keepPhase && outgoing != nullptr && outgoing->duration > 0.0f) phase = animator.time / outgoing->duration;
+    if (!std::isfinite(phase)) return 0.0f;
+    return advanceClock(0.0f, phase * incoming->duration, incoming->duration, animator.loop);
+}
+
 // Starts a cross-fade when the requested clip differs from the one playing.
-void BeginTransitionIfClipChanged(AnimatorComponent& animator) {
+void BeginTransitionIfClipChanged(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID) {
     if (animator.clipName == animator.activeClip) return;
 
     const std::string outgoing = animator.activeClip;
@@ -362,13 +378,15 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator) {
         return;
     }
 
-    // A real switch with blending turned off. The new clip starts from the
-    // beginning, as it always did.
+    // Where the new clip starts: the beginning, unless the animator asks for a phase. Read before `time` is overwritten.
+    const float start = switchStartTime(animator, library.FindClip(skeletonID, animator.clipName), library.FindClip(skeletonID, outgoing));
+
+    // A real switch with blending turned off.
     if (animator.blendDuration <= 0.0f) {
         animator.blendRemaining = 0.0f;
         animator.blendTotal = 0.0f;
         animator.blendFromClip.clear();
-        animator.time = 0.0f;
+        animator.time = start;
         return;
     }
 
@@ -380,7 +398,61 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator) {
     animator.blendFromTime = animator.time;
     animator.blendTotal = animator.blendDuration;
     animator.blendRemaining = animator.blendDuration;
-    animator.time = 0.0f;
+    animator.time = start;
+}
+
+// What a pass keeps between frames for the joint overrides (HK2), in the registry's context, made by the first pass that meets one: where each
+// entry's name was found last (for one rig at one generation), and the names a rig does not have, each said once.
+struct OverrideState {
+    struct Slot {
+        uint32_t skeleton{0};
+        uint32_t generation{0};
+        std::string joint;
+        int index{-1};
+    };
+    std::unordered_map<entt::entity, std::array<Slot, JointOverrideComponent::kMax>> slots;
+    std::unordered_set<std::string> missing;   // "<skeleton id>/<name>"
+    std::unordered_set<std::string> clipless;  // "<skeleton id>/<clip name>", an override that had no clip to lie over
+};
+
+// Lays `turn` over one joint's sampled pose: nothing for a weight of 0 or less (or not a number) or a rotation that is none, so that
+// such an entry is as if it were not there.
+void applyOverride(const JointOverride& turn, JointPose& joint) {
+    if (!(turn.weight > 0.0f)) return;
+    const float length2 = glm::dot(turn.rotation, turn.rotation);
+    if (!std::isfinite(length2) || !(length2 > 1.0e-12f)) return;
+    const glm::quat rotation = glm::normalize(turn.rotation);
+    if (turn.mode == JointOverride::Mode::Replace) {
+        joint.rotation = turn.weight >= 1.0f ? rotation : glm::normalize(glm::slerp(joint.rotation, rotation, turn.weight));
+    } else {
+        const glm::quat part = turn.weight >= 1.0f ? rotation : glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), rotation, turn.weight);
+        joint.rotation = glm::normalize(joint.rotation * part);
+    }
+}
+
+// The overrides of one entity applied to its pose, in order, each to the joint its name finds. The name is looked up once per (rig,
+// generation, name) and kept; a name the rig does not have is logged once and turns nothing.
+void applyOverrides(entt::registry& registry, entt::entity entity, const JointOverrideComponent& overrides, const Skeleton& skeleton,
+                    uint32_t skeletonID, uint32_t generation, std::vector<JointPose>& pose) {
+    OverrideState* state = registry.ctx().find<OverrideState>();
+    if (state == nullptr) state = &registry.ctx().emplace<OverrideState>();
+    auto& slots = state->slots[entity];
+    const uint32_t count = std::min(overrides.count, JointOverrideComponent::kMax);
+    for (uint32_t i = 0; i < count; ++i) {
+        const JointOverride& turn = overrides.overrides[i];
+        OverrideState::Slot& slot = slots[i];
+        if (slot.skeleton != skeletonID || slot.generation != generation || slot.joint != turn.joint) {
+            slot.skeleton = skeletonID;
+            slot.generation = generation;
+            slot.joint = turn.joint;
+            slot.index = SocketSystem::FindJoint(skeleton, turn.joint);
+            if (slot.index < 0 && state->missing.insert(std::to_string(skeletonID) + "/" + turn.joint).second) {
+                SUPERSONIC_LOG_WARN("AnimationSystem") << "No joint named '" << turn.joint << "' in the skeleton; its override turns nothing." << std::endl;
+            }
+        }
+        if (slot.index < 0 || static_cast<size_t>(slot.index) >= pose.size()) continue;
+        applyOverride(turn, pose[static_cast<size_t>(slot.index)]);
+    }
 }
 
 } // namespace
@@ -426,7 +498,7 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
         // Noticed here rather than pushed by whoever assigns the clip, so a
         // change transitions the same way whether it came from the inspector,
         // a script or a scene load.
-        BeginTransitionIfClipChanged(animator);
+        BeginTransitionIfClipChanged(animator, library, skin.skeletonID);
 
         if (!animator.playing) continue;
 
@@ -502,6 +574,13 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
     const bool anyInactive = Activation::Any(registry);
 
+    // Entries for entities that are gone, or no longer turned, are forgotten (a context lookup when no override was ever met).
+    if (OverrideState* state = registry.ctx().find<OverrideState>()) {
+        std::erase_if(state->slots, [&](const auto& entry) {
+            return !registry.valid(entry.first) || !registry.all_of<JointOverrideComponent>(entry.first);
+        });
+    }
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         // Nothing is drawn from a switched-off model, so no pose is built for it.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
@@ -517,6 +596,15 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
                 SUPERSONIC_LOG_WARN("AnimationSystem") << "No clip named '" << animator.clipName
                           << "'; the mesh stays in bind pose." << std::endl;
                 animator.warnedMissing = true;
+            }
+            // An override lies over a clip, so it turns nothing here; said once, or a turret that will not aim is a puzzle.
+            if (const auto* turned = registry.try_get<JointOverrideComponent>(entity); turned && turned->count > 0) {
+                OverrideState* state = registry.ctx().find<OverrideState>();
+                if (state == nullptr) state = &registry.ctx().emplace<OverrideState>();
+                if (state->clipless.insert(std::to_string(skin.skeletonID) + "/" + animator.clipName).second) {
+                    SUPERSONIC_LOG_WARN("AnimationSystem") << "A joint override turns nothing: it has no clip to lie over (no clip named '"
+                              << animator.clipName << "')." << std::endl;
+                }
             }
             // Bind pose, which is what the identity palette produces.
             skin.jointMatrices.assign(skeleton->joints.size(), glm::mat4(1.0f));
@@ -538,6 +626,12 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
                 BlendPoses(previousPose, pose, weight, blended);
                 pose.swap(blended);
             }
+        }
+
+        // A layer's joint rotations (HK2), over the clip and its cross-fade and before anything reads the pose: the palette, the sockets
+        // and the bounds below follow. An entity with none takes the path it always did (one try_get).
+        if (const auto* turned = registry.try_get<JointOverrideComponent>(entity)) {
+            applyOverrides(registry, entity, *turned, *skeleton, skin.skeletonID, library.GenerationOf(skin.skeletonID), pose);
         }
 
         PoseToLocals(pose, locals);

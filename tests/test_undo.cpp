@@ -1430,6 +1430,7 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         crest.size = glm::vec2(96.0f, 48.0f);
         crest.border = UIImageComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
         crest.textureSize = glm::vec2(32.0f, 32.0f);
+        crest.fillWidth = true;   // HK15
         crest.tint = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
         crest.texture = 99;   // a runtime handle: not part of the entity's saved state
     }
@@ -1474,8 +1475,8 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         CHECK_MSG(crest != nullptr, when + ": the image is there");
         if (crest == nullptr) return;
         CHECK_MSG(crest->path == "assets/ui/crest.png" && crest->size == glm::vec2(96.0f, 48.0f) && crest->border.left == 4.0f && crest->textureSize == glm::vec2(32.0f, 32.0f) &&
-                      crest->tint == glm::vec4(1.0f, 0.5f, 0.25f, 1.0f),
-                  when + ": the image keeps its path, size, border, texture size and tint");
+                      crest->tint == glm::vec4(1.0f, 0.5f, 0.25f, 1.0f) && crest->fillWidth && !crest->fillHeight,
+                  when + ": the image keeps its path, size, border, texture size, tint and fill");
     };
     check("before the undo");
     CHECK(history.Undo(registry));
@@ -1556,6 +1557,7 @@ static void testListenerSpaceSurvivesUndo() {
     audio.group = "Music";
     audio.priority = 220;
     audio.cue = "assets/audio/step.cue";   // S27
+    audio.lowPassAtMaxHz = 800.0f;         // HK18
 
     EditHistory history;
     history.Reset(registry);
@@ -1583,6 +1585,7 @@ static void testListenerSpaceSurvivesUndo() {
                               restored->group == "Music" && restored->priority == 220,
                           "with its blend, rolloff, factor, group and priority");
                 CHECK_MSG(restored->cue == "assets/audio/step.cue", "and its cue (S27)");
+                CHECK_MSG(restored->lowPassAtMaxHz == 800.0f, "and its muffling (HK18)");
             }
         }
     }
@@ -1814,6 +1817,47 @@ static void testAHeightfieldsSourceSurvivesAnUndoAndPlayStopAndAnEditOfItIsAStep
     check("after Play and Stop", "assets/terrain/dunes.r16");
 }
 
+// HK2: an animator's start phase and keep-phase switch are authored fields, so an edit of them is a step and Play/Stop keeps them.
+static void testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop() {
+    entt::registry registry;
+    const auto entity = addEntity(registry, "Walker", glm::vec3(0.0f));
+    registry.emplace<AnimatorComponent>(entity).clipName = "Bend";
+
+    EditHistory history;
+    history.Reset(registry);
+
+    const auto check = [&](const char* when, float phase, bool keep) {
+        bool found = false;
+        for (const auto e : registry.view<TagComponent, AnimatorComponent>()) {
+            if (registry.get<TagComponent>(e).tag != "Walker") continue;
+            found = true;
+            CHECK_MSG(registry.get<AnimatorComponent>(e).startPhase == phase, when);
+            CHECK_MSG(registry.get<AnimatorComponent>(e).keepPhase == keep, when);
+        }
+        CHECK_MSG(found, when);
+    };
+    const auto walker = [&]() -> AnimatorComponent& {
+        for (const auto e : registry.view<TagComponent, AnimatorComponent>()) {
+            if (registry.get<TagComponent>(e).tag == "Walker") return registry.get<AnimatorComponent>(e);
+        }
+        return registry.get<AnimatorComponent>(entity);
+    };
+
+    walker().startPhase = 0.375f;
+    walker().keepPhase = true;
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    check("undone", 0.0f, false);
+    CHECK(history.Redo(registry));
+    check("redone", 0.375f, true);
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    walker().startPhase = 0.9f; // live tuning, discarded at Stop
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop", 0.375f, true);
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -1863,9 +1907,13 @@ static void runTests() {
     // HK5.
     testTheShadowSettingsAreAStepEachAndSurviveUndoRedoAndPlayStop();
     testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop();
+    // HK2.
+    testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
 // (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; S25: the heightfield source's case adds nineteen, 576 to 595; nothing here depends on the machine; HK5 step 1 adds thirteen, 595 to 608)
-// (Wave 6 integration: the frame lane counted 621 on its own tree and the gather lane 632, so the two together are 595 + 26 + 37 = 658.)
-TEST_MAIN("test_undo", 658)
+// HK18: the restored low-pass adds one, 595 to 596.
+// HK2 step 1: the start phase case adds fourteen, 596 to 610.
+// (Wave 6 integration: the three lanes counted 621, 632 and 610 on their own trees, so together 595 + 26 + 37 + 15 = 673.)
+TEST_MAIN("test_undo", 673)

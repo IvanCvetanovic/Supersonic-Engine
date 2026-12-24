@@ -50,4 +50,15 @@ struct FlacPcm {
 bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string& reason,
                 std::size_t maxPcmBytes = kFlacMaxPcmBytes);
 
+// What DecodeFlac and a FLAC stream (core/AudioStream.hpp) share: the ID3v2 tags in front of a stream, counted in `skipped` (false, with why, when a
+// tag runs past the end or nothing follows), and dr_flac's left-justified 32-bit samples as `bits` (16 or 24) little-endian bytes into `out`.
+bool SkipId3(const uint8_t* data, std::size_t size, std::size_t& skipped, std::string& reason);
+void FlacSamplesToBytes(const int32_t* samples, std::size_t count, uint16_t bits, uint8_t* out);
+
+// The frame count DecodeFlac would produce, read from STREAMINFO and checked by walking every frame without making samples of it (card HK19):
+// each frame's CRC must hold and they must add up to the total. False when STREAMINFO gives no total, the stream does not agree with it, or
+// DecodeFlac would refuse the file.
+bool ProbeFlac(const uint8_t* data, std::size_t size, uint64_t& frames, uint16_t& channels, uint32_t& sampleRate, std::string& reason,
+               std::size_t maxPcmBytes = kFlacMaxPcmBytes);
+
 } // namespace Supersonic::detail

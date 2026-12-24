@@ -15,8 +15,10 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
+#include "core/StateHash.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
@@ -2612,6 +2614,282 @@ static void testTheEventsOfAKindAreOrderedByTheirKeysAndNotByTheirPlaceInTheRegi
     EventQueue::EndTick(registry);
 }
 
+// --- HK15: a hidden HUD -------------------------------------------------------------------------------------------------------------------------------------
+//
+// UICanvas::UIHudSettings{false} hides the scene's HUD from BOTH passes. The draw half is test_uilayer's; this is the input half: nothing is clicked, focused, dragged
+// or navigated, and no element takes the game's tap, while every component keeps its state for the day it is shown again.
+
+static void hideHud(entt::registry& registry, bool hidden) { registry.ctx().insert_or_assign(UICanvas::UIHudSettings{!hidden}); }
+
+static void testAHiddenHudTakesNoClickAndKeepsNothingHeld() {
+    entt::registry registry = registryWithAViewport();
+    const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    CHECK_MSG(UICanvas::HudVisible(registry), "a registry with no settings shows its HUD");
+
+    hideHud(registry, true);
+    CHECK(!UICanvas::HudVisible(registry));
+    clickAt(registry, kOnButton);
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).clicked && !registry.get<UIButtonComponent>(button).clickPending, "a press and release over a hidden button click nothing");
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).hovered && !registry.get<UIButtonComponent>(button).pressed, "and it is neither hovered nor pressed");
+
+    // Shown again, the same component takes the same click: nothing was removed or switched off.
+    hideHud(registry, false);
+    clickAt(registry, kOnButton);
+    CHECK_MSG(registry.get<UIButtonComponent>(button).clicked, "shown again, the click lands");
+
+    // What was held when it was hidden is let go: a flag from the frame before would otherwise stay true until the HUD came back.
+    UIInput::Update(registry, screen(), pointerAt(kOnButton, false, false), noKeyboard(), kNoStacks);
+    UIInput::Update(registry, screen(), pointerAt(kOnButton, true, false), noKeyboard(), kNoStacks);
+    CHECK_MSG(registry.get<UIButtonComponent>(button).pressed && registry.get<UIButtonComponent>(button).hovered, "the premise: pressed and hovered");
+    hideHud(registry, true);
+    UIInput::Update(registry, screen(), pointerAt(kOnButton, true, true), noKeyboard(), kNoStacks);
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).pressed && !registry.get<UIButtonComponent>(button).hovered, "hidden mid-press, it lets go");
+
+    // A click made while it was SHOWN, which no tick has taken yet, is still the player's click and is handed to the next tick.
+    hideHud(registry, false);
+    clickAt(registry, kOnButton);
+    hideHud(registry, true);
+    UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), noKeyboard(), kNoStacks);
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(registry.get<UIButtonComponent>(button).clickedThisTick, "a click made before the HUD was hidden reaches its tick");
+}
+
+static void testAHiddenHudTogglesAndDragsNothing() {
+    entt::registry registry = registryWithAViewport();
+    const auto toggle = registry.create();
+    auto& flip = registry.emplace<UIToggleComponent>(toggle);
+    flip.anchor = UIAnchor::TopLeft;
+    flip.offset = glm::vec2(40.0f, 40.0f);
+    flip.size = glm::vec2(200.0f, 60.0f);
+    const auto slider = registry.create();
+    auto& bar = registry.emplace<UISliderComponent>(slider);
+    bar.anchor = UIAnchor::TopLeft;
+    bar.offset = glm::vec2(40.0f, 200.0f);
+    bar.size = glm::vec2(200.0f, 60.0f);
+    bar.value = 0.25f;
+
+    hideHud(registry, true);
+    clickAt(registry, glm::vec2(60.0f, 70.0f));
+    CHECK_MSG(!registry.get<UIToggleComponent>(toggle).checked, "a hidden toggle is not flipped");
+    clickAt(registry, glm::vec2(200.0f, 230.0f));
+    CHECK_MSG(registry.get<UISliderComponent>(slider).value == 0.25f && !registry.get<UISliderComponent>(slider).dragging, "a hidden slider is not moved");
+
+    hideHud(registry, false);
+    UIInput::Update(registry, screen(), pointerAt(glm::vec2(60.0f, 230.0f), false, false), noKeyboard(), kNoStacks);
+    UIInput::Update(registry, screen(), pointerAt(glm::vec2(60.0f, 230.0f), true, false), noKeyboard(), kNoStacks);
+    CHECK_MSG(registry.get<UISliderComponent>(slider).dragging, "the premise: a drag begun on the shown slider");
+    hideHud(registry, true);
+    const float held = registry.get<UISliderComponent>(slider).value;
+    UIInput::Update(registry, screen(), pointerAt(glm::vec2(200.0f, 230.0f), true, true), noKeyboard(), kNoStacks);
+    CHECK_MSG(!registry.get<UISliderComponent>(slider).dragging && registry.get<UISliderComponent>(slider).value == held,
+              "hidden mid-drag the drag ends and the value stays");
+}
+
+static void testAHiddenHudGivesUpItsKeyboardFocus() {
+    entt::registry registry;
+    const auto field = addField(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    pressAt(registry, glm::vec2(100.0f, 70.0f));
+    CHECK_MSG(registry.get<UITextFieldComponent>(field).focused && UIInput::AnyTextFieldFocused(registry), "the premise: the field holds the keys");
+
+    hideHud(registry, true);
+    CHECK_MSG(!UIInput::AnyTextFieldFocused(registry), "hidden, no field holds the game's keys, even before the next UI pass");
+    const unsigned int typed[] = {'a'};
+    UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), typing(typed, 1), kNoStacks);
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).focused && !registry.get<UITextFieldComponent>(field).hovered, "and it lost the focus");
+    CHECK_MSG(registry.get<UITextFieldComponent>(field).text.empty(), "and nothing was typed into it");
+
+    hideHud(registry, false);
+    UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), typing(typed, 1), kNoStacks);
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).focused && registry.get<UITextFieldComponent>(field).text.empty(), "shown again, the focus does not come back by itself");
+}
+
+static void testAHiddenHudHasNoRingAndCapturesNoKeys() {
+    entt::registry registry;
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    UICanvas::UINavigationSettings settings;
+    settings.enabled = true;
+    settings.captureGameInput = true;
+    registry.ctx().insert_or_assign(settings);
+    UICanvas::UINavInput down;
+    down.down = true;
+    registry.ctx().insert_or_assign(down);
+    UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), noKeyboard(), kNoStacks);
+    CHECK_MSG(UIInput::NavigationCapturesGameInput(registry), "the premise: the ring is on the button and it holds the game's keys");
+
+    hideHud(registry, true);
+    CHECK_MSG(!UIInput::NavigationCapturesGameInput(registry), "hidden, the game has its keys back at once");
+    UICanvas::UINavInput accept;
+    accept.accept = true;
+    registry.ctx().insert_or_assign(accept);
+    UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), noKeyboard(), kNoStacks);
+    CHECK_MSG(registry.ctx().get<UICanvas::UINavigationState>().focused == entt::null, "and the focus is gone");
+    CHECK_MSG(!registry.view<UIButtonComponent>().empty() && !registry.get<UIButtonComponent>(registry.view<UIButtonComponent>().front()).clickPending, "and an accept activates nothing");
+
+    hideHud(registry, false);
+    UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), noKeyboard(), kNoStacks);
+    CHECK_MSG(!registry.get<UIButtonComponent>(registry.view<UIButtonComponent>().front()).clickPending, "the accept that arrived while it was hidden was spent, not queued");
+}
+
+static void testAHiddenBlockingPanelOwnsNoPointer() {
+    entt::registry registry = registryWithAViewport();
+    addPanel(registry, true);
+    addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+
+    CHECK_MSG(!gameSees(registry, pointerAt(kOnEmptySpace, false, false)), "the control: shown, the blocking panel takes the pointer from the game");
+    CHECK(UIInput::PointerOwnerNeeded(registry));
+
+    hideHud(registry, true);
+    CHECK_MSG(!UIInput::PointerOwnerNeeded(registry), "hidden, nothing can own the pointer");
+    CHECK_MSG(gameSees(registry, pointerAt(kOnEmptySpace, false, false)), "the game keeps the pointer over a hidden blocking panel");
+    CHECK(!UIInput::PointerOwner(registry).owned);
+    CHECK_MSG(gameSees(registry, pointerAt(kOnButton, true, false)) && gameSees(registry, pointerAt(kOnButton, false, true)), "and a press on a hidden button is the game's, release and all");
+
+    hideHud(registry, false);
+    CHECK_MSG(!gameSees(registry, pointerAt(kOnEmptySpace, false, false)), "shown again it takes the pointer again");
+}
+
+// The flag is a setting of the run and not of the scene: a Stop puts back what Play found, and nothing about it reaches the simulation's hash.
+static void testTheHudFlagIsGivenBackByStopAndIsNotState() {
+    entt::registry registry;
+    registry.emplace<TransformComponent>(registry.create());   // something to snapshot
+    const uint64_t shownHash = StateHash::Compute(registry);
+    hideHud(registry, true);
+    CHECK_EQ(StateHash::Compute(registry), shownHash);
+    registry.ctx().erase<UICanvas::UIHudSettings>();
+
+    // A game that had none: a layer hides the HUD during Play, and Stop leaves none, which is visible.
+    PlayMode bare;
+    CHECK(bare.Play(registry).ok);
+    hideHud(registry, true);
+    CHECK(bare.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().find<UICanvas::UIHudSettings>() == nullptr && UICanvas::HudVisible(registry), "Stop leaves no setting where there was none");
+
+    // A game that hid its HUD before Play keeps it hidden.
+    hideHud(registry, true);
+    PlayMode game;
+    CHECK(game.Play(registry).ok);
+    hideHud(registry, false);
+    CHECK(game.Stop(registry).ok);
+    CHECK_MSG(!UICanvas::HudVisible(registry), "Stop gives back the hidden HUD the run began with");
+}
+
+// HK15: z orders within a layer for the pointer as for the picture.
+static void testTheHigherZTakesTheClick() {
+    // A button under a panel raised over it in the same layer: the panel is what is drawn there, so it takes the pointer and the button is not clicked.
+    entt::registry registry;
+    const auto button = addButton(registry, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto panel = addPanel(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f), glm::vec2(200.0f, 60.0f), 0);
+    clickAt(registry, kOnButton);
+    CHECK_MSG(registry.get<UIButtonComponent>(button).clicked, "the control: with no z, a button is over a panel of its layer whatever was made last");
+    registry.emplace_or_replace<UIOrderComponent>(panel).z = 2;
+    registry.emplace_or_replace<UIOrderComponent>(button).z = 1;
+    clickAt(registry, kOnButton);
+    CHECK_MSG(!registry.get<UIButtonComponent>(button).clicked && !registry.get<UIButtonComponent>(button).hovered, "the panel is raised over it: nothing reaches the button");
+
+    // Two buttons of one layer: the higher z wins whichever was created last.
+    entt::registry two;
+    const auto first = addButton(two, "First", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto second = addButton(two, "Second", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    two.emplace<UIOrderComponent>(first).z = 1;
+    clickAt(two, kOnButton);
+    CHECK_MSG(two.get<UIButtonComponent>(first).clicked && !two.get<UIButtonComponent>(second).clicked, "the raised one is on top");
+    two.get<UIOrderComponent>(first).z = -1;
+    clickAt(two, kOnButton);
+    CHECK_MSG(!two.get<UIButtonComponent>(first).clicked && two.get<UIButtonComponent>(second).clicked, "and below z 0 it is underneath");
+
+    // Across layers the layer still wins.
+    two.get<UIOrderComponent>(first).z = 1000;
+    two.emplace<UIOrderComponent>(second).layer = 1;
+    clickAt(two, kOnButton);
+    CHECK_MSG(two.get<UIButtonComponent>(second).clicked && !two.get<UIButtonComponent>(first).clicked, "a higher layer is over any z of a lower one");
+
+    // The same order decides who owns the pointer before the tick: a button raised over the game's blocking panel is what the pointer meets.
+    entt::registry blocking = registryWithAViewport();
+    const auto cover = addPanel(blocking, true);
+    const auto passing = addButton(blocking, "Passing", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    blocking.get<UIButtonComponent>(passing).blocksGame = false;
+    CHECK_MSG(gameSees(blocking, pointerAt(kOnButton, false, false)), "the control: the button is over the panel and does not take the game's tap");
+    blocking.emplace<UIOrderComponent>(cover).z = 1;
+    CHECK_MSG(!gameSees(blocking, pointerAt(kOnButton, false, false)), "raised over the button, the blocking panel takes it");
+}
+
+// Toggles, sliders and fields carry z into the same comparison: raised or level with a button they are what is under the pointer (the draw order
+// puts them over buttons), and lowered they are behind it. Each is checked at the hit test and at its own update, which compare the same way.
+static void testZOrdersTheOtherWidgetsForThePointer() {
+    const auto raise = [](entt::registry& registry, entt::entity entity, int32_t z) {
+        if (z != 0) registry.emplace<UIOrderComponent>(entity).z = z;
+    };
+    for (const bool widgetOnTop : {true, false}) {
+        // On top: both at z 1, the widget drawn over the button. Behind: the widget lowered below a button at z 0.
+        const int32_t widgetZ = widgetOnTop ? 1 : -1;
+        const int32_t buttonZ = widgetOnTop ? 1 : 0;
+        const std::string where = widgetOnTop ? "level with a button at z 1" : "lowered below a button";
+
+        entt::registry toggles;
+        const auto under = addButton(toggles, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        const auto box = addToggle(toggles, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        raise(toggles, under, buttonZ);
+        raise(toggles, box, widgetZ);
+        clickAt(toggles, kOnToggle);
+        CHECK_MSG(toggles.get<UIToggleComponent>(box).checked == widgetOnTop && toggles.get<UIToggleComponent>(box).hovered == widgetOnTop,
+                  "a toggle " + where);
+        CHECK_MSG(toggles.get<UIButtonComponent>(under).clicked != widgetOnTop, "the button under or over a toggle " + where);
+
+        entt::registry sliders;
+        const auto behind = addButton(sliders, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        const auto bar = addSlider(sliders, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        raise(sliders, behind, buttonZ);
+        raise(sliders, bar, widgetZ);
+        frameAt(sliders, kOnToggle, false, false);
+        frameAt(sliders, kOnToggle, true, false);
+        CHECK_MSG(sliders.get<UISliderComponent>(bar).dragging == widgetOnTop, "a slider " + where);
+        CHECK_MSG(sliders.get<UIButtonComponent>(behind).pressed != widgetOnTop, "the button under or over a slider " + where);
+
+        entt::registry fields;
+        const auto lid = addButton(fields, "Play", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        const auto name = addField(fields, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+        raise(fields, lid, buttonZ);
+        raise(fields, name, widgetZ);
+        pressAt(fields, kOnToggle);
+        CHECK_MSG(fields.get<UITextFieldComponent>(name).focused == widgetOnTop && fields.get<UITextFieldComponent>(name).hovered == widgetOnTop,
+                  "a text field " + where);
+        CHECK_MSG(fields.get<UIButtonComponent>(lid).pressed != widgetOnTop, "the button under or over a text field " + where);
+    }
+
+    // And a raised widget is over one of a later type that is not raised.
+    entt::registry mixed;
+    const auto box = addToggle(mixed, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto name = addField(mixed, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    raise(mixed, box, 1);
+    pressAt(mixed, kOnToggle);
+    CHECK_MSG(!mixed.get<UITextFieldComponent>(name).focused, "a toggle raised over a text field takes the press");
+    CHECK(mixed.get<UIToggleComponent>(box).hovered);
+}
+
+// z is not a navigation order: the ring walks the screen, whatever is raised.
+static void testZDoesNotChangeTheWayTheRingWalks() {
+    entt::registry registry;
+    const auto upper = addButton(registry, "Upper", UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    const auto lower = addButton(registry, "Lower", UIAnchor::TopLeft, glm::vec2(40.0f, 140.0f));
+    registry.emplace<UIOrderComponent>(upper).z = 5;
+    registry.emplace<UIOrderComponent>(lower).z = -5;
+    UICanvas::UINavigationSettings settings;
+    settings.enabled = true;
+    registry.ctx().insert_or_assign(settings);
+    const auto press = [&registry](UICanvas::UINavInput input) {
+        registry.ctx().insert_or_assign(input);
+        UIInput::Update(registry, screen(), pointerAt(kOnEmptySpace, false, false), noKeyboard(), kNoStacks);
+        return registry.ctx().get<UICanvas::UINavigationState>().focused;
+    };
+    UICanvas::UINavInput down;
+    down.down = true;
+    CHECK_MSG(press(down) == upper, "the first press lands on the topmost place on screen, whatever its z");
+    CHECK_MSG(press(down) == lower, "and down is down the screen");
+    UICanvas::UINavInput up;
+    up.up = true;
+    CHECK_MSG(press(up) == upper, "and back");
+}
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -2714,7 +2992,18 @@ static void runTests() {
     testAReplayedChangeEmitsTheEventTheRecordingDid();
     testAtTheQueuesCapTheEventsKeptAreTheLowestKeysAndNotTheOnesAddedFirst();
     testTheEventsOfAKindAreOrderedByTheirKeysAndNotByTheirPlaceInTheRegistry();
+
+    // HK15: a hidden HUD.
+    testAHiddenHudTakesNoClickAndKeepsNothingHeld();
+    testAHiddenHudTogglesAndDragsNothing();
+    testAHiddenHudGivesUpItsKeyboardFocus();
+    testAHiddenHudHasNoRingAndCapturesNoKeys();
+    testAHiddenBlockingPanelOwnsNoPointer();
+    testTheHudFlagIsGivenBackByStopAndIsNotState();
+    testTheHigherZTakesTheClick();
+    testZOrdersTheOtherWidgetsForThePointer();
+    testZDoesNotChangeTheWayTheRingWalks();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uiinput", 453)
+TEST_MAIN("test_uiinput", 499)

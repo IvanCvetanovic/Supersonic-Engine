@@ -48,7 +48,25 @@ struct AudioPlayParams {
     float startDelaySeconds{0.0f};
     float startOffsetSeconds{0.0f};
     float fadeInSeconds{0.0f};
+
+    // STREAMING (HK19). AudioEngine::Play reads a compressed file (.ogg, .mp3, .flac) a piece at a time instead of decoding it whole, for a long
+    // track: the voice sounds and behaves as the whole clip would (AudioMixer::AddStream says where it can differ). A name the engine already
+    // holds whole, a .wav, or a file whose length the headers cannot settle is played whole. A name declared with AudioClipInfo::Declare streams
+    // without this. The mixer's own Add ignores it.
+    bool stream{false};
+
+    // MUFFLING (HK18). A one-pole low-pass on this voice, at a cutoff in OUTPUT hertz (the pitch of the voice does not move it); 0, the default,
+    // is no filter, and the voice is the one it always was, sample for sample. See AudioLowPass and AudioMixer::SetVoiceLowPass.
+    float lowPassHz{0.0f};
 };
+
+// THE LOW-PASS (card HK18). The mixer clamps a cutoff to kMinHz; at or above kMaxFraction of the output rate, and at or below 0, the filter is
+// off. kOpenHz is where a distance rule (AudioSourceComponent::lowPassAtMaxHz) starts to close from: the top of hearing.
+namespace AudioLowPass {
+constexpr float kMinHz = 20.0f;
+constexpr double kMaxFraction = 0.45;
+constexpr float kOpenHz = 20000.0f;
+} // namespace AudioLowPass
 
 // The shape of a fade (AudioMixer::FadeTo, StopWithFade). Linear is a straight line in amplitude. EqualPower keeps the
 // POWER of the fade a straight line: a fade up follows the square root of the fade's progress and a fade down the
@@ -90,6 +108,22 @@ struct AudioStats {
     uint64_t refused{0};        // Plays that came back kInvalidVoice with AudioPlayStatus::Refused
     uint64_t virtualised{0};    // loops the cap silenced (a newcomer that lost, or a voice that was taken from)
     uint64_t eventsDropped{0};  // events the bounded queue (AudioVoiceLimits::kEventQueue) lost because nobody drained it
+
+    // WHAT THE LAST STAGE OF Mix CUTS (card HK17), over the mixer's whole life. The mix is clamped to [-1, 1]; these count what that
+    // clamp changed, sample by sample (a stereo frame with both sides over is two). Only blocks that held a voice are looked at.
+    uint64_t clippedSamples{0};     // samples whose |value| was above 1.0 (exactly 1.0 is not one)
+    uint64_t nanSamples{0};         // samples that were not a number and were made silence, counted apart
+    float peakBeforeClamp{0.0f};    // the largest |value| the clamp was given (a NaN is never it)
+    // What the limiter did, when it is on (card HK17).
+    uint64_t limitedFrames{0};      // frames it turned down
+    float maxReductionDb{0.0f};     // the deepest it went, in dB: 0 when it never did
+
+    // WHAT THE ENGINE HOLDS IN MEMORY for whole clips (card HK19), filled by AudioEngine and not by the mixer: the clips it has loaded or been
+    // given with samples in them, and the bytes of those samples. A load that failed (cached as an empty clip) is not a clip held.
+    uint32_t clipCount{0};
+    uint64_t clipBytes{0};
+    // Blocks in which a stream voice had nothing decoded to play, not counting the refill after it was started or moved (HK19).
+    uint64_t streamUnderruns{0};
 };
 
 namespace AudioVoiceLimits {
@@ -98,6 +132,44 @@ constexpr uint32_t kMaxAudible = 256;      // and its largest
 constexpr uint32_t kCeiling = 256;         // voices of every kind, silent ones included; a newcomer past it is refused
 constexpr uint32_t kEventQueue = 256;      // AudioEvents waiting for PollEvents; past it the OLDEST is dropped and counted
 } // namespace AudioVoiceLimits
+
+// ---- DUCKING (card HK17) ----
+//
+// One rule of the mixer's: while any voice of the `sidechain` group is SOUNDING, the `target` group is turned down to `gain`, getting
+// there in `attackSeconds`; when nothing of the sidechain has sounded for `holdSeconds` it comes back over `releaseSeconds`. The target's
+// duck is a factor of its own beside its group gain, so GetGroupGain still answers the game's number and nothing a game stores (S20) ever
+// holds a duck. Master as a target ducks everything, the sidechain included. It is keyed on the voice being there, never on how loud it
+// is, and it is engine configuration: not on the audio ledger, not in the state hash, and a scene load does not clear it.
+//
+// A voice is sounding when it has not finished, was not taken by the voice cap and is not held silent by it, is not paused (its own, its
+// group's or Master's), has started or starts within the block being mixed, has a volume above kPresentVolume (a fade's target counts,
+// so a line fading in from silence is there), and its group (and Master) is not set to 0.
+struct AudioDuckRule {
+    uint8_t sidechain{AudioGroups::Voice};
+    uint8_t target{AudioGroups::Music};
+    float gain{0.35f};             // the depth, clamped to [0, 1]; a NaN refuses the whole rule
+    float attackSeconds{0.1f};     // 0, negative or NaN is the usual 128-frame ramp: a gain does not step
+    float holdSeconds{0.3f};       // negative or NaN is 0
+    float releaseSeconds{0.8f};    // as attackSeconds
+};
+namespace AudioDuckLimits {
+constexpr uint32_t kRules = 4;                // the slots AudioEngine::SetDuck writes
+constexpr float kPresentVolume = 0.001f;      // a voice at or below this is not sounding, for a duck
+} // namespace AudioDuckLimits
+
+// ---- THE MASTER LIMITER (card HK17) ----
+//
+// Off by default, and then the last stage is the hard clamp it always was. On, a frame whose loudest channel is past `ceiling` turns every
+// channel of that frame down by one gain, at once (no look-ahead, so no latency and nothing to flush), and the gain comes back by a fixed
+// step a frame, reaching exactly 1.0 again; the clamp stays behind it. A run that never goes past the ceiling is bit for bit the same with
+// it on or off. The first rise of an over is as flat as a cut would make it (the gain falls as fast as the signal grows): what the
+// limiter keeps is the shape of what follows. It is engine configuration, not on the ledger or in the hash, and a scene load keeps it.
+struct AudioLimiterSettings {
+    static constexpr float kMinCeiling = 0.01f;
+    bool enabled{false};
+    float ceiling{1.0f};           // no output sample is past it while the limiter is on; clamped to [kMinCeiling, 1]
+    float releaseSeconds{0.05f};   // from a gain of 0 back to 1: a dip to g takes (1 - g) of it. 0 or less is at once
+};
 
 // ---- WHAT THE MIXER SAYS ABOUT ITSELF (S34) ----
 //

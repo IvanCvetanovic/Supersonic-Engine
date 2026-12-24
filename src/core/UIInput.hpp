@@ -26,6 +26,9 @@ namespace UIInput {
 // Updates the hovered/pressed/clicked flags on every UIButtonComponent, and
 // runs focus and typing over every UITextFieldComponent.
 //
+// With the HUD hidden (UICanvas::UIHudSettings, HK15) it clears every one of them, takes the focus off every field and forgets the focus ring, whatever the pointer
+// says; PointerOwnerNeeded, AnyTextFieldFocused and NavigationCapturesGameInput answer false in the same state.
+//
 // This used to return the number of buttons clicked, as a guard a game could
 // ask before letting a click through to the world underneath. Nothing ever
 // called it, and NO CORRECT GUARD COULD HAVE BEEN BUILT FROM IT - which is why

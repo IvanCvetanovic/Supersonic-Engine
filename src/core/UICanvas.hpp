@@ -84,6 +84,20 @@ struct UIScaleSettings {
 // are recorded by entity, nothing in the simulation reads one); AT its ends, `match` 0 and 1 (and anything outside 0..1), it is exactly Width and Height, to the bit.
 float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings);
 
+// Whether the scene's HUD is there at all (HK15). A game or its layer holds one of these in the registry context, like UIScaleSettings; absent means visible.
+// It is a setting and not scene data: never saved with a scene, never hashed, never recorded, and PlayMode's Stop puts back what Play found.
+//
+// HIDDEN MEANS GONE TO BOTH PASSES, and not only unpainted. UISystem::Render draws nothing; UIInput::Update leaves every element unhovered, unpressed, unclicked
+// and unfocused and drops the focus ring; PointerOwnerNeeded and NavigationCapturesGameInput answer false, so a hidden blocking panel or button does not take the
+// game's tap (UIInput::ResolvePointerOwner then leaves ViewportInfo::pointerOverGame alone) and a hidden HUD does not hold the game's keys. Every component keeps
+// its state, so showing it again is exact. It covers the scene's UI components only: a layer's own ImGui drawing and a ScreenOverlay are not the HUD.
+struct UIHudSettings {
+    bool visible{true};
+};
+
+// The registry context's UIHudSettings::visible, or true when none is published.
+bool HudVisible(const entt::registry& registry);
+
 // The scale of a game rectangle: ScaleFor under the registry context's UIScaleSettings, or the defaults (which are the one-argument ScaleFor exactly) when
 // none is published. Lives here and not in UISystem because UIInput is free of ImGui and cannot call UISystem, and both passes need it.
 float ScaleOf(const entt::registry& registry, const UIRect& gameRect);

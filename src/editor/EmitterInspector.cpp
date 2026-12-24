@@ -286,7 +286,7 @@ void EmitterPreview::End(entt::registry& registry) {
     m_previewed = entt::null;
 }
 
-void EmitterPreview::Drive(entt::registry& registry, entt::entity selected, bool editing, float deltaTime) {
+void EmitterPreview::Drive(entt::registry& registry, entt::entity selected, bool editing, float deltaTime, const AnimationLibrary* library) {
     if (!editing) {
         End(registry);
         return;
@@ -305,7 +305,7 @@ void EmitterPreview::Drive(entt::registry& registry, entt::entity selected, bool
     const bool busy = emitter->playState != EmitterPlayState::Idle || emitter->pendingBurst > 0 || !emitter->particles.empty();
     if (!busy) return;
     m_previewed = selected;
-    ParticleSystem::Preview(registry, selected, deltaTime);
+    ParticleSystem::Preview(registry, selected, deltaTime, library);
 }
 
 } // namespace Supersonic::EmitterInspector
