@@ -1587,6 +1587,37 @@ static void testClampToEdgeSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet() {
     cleanup();
 }
 
+// The same promise for HK10's flag: a scene that never asked for the bias saves to the bytes it saved before it, one
+// that did says so, and Play and Stop (which go through this text) keep it.
+static void testGroundBiasSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet() {
+    cleanup();
+    entt::registry registry;
+    const auto plainEntity = makeEntity(registry, "Plain");
+    registry.get<MaterialComponent>(plainEntity).transparent = true;
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("GroundBias") == std::string::npos, "no key for a material that asks for no bias");
+
+    const auto decal = makeEntity(registry, "Decal");
+    registry.get<MaterialComponent>(decal).transparent = true;
+    registry.get<MaterialComponent>(decal).groundBias = true;
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"GroundBias\": true") != std::string::npos, "the key for one that does");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int biased = 0;
+    int unbiased = 0;
+    for (auto [e, tag, material] : loaded.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Decal") biased += material.groundBias ? 1 : 0;
+        if (tag.tag == "Plain") unbiased += material.groundBias ? 0 : 1;
+    }
+    CHECK_MSG(biased == 1, "the decal came back biased");
+    CHECK_MSG(unbiased == 1, "and the plain material came back without it");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+    cleanup();
+}
+
 // --- the fourth map, the 2D record and the premultiplied blend -------------
 //
 // The overlay is a fourth binding in every material set, and the choices that
@@ -2359,6 +2390,7 @@ static void runTests() {
     testAPairNobodyHasWrittenABarrierForIsRefused();
     testTheSameMapsReadBothWaysAreTwoSetsAndBothGo();
     testClampToEdgeSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
+    testGroundBiasSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
     testAnOverrideReplacesOnlyTheSurfaceItNames();
     testTheMapsSurviveTheOverride();
     testAnOverrideThatNamesNothingIsInert();

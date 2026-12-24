@@ -1224,6 +1224,15 @@ its base that is the arithmetic of Mix; it exists for one that will, where a lig
 must be added at full weight over a partly transparent texel, which one
 straight-alpha draw cannot do.
 
+**Ground bias (decals that follow the ground).** A blended surface that lies ON another one (a ring under a character, a scorch mark on a slope) has the same depth as what it lies on, and the depth test decides
+which pixel wins by rounding. `MaterialComponent::groundBias` (false by default, scene key `GroundBias` written only when true, meaningful only on a transparent material) draws it with a variant of its blend's
+pipeline that carries a depth bias TOWARD the camera: the depth range is standard (smaller is nearer) and the scene pipelines compare lessOrEqual, so the constant and the slope factor are negative (-4 and -1,
+`renderer/ScenePipelines.cpp`). It changes nothing else: the draw order is still `sortLayer`'s and the depth test still hides it behind anything really nearer. The three variants are built by the renderer on the
+first draw that asks for one (`BiasedPipelines`; a game that never sets the flag builds none) and handed to the scene pass as one `ScenePipelines` view; a biased draw cuts a `BlendRun` like a change of
+equation does, because a run is one pipeline bind. The recipe for a decal that is a mesh: make it follow the ground, turn Transparent on, give it a `sortLayer` below zero (so it composites before every other
+blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrated depth gap rather than by a picture of z-fighting; what the pair -4 and -1 does on a real GPU is the owner's to record. There is
+no projected decal yet (stage B of HK10, after S21).
+
 **Cutout, which is the half most world content wants.** A leaf card, a
 chain-link fence, a grate is mostly holes with hard edges - not a pane of glass.
 `MaterialComponent::alphaCutoff` discards any fragment whose alpha falls below

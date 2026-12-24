@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK10, step 4: a scene keeps the ground bias, and the inspector sets it    the commit that carries this entry, 24 December 2026
+Level:      Additive (one optional scene key)
+Changed:    The material record of a `.scene` or `.prefab` gained `GroundBias`, written only when true; the inspector shows a Ground Bias box under Transparent.
+Affects:    a tool that writes or compares scene text: a scene that sets no bias saves to the bytes it saved before.
+To do:      nothing. A file that uses the key is read as unbiased by an engine before this entry.
+Fallout:    none for existing files.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_materials` (round trip, absent key, the same text again), `test_undo` (the box is an ordinary history step).
+
 ### HK10: a ground-bias flag for decals and other blended surfaces that lie on something    the commit that carries this entry, 24 December 2026
 Level:      Additive (one `MaterialComponent` field; one `RenderSystem::TransparentDraw` and `BlendRun` field; `RenderSystem::Render` takes a `ScenePipelines` view)
 Changed:    `MaterialComponent::groundBias` (false by default): a BLENDED surface with it on is drawn by a variant of its blend's pipeline that carries a depth bias toward the camera (constant -4, slope -1, `renderer/ScenePipelines.cpp`), so a mesh that lies on another, a decal that follows the ground, does not flicker against it. It is a bias and nothing else: the order stays `sortLayer`'s. The three variants are built on the first draw that asks for one, so a game that never sets the flag builds none. `RenderSystem::Render` takes one `ScenePipelines` (opaque, and a blended pipeline per equation and bias) in place of its four pipeline arguments.

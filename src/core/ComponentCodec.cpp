@@ -420,6 +420,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (mat->clampToEdge) {
             out << indent << "  \"ClampToEdge\": true,\n";
         }
+        if (mat->groundBias) {
+            out << indent << "  \"GroundBias\": true,\n";
+        }
         if (mat->sprite2D != MaterialComponent::Sprite2DLight{}) {
             const MaterialComponent::Sprite2DLight& sprite = mat->sprite2D;
             out << indent << "  \"Sprite2D\": {\n";
@@ -1451,6 +1454,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // Absent in every scene written before the blended pass existed, and
         // false is what those scenes rendered as.
         material.transparent = m["Transparent"].AsBool(false);
+        // Absent in every scene written before a surface could ask for it (HK10), and false is what they were.
+        material.groundBias = m["GroundBias"].AsBool(false);
         // Absent in every scene written before a surface could be added, and
         // mixing is what those scenes blended with.
         // Any other word reads as Alpha too, as an unknown Background reads as

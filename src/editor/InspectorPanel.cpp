@@ -1088,6 +1088,16 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 if (ImGui::Combo("Blend", &blend, kBlends, 3)) {
                     material.blend = static_cast<MaterialComponent::BlendMode>(blend);
                 }
+
+                // Only for a blended surface, which is the only one it does anything to.
+                ImGui::Checkbox("Ground Bias", &material.groundBias);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(
+                        "Draws this surface with a depth bias toward the camera, so a mesh that lies ON\n"
+                        "another one does not flicker against it. For a decal that follows the ground:\n"
+                        "Transparent on, Sort Layer below zero (so it is drawn before everything else\n"
+                        "blended), and this on. It is a bias only: the draw order stays Sort Layer's.");
+                }
             }
 
             // The other half of transparency, and the one foliage wants. Zero

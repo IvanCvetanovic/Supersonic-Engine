@@ -149,6 +149,32 @@ static void testUndoRestoresAFieldEdit() {
     CHECK_MSG(found, "the entity must still exist after the undo");
 }
 
+// The inspector's ground bias checkbox (HK10) is a plain edit in place: the history sees it because the scene text
+// does, and undoing it takes it off again.
+static void testUndoTakesTheGroundBiasOffAgain() {
+    entt::registry registry;
+    const auto entity = addEntity(registry, "Decal");
+    registry.emplace<MaterialComponent>(entity).transparent = true;
+
+    EditHistory history;
+    history.Reset(registry);
+
+    registry.get<MaterialComponent>(entity).groundBias = true;
+    CHECK_MSG(history.CommitIfChanged(registry), "ticking the box is an edit");
+    CHECK(history.Undo(registry));
+    int found = 0;
+    for (auto [e, tag, material] : registry.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Decal") found += material.groundBias ? 100 : 1;
+    }
+    CHECK_MSG(found == 1, "undone: the decal is there and has no bias");
+    CHECK(history.Redo(registry));
+    for (auto [e, tag, material] : registry.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Decal") CHECK_MSG(material.groundBias, "redone: it has it again");
+    }
+}
+
 static void testRedoReappliesTheChange() {
     entt::registry registry;
     addEntity(registry, "Cube");
@@ -1714,6 +1740,7 @@ static void runTests() {
     testUndoRestoresAValueToTheBitAndSeesASmallEdit();
     testUndoRemovesACreatedEntity();
     testUndoRestoresAFieldEdit();
+    testUndoTakesTheGroundBiasOffAgain();
     testRedoReappliesTheChange();
     testNewEditDiscardsTheRedoBranch();
     testSeveralStepsUnwindInOrder();
