@@ -3439,3 +3439,12 @@ Card: [HK7.md](2026-11-27-plan/cards/HK7.md). Steps 1 to 3: nothing draws the mi
 | [ ] | PC and a laptop | agent | W6.L09a HK7: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cascades`, `test_materials`, `test_serialize`, `test_undo`, `test_gpupass` | No warning, 0 failures |
 | [ ] | one laptop | person | W6.L09b The editor: Rendering > Fog with `Height Falloff` and `Base Height`; set falloff 0.2 and base 3, save, reload | The base is greyed at falloff 0; both values come back; the picture does not change (no shader reads them yet) |
 | [ ] | the integrated chip and both laptops | person and agent | W6.L09c After batch W6-1: a scene with hollows and `FogDensity` 0.03, falloff 0 and 0.3, eyes on the mist; `--gpu-timers` of each | Mist that fills the hollows and thins upward; the cost recorded, never gated; NOT CHECKED until the blobs exist |
+
+#### HK6, the scene's depth as a texture, the C++ half (lane w1, branch `cloud/w6-frame`)
+
+Card: [HK6.md](2026-11-27-plan/cards/HK6.md). Stage B steps 6 to 8: nothing reads the depth yet, and no picture changes.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC and a laptop | agent | W6.L07a HK6: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_camera`, `test_materials`, `test_device`, `test_gpupass`, `test_speed`, on the GPU of each machine | No warning, 0 failures; `test_device` prints the scene stage's 14 sampled images and 13 samplers beside the GPU's two limits |
+| [ ] | the integrated chip, both laptops and the R9700 | agent | W6.L07b HK6 step 9: `--gpu-timers` on MainScene and the 10,000-cube speed scene, with and without the prepass (the card says how to force it), at 1 and 4 samples | The `Scene` row's added milliseconds recorded per machine; it decides whether a consumer needs a quality tier; nothing fails on a time |
