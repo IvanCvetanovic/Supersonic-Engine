@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -114,14 +115,30 @@ inline std::vector<std::string> tempFilesBeside(const std::string& path) {
     return found;
 }
 
+// What the environment holds for `name`, or nothing. std::getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the CRT for a copy.
+inline std::optional<std::string> environmentValue(const char* name) {
+#if defined(_WIN32)
+    char* text = nullptr;
+    size_t length = 0;
+    std::optional<std::string> out;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* value = std::getenv(name);
+    if (value == nullptr) return std::nullopt;
+    return std::string(value);
+#endif
+}
+
 // Unsets an environment variable for the life of the object and puts back what it held. SUPERSONIC_USER_DATA moves every player folder (S20), so a developer who exports it
 // for portable runs made two suites that assume the platform's own root fail with nothing to say why; a suite that asks "where does it go with nothing set" scrubs it first.
 class ScopedUnsetEnv {
 public:
     explicit ScopedUnsetEnv(const char* name) : m_name(name) {
-        if (const char* value = std::getenv(name)) {
+        if (const std::optional<std::string> value = environmentValue(name)) {
             m_had = true;
-            m_value = value;
+            m_value = *value;
         }
         set(nullptr);
     }

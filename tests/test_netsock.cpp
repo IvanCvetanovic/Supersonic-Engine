@@ -91,7 +91,7 @@ const std::string& loopbackProbe();
 
 // A socket on 127.0.0.1 and a port of the system's choosing, or the case's own NOT CHECKED line and a null.
 std::unique_ptr<UdpTransport> openOrSkip(const char* what) {
-    if (const char* skip = std::getenv("SUPERSONIC_NETSOCK_SKIP_SOCKETS"); skip != nullptr && skip[0] == '1') {
+    if (const auto skip = ::test::environmentValue("SUPERSONIC_NETSOCK_SKIP_SOCKETS"); skip && skip->rfind('1', 0) == 0) {
         ::test::notChecked(std::string(what) + ": SUPERSONIC_NETSOCK_SKIP_SOCKETS=1");
         return nullptr;
     }

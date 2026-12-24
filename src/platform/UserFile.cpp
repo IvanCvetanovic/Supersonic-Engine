@@ -14,6 +14,7 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <io.h>
+#include <share.h>
 #include <windows.h>
 #else
 #include <fcntl.h>
@@ -132,10 +133,11 @@ fs::path::string_type tempPrefix(const fs::path& target) {
     return stem + fs::path(".tmp-").native();
 }
 
+// _wfopen is C4996 under MSVC /WX. _wfsopen with _SH_DENYNO is what _wfopen does; _wfopen_s would open unshared, which changes what another process sees.
 FILE* openFile(const fs::path& path, const char* narrowMode, const wchar_t* wideMode) {
 #if defined(_WIN32)
     (void)narrowMode;
-    return _wfopen(path.c_str(), wideMode);
+    return _wfsopen(path.c_str(), wideMode, _SH_DENYNO);
 #else
     (void)wideMode;
     return std::fopen(path.c_str(), narrowMode);
@@ -716,7 +718,7 @@ int SweepStaleTemps(const fs::path& target, std::int64_t olderThanSeconds, std::
 bool SyncFile(const fs::path& path, std::string* error) {
     ++g_syncCalls;
 #if defined(_WIN32)
-    FILE* file = _wfopen(path.c_str(), L"r+b");
+    FILE* file = _wfsopen(path.c_str(), L"r+b", _SH_DENYNO);
     if (file == nullptr) {
         if (error != nullptr) *error = describe("could not open", path, reason(errno));
         return false;

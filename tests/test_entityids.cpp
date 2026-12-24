@@ -32,6 +32,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
@@ -487,11 +489,8 @@ static void testAPrefabInAnInUseRegistryGetsAFreshIdAndThePrefabFileCarriesNone(
 
     std::string text;
     {
-        std::FILE* file = std::fopen(prefab.c_str(), "rb");
-        char buffer[4096];
-        size_t got = 0;
-        while (file != nullptr && (got = std::fread(buffer, 1, sizeof(buffer), file)) > 0) text.append(buffer, got);
-        if (file != nullptr) std::fclose(file);
+        std::ifstream file(prefab, std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
     CHECK_MSG(!contains(text, "\"Id\""), "a prefab file carries no id");
     CHECK_MSG(contains(text, "\"Version\": 2"), "and stays at format version 2");

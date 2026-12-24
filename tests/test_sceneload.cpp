@@ -1107,8 +1107,7 @@ static void testAPrepareThatFailsPreparesNothingAndLeavesTheLastLoadsAnswerAlone
     CHECK(scenes.ApplyPending(registry, applied) && applied.ok && !scenes.LastLoadFailed());
     const std::string text = "test_sceneload_prepare_garbage_tmp.scene";
     {
-        std::FILE* file = std::fopen(text.c_str(), "w");
-        if (file != nullptr) { std::fputs("this is not a scene", file); std::fclose(file); }
+        std::ofstream(text) << "this is not a scene";
     }
     CHECK_MSG(!scenes.Prepare(text).ok && !scenes.LastLoadFailed() && !scenes.HasPending(), "a file that does not parse is refused and the manager's primary answer stays a success");
     std::remove(good.c_str());
@@ -1437,12 +1436,9 @@ static void testABatchHoldsEachAssetOnceAndReadsTheBulkTierAndACuesClips() {
     useFakeDecoders(log);
     const std::string cue = "test_sceneload_cue_tmp.cue";
     {
-        std::FILE* file = std::fopen(cue.c_str(), "w");
-        CHECK_MSG(file != nullptr, "the cue file is written");
-        if (file != nullptr) {
-            std::fputs("{\"Version\": 1, \"Mode\": \"Random\", \"Clips\": [\"x4/q/cue_a.wav\", \"x4/q/cue_b.wav\"]}", file);
-            std::fclose(file);
-        }
+        std::ofstream file(cue);
+        CHECK_MSG(file.is_open(), "the cue file is written");
+        file << "{\"Version\": 1, \"Mode\": \"Random\", \"Clips\": [\"x4/q/cue_a.wav\", \"x4/q/cue_b.wav\"]}";
     }
     const std::string level = "test_sceneload_batch_tmp.scene";
     {

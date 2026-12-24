@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### S29, S30 review: MSVC with warnings as errors no longer meets a deprecated CRT call (C4996)    the commit that carries this entry, 24 December 2026
+
+Level:      Build (MSVC with `SUPERSONIC_WERROR=ON`), Compile (additive: `::test::environmentValue` in `tests/TestHarness.hpp`)
+Changed:    the calls MSVC marks deprecated in the engine's own code and suites are replaced: `std::getenv` of `SUPERSONIC_LOG_LEVEL` (S29), `std::strncpy` of a pad's name, `_wfopen` in `platform/UserFile.cpp` (now `_wfsopen` with `_SH_DENYNO`, which is what `_wfopen` does), and `getenv`, `fopen`, `strcpy` and `tmpfile` in the harness and five suites. The harness's `std::getenv` was in a header every suite includes. Nothing a run does changes.
+Affects:    a game that builds its suites on `Supersonic::TestHarness` under MSVC `/WX`: the harness no longer stops it. Not built on MSVC here (no toolchain); what was checked is that no such call is left in any first-party unit preprocessed as Windows code by MinGW.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   not run against a game; the engine's suites on Linux, and `tools/verify-mingw-syntax.sh`.
+
 ### S30: a loaded script plugin says its identity (`plugin identity:`, `AssetDatabase::HashFileAt`, `PluginReloadNote`)    the commit that carries this entry, 24 December 2026
 
 Level:      Behaviour

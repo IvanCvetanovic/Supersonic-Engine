@@ -579,11 +579,31 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
 
 namespace Supersonic {
 
+namespace {
+
+// SUPERSONIC_LOG_LEVEL, or "" when it is unset. std::getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the CRT for a
+// copy, as tests/DeviceFixture.hpp does.
+std::string logLevelVariable() {
+#if defined(_WIN32)
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, "SUPERSONIC_LOG_LEVEL") == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* value = std::getenv("SUPERSONIC_LOG_LEVEL");
+    return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
+} // namespace
+
 void LaunchOptions::ApplyLogLevels() const {
     if (!ok) return;
     Log::LevelSpec fromVariable;
     bool variableGiven = false;
-    if (const char* value = std::getenv("SUPERSONIC_LOG_LEVEL"); value != nullptr && value[0] != '\0') {
+    if (const std::string value = logLevelVariable(); !value.empty()) {
         std::string error;
         variableGiven = Log::ParseLevelSpec(value, fromVariable, error);
         // Once: the mains, the app's constructor and RunHeadless each call this.
