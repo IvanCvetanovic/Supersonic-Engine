@@ -379,6 +379,13 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
     ImGui::ColorEdit3("Fog Colour", rendering.fogColor);
     ImGui::TextDisabled("Zero density is no fog. Around 0.02 puts the horizon "
                         "at roughly fifty units.");
+    // HK7. The base is a step of its own only with a falloff above zero, which is when the scene saves it.
+    ImGui::DragFloat("Height Falloff", &rendering.fogHeightFalloff, 0.005f, 0.0f, 10.0f, "%.3f");
+    ImGui::BeginDisabled(!(rendering.fogHeightFalloff > 0.0f));
+    ImGui::DragFloat("Base Height", &rendering.fogBaseHeight, 0.05f, -10000.0f, 10000.0f, "%.2f");
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("Above zero the fog lies in hollows: full up to the base height, "
+                        "thinning above it. Saved now, DRAWN with the next shader batch.");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Sun Shadows");

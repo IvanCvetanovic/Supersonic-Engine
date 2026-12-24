@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`); nothing draws it yet    HK7 step 2, 24 December 2026
+Level:      Data (two new keys in a scene's `Rendering` block, written only when the falloff is above 0) and Compile (two new `RenderSettings` members, `fogBaseHeight` and `fogHeightFalloff`, after `shadowSplitLambda`).
+Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. NOTHING DRAWS THEM YET: the scene shader reads them with the Wave 6 shader batch, and until then every picture is the same whatever they say.
+Affects:    Nothing at the default: a scene without the keys loads as before and a scene at the defaults saves the same bytes. A tool of a game's own that reads or writes scene files may meet the two keys, and a tool that drops keys it does not know would drop them.
+To do:      Nothing. When the shader batch lands, a scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`.
+Fallout:    None.
+Migrator:   none.
+Switch:     leave the falloff at 0.
+Verified:   `test_serialize` (the keys, the round trip to the bit, an old scene), `test_undo` (undo, redo, Play/Stop); no game suite run.
+
 ### HK8, step 4: the lamps' shadow maps are made for the budget (a smaller budget costs less memory)    HK8 step 4, 24 December 2026
 Level:      Compile (`ShadowSettings::MemoryBytes` takes the budget, with the default two and two; `ShadowSettings::kPointFaces` and `kSpotMaps` are gone (`kPointCasters`, `kSpotCasters`, `MapCount`, `MapSide`); `ShadowMap::Build` takes a layer count and `PointShadowMap::Build` a cube count; `VulkanImage`'s constructor has a trailing `arrayView`; new `VulkanRenderer::GetShadowImageShape`).
 Changed:    One cube and one layer of a spot array are made per lamp that may cast, instead of two of each whatever the scene does. A budget of 0 keeps one image of the smallest size (16), which nothing draws into but the one clear. Memory at the default sizes: 2,2 is 120 MiB as before, 1,1 is 92, 0,0 is 64 (the sun's). Raising the budget past what there is room for replaces the maps between frames (waiting for the GPU, as a change of size does: one hitch, nothing remade when lowering), and a device that cannot make them keeps the old maps and budget and says so.

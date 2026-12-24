@@ -139,6 +139,15 @@ struct RenderSettings {
     float shadowDistance{60.0f};
     float shadowSplitLambda{0.85f};
 
+    // ---- Mist that lies in hollows ---------------------------------------
+    //
+    // Height fog (HK7), beside fogDensity and fogColor, which it thins: falloff 0, the default, is that distance fog and nothing else. Above 0
+    // the density is full at and below fogBaseHeight and falls as exp(-falloff x height above it) (renderer/FogHeight.hpp is the arithmetic).
+    // Both are written to a scene only when the falloff is above 0. NOT DRAWN YET: the scene shader reads them with the Wave 6 shader batch,
+    // and until then a picture is the same whatever they say.
+    float fogBaseHeight{0.0f};
+    float fogHeightFalloff{0.0f};
+
     // What the scene target is cleared to, before the sky or anything else.
     //
     // A scene with a sky keeps the literal the chain was built around: 0.00023

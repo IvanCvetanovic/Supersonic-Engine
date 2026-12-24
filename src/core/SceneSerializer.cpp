@@ -271,6 +271,11 @@ size_t writeScene(entt::registry& registry, std::ostream& file, bool withGlobals
         if (rendering.shadowSplitLambda != kRenderDefaults.shadowSplitLambda) {
             file << ", \"ShadowSplitLambda\": " << rendering.shadowSplitLambda;
         }
+        // The mist layer (HK7): both keys or neither, only with a falloff above zero, which is when a base means anything.
+        if (rendering.fogHeightFalloff > 0.0f) {
+            file << ", \"FogBaseHeight\": " << rendering.fogBaseHeight
+                 << ", \"FogHeightFalloff\": " << rendering.fogHeightFalloff;
+        }
         file << " },\n";
     }
 
@@ -538,6 +543,8 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         rendering.shadowDistance = node["ShadowDistance"].AsFloat(rendering.shadowDistance);
         rendering.shadowSplitLambda = node["ShadowSplitLambda"].AsFloat(rendering.shadowSplitLambda);
         rendering.fogDensity = node["FogDensity"].AsFloat(rendering.fogDensity);
+        rendering.fogBaseHeight = node["FogBaseHeight"].AsFloat(rendering.fogBaseHeight);
+        rendering.fogHeightFalloff = node["FogHeightFalloff"].AsFloat(rendering.fogHeightFalloff);
         if (node["FogColor"].IsArray()) {
             const auto& c = node["FogColor"].AsArray();
             if (c.size() == 3) {

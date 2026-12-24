@@ -2918,6 +2918,68 @@ static void testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDef
     CHECK_NEAR(stale.ctx().get<RenderSettings>().shadowSplitLambda, 0.85f);
 }
 
+static void testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone() {
+    // HK7 step 2: two scene keys, written only when the falloff is above zero, which is when a base means anything.
+    const std::string path = "test_fogheight_tmp.scene";
+    const auto write = [&](const RenderSettings& look) {
+        entt::registry registry;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(look));
+        CHECK_MSG(SceneSerializer::Serialize(registry, path).ok, "the scene must save");
+        const std::string text = readWholeFile(path);
+        std::remove(path.c_str());
+        return text;
+    };
+    const auto neither = [](const std::string& text) {
+        return text.find("FogBaseHeight") == std::string::npos && text.find("FogHeightFalloff") == std::string::npos;
+    };
+    CHECK_MSG(neither(write(RenderSettings{})), "a scene at the defaults has neither key");
+    RenderSettings baseOnly;
+    baseOnly.fogBaseHeight = 4.0f;
+    CHECK_MSG(neither(write(baseOnly)), "a base with no falloff is no mist, and writes nothing");
+    RenderSettings negative;
+    negative.fogHeightFalloff = -0.5f;
+    CHECK_MSG(neither(write(negative)), "a falloff below zero is no mist either");
+
+    RenderSettings layer;
+    layer.fogHeightFalloff = 0.25f;
+    const std::string atZero = write(layer);
+    CHECK_MSG(atZero.find("\"FogBaseHeight\": 0") != std::string::npos && atZero.find("\"FogHeightFalloff\": 0.25") != std::string::npos,
+              "a falloff writes both, a base of zero included");
+    layer.fogBaseHeight = -3.5f;
+    CHECK_MSG(write(layer).find("\"FogBaseHeight\": -3.5") != std::string::npos, "and a base below zero is kept");
+
+    // A snapshot (Play, undo, a checkpoint) gives both back to the bit, and a file round trip reads them.
+    entt::registry snapshotted;
+    RenderSettings fine;
+    fine.fogBaseHeight = 12.3456789f;
+    fine.fogHeightFalloff = 0.123456789f;
+    snapshotted.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(snapshotted);
+    entt::registry restored;
+    CHECK(SceneSerializer::DeserializeFromString(restored, snapshot).ok);
+    CHECK_MSG(restored.ctx().get<RenderSettings>().fogBaseHeight == fine.fogBaseHeight &&
+                  restored.ctx().get<RenderSettings>().fogHeightFalloff == fine.fogHeightFalloff,
+              "a snapshot gives both back to the bit");
+    CHECK(SceneSerializer::Serialize(snapshotted, path).ok);
+    entt::registry loaded;
+    CHECK(SceneSerializer::Deserialize(loaded, path).ok);
+    std::remove(path.c_str());
+    CHECK_NEAR(loaded.ctx().get<RenderSettings>().fogBaseHeight, 12.345679f);
+    CHECK_NEAR(loaded.ctx().get<RenderSettings>().fogHeightFalloff, 0.12345679f);
+
+    // A scene written before the keys existed loads with none of the mist, over a registry that had it.
+    entt::registry stale;
+    stale.ctx().insert_or_assign<RenderSettings>(RenderSettings(fine));
+    {
+        std::ofstream out(path);
+        out << "{\n  \"Version\": 2,\n  \"Scene\": \"Old\",\n  \"Rendering\": { \"Exposure\": 1 },\n  \"Entities\": []\n}\n";
+    }
+    CHECK(SceneSerializer::Deserialize(stale, path).ok);
+    std::remove(path.c_str());
+    CHECK_EQ(stale.ctx().get<RenderSettings>().fogBaseHeight, 0.0f);
+    CHECK_EQ(stale.ctx().get<RenderSettings>().fogHeightFalloff, 0.0f);
+}
+
 static void testA2DLightSurvivesARoundTripUnderItsOwnKey() {
     // A 2D light is its own component under its own key. Saved as a "Light" it
     // would come back a PBR point light, lit by the froxel grid and lighting
@@ -5508,6 +5570,7 @@ static void runTests() {
     testTheBackgroundSurvivesARoundTripAndDefaultsToTheSky();
     testTheEncodingSurvivesARoundTripAsWordsWrittenOnlyWhenChosen();
     testTheShadowSettingsAreWrittenOnlyWhenChosenAndAnOldFileReadsTheDefaults();
+    testTheHeightFogKeysAreWrittenOnlyWithAFalloffAndAnOldFileReadsNone();
     testA2DLightSurvivesARoundTripUnderItsOwnKey();
     testTheClearFollowsTheEncoding();
     testAShapeWithAKindFromTheFutureLoadsAsARing();
@@ -5597,4 +5660,4 @@ static void runTests() {
 // (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
 // (Wave 4 integration: S20 steps 1 to 3 added 14 checks to the 1446 the base counted and S19 added 67, so the two together are 1446 + 14 + 67 = 1527, measured on the merged tree.)
 // (HK5 step 1: the shadow settings' case adds fourteen, 1527 to 1541.)
-TEST_MAIN("test_serialize", 1541)
+TEST_MAIN("test_serialize", 1560)
