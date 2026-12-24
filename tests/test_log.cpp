@@ -379,6 +379,105 @@ static void testOnceAndEveryNth() {
     Log::Clear();
 }
 
+// ---- Retention (S29 step 2) -----------------------------------------------------
+
+static void testTheSinkKeepsPreviousLogs() {
+    Log::Clear();
+    namespace fs = std::filesystem;
+    const std::string path = "test_log_keep_tmp.log";
+    const std::string one = path + ".1";
+    const std::string two = path + ".2";
+    const std::string three = path + ".3";
+    for (const std::string& file : {path, one, two, three}) fs::remove_all(file);
+
+    Log::FileSinkOptions keep;
+    keep.keepPrevious = 2;
+    for (const char* run : {"first", "second", "third", "fourth"}) {
+        CHECK(Log::SetFileSink(path, keep));
+        Log::Submit(Log::Level::Info, "run", run);
+        Log::CloseFileSink();
+    }
+    CHECK_MSG(slurp(path) == "INFO [run] fourth\n", "the new file is this open's: '" + slurp(path) + "'");
+    CHECK_MSG(slurp(one) == "INFO [run] third\n", "path.1 is the one before: '" + slurp(one) + "'");
+    CHECK_MSG(slurp(two) == "INFO [run] second\n", "path.2 the one before that: '" + slurp(two) + "'");
+    CHECK_MSG(!fs::exists(three), "and no third file is kept: the oldest is gone");
+
+    // None asked for: the file is truncated, as ever, and nothing is renamed.
+    CHECK(Log::SetFileSink(path, Log::FileSinkOptions{}));
+    Log::CloseFileSink();
+    CHECK_MSG(slurp(path).empty() && slurp(one) == "INFO [run] third\n", "keepPrevious 0 truncates and renames nothing");
+    CHECK(Log::SetFileSink(path));
+    Log::CloseFileSink();
+    CHECK_MSG(slurp(one) == "INFO [run] third\n", "and so does the one-argument form");
+    for (const std::string& file : {path, one, two, three}) fs::remove_all(file);
+}
+
+static void testAFailedRenameDoesNotStopTheOpen() {
+    Log::Clear();
+    namespace fs = std::filesystem;
+    const std::string path = "test_log_blocked_tmp.log";
+    const std::string one = path + ".1";
+    fs::remove_all(path);
+    fs::remove_all(one);
+    CHECK(Log::SetFileSink(path));
+    Log::Submit(Log::Level::Info, "old", "the previous run");
+    Log::CloseFileSink();
+    // A folder with something in it where path.1 belongs: it can be neither removed nor renamed onto.
+    fs::create_directory(one);
+    std::ofstream(one + "/kept") << "x";
+    Log::Clear();
+
+    Log::FileSinkOptions keep;
+    keep.keepPrevious = 1;
+    CHECK_MSG(Log::SetFileSink(path, keep), "the open still happens");
+    Log::Submit(Log::Level::Info, "new", "this run");
+    Log::CloseFileSink();
+
+    std::size_t warnings = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        warnings += entry.level == Log::Level::Warning && entry.category == "Log" && entry.message.find(path) != std::string::npos ? 1u : 0u;
+    }
+    CHECK_MSG(warnings == 1, "one warning names the file that could not be kept: " + std::to_string(warnings));
+    CHECK_MSG(slurp(path).find("INFO [new] this run\n") != std::string::npos, "the new file takes lines: '" + slurp(path) + "'");
+    CHECK_MSG(fs::exists(one + "/kept"), "and what was there is left as it was");
+    fs::remove_all(path);
+    fs::remove_all(one);
+    Log::Clear();
+}
+
+static void testACappedFileWritesOneMarkerAndStops() {
+    Log::Clear();
+    const std::string path = "test_log_cap_tmp.log";
+    std::remove(path.c_str());
+    Log::FileSinkOptions capped;
+    capped.maxBytes = 40;
+    CHECK(Log::SetFileSink(path, capped));
+    // "INFO [cap] line 1\n" is 18 bytes: two fit in 40, the third would pass it.
+    for (int i = 1; i <= 5; ++i) Log::Submit(Log::Level::Info, "cap", "line " + std::to_string(i));
+    Log::Submit(Log::Level::Error, "cap", "x");
+    const std::string expected = "INFO [cap] line 1\nINFO [cap] line 2\n"
+                                 "WARN [Log] file capped at 40 bytes; later lines are not written\n";
+    CHECK_MSG(slurp(path) == expected, "lines that fit, then one marker, then nothing: '" + slurp(path) + "'");
+    CHECK_MSG(messagesOf("cap").size() == 6, "the ring keeps every line");
+
+    // A new open starts the count again.
+    CHECK(Log::SetFileSink(path, capped));
+    Log::Submit(Log::Level::Info, "cap", "again");
+    Log::CloseFileSink();
+    CHECK_MSG(slurp(path) == "INFO [cap] again\n", "the count starts again with the file: '" + slurp(path) + "'");
+
+    // A line that lands exactly on the cap fits.
+    capped.maxBytes = 36;
+    CHECK(Log::SetFileSink(path, capped));
+    Log::Submit(Log::Level::Info, "cap", "line 1");
+    Log::Submit(Log::Level::Info, "cap", "line 2");
+    Log::CloseFileSink();
+    CHECK_MSG(slurp(path) == "INFO [cap] line 1\nINFO [cap] line 2\n", "exactly the cap is inside it: '" + slurp(path) + "'");
+
+    std::remove(path.c_str());
+    Log::Clear();
+}
+
 static void runTests() {
     testALevelHasAName();
     testEntriesComeBackInTheOrderTheyWereSubmitted();
@@ -392,6 +491,9 @@ static void runTests() {
     testALevelSpecIsReadOrRefused();
     testAThresholdHidesALineEverywhere();
     testOnceAndEveryNth();
+    testTheSinkKeepsPreviousLogs();
+    testAFailedRenameDoesNotStopTheOpen();
+    testACappedFileWritesOneMarkerAndStops();
 }
 
-TEST_MAIN("test_log", 118)
+TEST_MAIN("test_log", 142)

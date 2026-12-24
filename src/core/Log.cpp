@@ -1,10 +1,12 @@
 #include "core/Log.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -24,6 +26,10 @@ struct State {
     std::size_t dropped = 0;
     std::ofstream file;
     bool elapsed = false;
+    // The file sink's cap (FileSinkOptions::maxBytes): the bytes of the lines written so far, and whether the marker was.
+    std::uint64_t maxBytes = 0;
+    std::uint64_t written = 0;
+    bool capped = false;
     LevelSpec levels;
     // Taken when the state is first built, which is the first use of the log: the
     // zero of Entry::seconds and of the times SetElapsedTimestamps writes.
@@ -71,6 +77,28 @@ bool levelOfWord(std::string_view word, Level& out) {
     return true;
 }
 
+constexpr int kMaxKept = 100;
+
+// Renames the previous logs up by one, `path.keep` dropped, and says the first thing that could not be done ("" for nothing).
+std::string keepPreviousFiles(const std::string& path, int keep) {
+    namespace fs = std::filesystem;
+    std::string problem;
+    const auto numbered = [&path](int k) { return fs::path(path + "." + std::to_string(k)); };
+    const auto move = [&problem](const fs::path& from, const fs::path& to) {
+        std::error_code error;
+        if (!fs::exists(from, error)) return;
+        fs::rename(from, to, error);
+        if (error && problem.empty()) {
+            problem = "could not keep a previous log: " + from.string() + " -> " + to.string() + ": " + error.message();
+        }
+    };
+    std::error_code ignored;
+    fs::remove(numbered(keep), ignored);
+    for (int k = keep - 1; k >= 1; --k) move(numbered(k), numbered(k + 1));
+    move(fs::path(path), numbered(1));
+    return problem;
+}
+
 } // namespace
 
 const char* LevelName(Level level) {
@@ -110,10 +138,16 @@ void Submit(Level level, std::string category, std::string message) {
     console.write(line.data(), static_cast<std::streamsize>(line.size()));
     console.flush();
 
-    if (s.file.is_open()) {
-        s.file << LevelName(level);
-        if (s.elapsed) s.file << ' ' << FormatElapsed(seconds);
-        s.file << " [" << category << "] " << message << '\n';
+    if (s.file.is_open() && !s.capped) {
+        const std::string stamp = s.elapsed ? ' ' + FormatElapsed(seconds) : std::string();
+        const std::string record = LevelName(level) + stamp + " [" + category + "] " + message + '\n';
+        if (s.maxBytes > 0 && s.written + record.size() > s.maxBytes) {
+            s.capped = true;
+            s.file << "WARN" << stamp << " [Log] file capped at " << s.maxBytes << " bytes; later lines are not written\n";
+        } else {
+            s.file << record;
+            s.written += record.size();
+        }
         s.file.flush();  // a crash is exactly when the last line matters most
     }
 
@@ -144,12 +178,27 @@ void Clear() {
 }
 
 bool SetFileSink(const std::string& path) {
-    State& s = state();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    s.file.close();
-    s.file.clear();
-    s.file.open(path, std::ios::out | std::ios::trunc);
-    return s.file.is_open();
+    return SetFileSink(path, FileSinkOptions{});
+}
+
+bool SetFileSink(const std::string& path, const FileSinkOptions& options) {
+    std::string unkept;
+    bool open = false;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.file.close();
+        s.file.clear();
+        if (options.keepPrevious > 0) unkept = keepPreviousFiles(path, std::min(options.keepPrevious, kMaxKept));
+        s.file.open(path, std::ios::out | std::ios::trunc);
+        s.maxBytes = options.maxBytes;
+        s.written = 0;
+        s.capped = false;
+        open = s.file.is_open();
+    }
+    // Outside the lock, which Submit takes: a failed rename never stops the open.
+    if (!unkept.empty()) Submit(Level::Warning, "Log", std::move(unkept));
+    return open;
 }
 
 void CloseFileSink() {

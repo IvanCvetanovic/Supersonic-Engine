@@ -82,9 +82,20 @@ bool ParseLevelSpec(std::string_view text, LevelSpec& out, std::string& error);
 void SetLevels(LevelSpec spec);
 bool Enabled(Level level, std::string_view category);
 
+// ---- The file sink ------------------------------------------------------------
+
 // Mirrors everything to a file. A shipped game gets WIN32_EXECUTABLE and has no
 // console at all, so without this its diagnostics go nowhere.
+struct FileSinkOptions {
+    // How many previous files to keep: opening removes `path.N`, renames `path.k` to `path.k+1` and `path` to `path.1`, so the
+    // last N runs' logs stay beside the new one. 0 keeps none (the file is truncated, as ever); at most 100.
+    int keepPrevious{0};
+    // A cap on the file's lines in bytes, 0 for none. The first line that would pass it writes one marker line and the file
+    // takes nothing more (the console and the ring go on). Note that the newest lines are the ones a cap loses.
+    std::uint64_t maxBytes{0};
+};
 bool SetFileSink(const std::string& path);
+bool SetFileSink(const std::string& path, const FileSinkOptions& options);
 void CloseFileSink();
 
 // Opt-in: the file sink's lines then carry the seconds since the first line was
