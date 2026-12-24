@@ -741,6 +741,20 @@ in `MaterialSets::ResolveKey`, which `test_materials` holds to it. A mesh
 section has no overlay or gloss (a file's surface names neither), so sections
 bind black and white.
 
+**The emissive map** (`MaterialComponent::emissiveTexturePath`, HK12) shares that
+slot instead of adding a sixth sampler (the budget is what keeps room for more
+lamps). On a LIT surface drawn by the stock shader, which never reads the
+overlay, the sync puts the map there, as colour and black when unreadable, and
+says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
+`PushConstantData::kEmissiveMap` (bit 28) from that, never from the component, so
+the switch and the picture it reads cannot disagree for a frame. The emission is
+then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
+its overlay; so does a surface shader's draw, and a mesh with several surfaces
+draws its file's maps, with no switch. `shader.frag` does not sample it yet
+(shader batch W6-1): `kEmissiveMapSampled` says so and `test_materials` holds it
+to the file, and until then a surface with a map glows by its colour and strength
+alone.
+
 The gloss map is `MaterialComponent::glossTexturePath`, sampled as **data** by
 the 2D sprite path's highlight alone (below): white when unnamed, so a specular
 strength by itself is a uniform gloss, and black when named and unreadable, so a
