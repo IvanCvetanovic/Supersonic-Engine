@@ -13,7 +13,7 @@ lane b1". Nothing here draws through the engine's renderer, touches a shader, a 
 
 ## What the cloud checked (Linux x64, GCC 13.3, Release with `-DSUPERSONIC_WERROR=ON`)
 
-- `test_exportpreset` 504 checks and `test_packaging` 330 checks, 0 failures (579 and 386 once S33 is on top; see its handoff). Symlinks, non-ASCII names and the refusals ran on a Linux file system.
+- `test_exportpreset` 504 checks and `test_packaging` 330 checks, 0 failures (581 and 386 once S33 is on top; see its handoff). Symlinks, non-ASCII names and the refusals ran on a Linux file system.
 - The one-click package's files and `game.manifest` bytes are pinned by a test that passed before the refactor.
 - Thirteen planted defects, all caught ([2026-12-24-x5-mutants](2026-12-24-x5-mutants/README.md)).
 - The dialog is drawn in every state in a headless ImGui context. **Nobody has seen it or clicked it.**

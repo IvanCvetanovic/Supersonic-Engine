@@ -661,6 +661,16 @@ static void testTheCommandPackages() {
               readAll(root / "dist" / "a" / GameRuntime::kManifestFilename));
     CHECK(readAll(root / "dist" / "a" / "game") == "program");
 
+    // A scene given as a whole path inside the project is named from the project, as the dialog names the open scene.
+    ExportCommand::Line whole;
+    whole.folder = "dist/w";
+    whole.scene = (root / "assets" / "scenes" / "Main.scene").string();
+    outcome = ExportCommand::Run(whole, root, program);
+    CHECK_MSG(outcome.exitCode == 0, outcome.json);
+    expected.title = "w";
+    CHECK_MSG(readAll(root / "dist" / "w" / GameRuntime::kManifestFilename) == GameRuntime::Serialize(expected),
+              readAll(root / "dist" / "w" / GameRuntime::kManifestFilename));
+
     // Partial: the licence texts missing is exit 1, something written, ok false, the reason first.
     std::error_code ec;
     fs::remove_all(root / "licences", ec);
@@ -786,4 +796,4 @@ static void runTests() {
     testTheCommandPackages();
 }
 
-TEST_MAIN("test_exportpreset", 495)
+TEST_MAIN("test_exportpreset", 550)

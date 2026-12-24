@@ -16,7 +16,7 @@ first: it is the same packager.
 
 ## What the cloud checked (Linux x64, GCC 13.3, Release with `-DSUPERSONIC_WERROR=ON`)
 
-- `test_exportpreset` 579 checks and `test_packaging` 386 checks, 0 failures.
+- `test_exportpreset` 581 checks and `test_packaging` 386 checks, 0 failures.
 - `tools/check.sh package`: the engine's own project packaged twice (byte for byte equal, 101 files), the packaged game run from an empty folder on lavapipe under
   Xvfb, five refusals that wrote nothing, and controls that failed as they must.
 - `tools/check.sh docs` holds `licences/` to the sources line by line.

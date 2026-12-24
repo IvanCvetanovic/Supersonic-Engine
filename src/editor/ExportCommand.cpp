@@ -71,9 +71,11 @@ std::vector<std::string> Arguments(int argc, const char* const* argv) {
     int count = 0;
     if (wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
         if (count == argc) {
-            for (int i = 1; i < count; ++i) arguments.push_back(ExportPathToUtf8(fs::path(wide[i])));
+            for (int i = 1; i < count; ++i) {
+                const std::u8string word = fs::path(wide[i]).u8string();   // as typed, '\' included
+                arguments.emplace_back(word.begin(), word.end());
+            }
             LocalFree(wide);
-            // ExportPathToUtf8 writes '/' for '\', which every Windows call here reads the same.
             return arguments;
         }
         LocalFree(wide);
@@ -145,7 +147,7 @@ Outcome Run(const Line& line, const std::filesystem::path& projectRoot, const st
     ExportPreset preset;
     if (line.preset.empty()) {
         const fs::path name = asked.has_filename() ? asked.filename() : asked.parent_path().filename();
-        preset = DefaultExportPreset(ExportPathToUtf8(name), line.scene, projectRoot);
+        preset = DefaultExportPreset(ExportPathToUtf8(name), std::string(), projectRoot);
     } else {
         std::vector<ExportPreset> presets;
         std::string error;
@@ -157,12 +159,21 @@ Outcome Run(const Line& line, const std::filesystem::path& projectRoot, const st
             return refused(std::string(kExportPresetsFilename) + " has no preset named \"" + line.preset + "\"", folder);
         }
         preset = *found;
-        if (!line.scene.empty()) preset.startupScene = line.scene;
+    }
+    // The line's scene goes in as the open one does in the editor, so that a whole path inside the project is named from it.
+    std::string scene;
+    if (!line.scene.empty()) {
+        preset.startupScene.clear();
+        try {
+            scene = ExportPathFromUtf8(line.scene).generic_string();
+        } catch (const std::exception&) {
+            return refused("this system's code page cannot hold the scene's name", folder);
+        }
     }
 
     PackageOptions options;
     std::string error;
-    if (!PackageOptionsFor(preset, projectRoot, std::string(), options, error)) return refused(error, folder);
+    if (!PackageOptionsFor(preset, projectRoot, scene, options, error)) return refused(error, folder);
     // No scene is open here, and a guess once shipped the wrong one.
     if (options.writeManifest && options.startupScene.empty()) {
         return refused("there is no startup scene: give --package-scene, or name StartupScene in the preset", folder);
