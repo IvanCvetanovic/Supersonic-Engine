@@ -35,6 +35,7 @@ enum class AssetKind {
     Audio,         // a sound clip
     SoundCue,      // a .cue file (SoundCueLibrary), whose clips are the derived row
     Environment,   // a Radiance .hdr read by the renderer's environment probes
+    SurfaceShader, // a compiled fragment shader (.spv) a material names (MaterialComponent::surfaceShaderPath, HK9), read by the renderer
 };
 
 // Standard: watched by default. Bulk: a path a game names in the hundreds (an overlay, one sprite's own baked light), watched only when the game says so

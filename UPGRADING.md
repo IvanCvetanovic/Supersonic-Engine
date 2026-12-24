@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK9, step 2: a material names a surface shader and gives it twelve numbers    the commit that carries this entry, 24 December 2026
+Level:      Additive (two `MaterialComponent` fields, two optional scene keys, one `AssetKind`, one content browser drag type)
+Changed:    `MaterialComponent::surfaceShaderPath` (empty) and `surfaceParams` (three `vec4`, zero). Scene keys `SurfaceShader` and `SurfaceParams`, written only when set. The inspector has a Surface Shader box (a `.spv` can be dragged onto it) and three Param rows. `AssetRefs` lists the path as `AssetKind::SurfaceShader`, so it follows a rename, is watched and is collected. Nothing draws with a named shader yet: that is the registry of step 4.
+Affects:    a game that walks `AssetRefs` and switches over every `AssetKind` with no default; a tool that compares scene text (a scene that sets neither field saves to the bytes it saved before).
+To do:      nothing.
+Fallout:    a switch over `AssetKind` with no `default` warns about the new value.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_materials` (round trip, absent keys, the record with and without a shader id, the signature), `test_undo`, `test_assetwatcher`, `test_device` (the reference scenes' records are unchanged).
+
 ### HK9, step 2: the scene passes' record builder is `RenderSystem::BuildRecord`    the commit that carries this entry, 24 December 2026
 Level:      Additive (one new public static function)
 Changed:    The function that writes a draw's 128-byte record is public, `RenderSystem::BuildRecord(registry, entity, matrix, surface)`; it was a file-local function.

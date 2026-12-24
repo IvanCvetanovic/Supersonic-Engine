@@ -550,10 +550,12 @@ public:
     // The 128 bytes one draw writes into the instance buffer: the model matrix,
     // the probe, the material (or its defaults), an imported surface when
     // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's
-    // place in the palette. The scene passes' one record builder, public so
-    // that a suite can hold what a draw writes.
+    // place in the palette; and for a draw made with a game's surface shader
+    // (`surfaceShader` not 0, HK9) the material's surfaceParams over the three
+    // material vectors. The scene passes' one record builder, public so that a
+    // suite can hold what a draw writes.
     static PushConstantData BuildRecord(const entt::registry& registry, entt::entity entity, const glm::mat4& model,
-                                        const MeshMaterial* surface = nullptr);
+                                        const MeshMaterial* surface = nullptr, uint32_t surfaceShader = 0);
 
     // One live particle, gathered from every emitter before any of them is
     // recorded. Out here beside TransparentDraw for the same reason: the

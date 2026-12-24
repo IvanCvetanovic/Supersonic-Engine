@@ -151,6 +151,38 @@ static void testUndoRestoresAFieldEdit() {
 
 // The inspector's ground bias checkbox (HK10) is a plain edit in place: the history sees it because the scene text
 // does, and undoing it takes it off again.
+// HK9: a surface shader and its numbers are part of the material's snapshot, so changing them is an ordinary history step.
+static void testUndoPutsBackASurfaceShaderAndItsNumbers() {
+    entt::registry registry;
+    const auto entity = addEntity(registry, "Lava");
+    registry.emplace<MaterialComponent>(entity);
+
+    EditHistory history;
+    history.Reset(registry);
+
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.surfaceShaderPath = "assets/shaders/lava.spv";
+    material.surfaceParams[1].z = 0.5f;
+    CHECK_MSG(history.CommitIfChanged(registry), "naming a shader is an edit");
+    registry.get<MaterialComponent>(entity).surfaceParams[2].w = 3.0f;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is a number alone");
+
+    const auto lava = [&] {
+        for (auto [e, tag, m] : registry.view<TagComponent, MaterialComponent>().each()) {
+            (void)e;
+            if (tag.tag == "Lava") return m;
+        }
+        return MaterialComponent{};
+    };
+    CHECK(history.Undo(registry));
+    CHECK_MSG(lava().surfaceParams[2].w == 0.0f && lava().surfaceParams[1].z == 0.5f, "undone: the last number only");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(lava().surfaceShaderPath.empty() && lava().surfaceParams[1].z == 0.0f, "undone again: no shader, no numbers");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(lava().surfaceShaderPath == "assets/shaders/lava.spv" && lava().surfaceParams[2].w == 3.0f, "redone: all of it");
+}
+
 static void testUndoTakesTheGroundBiasOffAgain() {
     entt::registry registry;
     const auto entity = addEntity(registry, "Decal");
@@ -1741,6 +1773,7 @@ static void runTests() {
     testUndoRemovesACreatedEntity();
     testUndoRestoresAFieldEdit();
     testUndoTakesTheGroundBiasOffAgain();
+    testUndoPutsBackASurfaceShaderAndItsNumbers();
     testRedoReappliesTheChange();
     testNewEditDiscardsTheRedoBranch();
     testSeveralStepsUnwindInOrder();

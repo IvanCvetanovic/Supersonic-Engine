@@ -1192,6 +1192,24 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                   "is above zero (sprite2D.specularStrength).");
             }
 
+            // A game's own surface shader (HK9): a compiled fragment shader, typed or dropped from the content browser, and the
+            // twelve numbers it is given. Applied on Enter or leaving the box, so no half-typed path is asked of the renderer.
+            drawPathBox("Surface Shader", material.surfaceShaderPath);
+            std::string droppedShader;
+            if (acceptAssetDrop("SUPERSONIC_SHADER", droppedShader)) {
+                material.surfaceShaderPath = droppedShader;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("A fragment shader compiled with supersonic_add_surface_shader (.spv). It owns the\n"
+                                  "whole pixel: the colours and factors above do not reach it, the Params below do.\n"
+                                  "Empty, or a file that cannot be used, draws the surface as it is without one.");
+            }
+            if (!material.surfaceShaderPath.empty()) {
+                ImGui::DragFloat4("Param 0", glm::value_ptr(material.surfaceParams[0]), 0.01f);
+                ImGui::DragFloat4("Param 1", glm::value_ptr(material.surfaceParams[1]), 0.01f);
+                ImGui::DragFloat4("Param 2", glm::value_ptr(material.surfaceParams[2]), 0.01f);
+            }
+
             // The texture coordinate transform, applied to all three maps
             // above. Collapsed by default because the identity is what almost
             // every material wants and an always-open block of three more

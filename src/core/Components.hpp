@@ -1022,6 +1022,16 @@ struct MaterialComponent {
     // engine's (renderer/ScenePipelines.hpp).
     bool groundBias{false};
 
+    // A game's own surface shader (HK9): the path of a compiled fragment shader written against
+    // renderer/surface/surface_interface.glsl, or empty, when the surface is drawn by the engine's own. A draw that uses it
+    // carries surfaceParams in its record where a lit draw carries the colour, the material factors and the emission (the
+    // shader reads them as SURFACE_PARAM0 to 2), so the numbers above do not reach it and it owns every discard it makes;
+    // shadows are still cast with alphaCutoff. A shader that cannot be used (a bad file, the compact scene set) leaves the
+    // surface drawn as it would be with no shader. Per entity and not on a shared MaterialAsset, which MaterialSystem::Sync
+    // copies over every frame.
+    std::string surfaceShaderPath;
+    std::array<glm::vec4, 3> surfaceParams{glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)};
+
     // Discard any fragment whose alpha falls below this, and zero means do not.
     //
     // The other half of transparency, and the half most world content actually

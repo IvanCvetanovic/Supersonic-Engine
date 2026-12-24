@@ -1731,6 +1731,126 @@ static void testGroundBiasSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet() {
     cleanup();
 }
 
+// --- a game's surface shader on a material (HK9 step 2) ----------------------
+
+static void testASurfaceShaderSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet() {
+    cleanup();
+    entt::registry registry;
+    const auto plainEntity = makeEntity(registry, "Plain");
+    (void)plainEntity;
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("Surface") == std::string::npos, "no surface keys for a material that names no shader and sets no number");
+
+    const auto lava = makeEntity(registry, "Lava");
+    {
+        auto& material = registry.get<MaterialComponent>(lava);
+        material.surfaceShaderPath = "assets/shaders/lava.frag.spv";
+        material.surfaceParams = {glm::vec4(1.0f, 2.0f, 3.0f, 4.0f), glm::vec4(-0.5f, 0.0f, 0.25f, 8.0f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)};
+    }
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"SurfaceShader\": \"assets/shaders/lava.frag.spv\"") != std::string::npos, "the shader is named by path");
+    CHECK_MSG(text.find("\"SurfaceParams\"") != std::string::npos, "and the numbers are written");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int lavas = 0;
+    int plains = 0;
+    const std::array<glm::vec4, 3> zero{glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)};
+    for (auto [e, tag, material] : loaded.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Lava") {
+            lavas += material.surfaceShaderPath == "assets/shaders/lava.frag.spv" &&
+                             material.surfaceParams == registry.get<MaterialComponent>(lava).surfaceParams
+                         ? 1
+                         : 0;
+        }
+        if (tag.tag == "Plain") plains += material.surfaceShaderPath.empty() && material.surfaceParams == zero ? 1 : 0;
+    }
+    CHECK_MSG(lavas == 1, "the shader and its twelve numbers came back");
+    CHECK_MSG(plains == 1, "and the plain material came back with neither");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+
+    // Numbers without a shader are still the material's, and are kept.
+    registry.get<MaterialComponent>(lava).surfaceShaderPath.clear();
+    const std::string numbersOnly = SceneSerializer::SerializeToString(registry);
+    CHECK(numbersOnly.find("\"SurfaceShader\"") == std::string::npos);
+    CHECK(numbersOnly.find("\"SurfaceParams\"") != std::string::npos);
+    cleanup();
+}
+
+static void testADrawThatUsesASurfaceShaderCarriesItsTwelveNumbers() {
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Lava");
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.albedoColor = glm::vec4(0.2f, 0.4f, 0.6f, 0.8f);
+    material.roughness = 0.3f;
+    material.emissiveColor = glm::vec3(1.0f);
+    material.emissiveStrength = 2.0f;
+    material.surfaceShaderPath = "assets/shaders/lava.frag.spv";
+    material.surfaceParams = {glm::vec4(1.0f, 2.0f, 3.0f, 4.0f), glm::vec4(5.0f, 6.0f, 7.0f, 8.0f), glm::vec4(9.0f, 10.0f, 11.0f, 12.0f)};
+    const glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 4.0f, 5.0f));
+
+    // A draw that falls back to the stock pipeline (no shader id) writes the stock record, whatever the material names.
+    const PushConstantData stock = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG(stock.albedoColor == material.albedoColor, "the colour, not the params");
+    CHECK(stock.material == glm::vec4(0.3f, material.metallic, material.ao, 0.0f));
+    CHECK(glm::vec3(stock.emissive) == glm::vec3(2.0f));
+
+    const PushConstantData custom = RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u);
+    CHECK_MSG(custom.albedoColor == material.surfaceParams[0], "param 0 where the colour was");
+    CHECK_MSG(custom.material == material.surfaceParams[1], "param 1 where the material factors were");
+    CHECK_MSG(custom.emissive == material.surfaceParams[2], "param 2 where the emission was");
+    CHECK(custom.model == model);
+    CHECK_EQ(custom.flags, stock.flags);
+    CHECK_EQ(custom.probeIndex, stock.probeIndex);
+    CHECK_EQ(custom.skinPaletteBase, stock.skinPaletteBase);
+
+    // An imported surface's colours do not reach a custom shader either: the params win over the section.
+    MeshMaterial section{};
+    section.present = true;
+    section.baseColor = glm::vec4(0.5f);
+    section.alphaCutoff = 0.5f;
+    const PushConstantData onSection = RenderSystem::BuildRecord(registry, entity, model, &section, 7u);
+    CHECK(onSection.albedoColor == material.surfaceParams[0] && onSection.material == material.surfaceParams[1] &&
+          onSection.emissive == material.surfaceParams[2]);
+
+    // Nor does a 2D sprite's packing; its flags stay.
+    material.unlit = true;
+    material.sprite2D.enabled = true;
+    const PushConstantData sprite = RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u);
+    CHECK((sprite.flags & PushConstantData::kSprite2D) != 0);
+    CHECK(sprite.albedoColor == material.surfaceParams[0] && sprite.emissive == material.surfaceParams[2]);
+}
+
+static void testTheSignatureFollowsTheShaderAndItsBlend() {
+    MaterialComponent material{};
+    const auto sign = [&] { return RenderSystem::ResourceSignature(nullptr, &material, 1, 1, true); };
+    const uint64_t plain = sign();
+    material.transparent = true;
+    material.groundBias = true;
+    material.blend = MaterialComponent::BlendMode::Additive;
+    CHECK_MSG(sign() == plain, "without a shader the blend selects nothing the sync resolves, and the signature is what it was");
+
+    material.surfaceShaderPath = "a.spv";
+    const uint64_t named = sign();
+    CHECK_MSG(named != plain, "a named shader is resolved");
+    material.surfaceShaderPath = "b.spv";
+    CHECK_MSG(sign() != named, "and another path again");
+    material.surfaceShaderPath = "a.spv";
+    CHECK(sign() == named);
+    material.blend = MaterialComponent::BlendMode::Premultiplied;
+    CHECK_MSG(sign() != named, "the blend chooses the pipeline");
+    material.blend = MaterialComponent::BlendMode::Additive;
+    material.groundBias = false;
+    CHECK_MSG(sign() != named, "and the bias");
+    material.groundBias = true;
+    material.transparent = false;
+    CHECK_MSG(sign() != named, "and whether it is blended at all");
+    material.transparent = true;
+    material.surfaceParams[0].x = 1.0f;
+    CHECK_MSG(sign() == named, "the numbers are record data: a change of them needs no resolve");
+}
+
 // --- the fourth map, the 2D record and the premultiplied blend -------------
 //
 // The overlay is a fourth binding in every material set, and the choices that
@@ -2504,6 +2624,9 @@ static void runTests() {
     testTheSameMapsReadBothWaysAreTwoSetsAndBothGo();
     testClampToEdgeSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
     testGroundBiasSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
+    testASurfaceShaderSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
+    testADrawThatUsesASurfaceShaderCarriesItsTwelveNumbers();
+    testTheSignatureFollowsTheShaderAndItsBlend();
     testAnOverrideReplacesOnlyTheSurfaceItNames();
     testTheMapsSurviveTheOverride();
     testAnOverrideThatNamesNothingIsInert();

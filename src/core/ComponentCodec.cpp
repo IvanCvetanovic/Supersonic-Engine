@@ -423,6 +423,19 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (mat->groundBias) {
             out << indent << "  \"GroundBias\": true,\n";
         }
+        // A game's surface shader and its twelve numbers (HK9), each only when set.
+        if (!mat->surfaceShaderPath.empty()) {
+            writeAssetRef(out, indent, "SurfaceShader", mat->surfaceShaderPath, ",\n");
+        }
+        if (mat->surfaceParams != decltype(mat->surfaceParams){glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)}) {
+            out << indent << "  \"SurfaceParams\": [";
+            for (size_t i = 0; i < mat->surfaceParams.size(); ++i) {
+                const glm::vec4& p = mat->surfaceParams[i];
+                out << (i == 0 ? "[" : ", [") << jsonSafe(p.x, "surfaceParams.x") << ", " << jsonSafe(p.y, "surfaceParams.y")
+                    << ", " << jsonSafe(p.z, "surfaceParams.z") << ", " << jsonSafe(p.w, "surfaceParams.w") << "]";
+            }
+            out << "],\n";
+        }
         if (mat->sprite2D != MaterialComponent::Sprite2DLight{}) {
             const MaterialComponent::Sprite2DLight& sprite = mat->sprite2D;
             out << indent << "  \"Sprite2D\": {\n";
@@ -1456,6 +1469,12 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         material.transparent = m["Transparent"].AsBool(false);
         // Absent in every scene written before a surface could ask for it (HK10), and false is what they were.
         material.groundBias = m["GroundBias"].AsBool(false);
+        // Absent in every scene written before a surface could name a shader (HK9): none, and twelve zeros.
+        material.surfaceShaderPath = readAssetRef(m, "SurfaceShader");
+        const auto& surfaceParams = m["SurfaceParams"].AsArray();
+        for (size_t i = 0; i < material.surfaceParams.size(); ++i) {
+            material.surfaceParams[i] = i < surfaceParams.size() ? readVec4(surfaceParams[i], glm::vec4(0.0f)) : glm::vec4(0.0f);
+        }
         // Absent in every scene written before a surface could be added, and
         // mixing is what those scenes blended with.
         // Any other word reads as Alpha too, as an unknown Background reads as

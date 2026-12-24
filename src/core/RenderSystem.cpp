@@ -198,7 +198,7 @@ BlendEquation RenderSystem::EquationFor(MaterialComponent::BlendMode blend) {
 //             rather than a replacement, so the inspector's Alpha Cutoff slider
 //             still reaches a surface that says nothing about alpha.
 PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt::entity entity,
-                                           const glm::mat4& model, const MeshMaterial* surface) {
+                                           const glm::mat4& model, const MeshMaterial* surface, uint32_t surfaceShader) {
     PushConstantData push{};
     push.model = model;
 
@@ -281,6 +281,16 @@ PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt:
     // order is what keeps that from mattering.
     if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
         RenderSystem::ApplySprite2D(*material, push);
+    }
+
+    // A draw made with a game's surface shader carries the material's twelve numbers where the lit values were, over
+    // everything above (HK9). Only when the draw is made with it: one whose shader could not be used is the stock draw.
+    if (surfaceShader != 0) {
+        if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
+            push.albedoColor = material->surfaceParams[0];
+            push.material = material->surfaceParams[1];
+            push.emissive = material->surfaceParams[2];
+        }
     }
 
     // Both passes go through this one function, so the shadow pass skins with
@@ -468,6 +478,16 @@ uint64_t RenderSystem::ResourceSignature(const MeshComponent* mesh,
         signature = MixSignature(signature, &present, 1);
         signature = MixSignature(signature, material->glossTexturePath.data(),
                                  material->glossTexturePath.size());
+        // A surface shader is a pipeline the sync resolves for the surface's blend (HK9). Mixed only when one is named, so a
+        // surface without one signs as it always did.
+        if (!material->surfaceShaderPath.empty()) {
+            const unsigned char state[] = {static_cast<unsigned char>(material->transparent ? 1 : 0),
+                                           static_cast<unsigned char>(material->groundBias ? 1 : 0),
+                                           static_cast<unsigned char>(material->blend)};
+            signature = MixSignature(signature, &present, 1);
+            signature = MixSignature(signature, material->surfaceShaderPath.data(), material->surfaceShaderPath.size());
+            signature = MixSignature(signature, state, sizeof(state));
+        }
     } else {
         signature = MixSignature(signature, &absent, 1);
     }
