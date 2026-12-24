@@ -153,6 +153,22 @@ bool InTick(const entt::registry& registry) {
     return state != nullptr && state->inTick;
 }
 
+bool SceneLoadedOwed(const entt::registry& registry) {
+    const State* state = stateOf(registry);
+    const auto* generation = registry.ctx().find<const SceneGeneration>();
+    const uint64_t now = generation != nullptr ? generation->value : 0;
+    return now != (state != nullptr ? state->deliveredGeneration : 0);
+}
+
+void Restore(entt::registry& registry, std::vector<Event> pending, bool sceneLoadedOwed) {
+    State& state = stateFor(registry);
+    state.pending = std::move(pending);
+    state.current.clear();
+    const auto* generation = registry.ctx().find<const SceneGeneration>();
+    const uint64_t now = generation != nullptr ? generation->value : 0;
+    state.deliveredGeneration = sceneLoadedOwed ? 0 : now;   // a loaded scene's generation is at least 1, so 0 is never it
+}
+
 void Clear(entt::registry& registry) {
     if (auto* state = registry.ctx().find<State>()) {
         state->pending.clear();

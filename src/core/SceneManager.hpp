@@ -94,7 +94,10 @@ public:
     // `snapshot` is the tree SceneSerializer::SerializeSnapshot wrote, migrated to this build's version, with its "Globals" member the slot's (absent or null: the store is emptied,
     // as for any snapshot with none). `scene` is the scene path the slot recorded; when it is not empty it becomes the open scene on success. A later request of any kind
     // replaces this one, as a later RequestLoad replaces an earlier one.
-    void RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene);
+    // `runtime` is a checkpoint's block (core/RuntimeState.hpp), applied with the snapshot; the driver takes what is left of it afterwards (TakeRestoredRuntime).
+    void RequestRestore(Json::Value snapshot, const std::string& label, const std::string& scene, std::shared_ptr<const RuntimeState::Block> runtime = nullptr);
+    // The block the last ApplyPending restored, once; null otherwise.
+    std::shared_ptr<const RuntimeState::Block> TakeRestoredRuntime() { return std::move(m_restoredRuntime); }
 
     // True while a load, a New scene, a restored slot, an additive load or an unload is queued: it is what ends a tick (the `load-break` step) so that none of them is applied in the middle of one.
     bool HasPending() const { return m_pendingLoad || m_pendingNew || m_pendingRestore != nullptr || !m_pendingOperations.empty(); }
@@ -201,8 +204,10 @@ private:
         Json::Value snapshot;
         std::string label;
         std::string scene;
+        std::shared_ptr<const RuntimeState::Block> runtime;
     };
     std::shared_ptr<PendingRestore> m_pendingRestore;
+    std::shared_ptr<const RuntimeState::Block> m_restoredRuntime;
     std::string m_pendingPath;
     LoadMode m_pendingMode{LoadMode::Replace};
 

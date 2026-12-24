@@ -191,6 +191,12 @@ bool RegisterContributor(std::string name, StateContributor contributor) {
 
 void ClearContributors() { contributors().clear(); }
 
+std::vector<std::string> ContributorNames() {
+    std::vector<std::string> names;
+    for (const Contributor& contributor : contributors()) names.push_back(contributor.name);
+    return names;
+}
+
 bool RegisterExtendedCoverage() {
     return RegisterContributor("SupersonicExtended", [](const entt::registry& registry, Mixer& out) {
         // Per entity, added: EnTT's iteration order is not state, and a joint

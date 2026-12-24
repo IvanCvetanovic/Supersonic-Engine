@@ -8,6 +8,10 @@
 
 namespace Supersonic {
 
+namespace RuntimeState {
+struct Block;
+}
+
 namespace Json {
 class Value;
 }
@@ -53,7 +57,9 @@ public:
     // largest thing in the file). DeserializeFromString is a parse and a call to this, so the two cannot differ: what is read, in what order, and what a refusal leaves untouched are
     // one function's. `source` names the document in the message ("Loaded 18 entities from <source>."; "snapshot" is what the text form has always said). The version of `root` is NOT
     // checked or migrated here, as DeserializeFromString never did: a caller that holds a file runs AssetVersion::Migrate first (SaveGame does).
-    static SerializationResult DeserializeSnapshot(entt::registry& registry, const Json::Value& root, bool restoreGlobals = true, const std::string& source = "snapshot");
+    // `runtime` is a save slot's checkpoint block (core/RuntimeState.hpp): the entities are made under the handles they had, and none is given an id it did not have.
+    static SerializationResult DeserializeSnapshot(entt::registry& registry, const Json::Value& root, bool restoreGlobals = true, const std::string& source = "snapshot",
+                                                   const RuntimeState::Block* runtime = nullptr);
 
     // ADDITIVE LOAD (card X4, core/SceneMembership.hpp): the file's entities are created BESIDE the ones that exist, each with SceneMember{sceneId}, and nothing else of the world is
     // touched: no clear, no world settings (Physics, Environment, Rendering), no clock, no event queue, no SceneGeneration bump, no SceneLoadInfo. Everything is checked before the

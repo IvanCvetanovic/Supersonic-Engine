@@ -128,6 +128,10 @@ public:
     // ---- What the tests read (and any code in a tick may: all of it is folded into the hash) ----
     size_t EntryCount() const { return m_entries.size(); }
     AudioHandle NextHandle() const { return m_next; }
+    // A group's target gain and the fade it is being reached with, as the hash folds them; 1 and 0 for a group never set.
+    float GroupTarget(uint8_t group) const { return group < AudioGroups::kSlots ? m_groupTarget[group] : 1.0f; }
+    float GroupFade(uint8_t group) const { return group < AudioGroups::kSlots ? m_groupFade[group] : 0.0f; }
+
     // Source frames played so far (the cursor) of a live entry, or -1 for a handle that is none.
     double ElapsedFrames(AudioHandle handle) const;
     // The volume it is at now (a fade moves it a tick at a time), or -1 for a handle that is none.
@@ -161,6 +165,9 @@ public:
         bool finished{false};        // finished in the last Tick: WasFinished, until the next Tick retires it
     };
     std::vector<Entry>& Entries() { return m_entries; }
+    // A checkpoint's ledger (core/RuntimeState.hpp): the entries, the next handle and the groups' targets and fades (kSlots of each). No engine voice is started for an entry
+    // (a restored sound is silent until the game plays it again); a group that is not at 1 is told to the engine.
+    void Load(std::vector<Entry> entries, AudioHandle next, const float* targets, const float* fades);
 
     // ---- The engine's half (AudioSystem::Update; not hashed, not read by a tick) ----
     struct Command {

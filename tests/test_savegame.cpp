@@ -34,6 +34,7 @@
 // Windows behaviours (rename over a held file, flush on close, %APPDATA%, a writer killed by TerminateProcess) are not here: tests/test_userdata.cpp and the S20 handoff.
 
 #include "TestHarness.hpp"
+#include "CheckpointWorlds.hpp"
 
 #include "core/AnimationEvents.hpp"
 #include "core/Application.hpp"
@@ -4193,59 +4194,11 @@ static void testARunThatUsesNoSlotAndARunThatOnlyWritesOneAreTheRunsTheyWere() {
 
 namespace {
 
-constexpr int kSaveAt = 240;     // the ticks run before the save: five crates land and are asleep long before
-constexpr int kContinue = 60;    // the ticks compared after it
-
-// A script with the two things a game keeps in a script: a counter and a timer, in the script's own state.
-void saveProbeScript(SupersonicScriptContext* context) {
-    const SupersonicScriptData* data = context->data;
-    const SupersonicEntity self = context->entityId;
-    const float counter = data->getState(data->opaque, self, "counter", 0.0f);
-    const float timer = data->getState(data->opaque, self, "timer", 0.0f);
-    data->setState(data->opaque, self, "counter", counter + 1.0f);
-    data->setState(data->opaque, self, "timer", timer + context->deltaTime);
-}
-
-// A layer that draws from a random stream every tick and moves "Drifter" by it: a game whose world depends on its random streams.
-struct DrifterLayer final : EngineLayer {
-    const char* Name() const override { return "DrifterProbe"; }
-    void OnFixedUpdate(entt::registry& registry, float) override {
-        const entt::entity drifter = EntityLookup::FindByName(registry, "Drifter");
-        if (drifter == entt::null) return;
-        registry.get<TransformComponent>(drifter).position.x += RandomService::Get(registry).Stream("drift").Unit() - 0.5f;
-    }
-};
-
-// The measured world: a floor, five crates that fall onto it and sleep, a Conductor with the probe script, a Drifter. `full` false: the floor alone, the scene a restoring host starts in.
-void writeMeasuredWorld(const fs::path& file, bool full) {
-    entt::registry registry;
-    EntityIds::Attach(registry);
-    const entt::entity floor = registry.create();
-    registry.emplace<TagComponent>(floor, TagComponent{"Floor"});
-    registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
-    registry.emplace<BoxColliderComponent>(floor).size = glm::vec3(40.0f, 1.0f, 40.0f);
-    EntityIds::Assign(registry, floor);
-    if (full) {
-        for (int i = 0; i < 5; ++i) {
-            const entt::entity crate = registry.create();
-            registry.emplace<TagComponent>(crate, TagComponent{"Crate " + std::to_string(i)});
-            registry.emplace<TransformComponent>(crate).position = glm::vec3(static_cast<float>(i) * 3.0f - 6.0f, 0.6f + 0.05f * static_cast<float>(i), 0.0f);
-            registry.emplace<BoxColliderComponent>(crate);
-            registry.emplace<RigidBodyComponent>(crate);
-            EntityIds::Assign(registry, crate);
-        }
-        const entt::entity conductor = registry.create();
-        registry.emplace<TagComponent>(conductor, TagComponent{"Conductor"});
-        registry.emplace<TransformComponent>(conductor).position = glm::vec3(0.0f, 5.0f, 0.0f);
-        registry.emplace<ScriptComponent>(conductor).scriptName = "SaveProbe";
-        EntityIds::Assign(registry, conductor);
-        const entt::entity drifter = registry.create();
-        registry.emplace<TagComponent>(drifter, TagComponent{"Drifter"});
-        registry.emplace<TransformComponent>(drifter).position = glm::vec3(0.0f, 8.0f, 0.0f);
-        EntityIds::Assign(registry, drifter);
-    }
-    CHECK(SceneSerializer::Serialize(registry, file.string()).ok);
-}
+// The measured world, its probe script and its layer are tests/CheckpointWorlds.hpp's, which test_checkpoint runs too.
+using checkpointworlds::DrifterLayer;
+using checkpointworlds::kContinue;
+using checkpointworlds::kSaveAt;
+using checkpointworlds::registerProbe;
 
 // The hidden state, by the name of the entity that holds it.
 struct Facets {
@@ -4331,7 +4284,6 @@ struct Measured {
     Facets atSave;                      // the facets when the slot was written (or, for a restored run, right after the restore and any patch)
 };
 
-void registerProbe() { ScriptRegistry::Get().Register("SaveProbe", &saveProbeScript, ScriptRegistry::Origin::Plugin); }
 
 // The original: kSaveAt ticks, the slot, then kContinue more, the hash of every tick kept.
 Measured runOriginal(const fs::path& world, const fs::path& folder) {
@@ -4394,8 +4346,8 @@ static void testWhatASlotDoesNotBringBackIsMeasuredAndTheContractIsNotMet() {
     const fs::path root = scratch("measure");
     const fs::path world = root / "world.scene";
     const fs::path floorOnly = root / "floor.scene";
-    writeMeasuredWorld(world, true);
-    writeMeasuredWorld(floorOnly, false);
+    checkpointworlds::writeMeasuredWorld(world.string(), true);
+    checkpointworlds::writeMeasuredWorld(floorOnly.string(), false);
 
     // The control: the original, run twice from a fresh start, is the same run. A trail that differed here would make every comparison below meaningless.
     const Measured first = runOriginal(world, root / "a" / "saves");
@@ -4603,8 +4555,8 @@ static void testWhatASlotDoesBringBackIsBroughtBackBitForBit() {
     const fs::path root = scratch("brings");
     const fs::path world = root / "world.scene";
     const fs::path floorOnly = root / "floor.scene";
-    writeMeasuredWorld(world, true);
-    writeMeasuredWorld(floorOnly, false);
+    checkpointworlds::writeMeasuredWorld(world.string(), true);
+    checkpointworlds::writeMeasuredWorld(floorOnly.string(), false);
 
     struct Seen {
         glm::vec3 position{0.0f}, rotation{0.0f}, scale{0.0f}, velocity{0.0f}, angular{0.0f}, size{0.0f};

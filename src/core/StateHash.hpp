@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Supersonic {
 
@@ -166,6 +167,9 @@ void ClearContributors();
 bool RegisterExtendedCoverage();
 
 std::size_t ContributorCount();
+
+// The names of the contributors, in the order they were registered (a checkpoint asks for a partner of each, core/RuntimeState.hpp).
+std::vector<std::string> ContributorNames();
 
 } // namespace StateHash
 } // namespace Supersonic

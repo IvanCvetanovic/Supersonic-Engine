@@ -143,6 +143,29 @@ public:
 
     size_t TrackedEntityCount() const { return m_events.size(); }
 
+    // What a checkpoint carries (core/RuntimeState.hpp): this tick's events, the pairs that were touching with the ORDER the next exit walk takes them in, the trigger pairs, the
+    // remembered approaches and the two sets' bucket counts (the walk's order in later ticks follows from them). Restore leaves the next walk in the saved order; with
+    // SetSortedExits the order does not matter.
+    struct SavedState {
+        struct Entry {
+            entt::entity self{entt::null};
+            std::vector<Event> events;
+        };
+        struct Pending {
+            uint64_t pair{0};
+            float speed{0.0f};
+            int silentTicks{0};
+        };
+        std::vector<Entry> events;               // by entity, ascending
+        std::vector<uint64_t> previous;          // in the order the next exit walk takes them
+        std::vector<uint64_t> previousTriggers;  // ascending: only looked up
+        std::vector<Pending> pending;            // by pair, ascending
+        uint64_t previousBuckets{0};
+        uint64_t currentBuckets{0};
+    };
+    SavedState Save() const;
+    void Restore(const SavedState& state);
+
 private:
     // Ordered so the key is the same whichever way round the pair arrives.
     using PairKey = uint64_t;
@@ -163,6 +186,8 @@ private:
         int silentTicks{0};
     };
     std::unordered_map<PairKey, Approach> m_pending;
+    // The order a restored tracker's next exit walk takes, and nothing else: empty once that walk has run (the sets' own order follows from then on).
+    std::vector<PairKey> m_resumeOrder;
 
     bool m_sortedExits{false};
     float m_tickSeconds{0.0f};   // 0: not told, which is the 32-tick window

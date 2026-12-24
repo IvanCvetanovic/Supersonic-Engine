@@ -122,6 +122,10 @@ double RunSeconds(const entt::registry& registry);
 
 // ---- the envelope ------------------------------------------------------------------------------------------------------------------
 
+// What a slot holds, and what a restore reads of it (core/RuntimeState.hpp). Gameplay, the default, is what a slot always was: the scene, its settings and the globals. Runtime
+// adds the running state a checkpoint needs for the restored run to continue bit for bit, in a "Runtime" block beside the snapshot; an older build reads such a slot as Gameplay.
+enum class SnapshotMode { Gameplay, Runtime };
+
 struct Composed {
     bool ok = false;
     std::string text;      // the envelope, pretty, ending in a newline
@@ -130,13 +134,17 @@ struct Composed {
 };
 
 // The envelope around a snapshot `SceneSerializer::SerializeSnapshot` wrote: Slot, the snapshot's Globals block lifted to the top (only when it holds an entry), and the rest of the
-// snapshot as Snapshot. Write is this and WriteAtomic; tests make hostile files by hand and use it for the whole ones.
-Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const std::string& slotName);
+// snapshot as Snapshot. Write is this and WriteAtomic; tests make hostile files by hand and use it for the whole ones. `runtimeText`, when not empty, is the checkpoint block
+// (RuntimeState::Capture) and is written as "Runtime" between the globals and the snapshot.
+Composed Compose(const std::string& snapshotText, const SlotInfo& slot, const std::string& slotName, const std::string& runtimeText = {});
 
 // ---- write -------------------------------------------------------------------------------------------------------------------------
 
 struct WriteOptions {
     SlotInfo slot;
+    // Runtime writes a checkpoint, and is refused (nothing is written, and the old file stays) where one could not be restored bit for bit: inside a tick, with commands or a
+    // load pending, with a number that is not finite, with a component storage or a hash contributor nobody has said what to do with, or with no simulation driver.
+    SnapshotMode mode = SnapshotMode::Gameplay;
     // How many files the slot keeps, the newest included: 1 keeps no backup, 3 (the default) keeps `.bak` and `.bak2`. Clamped to 1 to kMaxGenerations. A lower number than the last
     // write used removes the older generations.
     int generations = kDefaultGenerations;
@@ -212,6 +220,8 @@ struct Envelope {
     Json::Value snapshot;           // migrated; its "Globals" member is absent unless a hand-edited file had one, which Queue replaces
     Json::Value globals;            // the envelope's Globals object when hasGlobals
     bool hasGlobals = false;
+    Json::Value runtime;            // the checkpoint block when hasRuntime, as parsed: RuntimeState::Parse checks it
+    bool hasRuntime = false;
 };
 
 struct ReadResult {
@@ -271,6 +281,10 @@ DeleteResult Delete(const std::filesystem::path& folder, const std::string& slot
 // ---- restore -----------------------------------------------------------------------------------------------------------------------
 
 struct RestoreOptions {
+    // Runtime reads the slot as a checkpoint: it is refused, with nothing queued and the world untouched, when the slot has no block, a newer one, a damaged one, or names a
+    // contributor this run has not registered. The contract is the same build, tick step and per-tick input; an EngineVersion that differs from this run's is a warning.
+    SnapshotMode mode = SnapshotMode::Gameplay;
+    std::string engineVersion;     // the words this run would write in a slot (SlotInfo::engineVersion); empty: the script ABI's
     bool recover = true;
     std::uint64_t maxBytes = kMaxSlotBytes;
     const Schema* schema = nullptr;
@@ -294,7 +308,7 @@ RestoreResult Restore(entt::registry& registry, const std::filesystem::path& fol
 // this says yes (the slot still reports what it said, in SlotInfo::scene), and Restore says in `read.warnings` when it did not.
 bool PlausibleScenePath(const std::string& scene);
 
-// Queues an envelope already read. The snapshot gets the envelope's Globals (or none, which empties the store). By reference it COPIES the snapshot's tree (the envelope stays whole, for a
+// Queues an envelope already read, as Gameplay (a checkpoint goes through Restore). The snapshot gets the envelope's Globals (or none, which empties the store). By reference it COPIES the snapshot's tree (the envelope stays whole, for a
 // caller that queues it twice); given up with std::move it moves the tree into the request and leaves the envelope's `snapshot` empty, which is what Restore does and why a queued
 // Restore's `read.envelope.snapshot` is empty.
 bool Queue(SceneManager& manager, const Envelope& envelope, const std::string& label, std::string* why = nullptr);

@@ -161,13 +161,13 @@ bool ValidateTree(const Json::Array& array, std::string& error) {
 }
 
 std::vector<entt::entity> ReadArray(entt::registry& registry, const Json::Array& array,
-                                    const BeforeEach& beforeEach) {
+                                    const BeforeEach& beforeEach, const std::function<entt::entity(std::size_t)>& make) {
     // Created up front so a Parent reference resolves even when the parent appears later in the array.
     std::vector<entt::entity> created;
     created.reserve(array.size());
     for (const auto& node : array) {
         if (!node.IsObject()) continue;
-        created.push_back(registry.create());
+        created.push_back(make ? make(created.size()) : registry.create());
     }
 
     std::size_t cursor = 0;

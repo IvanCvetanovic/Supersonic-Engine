@@ -133,6 +133,8 @@ public:
 
     // What is owed and not yet run, in seconds.
     float Accumulator() const { return m_accumulator; }
+    // A restored checkpoint's remainder (core/RuntimeState.hpp), put back after the load's Reset, so that the next frame runs the ticks the saved run's would have.
+    void RestoreAccumulator(float seconds) { m_accumulator = seconds; }
 
     // Whether the frame ended because the wall-time budget refused another tick (not the cap).
     bool BudgetCut() const { return m_budgetCut; }
