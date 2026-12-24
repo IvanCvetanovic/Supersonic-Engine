@@ -96,7 +96,8 @@ public:
     // not headless (a device's thread owns its mixer). Single-threaded and clock-free, so the output
     // is bit-reproducible, and it does not depend on how a run is split into calls - EXCEPT that the voice cap gives a slot a
     // voice freed to a held loop at the end of the block that freed it (AudioMixer::rebalance), so with the cap acting and a loop
-    // held, the frame the loop starts coming back is the block's, and a run split differently starts it at a different frame.
+    // held, the frame the loop starts coming back is the block's, and a run split differently starts it at a different frame; and
+    // a duck rule (SetDuck) is decided once a block, so the frame a duck begins or ends on is the block's too.
     size_t PumpHeadless(size_t frames, float* interleavedOut = nullptr);
 
     // What AudioSystem::Update's auto-pump does: renders floor(carry + seconds * rate) frames and keeps

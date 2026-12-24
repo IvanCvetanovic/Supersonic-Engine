@@ -3038,6 +3038,6 @@ static void runTests() {
 }
 
 // 190 before S10 (the suite printed 299 then); the floor is what the executable prints now (580 with S10's mutation pass and the review's
-// clip-lifetime, live-mode and block-granular promotion cases, 640 after S11, 745 with S34's meters, mix time and snapshot), so a case
-// that stops running is seen.
-TEST_MAIN("test_mixer", 745)
+// clip-lifetime, live-mode and block-granular promotion cases, 640 after S11, 745 with S34's meters, mix time and snapshot, 870 with
+// HK17's counters, duck rule and limiter), so a case that stops running is seen.
+TEST_MAIN("test_mixer", 870)

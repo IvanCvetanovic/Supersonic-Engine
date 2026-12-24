@@ -6122,7 +6122,10 @@ fractional cursor is what stops every pitch being quantised to a ratio the
 source rate happens to allow. Its semantics match the per-voice XAudio2 path the Windows backend had until S10, on purpose:
 volume clamped to [0, 1], pitch as a frequency ratio clamped to [0.5, 2],
 constant-power pan. Clamping happens after summing rather than per voice, so
-two half-volume sounds can still add up to full scale. The ALSA backend's
+two half-volume sounds can still add up to full scale; what that last clamp
+cuts is counted (`AudioStats::clippedSamples`, `nanSamples` for what was not a
+number and became silence, `peakBeforeClamp`) and said once in the log when the
+engine goes away. The ALSA backend's
 thread is not a job-system user: it is a `std::thread` paced by
 `snd_pcm_writei` blocking until the device has room, and it recovers from
 underruns but exits on an error `snd_pcm_recover` cannot fix, because spinning
@@ -6134,7 +6137,7 @@ pulls from it the same way, are the only audio code the engine runs off the game
 same whichever voices came and went in between; it is the order the survivors were ADDED in that the sum follows). A parameter change does not step: volume and the two side gains of the pan move linearly to
 their new value over `AudioMixer::kRampFrames` = 128 OUTPUT frames, counted from the first frame rendered after the change and
 indexed by the frame and never by the block, so the output is the same bits whether a backend asks for 512 frames at once or in seven
-odd calls (the one exception is the cap's return of a held loop, which is given its slot at the end of a block, below); a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
+odd calls (the two exceptions are the cap's return of a held loop, which is given its slot at the end of a block, and a duck rule, which is decided once a block, both below); a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
 mixer that has rendered nothing, for a group) takes its first value at once. Sixteen linear group gains (`AudioGroups`: Master,
 Music, Sfx, Ui, Voice, Ambient, ten more named by `DefineGroup`) ramp the same way; a voice is heard at its volume times its
 group's gain times Master's, and with every gain 1.0 and nothing ramping a single voice is the old arithmetic operation for
@@ -6159,14 +6162,34 @@ a LOOP never dies of it - it fades to silence and becomes a virtual voice that s
 silent voice, `AudioPlayStatus::Virtualised` for a newcomer - and comes back, best rank first, at the end of the block in which
 a slot frees (a finished one-shot, a `Remove`, a larger cap, a group taken to zero, a held voice whose own gain came back from
 zero). The decisions are made when a voice is added and at block boundaries, so they depend on the calls made and the blocks
-rendered and on nothing else (the mixer reads no clock): with a loop held, WHICH FRAME it starts coming back at is the block's, so the
-one thing that depends on how a run is split into blocks is a held loop's return (`test_mixer` pins it, and pins that nothing else does).
+rendered and on nothing else (the mixer reads no clock): with a loop held, WHICH FRAME it starts coming back at is the block's, so
+with no duck rule set the one thing that depends on how a run is split into blocks is a held loop's return (`test_mixer` pins it, and
+pins that nothing else does).
 On a tie the oldest voice is the one taken from and, among held loops, the best-ranked and then the oldest is the one that comes back. `AudioEngine::Play` reports why in an `AudioPlayStatus`; the legacy
 four-argument `Play` is priority 128, 192 for a loop. `AudioSystem::Update` reads the status: a refused looping source retries
 after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` and `ClipUnavailable` set `failedToLoad`. `GetStats()` says what the cap
 did: `voices` (not finished, not fading), `virtualVoices`, `peakVoices`, `stolen`, `refused`, `virtualised`, and `fading`, the stolen one-shots still in the mixer
 (out of reach of every other call, so this is the one place a stolen voice that was never swept out can be seen: it is 0 a block after the fade ends, and a
 number that does not fall back is a leak).
+
+**Ducking and the limiter (HK17).** Both are the mixer's, both are off until asked for, and with neither the output is bit for bit
+what it was (the `default` checksum of `tools/bench/audio_bench.cpp`, held by `tools/check.sh bench`). Neither is on the audio ledger or in the
+state hash, and a scene load keeps them: they are engine configuration.
+
+- *A duck rule* (`AudioEngine::SetDuck`, up to four: `AudioDuckRule` is a sidechain group, a target group, a depth, an attack, a hold and
+  a release) turns the target down while any voice of the sidechain is sounding: not finished, not taken or held by the cap, not paused,
+  above volume 0.001 (a fade's target counts) in a group whose gain is not zero. It is presence and not loudness (no sidechain
+  envelope). The factor is a ramp of its own beside the group's gain, so `GetGroupGain` still answers the game's number; a rule on Master
+  ducks everything; two rules on one target take the deeper. It is decided ONCE A BLOCK, at the top of `Mix` and before any voice: a voice
+  can only be added between blocks, so a line that starts at once ducks from its first frame, a delayed one from the start of the block
+  that holds its first frame (up to one block early, never late), and the hold is counted from the start of the first block that found the
+  sidechain silent (so up to a block late).
+- *The master limiter* (`AudioEngine::SetLimiter`, `AudioLimiterSettings`) sits between the sum of the voices and the clamp. A NaN
+  becomes silence first, then a frame whose loudest channel is past the ceiling turns ALL its channels down by one gain, at once (no
+  look-ahead, so no latency), and the gain climbs back by `1 / releaseFrames` a frame, frame by frame (no block size enters it), to
+  exactly 1.0. It runs on through silence and after it is switched off until it is back at 1.0. It counts `limitedFrames` and
+  `maxReductionDb`. An instant attack flattens the first rising flank of an over as a cut would; after that only the frames near each
+  peak are flat (fewer the higher the tone). It turns the whole mix down, not the loud voice.
 
 **The audio ledger and the two clocks (S11).** The rule: NOTHING FROM THE AUDIO DEVICE MAY REACH A SIMULATION RESULT. A device pulls its
 blocks when it likes, so "is that voice still playing" read from `AudioEngine::IsVoicePlaying`, a voice id, a position or a polled event is

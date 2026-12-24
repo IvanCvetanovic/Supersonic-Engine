@@ -48,6 +48,7 @@ float numberOr(float value, float fallback);
 //    not ramped (it bends, it does not click).
 //    THE ONE EXCEPTION is a voice that has not been mixed yet: there is nothing to be continuous with, so its
 //    first parameters apply at once, and so does the first SetGroupGain of a mixer that has rendered nothing.
+//    (What IS decided by the block is named where it is: a held loop's return under the voice cap, and a duck rule.)
 //    A caller that sets parameters after a block was mixed and reads frame 0 of the next gets the OLD value.
 //  - A group of sixteen linear gains, ramped the same way. A voice is heard at its volume times its group's gain
 //    times Master's (slot 0). With every gain 1.0 and nothing ramping, a single voice is the old mixer's arithmetic

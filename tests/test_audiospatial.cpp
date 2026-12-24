@@ -1805,4 +1805,4 @@ static void runTests() {
     testTheLegacyPlayStartsAVoiceAtItsPitch();
 }
 
-TEST_MAIN("test_audiospatial", 291)
+TEST_MAIN("test_audiospatial", 319)

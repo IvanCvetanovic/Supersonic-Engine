@@ -2,6 +2,14 @@
 // inside the clip, stopped with a fade, with a line printed for every action and the position the voice reported at it.
 //
 //   audio_listen_host <file> [--headless]
+//   audio_listen_host battle [--headless] [--ceiling <x>] [--limiter-release <s>] [--depth <x>] [--attack <s>] [--hold <s>] [--duck-release <s>] [speech [music]]
+//
+// `battle` (card HK17) is for the duck rule and the master limiter: four stretches, each with a line of what the engine counted in it.
+//    1. forty overlapping one-shots that sum far past full scale, the limiter OFF: the mix is cut (listen for the harshness);
+//    2. the same, the limiter ON (ceiling 1.0, release 0.05 s unless given): no cut; listen for a dip in loudness, and for pumping;
+//    3. a speech line over a music loop, no duck rule;
+//    4. the same with a rule: music to 0.35 under the Voice group, attack 0.1 s, hold 0.3 s, release 0.8 s unless given.
+// Its clips are made here (a burst, a three-note loop and syllables of a buzz) unless a speech file and a music file are given.
 //
 // On a machine with an audio output it plays through the device in real time (the actions come at fixed seconds, below); the person at the keyboard listens for what each
 // line says should happen. With --headless there is no device and no waiting: the same sequence runs on the engine's own mixer, pumped by hand, and prints the same lines
@@ -22,7 +30,9 @@
 #include "core/AudioEngine.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -32,6 +42,135 @@
 using namespace Supersonic;
 
 namespace {
+
+struct BattleOptions {
+    std::string speechFile;
+    std::string musicFile;
+    float ceiling{1.0f};
+    float limiterRelease{0.05f};
+    AudioDuckRule duck{};   // depth 0.35, attack 0.1 s, hold 0.3 s, release 0.8 s
+};
+
+// A mono float clip at 48 kHz made of `value(t)` for t in seconds.
+template <typename F>
+AudioClip generated(double seconds, F value) {
+    AudioClip clip;
+    clip.channels = 1;
+    clip.sampleRate = 48000;
+    clip.bitsPerSample = 32;
+    const auto frames = static_cast<size_t>(seconds * 48000.0);
+    clip.pcm.resize(frames * sizeof(float));
+    for (size_t i = 0; i < frames; ++i) {
+        const float sample = value(static_cast<double>(i) / 48000.0);
+        std::memcpy(clip.pcm.data() + i * sizeof(float), &sample, sizeof(sample));
+    }
+    return clip;
+}
+
+constexpr double kTau = 6.283185307179586;
+
+// Waits (a device) or pumps (headless) for `ms`, ten at a time.
+void pass(AudioEngine& engine, bool headless, int ms) {
+    for (int done = 0; done < ms; done += 10) {
+        if (headless) engine.PumpHeadless(480);
+        else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        engine.ReapFinishedVoices();
+    }
+}
+
+void report(AudioEngine& engine, const char* what, const AudioStats& before) {
+    const AudioStats now = engine.GetStats();
+    std::printf("%-40s %8llu sample(s) cut, peak so far %.3f, %llu frame(s) limited, deepest so far %.2f dB\n", what,
+                static_cast<unsigned long long>(now.clippedSamples - before.clippedSamples), static_cast<double>(now.peakBeforeClamp),
+                static_cast<unsigned long long>(now.limitedFrames - before.limitedFrames), static_cast<double>(now.maxReductionDb));
+}
+
+// Forty one-second tones of different pitches, one every 25 ms: all of them are sounding at once for a while.
+void shots(AudioEngine& engine) {
+    for (int i = 0; i < 40; ++i) {
+        AudioPlayParams params;
+        params.volume = 1.0f;
+        params.startDelaySeconds = 0.025f * static_cast<float>(i);
+        engine.Play("battle:shot" + std::to_string(i), params);
+    }
+}
+
+int battle(AudioEngine& engine, bool headless, const BattleOptions& options) {
+    for (int i = 0; i < 40; ++i) {
+        const double hz = 110.0 + 17.0 * i;
+        engine.AddClip("battle:shot" + std::to_string(i), generated(1.0, [hz](double t) {
+                           return static_cast<float>(0.55 * std::sin(kTau * hz * t) * std::exp(-t));
+                       }));
+    }
+    const std::string music = options.musicFile.empty() ? "battle:music" : options.musicFile;
+    if (options.musicFile.empty()) {
+        engine.AddClip(music, generated(2.0, [](double t) {
+                           return static_cast<float>(0.18 * (std::sin(kTau * 220.0 * t) + std::sin(kTau * 277.0 * t) + std::sin(kTau * 330.0 * t)));
+                       }));
+    }
+    const std::string speech = options.speechFile.empty() ? "battle:speech" : options.speechFile;
+    if (options.speechFile.empty()) {
+        // Four syllables of a buzz at 150 Hz, a quarter of a second each and a tenth apart, with soft edges.
+        engine.AddClip(speech, generated(1.4, [](double t) {
+                           const double within = std::fmod(t, 0.35);
+                           if (within > 0.25) return 0.0f;
+                           const double envelope = std::sin(3.14159265358979 * within / 0.25);
+                           double buzz = 0.0;
+                           for (int harmonic = 1; harmonic <= 6; ++harmonic) buzz += std::sin(kTau * 150.0 * harmonic * t) / harmonic;
+                           return static_cast<float>(0.35 * envelope * buzz);
+                       }));
+    }
+
+    AudioStats before = engine.GetStats();
+    std::printf("1. forty one-shots over full scale, the limiter off\n");
+    shots(engine);
+    pass(engine, headless, 3000);
+    report(engine, "   limiter off:", before);
+
+    AudioLimiterSettings limiter;
+    limiter.enabled = true;
+    limiter.ceiling = options.ceiling;
+    limiter.releaseSeconds = options.limiterRelease;
+    engine.SetLimiter(limiter);
+    before = engine.GetStats();
+    std::printf("2. the same, the limiter on: ceiling %.3f, release %.3f s\n", static_cast<double>(engine.GetLimiter().ceiling),
+                static_cast<double>(engine.GetLimiter().releaseSeconds));
+    shots(engine);
+    pass(engine, headless, 3000);
+    report(engine, "   limiter on:", before);
+    limiter.enabled = false;
+    engine.SetLimiter(limiter);
+
+    AudioPlayParams bed;
+    bed.loop = true;
+    bed.group = AudioGroups::Music;
+    bed.volume = 0.8f;
+    const AudioEngine::VoiceId loop = engine.Play(music, bed);
+    if (loop == AudioEngine::kInvalidVoice) {
+        std::printf("FAIL: the music did not start\n");
+        return 1;
+    }
+    AudioPlayParams line;
+    line.group = AudioGroups::Voice;
+    for (int round = 0; round < 2; ++round) {
+        if (round == 1) engine.SetDuck(0, options.duck);
+        std::printf(round == 0 ? "3. a speech line over music, no duck\n" : "4. the same with the duck: depth %.2f, attack %.2f s, hold %.2f s, release %.2f s\n",
+                    static_cast<double>(options.duck.gain), static_cast<double>(options.duck.attackSeconds), static_cast<double>(options.duck.holdSeconds),
+                    static_cast<double>(options.duck.releaseSeconds));
+        before = engine.GetStats();
+        pass(engine, headless, 1000);
+        if (engine.Play(speech, line) == AudioEngine::kInvalidVoice) {
+            std::printf("FAIL: the speech line did not start\n");
+            return 1;
+        }
+        pass(engine, headless, 4000);
+        report(engine, round == 0 ? "   without:" : "   with:", before);
+    }
+    engine.StopVoiceWithFade(loop, 0.5f);
+    pass(engine, headless, 700);
+    std::printf("done\n");
+    return 0;
+}
 
 const char* eventName(AudioEventKind kind) {
     switch (kind) {
@@ -49,13 +188,31 @@ int main(int argc, char** argv) {
         std::string file;
         bool headless = false;
         bool usage = false;
-        for (int i = 1; i < argc; ++i) {
-            if (std::strcmp(argv[i], "--headless") == 0) headless = true;
-            else if (file.empty()) file = argv[i];
-            else usage = true;   // a second file
+        const bool fight = argc > 1 && std::strcmp(argv[1], "battle") == 0;
+        BattleOptions battleOptions;
+        for (int i = fight ? 2 : 1; i < argc; ++i) {
+            float* number = nullptr;
+            if (fight) {
+                if (std::strcmp(argv[i], "--ceiling") == 0) number = &battleOptions.ceiling;
+                else if (std::strcmp(argv[i], "--limiter-release") == 0) number = &battleOptions.limiterRelease;
+                else if (std::strcmp(argv[i], "--depth") == 0) number = &battleOptions.duck.gain;
+                else if (std::strcmp(argv[i], "--attack") == 0) number = &battleOptions.duck.attackSeconds;
+                else if (std::strcmp(argv[i], "--hold") == 0) number = &battleOptions.duck.holdSeconds;
+                else if (std::strcmp(argv[i], "--duck-release") == 0) number = &battleOptions.duck.releaseSeconds;
+            }
+            if (number) {
+                if (i + 1 < argc) *number = static_cast<float>(std::atof(argv[++i]));
+                else usage = true;
+            } else if (std::strcmp(argv[i], "--headless") == 0) headless = true;
+            else if (fight && battleOptions.speechFile.empty()) battleOptions.speechFile = argv[i];
+            else if (fight && battleOptions.musicFile.empty()) battleOptions.musicFile = argv[i];
+            else if (!fight && file.empty()) file = argv[i];
+            else usage = true;   // one file too many
         }
-        if (file.empty() || usage) {
-            std::printf("usage: audio_listen_host <file.wav|ogg|mp3|flac> [--headless]\n");
+        if ((!fight && file.empty()) || usage) {
+            std::printf("usage: audio_listen_host <file.wav|ogg|mp3|flac> [--headless]\n"
+                        "       audio_listen_host battle [--headless] [--ceiling x] [--limiter-release s] [--depth x] [--attack s] [--hold s] "
+                        "[--duck-release s] [speech [music]]\n");
             return 2;
         }
 
@@ -68,6 +225,7 @@ int main(int argc, char** argv) {
             std::printf("NOT CHECKED: there is no audio output device on this machine (--headless runs the sequence with no sound).\n");
             return 77;
         }
+        if (fight) return battle(engine, headless, battleOptions);
 
         AudioPlayParams params;
         params.loop = true;
