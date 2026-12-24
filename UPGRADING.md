@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A Runtime checkpoint of a moving platform with more than 4096 waypoints is refused    the commit that carries this entry, 24 December 2026
+Level:      Behaviour.
+Changed:    The scene reader keeps the first 4096 waypoints of a `MovingPlatformComponent`, and a Runtime checkpoint (`SaveGame::Write` with `SnapshotMode::Runtime`) reads its world back through it, so a longer path was written whole and restored short with a log line only. The write now fails and says which entity and how many; the slot on disk is left as it was.
+Affects:    A game that builds a path of more than 4096 waypoints in code (a scene file never held one: the reader cut it on the way in) and saves checkpoints. The default `Gameplay` slot and scene files are unchanged and still cut such a path on load.
+To do:      Keep a path at or under `ComponentCodec::kMaxPlatformWaypoints` (4096), or split it between platforms.
+Fallout:    None.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_checkpoint` (4097 refused, the old slot left as it was; 4096 written and restored whole); no game suite run.
+
 ### A saved joint keeps `collideConnected` (a scene, a prefab, a save slot)    the commit that carries this entry, 24 December 2026
 Level:      Behaviour and Data (a new optional key in the `Joint` object).
 Changed:    The writer left `JointComponent::collideConnected` out and the reader did not read it, so a joint that let its two ends collide came back false from a scene file, a prefab, a save slot and every in-memory snapshot (Play and Stop, undo). The `Joint` object now carries `"CollideConnected": true` when it is set, and nothing when it is not.

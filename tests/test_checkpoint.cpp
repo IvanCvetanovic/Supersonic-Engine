@@ -1198,6 +1198,49 @@ static void testAWriteThatCouldNotBeRestoredIsRefused() {
     fs::remove_all(root, ec);
 }
 
+// A MOVING PLATFORM'S PATH. The snapshot writes every waypoint, and the reader keeps the first 4096 (a file can make the list as long as it likes), so a checkpoint of a longer path came
+// back shorter and said nothing but a log line. A platform can only get one that long from code, and such a checkpoint is refused; the list that fits comes back whole.
+static void testAPlatformPathTheReaderWouldCutIsRefused() {
+    const fs::path root = scratch("long-path");
+    const fs::path world = root / "world.scene";
+    const fs::path start = root / "start.scene";
+    const Game game = measuredGame();
+    game.write(world, start);
+    restProcess();
+    {
+        game.before();
+        SimulationHost host(headlessOptions(world));
+        game.setUp(host);
+        host.RunFrames(2);
+        entt::registry& registry = host.Registry();
+        const entt::entity crate = EntityLookup::FindByName(registry, "Crate 0");
+        CHECK(crate != entt::null);
+        MovingPlatformComponent& path = registry.emplace<MovingPlatformComponent>(crate);
+        for (std::size_t i = 0; i < 4096; ++i) path.waypoints.push_back(glm::vec3(static_cast<float>(i), 0.0f, 0.0f));
+        CHECK(sg::Write(root / "saves", "checkpoint", registry, runtimeOptions()).ok);
+
+        path.waypoints.push_back(glm::vec3(4096.0f, 0.0f, 0.0f));
+        writeRefused(root / "saves", host, "waypoints");
+        CHECK(sg::Write(root / "gameplay", "checkpoint", registry).ok);   // the default mode is a scene, as it was
+    }
+    restProcess();
+    {
+        // The one that was written comes back whole.
+        game.before();
+        SimulationHost host(headlessOptions(start));
+        game.setUp(host);
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), root / "saves", "checkpoint", runtimeRestore());
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        std::size_t kept = 0;
+        for (auto [e, platform] : host.Registry().view<MovingPlatformComponent>().each()) kept = platform.waypoints.size();
+        CHECK_EQ(kept, std::size_t{4096});
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // EVERY NUMBER THE SCENE WOULD WRITE DIFFERENTLY. finiteWorld() (RuntimeState.cpp) names the ones it looks at; every other value of the world travels as text in the snapshot, where one
 // that is not finite (or, for a camera rig, not one its field allows) is written as another: the largest float, zero or the default. A checkpoint that did would restore a different
 // world, so the Write is refused, says why (naming the field where the codec knows it), leaves the old file alone, and the default (Gameplay) mode writes what it always did.
@@ -1328,9 +1371,10 @@ static void runTests() {
     testADamagedOrForeignBlockIsRefusedWithNothingQueued();
     testAWriteThatCouldNotBeRestoredIsRefused();
     testANumberTheSceneCannotHoldIsRefused();
+    testAPlatformPathTheReaderWouldCutIsRefused();
 }
 
-constexpr int kMinChecks = 860;
+constexpr int kMinChecks = 867;
 int main() {
     if (const std::optional<std::string> slot = ::test::environmentValue("SUPERSONIC_CHECKPOINT_SLOT")) return crossMachine(*slot);
     ::test::noModalDialogs();

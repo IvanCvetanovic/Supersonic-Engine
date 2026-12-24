@@ -25,6 +25,9 @@ struct TransformComponent;
 // one now, and adding a component means editing one place.
 namespace ComponentCodec {
 
+// The most waypoints of a moving platform the reader keeps: a file can make the list as long as it likes. A checkpoint (RuntimeState) refuses a longer one, since a restore would cut it.
+inline constexpr std::size_t kMaxPlatformWaypoints = 4096;
+
 // Writes every component the entity has, as JSON object members at the given
 // indentation. Does NOT write the enclosing braces, and does not write the
 // parent link: that is an index into a scene's entity array and means nothing

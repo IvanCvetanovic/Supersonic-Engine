@@ -12,6 +12,7 @@
 
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
 #include "core/JsonWriter.hpp"
@@ -524,6 +525,18 @@ bool finiteWorld(const entt::registry& registry, std::string& why) {
     return true;
 }
 
+// The lists the snapshot writes whole and the reader cuts short: a checkpoint of one would not come back as the world it was taken from.
+bool readerKeepsWorld(const entt::registry& registry, std::string& why) {
+    for (auto [entity, platform] : registry.view<const MovingPlatformComponent>().each()) {
+        if (platform.waypoints.size() > ComponentCodec::kMaxPlatformWaypoints) {
+            why = "the moving platform of entity " + std::to_string(number(entity)) + " has " + std::to_string(platform.waypoints.size()) + " waypoints and a restore keeps the first " +
+                  std::to_string(ComponentCodec::kMaxPlatformWaypoints);
+            return false;
+        }
+    }
+    return true;
+}
+
 bool writePools(entt::registry& registry, Out& out, std::string& why) {
     std::map<std::string, std::vector<entt::entity>> pools;
     for (auto&& [id, storage] : registry.storage()) {
@@ -922,7 +935,7 @@ void writeDriver(const DriverState& driver, Out& out) {
 
 std::string Capture(entt::registry& registry, std::string& why) {
     why.clear();
-    if (refused(registry, why) || !finiteWorld(registry, why)) return {};
+    if (refused(registry, why) || !finiteWorld(registry, why) || !readerKeepsWorld(registry, why)) return {};
 
     Out out;
     out.w.BeginObject();

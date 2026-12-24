@@ -2246,8 +2246,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         const auto& m = node["MovingPlatform"];
         auto& platform = registry.emplace_or_replace<MovingPlatformComponent>(entity);
         const auto& waypoints = m["Waypoints"].AsArray();
-        constexpr size_t kMaxWaypoints = 4096;
-        const size_t count = std::min(waypoints.size(), kMaxWaypoints);
+        const size_t count = std::min(waypoints.size(), kMaxPlatformWaypoints);
         if (waypoints.size() > count) {
             SUPERSONIC_LOG_WARN("ComponentCodec") << "A moving platform has " << waypoints.size() << " waypoints; keeping the first " << count << "." << std::endl;
         }
