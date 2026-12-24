@@ -38,6 +38,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1128,6 +1129,51 @@ static void testAWriteThatCouldNotBeRestoredIsRefused() {
     fs::remove_all(root, ec);
 }
 
+// A SLOT CARRIED BETWEEN BUILDS OR MACHINES (information, not a promise: the card's D5 promises the same build). SUPERSONIC_CHECKPOINT_SLOT=write:<folder> saves two worlds there with the
+// hash of every tick that followed; SUPERSONIC_CHECKPOINT_SLOT=check:<folder>, run by another build, restores them and says whether its hashes are those. Exit 0 they agree, 2 they do not,
+// 1 the check itself could not be made.
+static int crossMachine(const std::string& spec) {
+    const std::size_t colon = spec.find(':');
+    const std::string verb = spec.substr(0, colon);
+    const fs::path folder = colon == std::string::npos ? fs::path() : fs::path(spec.substr(colon + 1));
+    if ((verb != "write" && verb != "check") || folder.empty()) {
+        std::printf("SUPERSONIC_CHECKPOINT_SLOT wants write:<folder> or check:<folder>\n");
+        return 1;
+    }
+    StateHash::RegisterExtendedCoverage();
+    const std::pair<const char*, Game> worlds[] = {{"measured", measuredGame()}, {"components", componentGame()}};
+    bool agree = true;
+    for (const auto& [name, game] : worlds) {
+        const fs::path work = scratch(name);
+        game.write(work / "world.scene", work / "start.scene");
+        const fs::path slot = folder / name;
+        if (verb == "write") {
+            fs::create_directories(slot);
+            const Run original = runOriginal(game, work / "world.scene", slot, 68, 60);
+            if (!original.saved) return 1;
+            std::ofstream trail(slot / "trail.txt");
+            for (const std::uint64_t hash : original.trail) trail << std::hex << hash << "\n";
+            std::printf("[Checkpoint] %s: written to %s\n", name, slot.generic_string().c_str());
+        } else {
+            std::istringstream lines(slurp(slot / "trail.txt"));
+            std::vector<std::uint64_t> saved;
+            for (std::uint64_t hash = 0; lines >> std::hex >> hash;) saved.push_back(hash);
+            const Run restored = saved.empty() ? Run{} : runRestored(game, work / "start.scene", slot, static_cast<int>(saved.size()) - 1);
+            if (!restored.saved) {
+                std::printf("[Checkpoint] %s: could not be restored from %s\n", name, slot.generic_string().c_str());
+                return 1;
+            }
+            const Comparison same = compare(saved, restored.trail);
+            std::printf("[Checkpoint] %s: %d of %d hashes differ%s\n", name, same.differing, same.compared,
+                        same.differing > 0 ? (", the first at " + std::to_string(same.first)).c_str() : "");
+            agree = agree && same.differing == 0;
+        }
+        std::error_code ec;
+        fs::remove_all(work, ec);
+    }
+    return agree ? 0 : 2;
+}
+
 static void runTests() {
     // The widest oracle the engine has: what a tick writes and a later tick reads is in the hash too.
     StateHash::RegisterExtendedCoverage();
@@ -1145,4 +1191,9 @@ static void runTests() {
 }
 
 constexpr int kMinChecks = 860;
-TEST_MAIN("test_checkpoint", kMinChecks)
+int main() {
+    if (const char* slot = std::getenv("SUPERSONIC_CHECKPOINT_SLOT")) return crossMachine(slot);
+    ::test::noModalDialogs();
+    runTests();
+    return ::test::summary("test_checkpoint", kMinChecks);
+}
