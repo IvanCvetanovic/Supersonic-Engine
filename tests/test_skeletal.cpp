@@ -39,6 +39,7 @@
 #include "core/TweenSystem.hpp"
 #include "editor/InspectorPanel.hpp"
 
+#include <array>
 #include <glm/gtc/epsilon.hpp>
 #include <imgui.h>
 
@@ -2799,6 +2800,36 @@ static void testAnEmitterThatRidesNoSocketIsPlacedAsItWas() {
     CHECK(!SocketSystem::SocketedWorld(w.registry, w.library, lost).has_value());
 }
 
+// Two and three levels under a socketed prop, each turned, so that only the order the transform pass composes in (parent first) is right: what
+// Apply draws and what SocketedWorld answers.
+static void testDescendantsOfASocketedPropComposeInOrder() {
+    SocketWorld w;
+    const auto character = makeSkinnedAt(w, kFixture, glm::vec3(10.0f, 0.0f, 0.0f), 0.5f, "Bend", 1.0f);
+    const auto prop = makeProp(w, character, "Upper", glm::vec3(0.1f, 0.2f, 0.3f));
+    std::array<entt::entity, 3> below{};
+    entt::entity parent = prop;
+    for (size_t i = 0; i < below.size(); ++i) {
+        below[i] = w.registry.create();
+        auto& transform = w.registry.emplace<TransformComponent>(below[i]);
+        transform.position = glm::vec3(0.3f + 0.2f * static_cast<float>(i), 1.0f, -0.4f * static_cast<float>(i));
+        transform.rotation = glm::vec3(0.4f, 0.9f * static_cast<float>(i + 1), 0.2f);
+        transform.scale = glm::vec3(1.0f + 0.5f * static_cast<float>(i), 1.0f, 1.0f);
+        w.registry.emplace<HierarchyComponent>(below[i], parent);
+        parent = below[i];
+    }
+    frameUpToSockets(w);
+    std::array<std::optional<glm::mat4>, 3> asked;
+    for (size_t i = 0; i < below.size(); ++i) asked[i] = SocketSystem::SocketedWorld(w.registry, w.library, below[i]);
+    SocketSystem::Apply(w.registry, w.library);
+    glm::mat4 want = worldOf(w.registry, prop);
+    for (size_t i = 0; i < below.size(); ++i) {
+        want = want * w.registry.get<TransformComponent>(below[i]).getModelMatrix();
+        const std::string depth = "level " + std::to_string(i + 1);
+        CHECK_MSG(matNear(worldOf(w.registry, below[i]), want), depth + ": drawn at " + matText(worldOf(w.registry, below[i])) + "wanted " + matText(want));
+        CHECK_MSG(asked[i] && matNear(*asked[i], want), depth + ": asked " + (asked[i] ? matText(*asked[i]) : std::string("nothing")) + "wanted " + matText(want));
+    }
+}
+
 static void testASocketOnASocketAndACycleOfThemAreAnswered() {
     SocketWorld w;
     const auto character = makeSkinnedAt(w, kFixture, glm::vec3(5.0f, 0.0f, 0.0f), 0.3f, "Bend", 1.0f);
@@ -3274,6 +3305,7 @@ static void runTests() {
     testAnEmitterThatRidesNoSocketIsPlacedAsItWas();
     testALightOnASocketIsWhereTheSocketPutsIt();
     testALayerAsksWithoutHoldingTheRigs();
+    testDescendantsOfASocketedPropComposeInOrder();
     testASocketOnASocketAndACycleOfThemAreAnswered();
     testNoOverrideAndAnEmptyOneAreTheClipBitForBit();
     testAnAdditiveTurnMovesTheJointAndItsChildrenAndNotItsParent();
