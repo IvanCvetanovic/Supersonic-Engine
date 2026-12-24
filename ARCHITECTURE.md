@@ -1000,6 +1000,18 @@ Three decisions in that are worth the words:
   a light *leaves* a slot does not agree, and clears away the shadow it was
   casting.
 
+**The joint palette** is the one input a pass' casters do not carry, so it is mixed into the seed every signature starts from
+(`RenderSystem::DigestPalette`, eight bytes at a time: 0.11 ms for 9,200 matrices on the cloud box, where byte-serial FNV took 0.76). The price
+is that while ANY skin animates every one of the eighteen passes records again, the unclaimed slots' clears included; mixing only each
+caster's own matrices into the passes that hold it would fix that, and is not built (HK1 step 5, card HK1).
+
+The palette itself is one storage buffer per frame in flight, sized at construction from `GameManifest::skinPaletteMatrices` (8,192 by
+default, clamped by the device; `core/SkinPalette.hpp`), and `AnimationSystem::GatherPalettes` packs every active skin back to back in registry
+order. When they do not all fit, the skins whose posed bounds meet the camera's frustum are served first and the rest fill what is left, in
+registry order both times: by membership of the view and never by distance, so a base moves only when a skin crosses the frustum (a moved base
+re-records the passes holding it). A skin with no room draws in its bind pose, is counted (`Stats::skinnedDropped`, the `Skinned dropped`
+`[Counts]` row) and warned about when the number changes.
+
 The cost when nothing can be skipped is real and worth stating: on the demo
 scene in play mode, where a scripted satellite moves every frame and keeps the
 cascades dirty, the shadow half of the frame goes from 0.45 ms to 0.52 ms — the

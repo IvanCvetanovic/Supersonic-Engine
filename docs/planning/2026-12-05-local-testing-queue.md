@@ -3387,3 +3387,18 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 | [ ] | PC | agent | B3.07 S20R: build the tip with MSVC and run `test_checkpoint` in Release and in Debug | 0 failures. A differing hash is a finding about floating point or container order on MSVC (the contact tracker's walk order is the likeliest), never a value to adjust |
 | [ ] | PC and a laptop | agent | B3.08 S20R: `$env:SUPERSONIC_CHECKPOINT_SLOT="write:<folder>"; test_checkpoint` on one machine, carry the folder, `check:<folder>` on the other | Information only: record the two `N of 61 hashes differ` lines. The promise is the same build only |
 | [ ] | owner | owner | B3.09 S20R: read the ARCHITECTURE section "The checkpoint mode (S20R)" and decide whether a game (HUSK, Penumbra, Magic Portals) adopts `SnapshotMode::Runtime`, and which of its own state it must register | A yes per game with its contributors named, or no |
+
+### Wave 6
+
+Each lane of Wave 6 appends its rows below, with the same columns. Built in the cloud; nothing here was compiled by MSVC or run on a real GPU.
+
+**Lane w2 (render gather and materials), branch `cloud/w6-gather`.**
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | each laptop | agent | W6.HK1.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release` | Zero warnings, 0 failures |
+| [ ] | each laptop | agent | W6.HK1.02 `skin_bench` (build with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`) | `palette checksum 5b74c16511d4e226`; a difference is a finding, not a value to move; record the milliseconds |
+| [ ] | each GPU | agent | W6.HK1.03 `tools/fixtures.py record` then `check` with `skin_crowd` | 13 towers bent to one side; the flip (budget 1,024) leaves three standing straight |
+| [ ] | both laptops, the R9700 and the integrated chip | agent and person | W6.HK1.04 `--gpu-timers` on a 400-unit and a 1,000-unit crowd, the tip against the tree before the card | Counts as `[Counts]` says (no `Skinned dropped` at the default until more than 8,192 matrices); palette upload, Scene and Shadow ms recorded |
+| [ ] | PC | person | W6.HK1.05 Eyes on a crowd of 400 units that stood frozen before | Every unit moves; turning the camera makes no unit on screen stand still |
+
