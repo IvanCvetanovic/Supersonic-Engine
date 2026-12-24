@@ -454,7 +454,46 @@ static void testAFailedRenameDoesNotStopTheOpen() {
     Log::Clear();
 }
 
+// The cap is on bytes of the file, and Windows' text mode writes each '\n' as two of them.
+static void testTheCapCountsWhatTheFileHolds() {
+    CHECK(Log::FileBytes("INFO [cap] line 1\n", false) == 18);
+    CHECK(Log::FileBytes("INFO [cap] line 1\n", true) == 19);
+    CHECK_MSG(Log::FileBytes("INFO [cap] one\ntwo\n", true) == Log::FileBytes("INFO [cap] one\ntwo\n", false) + 2,
+              "every newline of a message of several lines, not only the last");
+    CHECK(Log::FileBytes("", true) == 0);
+#if defined(_WIN32)
+    constexpr std::uint64_t kExtraPerLine = 1;
+#else
+    constexpr std::uint64_t kExtraPerLine = 0;
+#endif
+    Log::Clear();
+    const std::string path = "test_log_capbytes_tmp.log";
+    std::remove(path.c_str());
+    Log::FileSinkOptions capped;
+    capped.maxBytes = 2 * (18 + kExtraPerLine);
+    CHECK(Log::SetFileSink(path, capped));
+    Log::Submit(Log::Level::Info, "cap", "line 1");
+    Log::Submit(Log::Level::Info, "cap", "line 2");
+    Log::CloseFileSink();
+    std::error_code ec;
+    CHECK_MSG(std::filesystem::file_size(path, ec) == capped.maxBytes, "two lines on disk are exactly the cap: " + std::to_string(std::filesystem::file_size(path, ec)));
+    // One byte less and the second line does not fit, whatever a newline costs on this platform.
+    capped.maxBytes -= 1;
+    CHECK(Log::SetFileSink(path, capped));
+    Log::Submit(Log::Level::Info, "cap", "line 1");
+    Log::Submit(Log::Level::Info, "cap", "line 2");
+    Log::CloseFileSink();
+    CHECK_MSG(slurp(path).find("line 2") == std::string::npos, "one byte short of two lines takes one: '" + slurp(path) + "'");
+    std::remove(path.c_str());
+    Log::Clear();
+}
+
 static void testACappedFileWritesOneMarkerAndStops() {
+#if defined(_WIN32)
+    constexpr bool kTextModeWritesCrLf = true;
+#else
+    constexpr bool kTextModeWritesCrLf = false;
+#endif
     Log::Clear();
     const std::string path = "test_log_cap_tmp.log";
     std::remove(path.c_str());
@@ -475,8 +514,8 @@ static void testACappedFileWritesOneMarkerAndStops() {
     Log::CloseFileSink();
     CHECK_MSG(slurp(path) == "INFO [cap] again\n", "the count starts again with the file: '" + slurp(path) + "'");
 
-    // A line that lands exactly on the cap fits.
-    capped.maxBytes = 36;
+    // A line that lands exactly on the cap fits. Two lines of 18 bytes, one more each where the text mode writes CR LF.
+    capped.maxBytes = Log::FileBytes("INFO [cap] line 1\nINFO [cap] line 2\n", kTextModeWritesCrLf);
     CHECK(Log::SetFileSink(path, capped));
     Log::Submit(Log::Level::Info, "cap", "line 1");
     Log::Submit(Log::Level::Info, "cap", "line 2");
@@ -607,10 +646,11 @@ static void runTests() {
     testOnceAndEveryNth();
     testTheSinkKeepsPreviousLogs();
     testAFailedRenameDoesNotStopTheOpen();
+    testTheCapCountsWhatTheFileHolds();
     testACappedFileWritesOneMarkerAndStops();
     testTheConsoleShowsTheLevelsAndTheCategoryAndTheText();
     testTheConsoleCollapsesConsecutiveRepeatsOnly();
     testTheConsolesCategoryListAndRowText();
 }
 
-TEST_MAIN("test_log", 167)
+TEST_MAIN("test_log", 175)

@@ -24,6 +24,13 @@ namespace {
 // crash caused by the log is a poor way to learn about a missing texture.
 constexpr std::size_t kCapacity = 2048;
 
+// The file sink is opened in text mode, which on Windows writes each '\n' as CR LF.
+#if defined(_WIN32)
+constexpr bool kTextModeWritesCrLf = true;
+#else
+constexpr bool kTextModeWritesCrLf = false;
+#endif
+
 struct State {
     std::mutex mutex;
     std::deque<Entry> entries;
@@ -167,12 +174,13 @@ void Submit(Level level, std::string category, std::string message) {
     if (s.file.is_open() && !s.capped) {
         const std::string stamp = s.elapsed ? ' ' + FormatElapsed(seconds) : std::string();
         const std::string record = LevelName(level) + stamp + " [" + category + "] " + message + '\n';
-        if (s.maxBytes > 0 && s.written + record.size() > s.maxBytes) {
+        const std::uint64_t bytes = FileBytes(record, kTextModeWritesCrLf);
+        if (s.maxBytes > 0 && s.written + bytes > s.maxBytes) {
             s.capped = true;
             s.file << "WARN" << stamp << " [Log] file capped at " << s.maxBytes << " bytes; later lines are not written\n";
         } else {
             s.file << record;
-            s.written += record.size();
+            s.written += bytes;
         }
         s.file.flush();  // a crash is exactly when the last line matters most
     }
@@ -201,6 +209,12 @@ void Clear() {
     std::lock_guard<std::mutex> lock(s.mutex);
     s.entries.clear();
     s.dropped = 0;
+}
+
+std::uint64_t FileBytes(std::string_view text, bool crlf) {
+    std::uint64_t bytes = text.size();
+    if (crlf) bytes += static_cast<std::uint64_t>(std::count(text.begin(), text.end(), '\n'));
+    return bytes;
 }
 
 bool SetFileSink(const std::string& path) {

@@ -94,10 +94,13 @@ struct FileSinkOptions {
     // How many previous files to keep: opening removes `path.N`, renames `path.k` to `path.k+1` and `path` to `path.1`, so the
     // last N runs' logs stay beside the new one. 0 keeps none (the file is truncated, as ever); at most 100.
     int keepPrevious{0};
-    // A cap on the file's lines in bytes, 0 for none. The first line that would pass it writes one marker line and the file
+    // A cap on the file's lines in bytes as the file holds them (FileBytes), 0 for none. The first line that would pass it writes one marker line and the file
     // takes nothing more (the console and the ring go on). Note that the newest lines are the ones a cap loses.
     std::uint64_t maxBytes{0};
 };
+// The bytes `text` takes in a file opened in text mode: each '\n' is written as CR LF on Windows (`crlf`). Split out so a suite can hold it on any platform.
+std::uint64_t FileBytes(std::string_view text, bool crlf);
+
 bool SetFileSink(const std::string& path);
 bool SetFileSink(const std::string& path, const FileSinkOptions& options);
 void CloseFileSink();
