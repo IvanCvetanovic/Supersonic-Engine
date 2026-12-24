@@ -336,6 +336,34 @@ void testABiasedDrawBetweenTwoUnbiasedOnesOfOneBlendIsThreeRuns() {
     }
 }
 
+// A game's own surface shader (HK9) is its own pipeline, so the runs cut where it changes; the order is the depth's, as ever.
+void testASurfaceShaderCutsTheRunsAndMovesNothing() {
+    std::vector<RenderSystem::TransparentDraw> draws{
+        blendedAs(8.0f, 0, Blend::Mix), blendedAs(7.0f, 1, Blend::Mix), blendedAs(6.0f, 2, Blend::Mix),
+        blendedAs(5.0f, 3, Blend::Mix), blendedAs(4.0f, 4, Blend::Mix)};
+    draws[1].surfaceShader = 2;
+    draws[2].surfaceShader = 2;
+    draws[3].surfaceShader = 1;
+    std::vector<RenderSystem::TransparentDraw> plain = draws;
+    for (auto& draw : plain) draw.surfaceShader = 0;
+    RenderSystem::SortTransparentDraws(draws);
+    RenderSystem::SortTransparentDraws(plain);
+    for (size_t i = 0; i < draws.size(); ++i) CHECK_EQ(draws[i].gathered, plain[i].gathered);
+
+    CHECK_MSG(RenderSystem::BlendRuns(plain).size() == 1, "with no shader, one run, as before");
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{4});
+    if (runs.size() == 4) {
+        CHECK(runs[0].surfaceShader == 0 && runs[0].count == 1);
+        CHECK(runs[1].surfaceShader == 2 && runs[1].first == 1 && runs[1].count == 2);
+        CHECK(runs[2].surfaceShader == 1 && runs[2].first == 3 && runs[2].count == 1);
+        CHECK(runs[3].surfaceShader == 0 && runs[3].first == 4 && runs[3].count == 1);
+    }
+    CHECK_MSG(RenderSystem::TransparentDraw{}.surfaceShader == 0 && RenderSystem::BlendRun{}.surfaceShader == 0 &&
+                  RenderSystem::OpaqueDraw{}.surfaceShader == 0,
+              "an unset draw or run names no shader");
+}
+
 void testBiasedNeighboursShareARunAndBlendStillCutsIt() {
     std::vector<RenderSystem::TransparentDraw> draws{
         biasedAs(9.0f, 0, Blend::Mix, true),  biasedAs(8.0f, 1, Blend::Mix, true),
@@ -1062,6 +1090,7 @@ void runTests() {
     testAGlowAddsAndAPaneMixes();
     testAListWithNoBiasedDrawGivesTheRunsOfToday();
     testABiasedDrawBetweenTwoUnbiasedOnesOfOneBlendIsThreeRuns();
+    testASurfaceShaderCutsTheRunsAndMovesNothing();
     testBiasedNeighboursShareARunAndBlendStillCutsIt();
     testTheBiasDoesNotEnterTheSort();
     testNoKeysMeansNoReorderAtAll();

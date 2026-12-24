@@ -24,6 +24,8 @@
 #include "core/ScreenOverlay.hpp"
 #include "renderer/MaterialSetLedger.hpp"
 #include "renderer/SurfaceContract.hpp"
+#include "renderer/SurfaceShaders.hpp"
+#include "SpirvFixtures.hpp"
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
@@ -1122,6 +1124,96 @@ static std::string instanceRecord(const std::string& source) {
     if (std::regex_search(text, match, record)) out += match.str();
     if (std::regex_search(text, match, buffer)) out += " " + match.str();
     return out;
+}
+
+// --- the registry's refusals and what it remembers (HK9), with no device -------------
+
+static void testASurfaceShaderTheDriverWouldChokeOnIsRefusedBeforeIt() {
+    SpirvFixtures::Module good = SpirvFixtures::fragment(0);
+    CHECK_MSG(SurfaceShaderRefusal(good.bytes()).empty(), SurfaceShaderRefusal(good.bytes()));
+
+    std::vector<char> odd = good.bytes();
+    odd.pop_back();
+    CHECK_MSG(!SurfaceShaderRefusal(odd).empty(), "a size that is not a multiple of four");
+    CHECK_MSG(!SurfaceShaderRefusal(std::vector<char>(16, 0)).empty(), "shorter than a header");
+    std::vector<char> magic = good.bytes();
+    magic[0] = 0;
+    CHECK_MSG(!SurfaceShaderRefusal(magic).empty(), "not the magic number");
+    std::vector<char> swapped = good.bytes();
+    std::swap(swapped[0], swapped[3]);
+    std::swap(swapped[1], swapped[2]);
+    CHECK_MSG(!SurfaceShaderRefusal(swapped).empty(), "the other byte order, which Vulkan does not take");
+
+    // A vertex shader named as a surface shader: the pipeline asks for a fragment "main" the module does not have.
+    SpirvFixtures::Module vertex;
+    vertex.op(17, {1});
+    vertex.op(14, {0, 1});
+    vertex.op(15, {0, 1, SpirvFixtures::kMain, 0});
+    CHECK_MSG(!SurfaceShaderRefusal(vertex.bytes()).empty(), "a vertex entry point is not a fragment one");
+
+    // Cut anywhere, it is refused: the driver is never handed half a module (lavapipe dies on one instead of refusing it).
+    size_t passed = 0;
+    for (size_t words = 5; words < good.words.size(); ++words) {
+        SpirvFixtures::Module cut = good;
+        cut.words.resize(words);
+        if (SurfaceShaderRefusal(cut.bytes()).empty()) ++passed;
+    }
+    CHECK_MSG(passed == 0, std::to_string(passed) + " prefixes of a whole module were accepted");
+
+    // A second function that main calls, cut off between the two: the call's target is missing.
+    SpirvFixtures::Module calling;
+    calling.op(17, {1});
+    calling.op(14, {0, 1});
+    calling.op(15, {4, 1, SpirvFixtures::kMain, 0});
+    calling.op(54, {2, 1, 0, 3});       // main
+    calling.op(248, {4});
+    calling.op(57, {2, 5, 6});          // call %6
+    calling.op(253, {});
+    calling.op(56, {});
+    CHECK_MSG(!SurfaceShaderRefusal(calling.bytes()).empty(), "a called function that is not there");
+    calling.op(54, {2, 6, 0, 3});       // the callee
+    calling.op(248, {7});
+    calling.op(253, {});
+    calling.op(56, {});
+    CHECK_MSG(SurfaceShaderRefusal(calling.bytes()).empty(), SurfaceShaderRefusal(calling.bytes()));
+}
+
+static void testTheRegistryRefusesAndRemembersWithoutADevice() {
+    const std::string dir = "test_materials_surface";
+    std::filesystem::create_directories(dir);
+    const std::string good = dir + "/good.spv";
+    SpirvFixtures::write(good, SpirvFixtures::fragment(0).bytes());
+    std::vector<char> bad = SpirvFixtures::fragment(0).bytes();
+    bad.pop_back();
+    SpirvFixtures::write(dir + "/bad.spv", bad);
+
+    int asked = 0;
+    SurfaceShaders offered([&asked](const std::string&, const SurfaceVariant&) -> std::unique_ptr<VulkanPipeline> {
+        ++asked;
+        throw std::runtime_error("the driver said no");
+    }, true);
+    CHECK_EQ(offered.Resolve("", {}), 0u);
+    CHECK_EQ(offered.Resolve(dir + "/missing.spv", {}), 0u);
+    CHECK_EQ(offered.Resolve(dir + "/bad.spv", {}), 0u);
+    CHECK_MSG(asked == 0, "neither a missing file nor a bad header reaches the driver");
+    CHECK_EQ(offered.Resolve(good, {}), 0u);
+    CHECK_EQ(offered.Resolve(good, {}), 0u);
+    CHECK_MSG(asked == 1, "a state that failed is not tried again: " + std::to_string(asked));
+    CHECK_EQ(offered.Resolve(good, {true, BlendEquation::Add, false}), 0u);
+    CHECK_EQ(offered.Resolve(good, {true, BlendEquation::Add, true}), 0u);
+    CHECK_MSG(asked == 3, "another state is another try: " + std::to_string(asked));
+    CHECK_EQ(offered.Built(), 0u);
+    CHECK(offered.Find(1, {}) == nullptr && offered.Find(0, {}) == nullptr && offered.Find(99, {}) == nullptr);
+
+    // Under the compact scene set none is offered, and the driver is never asked.
+    int compactAsked = 0;
+    SurfaceShaders compact([&compactAsked](const std::string&, const SurfaceVariant&) -> std::unique_ptr<VulkanPipeline> {
+        ++compactAsked;
+        return nullptr;
+    }, false);
+    CHECK_EQ(compact.Resolve(good, {}), 0u);
+    CHECK_EQ(compactAsked, 0);
+    std::filesystem::remove_all(dir);
 }
 
 // scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order. The C++ struct has one more at its END, the surface
@@ -2660,6 +2752,8 @@ static void runTests() {
     testTheShaderAgreesAboutWhereTheSlotLives();
     testTheSurfaceInterfaceMatchesTheSceneShader();
     testTheSceneBlockAndTheUniformStructAgree();
+    testASurfaceShaderTheDriverWouldChokeOnIsRefusedBeforeIt();
+    testTheRegistryRefusesAndRemembersWithoutADevice();
     testAUvTransformSurvivesASaveAndLoad();
     testAMaterialWrittenBeforeThisExistedLoadsUntransformed();
     testTheBlendSurvivesASaveAndLoad();

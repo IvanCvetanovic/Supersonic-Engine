@@ -422,6 +422,14 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
               "the newest rows are the last");
     CHECK_MSG(left.find("LOD ") == std::string::npos && left.find("Triangles drawn") == std::string::npos, "a run with no level prints none");
 
+    // A surface shader that was not built (HK9): after every row before it, and only when a frame had one.
+    std::vector<RenderSystem::Stats> stock = levelled;
+    stock[3].surfaceFallbacks = 2;
+    const std::string fallbacks = RunReport::FormatCountsBlock(stock);
+    CHECK_MSG(fallbacks.find("  Surface shader fallbacks: 0 (worst 2)\n") != std::string::npos, fallbacks);
+    CHECK_MSG(fallbacks.rfind("  Surface shader fallbacks") > fallbacks.rfind("  Triangles drawn"), "the newest row is the last");
+    CHECK_MSG(levels.find("Surface shader") == std::string::npos, "a run with no fallback prints none");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 }
 

@@ -123,6 +123,10 @@ public:
         // says how many of the drawn were blended. Written by `Render`, which is
         // the only place the refusal is known.
         uint32_t particlesDropped{0};
+
+        // Draws whose material names a surface shader (HK9) that was not built, which the stock shader drew. LAST for the
+        // row order of [Counts], where it is printed only when a frame had one.
+        uint32_t surfaceFallbacks{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for
@@ -260,6 +264,9 @@ public:
         // that says nothing holds, and with every draw so the order is unchanged.
         int32_t sortLayer{0};
         float yRank{kNoYRank};
+
+        // The renderable's surfaceShaderID (HK9), for a material that names a shader. LAST.
+        uint32_t surfaceShader{0};
     };
 
     // Orders a gathered opaque list by sorting layer, then sortKey, both
@@ -326,6 +333,10 @@ public:
         // ZERO MEANS NO MATERIAL SET, and therefore no bind - which is what a
         // null descriptor set already meant to the loops this replaces.
         uint64_t materialKey{0};
+
+        // SurfaceShaders' id of the draw's own shader, 0 for the stock one. A change of it ends a batch. LAST for the
+        // positional constructors.
+        uint32_t surfaceShader{0};
     };
 
     // One drawIndexed, and what has to be bound before it.
@@ -346,6 +357,9 @@ public:
         // counters report.
         bool bindsMesh{false};
         bool bindsMaterial{false};
+
+        // The draws' surface shader, which the recorder binds the pipeline by.
+        uint32_t surfaceShader{0};
     };
 
     struct PassPlan {
@@ -484,6 +498,9 @@ public:
         // MaterialComponent::groundBias (HK10): drawn by the biased variant of its blend's pipeline. Not a sort key
         // either (see BlendRun). Last for the positional constructors.
         bool biased{false};
+
+        // The renderable's surfaceShaderID (HK9), as OpaqueDraw carries it. LAST.
+        uint32_t surfaceShader{0};
     };
 
     // Orders blended draws by sorting layer (ascending, and FIRST: it overrules
@@ -520,6 +537,8 @@ public:
         BlendEquation blend{BlendEquation::Mix};
         // Whether the run is drawn with the depth bias of a groundBias material (HK10).
         bool biased{false};
+        // The run's surface shader (HK9), 0 for the stock one: a pipeline is one bind.
+        uint32_t surfaceShader{0};
     };
 
     // The runs of `sorted`, in order. None for an empty list, and one for a
@@ -780,7 +799,8 @@ public:
     //
     // The levels of detail (HK3) are resolved here too. `rigs` is what a rigged unit's levels are compared with: a level of another rig is
     // refused, and so, with no library to compare in, is every skinned level of a skinned entity.
-    static void SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs = nullptr);
+    static void SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs = nullptr,
+                              SurfaceShaders* surfaces = nullptr);
 
     // What a surface actually looks like once the entity has had its say.
     //

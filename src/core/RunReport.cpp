@@ -124,6 +124,8 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"LOD 2 drawn", &Stats::lodDrawn2},
         {"LOD 3+ drawn", &Stats::lodDrawnFar},
         {"Triangles drawn", &Stats::lodTriangles},
+        // And the draws whose own surface shader could not be built (HK9), last again.
+        {"Surface shader fallbacks", &Stats::surfaceFallbacks},
     };
 
     std::ostringstream out = makeStream();

@@ -1247,6 +1247,10 @@ struct RenderableComponent {
     // the white albedo; white is 1 in every channel whatever its colour space.
     uint32_t glossTextureID{0};
 
+    // SurfaceShaders' id of the material's own shader (MaterialComponent::surfaceShaderPath), as the sync built it: 0 for
+    // none, or for one that could not be built. Never saved.
+    uint32_t surfaceShaderID{0};
+
     bool isVisible{true};
     bool castsShadow{true};
 

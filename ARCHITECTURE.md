@@ -1233,6 +1233,17 @@ equation does, because a run is one pipeline bind. The recipe for a decal that i
 blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrated depth gap rather than by a picture of z-fighting; what the pair -4 and -1 does on a real GPU is the owner's to record. There is
 no projected decal yet (stage B of HK10, after S21).
 
+**A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
+shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
+`surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
+`shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
+`RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
+none is bound and recorded exactly as before. A path that cannot be built is logged once, drawn with the stock shader and counted (`Surface shader fallbacks` in `[Counts]`, only when a frame had one). It is not
+offered under the compact scene set. The engine checks the SPIR-V header, that every instruction fits, that every function is closed and every called one is there, and that a fragment `main` exists: a partly
+written file is refused before the driver sees it, because a driver need not refuse one (lavapipe dies on it). It does not validate the module: a complete file with a broken instruction is the driver's to
+refuse (lavapipe does, with an error the engine reports; other drivers are unverified), and a shader that breaks the contract (another binding, a varying the vertex stage does not write) is undefined
+behaviour that only the validation layers report.
+
 **Cutout, which is the half most world content wants.** A leaf card, a
 chain-link fence, a grate is mostly holes with hard edges - not a pane of glass.
 `MaterialComponent::alphaCutoff` discards any fragment whose alpha falls below

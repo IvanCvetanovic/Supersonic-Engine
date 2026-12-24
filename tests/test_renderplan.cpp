@@ -73,6 +73,26 @@ std::string describe(const PassPlan& p) {
 
 } // namespace
 
+// --- a game's own surface shader (HK9) ---------------------------------------
+
+static void testAChangeOfSurfaceShaderEndsABatchAndNothingElseDoes() {
+    std::vector<PassDraw> draws{draw(1, 1), draw(1, 1), draw(1, 1), draw(1, 1), draw(1, 1)};
+    CHECK_MSG(plan(draws).DrawCalls() == 1 && PassDraw{}.surfaceShader == 0, "with no shader named: one call, as before");
+
+    draws[2].surfaceShader = 2;
+    draws[3].surfaceShader = 2;
+    const PassPlan split = plan(draws);
+    CHECK_MSG(split.DrawCalls() == 3, describe(split));
+    if (split.batches.size() == 3) {
+        CHECK(split.batches[0].surfaceShader == 0 && split.batches[0].instanceCount == 2);
+        CHECK(split.batches[1].surfaceShader == 2 && split.batches[1].instanceCount == 2 && split.batches[1].firstInstance == 2);
+        CHECK(split.batches[2].surfaceShader == 0 && split.batches[2].instanceCount == 1 && split.batches[2].firstInstance == 4);
+        CHECK_MSG(!split.batches[1].bindsMesh && !split.batches[1].bindsMaterial, "another shader rebinds no mesh and no maps");
+    }
+    CHECK_EQ(split.meshBinds, 1u);
+    CHECK_EQ(split.materialBinds, 1u);
+}
+
 // --- level of detail (HK3): which mesh a unit is drawn with ----------------
 
 using Level = LodStateComponent::Level;
@@ -613,6 +633,9 @@ int main() {
     testTheDrawOrderOfOneSheetNeverCostsABatch();
     testTheClampFlagIsAMaterialSetOfItsOwn();
     testThePoolIsFullAtAThousandAndTwentyFourPicturesAndTheRestShareTheFallback();
+
+    // HK9.
+    testAChangeOfSurfaceShaderEndsABatchAndNothingElseDoes();
 
     // HK3.
     testADistanceSweepingOutAndBackSwitchesOnceEachWayPerBoundary();

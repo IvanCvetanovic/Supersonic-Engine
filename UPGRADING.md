@@ -92,6 +92,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK9, step 4: a material's surface shader draws it    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new `renderer/SurfaceShaders.hpp`; a field at the end of `RenderableComponent`, `RenderSystem`'s draw, batch and run structs and `Stats`; a fifth, defaulted argument of
+            `RenderSystem::SyncResources`; a defaulted argument of the `ScenePipelines` constructor and of `Opaque` and `Pipeline`)
+Changed:    A material that names `surfaceShaderPath` is drawn with that fragment shader (and the engine's `vert.spv`), built by the sync the first time it is met. A shader that cannot be built is logged once
+            and its draws use the stock shader; `[Counts]` then has a `Surface shader fallbacks` row. Not offered under the compact scene set. A `.spv` that is cut off or has no fragment `main` is refused by
+            the engine; a complete module with a broken instruction is the driver's to refuse (checked on lavapipe only).
+Affects:    a game that calls `RenderSystem::SyncResources` itself and wants its shaders built passes `renderer.GetSurfaceShaders()`; without it they are drawn stock and counted. A tool that reads the
+            `[Counts]` block and rejects rows it does not know.
+To do:      nothing.
+Fallout:    none for a scene that names no shader: the draws, batches, runs and records are those of before. A positionally built `PassDraw`, `OpaqueDraw`, `TransparentDraw` or `BlendRun` still means the same.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_materials`, `test_renderplan`, `test_draworder`, `test_speed`, `test_gpupass` (a shader built from SPIR-V assembled by hand, opaque and blended, the stock quads beside it, the fallbacks).
+
 ### HK9, step 3: the surface shaders' clock    the commit that carries this entry, 24 December 2026
 Level:      Additive (one new header, one registry context value, one member at the end of `UniformBufferObject`)
 Changed:    `SurfaceClock` (`core/SurfaceClock.hpp`) in the registry context holds world and real seconds, both wrapped at 4096; the app advances it beside animation and the renderer writes it into `UniformBufferObject::surfaceClock`. World seconds stop when the game is paused or held and follow the time scale. As animation, it advances only while the game runs, so in the editor a shader's time stands still in Edit mode.

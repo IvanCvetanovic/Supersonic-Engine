@@ -2186,7 +2186,7 @@ void SupersonicApp::Run() {
             RenderSystem::SyncResources(m_registry,
                                         m_renderer->GetMeshRegistry(),
                                         m_renderer->GetTextureRegistry(),
-                                        m_animationLibrary.get());
+                                        m_animationLibrary.get(), m_renderer->GetSurfaceShaders());
         }
 
         // Poses are evaluated every frame regardless of play mode, so the

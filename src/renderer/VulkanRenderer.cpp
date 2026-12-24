@@ -551,6 +551,28 @@ void VulkanRenderer::createGraphicsPipeline() {
         return biased;
     });
 
+    // A game's own surface shaders (HK9): the stock vertex shader and the stock pass's state with the game's fragment shader, for
+    // whichever of the states above a material asks. Not under the compact set, whose layout none is written for.
+    const SurfaceShaders::Make makeSurface = [this, sceneOptions, blendOptions](const std::string& path,
+                                                                                const SurfaceVariant& variant) {
+        VulkanPipeline::Options options = sceneOptions;
+        if (variant.blended) {
+            options = variant.biased ? GroundBiasedOptions(blendOptions, variant.equation) : blendOptions;
+            options.blendEquation = variant.equation;
+        }
+        auto surface = std::make_unique<VulkanPipeline>(m_deviceRef.GetDevice(), m_offscreenRenderPass,
+                                                        "assets/shaders/vert.spv", path, options);
+        requireDeviceSceneSet(*surface, "surface");
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Surface shader pipeline built: " << path
+                                              << (variant.blended ? " (blended)." : " (opaque).") << std::endl;
+        return surface;
+    };
+    if (m_surfaceShaders) {
+        m_surfaceShaders->Rebuild(makeSurface);
+    } else {
+        m_surfaceShaders = std::make_unique<SurfaceShaders>(makeSurface, !compact);
+    }
+
     // Sky. No vertex input - the triangle comes from gl_VertexIndex - and no
     // depth write, because nothing is ever behind it. The depth TEST stays on:
     // it is drawn at z = 1.0 with the existing lessOrEqual compare, so it fills
@@ -2314,7 +2336,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // between the opaque and transparent passes, and only RenderSystem knows
     // where the boundary is - see the note on Render.
     const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline,
-                                   *m_biasedPipelines);
+                                   *m_biasedPipelines, m_surfaceShaders.get());
     RenderSystem::Render(registry, pipelines,
                          drawSky ? m_skyPipeline.get() : nullptr,
                          *m_meshRegistry, *m_textureRegistry,

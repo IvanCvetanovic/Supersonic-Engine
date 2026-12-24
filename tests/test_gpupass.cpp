@@ -34,6 +34,7 @@
 #include "DeviceFixture.hpp"
 #include "FrameHarness.hpp"
 #include "GpuHarness.hpp"
+#include "SpirvFixtures.hpp"
 
 #include "core/Components.hpp"
 #include "core/UICanvas.hpp"
@@ -47,9 +48,11 @@
 #include "core/PresentChoice.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/SurfaceClock.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/ScreenCapture.hpp"
+#include "renderer/SurfaceShaders.hpp"
 #include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanBuffer.hpp"
 #include "renderer/VulkanImage.hpp"
@@ -1660,6 +1663,86 @@ void testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(FrameHarness& h) {
     CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 3, "and none is built twice");
 }
 
+// HK9: a material that names a game's own fragment shader is drawn with it, and one whose shader cannot be built is drawn with the stock one.
+// The shader (tests/SpirvFixtures.hpp) writes (record.albedoColor.r, world seconds, real seconds), so the picture shows the record carrying the
+// material's numbers and the scene block carrying the clock. Every shader is built by the renderer's own registry, from a .spv on disk.
+void testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(DeviceFixture& f, FrameHarness& h) {
+    const std::string dir = scratchFile("surface", "").string();
+    fs::create_directories(dir);
+    const std::string good = dir + "/good.spv";
+    const std::vector<char> code = SpirvFixtures::fragment(static_cast<uint32_t>(offsetof(UniformBufferObject, surfaceClock))).bytes();
+    SpirvFixtures::write(good, code);
+    std::vector<char> odd = code;
+    odd.pop_back();
+    SpirvFixtures::write(dir + "/odd.spv", odd);
+    // A whole number of words with the entry point in it, cut off in the types: a partly written file.
+    std::vector<char> cut = code;
+    cut.resize(cut.size() / 2 / 4 * 4);
+    SpirvFixtures::write(dir + "/cut.spv", cut);
+
+    // What each quad is drawn from: stock grey, or the shader's numbers.
+    const auto scene = [&](const std::string& path, bool transparent) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+        SurfaceClock& clock = SurfaceClock::Get(h.Registry());
+        clock = SurfaceClock{};
+        clock.Advance(0.4, 0.6);
+        MaterialComponent material = flatColor(glm::vec3(0.5f));
+        material.surfaceShaderPath = path;
+        material.surfaceParams[0] = glm::vec4(0.2f);
+        material.transparent = transparent;
+        // Three quads of one mesh and maps, the middle one the shader's, so the pass must bind the shader and then the stock one again.
+        MaterialComponent stock = flatColor(glm::vec3(0.5f));
+        stock.transparent = transparent;
+        addQuad(h.Registry(), glm::vec2(-1.2f, 0.0f), glm::vec2(0.8f), stock);
+        addQuad(h.Registry(), glm::vec2(0.0f, 0.0f), glm::vec2(0.8f), material);
+        addQuad(h.Registry(), glm::vec2(1.2f, 0.0f), glm::vec2(0.8f), stock);
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+    const auto isColor = [](const Image8& image, uint32_t x, int r, int g, int b) {
+        return std::abs(image.At(x, kSize / 2, 0) - r) <= 1 && std::abs(image.At(x, kSize / 2, 1) - g) <= 1 &&
+               std::abs(image.At(x, kSize / 2, 2) - b) <= 1;
+    };
+    const uint32_t left = 13, middle = 32, right = 51;
+
+    for (const bool transparent : {false, true}) {
+        const std::string label = transparent ? "blended" : "opaque";
+        const Image8 picture = scene(good, transparent);
+        CHECK_MSG(isColor(picture, middle, 51, 102, 153), label + ": the shader's colour: " + describePixel(picture, middle, kSize / 2));
+        CHECK_MSG(isColor(picture, left, 128, 128, 128) && isColor(picture, right, 128, 128, 128),
+                  label + ": the stock quads beside it are the stock colour: " + describePixel(picture, left, kSize / 2) +
+                      describePixel(picture, right, kSize / 2));
+        CHECK_EQ(h.Renderer().GetRenderStats().surfaceFallbacks, 0u);
+    }
+    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == 2, "one pipeline a state: opaque and blended");
+
+    for (const std::string& bad : {dir + "/missing.spv", dir + "/odd.spv", dir + "/cut.spv"}) {
+        const Image8 picture = scene(bad, false);
+        CHECK_MSG(isColor(picture, middle, 128, 128, 128), bad + ": drawn with the stock shader: " + describePixel(picture, middle, kSize / 2));
+        CHECK_MSG(h.Renderer().GetRenderStats().surfaceFallbacks == 1, bad + ": one fallback counted");
+    }
+    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == 2, "nothing was built for them");
+
+    // Ids stand across a rebuild of the passes' pipelines, which this renderer does when its render pass is replaced.
+    SurfaceShaders registry(
+        [&f, &h](const std::string& path, const SurfaceVariant&) {
+            VulkanPipeline::Options options{};
+            return std::make_unique<VulkanPipeline>(f.device->GetDevice(), h.Offscreen().GetRenderPass(), "assets/shaders/vert.spv", path, options);
+        },
+        true);
+    const uint32_t id = registry.Resolve(good, {});
+    CHECK_MSG(id != 0 && registry.Resolve(good, {}) == id && registry.Built() == 1, "built once, one id");
+    uint32_t rebuilt = 0;
+    registry.Rebuild([&f, &h, &rebuilt](const std::string& path, const SurfaceVariant&) {
+        ++rebuilt;
+        VulkanPipeline::Options options{};
+        return std::make_unique<VulkanPipeline>(f.device->GetDevice(), h.Offscreen().GetRenderPass(), "assets/shaders/vert.spv", path, options);
+    });
+    CHECK_MSG(rebuilt == 1 && registry.Built() == 1 && registry.Find(id, {}) != nullptr, "rebuilt under the same id");
+    fs::remove_all(dir);
+}
+
 // HK10's calibrated oracle. A ground quad and a decal quad in one plane, the decal pushed AWAY from the camera by a gap the test finds
 // itself: it doubles the gap from a ten-millionth of a unit until the unbiased decal stops showing through the ground, which is the
 // smallest depth difference this rasteriser can tell, so the number is not tied to one driver. A biased decal at that gap must be
@@ -2107,6 +2190,7 @@ int main() {
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
+            guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });

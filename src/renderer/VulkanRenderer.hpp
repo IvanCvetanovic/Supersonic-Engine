@@ -142,6 +142,10 @@ public:
     // asks for one, so a game that sets no groundBias pays for none. At most three, one per blend equation.
     uint32_t GetBiasedPipelineCount() const;
 
+    // The game's own surface shaders (HK9), for RenderSystem::SyncResources to build the ones a scene names; null before the
+    // offscreen render pass has been set.
+    SurfaceShaders* GetSurfaceShaders() const { return m_surfaceShaders.get(); }
+
     // ---- GPU pass timers (renderer/GpuTimer.hpp) ----
     //
     // Off until asked (GameManifest::gpuTimers, --gpu-timers): then no query pool exists. Asked for on a device that cannot
@@ -354,6 +358,10 @@ private:
 
     // The three of them again with a depth bias toward the camera, built on first use (ScenePipelines.hpp).
     std::unique_ptr<BiasedPipelines> m_biasedPipelines;
+
+    // A game's own surface shaders (HK9), built as the sync meets them. Kept across a rebuild of the scene pipelines, which
+    // rebuilds its pipelines under the same ids.
+    std::unique_ptr<SurfaceShaders> m_surfaceShaders;
 
     // The sky, drawn at the far plane after opaque geometry.
     std::unique_ptr<VulkanPipeline> m_skyPipeline;

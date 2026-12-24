@@ -142,7 +142,8 @@ public:
             m_offscreen->ApplyPendingResize();
             applyRenderSettings();
             TransformSystem::UpdateWorldTransforms(m_registry);
-            RenderSystem::SyncResources(m_registry, m_renderer->GetMeshRegistry(), m_renderer->GetTextureRegistry());
+            RenderSystem::SyncResources(m_registry, m_renderer->GetMeshRegistry(), m_renderer->GetTextureRegistry(), nullptr,
+                                        m_renderer->GetSurfaceShaders());
             m_renderer->DrawFrame(m_registry, *m_offscreen, nullptr, camera);
         }
         // The readers below wait; this is for a caller that reads through another path.

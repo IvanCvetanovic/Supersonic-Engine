@@ -155,8 +155,9 @@ void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
 std::vector<RenderSystem::BlendRun> RenderSystem::BlendRuns(const std::vector<TransparentDraw>& sorted) {
     std::vector<BlendRun> runs;
     for (uint32_t i = 0; i < static_cast<uint32_t>(sorted.size()); ++i) {
-        if (runs.empty() || runs.back().blend != sorted[i].blend || runs.back().biased != sorted[i].biased) {
-            runs.push_back(BlendRun{i, 0, sorted[i].blend, sorted[i].biased});
+        if (runs.empty() || runs.back().blend != sorted[i].blend || runs.back().biased != sorted[i].biased ||
+            runs.back().surfaceShader != sorted[i].surfaceShader) {
+            runs.push_back(BlendRun{i, 0, sorted[i].blend, sorted[i].biased, sorted[i].surfaceShader});
         }
         ++runs.back().count;
     }
@@ -599,7 +600,7 @@ void RenderSystem::ResolveLevels(entt::registry& registry, MeshRegistry& meshes,
 }
 
 void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures,
-                                 AnimationLibrary* rigs) {
+                                 AnimationLibrary* rigs, SurfaceShaders* surfaces) {
     // Uploads happen here, before recording starts, because both registries
     // submit transfer command buffers of their own.
     // Tilemaps first, because a map's mesh is written onto its renderable here
@@ -744,6 +745,15 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         resolveSectionTextures(meshes, textures, renderable.meshID, textureGeneration, decodeColour);
 
         if (!resolve) continue;
+
+        // The material's own shader (HK9), built here so that the first frame it draws never waits for it. 0 when the
+        // material names none or the shader cannot be built, and the draw is then the stock one.
+        renderable.surfaceShaderID = 0;
+        if (surfaces && materialComponent && !materialComponent->surfaceShaderPath.empty()) {
+            const SurfaceVariant variant{materialComponent->transparent, EquationFor(materialComponent->blend),
+                                         materialComponent->transparent && materialComponent->groundBias};
+            renderable.surfaceShaderID = surfaces->Resolve(materialComponent->surfaceShaderPath, variant);
+        }
 
         // Both texture paths used to be fields nothing read.
         if (const auto* material = materialComponent) {
@@ -1326,7 +1336,8 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
                            open->meshKey == draw.meshKey &&
                            open->firstIndex == draw.firstIndex &&
                            open->indexCount == draw.indexCount &&
-                           open->materialKey == draw.materialKey;
+                           open->materialKey == draw.materialKey &&
+                           open->surfaceShader == draw.surfaceShader;
 
         if (joins) {
             ++open->instanceCount;
@@ -1338,6 +1349,7 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
         batch.firstIndex = draw.firstIndex;
         batch.indexCount = draw.indexCount;
         batch.materialKey = draw.materialKey;
+        batch.surfaceShader = draw.surfaceShader;
         batch.firstInstance = slot;
         batch.instanceCount = 1;
         batch.bindsMesh = pendingMeshBind;
@@ -1385,6 +1397,13 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
         // culled count stays honest.
         const auto* material = registry.try_get<MaterialComponent>(entity);
         const bool clampToEdge = material != nullptr && material->clampToEdge;
+        // The material's own shader (HK9): the id the sync built it under, and a material that names one with no id is a
+        // draw the stock shader makes. A material that names none carries no id, whatever the renderable last held.
+        uint32_t surfaceShader = 0;
+        if (material && !material->surfaceShaderPath.empty()) {
+            surfaceShader = renderable.surfaceShaderID;
+            if (surfaceShader == 0) ++stats.surfaceFallbacks;
+        }
         if (material && material->transparent) {
             const glm::vec3 centre = (worldMin + worldMax) * 0.5f;
             ++stats.transparentDrawn;
@@ -1400,7 +1419,8 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
                 clampToEdge,
                 renderable.sortLayer,
                 YRankOf(renderable, world.matrix),
-                material->groundBias});
+                material->groundBias,
+                surfaceShader});
             continue;
         }
 
@@ -1421,7 +1441,8 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
             renderable.glossTextureID,
             clampToEdge,
             renderable.sortLayer,
-            YRankOf(renderable, world.matrix)});
+            YRankOf(renderable, world.matrix),
+            surfaceShader});
     }
 
     // Only when somebody has an opinion. With every key equal this returns
@@ -1560,6 +1581,8 @@ void RenderSystem::Render(
                                 VulkanPipeline& passPipeline) {
         size_t batchIndex = 0;
         uint32_t inBatch = 0;
+        // The surface shader of the pipeline that is bound: the pass bound the stock one.
+        uint32_t boundSurface = 0;
 
         for (const PassItem& item : items) {
             if (item.key.indexCount == 0) continue;
@@ -1571,6 +1594,14 @@ void RenderSystem::Render(
             const PassBatch& batch = plan.batches[batchIndex];
 
             if (inBatch == 0) {
+                // The opaque pass's batches can name another shader (HK9); a blended run is one shader, bound before it.
+                // Every one of these pipelines has the same layouts, so what is bound stays bound.
+                if (&passPipeline == &pipeline && batch.surfaceShader != boundSurface) {
+                    boundSurface = batch.surfaceShader;
+                    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                                               pipelines.Opaque(boundSurface).GetPipeline());
+                    ++stats.pipelineBinds;
+                }
                 if (batch.bindsMesh) {
                     const vk::Buffer buffers[] = { item.vertexBuffer };
                     const vk::DeviceSize offsets[] = { 0 };
@@ -1586,7 +1617,7 @@ void RenderSystem::Render(
             }
 
             const int32_t slot =
-                record(BuildRecord(registry, item.entity, *item.matrix, item.surface));
+                record(BuildRecord(registry, item.entity, *item.matrix, item.surface, item.key.surfaceShader));
 
             // The plan stopped at the same capacity `record` enforces, so a
             // refusal here means the two disagree about how full the buffer
@@ -1716,7 +1747,8 @@ void RenderSystem::Render(
 
             PassItem item;
             item.key = PassDraw{ static_cast<uint64_t>(draw.meshID), firstIndex, indexCount,
-                                 HandleKey(static_cast<VkDescriptorSet>(materialSet)) };
+                                 HandleKey(static_cast<VkDescriptorSet>(materialSet)),
+                                 pipelines.OpaqueSurface(draw.surfaceShader) };
             item.vertexBuffer = draw.vertexBuffer;
             item.indexBuffer = draw.indexBuffer;
             item.materialSet = materialSet;
@@ -1792,7 +1824,8 @@ void RenderSystem::Render(
         // with no additive surface is one run, and records what it did before
         // there was a second blend.
         for (const BlendRun& run : BlendRuns(transparent)) {
-            VulkanPipeline& runPipeline = pipelines.Pipeline(run.blend, run.biased);
+            VulkanPipeline& runPipeline = pipelines.Pipeline(run.blend, run.biased, run.surfaceShader);
+            const uint32_t runSurface = pipelines.BlendedSurface(run.surfaceShader, run.blend, run.biased);
 
             commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
                                        runPipeline.GetPipeline());
@@ -1840,7 +1873,7 @@ void RenderSystem::Render(
                 // point; giving it sections here would be a behaviour change
                 // wearing a refactor's clothes.
                 item.key = PassDraw{ HandleKey(draw.mesh), 0, draw.mesh->indexCount,
-                                     HandleKey(static_cast<VkDescriptorSet>(blendedSet)) };
+                                     HandleKey(static_cast<VkDescriptorSet>(blendedSet)), runSurface };
                 item.vertexBuffer = draw.mesh->vertexBuffer->GetBuffer();
                 item.indexBuffer = draw.mesh->indexBuffer->GetBuffer();
                 item.materialSet = blendedSet;
