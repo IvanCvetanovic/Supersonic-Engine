@@ -1,0 +1,11 @@
+--- a/src/editor/ExportCommand.cpp
++++ b/src/editor/ExportCommand.cpp
+@@ -44,7 +44,7 @@
+ 
+ Outcome answer(const PackageReport& report, const std::string& folder) {
+     Outcome outcome;
+-    outcome.exitCode = report.status == PackageReport::Status::Packaged ? 0 : report.status == PackageReport::Status::Partial ? 1 : 2;
++    outcome.exitCode = report.status == PackageReport::Status::Packaged ? 0 : report.status == PackageReport::Status::Partial ? 2 : 2;
+     if (outcome.exitCode != 0) outcome.reason = report.notes.empty() ? report.message : report.notes.front();
+     outcome.json = std::string("{\"ok\":") + (outcome.exitCode == 0 ? "true" : "false") +
+                    ",\"folder\":" + quoted(report.folder.empty() ? folder : report.folder) +

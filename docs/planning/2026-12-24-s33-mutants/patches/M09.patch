@@ -1,0 +1,12 @@
+--- a/src/editor/ExportCommand.cpp
++++ b/src/editor/ExportCommand.cpp
+@@ -110,8 +110,7 @@
+             if (argument == candidate.name) option = &candidate;
+         }
+         if (option == nullptr) {
+-            error = "'" + argument + "' cannot be given with --package";
+-            return false;
++            continue;
+         }
+         if (option->given) {
+             error = argument + " is given twice";

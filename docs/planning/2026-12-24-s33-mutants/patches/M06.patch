@@ -1,0 +1,11 @@
+--- a/src/editor/ExportCommand.cpp
++++ b/src/editor/ExportCommand.cpp
+@@ -167,7 +167,7 @@
+     if (options.writeManifest && options.startupScene.empty()) {
+         return refused("there is no startup scene: give --package-scene, or name StartupScene in the preset", folder);
+     }
+-    options.outputFolder = out;
++    
+     if (options.executable.empty()) options.executable = program;
+     return answer(GamePackager::Package(options), folder);
+ }

@@ -5470,7 +5470,6 @@ Three callers use it.
   them; `editor/ExportRunner` turns one into options and runs it **strict**. A preset chooses the output folder, another program and
   its libraries, the scene, the window, the input map, the UI font table, the trees, the files to leave out (`*`, `?`, `**`), whether a
   manifest is written and whether a missing tree is an error.
-
 - **`SupersonicEngine --package <dir>`** (S33, `editor/ExportCommand`) is the same strict export from a command line, with no window and
   no Vulkan instance: its own grammar (a line with `--package` takes `--preset`, `--package-scene` and `--help` and nothing else),
   one JSON line on stdout, and an exit status of 0 packaged, 1 partial or 2 refused. There is no open scene, so one must be named.

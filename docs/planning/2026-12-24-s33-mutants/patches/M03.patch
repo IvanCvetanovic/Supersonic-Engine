@@ -1,0 +1,11 @@
+--- a/src/editor/GamePackager.cpp
++++ b/src/editor/GamePackager.cpp
+@@ -485,7 +485,7 @@
+     }
+ 
+     // After the refusals: a licence text that is missing makes the package partial, it does not refuse it. No exclude reaches them.
+-    if (options.notices) {
++    if (true) {
+         groups.push_back(planNotices(root, options.noticesRoot));
+         for (const Item& item : groups.back().files) planned.insert(item.to);
+     }
