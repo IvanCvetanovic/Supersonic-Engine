@@ -3387,3 +3387,16 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 | [ ] | PC | agent | B3.07 S20R: build the tip with MSVC and run `test_checkpoint` in Release and in Debug | 0 failures. A differing hash is a finding about floating point or container order on MSVC (the contact tracker's walk order is the likeliest), never a value to adjust |
 | [ ] | PC and a laptop | agent | B3.08 S20R: `$env:SUPERSONIC_CHECKPOINT_SLOT="write:<folder>"; test_checkpoint` on one machine, carry the folder, `check:<folder>` on the other | Information only: record the two `N of 61 hashes differ` lines. The promise is the same build only |
 | [ ] | owner | owner | B3.09 S20R: read the ARCHITECTURE section "The checkpoint mode (S20R)" and decide whether a game (HUSK, Penumbra, Magic Portals) adopts `SnapshotMode::Runtime`, and which of its own state it must register | A yes per game with its contributors named, or no |
+
+### Wave 6, lane w3 (audio, interface and animation), on branch `cloud/w6-av`
+
+Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows above and replace none. Each item's card has the commands and the reasons ([HK17](2026-11-27-plan/cards/HK17.md)).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | HK17.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_mixer`, `test_audiospatial`, then `audio_bench` | No warning; 872 and 319 checks, 0 failures; `default` checksum `8f1126a66aded9a0` (another value is a finding to report, not one to re-record) |
+| [ ] | both laptops | person | HK17.02: `audio_listen_host battle`, headphones (the Windows output after the S10 and S11 handoffs) | Stretch 1 harsh, about 42,000 samples cut; stretch 2 cuts 0, deepest about 8.9 dB, a dip and no crackle |
+| [ ] | both laptops | person | HK17.03: the same run, stretches 3 and 4 | With the duck the music steps down within 0.1 s, stays down between syllables and returns after about 1 s, no click |
+| [ ] | both laptops | person | HK17.04: the same with `--ceiling`, `--limiter-release`, `--depth`, `--attack`, `--hold`, `--duck-release` | The numbers the owner picks, and whether the first over clicks or the dip pumps; a changed default gets an UPGRADING entry |
+| [ ] | PC | person | HK17.05: a game, or MainScene with sound, on this tip and on the tree before it | Sounds the same |
+| [ ] | owner | owner | HK17.06: search both game repositories at their pins for `SetGroupGain` and `GetStats` | Nothing has to change |
