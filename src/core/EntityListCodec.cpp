@@ -1,4 +1,5 @@
 #include "core/EntityListCodec.hpp"
+#include "core/Assert.hpp"
 
 #include "core/ComponentCodec.hpp"
 #include "core/EntityIds.hpp"
@@ -237,7 +238,7 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
     std::vector<entt::entity> copies = ReadArray(
         registry, document["Entities"].AsArray(),
         [&registry](entt::entity entity, const Json::Value&) { EntityIds::AssignIfInUse(registry, entity); });
-    if (copies.size() != source.size()) return copies;   // cannot happen: every element is an object
+    if (!SUPERSONIC_ENSURE(copies.size() == source.size())) return copies;   // cannot happen: every element is an object
 
     std::unordered_set<entt::entity> inside(source.begin(), source.end());   // membership only
 

@@ -7,6 +7,7 @@
 // plain executable that returns non-zero on failure, which is all CTest needs.
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +17,12 @@
 
 #if defined(_MSC_VER)
 #include <crtdbg.h>
+#endif
+
+// The engine's assertions, where the engine is on the include path: the harness is header-only, and a build that links no SupersonicCore has none to hook.
+#if __has_include("core/Assert.hpp")
+#include "core/Assert.hpp"
+#define SUPERSONIC_TEST_HAS_ASSERT 1
 #endif
 
 namespace test {
@@ -51,9 +58,24 @@ inline void noModalDialogs() {
 }
 
 inline int g_failures = 0;
+// Failed SUPERSONIC_ENSUREs (S29), which count as failures of the suite. Atomic, unlike the counters beside it: an ensure fails on whichever thread ran it.
+inline std::atomic<int> g_ensureFailures{0};
 inline int g_checks = 0;
 inline int g_notChecked = 0;
 inline std::string g_notCheckedWhat;
+
+// What TEST_MAIN installs: a failed ENSURE (or a fatal failure on its way to abort) is printed and counted. A case that provokes one on purpose installs its own
+// handler and puts this one back.
+inline void countEnsureFailures() {
+#if defined(SUPERSONIC_TEST_HAS_ASSERT)
+    ::Supersonic::Assert::SetHandler([](const ::Supersonic::Assert::Failure& failure) {
+        ++g_ensureFailures;
+        std::printf("  FAIL %s:%d\n    %s failed: %s%s%s\n", failure.file, failure.line, failure.fatal ? "an assert" : "an ensure", failure.expression,
+                    failure.message[0] != '\0' ? "\n    " : "", failure.message);
+        std::fflush(stdout);
+    });
+#endif
+}
 
 inline void report(bool ok, const char* expr, const char* file, int line, const std::string& extra) {
     ++g_checks;
@@ -135,6 +157,7 @@ inline bool nearly(float a, float b, float eps = 1e-4f) {
 // out. It is set per suite well below the real count, so adding or removing a
 // handful of checks does not trip it - only a wholesale skip does.
 inline int summary(const char* suite, int minChecks) {
+    g_failures += g_ensureFailures.exchange(0);
     std::printf("%s: %d checks, %d failures\n", suite, g_checks, g_failures);
     if (g_checks < minChecks) {
         std::printf("  FAIL %s ran %d checks, expected at least %d - the suite skipped work\n",
@@ -185,4 +208,4 @@ inline int summary(const char* suite, int minChecks) {
 // would let a new suite be written without one, which is the case the floor
 // exists to catch.
 #define TEST_MAIN(suite, minChecks) \
-    int main() { ::test::noModalDialogs(); runTests(); return ::test::summary(suite, minChecks); }
+    int main() { ::test::noModalDialogs(); ::test::countEnsureFailures(); runTests(); return ::test::summary(suite, minChecks); }

@@ -213,6 +213,10 @@ struct LaunchOptions {
     // with its own main gets the flag and the variable; a refused command line applies nothing.
     void ApplyLogLevels() const;
 
+    // --fail-on-ensure: a --frames or headless run in which a SUPERSONIC_ENSURE failed (core/Assert.hpp) exits non-zero. Off, a failed ensure is logged and the run's
+    // status is as before. src/main.cpp and RunHeadless read it.
+    bool failOnEnsure = false;
+
     // Write every tick's input to this file, and a state hash every so often.
     //
     // Empty means record nothing, which is every ordinary run. A recording is

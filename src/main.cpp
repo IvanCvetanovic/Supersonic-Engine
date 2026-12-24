@@ -1,3 +1,4 @@
+#include "core/Assert.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/MaterialLibrary.hpp"
 #include "core/SceneSerializer.hpp"
@@ -242,6 +243,13 @@ int main(int argc, char** argv) {
         std::cerr << "[Engine] " << validationErrors
                   << " Vulkan validation error(s) were reported; failing the run."
                   << std::endl;
+        Supersonic::Log::CloseFileSink();
+        return EXIT_FAILURE;
+    }
+
+    // --fail-on-ensure (S29): an ensure that failed was logged where it happened; the run's status says so only when asked to.
+    if (const std::uint64_t failed = Supersonic::Assert::FailureCount(); options.failOnEnsure && failed > 0) {
+        std::cerr << "[Engine] " << failed << " ensure(s) failed; failing the run (--fail-on-ensure)." << std::endl;
         Supersonic::Log::CloseFileSink();
         return EXIT_FAILURE;
     }

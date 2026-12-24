@@ -1477,6 +1477,16 @@ static void testLogLevelFlagAndEnvironmentSetTheThreshold() {
     Log::Clear();
 }
 
+static void testFailOnEnsureIsOffUnlessAsked() {
+    // --fail-on-ensure (S29): a --frames or headless run whose ENSURE failed exits non-zero only with it.
+    CHECK(!parse({"--frames", "2"}).failOnEnsure);
+    const auto asked = parse({"--frames", "2", "--fail-on-ensure"});
+    CHECK_MSG(asked.ok && asked.failOnEnsure, asked.error);
+    const auto headless = parse({"--headless", "--frames", "3", "--fail-on-ensure"});
+    CHECK_MSG(headless.ok && headless.failOnEnsure, "a headless run takes it: " + headless.error);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--fail-on-ensure") != std::string::npos, "the usage text names the flag");
+}
+
 static void runTests() {
     // "Nothing given, nothing set" is a statement about a process with no SUPERSONIC_USER_DATA: an ambient one is taken away for the run and put back.
     ::test::ScopedUnsetEnv ambientOverride("SUPERSONIC_USER_DATA");
@@ -1551,8 +1561,9 @@ static void runTests() {
     testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing();
     testARunAPersonPlaysSwitchesTheDecodeCacheOnAndACapturedOrReproducedOneDoesNot();
     testLogLevelFlagAndEnvironmentSetTheThreshold();
+    testFailOnEnsureIsOffUnlessAsked();
 }
 
-// The floor is the count (6572 on Linux since S29 added the log-level case, fifteen checks; 6557 since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
+// The floor is the count (6576 on Linux since S29 added --fail-on-ensure, four checks; 6572 since S29 added the log-level case, fifteen checks; 6557 since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6572)
+TEST_MAIN("test_launchoptions", 6576)

@@ -167,6 +167,7 @@ const char* LaunchOptions::Usage() {
            "  --log-level <spec>  take only log lines at this level or above: trace, info, warn or\n"
            "                  error, or Category=level, comma separated (default everything);\n"
            "                  SUPERSONIC_LOG_LEVEL is the same without the flag\n"
+           "  --fail-on-ensure  exit non-zero when a SUPERSONIC_ENSURE failed during the run\n"
            "  --user-data <dir>  keep the player's files (settings, controls, saves) under this folder\n"
            "                  instead of the platform's (%APPDATA%, Application Support, XDG_DATA_HOME),\n"
            "                  with the game's own folder name still added; SUPERSONIC_USER_DATA is the\n"
@@ -379,6 +380,8 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             Log::LevelSpec spec;
             std::string problem;
             if (!Log::ParseLevelSpec(options.logLevel, spec, problem)) return fail("--log-level: " + problem);
+        } else if (arg == "--fail-on-ensure") {
+            options.failOnEnsure = true;
         } else if (arg == "--user-data") {
             std::string raw;
             if (!value(raw) || raw.empty()) return fail("--user-data needs a folder");

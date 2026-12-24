@@ -1,5 +1,6 @@
 #include "core/Activation.hpp"
 #include "core/MaterialSystem.hpp"
+#include "core/Assert.hpp"
 #include "core/Log.hpp"
 
 #include <iostream>
@@ -99,7 +100,7 @@ uint32_t MaterialSystem::GatherUvTransforms(entt::registry& registry,
     // Slot 0, unconditionally and first. Every other slot is an offset from it
     // and every draw that never asked for a transform points at it.
     out.push_back(UvTransform{});
-    if (capacity == 0) { report(); return 1; }  // cannot happen; one compare to say so
+    if (!SUPERSONIC_ENSURE(capacity != 0)) { report(); return 1; }  // cannot happen: the renderer's table has room for it
 
     const bool anyInactive = Activation::Any(registry);
 

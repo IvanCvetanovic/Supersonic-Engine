@@ -63,6 +63,7 @@
 #include "trace/TraceLayer.hpp"
 
 #include "core/Application.hpp"
+#include "core/Assert.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/AssetWatcher.hpp"
@@ -9009,6 +9010,30 @@ void testAScriptOnASwitchedOffEntityNobodyRegisteredIsNotRefusedEither() {
     restHeadlessProcess();
 }
 
+// --fail-on-ensure (S29): a failed ENSURE fails a headless run only when asked to. The harness counts a failed ENSURE as a failure of this suite, so the case
+// installs a handler of its own while it provokes one.
+struct EnsureFromUpdate final : EngineLayer {
+    const char* Name() const override { return "EnsureFromUpdate"; }
+    void OnUpdate(entt::registry&, float) override { (void)SUPERSONIC_ENSURE(!"provoked by the suite"); }
+};
+
+void testAFailedEnsureFailsAHeadlessRunOnlyWhenAskedTo() {
+    const Assert::Handler harness = Assert::SetHandler([](const Assert::Failure&) {});
+    const HeadlessAttach failing = [](SimulationHost& host) { host.PushLayer(std::make_unique<EnsureFromUpdate>()); };
+    LaunchOptions options = headlessOptions(kMainScene, 5);
+    const HeadlessOutcome tolerant = runHeadlessCapturing(options, failing);
+    CHECK_MSG(tolerant.code == 0, "without the flag a failed ensure changes no exit status: " + tolerant.err);
+    options.failOnEnsure = true;
+    const HeadlessOutcome strict = runHeadlessCapturing(options, failing);
+    CHECK_EQ(strict.code, 1);
+    CHECK_MSG(strict.out.find("result=ok") != std::string::npos, "the result line keeps its words: " + strict.out);
+    CHECK_MSG(strict.err.find("--fail-on-ensure") != std::string::npos, "and stderr says why: " + strict.err);
+    // Only a rise during the run counts: the failures of the runs before do not fail this one.
+    const HeadlessOutcome clean = runHeadlessCapturing(options);
+    CHECK_MSG(clean.code == 0, "a run with no failure is not failed: " + clean.err);
+    Assert::SetHandler(harness);
+}
+
 void testAStepThatTheParserWouldRefuseIsRefusedByTheHost() {
     // A caller that builds LaunchOptions without the parser gets the parser's rule from the host: a step that is set is in (0, 1] seconds, and 0 is "none given" (1/60). An
     // infinite step is fed to a frame as 0 s (RunFrame says so), so no tick ever runs: with a replay and no --frames the run never ends, and nothing is paused for the stall guard
@@ -9820,6 +9845,7 @@ static void runTests() {
     testTheHullColliderLoadsTheSameHeadless();
     testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost();
     testASolverRateSetInsideATickAppliesFromTheNextTickWhateverTheFrameHolds();
+    testAFailedEnsureFailsAHeadlessRunOnlyWhenAskedTo();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
@@ -9883,4 +9909,5 @@ static void runTests() {
 // loads the plugin again) needs the plugin, so it is three more checks where there is one: 4149, and 4111 without.
 // S26 round 2's review pass: the case that runs a real host through six stall histories (refused ticks, frames of other lengths, bursts) against the unstalled run: MainScene's hash at every tick equal, H3 and H1
 // measured as the limits they are (75 checks, none needing the plugin): 4186 with no plugin beside the binary and 4224 where there is one (measured both ways, by copying the binary to a folder of its own), and the floor is the first.
-TEST_MAIN("test_simdriver", 4186)
+// S29: the case that shows --fail-on-ensure failing a headless run only when asked (5 checks): 4191 with no plugin beside the binary and 4229 where there is one.
+TEST_MAIN("test_simdriver", 4191)

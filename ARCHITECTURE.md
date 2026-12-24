@@ -6188,6 +6188,12 @@ reads the mixer, a voice id or a position, by design.
 
 ---
 
+## Logging and assertions
+
+`core/Log.hpp` is the one place a diagnostic goes: `Submit` takes one lock, writes the line to the console (stdout, or stderr for warnings and errors) as ONE write, to the file sink, and into a bounded ring the editor's Console reads, so the three agree and a line from a job worker never lands inside another one. A level spec (`--log-level`, `SUPERSONIC_LOG_LEVEL`) filters by level and category before all three; there is no `off`. Nothing in `Log` logs or asserts, because a call back into it would wait for its own lock. Logging and asserting are outside the tick's inputs and outside every hash: no run's outcome reads an entry's time or thread.
+
+`core/Assert.hpp` has two kinds. `SUPERSONIC_ENSURE` is in every build: it counts, calls a handler and logs one line per call site, and returns the condition, so the code goes on. `SUPERSONIC_ASSERT` and `SUPERSONIC_VERIFY` are fatal when asserts are enabled (they break into an attached debugger under MSVC and abort) and, disabled, evaluate nothing (ASSERT) or only the expression (VERIFY). The engine uses `ENSURE` only, at sites that already returned early.
+
 ## Validation layers
 
 `VK_LAYER_KHRONOS_validation` is requested on Debug builds by default, and in

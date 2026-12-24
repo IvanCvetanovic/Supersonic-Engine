@@ -310,6 +310,9 @@ foreach(_kind GOOD:0 OLD:1 NO_MINOR:2 NEWER:3)
     add_dependencies(test_hotreload ${_target})
 endforeach()
 add_engine_test(test_log)
+# ENSURE, ASSERT and VERIFY (S29). The two extra units compile core/Assert.hpp with asserts on and off, so both modes are covered in every tree.
+add_engine_test(test_assert)
+target_sources(test_assert PRIVATE assert_mode_on.cpp assert_mode_off.cpp)
 add_engine_test(test_platform)
 # What the simulation did, counted (core/SimCounts.hpp), the pure report text of a --frames run (core/RunReport.hpp) and the
 # speed scenes with their exact counts (tests/SpeedScenes.hpp, tools/speed/counts.json). Counts are asserted, milliseconds never.
