@@ -1478,6 +1478,12 @@ the build by the `CMakeCache.txt` beside the program or above it, runs
 `Build` category) and leaves the reload to `Poll`. A packaged game has no cache
 beside it, so nothing is found and nothing of the building machine is compiled in.
 
+**Which plugin ran.** After every successful load one line says
+`plugin identity: <file>, <n> bytes, fnv1a <16 hex>` of the file that was opened
+(the copy, or the plugin itself in place). A windowed replay that diverges after
+the plugin was loaded again during the run adds a note saying so
+(`PluginReloadNote`); the verdict lines keep their words.
+
 **The version is a major and a minor.** The *major* (`SUPERSONIC_SCRIPT_API_VERSION`,
 14) changes when a struct changes other than by an append, and when what a call
 answers changes: versions 11, 12 and 13 left every struct byte-identical and

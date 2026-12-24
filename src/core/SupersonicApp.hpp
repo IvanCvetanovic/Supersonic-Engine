@@ -244,6 +244,7 @@ private:
 
     // Watches the script plugin and swaps it in when it is rebuilt.
     std::unique_ptr<HotReloadEngine> m_hotReload;
+    uint32_t m_pluginLoadsAtStartup{0}; // what GetReloadCount said once startup was done: a load after that happened during the run (S30)
 
     // Edit / Play / Paused, with a scene snapshot restored on Stop.
     PlayMode m_playMode;

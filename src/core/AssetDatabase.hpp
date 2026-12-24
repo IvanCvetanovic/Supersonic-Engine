@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
@@ -285,6 +286,8 @@ public:
     // FNV-1a over the file's bytes. Zero when the file cannot be read, which is
     // never a valid hash for a file that exists, so it doubles as the failure.
     static uint64_t HashFile(const std::string& path);
+    // The same hash of a file named by a path, which a Windows name outside the ANSI code page survives. Another name, not an overload: a string literal would be ambiguous.
+    static uint64_t HashFileAt(const std::filesystem::path& path);
 
     // Deterministic: the same path and contents always mint the same identity.
     //

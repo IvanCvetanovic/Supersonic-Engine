@@ -10,6 +10,9 @@
 
 namespace Supersonic {
 
+// What a replay that diverged is told when the plugin was loaded `reloads` times after the run started: empty for none.
+std::string PluginReloadNote(uint32_t reloads);
+
 // Watches a native script plugin and reloads it when it changes on disk.
 //
 // The previous implementation had an empty CheckForScriptUpdates body, no file

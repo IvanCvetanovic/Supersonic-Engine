@@ -1,4 +1,5 @@
 #include "core/HotReloadEngine.hpp"
+#include "core/AssetDatabase.hpp"
 #include "core/Log.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/ScriptPluginApi.h"
@@ -6,6 +7,7 @@
 #include <atomic>
 #include <charconv>
 #include <climits>
+#include <cstdio>
 #include <iostream>
 #include <string_view>
 #include <vector>
@@ -137,6 +139,12 @@ std::filesystem::path HotReloadEngine::shadowPathFor(uint32_t serial) const {
     name += ".loaded" + std::to_string(thisProcessId()) + "-" + std::to_string(serial);
     name += m_pluginPath.extension();
     return m_pluginPath.parent_path() / name;
+}
+
+std::string PluginReloadNote(uint32_t reloads) {
+    if (reloads == 0) return {};
+    return "Note: the script plugin was reloaded " + std::to_string(reloads) +
+           " time(s) during this run, so the scripts that ran may not be the ones recorded.";
 }
 
 void HotReloadEngine::WatchPlugin(const fs::path& pluginPath) {
@@ -315,6 +323,16 @@ void HotReloadEngine::announceLoaded(SupersonicScriptPluginRegisterFn registerFn
     m_status = "loaded " + displayPath(m_pluginPath.filename()) + " with " +
                std::to_string(ScriptRegistry::Get().PluginScriptCount()) + " script(s)";
     SUPERSONIC_LOG_INFO("HotReload") << m_status << " (reload #" << m_reloadCount << ")." << std::endl;
+
+    // Which plugin that was, by the bytes of the file that was opened (the copy, or the plugin itself in place), so two machines, or a recording and its replay,
+    // can be held against each other.
+    const fs::path& opened = m_shadowPath.empty() ? m_pluginPath : m_shadowPath;
+    std::error_code ec;
+    const std::uintmax_t bytes = fs::file_size(opened, ec);
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(AssetDatabase::HashFileAt(opened)));
+    SUPERSONIC_LOG_INFO("HotReload") << "plugin identity: " << displayPath(opened.filename()) << ", " << (ec ? 0 : bytes) << " bytes, fnv1a " << hex << "."
+                                     << std::endl;
 }
 
 bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,

@@ -22,6 +22,7 @@
 // mapping").
 
 #include "TestHarness.hpp"
+#include "core/AssetDatabase.hpp"
 #include "core/Components.hpp"
 #include "core/HotReloadEngine.hpp"
 #include "core/Log.hpp"
@@ -385,6 +386,50 @@ static void testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap() 
 
     for (int pass = 0; pass < 2; ++pass) ScriptEngine::Update(registry, 1.0f / 60.0f);
     CHECK_MSG(goneWarnings() == warnedBefore + 1, "the script the new build lacks is said to be missing once (" + std::to_string(goneWarnings() - warnedBefore) + " warnings)");
+}
+
+// PLUGIN IDENTITY (S30): every load says which file was opened by its bytes, so two machines, or a recording and its replay, can be held against each other.
+static std::string identityOf(const fs::path& file) {
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(AssetDatabase::HashFile(file.string())));
+    return ", " + std::to_string(fs::file_size(file)) + " bytes, fnv1a " + hex + ".";
+}
+
+static void testEveryLoadSaysWhichFileWasOpenedByItsBytes() {
+    const std::string plugin = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_GOOD, "identity_plugin.so");
+    const std::string asLoaded = identityOf(plugin);
+    CHECK_MSG(AssetDatabase::HashFileAt(plugin) == AssetDatabase::HashFile(plugin) && AssetDatabase::HashFileAt(plugin) != 0, "the path and the string hash the same bytes");
+    CHECK_MSG(AssetDatabase::HashFileAt(scratch() / "no_such_plugin.so") == 0, "a file that cannot be read hashes to nothing");
+
+    Log::Clear();
+    {
+        HotReloadEngine engine;
+        engine.WatchPlugin(plugin);
+        CHECK_MSG(engine.IsLoaded(), engine.GetStatus());
+        // The copy is what was opened, and its bytes are the plugin's.
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {"plugin identity: identity_plugin.loaded", asLoaded.c_str()}) == 1, "one identity line for the copied load: " + asLoaded);
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {"loaded identity_plugin.so with "}) == 1, "beside the line that was there before, unchanged");
+
+        // Other bytes, another line.
+        std::error_code ec;
+        fs::copy_file(SUPERSONIC_TEST_PLUGIN_SWAP_B, plugin, fs::copy_options::overwrite_existing, ec);
+        const std::string rebuilt = identityOf(plugin);
+        CHECK_MSG(!ec && rebuilt != asLoaded && engine.ReloadNow(), "a rebuilt plugin loads: " + engine.GetStatus());
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {"plugin identity: identity_plugin.loaded", rebuilt.c_str()}) == 1, "and says its own bytes: " + rebuilt);
+    }
+
+    Log::Clear();
+    {
+        HotReloadEngine engine;
+        CHECK_MSG(engine.LoadInPlace(plugin), engine.GetStatus());
+        const std::string line = "plugin identity: identity_plugin.so" + identityOf(plugin);
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {line.c_str()}) == 1, "the file opened in place is named itself: " + line);
+    }
+
+    // What a replay that diverged is told when the plugin was loaded again while it ran.
+    CHECK_MSG(PluginReloadNote(0).empty(), "nothing to say when it was not");
+    CHECK(PluginReloadNote(1) == "Note: the script plugin was reloaded 1 time(s) during this run, so the scripts that ran may not be the ones recorded.");
+    CHECK(PluginReloadNote(3) == "Note: the script plugin was reloaded 3 time(s) during this run, so the scripts that ran may not be the ones recorded.");
 }
 
 static void testAPluginRefusedAtLaunchIsReportedInTheLogOnce() {
@@ -813,6 +858,7 @@ static void runTests() {
     testAPluginWithoutAMinorOrWithANewerOneIsRefused();
     testAPluginOfThisVersionLoadsAndItsScriptSeesTheLayoutItWasBuiltWith();
     testASwappedPluginIsTheOneThatRunsAndTheScriptStateCrossesTheSwap();
+    testEveryLoadSaysWhichFileWasOpenedByItsBytes();
     testARefusedReloadLeavesTheRunningPluginAlone();
     testABrokenPluginIsTriedOnceAndNotEveryOtherFrame();
     testABrokenPluginThatChangesIsTriedAgain();
@@ -829,6 +875,6 @@ static void runTests() {
     testWatchingSweepsTheCopiesADeadProcessLeftAndNothingElse();
 }
 
-// The floor is the count (168, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
+// The floor is the count (180, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
 // of runTests() with the suite still green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_hotreload", 168)
+TEST_MAIN("test_hotreload", 180)

@@ -93,8 +93,9 @@ bool AssetDatabase::IsAssetPath(const std::string& path) {
     return false;
 }
 
-uint64_t AssetDatabase::HashFile(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
+namespace {
+
+uint64_t hashStream(std::ifstream& file) {
     if (!file.is_open()) return 0;
 
     uint64_t hash = kFnvOffset;
@@ -107,6 +108,18 @@ uint64_t AssetDatabase::HashFile(const std::string& path) {
     // happened to hash to it would be indistinguishable from a failure. One
     // file in eighteen quintillion, and the fix is a single compare.
     return hash == 0 ? 1 : hash;
+}
+
+} // namespace
+
+uint64_t AssetDatabase::HashFile(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return hashStream(file);
+}
+
+uint64_t AssetDatabase::HashFileAt(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return hashStream(file);
 }
 
 std::string AssetDatabase::MintGuid(const std::string& path, uint64_t contentHash) {
