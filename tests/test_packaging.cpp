@@ -22,6 +22,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -72,6 +73,81 @@ static void testTheManifestNamesTheSceneItWasGiven() {
     cleanup();
 }
 
+// ---- What the one-click package holds (X5, step 1) ------------------------------------------------------------------------
+//
+// Written against the packager as it was, BEFORE export presets rebuilt it, so that "the one-click ships what it shipped" is
+// held by the files themselves and not by a list copied out of the packager. The trees are named HERE, on purpose: an edit
+// that drops one from the packager's list is exactly what this must see.
+
+static const char* const kShippedTrees[] = {"shaders", "scenes", "textures", "models", "materials",
+                                            "audio",   "prefabs", "branding", "input",   "fonts"};
+
+// Every regular file under `folder`, named relative to `base` with '/', following links as a copy does.
+static std::set<std::string> filesUnder(const fs::path& base, const fs::path& folder) {
+    std::set<std::string> found;
+    std::error_code ec;
+    if (!fs::is_directory(folder, ec)) return found;
+    for (auto it = fs::recursive_directory_iterator(folder, fs::directory_options::follow_directory_symlink, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code entry;
+        if (it->is_regular_file(entry)) found.insert(it->path().lexically_relative(base).generic_string());
+    }
+    return found;
+}
+
+// The project's files a package is made of: the ten asset trees and the textures extracted out of .glb files.
+static std::set<std::string> projectFilesShipped() {
+    std::set<std::string> files;
+    for (const char* tree : kShippedTrees) {
+        const std::set<std::string> in = filesUnder(".", fs::path("assets") / tree);
+        files.insert(in.begin(), in.end());
+    }
+    const std::set<std::string> cache = filesUnder(".", fs::path("cache") / "gltf");
+    files.insert(cache.begin(), cache.end());
+    return files;
+}
+
+static void testTheOneClickShipsEveryProjectFileAndNothingElse() {
+    cleanup();
+    const fs::path out = scratchRoot() / "GameRelease";
+
+    // Taken before AND after: other suites write scratch into cache/gltf while this one runs, so a file that was there
+    // throughout must be in the package and a file in the package must have been there at some point.
+    const std::set<std::string> before = projectFilesShipped();
+    const auto result = GamePackager::PackageStandaloneGame(out.string(), "assets/scenes/MainScene.scene");
+    CHECK_MSG(result.ok, result.message);
+    const std::set<std::string> after = projectFilesShipped();
+
+    std::set<std::string> shipped = filesUnder(out, out / "assets");
+    const std::set<std::string> shippedCache = filesUnder(out, out / "cache");
+    shipped.insert(shippedCache.begin(), shippedCache.end());
+
+    std::string missing, extra;
+    size_t compared = 0;
+    for (const std::string& file : before) {
+        if (after.count(file) == 0) continue;
+        ++compared;
+        if (shipped.count(file) == 0) missing += " " + file;
+        else if (readFile(out / file) != readFile(file)) missing += " " + file + "(changed)";
+    }
+    for (const std::string& file : shipped) {
+        if (before.count(file) == 0 && after.count(file) == 0) extra += " " + file;
+    }
+    CHECK_MSG(missing.empty(), "every file of the ten trees and cache/gltf is in the package, unchanged; missing:" + missing);
+    CHECK_MSG(extra.empty(), "and nothing else is under the package's assets and cache:" + extra);
+    CHECK_MSG(compared > 20, "and there were files to compare (this project has shaders, scenes, textures and models)");
+
+    // The manifest, byte for byte: what a game that shipped before presets existed reads.
+    GameManifest expected;
+    expected.isGame = true;
+    expected.title = "GameRelease";
+    expected.startupScene = "assets/scenes/MainScene.scene";
+    const std::string written = readFile(out / GameRuntime::kManifestFilename);
+    CHECK_MSG(written == GameRuntime::Serialize(expected), "the manifest is what Serialize makes of those keys:\n" + written);
+
+    cleanup();
+}
+
 // The other bug: SUCCESS printed over a folder with no executable in it.
 static void testTheBinaryIsActuallyThere() {
     cleanup();
@@ -93,6 +169,9 @@ static void testTheBinaryIsActuallyThere() {
         foundExecutable = true;
     }
     CHECK_MSG(foundExecutable, "a package with no binary in it is not a package");
+    // Named, so that any other top-level file cannot stand in for the executable.
+    const fs::path running = fs::path(ExecutablePath()).filename();
+    CHECK_MSG(fs::is_regular_file(out / running), "the running executable's own file is in the package: " + running.string());
 
     cleanup();
 }
@@ -459,6 +538,7 @@ static void runTests() {
     testTheManifestNamesTheSceneItWasGiven();
     testAPackagedGameShipsAssetIdentities();
     testTheBinaryIsActuallyThere();
+    testTheOneClickShipsEveryProjectFileAndNothingElse();
     testTheManifestRoundTripsThroughTheLoader();
     testPackagingIsRepeatable();
     testAnImpossibleDestinationFails();
