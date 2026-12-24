@@ -78,6 +78,24 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "skin_crowd": {
+      "md5": "4e25997ec95430ac8db16b230c044ece",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
+    },
+    "lod": {
+      "md5": "02dcfd0b58f8246f0b7406f6cd66b620",
+      "frames": 4,
+      "window": "640x360",
+      "size": [640, 360]
+    },
+    "decal_ground": {
+      "md5": "82d8052edbeb7d50ebb8936f9a348f0d",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }

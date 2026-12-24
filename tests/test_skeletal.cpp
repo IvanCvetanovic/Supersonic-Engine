@@ -26,22 +26,26 @@
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
 #include "core/Log.hpp"
+#include "core/RenderSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenComponent.hpp"
 #include "editor/InspectorPanel.hpp"
+#include "renderer/Frustum.hpp"
 
 #include <glm/gtc/epsilon.hpp>
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -490,6 +494,255 @@ static void testPaletteGatherPacksAndBoundsCheck() {
     for (auto entity : registry.view<SkinnedMeshComponent>()) {
         CHECK_EQ(registry.get<SkinnedMeshComponent>(entity).paletteBase, -1);
     }
+}
+
+// --- HK1: who gets a palette slot when there is not room for everyone -------
+//
+// The palette holds a fixed number of matrices. When the active skins together fit, the assignment is the old one (registry order, first fit);
+// when they do not, the ones on screen are served first. The camera looks down -z at x and y in [-5, 5].
+
+namespace {
+
+Frustum paletteCamera(float centreX = 0.0f) {
+    const glm::mat4 proj = glm::ortho(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 100.0f);
+    const glm::mat4 view = glm::lookAt(glm::vec3(centreX, 0.0f, 10.0f), glm::vec3(centreX, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    return Frustum::FromMatrix(proj * view);
+}
+
+// A skin of `joints` matrices at x, with the bounds and world matrix the draw would cull by. EnTT visits a pool back to front, so the LAST
+// one made is served first under the old rule.
+entt::entity placedSkin(entt::registry& registry, float x, size_t joints = 4) {
+    const entt::entity entity = registry.create();
+    registry.emplace<SkinnedMeshComponent>(entity).jointMatrices.assign(joints, glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f)));
+    registry.emplace<RenderableComponent>(entity);
+    registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f));
+    return entity;
+}
+
+int32_t baseOf(const entt::registry& registry, entt::entity entity) {
+    return registry.get<SkinnedMeshComponent>(entity).paletteBase;
+}
+
+// The assignment as it was before HK1, transcribed: registry order, first fit. The oracle for a scene that fits.
+std::map<entt::entity, int32_t> oldAssignment(entt::registry& registry, std::vector<glm::mat4>& palette, uint32_t capacity) {
+    std::map<entt::entity, int32_t> bases;
+    palette.clear();
+    uint32_t written = 0;
+    for (auto entity : registry.view<SkinnedMeshComponent>()) {
+        const auto& skin = registry.get<SkinnedMeshComponent>(entity);
+        const auto count = static_cast<uint32_t>(skin.jointMatrices.size());
+        if ((Activation::Any(registry) && !Activation::IsActive(registry, entity)) || count == 0 || written + count > capacity) {
+            bases[entity] = -1;
+            continue;
+        }
+        bases[entity] = static_cast<int32_t>(written);
+        palette.insert(palette.end(), skin.jointMatrices.begin(), skin.jointMatrices.end());
+        written += count;
+    }
+    return bases;
+}
+
+// A shadow pass that sees only this caster: what its palette base and matrix put into a cache signature.
+uint64_t signatureOfSkin(const entt::registry& registry, entt::entity entity) {
+    RenderSystem::ShadowCaster caster;
+    caster.model = registry.get<WorldTransformComponent>(entity).matrix;
+    caster.worldMin = glm::vec3(-1.0f);
+    caster.worldMax = glm::vec3(1.0f);
+    caster.indexCount = 36;
+    caster.skinPaletteBase = baseOf(registry, entity);
+    caster.skinJointCount = 4;
+    const glm::mat4 light = glm::ortho(-50.0f, 50.0f, -50.0f, 50.0f, -100.0f, 100.0f);
+    return RenderSystem::ShadowPassSignature({ caster }, light, Frustum::FromMatrix(light), 1469598103934665603ull);
+}
+
+} // namespace
+
+static void testTheSkinsOnScreenTakeThePaletteFirst() {
+    entt::registry registry;
+    const entt::entity onScreen = placedSkin(registry, 0.0f);   // made first: served LAST by the old rule
+    const entt::entity offScreen = placedSkin(registry, 40.0f);
+    const entt::entity other = placedSkin(registry, -40.0f);
+
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 99;
+    const Frustum camera = paletteCamera();
+
+    // The control: without a view the old rule drops the one the camera is looking at.
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 8, &dropped), uint32_t{8});
+    CHECK_EQ(baseOf(registry, onScreen), -1);
+
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 8, &dropped, &camera), uint32_t{8});
+    CHECK_EQ(dropped, uint32_t{1});
+    CHECK_EQ(baseOf(registry, onScreen), 0);
+    CHECK_EQ(baseOf(registry, other), 4);       // the remaining room goes to the rest in registry order
+    CHECK_EQ(baseOf(registry, offScreen), -1);
+    CHECK_MSG(palette.size() == 8 && palette[0] == registry.get<SkinnedMeshComponent>(onScreen).jointMatrices[0],
+              "the palette holds the served skins' matrices where their bases say");
+
+    // Room for all three: everyone is served, exactly as without a view.
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 12, &dropped, &camera), uint32_t{12});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_EQ(baseOf(registry, other), 0);
+    CHECK_EQ(baseOf(registry, offScreen), 4);
+    CHECK_EQ(baseOf(registry, onScreen), 8);
+}
+
+// HK3. A unit drawn at an unskinned level of detail is a rigid mesh: it asks for no matrices, is not counted as left out, and leaves the palette
+// to the units that are skinned. The control is the same crowd at the same level with the flag off.
+static void testAUnitAtAnUnskinnedLevelTakesNoMatrices() {
+    entt::registry registry;
+    std::vector<entt::entity> crowd;
+    for (int i = 0; i < 2000; ++i) {
+        const entt::entity entity = registry.create();
+        registry.emplace<SkinnedMeshComponent>(entity).jointMatrices.assign(5, glm::mat4(1.0f));
+        registry.emplace<LodStateComponent>(entity).levels = {{50.0f, 1u, true}};
+        crowd.push_back(entity);
+    }
+    const auto level = [&](uint32_t drawn) {
+        for (const entt::entity entity : crowd) registry.get<LodStateComponent>(entity).level = drawn;
+    };
+    const auto bases = [&](int32_t expected) {
+        return std::all_of(crowd.begin(), crowd.end(), [&](entt::entity e) { return (registry.get<SkinnedMeshComponent>(e).paletteBase >= 0) == (expected >= 0); });
+    };
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 99;
+
+    // Near: every unit is at its own mesh, and skinned.
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 16384, &dropped), uint32_t{10000});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK(bases(0));
+
+    // Past the far level: none of them asks for a matrix, and none is "left out".
+    level(1);
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 16384, &dropped), uint32_t{0});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_MSG(palette.empty() && bases(-1), "every unit is drawn rigid");
+
+    // THE CONTROL: the same level without the flag takes every matrix, so it is the flag that took them away.
+    for (const entt::entity entity : crowd) registry.get<LodStateComponent>(entity).levels[0].unskinned = false;
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 16384, &dropped), uint32_t{10000});
+    CHECK(bases(0));
+
+    // A rigid unit does not count towards the demand that lets a camera choose: with room for the two skinned ones, a camera moves nothing.
+    entt::registry mixed;
+    const entt::entity seen = placedSkin(mixed, 0.0f, 4);        // made first: in the view's order it is served LAST
+    const entt::entity unseen = placedSkin(mixed, 40.0f, 4);
+    const entt::entity rigid = placedSkin(mixed, 0.0f, 100);
+    auto& state = mixed.emplace<LodStateComponent>(rigid);
+    state.levels = {{1.0f, 1u, true}};
+    state.level = 1;
+    const Frustum camera = paletteCamera();
+    CHECK_EQ(AnimationSystem::GatherPalettes(mixed, palette, 8, &dropped, &camera), uint32_t{8});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_EQ(baseOf(mixed, unseen), 0);
+    CHECK_EQ(baseOf(mixed, seen), 4);
+    CHECK_EQ(baseOf(mixed, rigid), -1);
+}
+
+static void testAPaletteThatFitsIsAssignedAsItAlwaysWas() {
+    // The default is bit for bit: with every active skin fitting, a camera moves nothing. Off-screen skins are served FIRST by the old rule
+    // here, so a rule that sorted them would show; an inactive skin and an empty one are not demand (with them counted the scene would not "fit").
+    entt::registry registry;
+    placedSkin(registry, 0.0f);
+    placedSkin(registry, 1.0f, 6);
+    placedSkin(registry, 0.0f, 0);
+    const entt::entity off = placedSkin(registry, 2.0f);
+    placedSkin(registry, 40.0f);
+    placedSkin(registry, -40.0f, 3);
+    Activation::SetActive(registry, off, false);
+
+    const uint32_t demand = 4 + 6 + 4 + 3;
+    std::vector<glm::mat4> expected, palette;
+    const auto wanted = oldAssignment(registry, expected, demand);
+    const Frustum camera = paletteCamera();
+    uint32_t dropped = 99;
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, demand, &dropped, &camera), demand);
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_EQ(palette.size(), expected.size());
+    CHECK_MSG(std::memcmp(palette.data(), expected.data(), sizeof(glm::mat4) * expected.size()) == 0, "the palette bytes are the old ones");
+    for (const auto& [entity, base] : wanted) CHECK_EQ(baseOf(registry, entity), base);
+}
+
+static void testAPanOfTheCameraDoesNotMoveABaseAndAnEdgeCrossingMovesExactlyThese() {
+    // Over capacity, the assignment is by membership of the view and then registry order, never by distance: a camera that moves without any
+    // skin crossing the frustum keeps every base, so no shadow pass is recorded again for it.
+    entt::registry registry;
+    const entt::entity s0 = placedSkin(registry, -3.0f);
+    const entt::entity s1 = placedSkin(registry, 40.0f);
+    const entt::entity s2 = placedSkin(registry, 1.0f);
+    const entt::entity s3 = placedSkin(registry, 3.0f);
+    const entt::entity s4 = placedSkin(registry, -40.0f);
+    const std::array<entt::entity, 5> all{ s0, s1, s2, s3, s4 };
+
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 0;
+    Frustum camera = paletteCamera(0.0f);
+    AnimationSystem::GatherPalettes(registry, palette, 12, &dropped, &camera);
+    CHECK_EQ(dropped, uint32_t{2});
+    CHECK_EQ(baseOf(registry, s3), 0);
+    CHECK_EQ(baseOf(registry, s2), 4);
+    CHECK_EQ(baseOf(registry, s0), 8);
+    CHECK_EQ(baseOf(registry, s1), -1);
+    CHECK_EQ(baseOf(registry, s4), -1);
+    std::array<uint64_t, 5> signatures{};
+    for (size_t i = 0; i < all.size(); ++i) signatures[i] = signatureOfSkin(registry, all[i]);
+
+    // A pan that reorders who is nearest and crosses no skin over an edge.
+    camera = paletteCamera(1.5f);
+    AnimationSystem::GatherPalettes(registry, palette, 12, &dropped, &camera);
+    for (size_t i = 0; i < all.size(); ++i) CHECK_EQ(signatureOfSkin(registry, all[i]), signatures[i]);
+
+    // s4 walks into view: it is made last, so it is served first, the others shift and s0 is the one left out. s1 is still out and does not move.
+    registry.get<WorldTransformComponent>(s4).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f));
+    AnimationSystem::GatherPalettes(registry, palette, 12, &dropped, &camera);
+    CHECK_EQ(dropped, uint32_t{2});
+    CHECK_EQ(baseOf(registry, s4), 0);
+    CHECK_EQ(baseOf(registry, s3), 4);
+    CHECK_EQ(baseOf(registry, s2), 8);
+    CHECK_EQ(baseOf(registry, s0), -1);
+    CHECK_EQ(baseOf(registry, s1), -1);
+    size_t changed = 0;
+    for (size_t i = 0; i < all.size(); ++i) changed += signatureOfSkin(registry, all[i]) != signatures[i] ? 1 : 0;
+    CHECK_EQ(changed, size_t{4});
+    CHECK_EQ(signatureOfSkin(registry, s1), signatures[1]);
+}
+
+static void testOnlyWhatWouldBeDrawnIsOnScreen() {
+    // A hidden skin and a switched-off one never take the first sweep, and room the first sweep leaves is filled by first fit.
+    entt::registry registry;
+    const entt::entity visible = placedSkin(registry, 0.0f);
+    const entt::entity hidden = placedSkin(registry, 1.0f);
+    const entt::entity off = placedSkin(registry, -1.0f);
+    const entt::entity away = placedSkin(registry, 40.0f);
+    registry.get<RenderableComponent>(hidden).isVisible = false;
+    Activation::SetActive(registry, off, false);
+
+    const Frustum camera = paletteCamera();
+    std::vector<glm::mat4> palette;
+    uint32_t dropped = 0;
+    AnimationSystem::GatherPalettes(registry, palette, 8, &dropped, &camera);
+    CHECK_EQ(baseOf(registry, visible), 0);
+    CHECK_EQ(baseOf(registry, away), 4);
+    CHECK_EQ(baseOf(registry, hidden), -1);
+    CHECK_EQ(baseOf(registry, off), -1);
+    CHECK_EQ(dropped, uint32_t{1});
+
+    // A skin with no renderable or world matrix cannot be drawn: it is served in the second sweep, never ahead of a drawn one.
+    const entt::entity bare = registry.create();
+    registry.emplace<SkinnedMeshComponent>(bare).jointMatrices.assign(4, glm::mat4(1.0f));
+    AnimationSystem::GatherPalettes(registry, palette, 4, &dropped, &camera);
+    CHECK_EQ(baseOf(registry, visible), 0);
+    CHECK_EQ(baseOf(registry, bare), -1);
+
+    // A smaller skin later in the order fills the gap a bigger one could not, as before.
+    entt::registry gap;
+    const entt::entity small = placedSkin(gap, 40.0f, 2);
+    const entt::entity middle = placedSkin(gap, -40.0f, 4);
+    const entt::entity big = placedSkin(gap, 0.0f, 8);
+    AnimationSystem::GatherPalettes(gap, palette, 10, &dropped, &camera);
+    CHECK_EQ(baseOf(gap, big), 0);
+    CHECK_EQ(baseOf(gap, middle), -1);
+    CHECK_EQ(baseOf(gap, small), 8);
 }
 
 static void testMissingFileIsHandled() {
@@ -2494,6 +2747,11 @@ static void runTests() {
     testPoseBoundsNeverShrinkBelowTheBindBox();
     testPoseBoundsDoNotAccumulate();
     testPaletteGatherPacksAndBoundsCheck();
+    testTheSkinsOnScreenTakeThePaletteFirst();
+    testAUnitAtAnUnskinnedLevelTakesNoMatrices();
+    testAPaletteThatFitsIsAssignedAsItAlwaysWas();
+    testAPanOfTheCameraDoesNotMoveABaseAndAnEdgeCrossingMovesExactlyThese();
+    testOnlyWhatWouldBeDrawnIsOnScreen();
     testMissingFileIsHandled();
     testReloadKeepsTheIdAndBumpsTheGeneration();
     testReloadingARiglessFileClearsTheCachedMiss();
@@ -2542,4 +2800,4 @@ static void runTests() {
     clearReloadDir();
 }
 
-TEST_MAIN("test_skeletal", 465)
+TEST_MAIN("test_skeletal", 478)

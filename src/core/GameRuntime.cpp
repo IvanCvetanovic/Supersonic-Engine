@@ -72,6 +72,9 @@ GameManifest Parse(const std::string& text) {
     manifest.fullscreen = root["Fullscreen"].AsBool(false);
     manifest.fontTable = root["Fonts"].AsString("");
     manifest.scriptPlugin = root["ScriptPlugin"].AsBool(false);
+    // Absent, zero or nonsense is the default; the device clamps a number too large or too small when the renderer is built.
+    const double palette = root["SkinPaletteMatrices"].AsNumber(0.0);
+    if (palette >= 1.0) manifest.skinPaletteMatrices = palette >= 4294967295.0 ? 0xFFFFFFFFu : static_cast<uint32_t>(palette);
 
     return manifest;
 }
@@ -118,6 +121,10 @@ std::string Serialize(const GameManifest& manifest) {
     // The same: only a game that loads the script plugin says so.
     if (manifest.scriptPlugin) {
         out << ",\n  \"ScriptPlugin\": true";
+    }
+    // The same: only a game that asked for another palette says so.
+    if (manifest.skinPaletteMatrices != SkinPalette::kDefaultMatrices) {
+        out << ",\n  \"SkinPaletteMatrices\": " << manifest.skinPaletteMatrices;
     }
 
     out << "\n}\n";

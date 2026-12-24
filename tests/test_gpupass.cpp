@@ -38,6 +38,7 @@
 #include "core/SceneDepthControl.hpp"
 #include "renderer/SceneDepth.hpp"
 #include "GpuHarness.hpp"
+#include "SpirvFixtures.hpp"
 
 #include "core/Components.hpp"
 #include "core/UICanvas.hpp"
@@ -54,9 +55,11 @@
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "core/LightSelection.hpp"
+#include "core/SurfaceClock.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/ScreenCapture.hpp"
+#include "renderer/SurfaceShaders.hpp"
 #include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanBuffer.hpp"
 #include "renderer/VulkanImage.hpp"
@@ -2324,6 +2327,413 @@ void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
     CHECK(renderer.GetShadowMapSizes() == small && renderer.ShadowRebuilds() == before + 3);
 }
 
+void testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(FrameHarness& h) {
+    // HK10: the three depth-biased variants are built on first use, so that a game that never sets a material's groundBias
+    // pays for none of them. Counted on the renderer, and drawn through (the validation layers, where they are on, look at
+    // every draw of this process: CheckValidationSilent at the end).
+    h.ResetScene();
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 0, "no variant exists before anything is drawn");
+
+    using BlendMode = MaterialComponent::BlendMode;
+    const auto draw = [&](BlendMode blend, bool transparent, bool bias) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.2f));
+        MaterialComponent material = flatColor(glm::vec3(0.5f, 0.25f, 0.75f));
+        material.transparent = transparent;
+        material.blend = blend;
+        material.albedoColor.a = 0.5f;
+        material.groundBias = bias;
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f, 2.0f), material);
+        h.Render(sceneCamera());
+    };
+
+    draw(BlendMode::Alpha, true, false);
+    draw(BlendMode::Additive, true, false);
+    draw(BlendMode::Premultiplied, true, false);
+    draw(BlendMode::Alpha, false, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 0,
+              "blended surfaces without the bias, and an opaque one with it, build no variant");
+
+    draw(BlendMode::Alpha, true, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 1, "the first biased draw builds the mixing variant");
+    draw(BlendMode::Additive, true, true);
+    draw(BlendMode::Premultiplied, true, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 3, "and each other blend its own");
+    draw(BlendMode::Alpha, true, true);
+    draw(BlendMode::Additive, true, true);
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() == 3, "and none is built twice");
+}
+
+// HK9: a material that names a game's own fragment shader is drawn with it, and one whose shader cannot be built is drawn with the stock one.
+// The shader (tests/SpirvFixtures.hpp) writes (record.albedoColor.r, world seconds, real seconds), so the picture shows the record carrying the
+// material's numbers and the scene block carrying the clock. Every shader is built by the renderer's own registry, from a .spv on disk.
+void testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(DeviceFixture& f, FrameHarness& h) {
+    const std::string dir = scratchFile("surface", "").string();
+    fs::create_directories(dir);
+    const std::string good = dir + "/good.spv";
+    const std::vector<char> code = SpirvFixtures::fragment(static_cast<uint32_t>(offsetof(UniformBufferObject, surfaceClock))).bytes();
+    SpirvFixtures::write(good, code);
+    std::vector<char> odd = code;
+    odd.pop_back();
+    SpirvFixtures::write(dir + "/odd.spv", odd);
+    // A whole number of words with the entry point in it, cut off in the types: a partly written file.
+    std::vector<char> cut = code;
+    cut.resize(cut.size() / 2 / 4 * 4);
+    SpirvFixtures::write(dir + "/cut.spv", cut);
+
+    // What each quad is drawn from: stock grey, or the shader's numbers.
+    const auto scene = [&](const std::string& path, bool transparent) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+        SurfaceClock& clock = SurfaceClock::Get(h.Registry());
+        clock = SurfaceClock{};
+        clock.Advance(0.4, 0.6);
+        MaterialComponent material = flatColor(glm::vec3(0.5f));
+        material.surfaceShaderPath = path;
+        material.surfaceParams[0] = glm::vec4(0.2f);
+        material.transparent = transparent;
+        // Three quads of one mesh and maps, the middle one the shader's, so the pass must bind the shader and then the stock one again.
+        MaterialComponent stock = flatColor(glm::vec3(0.5f));
+        stock.transparent = transparent;
+        addQuad(h.Registry(), glm::vec2(-1.2f, 0.0f), glm::vec2(0.8f), stock);
+        addQuad(h.Registry(), glm::vec2(0.0f, 0.0f), glm::vec2(0.8f), material);
+        addQuad(h.Registry(), glm::vec2(1.2f, 0.0f), glm::vec2(0.8f), stock);
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+    const auto isColor = [](const Image8& image, uint32_t x, int r, int g, int b) {
+        return std::abs(image.At(x, kSize / 2, 0) - r) <= 1 && std::abs(image.At(x, kSize / 2, 1) - g) <= 1 &&
+               std::abs(image.At(x, kSize / 2, 2) - b) <= 1;
+    };
+    const uint32_t left = 13, middle = 32, right = 51;
+
+    // A compact scene set offers no surface shaders (SurfaceShaders::Acquire says so): such a material is drawn with the stock shader and counted.
+    const bool offered = !f.device->UsesCompactSceneSet();
+    const size_t built = offered ? 2u : 0u;
+    for (const bool transparent : {false, true}) {
+        const std::string label = transparent ? "blended" : "opaque";
+        const Image8 picture = scene(good, transparent);
+        const bool shaded = offered ? isColor(picture, middle, 51, 102, 153) : isColor(picture, middle, 128, 128, 128);
+        CHECK_MSG(shaded, label + ": the shader's colour, or the stock one where none is offered: " + describePixel(picture, middle, kSize / 2));
+        CHECK_MSG(isColor(picture, left, 128, 128, 128) && isColor(picture, right, 128, 128, 128),
+                  label + ": the stock quads beside it are the stock colour: " + describePixel(picture, left, kSize / 2) +
+                      describePixel(picture, right, kSize / 2));
+        CHECK_EQ(h.Renderer().GetRenderStats().surfaceFallbacks, offered ? 0u : 1u);
+    }
+    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == built, "one pipeline a state: opaque and blended");
+
+    for (const std::string& bad : {dir + "/missing.spv", dir + "/odd.spv", dir + "/cut.spv"}) {
+        const Image8 picture = scene(bad, false);
+        CHECK_MSG(isColor(picture, middle, 128, 128, 128), bad + ": drawn with the stock shader: " + describePixel(picture, middle, kSize / 2));
+        CHECK_MSG(h.Renderer().GetRenderStats().surfaceFallbacks == 1, bad + ": one fallback counted");
+    }
+    CHECK_MSG(h.Renderer().GetSurfaceShaders()->Built() == built, "nothing was built for them");
+
+    // Ids stand across a rebuild of the passes' pipelines, which this renderer does when its render pass is replaced.
+    SurfaceShaders registry(
+        [&f, &h](const std::string& path, const SurfaceVariant&) {
+            VulkanPipeline::Options options{};
+            return std::make_unique<VulkanPipeline>(f.device->GetDevice(), h.Offscreen().GetRenderPass(), "assets/shaders/vert.spv", path, options);
+        },
+        true);
+    const uint32_t id = registry.Resolve(good, {});
+    CHECK_MSG(id != 0 && registry.Resolve(good, {}) == id && registry.Built() == 1, "built once, one id");
+    uint32_t rebuilt = 0;
+    registry.Rebuild([&f, &h, &rebuilt](const std::string& path, const SurfaceVariant&) {
+        ++rebuilt;
+        VulkanPipeline::Options options{};
+        return std::make_unique<VulkanPipeline>(f.device->GetDevice(), h.Offscreen().GetRenderPass(), "assets/shaders/vert.spv", path, options);
+    });
+    CHECK_MSG(rebuilt == 1 && registry.Built() == 1 && registry.Find(id, {}) != nullptr, "rebuilt under the same id");
+    fs::remove_all(dir);
+}
+
+// HK10's calibrated oracle. A ground quad and a decal quad in one plane, the decal pushed AWAY from the camera by a gap the test finds
+// itself: it doubles the gap from a ten-millionth of a unit until the unbiased decal stops showing through the ground, which is the
+// smallest depth difference this rasteriser can tell, so the number is not tied to one driver. A biased decal at that gap must be
+// drawn (within 1/255 of its blend), at two distances, under all three blends. A z-fighting picture is not an oracle: this is.
+// Controls: with no bias the decal is gone at the gap; a material that is not blended ignores the flag; a nearer opaque quad still
+// hides a biased decal (the bias removes a tie, it does not see through geometry); and on a tilted plane the bias reaches half a
+// pixel of the surface's own depth slope, which the constant alone does not (the slope term).
+void testTheGroundBiasRemovesATieAtAnyDistance(FrameHarness& h) {
+    using BlendMode = MaterialComponent::BlendMode;
+    const glm::vec3 groundColor(0.2f, 0.6f, 0.2f);
+    const glm::vec3 decalColor(0.9f, 0.1f, 0.2f);
+    const glm::vec3 blockerColor(0.1f, 0.2f, 0.9f);
+    constexpr float kAlpha = 0.5f;
+
+    struct Decal {
+        bool transparent{true};
+        BlendMode blend{BlendMode::Alpha};
+        bool bias{false};
+    };
+    struct Shot {
+        float cameraZ{10.0f};
+        float tilt{0.0f};  // radians about x, both quads
+    };
+    const auto render = [&](const Shot& shot, float gap, const Decal& decal, bool blocker) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+        const auto place = [&](entt::entity entity, float z, float tilt) {
+            TransformComponent& transform = h.Registry().get<TransformComponent>(entity);
+            transform.position.z = z;
+            transform.rotation.x = tilt;
+        };
+        place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), flatColor(groundColor)), 0.0f, shot.tilt);
+        MaterialComponent material = flatColor(decalColor);
+        material.albedoColor.a = kAlpha;
+        material.transparent = decal.transparent;
+        material.blend = decal.blend;
+        material.groundBias = decal.bias;
+        place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), material), -gap, shot.tilt);
+        if (blocker) place(addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(0.5f), flatColor(blockerColor)), 2.0f, 0.0f);
+        CameraComponent camera = sceneCamera();
+        camera.position.z = shot.cameraZ;
+        h.Render(camera);
+        return h.Composited();
+    };
+
+    // The centre pixel against a display colour, within one level.
+    const auto reads = [](const Image8& picture, const glm::vec3& color) {
+        for (uint32_t c = 0; c < 3; ++c) {
+            const int expected = static_cast<int>(std::lround(std::min(color[static_cast<glm::length_t>(c)], 1.0f) * 255.0f));
+            if (std::abs(static_cast<int>(picture.At(32, 32, c)) - expected) > 1) return false;
+        }
+        return true;
+    };
+    const glm::vec3 mixed = decalColor * kAlpha + groundColor * (1.0f - kAlpha);
+    const glm::vec3 added = decalColor * kAlpha + groundColor;
+
+    const Decal plain{true, BlendMode::Alpha, false};
+    const Decal biased{true, BlendMode::Alpha, true};
+
+    const auto check = [&](const Shot& shot, const std::string& label) {
+        const Image8 tie = render(shot, 0.0f, plain, false);
+        CHECK_MSG(reads(tie, mixed), label + ": at no gap the unbiased decal passes the lessOrEqual test and is drawn: " +
+                                         describePixel(tie, 32, 32));
+
+        float gap = 1e-7f;
+        while (gap < 0.05f && !reads(render(shot, gap, plain, false), groundColor)) gap *= 2.0f;
+        CHECK_MSG(gap < 0.05f, label + ": a gap at which the unbiased decal is hidden was found");
+        std::printf("  ground bias %s: the unbiased decal is hidden from a gap of %g world units\n", label.c_str(), gap);
+
+        const Image8 unbiased = render(shot, gap, plain, false);
+        CHECK_MSG(reads(unbiased, groundColor), label + ": unbiased, the pixel is the ground's: " + describePixel(unbiased, 32, 32));
+        const Image8 mix = render(shot, gap, biased, false);
+        CHECK_MSG(reads(mix, mixed), label + ": biased, it is the decal mixed over the ground: " + describePixel(mix, 32, 32));
+        const Image8 add = render(shot, gap, Decal{true, BlendMode::Additive, true}, false);
+        CHECK_MSG(reads(add, added), label + ": the biased additive variant: " + describePixel(add, 32, 32));
+        const Image8 pre = render(shot, gap, Decal{true, BlendMode::Premultiplied, true}, false);
+        CHECK_MSG(reads(pre, mixed), label + ": the biased premultiplied variant: " + describePixel(pre, 32, 32));
+
+        const Image8 solid = render(shot, gap, Decal{false, BlendMode::Alpha, true}, false);
+        CHECK_MSG(reads(solid, groundColor), label + ": the flag on a surface that is not blended changes nothing: " +
+                                                 describePixel(solid, 32, 32));
+        const Image8 hidden = render(shot, gap, biased, true);
+        CHECK_MSG(reads(hidden, blockerColor), label + ": and a nearer opaque quad still hides a biased decal: " +
+                                                   describePixel(hidden, 32, 32));
+    };
+
+    check(Shot{10.0f, 0.0f}, "10 units away");
+    check(Shot{60.0f, 0.0f}, "60 units away");
+    const float tilt = glm::radians(60.0f);
+    check(Shot{10.0f, tilt}, "tilted 60 degrees");
+
+    // The slope term: a gap of half a pixel of this plane's own depth slope (one row is a sixteenth of a unit up, so tan(tilt)/16
+    // further away), which is thousands of times the gap above and which only a slope factor reaches.
+    const Shot slope{10.0f, tilt};
+    const float halfPixel = 0.5f * std::tan(tilt) / 16.0f;
+    const Image8 gone = render(slope, halfPixel, plain, false);
+    CHECK_MSG(reads(gone, groundColor), "half a pixel of slope behind, unbiased: the ground: " + describePixel(gone, 32, 32));
+    const Image8 reached = render(slope, halfPixel, biased, false);
+    CHECK_MSG(reads(reached, mixed), "and the biased decal reaches it by its slope factor: " + describePixel(reached, 32, 32));
+}
+
+// --- textured particles (HK14) --------------------------------------------------------------------------------------------------------
+
+// A picture of `width` x `height` RGBA texels, row 0 the top, in a file of this process's own.
+fs::path writeTexels(const std::string& stem, uint32_t width, uint32_t height, const std::vector<uint8_t>& rgba) {
+    const fs::path path = scratchFile(stem, ".png");
+    std::string error;
+    if (!ScreenCapture::WriteRgbaPng(rgba.data(), width, height, path.string(), error)) {
+        throw std::runtime_error("could not write " + path.string() + ": " + error);
+    }
+    return path;
+}
+
+// One emitter with one live particle at `position`: `size` across, of `color`, at `remaining` of its life (1 is newborn).
+entt::entity addParticle(entt::registry& registry, const glm::vec3& position, float size, const glm::vec4& color, float remaining = 1.0f) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    ParticleEmitterComponent& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+    emitter.particleSize = size;
+    Particle particle;
+    particle.position = position;
+    particle.color = color;
+    particle.lifetime = remaining;
+    particle.maxLifetime = 1.0f;
+    particle.active = true;
+    emitter.particles.push_back(particle);
+    return entity;
+}
+
+// The largest difference between two pictures of one size, over every pixel and channel.
+int largestDifference(const Image8& a, const Image8& b) {
+    int largest = 0;
+    for (uint32_t y = 0; y < a.height; ++y) {
+        for (uint32_t x = 0; x < a.width; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                largest = std::max(largest, std::abs(static_cast<int>(a.At(x, y, c)) - static_cast<int>(b.At(x, y, c))));
+            }
+        }
+    }
+    return largest;
+}
+
+// A textured particle is a quad facing the camera with its picture. It must be, to the pixel, what a Quad mesh of the same size at the same place with the same
+// texture, colour and lighting is: two renders of this run, never a recorded one. The footprint and the four texels are held too, so two blank pictures, a picture
+// upside down or a cube would fail.
+void testATexturedParticleIsAQuadFacingTheCamera(FrameHarness& h) {
+    // Red and green on the top row, blue and white below.
+    const fs::path picture = writeTexels("particle4", 2, 2, {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255});
+    const glm::vec3 background(0.1f);
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    const entt::entity emitter = addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f));
+    h.Registry().get<ParticleEmitterComponent>(emitter).texturePath = picture.generic_string();
+    h.Render(sceneCamera());
+    const Image8 particle = h.Composited();
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    MaterialComponent material;
+    material.albedoTexturePath = picture.generic_string();
+    material.transparent = true;
+    material.clampToEdge = true;
+    material.roughness = 1.0f;
+    material.metallic = 0.0f;
+    material.ao = 1.0f;
+    addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), material);
+    h.Render(sceneCamera());
+    const Image8 quad = h.Composited();
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f));
+    h.Render(sceneCamera());
+    const Image8 cube = h.Composited();
+
+    CHECK_MSG(largestDifference(particle, quad) <= 1,
+              "a textured particle is the quad mesh's picture: largest difference " + std::to_string(largestDifference(particle, quad)));
+    // The quad is pixels 16 to 48 (size 2 of a 4 unit, 64 pixel view): outside it, the background; inside, the four texels in their quarters, the right way up.
+    const uint8_t back = particle.At(8, 8, 0);
+    for (uint32_t c = 0; c < 3; ++c) CHECK_MSG(std::abs(static_cast<int>(particle.At(8, 8, c)) - static_cast<int>(background.x * 255.0f)) <= 1, "outside the quad");
+    const auto dominant = [&](uint32_t x, uint32_t y, uint32_t channel) {
+        for (uint32_t c = 0; c < 3; ++c) {
+            if (c != channel && particle.At(x, y, channel) < particle.At(x, y, c) + 20) return false;
+        }
+        return particle.At(x, y, channel) > back + 20;
+    };
+    CHECK_MSG(dominant(18, 18, 0), "the top left quarter is the red texel: " + describePixel(particle, 18, 18));
+    CHECK_MSG(dominant(45, 18, 1), "the top right is the green one: " + describePixel(particle, 45, 18));
+    CHECK_MSG(dominant(18, 45, 2), "the bottom left is the blue one: " + describePixel(particle, 18, 45));
+    CHECK_MSG(particle.At(45, 45, 0) > back + 20 && particle.At(45, 45, 1) > back + 20 && particle.At(45, 45, 2) > back + 20,
+              "and the bottom right the white one: " + describePixel(particle, 45, 45));
+    CHECK_MSG(largestDifference(particle, cube) > 20, "an emitter with no texture draws the cube it always did, not this picture");
+    std::error_code ec;
+    fs::remove(picture, ec);
+}
+
+// The largest difference between two pictures over the pixels [x0, x1) x [y0, y1).
+int largestDifferenceIn(const Image8& a, const Image8& b, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
+    int largest = 0;
+    for (uint32_t y = y0; y < y1; ++y) {
+        for (uint32_t x = x0; x < x1; ++x) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                largest = std::max(largest, std::abs(static_cast<int>(a.At(x, y, c)) - static_cast<int>(b.At(x, y, c))));
+            }
+        }
+    }
+    return largest;
+}
+
+// A sheet of four cells played over a particle's life: newborn it shows the first (red), near its end the last (white). A flipbook that never advanced, or cells
+// cut wrong, fails; so does one that shows the whole sheet. The oracle is this run's own: the same particle with a picture of the cell's colour alone. Only the
+// inside of the quad is held: the sampler blends a cell's edge with its neighbour's, as any sheet's cells must be padded against.
+void testAParticleAtlasPlaysOverItsLife(FrameHarness& h) {
+    std::vector<uint8_t> texels(32 * 32 * 4, 255);
+    const std::array<std::array<uint8_t, 3>, 4> cellColours = {{{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}}};
+    for (uint32_t y = 0; y < 32; ++y) {
+        for (uint32_t x = 0; x < 32; ++x) {
+            const auto& colour = cellColours[(y / 16) * 2 + x / 16];
+            for (uint32_t c = 0; c < 3; ++c) texels[(y * 32 + x) * 4 + c] = colour[c];
+        }
+    }
+    const fs::path sheet = writeTexels("sheet4", 32, 32, texels);
+    const fs::path red = writeTexels("red1", 1, 1, {255, 0, 0, 255});
+    const fs::path white = writeTexels("white1", 1, 1, {255, 255, 255, 255});
+    const auto render = [&](const fs::path& picture, uint32_t cells, float remaining, bool flip) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.1f));
+        const entt::entity emitter = addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f), remaining);
+        auto& e = h.Registry().get<ParticleEmitterComponent>(emitter);
+        e.texturePath = picture.generic_string();
+        e.atlasColumns = cells;
+        e.atlasRows = cells;
+        e.frameOverLife = flip;
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+
+    // Newborn: the first cell, over the quad (pixels 16 to 48): its inner half.
+    const Image8 born = render(sheet, 2, 1.0f, true);
+    CHECK_MSG(largestDifferenceIn(born, render(red, 1, 1.0f, false), 24, 24, 40, 40) <= 2, "newborn is the red cell: " + describePixel(born, 30, 30));
+    CHECK_MSG(largestDifferenceIn(born, render(white, 1, 1.0f, false), 24, 24, 40, 40) > 20, "and not the white one");
+    // Near the end the particle is 0.15 of its size (the gather's floor), 4.8 pixels across: its middle pixel.
+    const Image8 dying = render(sheet, 2, 0.1f, true);
+    CHECK_MSG(largestDifferenceIn(dying, render(white, 1, 0.1f, false), 31, 31, 33, 33) <= 2, "at the end the last cell: " + describePixel(dying, 32, 32));
+    CHECK_MSG(largestDifferenceIn(dying, render(red, 1, 0.1f, false), 31, 31, 33, 33) > 20, "which is not the first");
+    const Image8 still = render(sheet, 2, 0.1f, false);
+    CHECK_MSG(largestDifferenceIn(still, render(red, 1, 0.1f, false), 31, 31, 33, 33) <= 2,
+              "with no flipbook every particle shows the first cell: " + describePixel(still, 32, 32));
+    std::error_code ec;
+    for (const fs::path& path : {sheet, red, white}) fs::remove(path, ec);
+}
+
+// How a particle meets what is behind it. The particle is unlit, a one-texel picture of a known colour at half alpha over a grey background, so the answer is
+// written down: Alpha mixes it, Additive adds it, and Premultiplied (the shader multiplies the colour by alpha) lands where Alpha does. A pass that bound the
+// Mix pipeline for all three, or bound the premultiplied one without saying so to the shader, or lit what should not be, fails.
+void testABlendedParticleMeetsTheBackgroundAsItsModeSays(FrameHarness& h) {
+    const fs::path picture = writeTexels("tint1", 1, 1, {200, 100, 50, 255});
+    struct Case {
+        const char* name;
+        MaterialComponent::BlendMode blend;
+    };
+    for (const Case& c : {Case{"Alpha", MaterialComponent::BlendMode::Alpha}, Case{"Additive", MaterialComponent::BlendMode::Additive},
+                          Case{"Premultiplied", MaterialComponent::BlendMode::Premultiplied}}) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.1f));
+        const entt::entity emitter = addParticle(h.Registry(), glm::vec3(0.0f), 2.0f, glm::vec4(1.0f, 1.0f, 1.0f, 0.5f));
+        auto& e = h.Registry().get<ParticleEmitterComponent>(emitter);
+        e.texturePath = picture.generic_string();
+        e.blend = c.blend;
+        e.unlit = true;
+        h.Render(sceneCamera());
+        const Image8 image = h.Composited();
+        const std::array<int, 3> colour = {200, 100, 50};
+        for (uint32_t channel = 0; channel < 3; ++channel) {
+            const double behind = image.At(8, 8, channel);
+            const double source = colour[channel] * 0.5;
+            const double expected = c.blend == MaterialComponent::BlendMode::Additive ? source + behind : source + behind * 0.5;
+            CHECK_MSG(std::abs(static_cast<double>(image.At(32, 32, channel)) - expected) <= 1.5,
+                      std::string(c.name) + ": " + describePixel(image, 32, 32) + " over " + describePixel(image, 8, 8));
+        }
+    }
+    std::error_code ec;
+    fs::remove(picture, ec);
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -3187,6 +3597,12 @@ int main() {
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
+            guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
+            guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
+            guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
+            guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
+            guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
+            guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });

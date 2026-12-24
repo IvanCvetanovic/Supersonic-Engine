@@ -275,6 +275,8 @@ add_engine_test(test_skeletal)
 add_engine_test(test_particles)
 # Emitters (X6): the spawn origin in world space, shapes and directions, the per-emitter seed, bursts, play control, the Edit-mode preview.
 add_engine_test(test_emitters)
+# WORKING_DIRECTORY: its sample case loads assets/prefabs/TexturedSpark.prefab and its picture, which resolve against the repository root.
+set_tests_properties(test_emitters PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # The editor's half of the emitter (X6, step 5): the preview the editor layer drives, and the inspector section pressed through a headless ImGui context.
 add_engine_test(test_emitterui)
 # The engine's random numbers: SplitMix64 streams, the golden vectors tools/random_ref.py generates, the

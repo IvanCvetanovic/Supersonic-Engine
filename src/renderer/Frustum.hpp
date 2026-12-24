@@ -98,6 +98,18 @@ public:
         return glm::vec3(m_planes[4]);
     }
 
+    // The view's right and up, unit vectors, from the same matrix, for what faces the camera (a textured particle's quad, HK14).
+    //
+    // For a symmetric projection the left and right planes are normalize(row3 +- row0) with row3 (the view direction, or nothing for an orthographic matrix)
+    // perpendicular to row0 (a multiple of right), so both are divided by one length and their difference is a positive multiple of right. Up is
+    // right x forward rather than row1, so a projection that flips Y (Vulkan's) does not flip it.
+    glm::vec3 RightDirection() const {
+        return glm::normalize(glm::vec3(m_planes[0]) - glm::vec3(m_planes[1]));
+    }
+    glm::vec3 UpDirection() const {
+        return glm::cross(RightDirection(), ViewDirection());
+    }
+
 private:
     std::array<glm::vec4, 6> m_planes{};
 };

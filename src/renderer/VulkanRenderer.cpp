@@ -7,10 +7,12 @@
 #include "core/UIFonts.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/SurfaceClock.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/Log.hpp"
 
 #include "core/AnimationSystem.hpp"
+#include "core/Lod.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
@@ -48,18 +50,28 @@ static_assert(ShadowSettings::kSunLayers == kShadowCascadeCount && ShadowSetting
               ShadowSettings::kSpotCasters == SpotLight::kMaxShadowCasters);
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
-                               UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath)
+                               UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath, uint32_t skinPaletteMatrices)
     : VulkanRenderer(device, swapchain, window, std::move(styleUi), ShadowSettings::Resolve(shadowResolution, 0),
-                     std::move(pipelineCachePath)) {}
+                     std::move(pipelineCachePath), skinPaletteMatrices) {}
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
-                               const ShadowMapSizes& shadowSizes, std::string pipelineCachePath)
-    : VulkanRenderer(device, swapchain, window, std::move(styleUi), shadowSizes, ShadowCasterBudget{}, std::move(pipelineCachePath)) {}
+                               const ShadowMapSizes& shadowSizes, std::string pipelineCachePath, uint32_t skinPaletteMatrices)
+    : VulkanRenderer(device, swapchain, window, std::move(styleUi), shadowSizes, ShadowCasterBudget{}, std::move(pipelineCachePath),
+                     skinPaletteMatrices) {}
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
-                               const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath)
+                               const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath,
+                               uint32_t skinPaletteMatrices)
     : m_styleUi(std::move(styleUi)), m_deviceRef(device), m_swapchainRef(swapchain),
       m_windowRef(window), m_pipelineCachePath(std::move(pipelineCachePath)) {
+
+    const SkinPalette::Capacity palette = SkinPalette::Resolve(
+        skinPaletteMatrices, m_deviceRef.GetPhysicalDevice().getProperties().limits.maxStorageBufferRange);
+    m_paletteCapacity = palette.matrices;
+    if (palette.clamped != nullptr) {
+        SUPERSONIC_LOG_WARN("VulkanRenderer") << "The joint palette of " << skinPaletteMatrices << " matrices was " << palette.clamped
+                                             << ": " << m_paletteCapacity << "." << std::endl;
+    }
 
     // The first thing, so that every pipeline built from here on can use it: the scene target (made by the editor layer
     // before the scene pipelines exist) hands this cache to its bloom chain, which until now got a null one and compiled
@@ -199,6 +211,10 @@ void VulkanRenderer::ApplyShadowQuality(ShadowQualityControl& control) {
     m_shadowDistanceCap = control.DistanceCap();
     control.Publish(GetShadowMapSizes());
     control.PublishBudget(m_shadowBudget);
+}
+
+uint32_t VulkanRenderer::GetBiasedPipelineCount() const {
+    return m_biasedPipelines ? m_biasedPipelines->Built() : 0u;
 }
 
 vk::PipelineCache VulkanRenderer::GetPipelineCache() const {
@@ -715,6 +731,40 @@ void VulkanRenderer::createGraphicsPipeline() {
     requireDeviceSceneSet(*m_premultipliedPipeline, "premultiplied");
     pumpStartup();
 
+    // The depth-biased variants of the three, for a material's groundBias (HK10): built when a draw first asks for one, so
+    // that a game that never does - both live ones - pays for none at startup. Replaced here with the others, which the
+    // caller has waited for the device before rebuilding.
+    m_biasedPipelines = std::make_unique<BiasedPipelines>([this, blendOptions, sceneFragment](BlendEquation equation) {
+        auto biased = std::make_unique<VulkanPipeline>(m_deviceRef.GetDevice(), m_offscreenRenderPass,
+                                                       "assets/shaders/vert.spv", sceneFragment,
+                                                       GroundBiasedOptions(blendOptions, equation));
+        requireDeviceSceneSet(*biased, "biased blended");
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Depth-biased blended pipeline built (ground bias)." << std::endl;
+        return biased;
+    });
+
+    // A game's own surface shaders (HK9): the stock vertex shader and the stock pass's state with the game's fragment shader, for
+    // whichever of the states above a material asks. Not under the compact set, whose layout none is written for.
+    const SurfaceShaders::Make makeSurface = [this, sceneOptions, blendOptions](const std::string& path,
+                                                                                const SurfaceVariant& variant) {
+        VulkanPipeline::Options options = sceneOptions;
+        if (variant.blended) {
+            options = variant.biased ? GroundBiasedOptions(blendOptions, variant.equation) : blendOptions;
+            options.blendEquation = variant.equation;
+        }
+        auto surface = std::make_unique<VulkanPipeline>(m_deviceRef.GetDevice(), m_offscreenRenderPass,
+                                                        "assets/shaders/vert.spv", path, options);
+        requireDeviceSceneSet(*surface, "surface");
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Surface shader pipeline built: " << path
+                                              << (variant.blended ? " (blended)." : " (opaque).") << std::endl;
+        return surface;
+    };
+    if (m_surfaceShaders) {
+        m_surfaceShaders->Rebuild(makeSurface);
+    } else {
+        m_surfaceShaders = std::make_unique<SurfaceShaders>(makeSurface, !compact);
+    }
+
     // Sky. No vertex input - the triangle comes from gl_VertexIndex - and no
     // depth write, because nothing is ever behind it. The depth TEST stays on:
     // it is drawn at z = 1.0 with the existing lessOrEqual compare, so it fills
@@ -986,7 +1036,7 @@ void VulkanRenderer::createUniformBuffers() {
     // capacity: a storage buffer descriptor has to be valid every frame whether
     // or not the scene has anything skinned in it.
     m_jointPaletteBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-    const vk::DeviceSize paletteSize = sizeof(glm::mat4) * kMaxPaletteMatrices;
+    const vk::DeviceSize paletteSize = static_cast<vk::DeviceSize>(sizeof(glm::mat4)) * m_paletteCapacity;
     for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
         m_jointPaletteBuffers[i] = std::make_unique<VulkanBuffer>(
             m_deviceRef.GetAllocator(),
@@ -1072,7 +1122,7 @@ void VulkanRenderer::createUniformBuffers() {
 
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Created " << m_uniformBuffers.size() << " VMA Uniform Buffers, "
               << m_jointPaletteBuffers.size() << " joint palettes ("
-              << kMaxPaletteMatrices << " matrices each) and "
+              << m_paletteCapacity << " matrices each) and "
               << ClusterGrid::kClusterCount << " light clusters per frame." << std::endl;
 }
 
@@ -1360,7 +1410,7 @@ void VulkanRenderer::createDescriptorSets() {
         vk::DescriptorBufferInfo paletteInfo{};
         paletteInfo.buffer = m_jointPaletteBuffers[i]->GetBuffer();
         paletteInfo.offset = 0;
-        paletteInfo.range = sizeof(glm::mat4) * kMaxPaletteMatrices;
+        paletteInfo.range = static_cast<vk::DeviceSize>(sizeof(glm::mat4)) * m_paletteCapacity;
 
         std::array<vk::DescriptorImageInfo, VulkanPipeline::kMaxEnvironmentProbes>
             irradianceInfo{};
@@ -1982,6 +2032,11 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
                                   static_cast<float>(offscreen.GetHeight()),
                                   camera.nearPlane, camera.farPlane);
 
+    // The surface shaders' time (HK9), as the app advanced it; zero in a scene nobody has run.
+    if (const auto* clock = registry.ctx().find<SurfaceClock>()) {
+        ubo.surfaceClock = glm::vec4(static_cast<float>(clock->world), static_cast<float>(clock->real), 0.0f, 0.0f);
+    }
+
     const auto directionalCount = static_cast<uint32_t>(ubo.lightCount.y);
 
     m_localLightScratch.clear();
@@ -2093,15 +2148,36 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     m_renderStats = RenderSystem::Stats{};
     m_renderStats.shadowPasses = ShadowSettings::PassCount(m_shadowBudget);
 
+    // What the camera sees: the draw list is culled by it below, and the palette favours it when the skins do not all fit (HK1).
+    const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
+
+    // Which mesh each unit with levels of detail is drawn with this frame (HK3), chosen once from the camera: before the palette and both
+    // gathers, which read it.
+    Lod::Update(registry, glm::vec3(ubo.cameraPosition));
+
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
-    const uint32_t paletteCount =
-        AnimationSystem::GatherPalettes(registry, m_paletteScratch, kMaxPaletteMatrices);
+    uint32_t skinnedDropped = 0;
+    const uint32_t paletteCount = AnimationSystem::GatherPalettes(registry, m_paletteScratch, m_paletteCapacity,
+                                                                  &skinnedDropped, &cameraFrustum);
     if (paletteCount > 0) {
         m_jointPaletteBuffers[m_currentFrame]->UploadData(
             m_paletteScratch.data(), sizeof(glm::mat4) * paletteCount);
     }
     m_renderStats.skinnedMatrices = paletteCount;
+    m_renderStats.skinnedDropped = skinnedDropped;
+
+    // Said out loud (HK1): a model with no room in the palette draws in the bind pose, which on screen is a unit that stands frozen
+    // while the rest of its crowd walks, and nothing mentioned it. Once per change, like the transforms below.
+    if (skinnedDropped != m_paletteOverflowReportedFor) {
+        m_paletteOverflowReportedFor = skinnedDropped;
+        if (skinnedDropped > 0) {
+            SUPERSONIC_LOG_WARN("VulkanRenderer")
+                << "The joint palette is full: " << skinnedDropped
+                << " skinned model(s) draw in the bind pose this frame and stand still. It holds " << m_paletteCapacity
+                << " matrices; a game asks for more with \"SkinPaletteMatrices\" in game.manifest." << std::endl;
+        }
+    }
 
     // This frame's texture coordinate transforms. Before recording, like the
     // palettes, because a draw's push constant carries the SLOT and the buffer
@@ -2113,8 +2189,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // reading a buffer nobody wrote - undefined even though the answer would
     // have been discarded, and undefined differently on every driver.
     uint32_t uvTransformsDropped = 0;
-    const uint32_t uvTransformCount = MaterialSystem::GatherUvTransforms(
+    MaterialSystem::GatherUvTransforms(
         registry, m_uvTransformScratch, kMaxUvTransforms, &uvTransformsDropped);
+    // The atlas cells of textured particles take the slots after the materials' (HK14).
+    const uint32_t particleCellsDropped =
+        RenderSystem::GatherParticleUvTransforms(registry, m_uvTransformScratch, kMaxUvTransforms);
+    uvTransformsDropped += std::min(particleCellsDropped, std::numeric_limits<uint32_t>::max() - uvTransformsDropped);
+    const uint32_t uvTransformCount = static_cast<uint32_t>(m_uvTransformScratch.size());
 
     // Said out loud, which it was not. Running out of slots does not fail - it
     // hands the material the identity, and the identity is the WHOLE texture -
@@ -2132,7 +2213,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
             SUPERSONIC_LOG_WARN("VulkanRenderer")
                 << "The texture coordinate transform buffer is full: "
                 << uvTransformsDropped
-                << " material(s) draw untransformed this frame, which for an atlas "
+                << " material(s) or particle atlas cell(s) draw untransformed this frame, which for an atlas "
                    "means the whole sheet rather than one cell. Raise "
                    "VulkanRenderer::kMaxUvTransforms, which the twelve-bit slot "
                    "field in Components.hpp bounds at 4096." << std::endl;
@@ -2199,7 +2280,6 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // depth pass - an object behind the camera can still cast a shadow into
     // view, so culling the depth pass against the camera would make shadows pop
     // in and out.
-    const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
 
     m_uniformBuffers[m_currentFrame]->UploadData(&ubo, sizeof(ubo));
     m_lastSceneUniforms = ubo;
@@ -2229,8 +2309,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // bounds - while its shadow changes every frame.
     uint64_t shadowSeed = 1469598103934665603ull;
     if (paletteCount > 0) {
-        shadowSeed = RenderSystem::MixSignature(shadowSeed, m_paletteScratch.data(),
-                                                sizeof(glm::mat4) * paletteCount);
+        shadowSeed = RenderSystem::DigestPalette(shadowSeed, m_paletteScratch.data(), paletteCount);
     }
 
     // And the texture generation, because a cut-out caster's material set is
@@ -2514,8 +2593,9 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // The sky goes in with the scene rather than after it. It has to be drawn
     // between the opaque and transparent passes, and only RenderSystem knows
     // where the boundary is - see the note on Render.
-    RenderSystem::Render(registry, *m_pipeline, *m_transparentPipeline, *m_additivePipeline,
-                         *m_premultipliedPipeline,
+    const ScenePipelines pipelines(*m_pipeline, *m_transparentPipeline, *m_additivePipeline, *m_premultipliedPipeline,
+                                   *m_biasedPipelines, m_surfaceShaders.get());
+    RenderSystem::Render(registry, pipelines,
                          drawSky ? m_skyPipeline.get() : nullptr,
                          *m_meshRegistry, *m_textureRegistry,
                          cmd, m_descriptorSets[m_currentFrame],

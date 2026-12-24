@@ -10,6 +10,7 @@
 #include <cfloat>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 namespace Supersonic::EmitterInspector {
 
@@ -17,6 +18,7 @@ namespace {
 
 constexpr const char* kShapeNames[] = {"Point", "Sphere", "Hemisphere", "Cone", "Box", "Circle", "Rectangle", "Edge"};
 constexpr const char* kDirectionNames[] = {"Legacy (velocity range)", "Outward from the shape", "Along an axis", "Spread about an axis"};
+constexpr const char* kBlendNames[] = {"Alpha", "Additive", "Premultiplied"};   // MaterialComponent::BlendMode, in order
 
 // A drag whose floor is a real floor and whose ceiling is none: ImGui reads a minimum equal to the maximum as "no limit", and
 // ImGuiSliderFlags_AlwaysClamp makes a typed value obey the floor too (a typed -5 is a negative rate, which the system survives and a
@@ -33,6 +35,63 @@ bool dragCount(const char* label, uint32_t* value, uint32_t floor, uint32_t ceil
     }
     *value = static_cast<uint32_t>(std::max(shown, static_cast<int>(floor)));
     return true;
+}
+
+// A text box on a std::string that grows with the text (ImGui's own CallbackResize pattern): a fixed buffer would cut a long path and the first keystroke would
+// write the cut version back.
+int resizeText(ImGuiInputTextCallbackData* data) {
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        auto* text = static_cast<std::string*>(data->UserData);
+        text->resize(static_cast<size_t>(data->BufTextLen));
+        data->Buf = text->data();
+    }
+    return 0;
+}
+
+// What a particle looks like (HK14): the picture, and the sheet it is cut into. The sheet is asked about only when there is a picture to cut.
+bool drawLook(ParticleEmitterComponent& emitter) {
+    bool changed = false;
+    ImGui::SeparatorText("Look");
+    // Written on Enter or on leaving the box, as the inspector's other path boxes are: a path written per keystroke would be loaded as a picture per keystroke,
+    // and each partial name that is no file logs an error and stays in the registry. Escape gives the edit up.
+    std::string typed = emitter.texturePath;
+    const bool entered = ImGui::InputText("Texture", typed.data(), typed.capacity() + 1,
+                                          ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize, &resizeText, &typed);
+    if ((entered || ImGui::IsItemDeactivatedAfterEdit()) && typed != emitter.texturePath) {
+        emitter.texturePath = typed;
+        changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("A picture: each particle is then a quad facing the camera, tinted by its colour. Empty: the small cube.\n"
+                          "Drop a texture here from the content browser.");
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SUPERSONIC_TEXTURE")) {
+            emitter.texturePath.assign(static_cast<const char*>(payload->Data));
+            changed = true;
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (!emitter.texturePath.empty()) {
+        changed |= dragCount("Atlas Columns", &emitter.atlasColumns, 1, 64);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cells across the picture, for a flipbook. 1 by 1 is the whole picture.");
+        changed |= dragCount("Atlas Rows", &emitter.atlasRows, 1, 64);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cells down. The cells are slots of the UV table (4,095 in a frame, shared with materials): 16 x 16 takes 256.");
+        changed |= ImGui::Checkbox("Frame Over Life", &emitter.frameOverLife);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A particle steps through the cells once in its life, first to last. Off: every particle shows the first cell.");
+    }
+    int blend = static_cast<int>(emitter.blend);
+    if (ImGui::Combo("Blend", &blend, kBlendNames, static_cast<int>(sizeof(kBlendNames) / sizeof(kBlendNames[0])))) {
+        emitter.blend = static_cast<MaterialComponent::BlendMode>(blend);
+        changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Alpha: mixed over what is behind. Additive: added to it (glows, sparks), usually Unlit. Premultiplied: for art whose colour\n"
+                          "already carries its alpha.");
+    }
+    changed |= ImGui::Checkbox("Unlit", &emitter.unlit);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("No light touches the particle: it is its picture and colour as they are.");
+    return changed;
 }
 
 bool drawBursts(ParticleEmitterComponent& emitter) {
@@ -142,6 +201,8 @@ bool Draw(ParticleEmitterComponent& emitter) {
     changed |= dragFloor("Particle Size", &emitter.particleSize, 0.005f, 0.0f, "%.3f");
     changed |= ImGui::ColorEdit4("Start Color", glm::value_ptr(emitter.startColor));
     changed |= ImGui::ColorEdit4("End Color", glm::value_ptr(emitter.endColor));
+
+    changed |= drawLook(emitter);
 
     // Where a particle is born.
     ImGui::SeparatorText("Shape");

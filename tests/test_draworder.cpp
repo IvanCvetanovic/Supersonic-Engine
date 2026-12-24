@@ -290,6 +290,115 @@ void testEachMaterialBlendNamesItsEquation() {
     CHECK_MSG(RenderSystem::TransparentDraw{}.blend == Blend::Mix, "and an unset draw mixes");
 }
 
+// --- the depth bias (HK10) ----------------------------------------------------
+//
+// A groundBias material's draws are bound to a biased variant of their blend's pipeline, so the runs cut on the flag as
+// well as on the blend. The ORDER is not touched: the recipe for a decal is a sorting layer below zero AND the bias, and
+// a flag that moved a draw in the list would be a second meaning on it.
+
+RenderSystem::TransparentDraw biasedAs(float viewDepth, uint32_t gathered, Blend blend, bool biased) {
+    RenderSystem::TransparentDraw draw = blendedAs(viewDepth, gathered, blend);
+    draw.biased = biased;
+    return draw;
+}
+
+void testAListWithNoBiasedDrawGivesTheRunsOfToday() {
+    // The same three blends in the same order as the premultiplied case above, with the flag nowhere set: the runs are
+    // those of today, and every one of them says unbiased.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(8.0f, 0, Blend::Mix, false), biasedAs(4.0f, 1, Blend::Premultiplied, false),
+        biasedAs(1.0f, 2, Blend::Mix, false)};
+    RenderSystem::SortTransparentDraws(draws);
+
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{3});
+    for (const RenderSystem::BlendRun& run : runs) CHECK(!run.biased);
+    CHECK_MSG(!RenderSystem::TransparentDraw{}.biased, "and an unset draw is not biased");
+    CHECK_MSG(!RenderSystem::BlendRun{}.biased, "nor an unset run");
+}
+
+void testABiasedDrawBetweenTwoUnbiasedOnesOfOneBlendIsThreeRuns() {
+    // One blend throughout: only the flag differs, and the run is cut on each side of it.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(8.0f, 0, Blend::Mix, false), biasedAs(4.0f, 1, Blend::Mix, true),
+        biasedAs(1.0f, 2, Blend::Mix, false)};
+    RenderSystem::SortTransparentDraws(draws);
+    CHECK_MSG(draws[0].gathered == 0 && draws[1].gathered == 1 && draws[2].gathered == 2,
+              "the order is by depth, the flag moves nothing");
+
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{3});
+    if (runs.size() == 3) {
+        CHECK(!runs[0].biased && runs[0].first == 0 && runs[0].count == 1 && runs[0].blend == Blend::Mix);
+        CHECK_MSG(runs[1].biased && runs[1].first == 1 && runs[1].count == 1 && runs[1].blend == Blend::Mix,
+                  "one run for the biased draw alone");
+        CHECK(!runs[2].biased && runs[2].first == 2 && runs[2].count == 1 && runs[2].blend == Blend::Mix);
+    }
+}
+
+// A game's own surface shader (HK9) is its own pipeline, so the runs cut where it changes; the order is the depth's, as ever.
+void testASurfaceShaderCutsTheRunsAndMovesNothing() {
+    std::vector<RenderSystem::TransparentDraw> draws{
+        blendedAs(8.0f, 0, Blend::Mix), blendedAs(7.0f, 1, Blend::Mix), blendedAs(6.0f, 2, Blend::Mix),
+        blendedAs(5.0f, 3, Blend::Mix), blendedAs(4.0f, 4, Blend::Mix)};
+    draws[1].surfaceShader = 2;
+    draws[2].surfaceShader = 2;
+    draws[3].surfaceShader = 1;
+    std::vector<RenderSystem::TransparentDraw> plain = draws;
+    for (auto& draw : plain) draw.surfaceShader = 0;
+    RenderSystem::SortTransparentDraws(draws);
+    RenderSystem::SortTransparentDraws(plain);
+    for (size_t i = 0; i < draws.size(); ++i) CHECK_EQ(draws[i].gathered, plain[i].gathered);
+
+    CHECK_MSG(RenderSystem::BlendRuns(plain).size() == 1, "with no shader, one run, as before");
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{4});
+    if (runs.size() == 4) {
+        CHECK(runs[0].surfaceShader == 0 && runs[0].count == 1);
+        CHECK(runs[1].surfaceShader == 2 && runs[1].first == 1 && runs[1].count == 2);
+        CHECK(runs[2].surfaceShader == 1 && runs[2].first == 3 && runs[2].count == 1);
+        CHECK(runs[3].surfaceShader == 0 && runs[3].first == 4 && runs[3].count == 1);
+    }
+    CHECK_MSG(RenderSystem::TransparentDraw{}.surfaceShader == 0 && RenderSystem::BlendRun{}.surfaceShader == 0 &&
+                  RenderSystem::OpaqueDraw{}.surfaceShader == 0,
+              "an unset draw or run names no shader");
+}
+
+void testBiasedNeighboursShareARunAndBlendStillCutsIt() {
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(9.0f, 0, Blend::Mix, true),  biasedAs(8.0f, 1, Blend::Mix, true),
+        biasedAs(7.0f, 2, Blend::Add, true),  biasedAs(6.0f, 3, Blend::Add, false),
+        biasedAs(5.0f, 4, Blend::Add, false), biasedAs(4.0f, 5, Blend::Premultiplied, false)};
+    RenderSystem::SortTransparentDraws(draws);
+
+    const std::vector<RenderSystem::BlendRun> runs = RenderSystem::BlendRuns(draws);
+    CHECK_EQ(runs.size(), size_t{4});
+    if (runs.size() == 4) {
+        CHECK(runs[0].biased && runs[0].blend == Blend::Mix && runs[0].first == 0 && runs[0].count == 2);
+        CHECK(runs[1].biased && runs[1].blend == Blend::Add && runs[1].first == 2 && runs[1].count == 1);
+        CHECK(!runs[2].biased && runs[2].blend == Blend::Add && runs[2].first == 3 && runs[2].count == 2);
+        CHECK(!runs[3].biased && runs[3].blend == Blend::Premultiplied && runs[3].first == 5 && runs[3].count == 1);
+    }
+}
+
+void testTheBiasDoesNotEnterTheSort() {
+    // A biased decal on a layer below zero stays below everything at layer 0 however near it is, and two lists that
+    // differ only in the flag sort into the same order.
+    std::vector<RenderSystem::TransparentDraw> draws{
+        biasedAs(1.0f, 0, Blend::Mix, false), biasedAs(1.0f, 1, Blend::Mix, false),
+        biasedAs(9.0f, 2, Blend::Mix, false), biasedAs(9.0f, 3, Blend::Mix, false)};
+    draws[0].sortLayer = -1;
+    draws[3].sortKey = -5;
+    std::vector<RenderSystem::TransparentDraw> flagged = draws;
+    for (RenderSystem::TransparentDraw& draw : flagged) draw.biased = true;
+    flagged[1].biased = false;
+
+    RenderSystem::SortTransparentDraws(draws);
+    RenderSystem::SortTransparentDraws(flagged);
+    CHECK_MSG(draws[0].gathered == 0 && flagged[0].gathered == 0, "layer -1 first, biased or not");
+    for (size_t i = 0; i < draws.size(); ++i) CHECK_EQ(draws[i].gathered, flagged[i].gathered);
+}
+
 void testNeighboursThatBlendAlikeShareARun() {
     std::vector<RenderSystem::TransparentDraw> draws{
         blendedAs(9.0f, 0, Blend::Add), blendedAs(8.0f, 1, Blend::Add), blendedAs(7.0f, 2, Blend::Mix),
@@ -430,13 +539,103 @@ void testTheParticleSortIsAPermutationToo() {
     CHECK_MSG(before == after, "every particle survives the sort");
 }
 
-// There is deliberately no unit test here for the batching itself. What a
-// batch costs is a count of vkCmdDrawIndexed calls against a device, and a
-// test that restated the loop's own run-detection would be a copy of it rather
-// than a check on it - the trap DrawCallsForMesh exists to avoid. It is
-// verified where it can be: the draw-call counter reports 2 for a
-// twenty-thousand-particle scene that reported 20,001 before, and the frame is
-// pixel-identical.
+// --- particle runs (HK14) --------------------------------------------------
+//
+// The particle pass is one instanced draw per RUN of consecutive particles with one key (texture, quad or cube, blend, unlit), cut from the SORTED list. It is a
+// pure function, so the property that matters is checked with no device: the back-to-front order is never regrouped, so two keys that alternate are as many runs as
+// particles and not two. What the draws look like on a device is test_gpupass's.
+
+RenderSystem::ParticleKey plainKey() { return RenderSystem::ParticleKey{}; }
+
+RenderSystem::ParticleDraw puffWith(const RenderSystem::ParticleKey& key, float viewDepth, uint32_t gathered) {
+    RenderSystem::ParticleDraw draw = puff(viewDepth, gathered);
+    draw.key = key;
+    return draw;
+}
+
+std::vector<RenderSystem::ParticleRun> runsOf(const std::vector<RenderSystem::ParticleDraw>& draws) {
+    std::vector<RenderSystem::ParticleRun> runs{{99u, 99u, {}}};   // a stale entry, which the planner must clear
+    RenderSystem::PlanParticleRuns(draws, runs);
+    return runs;
+}
+
+void testParticlesOfOneKindAreOneRun() {
+    CHECK_MSG(runsOf({}).empty(), "no particles is no run, and the old contents of the list are gone");
+    std::vector<RenderSystem::ParticleDraw> draws;
+    for (uint32_t i = 0; i < 7; ++i) draws.push_back(puffWith(plainKey(), 3.0f, i));
+    const auto runs = runsOf(draws);
+    CHECK_EQ(runs.size(), size_t{1});
+    CHECK(runs[0].first == 0 && runs[0].count == 7 && runs[0].key == plainKey());
+}
+
+// Every field of the key cuts a run, and only those: a difference of position, size, colour, depth or UV slot does not (the slot rides in each particle's own record).
+void testEveryPartOfTheKeyCutsARunAndNothingElseDoes() {
+    const auto two = [](const RenderSystem::ParticleKey& other) {
+        std::vector<RenderSystem::ParticleDraw> draws{puffWith(plainKey(), 3.0f, 0), puffWith(other, 3.0f, 1)};
+        return runsOf(draws).size();
+    };
+    RenderSystem::ParticleKey key = plainKey();
+    key.textureID = 7;
+    CHECK_MSG(two(key) == 2, "another texture");
+    key = plainKey();
+    key.meshID = 3;
+    CHECK_MSG(two(key) == 2, "the quad and not the cube");
+    key = plainKey();
+    key.textured = true;
+    CHECK_MSG(two(key) == 2, "with a texture and without");
+    key = plainKey();
+    key.blend = BlendEquation::Add;
+    CHECK_MSG(two(key) == 2, "another blend");
+    key = plainKey();
+    key.unlit = true;
+    CHECK_MSG(two(key) == 2, "unlit and lit");
+
+    std::vector<RenderSystem::ParticleDraw> draws{puffWith(plainKey(), 9.0f, 0), puffWith(plainKey(), 1.0f, 1)};
+    draws[1].position = glm::vec3(5.0f, 0.0f, 0.0f);
+    draws[1].color = glm::vec4(0.0f);
+    draws[1].size = 4.0f;
+    draws[1].uvSlot = 12;
+    CHECK_MSG(runsOf(draws).size() == 1, "where it is, how big, what colour and which cell are not in the key");
+}
+
+// The order is the point: the runs are cut from the sorted list, never the list grouped by key.
+void testAlternatingKeysAreAsManyRunsAsParticlesInOrder() {
+    RenderSystem::ParticleKey smoke = plainKey();
+    smoke.textureID = 1;
+    smoke.textured = true;
+    RenderSystem::ParticleKey spark = smoke;
+    spark.textureID = 2;
+    spark.blend = BlendEquation::Add;
+    std::vector<RenderSystem::ParticleDraw> draws;
+    for (uint32_t i = 0; i < 6; ++i) draws.push_back(puffWith(i % 2 == 0 ? smoke : spark, static_cast<float>(10 - i), i));
+    RenderSystem::SortParticleDraws(draws);
+    const auto runs = runsOf(draws);
+    CHECK_MSG(runs.size() == 6, "alternating keys are six runs, not two");
+    for (uint32_t i = 0; i < runs.size(); ++i) {
+        CHECK(runs[i].first == i && runs[i].count == 1 && runs[i].key == (i % 2 == 0 ? smoke : spark));
+    }
+}
+
+// Equal depths are the rule after a burst: the sort puts them in gather order and the planner follows, so two emitters' bursts at one place are two runs, not eight.
+void testABurstOfTwoEmittersAtOneDepthIsTwoRuns() {
+    RenderSystem::ParticleKey other = plainKey();
+    other.blend = BlendEquation::Premultiplied;
+    std::vector<RenderSystem::ParticleDraw> draws;
+    for (uint32_t i = 0; i < 8; ++i) draws.push_back(puffWith(i < 4 ? plainKey() : other, 3.0f, i));
+    std::reverse(draws.begin(), draws.end());
+    RenderSystem::SortParticleDraws(draws);
+    const auto runs = runsOf(draws);
+    CHECK_EQ(runs.size(), size_t{2});
+    CHECK(runs[0].first == 0 && runs[0].count == 4 && runs[0].key == plainKey());
+    CHECK(runs[1].first == 4 && runs[1].count == 4 && runs[1].key == other);
+    // Every run is non-empty and they cover the list exactly once.
+    uint32_t next = 0;
+    for (const auto& run : runs) { CHECK(run.first == next && run.count > 0); next += run.count; }
+    CHECK_EQ(next, uint32_t{8});
+}
+
+// What a batch costs on a device is test_gpupass's to see; the draw-call counter reports 2 for a twenty-thousand-particle scene that reported 20,001 before the
+// particle pass was one instanced draw, and the frame is pixel-identical.
 
 // --- What a frame COSTS, in quantities ------------------------------------
 //
@@ -979,6 +1178,11 @@ void runTests() {
     testAFrameWithNoGlowIsOneRun();
     testNothingBlendedIsNoRuns();
     testAGlowAddsAndAPaneMixes();
+    testAListWithNoBiasedDrawGivesTheRunsOfToday();
+    testABiasedDrawBetweenTwoUnbiasedOnesOfOneBlendIsThreeRuns();
+    testASurfaceShaderCutsTheRunsAndMovesNothing();
+    testBiasedNeighboursShareARunAndBlendStillCutsIt();
+    testTheBiasDoesNotEnterTheSort();
     testNoKeysMeansNoReorderAtAll();
     testAHigherKeyIsSubmittedLater();
     testEqualKeysKeepTheOrderTheyArrivedIn();
@@ -989,6 +1193,10 @@ void runTests() {
     testAParticleBehindTheCameraSortsBehind();
     testABurstAtOneDepthKeepsGatherOrder();
     testTheParticleSortIsAPermutationToo();
+    testParticlesOfOneKindAreOneRun();
+    testEveryPartOfTheKeyCutsARunAndNothingElseDoes();
+    testAlternatingKeysAreAsManyRunsAsParticlesInOrder();
+    testABurstOfTwoEmittersAtOneDepthIsTwoRuns();
 
     testAModelWithOneSurfaceCostsOneDrawCall();
     testAMultiSurfaceModelCostsOneCallPerSurface();
@@ -1023,4 +1231,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_draworder", 159)
+TEST_MAIN("test_draworder", 180)

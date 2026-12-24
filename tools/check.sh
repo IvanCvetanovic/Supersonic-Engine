@@ -65,8 +65,9 @@
 #                                 [Sim] blocks held EXACTLY to tools/speed/counts.json; milliseconds are warned about, never
 #                                 failed (tools/speed.py). One extra build tree of its own, with the benchmarks on
 #   tools/check.sh bench          tools/bench/physics_bench's four checksums (stacks, queries, chains, triggers: a bitwise hash of what the solver left) equal to the
-#                                 recorded ones (tools/verify-bench-checksums.sh, with controls that must fail); needs no display. Timings are never read. One build tree
-#                                 (the speed step's, with the benchmarks on)
+#                                 recorded ones (tools/verify-bench-checksums.sh, with controls that must fail), and skin_bench's (HK1: a repeat equal, a moved
+#                                 keyframe different, the palettes' recorded value; tools/verify-skin-bench.sh); needs no display. Timings are never read. One build
+#                                 tree (the speed step's, with the benchmarks on)
 #   tools/check.sh net            the network layer through REAL PROCESSES over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh over tests/net_peer_host.cpp): two processes
 #                                 of RunHeadless with a socket, a wall clock, the handshake and a lockstep session run MainScene and print the hash of every tick, which must be the same AND the
 #                                 pinned oracle's (the plain pair); again with a lossy LinkSimulator over each socket, shown to have been in the path and to have damaged datagrams; three players;
@@ -98,7 +99,7 @@
 # validation is AUTO, which is Debug only, so "validation clean" said by frames or device
 # is vacuous: nothing was looking. See check_validation below for what it runs and why.
 #
-# fixtures is tools/fixtures.py check over the validation tree: the nine scenes of tests/fixtures/ that exercise what
+# fixtures is tools/fixtures.py check over the validation tree: the twelve scenes of tests/fixtures/ that exercise what
 # AllPasses and MainScene do not (an environment, a probe, a spot, a lone non-casting sun, a cut-out, a skinned caster, two
 # Light2D scenes, the DisplayEncoded sprite shape the live games render) plus those two, each rendered TWICE (the pictures
 # must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. The engine runs as a
@@ -113,7 +114,7 @@
 # a skewed imgui.ini does not move a picture) run first. Not in the default set: it launches the engine about eighty
 # times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the trees already built): 4 minutes 28 seconds for the
 # selftest and the check together on a shared box (load average 5.7), MainScene's 120 frames at 1280x720 the slowest picture
-# (about 31 seconds a run, rendered four times in the step; the nine fixtures at 640x360 are 1 to 5 seconds a run).
+# (about 31 seconds a run, rendered four times in the step; the twelve fixtures at 640x360 are 1 to 5 seconds a run).
 #
 # speed is tools/speed.py over a tree of its own (Release, -DSUPERSONIC_BUILD_BENCHMARKS=ON, the suites and the script plugin
 # OFF): the Release tree builds no benchmark, and speed_bench is what writes the scenes the engine is run against. Its controls
@@ -701,6 +702,11 @@ check_options() {
     rm -rf "$cc"
     cmake -S tests/subproject -B "$sp" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
     cmake --build "$sp" --parallel "$JOBS" --target subproject_probe
+    # The surface shader the probe builds for that suite (HK9), where there is a compiler to build it with.
+    if grep -q '^GLSL_COMPILER:[A-Z]*=.*/' "$sp/CMakeCache.txt" && [ ! -s "$sp/surface/probe_surface.spv" ]; then
+        fail_msg tests/subproject/CMakeLists.txt "the subproject built no surface/probe_surface.spv with a GLSL compiler in its cache"
+        return 1
+    fi
     # --no-tests=error: a probe suite that was no longer registered would be "No tests were found!!!" and exit 0
     ctest --test-dir "$sp" --no-tests=error --output-on-failure
     cmake -S tests/subproject -B "$sp-asked" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCMAKE_BUILD_TYPE=Release \
@@ -1322,15 +1328,17 @@ check_speed() {
 }
 
 check_bench() {
-    step "bench: physics_bench's four checksums, held to the recorded ones"
+    step "bench: physics_bench's four checksums and skin_bench's, held to the recorded ones"
     # The speed step's tree and arguments, so after `speed` (or before it) this is no second configure: the benchmarks are off in every other tree. The solver is the
     # only thing the checksums read, so neither the suites, the plugin nor a display is needed.
     local tree="$BUILD_ROOT/speed"
     configure_and_build "$tree" physics_bench \
         -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON -DSUPERSONIC_BUILD_BENCHMARKS=ON \
         -DSUPERSONIC_BUILD_TESTS=OFF -DSUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF
+    cmake --build "$tree" --parallel "$JOBS" --target skin_bench
     # The tool's controls first (a changed digit, a missing scene, no output and a crash must each fail), then the real program.
     bash tools/verify-bench-checksums.sh --selftest --exe "$tree/tools/bench/physics_bench"
+    bash tools/verify-skin-bench.sh --selftest --exe "$tree/tools/bench/skin_bench"
 }
 
 check_replay() {

@@ -4,7 +4,7 @@
 The two reference scenes (AllPasses, MainScene) have one casting sun, two casting point
 lights, no environment, no spot, no probe, no cut-out and no 2D light, so a picture gate
 over them says nothing about the shader paths the next edits touch. tests/fixtures/ holds
-nine small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
+twelve small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
 it covers); this tool renders them and the two reference scenes with the engine's own
 capture path and compares pictures.
 
@@ -197,7 +197,7 @@ class Engine:
     launched from the repository root, which is where it finds the assets; its own folder holds none.
     """
 
-    def __init__(self, source, workdir, tag):
+    def __init__(self, source, workdir, tag, manifest=None):
         self.source = source
         directory = tempfile.mkdtemp(prefix="engine-%s-" % tag, dir=workdir)
         source_directory = os.path.dirname(source)
@@ -206,7 +206,7 @@ class Engine:
             if os.path.isfile(path) and (name == os.path.basename(source) or name.lower().endswith(SHARED_LIBRARY_SUFFIXES)):
                 shutil.copy2(path, directory)
         with open(os.path.join(directory, "game.manifest"), "w", encoding="utf-8") as handle:
-            json.dump(GAME_MANIFEST, handle)
+            json.dump(GAME_MANIFEST if manifest is None else manifest, handle)
         self.path = os.path.join(directory, os.path.basename(source))
 
 
@@ -892,17 +892,33 @@ def flipped_scene(entry, index, directory):
     with open(os.path.join(ROOT, entry["scene"]), "r", encoding="utf-8") as handle:
         document = json.load(handle)
     for edit in entry["flips"][index]:
-        _apply_edit(document, edit)
+        if "manifest" not in edit:
+            _apply_edit(document, edit)
     path = os.path.join(directory, "%s.flip%d.scene" % (entry["name"], index))
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(document, handle)
     return path
 
 
+def flip_manifest(edits):
+    """The game.manifest a flip's engine runs with, where it changes one, or None: an edit {"manifest": {...}} changes the
+    keys of the manifest (a feature a game asks for in game.manifest and not in its scene), and nothing in the scene."""
+    changed = [e["manifest"] for e in edits if "manifest" in e]
+    if not changed:
+        return None
+    manifest = dict(GAME_MANIFEST)
+    for keys in changed:
+        manifest.update(keys)
+    return manifest
+
+
 def describe_flip(edits):
-    return "; ".join(("%s: " % e["entity"] if "entity" in e else "") +
-                     (("set %s = %s" % (e["set"], json.dumps(e["to"]))) if "set" in e else "remove " + e["remove"])
-                     for e in edits)
+    def one(e):
+        if "manifest" in e:
+            return "game.manifest " + json.dumps(e["manifest"])
+        return (("%s: " % e["entity"] if "entity" in e else "") +
+                (("set %s = %s" % (e["set"], json.dumps(e["to"]))) if "set" in e else "remove " + e["remove"]))
+    return "; ".join(one(e) for e in edits)
 
 
 class Selftest:
@@ -969,6 +985,12 @@ def selftest_pure(t):
     # tie and it gives b. A decoder that broke either tie the other way would still pass the cases above.
     t.check([_paeth(2, 5, 4), _paeth(6, 3, 5)] == [2, 3],
             "the Paeth predictor breaks the a-against-c tie to a and the b-against-c tie to b, as the specification says")
+    t.check(flip_manifest([{"set": "Exposure", "to": 2}]) is None, "a scene edit leaves the manifest the run's own")
+    asked = flip_manifest([{"manifest": {"SkinPaletteMatrices": 1024}}])
+    t.check(asked == dict(GAME_MANIFEST, SkinPaletteMatrices=1024) and "SkinPaletteMatrices" not in GAME_MANIFEST,
+            "a manifest edit adds to a copy of the game's manifest, not to the one every other run uses")
+    t.check(describe_flip([{"manifest": {"SkinPaletteMatrices": 1024}}]) == 'game.manifest {"SkinPaletteMatrices": 1024}',
+            "and the verdict line says which manifest keys the flip changed")
     a = encode_png(width, height, rows, [4])
     t.check(diff_pictures(a, a).identical, "a picture against itself reports identical")
     t.check(diff_pictures(a, encode_png(width, height, rows, [0])).identical,
@@ -1225,7 +1247,9 @@ def selftest_engine(t, exe, require_validation):
             require_ran(normal)
             for index, edits in enumerate(entry["flips"]):
                 path = flipped_scene(entry, index, workdir)
-                changed = run_engine(engine, entry, os.path.join(workdir, "%s.flip%d.png" % (entry["name"], index)),
+                manifest = flip_manifest(edits)
+                launched = engine if manifest is None else Engine(engine.source, workdir, "%s-%d" % (entry["name"], index), manifest)
+                changed = run_engine(launched, entry, os.path.join(workdir, "%s.flip%d.png" % (entry["name"], index)),
                                      scene=path)
                 require_ran(changed)
                 d = diff_pictures(normal.png_bytes(), changed.png_bytes())

@@ -85,6 +85,19 @@ bool AnimationLibrary::Reload(const std::string& filePath) {
     return true;
 }
 
+uint32_t AnimationLibrary::Insert(const std::string& key, Skeleton skeleton, std::vector<AnimationClip> clips) {
+    if (key.empty() || skeleton.empty()) return kInvalidSkeleton;
+    if (const auto it = m_lookup.find(key); it != m_lookup.end()) return it->second;
+
+    Entry entry;
+    entry.skeleton = std::move(skeleton);
+    entry.clips = std::move(clips);
+    const auto id = static_cast<uint32_t>(m_entries.size());
+    m_entries.push_back(std::move(entry));
+    m_lookup.emplace(key, id);
+    return id;
+}
+
 uint32_t AnimationLibrary::GenerationOf(uint32_t id) const {
     if (id >= m_entries.size()) return 0;
     return m_entries[id].generation;

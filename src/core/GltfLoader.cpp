@@ -1025,11 +1025,11 @@ glm::mat4 nodeWorldMatrix(const tinygltf::Model& model, int nodeIndex,
 // or the vertex shader needs to know the difference.
 //
 // ONLY THE ANIMATED NODES BECOME JOINTS, and that is a budget decision rather
-// than a tidiness one. kMaxPaletteMatrices is 1024 for the whole frame across
-// every entity, so a soldier costs six joints and about a hundred and seventy
-// of them fit; making every node a joint would cost twenty-three and fit
-// forty-four. Non-animated nodes in between are folded into preTransform, which
-// the skin path already does for the same reason.
+// than a tidiness one. The palette is one budget for the whole frame across
+// every entity (8,192 matrices unless a game asks otherwise, core/SkinPalette.hpp), so a
+// soldier of six joints costs a quarter of one of twenty-three, and about 1,360
+// of them fit where 356 of the other would. Non-animated nodes in between are
+// folded into preTransform, which the skin path already does for the same reason.
 Skeleton buildNodeRig(const tinygltf::Model& model, const std::vector<int>& parents,
                       std::unordered_map<int, int32_t>& outNodeToJoint,
                       int32_t& outStaticJoint) {

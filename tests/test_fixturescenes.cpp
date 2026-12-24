@@ -3,7 +3,7 @@
 //
 // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
 // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
-// the next edits touch. tests/fixtures/ holds nine small scenes that do, and tools/fixtures.py renders them and
+// the next edits touch. tests/fixtures/ holds ten small scenes that do, and tools/fixtures.py renders them and
 // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
 // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
 // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
@@ -31,6 +31,7 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/Json.hpp"
+#include "core/Lod.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/SceneSerializer.hpp"
 
@@ -255,6 +256,55 @@ Verdict skinned(entt::registry& registry) {
 }
 
 // A 2D light that reaches a lit sprite: the sprite is enabled, and its mask shares a bit with the light's layers.
+// HK1: more joint matrices than the palette held before (1,024), so that the manifest's budget shows in the picture.
+Verdict skinCrowd(entt::registry& registry) {
+    size_t matrices = 0;
+    std::string problem;
+    registry.view<AnimatorComponent, MeshComponent>().each([&](const AnimatorComponent&, const MeshComponent& mesh) {
+        if (mesh.filePath.empty()) return;
+        const GltfLoader::Scene scene = GltfLoader::Load(mesh.filePath);
+        if (!scene.ok || scene.skeletons.empty()) {
+            problem = mesh.filePath + " has no rig: " + scene.error;
+            return;
+        }
+        matrices += scene.skeletons[0].joints.size();
+    });
+    if (!problem.empty()) return no(problem);
+    if (matrices <= 1024) return no("only " + std::to_string(matrices) + " joint matrices, which the old palette held");
+    return yes();
+}
+
+// Levels of detail that the camera's distance separates: every level loads, and seen from the primary camera the units are at three different
+// levels (their own mesh and two others), so the picture shows all of them.
+Verdict lodLevels(entt::registry& registry) {
+    glm::vec3 eye{0.0f};
+    bool camera = false;
+    registry.view<CameraComponent>().each([&](const CameraComponent& c) {
+        if (c.isPrimary) {
+            eye = c.position;
+            camera = true;
+        }
+    });
+    if (!camera) return no("no primary camera");
+
+    std::set<uint32_t> chosen;
+    std::string problem;
+    registry.view<TransformComponent, MeshComponent, LodComponent>().each(
+        [&](const TransformComponent& transform, const MeshComponent& mesh, const LodComponent& lod) {
+            std::vector<LodStateComponent::Level> levels;
+            for (const LodLevel& level : lod.levels) {
+                const GltfLoader::Scene scene = GltfLoader::Load(level.filePath);
+                if (!scene.ok) problem = level.filePath + ": " + scene.error;
+                if (level.filePath == mesh.filePath) problem = level.filePath + " is the unit's own mesh";
+                levels.push_back({level.distance, 0u, level.unskinned});
+            }
+            chosen.insert(Lod::Select(glm::length(transform.position - eye), 0u, levels, lod.hysteresis));
+        });
+    if (!problem.empty()) return no(problem);
+    if (chosen.size() < 3) return no("the units are at " + std::to_string(chosen.size()) + " level(s), not three");
+    return yes();
+}
+
 Verdict light2d(entt::registry& registry) {
     uint8_t layers = 0;
     registry.view<Light2DComponent>().each([&](const Light2DComponent& light) {
@@ -339,6 +389,20 @@ void linearEncoding(entt::registry& registry) {
     settings.encoding = RenderSettings::SceneEncoding::LinearHdr;
     registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
 }
+void thinTheCrowd(entt::registry& registry) {
+    std::vector<entt::entity> animated;
+    for (auto entity : registry.view<AnimatorComponent>()) animated.push_back(entity);
+    for (size_t i = 0; i < animated.size() && i < 3; ++i) registry.remove<AnimatorComponent>(animated[i]);
+}
+
+void noLevels(entt::registry& registry) {
+    registry.clear<LodComponent>();
+}
+
+void noGroundBias(entt::registry& registry) {
+    registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.groundBias = false; });
+}
+
 void onlyAlpha(entt::registry& registry) {
     registry.view<MaterialComponent>().each([](MaterialComponent& material) {
         material.blend = MaterialComponent::BlendMode::Alpha;
@@ -361,6 +425,23 @@ struct TagDefinition {
     bool referencesLackIt;
 };
 
+// HK10: a blended surface that asks for the ground bias, drawn before the other blended ones by its layer, and another
+// blended surface over it to be drawn after it (with no other, the layer would have nothing to order).
+Verdict groundDecal(entt::registry& registry) {
+    bool decal = false;
+    registry.view<MaterialComponent, RenderableComponent>().each(
+        [&](const MaterialComponent& material, const RenderableComponent& renderable) {
+            if (material.transparent && material.groundBias && renderable.sortLayer < 0 && !material.albedoTexturePath.empty())
+                decal = true;
+        });
+    if (!decal) return no("no textured blended mesh with the ground bias on a sorting layer below zero");
+    const bool over = anyOf<MaterialComponent>(registry, [](const MaterialComponent& material) {
+        return material.transparent && !material.groundBias;
+    });
+    if (!over) return no("nothing else is blended, so the layer orders nothing");
+    return yes();
+}
+
 const std::vector<TagDefinition>& tags() {
     static const std::vector<TagDefinition> table = {
         {"spot-shadow", spotShadow, unspot, true},
@@ -375,6 +456,9 @@ const std::vector<TagDefinition>& tags() {
         {"displayencoded", displayEncoded, linearEncoding, true},
         {"sprite-blends", spriteBlends, onlyAlpha, true},
         {"rgb565", rgb565, noQuantize, true},
+        {"skin-crowd", skinCrowd, thinTheCrowd, true},
+        {"lod", lodLevels, noLevels, true},
+        {"decal-ground", groundDecal, noGroundBias, true},
     };
     return table;
 }
@@ -413,7 +497,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 9, "nine fixtures (the card's list; the tenth, 2D shadows, is not authorable in a scene file)");
+    CHECK_MSG(fixtures == 12, "twelve fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {

@@ -48,6 +48,7 @@
 #include "core/EcsUtils.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SurfaceClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/StateHash.hpp"
@@ -402,7 +403,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
             Theme::ApplyEngineDarkTheme(dpiScale);
         },
         GameRuntime::ResolveShadowMapSizes(m_manifest, m_options.shadowMapSun, m_options.shadowMapLamps),
-        GameRuntime::ResolveShadowCasterBudget(m_manifest, m_options.shadowCasters ? &*m_options.shadowCasters : nullptr));
+        GameRuntime::ResolveShadowCasterBudget(m_manifest, m_options.shadowCasters ? &*m_options.shadowCasters : nullptr),
+        "cache/pipeline_cache.bin", m_manifest.skinPaletteMatrices);
     // The pipelines are compiled below, one by one, by the driver: the longest
     // single wait of a cold start on a slow GPU. Cleared once they are built:
     // the hook captures this, and startup is over.
@@ -2008,6 +2010,8 @@ void SupersonicApp::Run() {
             // world, freeze when it is paused, hit-stopped or held, and are not run ahead of it. Audio does not
             // follow: it ignores its delta, and pitching or pausing sound is a separate piece of work.
             { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta); }
+            // The surface shaders' time (HK9): the world's and the frame's, as animation is fed.
+            SurfaceClock::Get(m_registry).Advance(timeControl.worldDelta, deltaTime);
             // A clip's `cue:<path>` events become requests for the audio system's NEXT update (a clip's `fx:` events are refused: S27).
             AnimationFeedback::DispatchSkeletal(m_registry);
             { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }
@@ -2194,7 +2198,8 @@ void SupersonicApp::Run() {
             SUPERSONIC_PROFILE(ResourceSync);
             RenderSystem::SyncResources(m_registry,
                                         m_renderer->GetMeshRegistry(),
-                                        m_renderer->GetTextureRegistry());
+                                        m_renderer->GetTextureRegistry(),
+                                        m_animationLibrary.get(), m_renderer->GetSurfaceShaders());
         }
 
         // Poses are evaluated every frame regardless of play mode, so the

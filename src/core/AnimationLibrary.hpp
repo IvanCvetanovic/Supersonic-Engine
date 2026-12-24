@@ -21,6 +21,13 @@ public:
     // kInvalidSkeleton for a file with no skin.
     uint32_t Acquire(const std::string& filePath);
 
+    // A rig built in code rather than read from a file, for a bench or a test
+    // (HK1). Cached under `key`, which Acquire then answers for; a second call
+    // with the same key returns the first id and changes nothing. Returns
+    // kInvalidSkeleton for an empty key or a skeleton with no joints. No
+    // sidecar is read, so a clip carries the events it is given.
+    uint32_t Insert(const std::string& key, Skeleton skeleton, std::vector<AnimationClip> clips);
+
     // Re-reads a rig already in the cache, KEEPING ITS ID.
     //
     // Ids are indices into m_entries and every SkinnedMeshComponent holds one,

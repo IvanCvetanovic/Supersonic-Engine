@@ -21,8 +21,12 @@
 #include "core/MaterialSystem.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SoilBlend.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/MaterialSetLedger.hpp"
+#include "renderer/SurfaceContract.hpp"
+#include "renderer/SurfaceShaders.hpp"
+#include "SpirvFixtures.hpp"
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/SceneLimits.hpp"
@@ -32,6 +36,7 @@
 #include <bit>
 #include <chrono>
 #include <concepts>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -39,6 +44,7 @@
 #include <iomanip>
 #include <iterator>
 #include <map>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -562,6 +568,7 @@ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
         {"clusterParams", offsetof(UniformBufferObject, clusterParams)},
         {"environmentParams", offsetof(UniformBufferObject, environmentParams)},
         {"fogHeight", offsetof(UniformBufferObject, fogHeight)},
+        {"surfaceClock", offsetof(UniformBufferObject, surfaceClock)},
     };
     // HK7's member is after everything the blobs declared before it, and std140 puts a vec4 on 16 bytes.
     CHECK_MSG(offsetof(UniformBufferObject, fogHeight) >= offsetof(UniformBufferObject, environmentParams) + 16,
@@ -1144,6 +1151,233 @@ static void testAMaterialWrittenBeforeTheBlendMixes() {
     cleanup();
 }
 
+// --- the surface shader contract (HK9) -------------------------------------
+//
+// A game's own fragment shader is compiled against surface_interface.glsl and
+// linked against the engine's vertex stage and descriptor sets. SPIR-V does not
+// report a mismatch: a varying that moved in shader.frag and not in the include
+// is a picture of the wrong numbers. So the two are read as text and held to each
+// other, and to the numbers in SurfaceContract.hpp.
+
+static std::string withoutComments(const std::string& path) {
+    std::ifstream file(path);
+    CHECK_MSG(file.good(), path + " must be readable from the working directory");
+    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    text = std::regex_replace(text, std::regex("//[^\n]*"), "");
+    return std::regex_replace(text, std::regex("/\\*([^*]|\\*+[^*/])*\\*+/"), "");
+}
+
+static std::string squeezed(const std::string& text) { return std::regex_replace(text, std::regex("\\s+"), " "); }
+
+// name -> "location type" of every `layout(location = n) [flat] in type name;`.
+static std::map<std::string, std::string> fragmentInputs(const std::string& source) {
+    std::map<std::string, std::string> found;
+    const std::regex line("layout\\s*\\(\\s*location\\s*=\\s*(\\d+)\\s*\\)\\s*(flat\\s+)?in\\s+(\\w+)\\s+(\\w+)\\s*;");
+    for (auto it = std::sregex_iterator(source.begin(), source.end(), line); it != std::sregex_iterator(); ++it) {
+        found[(*it)[4].str()] = (*it)[1].str() + " " + ((*it)[2].matched ? "flat " : "") + (*it)[3].str();
+    }
+    return found;
+}
+
+// name -> "set binding type" of every `layout(set = s, binding = b) uniform sampler... name;`.
+static std::map<std::string, std::string> materialSamplers(const std::string& source) {
+    std::map<std::string, std::string> found;
+    const std::regex line("layout\\s*\\(\\s*set\\s*=\\s*(\\d+)\\s*,\\s*binding\\s*=\\s*(\\d+)\\s*\\)\\s*uniform\\s+(sampler\\w+)\\s+(\\w+)\\s*;");
+    for (auto it = std::sregex_iterator(source.begin(), source.end(), line); it != std::sregex_iterator(); ++it) {
+        if ((*it)[1].str() == "1") found[(*it)[4].str()] = (*it)[1].str() + " " + (*it)[2].str() + " " + (*it)[3].str();
+    }
+    return found;
+}
+
+// The text of `struct InstanceData { ... };` and of the block that declares the array of them.
+static std::string instanceRecord(const std::string& source) {
+    std::smatch match;
+    const std::regex record("struct InstanceData \\{[^}]*\\};");
+    const std::regex buffer("layout\\s*\\([^)]*\\)\\s*readonly buffer InstanceBuffer \\{[^}]*\\};");
+    const std::string text = squeezed(source);
+    std::string out;
+    if (std::regex_search(text, match, record)) out += match.str();
+    if (std::regex_search(text, match, buffer)) out += " " + match.str();
+    return out;
+}
+
+// --- the registry's refusals and what it remembers (HK9), with no device -------------
+
+static void testASurfaceShaderTheDriverWouldChokeOnIsRefusedBeforeIt() {
+    SpirvFixtures::Module good = SpirvFixtures::fragment(0);
+    CHECK_MSG(SurfaceShaderRefusal(good.bytes()).empty(), SurfaceShaderRefusal(good.bytes()));
+
+    std::vector<char> odd = good.bytes();
+    odd.pop_back();
+    CHECK_MSG(!SurfaceShaderRefusal(odd).empty(), "a size that is not a multiple of four");
+    CHECK_MSG(!SurfaceShaderRefusal(std::vector<char>(16, 0)).empty(), "shorter than a header");
+    std::vector<char> magic = good.bytes();
+    magic[0] = 0;
+    CHECK_MSG(!SurfaceShaderRefusal(magic).empty(), "not the magic number");
+    std::vector<char> swapped = good.bytes();
+    std::swap(swapped[0], swapped[3]);
+    std::swap(swapped[1], swapped[2]);
+    CHECK_MSG(!SurfaceShaderRefusal(swapped).empty(), "the other byte order, which Vulkan does not take");
+
+    // A vertex shader named as a surface shader: the pipeline asks for a fragment "main" the module does not have.
+    SpirvFixtures::Module vertex;
+    vertex.op(17, {1});
+    vertex.op(14, {0, 1});
+    vertex.op(15, {0, 1, SpirvFixtures::kMain, 0});
+    CHECK_MSG(!SurfaceShaderRefusal(vertex.bytes()).empty(), "a vertex entry point is not a fragment one");
+
+    // Cut anywhere, it is refused: the driver is never handed half a module (lavapipe dies on one instead of refusing it).
+    size_t passed = 0;
+    for (size_t words = 5; words < good.words.size(); ++words) {
+        SpirvFixtures::Module cut = good;
+        cut.words.resize(words);
+        if (SurfaceShaderRefusal(cut.bytes()).empty()) ++passed;
+    }
+    CHECK_MSG(passed == 0, std::to_string(passed) + " prefixes of a whole module were accepted");
+
+    // A second function that main calls, cut off between the two: the call's target is missing.
+    SpirvFixtures::Module calling;
+    calling.op(17, {1});
+    calling.op(14, {0, 1});
+    calling.op(15, {4, 1, SpirvFixtures::kMain, 0});
+    calling.op(54, {2, 1, 0, 3});       // main
+    calling.op(248, {4});
+    calling.op(57, {2, 5, 6});          // call %6
+    calling.op(253, {});
+    calling.op(56, {});
+    CHECK_MSG(!SurfaceShaderRefusal(calling.bytes()).empty(), "a called function that is not there");
+    calling.op(54, {2, 6, 0, 3});       // the callee
+    calling.op(248, {7});
+    calling.op(253, {});
+    calling.op(56, {});
+    CHECK_MSG(SurfaceShaderRefusal(calling.bytes()).empty(), SurfaceShaderRefusal(calling.bytes()));
+}
+
+static void testTheRegistryRefusesAndRemembersWithoutADevice() {
+    const std::string dir = "test_materials_surface";
+    std::filesystem::create_directories(dir);
+    const std::string good = dir + "/good.spv";
+    SpirvFixtures::write(good, SpirvFixtures::fragment(0).bytes());
+    std::vector<char> bad = SpirvFixtures::fragment(0).bytes();
+    bad.pop_back();
+    SpirvFixtures::write(dir + "/bad.spv", bad);
+
+    int asked = 0;
+    SurfaceShaders offered([&asked](const std::string&, const SurfaceVariant&) -> std::unique_ptr<VulkanPipeline> {
+        ++asked;
+        throw std::runtime_error("the driver said no");
+    }, true);
+    CHECK_EQ(offered.Resolve("", {}), 0u);
+    CHECK_EQ(offered.Resolve(dir + "/missing.spv", {}), 0u);
+    CHECK_EQ(offered.Resolve(dir + "/bad.spv", {}), 0u);
+    CHECK_MSG(asked == 0, "neither a missing file nor a bad header reaches the driver");
+    CHECK_EQ(offered.Resolve(good, {}), 0u);
+    CHECK_EQ(offered.Resolve(good, {}), 0u);
+    CHECK_MSG(asked == 1, "a state that failed is not tried again: " + std::to_string(asked));
+    CHECK_EQ(offered.Resolve(good, {true, BlendEquation::Add, false}), 0u);
+    CHECK_EQ(offered.Resolve(good, {true, BlendEquation::Add, true}), 0u);
+    CHECK_MSG(asked == 3, "another state is another try: " + std::to_string(asked));
+    CHECK_EQ(offered.Built(), 0u);
+    CHECK(offered.Find(1, {}) == nullptr && offered.Find(0, {}) == nullptr && offered.Find(99, {}) == nullptr);
+
+    // Under the compact scene set none is offered, and the driver is never asked.
+    int compactAsked = 0;
+    SurfaceShaders compact([&compactAsked](const std::string&, const SurfaceVariant&) -> std::unique_ptr<VulkanPipeline> {
+        ++compactAsked;
+        return nullptr;
+    }, false);
+    CHECK_EQ(compact.Resolve(good, {}), 0u);
+    CHECK_EQ(compactAsked, 0);
+    std::filesystem::remove_all(dir);
+}
+
+// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order. The C++ struct has two more at its END, the mist layer
+// (HK7, shader batch W6-1) and after it the surface shaders' clock (HK9, batch W6-2), which the include gets with those batches: every committed blob
+// reads its members at the offsets they had.
+static void testTheSceneBlockAndTheUniformStructAgree() {
+    const auto members = [](const std::string& text, const std::string& opens, const std::string& closes, const std::regex& member) {
+        const size_t from = text.find(opens);
+        const size_t to = from == std::string::npos ? std::string::npos : text.find(closes, from);
+        std::vector<std::string> names;
+        if (to == std::string::npos) return names;
+        const std::string block = text.substr(from + opens.size(), to - from - opens.size());
+        for (auto it = std::sregex_iterator(block.begin(), block.end(), member); it != std::sregex_iterator(); ++it) names.push_back((*it)[1].str());
+        return names;
+    };
+    const std::vector<std::string> glsl = members(withoutComments("assets/shaders/scene_ubo.glsl"), "uniform UniformBufferObject {", "} ubo;",
+                                                  std::regex("\\b(\\w+)\\s*(\\[[^\\]]*\\])?\\s*;"));
+    std::vector<std::string> cpp = members(withoutComments("src/renderer/VulkanPipeline.hpp"), "struct UniformBufferObject {", "\n};",
+                                           std::regex("alignas\\(16\\)\\s+[\\w:]+\\s+(\\w+)(\\[[^\\]]*\\])?(\\{[^}]*\\})?\\s*;"));
+    CHECK_MSG(glsl.size() >= 13, "the include's block was read: " + std::to_string(glsl.size()));
+    CHECK_MSG((!cpp.empty() && cpp.back() == "surfaceClock") || cpp == glsl, "the clock is the last member");
+    if (cpp.size() > glsl.size()) cpp.resize(glsl.size());
+    CHECK_MSG(cpp == glsl, "the members before it are the include's, in order");
+    static_assert(offsetof(UniformBufferObject, fogHeight) == offsetof(UniformBufferObject, environmentParams) + sizeof(glm::vec4));
+    static_assert(offsetof(UniformBufferObject, surfaceClock) == offsetof(UniformBufferObject, fogHeight) + sizeof(glm::vec4));
+    static_assert(sizeof(UniformBufferObject) == offsetof(UniformBufferObject, surfaceClock) + sizeof(glm::vec4));
+}
+
+static void testTheSurfaceInterfaceMatchesTheSceneShader() {
+    const std::string frag = withoutComments("assets/shaders/shader.frag");
+    const std::string include = withoutComments("src/renderer/surface/surface_interface.glsl");
+    namespace Contract = SurfaceContract;
+
+    // The six varyings of the engine's vertex stage and the instance it forwards.
+    const auto wanted = fragmentInputs(frag);
+    const auto declared = fragmentInputs(include);
+    CHECK_EQ(wanted.size(), size_t{7});
+    CHECK_EQ(declared.size(), wanted.size());
+    for (const auto& [name, where] : wanted) {
+        const auto found = declared.find(name);
+        CHECK_MSG(found != declared.end() && found->second == where,
+                  "the include declares " + name + " as the scene shader does (" + where + ")");
+    }
+    const auto at = [&](const std::string& name, uint32_t location) {
+        const auto found = declared.find(name);
+        CHECK_MSG(found != declared.end() && found->second.rfind(std::to_string(location) + " ", 0) == 0,
+                  "SurfaceContract.hpp's location of " + name);
+    };
+    at("fragNormal", Contract::kNormalLocation);
+    at("fragColor", Contract::kColorLocation);
+    at("fragTexCoord", Contract::kTexCoordLocation);
+    at("fragWorldPos", Contract::kWorldPosLocation);
+    at("fragTangent", Contract::kTangentLocation);
+    at("fragBitangent", Contract::kBitangentLocation);
+    at("fragInstance", Contract::kInstanceLocation);
+
+    // The five material maps, in the set they are bound in.
+    const auto sceneSamplers = materialSamplers(frag);
+    const auto includeSamplers = materialSamplers(include);
+    CHECK_EQ(sceneSamplers.size(), size_t{VulkanPipeline::kMaterialBindingCount});
+    CHECK_MSG(includeSamplers == sceneSamplers, "the include declares the material's maps as the scene shader does");
+
+    // The per draw record, member for member, and its buffer.
+    const std::string record = instanceRecord(frag);
+    CHECK_MSG(record.find("InstanceData instances[];") != std::string::npos, "the scene shader's record was found");
+    CHECK_MSG(instanceRecord(include) == record, "the include declares the record and its buffer as the scene shader does");
+    CHECK_MSG(record.find("set = 0, binding = " + std::to_string(Contract::kInstanceBinding) + ")") != std::string::npos,
+              "at SurfaceContract.hpp's binding");
+
+    const std::string flat = squeezed(include);
+    CHECK_MSG(flat.find("#include \"scene_ubo.glsl\"") != std::string::npos, "the scene block is the engine's own");
+    // The mapping of the twelve numbers onto the record (SurfaceContract.hpp).
+    CHECK(flat.find("#define SURFACE_PARAM0 (instances[fragInstance]." + std::string(Contract::kParam0Member) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_PARAM1 (instances[fragInstance]." + std::string(Contract::kParam1Member) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_PARAM2 (instances[fragInstance]." + std::string(Contract::kParam2Member) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_TIME_WORLD (ubo." + std::string(Contract::kWorldClockLane) + ")") != std::string::npos);
+    CHECK(flat.find("#define SURFACE_TIME_REAL (ubo." + std::string(Contract::kRealClockLane) + ")") != std::string::npos);
+
+    // SurfaceFog is the stock fog, line for line, until HK7 puts both on one include.
+    const std::string sceneFlat = squeezed(frag);
+    for (const char* line : {"float viewDistance = length(ubo.cameraPosition.xyz - ",
+                             "float f = viewDistance * fogDensity;",
+                             "float visibility = clamp(exp2(-f * f), 0.0, 1.0);",
+                             "mix(ubo.fogColorAndDensity.rgb, color, visibility);"}) {
+        CHECK_MSG(sceneFlat.find(line) != std::string::npos, std::string("the scene shader's fog has: ") + line);
+        CHECK_MSG(flat.find(line) != std::string::npos, std::string("and SurfaceFog has: ") + line);
+    }
+}
+
 static void testTheShaderAgreesAboutWhereTheSlotLives() {
     // TWO DESCRIPTIONS OF ONE PACKING: kUvSlotShift and kUvSlotMask here,
     // UV_SLOT_SHIFT and UV_SLOT_MASK in shader.frag. Nothing links them.
@@ -1658,6 +1892,157 @@ static void testClampToEdgeSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet() {
     CHECK_MSG(clamped == 1, "the sprite came back clamping");
     CHECK_MSG(own == 1, "and the plain material came back reading its own wraps");
     cleanup();
+}
+
+// The same promise for HK10's flag: a scene that never asked for the bias saves to the bytes it saved before it, one
+// that did says so, and Play and Stop (which go through this text) keep it.
+static void testGroundBiasSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet() {
+    cleanup();
+    entt::registry registry;
+    const auto plainEntity = makeEntity(registry, "Plain");
+    registry.get<MaterialComponent>(plainEntity).transparent = true;
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("GroundBias") == std::string::npos, "no key for a material that asks for no bias");
+
+    const auto decal = makeEntity(registry, "Decal");
+    registry.get<MaterialComponent>(decal).transparent = true;
+    registry.get<MaterialComponent>(decal).groundBias = true;
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"GroundBias\": true") != std::string::npos, "the key for one that does");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int biased = 0;
+    int unbiased = 0;
+    for (auto [e, tag, material] : loaded.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Decal") biased += material.groundBias ? 1 : 0;
+        if (tag.tag == "Plain") unbiased += material.groundBias ? 0 : 1;
+    }
+    CHECK_MSG(biased == 1, "the decal came back biased");
+    CHECK_MSG(unbiased == 1, "and the plain material came back without it");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+    cleanup();
+}
+
+// --- a game's surface shader on a material (HK9 step 2) ----------------------
+
+static void testASurfaceShaderSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet() {
+    cleanup();
+    entt::registry registry;
+    const auto plainEntity = makeEntity(registry, "Plain");
+    (void)plainEntity;
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("Surface") == std::string::npos, "no surface keys for a material that names no shader and sets no number");
+
+    const auto lava = makeEntity(registry, "Lava");
+    {
+        auto& material = registry.get<MaterialComponent>(lava);
+        material.surfaceShaderPath = "assets/shaders/lava.frag.spv";
+        material.surfaceParams = {glm::vec4(1.0f, 2.0f, 3.0f, 4.0f), glm::vec4(-0.5f, 0.0f, 0.25f, 8.0f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)};
+    }
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"SurfaceShader\": \"assets/shaders/lava.frag.spv\"") != std::string::npos, "the shader is named by path");
+    CHECK_MSG(text.find("\"SurfaceParams\"") != std::string::npos, "and the numbers are written");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int lavas = 0;
+    int plains = 0;
+    const std::array<glm::vec4, 3> zero{glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)};
+    for (auto [e, tag, material] : loaded.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Lava") {
+            lavas += material.surfaceShaderPath == "assets/shaders/lava.frag.spv" &&
+                             material.surfaceParams == registry.get<MaterialComponent>(lava).surfaceParams
+                         ? 1
+                         : 0;
+        }
+        if (tag.tag == "Plain") plains += material.surfaceShaderPath.empty() && material.surfaceParams == zero ? 1 : 0;
+    }
+    CHECK_MSG(lavas == 1, "the shader and its twelve numbers came back");
+    CHECK_MSG(plains == 1, "and the plain material came back with neither");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+
+    // Numbers without a shader are still the material's, and are kept.
+    registry.get<MaterialComponent>(lava).surfaceShaderPath.clear();
+    const std::string numbersOnly = SceneSerializer::SerializeToString(registry);
+    CHECK(numbersOnly.find("\"SurfaceShader\"") == std::string::npos);
+    CHECK(numbersOnly.find("\"SurfaceParams\"") != std::string::npos);
+    cleanup();
+}
+
+static void testADrawThatUsesASurfaceShaderCarriesItsTwelveNumbers() {
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Lava");
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.albedoColor = glm::vec4(0.2f, 0.4f, 0.6f, 0.8f);
+    material.roughness = 0.3f;
+    material.emissiveColor = glm::vec3(1.0f);
+    material.emissiveStrength = 2.0f;
+    material.surfaceShaderPath = "assets/shaders/lava.frag.spv";
+    material.surfaceParams = {glm::vec4(1.0f, 2.0f, 3.0f, 4.0f), glm::vec4(5.0f, 6.0f, 7.0f, 8.0f), glm::vec4(9.0f, 10.0f, 11.0f, 12.0f)};
+    const glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 4.0f, 5.0f));
+
+    // A draw that falls back to the stock pipeline (no shader id) writes the stock record, whatever the material names.
+    const PushConstantData stock = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG(stock.albedoColor == material.albedoColor, "the colour, not the params");
+    CHECK(stock.material == glm::vec4(0.3f, material.metallic, material.ao, 0.0f));
+    CHECK(glm::vec3(stock.emissive) == glm::vec3(2.0f));
+
+    const PushConstantData custom = RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u);
+    CHECK_MSG(custom.albedoColor == material.surfaceParams[0], "param 0 where the colour was");
+    CHECK_MSG(custom.material == material.surfaceParams[1], "param 1 where the material factors were");
+    CHECK_MSG(custom.emissive == material.surfaceParams[2], "param 2 where the emission was");
+    CHECK(custom.model == model);
+    CHECK_EQ(custom.flags, stock.flags);
+    CHECK_EQ(custom.probeIndex, stock.probeIndex);
+    CHECK_EQ(custom.skinPaletteBase, stock.skinPaletteBase);
+
+    // An imported surface's colours do not reach a custom shader either: the params win over the section.
+    MeshMaterial section{};
+    section.present = true;
+    section.baseColor = glm::vec4(0.5f);
+    section.alphaCutoff = 0.5f;
+    const PushConstantData onSection = RenderSystem::BuildRecord(registry, entity, model, &section, 7u);
+    CHECK(onSection.albedoColor == material.surfaceParams[0] && onSection.material == material.surfaceParams[1] &&
+          onSection.emissive == material.surfaceParams[2]);
+
+    // Nor does a 2D sprite's packing; its flags stay.
+    material.unlit = true;
+    material.sprite2D.enabled = true;
+    const PushConstantData sprite = RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u);
+    CHECK((sprite.flags & PushConstantData::kSprite2D) != 0);
+    CHECK(sprite.albedoColor == material.surfaceParams[0] && sprite.emissive == material.surfaceParams[2]);
+}
+
+static void testTheSignatureFollowsTheShaderAndItsBlend() {
+    MaterialComponent material{};
+    const auto sign = [&] { return RenderSystem::ResourceSignature(nullptr, &material, 1, 1, true); };
+    const uint64_t plain = sign();
+    material.transparent = true;
+    material.groundBias = true;
+    material.blend = MaterialComponent::BlendMode::Additive;
+    CHECK_MSG(sign() == plain, "without a shader the blend selects nothing the sync resolves, and the signature is what it was");
+
+    material.surfaceShaderPath = "a.spv";
+    const uint64_t named = sign();
+    CHECK_MSG(named != plain, "a named shader is resolved");
+    material.surfaceShaderPath = "b.spv";
+    CHECK_MSG(sign() != named, "and another path again");
+    material.surfaceShaderPath = "a.spv";
+    CHECK(sign() == named);
+    material.blend = MaterialComponent::BlendMode::Premultiplied;
+    CHECK_MSG(sign() != named, "the blend chooses the pipeline");
+    material.blend = MaterialComponent::BlendMode::Additive;
+    material.groundBias = false;
+    CHECK_MSG(sign() != named, "and the bias");
+    material.groundBias = true;
+    material.transparent = false;
+    CHECK_MSG(sign() != named, "and whether it is blended at all");
+    material.transparent = true;
+    material.surfaceParams[0].x = 1.0f;
+    CHECK_MSG(sign() == named, "the numbers are record data: a change of them needs no resolve");
 }
 
 // --- the fourth map, the 2D record and the premultiplied blend -------------
@@ -2376,6 +2761,303 @@ static void testAnOverlayAndA2DSpriteSurviveASaveAndLoad() {
     cleanup();
 }
 
+// HK12: an emissive map is a switch in the record and a picture in the overlay slot. What the draw asks of the material is this function's.
+static void testOnlyALitMaterialWithAMapUsesItAsAnEmissiveMap() {
+    MaterialComponent material;
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 0), "a material that names no map uses none");
+    material.emissiveTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(RenderSystem::UsesEmissiveMap(material, 0), "a lit material with a map does");
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 3u), "a draw made with a game's surface shader owns its pixel, and its overlay slot");
+
+    material.unlit = true;
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 0), "an unlit material adds no emission, so it has no map for one");
+    material.sprite2D.enabled = true;
+    CHECK_MSG(!RenderSystem::UsesEmissiveMap(material, 0), "a sprite ignores it: its overlay slot is the baked light's");
+    material.unlit = false;
+    CHECK_MSG(RenderSystem::UsesEmissiveMap(material, 0), "a sprite block on a lit material draws it lit");
+}
+
+// The switch is one bit of the flags word, set only where the overlay slot holds the map, and nothing else of the record moves.
+static void testAnEmissiveMapIsOneBitOfTheRecord() {
+    CHECK_EQ(PushConstantData::kEmissiveMap, 1 << 28);
+    // Clear of every other use of the word: the eight switches, the UV slot and the 2D light mask.
+    const int32_t switches = PushConstantData::kUnlit | PushConstantData::kSprite2D | PushConstantData::kNormalYDown |
+                             PushConstantData::kPremultiplied | PushConstantData::kVertical2D | PushConstantData::kBakedEye2D |
+                             PushConstantData::kLightAlphaTest2D | PushConstantData::kLightShadows2D;
+    const int32_t everything = PackLightMask(PackUvSlot(switches | PushConstantData::kEmissiveMap, 4095), 0xFF);
+    CHECK_MSG((everything & PushConstantData::kEmissiveMap) != 0 && UnpackUvSlot(everything) == 4095 &&
+                  int(UnpackLightMask(everything)) == 0xFF && (everything & 0xFF) == switches,
+              "the emissive switch, the eight switches, the slot and the mask share the word without touching");
+    CHECK_MSG((PackLightMask(PackUvSlot(switches, 4095), 0xFF) & PushConstantData::kEmissiveMap) == 0, "and none of the others sets it");
+
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Lamp");
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.emissiveColor = glm::vec3(1.0f, 0.5f, 0.25f);
+    material.emissiveStrength = 3.0f;
+    material.emissiveTexturePath = "textures/lamp_glow.png";
+    auto& renderable = registry.emplace<RenderableComponent>(entity);
+    const glm::mat4 model(1.0f);
+
+    // Before the sync has put the map in the overlay slot, the record is the one it always was.
+    const PushConstantData before = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((before.flags & PushConstantData::kEmissiveMap) == 0, "a map the sync has not resolved sets nothing");
+
+    renderable.emissiveMapped = true;
+    PushConstantData mapped = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((mapped.flags & PushConstantData::kEmissiveMap) != 0, "resolved, it sets the switch");
+    CHECK_MSG(glm::vec3(mapped.emissive) == glm::vec3(3.0f, 1.5f, 0.75f), "and the emission in the record is still colour times strength");
+    mapped.flags &= ~PushConstantData::kEmissiveMap;
+    CHECK_MSG(std::memcmp(&mapped, &before, sizeof(mapped)) == 0, "the switch is the only byte it changes");
+
+    // A surface of a mesh with several draws its own maps, and the overlay slot then holds black: the switch there would take the glow away.
+    MeshMaterial section{};
+    section.present = true;
+    section.emissiveColor = glm::vec3(1.0f);
+    section.emissiveStrength = 1.0f;
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, &section).flags & PushConstantData::kEmissiveMap) == 0,
+              "not on a surface of a mesh with several");
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u).flags & PushConstantData::kEmissiveMap) == 0,
+              "nor on a draw made with a game's surface shader");
+}
+
+// The record says the map is there before the shader can read it. The constant says whether shader.frag does, and this holds it to the text of the file,
+// so that the commit that adds the GLSL (batch W6-1) cannot leave the constant behind.
+static void testTheShaderSideOfTheEmissiveMap() {
+    const std::string frag = withoutComments("assets/shaders/shader.frag");
+    const bool declared = frag.find("FLAG_EMISSIVE_MAP") != std::string::npos;
+    CHECK_MSG(declared == PushConstantData::kEmissiveMapSampled, "kEmissiveMapSampled says whether shader.frag samples the map");
+    if (declared) {
+        CHECK_MSG(squeezed(frag).find("const int FLAG_EMISSIVE_MAP = 1 << 28;") != std::string::npos, "and at the same bit");
+    }
+}
+
+// What the inspector does when a map is assigned: a map beside a black emission shows nothing, so the first one turns it white.
+static void testTheFirstMapAssignedTurnsABlackEmissionWhite() {
+    MaterialComponent fresh;
+    fresh.AssignEmissiveMap("a.png");
+    CHECK(fresh.emissiveTexturePath == "a.png");
+    CHECK_MSG(fresh.emissiveColor == glm::vec3(1.0f) && fresh.emissiveStrength == 1.0f, "white at strength one");
+
+    fresh.emissiveColor = glm::vec3(1.0f, 0.0f, 0.0f);
+    fresh.emissiveStrength = 5.0f;
+    fresh.AssignEmissiveMap("b.png");
+    CHECK_MSG(fresh.emissiveTexturePath == "b.png" && fresh.emissiveColor == glm::vec3(1.0f, 0.0f, 0.0f) && fresh.emissiveStrength == 5.0f,
+              "replacing a map keeps what the surface was given since");
+    fresh.AssignEmissiveMap("");
+    CHECK_MSG(fresh.emissiveTexturePath.empty() && fresh.emissiveColor == glm::vec3(1.0f, 0.0f, 0.0f) && fresh.emissiveStrength == 5.0f,
+              "clearing it clears the path alone");
+
+    MaterialComponent authored;
+    authored.emissiveColor = glm::vec3(0.0f, 1.0f, 0.0f);
+    authored.emissiveStrength = 3.0f;
+    authored.AssignEmissiveMap("a.png");
+    CHECK_MSG(authored.emissiveColor == glm::vec3(0.0f, 1.0f, 0.0f) && authored.emissiveStrength == 3.0f, "an emission already chosen is not repainted");
+
+    MaterialComponent off;
+    off.emissiveColor = glm::vec3(0.0f, 1.0f, 0.0f);
+    off.AssignEmissiveMap("a.png");
+    CHECK_MSG(off.emissiveColor == glm::vec3(0.0f, 1.0f, 0.0f) && off.emissiveStrength == 1.0f, "a colour with no strength gets the strength");
+
+    MaterialComponent black;
+    black.emissiveStrength = 2.0f;
+    black.AssignEmissiveMap("a.png");
+    CHECK_MSG(black.emissiveColor == glm::vec3(1.0f) && black.emissiveStrength == 2.0f, "and a black colour with one gets the white");
+}
+
+static void testAnEmissiveMapSurvivesASaveAndLoad() {
+    cleanup();
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Lamp");
+    registry.get<MaterialComponent>(entity).emissiveTexturePath = "assets/textures/uv_grid.png";
+    makeEntity(registry, "Plain");
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    const size_t first = text.find("\"EmissiveTexture\"");
+    CHECK_MSG(first != std::string::npos, "the map was written");
+    CHECK_MSG(text.find("\"EmissiveTexture\"", first + 1) == std::string::npos, "for the material that names one, and no other");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int lamps = 0, plains = 0;
+    for (auto e : loaded.view<TagComponent, MaterialComponent>()) {
+        const auto& m = loaded.get<MaterialComponent>(e);
+        if (loaded.get<TagComponent>(e).tag == "Lamp") lamps += m.emissiveTexturePath == "assets/textures/uv_grid.png" ? 1 : 0;
+        else plains += m.emissiveTexturePath.empty() ? 1 : 0;
+    }
+    CHECK_MSG(lamps == 1 && plains == 1, "and came back, on the one and not the other");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+
+    // A scene that never names one saves to the bytes it saved before there was such a key.
+    registry.get<MaterialComponent>(entity).emissiveTexturePath.clear();
+    CHECK(SceneSerializer::SerializeToString(registry).find("EmissiveTexture") == std::string::npos);
+    cleanup();
+}
+
+// HK11: a soil blend is a switch in the record and five pictures in the five slots. What the draw asks of the material is this function's.
+static void testOnlyALitUnskinnedMaterialWithAWeightMapBlendsSoils() {
+    MaterialComponent material;
+    material.soilBlend.weightMapPath = "textures/weights.png";
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, false), "a block that is off blends nothing");
+    material.soilBlend.enabled = true;
+    CHECK_MSG(RenderSystem::UsesSoilBlend(material, 0, false), "a lit, unskinned surface with a weight map does");
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, true), "a skinned draw does not: its skinJointCount is a joint count");
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 3u, false), "a draw made with a game's surface shader owns its slots");
+    material.unlit = true;
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, false), "an unlit material takes no soils");
+    material.unlit = false;
+    material.soilBlend.weightMapPath.clear();
+    CHECK_MSG(!RenderSystem::UsesSoilBlend(material, 0, false), "and a block that names no weight map is not on yet");
+}
+
+// The switch is bit 29 of the flags word and the scale's float bits are the skinJointCount of a draw that is not skinned.
+static void testASoilBlendIsOneBitOfTheRecordAndItsScale() {
+    CHECK_EQ(PushConstantData::kSoilBlend, 1 << 29);
+    const int32_t switches = PushConstantData::kUnlit | PushConstantData::kSprite2D | PushConstantData::kNormalYDown |
+                             PushConstantData::kPremultiplied | PushConstantData::kVertical2D | PushConstantData::kBakedEye2D |
+                             PushConstantData::kLightAlphaTest2D | PushConstantData::kLightShadows2D;
+    const int32_t everything = PackLightMask(PackUvSlot(switches | PushConstantData::kSoilBlend, 4095), 0xFF);
+    CHECK_MSG((everything & PushConstantData::kSoilBlend) != 0 && UnpackUvSlot(everything) == 4095 && int(UnpackLightMask(everything)) == 0xFF &&
+                  (everything & 0xFF) == switches && (everything & PushConstantData::kEmissiveMap) == 0,
+              "the soil switch shares the word with every other use of it, the emissive switch's bit included");
+
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Ground");
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.soilBlend.enabled = true;
+    material.soilBlend.weightMapPath = "textures/weights.png";
+    material.soilBlend.scale = 24.0f;
+    material.roughness = 0.7f;
+    material.metallic = 0.2f;
+    material.ao = 0.5f;
+    material.alphaCutoff = 0.25f;
+    material.uvSlot = 7;
+    material.albedoColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+    auto& renderable = registry.emplace<RenderableComponent>(entity);
+    const glm::mat4 model(1.0f);
+
+    // Before the sync has put the soils in the slots, the record is the one it always was.
+    const PushConstantData before = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((before.flags & PushConstantData::kSoilBlend) == 0 && before.skinJointCount == 0 && UnpackUvSlot(before.flags) == 7 && before.material.w == 0.25f,
+              "a block the sync has not resolved writes the record it wrote");
+
+    renderable.soilBlended = true;
+    const PushConstantData soil = RenderSystem::BuildRecord(registry, entity, model);
+    CHECK_MSG((soil.flags & PushConstantData::kSoilBlend) != 0, "resolved, it sets the switch");
+    CHECK_MSG(std::bit_cast<float>(soil.skinJointCount) == 24.0f && soil.skinPaletteBase == -1, "the scale rides in skinJointCount, on a draw that is not skinned");
+    CHECK_MSG(UnpackUvSlot(soil.flags) == 0, "the entity's UV transform is not applied to a blended ground");
+    CHECK_MSG(soil.material.x == 0.7f && soil.material.y == 0.2f && soil.material.z == 0.5f, "roughness, metallic and ao are the sliders'");
+    CHECK_MSG(soil.material.w == 0.0f, "and nothing is cut out of a blended ground");
+    CHECK_MSG(glm::vec4(soil.albedoColor) == glm::vec4(0.25f, 0.5f, 0.75f, 1.0f), "the tint still multiplies");
+    PushConstantData rest = soil;
+    rest.flags = before.flags;
+    rest.skinJointCount = before.skinJointCount;
+    rest.material.w = before.material.w;
+    CHECK_MSG(std::memcmp(&rest, &before, sizeof(rest)) == 0, "and those are the only things it changes");
+
+    for (const float bad : {0.0f, -3.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        registry.get<MaterialComponent>(entity).soilBlend.scale = bad;
+        CHECK_MSG(std::bit_cast<float>(RenderSystem::BuildRecord(registry, entity, model).skinJointCount) == 1.0f, "a scale that is no scale draws as 1");
+    }
+    registry.get<MaterialComponent>(entity).soilBlend.scale = 24.0f;
+
+    // A surface of a mesh with several draws its own maps; a surface shader's draw has no soils.
+    MeshMaterial section{};
+    section.present = true;
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, &section).flags & PushConstantData::kSoilBlend) == 0, "not on a surface of a mesh with several");
+    CHECK_MSG((RenderSystem::BuildRecord(registry, entity, model, nullptr, 7u).flags & PushConstantData::kSoilBlend) == 0,
+              "nor on a draw made with a game's surface shader");
+}
+
+// As the emissive map's: the record says the soils are there before the shader can read them, and this holds the constant to the text of the file.
+static void testTheShaderSideOfTheSoilBlend() {
+    const std::string frag = withoutComments("assets/shaders/shader.frag");
+    const bool declared = frag.find("FLAG_SOIL_BLEND") != std::string::npos;
+    CHECK_MSG(declared == PushConstantData::kSoilBlendSampled, "kSoilBlendSampled says whether shader.frag samples the soil blend");
+    if (declared) {
+        CHECK_MSG(squeezed(frag).find("const int FLAG_SOIL_BLEND = 1 << 29;") != std::string::npos, "and at the same bit");
+    }
+}
+
+static void testASoilBlendSurvivesASaveAndLoad() {
+    cleanup();
+    entt::registry registry;
+    const auto entity = makeEntity(registry, "Ground");
+    MaterialComponent::SoilBlend soil;
+    soil.enabled = true;
+    soil.weightMapPath = "assets/textures/uv_grid.png";
+    soil.soilAPath = "assets/textures/floor_tiles.png";
+    soil.soilBPath = "assets/textures/spark.png";
+    soil.soilCPath = "assets/textures/tiles_normal.png";
+    soil.soilDPath = "assets/textures/uv_grid.png";
+    soil.scale = 32.0f;
+    registry.get<MaterialComponent>(entity).soilBlend = soil;
+    const auto off = makeEntity(registry, "Switched off");
+    registry.get<MaterialComponent>(off).soilBlend = soil;
+    registry.get<MaterialComponent>(off).soilBlend.enabled = false;
+    makeEntity(registry, "Plain");
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    size_t blocks = 0;
+    for (size_t at = text.find("\"SoilBlend\""); at != std::string::npos; at = text.find("\"SoilBlend\"", at + 1)) ++blocks;
+    CHECK_MSG(blocks == 2, "written for the two materials that say something about soils, and no other");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    int found = 0;
+    for (auto e : loaded.view<TagComponent, MaterialComponent>()) {
+        const auto& m = loaded.get<MaterialComponent>(e);
+        const std::string& tag = loaded.get<TagComponent>(e).tag;
+        if (tag == "Ground") found += m.soilBlend == soil ? 1 : 0;
+        if (tag == "Switched off") {
+            MaterialComponent::SoilBlend expected = soil;
+            expected.enabled = false;
+            found += m.soilBlend == expected ? 1 : 0;
+        }
+        if (tag == "Plain") found += m.soilBlend == MaterialComponent::SoilBlend{} ? 1 : 0;
+    }
+    CHECK_MSG(found == 3, "every field came back: the block on, the block off with its paths, and no block at all");
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "and saves again to the same text");
+
+    // A scene that never touched one saves to the bytes it saved before there was such a key.
+    registry.get<MaterialComponent>(entity).soilBlend = {};
+    registry.get<MaterialComponent>(off).soilBlend = {};
+    CHECK(SceneSerializer::SerializeToString(registry).find("SoilBlend") == std::string::npos);
+    cleanup();
+}
+
+// HK11, the CPU twin of the soil branch: what the shader mixes, as numbers a person can check.
+static void testTheSoilWeightsAreSharesOfTheirSum() {
+    namespace Soil = Supersonic::SoilBlendMath;
+    const auto near = [](const glm::vec4& a, const glm::vec4& b) { return glm::all(glm::lessThan(glm::abs(a - b), glm::vec4(1e-6f))); };
+    CHECK_MSG(near(Soil::Weights({1.0f, 0.0f, 0.0f, 0.0f}), {1.0f, 0.0f, 0.0f, 0.0f}), "a red texel is soil A alone");
+    CHECK_MSG(near(Soil::Weights({0.0f, 0.0f, 0.0f, 1.0f}), {0.0f, 0.0f, 0.0f, 1.0f}), "and an alpha-only texel soil D");
+    CHECK_MSG(near(Soil::Weights({1.0f, 1.0f, 0.0f, 0.0f}), {0.5f, 0.5f, 0.0f, 0.0f}), "two full channels share evenly");
+    CHECK_MSG(near(Soil::Weights({1.0f, 1.0f, 1.0f, 1.0f}), {0.25f, 0.25f, 0.25f, 0.25f}), "four full channels a quarter each, not one each");
+    CHECK_MSG(near(Soil::Weights({0.25f, 0.0f, 0.0f, 0.25f}), {0.5f, 0.0f, 0.0f, 0.5f}), "weights that sum below one are still a whole ground");
+    CHECK_MSG(near(Soil::Weights({0.6f, 0.2f, 0.0f, 0.0f}), {0.75f, 0.25f, 0.0f, 0.0f}), "and a zero channel takes nothing");
+    CHECK_MSG(near(Soil::Weights(glm::vec4(0.0f)), {1.0f, 0.0f, 0.0f, 0.0f}), "an unpainted texel is soil A");
+    CHECK_MSG(near(Soil::Weights({-1.0f, 1.0f, 0.0f, 0.0f}), {0.0f, 1.0f, 0.0f, 0.0f}), "a negative channel counts as nothing");
+    CHECK_MSG(near(Soil::Weights({-1.0f, -1.0f, 0.0f, 0.0f}), {1.0f, 0.0f, 0.0f, 0.0f}), "and nothing but negatives is soil A");
+
+    const glm::vec4 a(1.0f, 0.0f, 0.0f, 1.0f), b(0.0f, 1.0f, 0.0f, 1.0f), c(0.0f, 0.0f, 1.0f, 1.0f), d(1.0f, 1.0f, 1.0f, 1.0f);
+    CHECK_MSG(near(Soil::Mix({0.5f, 0.25f, 0.25f, 0.0f}, a, b, c, d), {0.5f, 0.25f, 0.25f, 1.0f}), "the albedo is the soils weighted, A by red, B by green, C by blue");
+    CHECK_MSG(near(Soil::Mix({0.0f, 0.0f, 0.0f, 1.0f}, a, b, c, d), d), "and D by alpha");
+    CHECK_MSG(near(Soil::Mix(Soil::Weights({1.0f, 1.0f, 0.0f, 0.0f}), a, b, c, d), {0.5f, 0.5f, 0.0f, 1.0f}), "an even split of red and green soils");
+}
+
+static void testTheSoilCoordinates() {
+    namespace Soil = Supersonic::SoilBlendMath;
+    CHECK_MSG(Soil::WeightUv({0.0f, 1.0f}, {4, 4}) == glm::vec2(0.125f, 0.875f), "the weight map is read half a texel inside, so the far edge is not repeated into it");
+    CHECK_MSG(Soil::WeightUv({0.5f, 0.3f}, {4, 4}) == glm::vec2(0.5f, 0.3f), "and inside it where it is");
+    CHECK_MSG(Soil::WeightUv({-2.0f, 3.0f}, {8, 2}) == glm::vec2(0.0625f, 0.75f), "each axis by its own size");
+    CHECK_MSG(Soil::WeightUv({0.0f, 1.0f}, {1, 1}) == glm::vec2(0.5f, 0.5f), "a one texel map is that texel everywhere");
+    CHECK_MSG(Soil::WeightUv({0.0f, 1.0f}, {0, 0}) == glm::vec2(0.5f, 0.5f), "and a size of nothing is read as one texel, not divided by");
+    CHECK_MSG(Soil::SoilUv({0.25f, 0.5f}, 8.0f) == glm::vec2(2.0f, 4.0f), "a soil repeats scale times across the UV square");
+    CHECK_MSG(Soil::SoilUv({0.25f, 0.5f}, 0.0f) == glm::vec2(0.25f, 0.5f), "a scale of nothing is one");
+    CHECK_MSG(Soil::Scale(3.5f) == 3.5f && Soil::Scale(-1.0f) == 1.0f && Soil::Scale(std::numeric_limits<float>::infinity()) == 1.0f, "as the record's scale is");
+}
+
 static void testAMaterialThatNeverUsedThemWritesNeither() {
     // Omitted at the default, so every scene saved before this saves to the
     // same text - and one saved since, that uses neither, reads as before.
@@ -2447,6 +3129,17 @@ static void runTests() {
     testOnlyABlendedPremultipliedMaterialSaysSo();
     testAnOverlayAndA2DSpriteSurviveASaveAndLoad();
     testAMaterialThatNeverUsedThemWritesNeither();
+    testOnlyALitMaterialWithAMapUsesItAsAnEmissiveMap();
+    testAnEmissiveMapIsOneBitOfTheRecord();
+    testTheShaderSideOfTheEmissiveMap();
+    testTheFirstMapAssignedTurnsABlackEmissionWhite();
+    testAnEmissiveMapSurvivesASaveAndLoad();
+    testOnlyALitUnskinnedMaterialWithAWeightMapBlendsSoils();
+    testASoilBlendIsOneBitOfTheRecordAndItsScale();
+    testTheShaderSideOfTheSoilBlend();
+    testASoilBlendSurvivesASaveAndLoad();
+    testTheSoilWeightsAreSharesOfTheirSum();
+    testTheSoilCoordinates();
     testABlendThisBuildDoesNotKnowMixes();
     testASetDroppedFromTheCacheStillFillsThePool();
     testGivingBackWhatWasNeverTakenChangesNothing();
@@ -2459,12 +3152,20 @@ static void runTests() {
     testAPairNobodyHasWrittenABarrierForIsRefused();
     testTheSameMapsReadBothWaysAreTwoSetsAndBothGo();
     testClampToEdgeSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
+    testGroundBiasSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
+    testASurfaceShaderSurvivesASaveAndLoadAndIsWrittenOnlyWhenSet();
+    testADrawThatUsesASurfaceShaderCarriesItsTwelveNumbers();
+    testTheSignatureFollowsTheShaderAndItsBlend();
     testAnOverrideReplacesOnlyTheSurfaceItNames();
     testTheMapsSurviveTheOverride();
     testAnOverrideThatNamesNothingIsInert();
     testTwoTeamsShareOneModel();
     testOverridesSurviveASaveAndLoad();
     testTheShaderAgreesAboutWhereTheSlotLives();
+    testTheSurfaceInterfaceMatchesTheSceneShader();
+    testTheSceneBlockAndTheUniformStructAgree();
+    testASurfaceShaderTheDriverWouldChokeOnIsRefusedBeforeIt();
+    testTheRegistryRefusesAndRemembersWithoutADevice();
     testAUvTransformSurvivesASaveAndLoad();
     testAMaterialWrittenBeforeThisExistedLoadsUntransformed();
     testTheBlendSurvivesASaveAndLoad();

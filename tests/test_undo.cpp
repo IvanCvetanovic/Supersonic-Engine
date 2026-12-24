@@ -24,6 +24,7 @@
 #include "core/SpriteEvents.hpp"
 #include "core/TweenSystem.hpp"
 
+#include <functional>
 #include <string>
 #include <vector>
 #include <cstring>
@@ -147,6 +148,64 @@ static void testUndoRestoresAFieldEdit() {
         CHECK_NEAR(t.position.z, 3.0f);
     }
     CHECK_MSG(found, "the entity must still exist after the undo");
+}
+
+// The inspector's ground bias checkbox (HK10) is a plain edit in place: the history sees it because the scene text
+// does, and undoing it takes it off again.
+// HK9: a surface shader and its numbers are part of the material's snapshot, so changing them is an ordinary history step.
+static void testUndoPutsBackASurfaceShaderAndItsNumbers() {
+    entt::registry registry;
+    const auto entity = addEntity(registry, "Lava");
+    registry.emplace<MaterialComponent>(entity);
+
+    EditHistory history;
+    history.Reset(registry);
+
+    auto& material = registry.get<MaterialComponent>(entity);
+    material.surfaceShaderPath = "assets/shaders/lava.spv";
+    material.surfaceParams[1].z = 0.5f;
+    CHECK_MSG(history.CommitIfChanged(registry), "naming a shader is an edit");
+    registry.get<MaterialComponent>(entity).surfaceParams[2].w = 3.0f;
+    CHECK_MSG(history.CommitIfChanged(registry), "and so is a number alone");
+
+    const auto lava = [&] {
+        for (auto [e, tag, m] : registry.view<TagComponent, MaterialComponent>().each()) {
+            (void)e;
+            if (tag.tag == "Lava") return m;
+        }
+        return MaterialComponent{};
+    };
+    CHECK(history.Undo(registry));
+    CHECK_MSG(lava().surfaceParams[2].w == 0.0f && lava().surfaceParams[1].z == 0.5f, "undone: the last number only");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(lava().surfaceShaderPath.empty() && lava().surfaceParams[1].z == 0.0f, "undone again: no shader, no numbers");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(lava().surfaceShaderPath == "assets/shaders/lava.spv" && lava().surfaceParams[2].w == 3.0f, "redone: all of it");
+}
+
+static void testUndoTakesTheGroundBiasOffAgain() {
+    entt::registry registry;
+    const auto entity = addEntity(registry, "Decal");
+    registry.emplace<MaterialComponent>(entity).transparent = true;
+
+    EditHistory history;
+    history.Reset(registry);
+
+    registry.get<MaterialComponent>(entity).groundBias = true;
+    CHECK_MSG(history.CommitIfChanged(registry), "ticking the box is an edit");
+    CHECK(history.Undo(registry));
+    int found = 0;
+    for (auto [e, tag, material] : registry.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Decal") found += material.groundBias ? 100 : 1;
+    }
+    CHECK_MSG(found == 1, "undone: the decal is there and has no bias");
+    CHECK(history.Redo(registry));
+    for (auto [e, tag, material] : registry.view<TagComponent, MaterialComponent>().each()) {
+        (void)e;
+        if (tag.tag == "Decal") CHECK_MSG(material.groundBias, "redone: it has it again");
+    }
 }
 
 static void testRedoReappliesTheChange() {
@@ -1274,6 +1333,63 @@ static void testSpriteEventsAndASocketSurviveAnUndoAndPlayStopAndATweenDoesNot()
     check("after Play and Stop");
 }
 
+// HK3: a level of detail survives an undo, a redo and a Play/Stop (all of which serialise the registry), an edit of any of its fields is a step of its own, and the
+// state it resolves to is not one: it is never serialised, so changing it commits nothing.
+static void testALevelOfDetailSurvivesAnUndoAndPlayStopAndItsRuntimeStateIsNotAStep() {
+    entt::registry registry;
+    const auto unit = addEntity(registry, "Unit");
+    {
+        auto& lod = registry.emplace<LodComponent>(unit);
+        lod.hysteresis = 0.2f;
+        lod.levels = {{"mid.gltf", 30.0f, false}, {"far.gltf", 80.0f, true}};
+    }
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when) {
+        const auto* lod = registry.try_get<LodComponent>(find("Unit"));
+        CHECK_MSG(lod != nullptr && lod->hysteresis == 0.2f && lod->levels.size() == 2 && lod->levels[0].filePath == "mid.gltf" && lod->levels[0].distance == 30.0f &&
+                      !lod->levels[0].unskinned && lod->levels[1].filePath == "far.gltf" && lod->levels[1].distance == 80.0f && lod->levels[1].unskinned,
+                  when + ": the levels and the hysteresis survive, in order");
+    };
+    check("before the undo");
+    registry.emplace<LodStateComponent>(find("Unit")).level = 1;
+    CHECK_MSG(!history.CommitIfChanged(registry), "the runtime state is not an edit");
+    CHECK(history.Undo(registry));
+    check("after undo");
+    CHECK(history.Redo(registry));
+    check("after redo");
+
+    const auto edit = [&](const std::function<void(LodComponent&)>& change, const char* what) {
+        auto* lod = registry.try_get<LodComponent>(find("Unit"));
+        CHECK_MSG(lod != nullptr, "there to be edited");
+        if (lod == nullptr) return;
+        change(*lod);
+        CHECK_MSG(history.CommitIfChanged(registry), std::string(what) + " is a step");
+    };
+    edit([](LodComponent& l) { l.levels[0].distance = 40.0f; }, "moving a distance");
+    edit([](LodComponent& l) { l.levels[1].unskinned = false; }, "turning unskinned off");
+    edit([](LodComponent& l) { l.hysteresis = 0.3f; }, "the hysteresis");
+    edit([](LodComponent& l) { l.levels.pop_back(); }, "removing a level");
+    for (int i = 0; i < 4; ++i) CHECK(history.Undo(registry));
+    check("after undoing all four edits");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    if (auto* playing = registry.try_get<LodComponent>(find("Unit"))) playing->levels.clear();
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop");
+}
+
 // S13: a world-space label and a HUD image with a path are unchanged by an undo, a redo and a Play/Stop (all of which work by serialising the registry; CONTRIBUTING.md names this
 // failure).
 static void testUiComponentsSurviveUndoAndPlayStop() {
@@ -1720,6 +1836,8 @@ static void runTests() {
     testUndoRestoresAValueToTheBitAndSeesASmallEdit();
     testUndoRemovesACreatedEntity();
     testUndoRestoresAFieldEdit();
+    testUndoTakesTheGroundBiasOffAgain();
+    testUndoPutsBackASurfaceShaderAndItsNumbers();
     testRedoReappliesTheChange();
     testNewEditDiscardsTheRedoBranch();
     testSeveralStepsUnwindInOrder();
@@ -1733,6 +1851,7 @@ static void runTests() {
     testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop();
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
     testSpriteEventsAndASocketSurviveAnUndoAndPlayStopAndATweenDoesNot();
+    testALevelOfDetailSurvivesAnUndoAndPlayStopAndItsRuntimeStateIsNotAStep();
     // S13.
     testUiComponentsSurviveUndoAndPlayStop();
     // S15.
@@ -1748,4 +1867,5 @@ static void runTests() {
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
 // (S19 step 3: the tag's case adds ten checks, 553 to 563; step 4: the globals' case adds thirteen, 563 to 576; S25: the heightfield source's case adds nineteen, 576 to 595; nothing here depends on the machine; HK5 step 1 adds thirteen, 595 to 608)
-TEST_MAIN("test_undo", 621)
+// (Wave 6 integration: the frame lane counted 621 on its own tree and the gather lane 632, so the two together are 595 + 26 + 37 = 658.)
+TEST_MAIN("test_undo", 658)

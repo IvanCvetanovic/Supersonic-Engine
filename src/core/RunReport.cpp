@@ -121,6 +121,19 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"UI uploads waiting", &Stats::uiUploadsPending},
         // HK6: the depth prepass's draws, zero in a frame that asked for no scene depth.
         {"Depth prepass draws", &Stats::depthPrepassDraws},
+        // And the skinned models left out of the joint palette (HK1), which draw in the bind pose. After the others for the same
+        // reason, and printed only when a frame had one.
+        {"Skinned dropped", &Stats::skinnedDropped},
+        // Levels of detail (HK3), last, and only in a scene with levels: what was drawn at each level, and every drawable's triangles.
+        {"LOD 0 drawn", &Stats::lodDrawn0},
+        {"LOD 1 drawn", &Stats::lodDrawn1},
+        {"LOD 2 drawn", &Stats::lodDrawn2},
+        {"LOD 3+ drawn", &Stats::lodDrawnFar},
+        {"Triangles drawn", &Stats::lodTriangles},
+        // And the draws whose own surface shader could not be built (HK9), last again.
+        {"Surface shader fallbacks", &Stats::surfaceFallbacks},
+        // And the particle pass's draws when it took more than one (HK14), last again.
+        {"Particle runs", &Stats::particleRuns},
     };
 
     std::ostringstream out = makeStream();

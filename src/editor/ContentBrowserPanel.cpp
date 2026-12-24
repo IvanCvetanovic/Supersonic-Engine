@@ -39,6 +39,7 @@ const char* dragPayloadFor(const std::filesystem::path& path) {
     if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") return "SUPERSONIC_AUDIO";
     if (ext == ".material")                               return "SUPERSONIC_MATERIAL";
     if (ext == ".prefab")                                 return "SUPERSONIC_PREFAB";
+    if (ext == ".spv")                                    return "SUPERSONIC_SHADER";
     if (ext == ".scene")                                  return "SUPERSONIC_SCENE";
     // A raw little-endian 16-bit heightmap (S25). A grayscale PNG heightmap is a texture to the browser and carries SUPERSONIC_TEXTURE; the heightfield
     // collider's Source row accepts both.

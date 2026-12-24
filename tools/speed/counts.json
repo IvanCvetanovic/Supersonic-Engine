@@ -237,6 +237,38 @@
           "Depth prepass draws": {
             "median": 0,
             "worst": 0
+          },
+          "Skinned dropped": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 0 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 1 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 2 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 3+ drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Triangles drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Surface shader fallbacks": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle runs": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -378,6 +410,38 @@
             "worst": 0
           },
           "Depth prepass draws": {
+            "median": 0,
+            "worst": 0
+          },
+          "Skinned dropped": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 0 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 1 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 2 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 3+ drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Triangles drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Surface shader fallbacks": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle runs": {
             "median": 0,
             "worst": 0
           }
@@ -523,6 +587,38 @@
           "Depth prepass draws": {
             "median": 0,
             "worst": 0
+          },
+          "Skinned dropped": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 0 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 1 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 2 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 3+ drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Triangles drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Surface shader fallbacks": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle runs": {
+            "median": 0,
+            "worst": 0
           }
         },
         "sim": {
@@ -664,6 +760,38 @@
             "worst": 0
           },
           "Depth prepass draws": {
+            "median": 0,
+            "worst": 0
+          },
+          "Skinned dropped": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 0 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 1 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 2 drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "LOD 3+ drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Triangles drawn": {
+            "median": 0,
+            "worst": 0
+          },
+          "Surface shader fallbacks": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle runs": {
             "median": 0,
             "worst": 0
           }

@@ -564,6 +564,12 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     emitter.prewarm = true;
     emitter.playOnAwake = false;
     emitter.bursts = {kLoadedBurstA, kLoadedBurstB};
+    emitter.texturePath = "assets/textures/uv_grid.png";
+    emitter.atlasColumns = 8;
+    emitter.atlasRows = 4;
+    emitter.frameOverLife = true;
+    emitter.blend = MaterialComponent::BlendMode::Additive;
+    emitter.unlit = true;
 
     // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
     registry.emplace<InactiveComponent>(entity);
@@ -5141,6 +5147,64 @@ static void testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers() {
     }
 }
 
+// What a particle looks like (HK14): written only when it differs, one key at a time, and read back into that one field.
+static void testEveryParticleLookKeyIsWrittenAloneAndOnlyWhenItDiffers() {
+    struct Case {
+        const char* key;
+        void (*set)(ParticleEmitterComponent&);
+    };
+    const Case cases[] = {
+        {"\"TexturePath\": \"a/spark.png\"", [](ParticleEmitterComponent& e) { e.texturePath = "a/spark.png"; }},
+        {"\"AtlasColumns\": 4", [](ParticleEmitterComponent& e) { e.atlasColumns = 4; }},
+        {"\"AtlasRows\": 2", [](ParticleEmitterComponent& e) { e.atlasRows = 2; }},
+        {"\"FrameOverLife\": true", [](ParticleEmitterComponent& e) { e.frameOverLife = true; }},
+        {"\"Blend\": \"Additive\"", [](ParticleEmitterComponent& e) { e.blend = MaterialComponent::BlendMode::Additive; }},
+        {"\"Blend\": \"Premultiplied\"", [](ParticleEmitterComponent& e) { e.blend = MaterialComponent::BlendMode::Premultiplied; }},
+        {"\"Unlit\": true", [](ParticleEmitterComponent& e) { e.unlit = true; }},
+    };
+    const char* const allKeys[] = {"\"TexturePath\"", "\"AtlasColumns\"", "\"AtlasRows\"", "\"FrameOverLife\"", "\"Blend\"", "\"Unlit\""};
+    for (const Case& c : cases) {
+        entt::registry registry;
+        const auto entity = registry.create();
+        c.set(registry.emplace<ParticleEmitterComponent>(entity));
+        const std::string block = emitterBlockOf(registry, entity);
+        CHECK_MSG(block.find(c.key) != std::string::npos, std::string("written when it differs: ") + c.key);
+        int keysSeen = 0;
+        for (const char* key : allKeys) keysSeen += block.find(key) != std::string::npos ? 1 : 0;
+        CHECK_MSG(keysSeen == 1, std::string("and no other look key beside it: ") + c.key);
+        CHECK_MSG(block.find(",\n    },") == std::string::npos && block.find("\n\n") == std::string::npos &&
+                      block.rfind("\n    },\n") == block.size() - 8,
+                  std::string("with no stray comma or blank line: ") + c.key);
+
+        entt::registry loaded;
+        const auto into = loaded.create();
+        Json::Value node;
+        std::string error;
+        CHECK_MSG(Json::Parse("{" + block.substr(0, block.size() - 2) + "}", node, error), "the block parses: " + error);
+        ComponentCodec::Read(loaded, into, node);
+        entt::registry expected;
+        const auto other = expected.create();
+        c.set(expected.emplace<ParticleEmitterComponent>(other));
+        const auto& a = loaded.get<ParticleEmitterComponent>(into);
+        const auto& b = expected.get<ParticleEmitterComponent>(other);
+        CHECK_MSG(a.texturePath == b.texturePath && a.atlasColumns == b.atlasColumns && a.atlasRows == b.atlasRows && a.frameOverLife == b.frameOverLife && a.blend == b.blend && a.unlit == b.unlit &&
+                      a.seed == 0u && a.shape == EmitterShape::Point,
+                  std::string("reads back: ") + c.key);
+    }
+    // A path with a quote or a backslash is escaped, not broken.
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<ParticleEmitterComponent>(entity).texturePath = "a\\b\"c.png";
+    Json::Value node;
+    std::string error;
+    const std::string block = emitterBlockOf(registry, entity);
+    CHECK_MSG(Json::Parse("{" + block.substr(0, block.size() - 2) + "}", node, error), "the block parses: " + error);
+    entt::registry loaded;
+    const auto into = loaded.create();
+    ComponentCodec::Read(loaded, into, node);
+    CHECK_MSG(loaded.get<ParticleEmitterComponent>(into).texturePath == "a\\b\"c.png", loaded.get<ParticleEmitterComponent>(into).texturePath);
+}
+
 static void testAnEmittersFullSetOfKeysRoundTripsThroughAScene() {
     entt::registry source;
     const auto entity = makeFullyLoadedEntity(source);
@@ -5157,7 +5221,9 @@ static void testAnEmittersFullSetOfKeysRoundTripsThroughAScene() {
                       emitter.shapeShell && emitter.coneAngle == 33.0f && emitter.direction == EmitterDirection::Spread &&
                       emitter.directionAxis == glm::vec3(1.0f, 0.0f, 0.0f) && emitter.speedMin == 0.5f && emitter.speedMax == 4.5f &&
                       emitter.duration == 3.5f && !emitter.loop && emitter.prewarm && !emitter.playOnAwake && emitter.bursts.size() == 2 &&
-                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB,
+                      emitter.bursts[0] == kLoadedBurstA && emitter.bursts[1] == kLoadedBurstB && emitter.texturePath == "assets/textures/uv_grid.png" &&
+                      emitter.atlasColumns == 8u && emitter.atlasRows == 4u && emitter.frameOverLife &&
+                      emitter.blend == MaterialComponent::BlendMode::Additive && emitter.unlit,
                   "every key of a fully set emitter comes back");
         CHECK_MSG(emitter.playState == EmitterPlayState::Idle && emitter.systemTime == 0.0f && emitter.pendingBurst == 0 && emitter.spawnCount == 0,
                   "and the runtime state is a fresh one");
@@ -5544,6 +5610,101 @@ static void testAHandEditedGlobalsBlockLoadsWhatItCanAndSaysWhatItSkipped() {
     CHECK_MSG(GlobalState::Of(oddInside).Empty(), "and neither are Floats or Strings that are not objects");
 }
 
+// HK3: a LodComponent with levels is written and read back field for field, and nothing else about the file changes: an entity without one, and one with an empty
+// list, save the very same bytes. The runtime state it resolves to (LodStateComponent) is never in a file.
+static void testALevelOfDetailSurvivesASaveAndALoadAndASceneWithNoneSavesTheSameBytes() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity).tag = "Unit";
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshComponent>(entity, "Cube", "assets/models/unit.gltf", 0u, 0u);
+    const std::string without = SceneSerializer::SerializeToString(registry);
+    CHECK(without.find("Lod") == std::string::npos);
+
+    registry.emplace<LodComponent>(entity);
+    CHECK_MSG(SceneSerializer::SerializeToString(registry) == without, "a level of detail with no levels is not written: the same bytes");
+
+    auto& lod = registry.get<LodComponent>(entity);
+    lod.levels = {{"assets/models/unit_mid.gltf", 30.0f, false}, {"assets/models/unit_far.gltf", 80.5f, true}};
+    auto& state = registry.emplace<LodStateComponent>(entity);
+    state.levels = {{30.0f, 5u, false}};
+    state.level = 1;
+    state.signature = 1234;
+    const std::string with = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(with.find("\"Lod\"") != std::string::npos, "the component is written");
+    CHECK_MSG(with.find("Hysteresis") == std::string::npos, "the default hysteresis is not written");
+    CHECK_MSG(with.find("Unskinned") != std::string::npos && with.find("Unskinned", with.find("Unskinned") + 1) == std::string::npos,
+              "Unskinned is written only for the level that says it");
+    CHECK_MSG(with.find("signature") == std::string::npos && with.find("LodState") == std::string::npos, "the runtime state is not in the file");
+
+    const std::string path = "test_lod_tmp.scene";
+    const auto loadBack = [&](entt::registry& out) {
+        CHECK(SceneSerializer::Serialize(registry, path).ok);
+        const auto loaded = SceneSerializer::Deserialize(out, path);
+        CHECK_MSG(loaded.ok, loaded.message);
+    };
+    const auto first = [](entt::registry& in) {
+        entt::entity found = entt::null;
+        in.view<MeshComponent>().each([&](entt::entity e, const MeshComponent&) { found = e; });
+        return found;
+    };
+
+    {
+        entt::registry loaded;
+        loadBack(loaded);
+        const entt::entity e = first(loaded);
+        const auto* read = e == entt::null ? nullptr : loaded.try_get<LodComponent>(e);
+        CHECK_MSG(read != nullptr && read->levels.size() == 2, "both levels are read back");
+        if (read != nullptr && read->levels.size() == 2) {
+            CHECK(read->levels[0].filePath == "assets/models/unit_mid.gltf" && read->levels[0].distance == 30.0f && !read->levels[0].unskinned);
+            CHECK(read->levels[1].filePath == "assets/models/unit_far.gltf" && read->levels[1].distance == 80.5f && read->levels[1].unskinned);
+            CHECK_EQ(read->hysteresis, 0.1f);
+        }
+        CHECK_MSG(e != entt::null && loaded.try_get<LodStateComponent>(e) == nullptr, "no runtime state is made by a load");
+    }
+
+    // A hysteresis the author chose is written, and read back.
+    lod.hysteresis = 0.25f;
+    lod.levels[0].distance = 0.0f;
+    {
+        entt::registry loaded;
+        loadBack(loaded);
+        const auto* read = loaded.try_get<LodComponent>(first(loaded));
+        CHECK_MSG(read != nullptr && read->hysteresis == 0.25f && read->levels.size() == 2 && read->levels[0].distance == 0.0f, "the hysteresis and a distance of zero");
+    }
+
+    // A hand-edited block: what cannot be read is no level of detail, and a bad number is made a usable one.
+    struct Shape {
+        const char* json;
+        size_t levels;
+        float firstDistance;
+        float hysteresis;
+    };
+    const Shape shapes[] = {
+        {"7", 0, 0.0f, 0.0f},
+        {"{}", 0, 0.0f, 0.0f},
+        {"{\"Levels\": 3}", 0, 0.0f, 0.0f},
+        {"{\"Levels\": [4, \"x\"]}", 0, 0.0f, 0.0f},
+        {"{\"Levels\": [{\"Mesh\": \"a.gltf\", \"Distance\": -5}], \"Hysteresis\": 7}", 1, 0.0f, 0.99f},
+        {"{\"Levels\": [{\"Mesh\": \"a.gltf\", \"Distance\": 1e999}], \"Hysteresis\": -1}", 1, std::numeric_limits<float>::max(), 0.0f},
+        {"{\"Levels\": [{\"Distance\": 12}], \"Hysteresis\": \"x\"}", 1, 12.0f, 0.1f},
+    };
+    for (const Shape& shape : shapes) {
+        std::ofstream(path) << "{\"Version\": 2, \"Entities\": [{\"Tag\": \"U\", \"Mesh\": {\"Primitive\": \"Cube\"}, \"Lod\": " << shape.json << "}]}";
+        entt::registry loaded;
+        const auto result = SceneSerializer::Deserialize(loaded, path);
+        CHECK_MSG(result.ok, std::string(shape.json) + ": " + result.message);
+        const entt::entity e = first(loaded);
+        const auto* read = e == entt::null ? nullptr : loaded.try_get<LodComponent>(e);
+        CHECK_MSG((read == nullptr ? size_t{0} : read->levels.size()) == shape.levels, std::string(shape.json) + " reads " + std::to_string(shape.levels) + " level(s)");
+        if (read != nullptr && !read->levels.empty()) {
+            CHECK_MSG(read->levels[0].distance == shape.firstDistance, std::string(shape.json) + " reads distance " + std::to_string(read->levels[0].distance));
+            CHECK_MSG(read->hysteresis == shape.hysteresis, std::string(shape.json) + " reads hysteresis " + std::to_string(read->hysteresis));
+        }
+    }
+    std::remove(path.c_str());
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -5644,6 +5805,7 @@ static void runTests() {
     // X6.
     testAnEmitterThatUsesNoX6KeyIsSavedAsItAlwaysWas();
     testEveryX6KeyIsWrittenAloneAndOnlyWhenItDiffers();
+    testEveryParticleLookKeyIsWrittenAloneAndOnlyWhenItDiffers();
     testAnEmittersFullSetOfKeysRoundTripsThroughAScene();
     testAnEmitterFromAnOlderOrNewerSceneLoadsAsWellAsItCan();
     testABurstsCountAndCyclesNeverWrapAroundTheWrongWay();
@@ -5654,10 +5816,13 @@ static void runTests() {
     testTheGlobalsBlockIsInASnapshotAndNowhereElseAndOnlyWhenThereAreAny();
     testASnapshotPutsTheGlobalsBackToTheBitAndABlocklessOneEmptiesTheStore();
     testAHandEditedGlobalsBlockLoadsWhatItCanAndSaysWhatItSkipped();
+    // HK3.
+    testALevelOfDetailSurvivesASaveAndALoadAndASceneWithNoneSavesTheSameBytes();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
 // (S19 step 3: the tag's case and one check in the prefab round trip, 1446 to 1473; step 4: the globals block's three cases, 1473 to 1510; step 6: the empty and non-object blocks that make no store, three checks, 1513.)
 // (Wave 4 integration: S20 steps 1 to 3 added 14 checks to the 1446 the base counted and S19 added 67, so the two together are 1446 + 14 + 67 = 1527, measured on the merged tree.)
 // (HK5 step 1: the shadow settings' case adds fourteen, 1527 to 1541.)
-TEST_MAIN("test_serialize", 1560)
+// (Wave 6 integration: the frame lane counted 1560 on its own tree and the gather lane 1600, so the two together are 1527 + 33 + 73 = 1633.)
+TEST_MAIN("test_serialize", 1633)

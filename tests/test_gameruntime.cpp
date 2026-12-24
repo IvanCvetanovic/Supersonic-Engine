@@ -3340,6 +3340,38 @@ static void testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens()
     CHECK_NEAR(reach(200.0f, std::numeric_limits<float>::quiet_NaN()), 200.0f);
 }
 
+static void testTheSkinPaletteBudgetIsReadClampedAndWrittenOnlyWhenNotTheDefault() {
+    // HK1. The default holds a crowd; a number in the manifest replaces it, the device clamps it, and a manifest that states nothing (every one
+    // written before) is the text it always was.
+    GameManifest plain;
+    CHECK_EQ(plain.skinPaletteMatrices, 8192u);
+    plain.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(plain).find("SkinPaletteMatrices") == std::string::npos, "the default is not written");
+
+    GameManifest asking = plain;
+    asking.skinPaletteMatrices = 2048;
+    const std::string text = GameRuntime::Serialize(asking);
+    CHECK_MSG(text.find("\"SkinPaletteMatrices\": 2048") != std::string::npos, "and another number is");
+    CHECK_EQ(GameRuntime::Parse(text).skinPaletteMatrices, 2048u);
+    CHECK_EQ(GameRuntime::Parse(GameRuntime::Serialize(plain)).skinPaletteMatrices, 8192u);
+    CHECK_EQ(GameRuntime::Parse(R"({"Game": true, "SkinPaletteMatrices": 0})").skinPaletteMatrices, 8192u);
+    CHECK_EQ(GameRuntime::Parse(R"({"Game": true, "SkinPaletteMatrices": -5})").skinPaletteMatrices, 8192u);
+    CHECK_EQ(GameRuntime::Parse(R"({"Game": true, "SkinPaletteMatrices": "many"})").skinPaletteMatrices, 8192u);
+    CHECK_EQ(GameRuntime::Parse(R"({"Game": true, "SkinPaletteMatrices": 1e12})").skinPaletteMatrices, 0xFFFFFFFFu);
+
+    const uint64_t big = 128ull * 1024 * 1024;   // the smallest maxStorageBufferRange Vulkan allows: 2,097,152 matrices
+    const struct { uint32_t asked; uint64_t range; uint32_t got; bool clamped; } table[] = {
+        {0u, big, 8192u, false},          {1024u, big, 1024u, false},          {5000u, big, 5000u, false},
+        {1u, big, 1024u, true},           {1023u, big, 1024u, true},           {0xFFFFFFFFu, big, 2097152u, true},
+        {8192u, 64ull * 2000, 2000u, true}, {2000u, 64ull * 2000, 2000u, false}, {8192u, 64ull * 2000 + 63, 2000u, true},
+    };
+    for (const auto& row : table) {
+        const SkinPalette::Capacity got = SkinPalette::Resolve(row.asked, row.range);
+        CHECK_EQ(got.matrices, row.got);
+        CHECK_MSG((got.clamped != nullptr) == row.clamped, "and the clamp is said exactly when it happens");
+    }
+}
+
 static void testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText() {
     // GameManifest::gpuTimers and debugLabels, appended last: a game that never heard of them gets neither a query pool nor a
     // new instance extension (the second reaches a shipped phone build's instance creation, which is why it is opt-in), and the
@@ -4670,6 +4702,7 @@ static void runTests() {
 
     testTheInputMapKeyIsReadAndWrittenOnlyWhenSet();
     testTheScriptPluginKeyIsReadForAGameAndWrittenOnlyWhenSet();
+    testTheSkinPaletteBudgetIsReadClampedAndWrittenOnlyWhenNotTheDefault();
 
     testAPackagedFolderOutranksEverything();
     testARunFromTheEnginesRootIsLeftAsItWas();

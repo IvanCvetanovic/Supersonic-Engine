@@ -29,7 +29,15 @@ namespace Supersonic {
     X(MaterialComponent, ormTexturePath, MaterialComponent, ormTexturePath, Texture, Standard, Data)                  \
     X(MaterialComponent, overlayTexturePath, MaterialComponent, overlayTexturePath, Texture, Bulk, Color)             \
     X(MaterialComponent, glossTexturePath, MaterialComponent, glossTexturePath, Texture, Standard, Data)              \
+    X(MaterialComponent, emissiveTexturePath, MaterialComponent, emissiveTexturePath, Texture, Standard, Color)       \
+    X(MaterialComponent, soilBlend.weightMapPath, SoilBlend, weightMapPath, Texture, Standard, Data)                  \
+    X(MaterialComponent, soilBlend.soilAPath, SoilBlend, soilAPath, Texture, Standard, Color)                         \
+    X(MaterialComponent, soilBlend.soilBPath, SoilBlend, soilBPath, Texture, Standard, Color)                         \
+    X(MaterialComponent, soilBlend.soilCPath, SoilBlend, soilCPath, Texture, Standard, Color)                         \
+    X(MaterialComponent, soilBlend.soilDPath, SoilBlend, soilDPath, Texture, Standard, Color)                         \
     X(MaterialComponent, materialPath, MaterialComponent, materialPath, Material, Standard, None)                     \
+    X(MaterialComponent, surfaceShaderPath, MaterialComponent, surfaceShaderPath, SurfaceShader, Standard, None)     \
+    X(ParticleEmitterComponent, texturePath, ParticleEmitterComponent, texturePath, Texture, Standard, Color)         \
     X(ConvexHullColliderComponent, sourcePath, ConvexHullColliderComponent, sourcePath, Hull, Standard, None)         \
     X(HeightfieldColliderComponent, sourcePath, HeightfieldColliderComponent, sourcePath, Heightmap, Standard, None)  \
     X(AudioSourceComponent, soundFile, AudioSourceComponent, soundFile, Audio, Standard, None)                        \
@@ -62,6 +70,8 @@ constexpr AssetRefRow kRows[] = {
     {#Comp, #expr, #DeclStruct, #declField, AssetKind::kind, AssetTier::tier, TextureSpace::space, false, true},
     SUPERSONIC_ASSET_CONTEXT_ROWS(SUPERSONIC_ROW)
 #undef SUPERSONIC_ROW
+    // A level of detail's meshes (HK3): a LIST, which no macro row can name, so the two visits below walk it themselves.
+    {"LodComponent", "levels[].filePath", "LodLevel", "filePath", AssetKind::Mesh, AssetTier::Standard, TextureSpace::None, false, false},
     // The clips a cue names. Read out of the cue file, so nothing here declares them and nothing may rewrite them: the cue's author moves a clip.
     {"AudioSourceComponent", "cue->clips", "", "", AssetKind::Audio, AssetTier::Standard, TextureSpace::None, true, false},
 };
@@ -94,6 +104,7 @@ const char* AssetKindName(AssetKind kind) {
         case AssetKind::Audio: return "Audio";
         case AssetKind::SoundCue: return "SoundCue";
         case AssetKind::Environment: return "Environment";
+        case AssetKind::SurfaceShader: return "SurfaceShader";
     }
     return "?";
 }
@@ -128,6 +139,16 @@ void ForEach(entt::registry& registry, const std::function<void(const AssetRef&)
     }
     SUPERSONIC_ASSET_CONTEXT_ROWS(SUPERSONIC_VISIT)
 #undef SUPERSONIC_VISIT
+
+    // The list row: every level of every LodComponent.
+    const AssetRefRow& lodRow = kRows[index++];
+    if (wants(lodRow, options)) {
+        for (auto [entity, lod] : registry.view<LodComponent>().each()) {
+            for (const LodLevel& level : lod.levels) {
+                if (!level.filePath.empty()) fn(AssetRef{lodRow, entity, level.filePath});
+            }
+        }
+    }
 
     // The derived row: each cue source's cue file names the clips it plays, so those are watched and fetched too.
     const AssetRefRow& clipsRow = kRows[index++];
@@ -168,6 +189,14 @@ void ForEachMutable(entt::registry& registry, const std::function<void(AssetRefE
     }
     SUPERSONIC_ASSET_CONTEXT_ROWS(SUPERSONIC_VISIT)
 #undef SUPERSONIC_VISIT
+    const AssetRefRow& lodRow = kRows[index++];
+    for (auto [entity, lod] : registry.view<LodComponent>().each()) {
+        for (LodLevel& level : lod.levels) {
+            if (level.filePath.empty()) continue;
+            AssetRefEdit edit{lodRow, entity, level.filePath};
+            fn(edit);
+        }
+    }
     // The derived row has no visit here: it is read out of an asset this does not own.
 }
 

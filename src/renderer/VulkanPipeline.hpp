@@ -110,9 +110,14 @@ struct UniformBufferObject {
     alignas(16) glm::vec4 environmentParams{0.0f, 1.0f, 0.0f, 0.0f};
 
     // Height fog (HK7): x = the base height, y = the falloff; z and w are spare and zero. A falloff of 0 is no layer (renderer/FogHeight.hpp).
-    // Appended at the END, so every member above keeps the offset the committed shaders declare: they read a prefix of this block and take no
-    // notice of a longer tail. scene_ubo.glsl names it `fogHeight` when the shader batch that reads it lands (W6-1).
+    // Appended after every member the committed shaders declare, so each keeps its offset: they read a prefix of this block and take no notice of a
+    // longer tail. scene_ubo.glsl names it `fogHeight` when the shader batch that reads it lands (W6-1), and declares it before the clock below.
     alignas(16) glm::vec4 fogHeight{0.0f};
+
+    // The time a game's surface shader reads (HK9, core/SurfaceClock.hpp): x = world seconds, y = real seconds, both
+    // wrapped at 4096; z and w unused. At the END, after the mist, so no member an existing shader reads has moved; scene_ubo.glsl
+    // declares it with the Wave 6 shader batch, after `fogHeight`, and until then no shader reads it.
+    alignas(16) glm::vec4 surfaceClock{0.0f};
 
     // The light array USED to live here, a fixed eight of them. It is a storage
     // buffer now (set 0, binding 5) so a scene may hold as many as it likes,
@@ -238,6 +243,18 @@ struct PushConstantData {
     // own shadows (Sprite2DLight::lightShadows, scene binding 13). The last of
     // the low byte's switches.
     static constexpr int32_t kLightShadows2D = 1 << 7;
+
+    // A lit surface whose overlay slot holds its emissive map (HK12): the record's emission is multiplied by that texel. Bits 28 to 30 are the first
+    // above the light mask (core/Components.hpp); HK11 takes 29 and 30. The record says so before the shader can read it: kEmissiveMapSampled says
+    // whether shader.frag samples the map yet, and test_materials holds it to the file, so the commit that adds the GLSL has to change it too.
+    static constexpr int32_t kEmissiveMap = 1 << 28;
+    static constexpr bool kEmissiveMapSampled = false;
+
+    // A lit surface whose five map slots hold a soil blend (HK11): binding 0 the weight map, 1 to 4 the soils, and `skinJointCount` the soil scale as a
+    // float's bits (a draw that is skinned never blends soils, so the field is free, as it is for kBakedEye2D). HK11's optional detail map would take 30.
+    // Like the emissive switch above, the record says it only when the shader reads it: kSoilBlendSampled, which test_materials holds to shader.frag.
+    static constexpr int32_t kSoilBlend = 1 << 29;
+    static constexpr bool kSoilBlendSampled = false;
 
     // The low byte is switches; the twelve bits above it are a UV transform
     // slot. The packing itself, and the reasons for its shape, are in

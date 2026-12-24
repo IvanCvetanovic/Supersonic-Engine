@@ -9,11 +9,14 @@
 #include "core/Components.hpp"
 #include "renderer/VulkanDevice.hpp"
 #include "renderer/VulkanPipeline.hpp"
+#include "renderer/ScenePipelines.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/TextureRegistry.hpp"
 #include "renderer/Frustum.hpp"
 
 namespace Supersonic {
+
+class AnimationLibrary;
 
 class RenderSystem {
 public:
@@ -56,6 +59,19 @@ public:
 
         // Joint matrices uploaded this frame, across every skinned entity.
         uint32_t skinnedMatrices{0};
+
+        // Skinned entities the joint palette had no room for (HK1). They draw in
+        // the bind pose, which on screen is a unit that stands frozen. Zero unless
+        // the crowd is larger than the palette (GameManifest::skinPaletteMatrices).
+        uint32_t skinnedDropped{0};
+
+        // Levels of detail (HK3): the units with levels that the camera pass drew, by the level drawn, and the triangles of EVERY
+        // drawable it drew, so that what the levels save can be read. All zero, and no [Counts] row, in a scene with no levels.
+        uint32_t lodDrawn0{0};
+        uint32_t lodDrawn1{0};
+        uint32_t lodDrawn2{0};
+        uint32_t lodDrawnFar{0};    // level 3 and beyond
+        uint32_t lodTriangles{0};
 
         // Depth passes that were not recorded because their shadow map would
         // have come out identical. Out of shadowPasses.
@@ -122,6 +138,14 @@ public:
         uint32_t uiUploadsRecorded{0};
         uint32_t uiUploadBytes{0};
         uint32_t uiUploadsPending{0};
+
+        // Draws whose material names a surface shader (HK9) that was not built, which the stock shader drew. LAST but one for the
+        // row order of [Counts], where it is printed only when a frame had one.
+        uint32_t surfaceFallbacks{0};
+
+        // The draws the particle pass needed when it needed MORE THAN ONE (HK14: a run per change of texture, blend or lighting in the sorted list); 0 when the
+        // particles were one draw or there were none, so that a scene of plain emitters prints no row and counts.json keeps its values. LAST, as above.
+        uint32_t particleRuns{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for
@@ -165,14 +189,8 @@ public:
     // pass has already run.
     static void Render(
         entt::registry& registry,
-        VulkanPipeline& pipeline,
-        VulkanPipeline& transparentPipeline,
-        // The blended pipeline that adds rather than mixes, for materials
-        // whose blend is Additive. Bound per run - see BlendRun.
-        VulkanPipeline& additivePipeline,
-        // And the one that composites a colour already multiplied by its
-        // alpha, for materials whose blend is Premultiplied.
-        VulkanPipeline& premultipliedPipeline,
+        // The opaque pipeline and the blended ones, one per blend equation and bound per run (see BlendRun).
+        const ScenePipelines& pipelines,
         VulkanPipeline* skyPipeline,
         MeshRegistry& meshes,
         TextureRegistry& textures,
@@ -265,6 +283,9 @@ public:
         // that says nothing holds, and with every draw so the order is unchanged.
         int32_t sortLayer{0};
         float yRank{kNoYRank};
+
+        // The renderable's surfaceShaderID (HK9), for a material that names a shader. LAST.
+        uint32_t surfaceShader{0};
     };
 
     // Orders a gathered opaque list by sorting layer, then sortKey, both
@@ -331,6 +352,10 @@ public:
         // ZERO MEANS NO MATERIAL SET, and therefore no bind - which is what a
         // null descriptor set already meant to the loops this replaces.
         uint64_t materialKey{0};
+
+        // SurfaceShaders' id of the draw's own shader, 0 for the stock one. A change of it ends a batch. LAST for the
+        // positional constructors.
+        uint32_t surfaceShader{0};
     };
 
     // One drawIndexed, and what has to be bound before it.
@@ -351,6 +376,9 @@ public:
         // counters report.
         bool bindsMesh{false};
         bool bindsMaterial{false};
+
+        // The draws' surface shader, which the recorder binds the pipeline by.
+        uint32_t surfaceShader{0};
     };
 
     struct PassPlan {
@@ -485,6 +513,13 @@ public:
         // overrules viewDepth; the rank is the fourth, after sortKey.
         int32_t sortLayer{0};
         float yRank{kNoYRank};
+
+        // MaterialComponent::groundBias (HK10): drawn by the biased variant of its blend's pipeline. Not a sort key
+        // either (see BlendRun). Last for the positional constructors.
+        bool biased{false};
+
+        // The renderable's surfaceShaderID (HK9), as OpaqueDraw carries it. LAST.
+        uint32_t surfaceShader{0};
     };
 
     // Orders blended draws by sorting layer (ascending, and FIRST: it overrules
@@ -519,6 +554,10 @@ public:
         uint32_t first{0};
         uint32_t count{0};
         BlendEquation blend{BlendEquation::Mix};
+        // Whether the run is drawn with the depth bias of a groundBias material (HK10).
+        bool biased{false};
+        // The run's surface shader (HK9), 0 for the stock one: a pipeline is one bind.
+        uint32_t surfaceShader{0};
     };
 
     // The runs of `sorted`, in order. None for an empty list, and one for a
@@ -543,8 +582,50 @@ public:
     //
     // Anything else is left exactly as it was, so every existing draw writes
     // the record it wrote before. Static and pure so a suite can read the
-    // packing; the draw loop's buildPushConstants calls it last.
+    // packing; BuildRecord calls it last of the material's say.
     static void ApplySprite2D(const MaterialComponent& material, PushConstantData& push);
+
+    // Whether a draw of `material`, made with the surface shader `surfaceShader` (0 for the stock one), takes the emissive map into its overlay slot
+    // (HK12): a lit material that names one and is drawn by the stock shader. The gather's one rule, and pure so that a suite can hold it.
+    static bool UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader);
+
+    // Whether a draw of `material` made with the surface shader `surfaceShader` (0 for the stock one), skinned or not, takes its soil blend into the
+    // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned.
+    static bool UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned);
+
+    // Whether shader.frag reads the soil blend's slots, which is what the sync asks before it hands them over: PushConstantData::kSoilBlendSampled unless
+    // the registry's context holds one of these, which is how a suite runs the resolve and the record before the blobs of batch W6-1 exist.
+    struct SoilSampling {
+        bool sampled{PushConstantData::kSoilBlendSampled};
+    };
+
+    // The 128 bytes one draw writes into the instance buffer: the model matrix,
+    // the probe, the material (or its defaults), an imported surface when
+    // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's
+    // place in the palette; and for a draw made with a game's surface shader
+    // (`surfaceShader` not 0, HK9) the material's surfaceParams over the three
+    // material vectors. The scene passes' one record builder, public so that a
+    // suite can hold what a draw writes.
+    static PushConstantData BuildRecord(const entt::registry& registry, entt::entity entity, const glm::mat4& model,
+                                        const MeshMaterial* surface = nullptr, uint32_t surfaceShader = 0);
+
+    // What makes two particles part of one draw (HK14): the texture and whether it is a camera-facing quad with it or the cube with the white set, the mesh, the
+    // blend and the lighting. Every particle of an emitter that asks for none of them has the default, so a scene of such emitters is the one draw it always was.
+    struct ParticleKey {
+        uint32_t textureID{0};
+        uint32_t meshID{0};      // the unit quad of a textured particle; unused (0) for the cube
+        bool textured{false};
+        BlendEquation blend{BlendEquation::Mix};
+        bool unlit{false};
+        bool operator==(const ParticleKey&) const = default;
+    };
+
+    // A run of consecutive particles, in the SORTED order, with one key: one instanced draw.
+    struct ParticleRun {
+        uint32_t first{0};
+        uint32_t count{0};
+        ParticleKey key{};
+    };
 
     // One live particle, gathered from every emitter before any of them is
     // recorded. Out here beside TransparentDraw for the same reason: the
@@ -574,7 +655,26 @@ public:
         // pool order - so the frame is reproducible even though the tie is
         // arbitrary.
         uint32_t gathered{0};
+
+        // What it is drawn with (HK14): the run planner cuts on `key`; `uvSlot` is the atlas cell's slot in the frame's UV table, 0 for none. Last for the
+        // positional constructors.
+        ParticleKey key{};
+        int32_t uvSlot{0};
     };
+
+    // The runs of `sorted`, in order, into `out` (cleared first): consecutive particles with an equal key. The sorted order is never regrouped, so emitters of
+    // different textures or blends still interleave as their depths say. None for no particles. Pure, so a suite reads it with no device.
+    static void PlanParticleRuns(const std::vector<ParticleDraw>& sorted, std::vector<ParticleRun>& out);
+
+    // The UV transform slots of the textured emitters' atlas cells (HK14), appended to `table` (which holds the materials' entries, slot 0 the identity), up to
+    // `capacity` entries in all. One block per (columns, rows) grid among the emitters that are active, have a picture and a live particle, and have more than one
+    // cell; a block holds every cell where one of its emitters flips through them, else the first. Records each emitter's block in uvSlotBase and uvSlotCount.
+    // Returns the cells that did not fit (they draw with the identity, the whole picture).
+    static uint32_t GatherParticleUvTransforms(entt::registry& registry, std::vector<UvTransform>& table, uint32_t capacity);
+
+    // Where the unit quad of a textured particle goes (HK14): centred on `position`, `size` wide and high, its +x along `right`, its +y along `up` and its +z
+    // (the quad's normal) toward the eye. Pure, so that it faces the camera in a suite.
+    static glm::mat4 BillboardModel(const glm::vec3& position, float size, const glm::vec3& right, const glm::vec3& up);
 
     // Every live particle of every emitter that is in the world (a switched-off emitter's particles are frozen, not shown:
     // core/Activation.hpp), in emitter order and pool order, with the depth along the view direction and the gather index
@@ -699,7 +799,8 @@ public:
                                       const MaterialComponent* material,
                                       uint64_t meshGeneration,
                                       uint64_t textureGeneration,
-                                      bool decodesColourTextures);
+                                      bool decodesColourTextures,
+                                      bool skinned = false);
 
     // Everything one depth pass would draw, reduced to a number.
     //
@@ -731,6 +832,11 @@ public:
     // collision means a stale shadow, and at 64 bits that is not a risk worth
     // a stronger hash.
     static uint64_t MixSignature(uint64_t signature, const void* data, size_t bytes);
+
+    // The joint palette in a signature (HK1): eight bytes at a time instead of one, because it is the one thing hashed every frame that grows
+    // with the crowd (8,192 matrices are 512 KiB). Every matrix, its place in the order and how many there are reach the answer; it is a
+    // change detector like the above and nothing else.
+    static uint64_t DigestPalette(uint64_t signature, const glm::mat4* matrices, size_t count);
 
     // Shadow pass for one cascade, cube face or spot.
     //
@@ -771,7 +877,11 @@ public:
     // Resolves MeshComponent descriptions and material texture paths to GPU
     // resources, uploading any that are new. Runs outside command buffer
     // recording because it performs transfers.
-    static void SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures);
+    //
+    // The levels of detail (HK3) are resolved here too. `rigs` is what a rigged unit's levels are compared with: a level of another rig is
+    // refused, and so, with no library to compare in, is every skinned level of a skinned entity.
+    static void SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs = nullptr,
+                              SurfaceShaders* surfaces = nullptr);
 
     // What a surface actually looks like once the entity has had its say.
     //
@@ -786,6 +896,11 @@ public:
     // not, so it can be tested against numbers instead of against a picture.
     static MeshMaterial ResolveSurface(const MeshMaterial& fromFile,
                                        const SurfaceOverridesComponent* overrides);
+
+private:
+    // SyncResources' half for levels of detail (HK3): each level's file resolved to a mesh id once, and cached until it changes.
+    static void ResolveLevels(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs,
+                              bool decodeColour);
 };
 
 } // namespace Supersonic

@@ -9,7 +9,7 @@
 //   bodies_1k       a thousand boxes and spheres in two hundred and fifty stacks of four, on a static floor slab. The solver, the
 //                   broad phase, sleeping.
 //   characters_300  three hundred bender.gltf characters, each with an Animator. Bender has two joints, so three hundred of
-//                   them are 600 palette matrices, under kMaxPaletteMatrices (1024); six hundred would silently draw unskinned.
+//                   them are 600 palette matrices, far under the palette's default (VulkanRenderer::kDefaultSkinPaletteMatrices).
 //   lit2d           an orthographic level: about two thousand unlit blended quads that take 2D light, 48 Light2DComponents
 //                   (under kMaxLights2D, 64) and, in process only, 64 shadow strips.
 //

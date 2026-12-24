@@ -862,6 +862,61 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 2c. LodComponent (HK3): meshes the entity is drawn with further away. Level 0 is the Mesh above. A level takes a model DROPPED on it, like
+    // the Mesh does, so that a half-typed path is never loaded.
+    if (registry.all_of<LodComponent>(entity)) {
+        if (removableHeader<LodComponent>("Level of Detail", registry, entity)) {
+            auto& lod = registry.get<LodComponent>(entity);
+            const auto* state = registry.try_get<LodStateComponent>(entity);
+
+            size_t named = 0;
+            int remove = -1;
+            for (size_t i = 0; i < lod.levels.size(); ++i) {
+                LodLevel& level = lod.levels[i];
+                ImGui::PushID(static_cast<int>(i));
+                if (level.filePath.empty()) {
+                    ImGui::TextDisabled("Level %zu: <none>   (drop a model here)", i + 1);
+                } else {
+                    ImGui::TextDisabled("Level %zu: %s", i + 1, level.filePath.c_str());
+                    ++named;
+                }
+                std::string dropped;
+                if (acceptAssetDrop("SUPERSONIC_MESH", dropped)) level.filePath = dropped;
+
+                ImGui::DragFloat("From distance", &level.distance, 0.25f, 0.0f, 100000.0f, "%.2f");
+                level.distance = std::max(level.distance, 0.0f);
+                ImGui::Checkbox("Unskinned", &level.unskinned);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Draw this level as a rigid mesh, with no joints, and give it no room in the joint palette.\n"
+                                      "For a unit too far away to see move. Use a static mesh: a skinned file is drawn without its rest pose.");
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove level")) remove = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (remove >= 0) lod.levels.erase(lod.levels.begin() + remove);
+
+            if (ImGui::SmallButton("Add level")) {
+                const float next = lod.levels.empty() ? 20.0f : std::max(lod.levels.back().distance * 2.0f, 1.0f);
+                lod.levels.push_back({"", next, false});
+            }
+
+            ImGui::SliderFloat("Hysteresis", &lod.hysteresis, 0.0f, 0.5f, "%.2f");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("How much nearer than a level's distance the camera must come before the unit goes back\n"
+                                  "to the nearer mesh, as a fraction of it. 0 flickers on a boundary.");
+            }
+
+            if (state != nullptr) {
+                ImGui::TextDisabled("Drawn now: level %u of %zu", state->level, state->levels.size());
+                if (state->levels.size() < named) {
+                    textDisabledWrapped("A level with a mesh is not being used: it did not load, or its rig is not this mesh's rig. The log says which.");
+                }
+            }
+            textDisabledWrapped("Culling, picking, physics and the material stay the Mesh's, so a level should fill about the same box.");
+        }
+    }
+
     // RenderableComponent
     //
     // Both flags have been serialized and read since the day they existed, and
@@ -1038,6 +1093,24 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Emissive Strength", &material.emissiveStrength,
                              0.05f, 0.0f, 50.0f, "%.2f");
 
+            // Where it glows (HK12): a picture the emission above is multiplied by. Lit surfaces only, since an unlit one adds no emission.
+            if (!material.unlit) {
+                std::string mapPath = material.emissiveTexturePath;
+                if (drawImagePathField("Emissive Map", mapPath)) {
+                    // Only once the shader samples the map: before that, turning a black emission white would light the whole surface.
+                    if constexpr (PushConstantData::kEmissiveMapSampled) material.AssignEmissiveMap(mapPath);
+                    else material.emissiveTexturePath = mapPath;
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("The glow is this picture's colour x Emissive x Emissive Strength, texel by texel.\n"
+                                      "It takes the Overlay Map's slot, and is ignored on a surface with a shader of its\n"
+                                      "own and on a mesh with several surfaces (each draws the file's maps).");
+                }
+                if (!material.emissiveTexturePath.empty() && !PushConstantData::kEmissiveMapSampled) {
+                    ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
+                }
+            }
+
             ImGui::Checkbox("Transparent", &material.transparent);
             if (material.transparent) {
                 ImGui::SameLine();
@@ -1052,6 +1125,16 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 int blend = static_cast<int>(material.blend);
                 if (ImGui::Combo("Blend", &blend, kBlends, 3)) {
                     material.blend = static_cast<MaterialComponent::BlendMode>(blend);
+                }
+
+                // Only for a blended surface, which is the only one it does anything to.
+                ImGui::Checkbox("Ground Bias", &material.groundBias);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(
+                        "Draws this surface with a depth bias toward the camera, so a mesh that lies ON\n"
+                        "another one does not flicker against it. For a decal that follows the ground:\n"
+                        "Transparent on, Sort Layer below zero (so it is drawn before everything else\n"
+                        "blended), and this on. It is a bias only: the draw order stays Sort Layer's.");
                 }
             }
 
@@ -1131,7 +1214,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Added after everything that multiplies the albedo, and not\n"
                                   "dimmed by the tint: a baked light. Read only by an unlit\n"
-                                  "material drawn as a 2D sprite (sprite2D.enabled).");
+                                  "material drawn as a 2D sprite (sprite2D.enabled). A lit\n"
+                                  "surface with an Emissive Map puts that in this slot.");
             }
 
             // The fifth, for the same reason: saved, so it must be seen.
@@ -1145,6 +1229,54 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::SetTooltip("How much of a 2D light's specular highlight each texel\n"
                                   "takes. Read only by a 2D sprite whose specular strength\n"
                                   "is above zero (sprite2D.specularStrength).");
+            }
+
+            // Blended soils on a ground mesh (HK11): lit surfaces only. The five slots are then the block's, named as such here and not as the maps above.
+            if (!material.unlit) {
+                MaterialComponent::SoilBlend& soil = material.soilBlend;
+                ImGui::Checkbox("Soil Blend", &soil.enabled);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Four soils mixed by a weight map, for a ground with a UV across it. Needs a weight map.\n"
+                                      "While on, the albedo, normal, ORM, overlay, gloss and emissive maps are not used, the\n"
+                                      "UV transform is ignored and a cut-out does not apply. Not on a skinned mesh, a surface\n"
+                                      "with a shader of its own, or a section of a mesh with several surfaces.");
+                }
+                if (soil.enabled) {
+                    drawImagePathField("Weight Map", soil.weightMapPath);
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Data, not colour: red is soil A's share, green B's, blue C's, alpha D's.\n"
+                                          "A picture saved without alpha has soil D at full share everywhere.");
+                    }
+                    drawImagePathField("Soil A", soil.soilAPath);
+                    drawImagePathField("Soil B", soil.soilBPath);
+                    drawImagePathField("Soil C", soil.soilCPath);
+                    drawImagePathField("Soil D", soil.soilDPath);
+                    ImGui::DragFloat("Soil Scale", &soil.scale, 0.25f, 0.01f, 1000.0f, "%.2f");
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("How many times each soil repeats across the mesh's UV square.");
+                    }
+                    if (!PushConstantData::kSoilBlendSampled) {
+                        ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the surface draws with its own maps.");
+                    }
+                }
+            }
+
+            // A game's own surface shader (HK9): a compiled fragment shader, typed or dropped from the content browser, and the
+            // twelve numbers it is given. Applied on Enter or leaving the box, so no half-typed path is asked of the renderer.
+            drawPathBox("Surface Shader", material.surfaceShaderPath);
+            std::string droppedShader;
+            if (acceptAssetDrop("SUPERSONIC_SHADER", droppedShader)) {
+                material.surfaceShaderPath = droppedShader;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("A fragment shader compiled with supersonic_add_surface_shader (.spv). It owns the\n"
+                                  "whole pixel: the colours and factors above do not reach it, the Params below do.\n"
+                                  "Empty, or a file that cannot be used, draws the surface as it is without one.");
+            }
+            if (!material.surfaceShaderPath.empty()) {
+                ImGui::DragFloat4("Param 0", glm::value_ptr(material.surfaceParams[0]), 0.01f);
+                ImGui::DragFloat4("Param 1", glm::value_ptr(material.surfaceParams[1]), 0.01f);
+                ImGui::DragFloat4("Param 2", glm::value_ptr(material.surfaceParams[2]), 0.01f);
             }
 
             // The texture coordinate transform, applied to all three maps
@@ -3122,6 +3254,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<AnimatorComponent>(entity) && ImGui::MenuItem("Animator")) {
             registry.emplace<AnimatorComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        // One empty level, so that the component is in the scene (and is an undo step) as soon as it is added.
+        if (!registry.all_of<LodComponent>(entity) && ImGui::MenuItem("Level of Detail")) {
+            registry.emplace<LodComponent>(entity).levels.push_back({"", 20.0f, false});
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<BoneAttachComponent>(entity) && ImGui::MenuItem("Bone Attach")) {

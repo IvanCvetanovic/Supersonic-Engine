@@ -760,6 +760,34 @@ in `MaterialSets::ResolveKey`, which `test_materials` holds to it. A mesh
 section has no overlay or gloss (a file's surface names neither), so sections
 bind black and white.
 
+**The emissive map** (`MaterialComponent::emissiveTexturePath`, HK12) shares that
+slot instead of adding a sixth sampler (the budget is what keeps room for more
+lamps). On a LIT surface drawn by the stock shader, which never reads the
+overlay, the sync puts the map there, as colour and black when unreadable, and
+says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
+`PushConstantData::kEmissiveMap` (bit 28) from that, never from the component, so
+the switch and the picture it reads cannot disagree for a frame. The emission is
+then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
+its overlay; so does a surface shader's draw, and a mesh with several surfaces
+draws its file's maps, with no switch. `shader.frag` does not sample it yet
+(shader batch W6-1): `kEmissiveMapSampled` says so and `test_materials` holds it
+to the file, and until then a surface with a map glows by its colour and strength
+alone.
+
+**Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
+instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
+is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
+the weight map as DATA into binding 0 and soils A to D as colour into bindings
+1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
+(bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
+cleared and no cut-out; the set repeats, and the shadow caster is solid. The
+arithmetic is `core/SoilBlend.hpp`: the weight map's channels divided by their
+sum (nothing painted is soil A), read half a texel inside, each soil at the
+mesh UV times the scale. The emissive map, the overlay and the gloss are not
+used on such a surface. `shader.frag` does not sample it yet (batch W6-1):
+`kSoilBlendSampled` says so, and until then the sync hands nothing over and a
+surface with the block draws with its own maps.
+
 The gloss map is `MaterialComponent::glossTexturePath`, sampled as **data** by
 the 2D sprite path's highlight alone (below): white when unnamed, so a specular
 strength by itself is a uniform gloss, and black when named and unreadable, so a
@@ -1019,6 +1047,18 @@ Three decisions in that are worth the words:
   a light *leaves* a slot does not agree, and clears away the shadow it was
   casting.
 
+**The joint palette** is the one input a pass' casters do not carry, so it is mixed into the seed every signature starts from
+(`RenderSystem::DigestPalette`, eight bytes at a time: 0.11 ms for 9,200 matrices on the cloud box, where byte-serial FNV took 0.76). The price
+is that while ANY skin animates every one of the eighteen passes records again, the unclaimed slots' clears included; mixing only each
+caster's own matrices into the passes that hold it would fix that, and is not built (HK1 step 5, card HK1).
+
+The palette itself is one storage buffer per frame in flight, sized at construction from `GameManifest::skinPaletteMatrices` (8,192 by
+default, clamped by the device; `core/SkinPalette.hpp`), and `AnimationSystem::GatherPalettes` packs every active skin back to back in registry
+order. When they do not all fit, the skins whose posed bounds meet the camera's frustum are served first and the rest fill what is left, in
+registry order both times: by membership of the view and never by distance, so a base moves only when a skin crosses the frustum (a moved base
+re-records the passes holding it). A skin with no room draws in its bind pose, is counted (`Stats::skinnedDropped`, the `Skinned dropped`
+`[Counts]` row) and warned about when the number changes.
+
 The cost when nothing can be skipped is real and worth stating: on the demo
 scene in play mode, where a scripted satellite moves every frame and keeps the
 cascades dirty, the shadow half of the frame goes from 0.45 ms to 0.52 ms — the
@@ -1034,6 +1074,22 @@ standing still. An end-to-end pixel comparison would also need play mode to be
 reproducible, and it is not — three runs of the same binary on the same scene
 give three different images, because the simulation clock is the wall-clock
 frame delta.
+
+### 4e. Levels of detail (HK3)
+
+An entity may carry `LodComponent { levels, hysteresis }`: each level is a mesh file and the distance it is drawn from. Level 0 is not listed, it is the entity's own `MeshComponent`, so an entity without the component is exactly what it was. The component is scene data (codec key `"Lod"`, written only when there are levels; its level files are a row of `AssetRefs::Table()`, so they are watched, fetched and re-pointed); what it resolves to is runtime state on `LodStateComponent`, never saved and never hashed, because the camera is not part of the simulation.
+
+Three places, in this order in a frame:
+
+1. `RenderSystem::SyncResources` resolves each level's file to a mesh id, once, until the file, the list or the registry's generation changes, sorted by distance, and resolves its surfaces' textures. A file that does not load is refused with one log line. On a rigged unit a level must have the unit's rig, joint for joint by name, parent and inverse bind (`Lod::RigMatches`), because the palette is built from the unit's inverse binds and a level's vertices index into it; a level marked `unskinned` is drawn rigid and needs no rig. A caller that passes no `AnimationLibrary` cannot compare, so a skinned entity takes only unskinned levels.
+2. `Lod::Update`, in `VulkanRenderer::DrawFrame`, once a frame before the palette and the gathers: distance from the camera to the centre of the entity's bounds, `Lod::Select` with hysteresis (up at the distance, down only below distance x (1 - hysteresis)). Choosing once means the scene pass and the shadow passes cannot disagree, and nothing switches twice in a frame.
+3. `GatherDraws` and `GatherShadowCasters` draw the chosen mesh. The shadow of a unit is the shadow of what the CAMERA sees it as, whichever light is looking: a unit never casts one shape and shows another.
+
+What stays level 0's: the bounds culled (a level that is larger than its unit is culled by the unit's box, so levels should fill the same box), picking, physics and the cascade fit, and the entity's material. A level's own surface colours apply as a multi-surface mesh's do; a single-surface level takes the entity's material and its textures.
+
+A far level marked `unskinned` is also given no room in the joint palette (`AnimationSystem::GatherPalettes` skips it: -1, not counted as dropped, not part of the demand that lets the camera choose), so a distant crowd stops competing with the units on screen. The level file's vertices are drawn as loaded, placed by the entity's transform: a static mesh looks as exported, while a skinned glTF is drawn with its raw vertices, not its rest pose, so author such a level without a skin. Its pose is still EVALUATED every frame; not evaluating it is backlog item HS14.
+
+There is no cross-fade, no simplifier and no per-section choice: a level is authored, and it pops where the distance says.
 
 ### 5. Colour pipeline
 
@@ -1215,6 +1271,26 @@ its base that is the arithmetic of Mix; it exists for one that will, where a lig
 must be added at full weight over a partly transparent texel, which one
 straight-alpha draw cannot do.
 
+**Ground bias (decals that follow the ground).** A blended surface that lies ON another one (a ring under a character, a scorch mark on a slope) has the same depth as what it lies on, and the depth test decides
+which pixel wins by rounding. `MaterialComponent::groundBias` (false by default, scene key `GroundBias` written only when true, meaningful only on a transparent material) draws it with a variant of its blend's
+pipeline that carries a depth bias TOWARD the camera: the depth range is standard (smaller is nearer) and the scene pipelines compare lessOrEqual, so the constant and the slope factor are negative (-4 and -1,
+`renderer/ScenePipelines.cpp`). It changes nothing else: the draw order is still `sortLayer`'s and the depth test still hides it behind anything really nearer. The three variants are built by the renderer on the
+first draw that asks for one (`BiasedPipelines`; a game that never sets the flag builds none) and handed to the scene pass as one `ScenePipelines` view; a biased draw cuts a `BlendRun` like a change of
+equation does, because a run is one pipeline bind. The recipe for a decal that is a mesh: make it follow the ground, turn Transparent on, give it a `sortLayer` below zero (so it composites before every other
+blended surface) and turn Ground Bias on. `test_gpupass` holds it by a calibrated depth gap rather than by a picture of z-fighting; what the pair -4 and -1 does on a real GPU is the owner's to record. There is
+no projected decal yet (stage B of HK10, after S21).
+
+**A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
+shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
+`surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
+`shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
+`RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
+none is bound and recorded exactly as before. A path that cannot be built is logged once, drawn with the stock shader and counted (`Surface shader fallbacks` in `[Counts]`, only when a frame had one). It is not
+offered under the compact scene set. The engine checks the SPIR-V header, that every instruction fits, that every function is closed and every called one is there, and that a fragment `main` exists: a partly
+written file is refused before the driver sees it, because a driver need not refuse one (lavapipe dies on it). It does not validate the module: a complete file with a broken instruction is the driver's to
+refuse (lavapipe does, with an error the engine reports; other drivers are unverified), and a shader that breaks the contract (another binding, a varying the vertex stage does not write) is undefined
+behaviour that only the validation layers report.
+
 **Cutout, which is the half most world content wants.** A leaf card, a
 chain-link fence, a grate is mostly holes with hard edges - not a pane of glass.
 `MaterialComponent::alphaCutoff` discards any fragment whose alpha falls below
@@ -1328,6 +1404,15 @@ among themselves and drawn after, because a particle is a different mesh with a
 different material set and merging the two lists would cost a rebind per draw at
 the point in the frame with the most draws in it. A particle behind a pane
 composites in the wrong order.
+
+**What a particle looks like (HK14).** An emitter with no `texturePath` draws the small rainbow cube. With one, a particle is the unit `Quad` turned to
+face the camera (`RenderSystem::BillboardModel`, the right and up read from the frustum, so no shader changes), with the picture in the albedo slot
+of the material set, clamped, and the other four neutral. `atlasColumns` x `atlasRows` cut the picture into cells; `GatherParticleUvTransforms`
+appends one block of UV-table slots per grid after the materials' (`kMaxUvTransforms`, 4,096 entries; what does not fit draws the whole picture and is
+in the table's full warning), and `frameOverLife` steps a particle through them by its age alone, so no random draw moves. `blend` and `unlit` choose
+the run's pipeline and push flags (a premultiplied run sets `kPremultiplied`). The particles stay ONE sorted list: `PlanParticleRuns` cuts it where
+the texture, mesh, blend or unlit switch changes and never regroups, so emitters of different looks interleave by depth; at the default the plan is
+the one draw it was. Soft edges against the scene depth wait for the depth prepass and a shader batch.
 
 The per-entity override, `RenderableComponent::castsShadow`, is authored beside
 `isVisible` in the inspector's Renderable section. Both were serialized and read

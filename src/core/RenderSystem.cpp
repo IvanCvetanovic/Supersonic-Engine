@@ -1,15 +1,20 @@
 #include "core/Activation.hpp"
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
+#include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/SoilBlend.hpp"
+#include "core/SpriteAnimationSystem.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
-
 #include <limits>
+#include <set>
+#include <string>
 #include "core/TransformSystem.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/RenderSettings.hpp"
@@ -33,6 +38,141 @@ namespace {
 template <class Handle>
 uint64_t HandleKey(Handle handle) {
     return HandleToU64(handle);
+}
+
+// Every SURFACE of a mesh, its textures resolved once per mesh (see the call in SyncResources).
+void resolveSectionTextures(MeshRegistry& meshes, TextureRegistry& textures, uint32_t meshID, uint64_t textureGeneration,
+                            bool decodeColour) {
+    GpuMesh* gpuMesh = meshes.GetMutable(meshID);
+    if (!gpuMesh || (gpuMesh->sectionTextureGeneration == textureGeneration && gpuMesh->sectionDecodesColour == decodeColour)) return;
+
+    gpuMesh->sectionTextureGeneration = textureGeneration;
+    gpuMesh->sectionDecodesColour = decodeColour;
+
+    for (MeshSection& section : gpuMesh->sections) {
+        const MeshMaterial& surface = section.material;
+
+        // The same three fallbacks the entity path uses, and the same
+        // reasons: white multiplies to nothing, a flat normal points
+        // straight out, and a neutral ORM is 1 in every channel.
+        section.albedoTextureID = surface.albedoTexturePath.empty()
+                                ? textures.GetWhiteTexture()
+                                : textures.Acquire(surface.albedoTexturePath, decodeColour,
+                                                   textures.GetCheckerTexture());
+        section.normalTextureID = surface.normalTexturePath.empty()
+                                ? textures.GetFlatNormalTexture()
+                                : textures.Acquire(surface.normalTexturePath, false,
+                                                   textures.GetFlatNormalTexture());
+        section.ormTextureID = surface.ormTexturePath.empty()
+                             ? textures.GetNeutralOrmTexture()
+                             : textures.Acquire(surface.ormTexturePath, false,
+                                                textures.GetNeutralOrmTexture());
+    }
+}
+
+// The files a level of detail has been refused for, so that a crowd of units sharing one says so once.
+struct LodRefusals {
+    std::set<std::string> said;
+};
+
+void refuseLevel(entt::registry& registry, const std::string& path, const char* why) {
+    LodRefusals* refusals = registry.ctx().find<LodRefusals>();
+    if (refusals == nullptr) refusals = &registry.ctx().emplace<LodRefusals>();
+    if (refusals->said.insert(path + why).second) {
+        SUPERSONIC_LOG_WARN("RenderSystem") << "Level of detail " << path << " is not used: " << why << "." << std::endl;
+    }
+}
+
+// What a drawn entity adds to the level of detail counts, in a scene that has levels.
+void countLevel(const entt::registry& registry, entt::entity entity, const GpuMesh& mesh, RenderSystem::Stats& stats) {
+    stats.lodTriangles += mesh.indexCount / 3;
+    const auto* state = registry.try_get<LodStateComponent>(entity);
+    if (state == nullptr || state->levels.empty()) return;
+    const uint32_t level = state->Current() != nullptr ? state->level : 0u;
+    uint32_t& counter = level == 0 ? stats.lodDrawn0 : level == 1 ? stats.lodDrawn1 : level == 2 ? stats.lodDrawn2 : stats.lodDrawnFar;
+    ++counter;
+}
+
+// The mesh an entity is drawn with this frame: its level of detail's, when Lod::Update chose one (HK3), else its own.
+uint32_t drawnMesh(const entt::registry& registry, entt::entity entity, const RenderableComponent& renderable, bool anyLevels) {
+    if (anyLevels) {
+        if (const auto* state = registry.try_get<LodStateComponent>(entity)) {
+            if (const LodStateComponent::Level* level = state->Current()) return level->meshID;
+        }
+    }
+    return renderable.meshID;
+}
+
+} // namespace
+
+float RenderSystem::YRankFor(bool ySort, float worldY, float offset) {
+    return ySort ? worldY + offset : kNoYRank;
+}
+
+float RenderSystem::YRankOf(const RenderableComponent& renderable, const glm::mat4& world) {
+    return YRankFor(renderable.ySort, world[3].y, renderable.ySortOffset);
+}
+
+void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
+    std::sort(draws.begin(), draws.end(),
+              [](const TransparentDraw& lhs, const TransparentDraw& rhs) {
+                  // The sorting layer (S15) is the FIRST key and overrules the
+                  // depth below: a blended draw writes no depth, so its draw order
+                  // IS the picture, and a layer is how a 2D scene says "this strip
+                  // is in front of that one" whatever the camera's angle makes of
+                  // their distances. Layer 0 for every draw is today's order.
+                  if (lhs.sortLayer != rhs.sortLayer) return lhs.sortLayer < rhs.sortLayer;
+
+                  // Back to front: the farthest along the view direction is
+                  // drawn first, so nearer surfaces composite over it.
+                  //
+                  // NaN last (FloatOrdering.hpp): an entity at NaN is culled as
+                  // visible, and a comparator that is false both ways against NaN is
+                  // not a strict weak ordering, so the draws around it came out of
+                  // order. For real depths this is the plain comparison.
+                  if (DescendingNaNLast(lhs.viewDepth, rhs.viewDepth)) return true;
+                  if (DescendingNaNLast(rhs.viewDepth, lhs.viewDepth)) return false;
+
+                  // Ascending: a HIGHER sort key is drawn later, which is to say
+                  // on top - matching what the opaque pass means by it and what
+                  // a person authoring a HUD expects.
+                  if (lhs.sortKey != rhs.sortKey) return lhs.sortKey < rhs.sortKey;
+
+                  // The y rank (S15): a LOWER world y is drawn later, on top. Descending,
+                  // so the highest rank is first, a draw without ySort (+infinity) is the
+                  // farthest of its group, and a NaN is last (FloatOrdering.hpp, for the
+                  // reason the depth above has it). After the key, so an authored key
+                  // keeps its meaning and y orders only the draws that share one.
+                  if (DescendingNaNLast(lhs.yRank, rhs.yRank)) return true;
+                  if (DescendingNaNLast(rhs.yRank, lhs.yRank)) return false;
+
+                  // Gather order, which makes this a TOTAL order. Without it
+                  // two draws agreeing on both keys are left to std::sort, and
+                  // introsort is free to order equal elements however it
+                  // pleases - a flicker whose cause is the standard library.
+                  return lhs.gathered < rhs.gathered;
+              });
+}
+
+std::vector<RenderSystem::BlendRun> RenderSystem::BlendRuns(const std::vector<TransparentDraw>& sorted) {
+    std::vector<BlendRun> runs;
+    for (uint32_t i = 0; i < static_cast<uint32_t>(sorted.size()); ++i) {
+        if (runs.empty() || runs.back().blend != sorted[i].blend || runs.back().biased != sorted[i].biased ||
+            runs.back().surfaceShader != sorted[i].surfaceShader) {
+            runs.push_back(BlendRun{i, 0, sorted[i].blend, sorted[i].biased, sorted[i].surfaceShader});
+        }
+        ++runs.back().count;
+    }
+    return runs;
+}
+
+BlendEquation RenderSystem::EquationFor(MaterialComponent::BlendMode blend) {
+    switch (blend) {
+    case MaterialComponent::BlendMode::Additive: return BlendEquation::Add;
+    case MaterialComponent::BlendMode::Premultiplied: return BlendEquation::Premultiplied;
+    case MaterialComponent::BlendMode::Alpha:
+    default: return BlendEquation::Mix;
+    }
 }
 
 // `surface` is the mesh section being drawn, or nullptr for a mesh that has
@@ -60,9 +200,8 @@ uint64_t HandleKey(Handle handle) {
 //             surface was cut at zero and drew as a solid rectangle. A widening
 //             rather than a replacement, so the inspector's Alpha Cutoff slider
 //             still reaches a surface that says nothing about alpha.
-PushConstantData buildPushConstants(const entt::registry& registry, entt::entity entity,
-                                    const glm::mat4& model,
-                                    const MeshMaterial* surface = nullptr) {
+PushConstantData RenderSystem::BuildRecord(const entt::registry& registry, entt::entity entity,
+                                           const glm::mat4& model, const MeshMaterial* surface, uint32_t surfaceShader) {
     PushConstantData push{};
     push.model = model;
 
@@ -138,6 +277,23 @@ PushConstantData buildPushConstants(const entt::registry& registry, entt::entity
         }
     }
 
+    // The emissive map (HK12), where the sync put it in the overlay slot. Not for a surface of a mesh with several, which draws the file's own maps with
+    // a black overlay: the switch there would multiply the section's glow by nothing. Nor for a surface shader's draw, which the sync gave no map.
+    if (surface == nullptr && surfaceShader == 0) {
+        const auto* renderable = registry.try_get<RenderableComponent>(entity);
+        if (renderable && renderable->emissiveMapped) push.flags |= PushConstantData::kEmissiveMap;
+
+        // The soil blend (HK11), likewise where the sync put it in the five slots. The entity's UV transform does not apply (the shader reads the mesh's
+        // own UV and scales it for the soils), a blended ground is not cut out, and the scale rides where a joint count would: it is not skinned.
+        const auto* material = registry.try_get<MaterialComponent>(entity);
+        if (renderable && renderable->soilBlended && material) {
+            push.flags |= PushConstantData::kSoilBlend;
+            push.SetUvSlot(0);
+            push.material.w = 0.0f;
+            push.skinJointCount = std::bit_cast<int32_t>(SoilBlendMath::Scale(material->soilBlend.scale));
+        }
+    }
+
     // LAST of the material's say, after the surface branch too: a 2D sprite
     // repurposes albedoColor, material and emissive, and either branch above
     // writing one of them afterwards would undo its packing. A sprite is a
@@ -145,6 +301,16 @@ PushConstantData buildPushConstants(const entt::registry& registry, entt::entity
     // order is what keeps that from mattering.
     if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
         RenderSystem::ApplySprite2D(*material, push);
+    }
+
+    // A draw made with a game's surface shader carries the material's twelve numbers where the lit values were, over
+    // everything above (HK9). Only when the draw is made with it: one whose shader could not be used is the stock draw.
+    if (surfaceShader != 0) {
+        if (const auto* material = registry.try_get<MaterialComponent>(entity)) {
+            push.albedoColor = material->surfaceParams[0];
+            push.material = material->surfaceParams[1];
+            push.emissive = material->surfaceParams[2];
+        }
     }
 
     // Both passes go through this one function, so the shadow pass skins with
@@ -156,75 +322,12 @@ PushConstantData buildPushConstants(const entt::registry& registry, entt::entity
     return push;
 }
 
-} // namespace
-
-float RenderSystem::YRankFor(bool ySort, float worldY, float offset) {
-    return ySort ? worldY + offset : kNoYRank;
+bool RenderSystem::UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader) {
+    return !material.unlit && surfaceShader == 0 && !material.emissiveTexturePath.empty();
 }
 
-float RenderSystem::YRankOf(const RenderableComponent& renderable, const glm::mat4& world) {
-    return YRankFor(renderable.ySort, world[3].y, renderable.ySortOffset);
-}
-
-void RenderSystem::SortTransparentDraws(std::vector<TransparentDraw>& draws) {
-    std::sort(draws.begin(), draws.end(),
-              [](const TransparentDraw& lhs, const TransparentDraw& rhs) {
-                  // The sorting layer (S15) is the FIRST key and overrules the
-                  // depth below: a blended draw writes no depth, so its draw order
-                  // IS the picture, and a layer is how a 2D scene says "this strip
-                  // is in front of that one" whatever the camera's angle makes of
-                  // their distances. Layer 0 for every draw is today's order.
-                  if (lhs.sortLayer != rhs.sortLayer) return lhs.sortLayer < rhs.sortLayer;
-
-                  // Back to front: the farthest along the view direction is
-                  // drawn first, so nearer surfaces composite over it.
-                  //
-                  // NaN last (FloatOrdering.hpp): an entity at NaN is culled as
-                  // visible, and a comparator that is false both ways against NaN is
-                  // not a strict weak ordering, so the draws around it came out of
-                  // order. For real depths this is the plain comparison.
-                  if (DescendingNaNLast(lhs.viewDepth, rhs.viewDepth)) return true;
-                  if (DescendingNaNLast(rhs.viewDepth, lhs.viewDepth)) return false;
-
-                  // Ascending: a HIGHER sort key is drawn later, which is to say
-                  // on top - matching what the opaque pass means by it and what
-                  // a person authoring a HUD expects.
-                  if (lhs.sortKey != rhs.sortKey) return lhs.sortKey < rhs.sortKey;
-
-                  // The y rank (S15): a LOWER world y is drawn later, on top. Descending,
-                  // so the highest rank is first, a draw without ySort (+infinity) is the
-                  // farthest of its group, and a NaN is last (FloatOrdering.hpp, for the
-                  // reason the depth above has it). After the key, so an authored key
-                  // keeps its meaning and y orders only the draws that share one.
-                  if (DescendingNaNLast(lhs.yRank, rhs.yRank)) return true;
-                  if (DescendingNaNLast(rhs.yRank, lhs.yRank)) return false;
-
-                  // Gather order, which makes this a TOTAL order. Without it
-                  // two draws agreeing on both keys are left to std::sort, and
-                  // introsort is free to order equal elements however it
-                  // pleases - a flicker whose cause is the standard library.
-                  return lhs.gathered < rhs.gathered;
-              });
-}
-
-std::vector<RenderSystem::BlendRun> RenderSystem::BlendRuns(const std::vector<TransparentDraw>& sorted) {
-    std::vector<BlendRun> runs;
-    for (uint32_t i = 0; i < static_cast<uint32_t>(sorted.size()); ++i) {
-        if (runs.empty() || runs.back().blend != sorted[i].blend) {
-            runs.push_back(BlendRun{i, 0, sorted[i].blend});
-        }
-        ++runs.back().count;
-    }
-    return runs;
-}
-
-BlendEquation RenderSystem::EquationFor(MaterialComponent::BlendMode blend) {
-    switch (blend) {
-    case MaterialComponent::BlendMode::Additive: return BlendEquation::Add;
-    case MaterialComponent::BlendMode::Premultiplied: return BlendEquation::Premultiplied;
-    case MaterialComponent::BlendMode::Alpha:
-    default: return BlendEquation::Mix;
-    }
+bool RenderSystem::UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned) {
+    return material.soilBlend.enabled && !material.soilBlend.weightMapPath.empty() && !material.unlit && surfaceShader == 0 && !skinned;
 }
 
 void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstantData& push) {
@@ -319,17 +422,41 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
 
+        ParticleKey key;
+        key.blend = EquationFor(emitter.blend);
+        key.unlit = emitter.unlit;
+        if (!emitter.texturePath.empty()) {
+            key.textured = true;
+            key.textureID = emitter.textureID;
+            key.meshID = emitter.quadMeshID;
+        }
+
         for (const auto& particle : emitter.particles) {
             if (!particle.active) continue;
 
             const float age = particle.maxLifetime > 0.0f ? particle.lifetime / particle.maxLifetime : 0.0f;
+
+            // The atlas cell the particle shows (GatherParticleUvTransforms): the first, or floor(lived x cells), the last at the very end. A cell past the
+            // block is the identity. `age` above is the part of the life still to come.
+            int32_t uvSlot = 0;
+            if (emitter.uvSlotCount > 0) {
+                uint64_t cell = 0;
+                if (emitter.frameOverLife) {
+                    const uint64_t cells = std::min<uint64_t>(static_cast<uint64_t>(emitter.atlasColumns) * emitter.atlasRows, uint64_t{1} << 32);
+                    const double lived = particle.maxLifetime > 0.0f ? glm::clamp(1.0 - static_cast<double>(age), 0.0, 1.0) : 0.0;
+                    cell = std::min(static_cast<uint64_t>(lived * static_cast<double>(cells)), cells - 1);
+                }
+                if (cell < emitter.uvSlotCount) uvSlot = emitter.uvSlotBase + static_cast<int32_t>(cell);
+            }
 
             particles.push_back(ParticleDraw{
                 particle.position,
                 particle.color,
                 emitter.particleSize * glm::clamp(age, 0.15f, 1.0f),
                 glm::dot(particle.position - viewPosition, viewDirection),
-                static_cast<uint32_t>(particles.size())});
+                static_cast<uint32_t>(particles.size()),
+                key,
+                uvSlot});
         }
     }
 }
@@ -349,11 +476,88 @@ void RenderSystem::SortParticleDraws(std::vector<ParticleDraw>& draws) {
               });
 }
 
+uint32_t RenderSystem::GatherParticleUvTransforms(entt::registry& registry, std::vector<UvTransform>& table, uint32_t capacity) {
+    // One block per grid, found by the grid: few emitters share a frame, so a linear search, which allocates nothing after the first frame.
+    struct Grid {
+        uint32_t columns;
+        uint32_t rows;
+        bool flips;
+        int32_t base;
+        uint32_t count;
+    };
+    static thread_local std::vector<Grid> grids;
+    static thread_local std::vector<ParticleEmitterComponent*> takers;
+    grids.clear();
+    takers.clear();
+    const auto gridOf = [](const ParticleEmitterComponent& emitter) {
+        size_t i = 0;
+        while (i < grids.size() && (grids[i].columns != emitter.atlasColumns || grids[i].rows != emitter.atlasRows)) ++i;
+        return i;
+    };
+
+    const bool anyInactive = Activation::Any(registry);
+    for (auto entity : registry.view<ParticleEmitterComponent>()) {
+        ParticleEmitterComponent& emitter = registry.get<ParticleEmitterComponent>(entity);
+        emitter.uvSlotBase = 0;
+        emitter.uvSlotCount = 0;
+        // A picture cut into more than one cell, on an emitter that is drawn.
+        if (emitter.texturePath.empty() || static_cast<uint64_t>(emitter.atlasColumns) * emitter.atlasRows <= 1) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (std::none_of(emitter.particles.begin(), emitter.particles.end(), [](const Particle& p) { return p.active; })) continue;
+
+        const size_t grid = gridOf(emitter);
+        if (grid == grids.size()) grids.push_back(Grid{emitter.atlasColumns, emitter.atlasRows, false, 0, 0});
+        grids[grid].flips = grids[grid].flips || emitter.frameOverLife;
+        takers.push_back(&emitter);
+    }
+
+    uint64_t dropped = 0;
+    for (Grid& grid : grids) {
+        // Every cell where one of the grid's emitters flips through them, else the first.
+        const uint64_t cells = grid.flips ? static_cast<uint64_t>(grid.columns) * grid.rows : 1;
+        const uint64_t room = table.size() < capacity ? capacity - table.size() : 0;
+        grid.base = static_cast<int32_t>(table.size());
+        grid.count = static_cast<uint32_t>(std::min(cells, room));
+        dropped += cells - grid.count;
+        for (uint32_t cell = 0; cell < grid.count; ++cell) {
+            glm::vec2 scale(1.0f);
+            glm::vec2 offset(0.0f);
+            SpriteAnimationSystem::CellTransform(grid.columns, grid.rows, cell, scale, offset);
+            table.push_back(MakeUvTransform(scale, 0.0f, offset));
+        }
+    }
+
+    for (ParticleEmitterComponent* emitter : takers) {
+        const Grid& grid = grids[gridOf(*emitter)];
+        emitter->uvSlotBase = grid.base;
+        emitter->uvSlotCount = grid.count;
+    }
+    return static_cast<uint32_t>(std::min<uint64_t>(dropped, std::numeric_limits<uint32_t>::max()));
+}
+
+glm::mat4 RenderSystem::BillboardModel(const glm::vec3& position, float size, const glm::vec3& right, const glm::vec3& up) {
+    // right x up points from the quad back at the eye, so the basis keeps the quad's winding.
+    return glm::mat4(glm::vec4(right * size, 0.0f), glm::vec4(up * size, 0.0f), glm::vec4(glm::cross(right, up) * size, 0.0f),
+                     glm::vec4(position, 1.0f));
+}
+
+void RenderSystem::PlanParticleRuns(const std::vector<ParticleDraw>& sorted, std::vector<ParticleRun>& out) {
+    out.clear();
+    for (size_t i = 0; i < sorted.size(); ++i) {
+        if (out.empty() || !(out.back().key == sorted[i].key)) {
+            out.push_back(ParticleRun{static_cast<uint32_t>(i), 1, sorted[i].key});
+        } else {
+            ++out.back().count;
+        }
+    }
+}
+
 uint64_t RenderSystem::ResourceSignature(const MeshComponent* mesh,
                                          const MaterialComponent* material,
                                          uint64_t meshGeneration,
                                          uint64_t textureGeneration,
-                                         bool decodesColourTextures) {
+                                         bool decodesColourTextures,
+                                         bool skinned) {
     uint64_t signature = MixSignature(1469598103934665603ull, &meshGeneration,
                                       sizeof(meshGeneration));
     signature = MixSignature(signature, &textureGeneration, sizeof(textureGeneration));
@@ -403,6 +607,35 @@ uint64_t RenderSystem::ResourceSignature(const MeshComponent* mesh,
         signature = MixSignature(signature, &present, 1);
         signature = MixSignature(signature, material->glossTexturePath.data(),
                                  material->glossTexturePath.size());
+        // And the emissive map (HK12), which takes the overlay slot of a LIT surface: the path selects a texture, and the unlit switch decides whether
+        // it is used. Mixed only when one is named, so a surface without one signs as it always did.
+        if (!material->emissiveTexturePath.empty()) {
+            const unsigned char unlit = material->unlit ? 1 : 0;
+            signature = MixSignature(signature, &present, 1);
+            signature = MixSignature(signature, material->emissiveTexturePath.data(), material->emissiveTexturePath.size());
+            signature = MixSignature(signature, &unlit, 1);
+        }
+        // And the soil blend (HK11), which takes all five slots: its five paths, and what decides whether they are used (lit, and not skinned, which
+        // another component says). Mixed only when the block is on, so a surface without one signs as it always did.
+        if (material->soilBlend.enabled) {
+            const MaterialComponent::SoilBlend& soil = material->soilBlend;
+            for (const std::string* path : {&soil.weightMapPath, &soil.soilAPath, &soil.soilBPath, &soil.soilCPath, &soil.soilDPath}) {
+                signature = MixSignature(signature, &present, 1);
+                signature = MixSignature(signature, path->data(), path->size());
+            }
+            const unsigned char how[] = {static_cast<unsigned char>(material->unlit ? 1 : 0), static_cast<unsigned char>(skinned ? 1 : 0)};
+            signature = MixSignature(signature, how, sizeof(how));
+        }
+        // A surface shader is a pipeline the sync resolves for the surface's blend (HK9). Mixed only when one is named, so a
+        // surface without one signs as it always did.
+        if (!material->surfaceShaderPath.empty()) {
+            const unsigned char state[] = {static_cast<unsigned char>(material->transparent ? 1 : 0),
+                                           static_cast<unsigned char>(material->groundBias ? 1 : 0),
+                                           static_cast<unsigned char>(material->blend)};
+            signature = MixSignature(signature, &present, 1);
+            signature = MixSignature(signature, material->surfaceShaderPath.data(), material->surfaceShaderPath.size());
+            signature = MixSignature(signature, state, sizeof(state));
+        }
     } else {
         signature = MixSignature(signature, &absent, 1);
     }
@@ -434,7 +667,87 @@ MeshMaterial RenderSystem::ResolveSurface(const MeshMaterial& fromFile,
     return out;
 }
 
-void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures) {
+// The levels of detail (HK3): each level's file resolved to a mesh id once, cached on LodStateComponent until the files or the levels change.
+void RenderSystem::ResolveLevels(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs,
+                                 bool decodeColour) {
+    // A component taken away, or left with no levels, takes its state with it: the entity draws its own mesh again.
+    std::vector<entt::entity> stale;
+    for (const entt::entity entity : registry.view<LodStateComponent>()) {
+        const auto* lod = registry.try_get<LodComponent>(entity);
+        if (lod == nullptr || lod->levels.empty()) stale.push_back(entity);
+    }
+    registry.remove<LodStateComponent>(stale.begin(), stale.end());
+
+    const uint64_t meshGeneration = meshes.Generation();
+    const uint64_t textureGeneration = textures.Generation();
+    const bool anyInactive = Activation::Any(registry);
+
+    for (auto entity : registry.view<LodComponent, RenderableComponent>()) {
+        const LodComponent& lod = registry.get<LodComponent>(entity);
+        if (lod.levels.empty() || (anyInactive && !Activation::IsActive(registry, entity))) continue;
+
+        const auto* mesh = registry.try_get<MeshComponent>(entity);
+        const bool skinned = registry.all_of<SkinnedMeshComponent>(entity);
+
+        uint64_t signature = MixSignature(1469598103934665603ull, &meshGeneration, sizeof(meshGeneration));
+        const unsigned char how[2] = {rigs != nullptr, rigs == nullptr && skinned};
+        signature = MixSignature(signature, how, sizeof(how));
+        if (mesh) signature = MixSignature(signature, mesh->filePath.data(), mesh->filePath.size());
+        for (const LodLevel& level : lod.levels) {
+            const size_t length = level.filePath.size();
+            signature = MixSignature(signature, &length, sizeof(length));
+            signature = MixSignature(signature, level.filePath.data(), length);
+            signature = MixSignature(signature, &level.distance, sizeof(level.distance));
+            signature = MixSignature(signature, &level.unskinned, sizeof(level.unskinned));
+        }
+        if (signature == 0) signature = 1;
+
+        auto& state = registry.get_or_emplace<LodStateComponent>(entity);
+        if (signature != state.signature) {
+            state.signature = signature;
+            state.levels.clear();
+
+            // Acquired before any level's, because an Acquire may move the library's entries.
+            uint32_t unitRig = AnimationLibrary::kInvalidSkeleton;
+            if (rigs != nullptr && mesh != nullptr && !mesh->filePath.empty()) unitRig = rigs->Acquire(mesh->filePath);
+            const bool rigged = rigs != nullptr ? unitRig != AnimationLibrary::kInvalidSkeleton : skinned;
+
+            for (const LodLevel& level : lod.levels) {
+                if (level.filePath.empty()) continue;
+                const uint32_t meshID = meshes.Acquire("", level.filePath);
+                if (meshID == meshes.GetCubeMesh()) {
+                    refuseLevel(registry, level.filePath, "it does not load");
+                    continue;
+                }
+                if (rigged && !level.unskinned) {
+                    bool same = false;
+                    if (rigs != nullptr) {
+                        const uint32_t levelRig = rigs->Acquire(level.filePath);
+                        const Skeleton* ours = rigs->GetSkeleton(unitRig);
+                        const Skeleton* theirs = rigs->GetSkeleton(levelRig);
+                        same = ours != nullptr && theirs != nullptr && Lod::RigMatches(*ours, *theirs);
+                    }
+                    if (!same) {
+                        refuseLevel(registry, level.filePath, rigs != nullptr ? "its rig is not the unit's (mark it unskinned to draw it rigid)"
+                                                                     : "there is no rig library to compare its rig in (mark it unskinned to draw it rigid)");
+                        continue;
+                    }
+                }
+                state.levels.push_back({level.distance, meshID, level.unskinned});
+            }
+            std::stable_sort(state.levels.begin(), state.levels.end(),
+                             [](const LodStateComponent::Level& a, const LodStateComponent::Level& b) { return a.distance < b.distance; });
+        }
+
+        // Every level's surfaces, as the entity's own mesh's are: guarded by the mesh, so a level a crowd shares is resolved once.
+        for (const LodStateComponent::Level& level : state.levels) {
+            resolveSectionTextures(meshes, textures, level.meshID, textureGeneration, decodeColour);
+        }
+    }
+}
+
+void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures,
+                                 AnimationLibrary* rigs, SurfaceShaders* surfaces) {
     // Uploads happen here, before recording starts, because both registries
     // submit transfer command buffers of their own.
     // Tilemaps first, because a map's mesh is written onto its renderable here
@@ -463,6 +776,17 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     // runs before the draw gather.
     const bool anyInactive = Activation::Any(registry);
 
+    // Textured emitters (HK14): their picture, acquired like a material's albedo, and the unit quad their particles are drawn as. Here because both may upload.
+    for (auto entity : registry.view<ParticleEmitterComponent>()) {
+        ParticleEmitterComponent& emitter = registry.get<ParticleEmitterComponent>(entity);
+        if (emitter.texturePath.empty() || (anyInactive && !Activation::IsActive(registry, entity))) continue;
+        emitter.textureID = textures.Acquire(emitter.texturePath, decodeColour, textures.GetCheckerTexture());
+        emitter.quadMeshID = meshes.Acquire("Quad", "");
+    }
+
+    const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
+    const bool soilSampled = sampling ? sampling->sampled : PushConstantData::kSoilBlendSampled;
+
     auto view = registry.view<RenderableComponent>();
     for (auto entity : view) {
         auto& renderable = view.get<RenderableComponent>(entity);
@@ -474,8 +798,9 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         // Nothing that decides these ids has changed, so neither have they.
         // Only the RESOLUTION is skipped - three hash-map lookups, each building
         // its key by concatenating strings.
+        const bool skinned = materialComponent && materialComponent->soilBlend.enabled && registry.all_of<SkinnedMeshComponent>(entity);
         const uint64_t signature = ResourceSignature(meshComponent, materialComponent,
-                                                     meshGeneration, textureGeneration, decodeColour);
+                                                     meshGeneration, textureGeneration, decodeColour, skinned);
         const bool resolve = signature != renderable.resourceSignature;
 
         if (resolve) {
@@ -576,37 +901,44 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         // And on the colour space, for the reason the entity signature mixes
         // it: a scene switching its encoding moves no generation, and without
         // this every model would keep the albedo upload of the mode before.
-        if (GpuMesh* gpuMesh = meshes.GetMutable(renderable.meshID);
-            gpuMesh && (gpuMesh->sectionTextureGeneration != textureGeneration ||
-                        gpuMesh->sectionDecodesColour != decodeColour)) {
-            gpuMesh->sectionTextureGeneration = textureGeneration;
-            gpuMesh->sectionDecodesColour = decodeColour;
-
-            for (MeshSection& section : gpuMesh->sections) {
-                const MeshMaterial& surface = section.material;
-
-                // The same three fallbacks the entity path uses, and the same
-                // reasons: white multiplies to nothing, a flat normal points
-                // straight out, and a neutral ORM is 1 in every channel.
-                section.albedoTextureID = surface.albedoTexturePath.empty()
-                                        ? textures.GetWhiteTexture()
-                                        : textures.Acquire(surface.albedoTexturePath, decodeColour,
-                                                           textures.GetCheckerTexture());
-                section.normalTextureID = surface.normalTexturePath.empty()
-                                        ? textures.GetFlatNormalTexture()
-                                        : textures.Acquire(surface.normalTexturePath, false,
-                                                           textures.GetFlatNormalTexture());
-                section.ormTextureID = surface.ormTexturePath.empty()
-                                     ? textures.GetNeutralOrmTexture()
-                                     : textures.Acquire(surface.ormTexturePath, false,
-                                                        textures.GetNeutralOrmTexture());
-            }
-        }
+        resolveSectionTextures(meshes, textures, renderable.meshID, textureGeneration, decodeColour);
 
         if (!resolve) continue;
 
+        // The material's own shader (HK9), built here so that the first frame it draws never waits for it. 0 when the
+        // material names none or the shader cannot be built, and the draw is then the stock one.
+        renderable.surfaceShaderID = 0;
+        if (surfaces && materialComponent && !materialComponent->surfaceShaderPath.empty()) {
+            const SurfaceVariant variant{materialComponent->transparent, EquationFor(materialComponent->blend),
+                                         materialComponent->transparent && materialComponent->groundBias};
+            renderable.surfaceShaderID = surfaces->Resolve(materialComponent->surfaceShaderPath, variant);
+        }
+
+        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps; where the shader does not sample it yet
+        // (SoilSampling) the block is not there, and the maps below are the ones a material without it gets.
+        renderable.soilBlended = materialComponent && soilSampled && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
+
         // Both texture paths used to be fields nothing read.
-        if (const auto* material = materialComponent) {
+        if (const auto* material = materialComponent; material && renderable.soilBlended) {
+            const MaterialComponent::SoilBlend& soil = material->soilBlend;
+            // The weights are DATA, like a normal map. An unnamed soil is white (its slot's neutral), a file that cannot be read the checkerboard;
+            // a weight map that cannot be read is white, an even mix of the four.
+            const auto colour = [&](const std::string& path) {
+                return path.empty() ? textures.GetWhiteTexture() : textures.Acquire(path, decodeColour, textures.GetCheckerTexture());
+            };
+            renderable.albedoTextureID = textures.Acquire(soil.weightMapPath, false, textures.GetWhiteTexture());
+            renderable.normalTextureID = colour(soil.soilAPath);
+            renderable.ormTextureID = colour(soil.soilBPath);
+            renderable.overlayTextureID = colour(soil.soilCPath);
+            renderable.glossTextureID = colour(soil.soilDPath);
+            renderable.emissiveMapped = false;
+            static bool warnedEmissiveLost = false;
+            if (!material->emissiveTexturePath.empty() && !warnedEmissiveLost) {
+                warnedEmissiveLost = true;
+                SUPERSONIC_LOG_WARN("RenderSystem") << "a material has a soil blend, which takes every map slot; its emissive map (" << material->emissiveTexturePath
+                                                       << ") is not used." << std::endl;
+            }
+        } else if (material) {
             renderable.albedoTextureID = material->albedoTexturePath.empty()
                                        ? textures.GetWhiteTexture()
                                        : textures.Acquire(material->albedoTexturePath, decodeColour,
@@ -634,6 +966,18 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
                                         ? textures.GetBlackTexture()
                                         : textures.Acquire(material->overlayTexturePath, decodeColour,
                                                            textures.GetBlackTexture());
+            // An emissive map (HK12) takes that slot on a lit surface, over whatever overlay it names (which a lit surface never read). Colour, and
+            // black when unreadable, so that a missing file adds no glow it never had.
+            renderable.emissiveMapped = UsesEmissiveMap(*material, renderable.surfaceShaderID);
+            if (renderable.emissiveMapped) {
+                static bool warnedOverlayLost = false;
+                if (!material->overlayTexturePath.empty() && !warnedOverlayLost) {
+                    warnedOverlayLost = true;
+                    SUPERSONIC_LOG_WARN("RenderSystem") << "a lit material names both an emissive map and an overlay map; the emissive map takes the slot and the overlay ("
+                                                           << material->overlayTexturePath << ") is not used." << std::endl;
+                }
+                renderable.overlayTextureID = textures.Acquire(material->emissiveTexturePath, decodeColour, textures.GetBlackTexture());
+            }
             // DATA, like the ORM map: a gloss is a multiplier, and a transfer
             // function applied on read would bend it. White when unnamed, so a
             // strength alone is a uniform gloss; black when named and
@@ -649,6 +993,7 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
             renderable.ormTextureID = textures.GetNeutralOrmTexture();
             renderable.overlayTextureID = textures.GetBlackTexture();
             renderable.glossTextureID = textures.GetWhiteTexture();
+            renderable.emissiveMapped = false;
         }
     }
 
@@ -658,6 +1003,9 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     // for the same reason: the loop's own refresh of them has already passed. A replace here bumps the mesh generation, so every entity
     // re-resolves next frame, as a tilemap's does.
     NineSliceSystem::Sync(registry, meshes, textures);
+
+    // The levels of detail last: a level's mesh replaces only what is DRAWN, so nothing above reads it.
+    ResolveLevels(registry, meshes, textures, rigs, decodeColour);
 }
 
 RenderSystem::ShadowAlpha RenderSystem::ShadowAlphaFor(const MaterialComponent* material) {
@@ -696,6 +1044,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
     out.clear();
 
     const bool anyInactive = Activation::Any(registry);
+    const bool anyLevels = !registry.view<LodStateComponent>().empty();
 
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
@@ -708,10 +1057,12 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
         // Before the mesh lookup and the eight-corner transform, so a pane of
         // glass costs one try_get rather than the whole caster.
         const auto* material = registry.try_get<MaterialComponent>(entity);
-        const ShadowAlpha alpha = ShadowAlphaFor(material);
+        ShadowAlpha alpha = ShadowAlphaFor(material);
         if (!alpha.casts) continue;
 
-        const GpuMesh* mesh = meshes.Get(renderable.meshID);
+        // The level the CAMERA chose: a unit casts the shadow of the mesh it is drawn with (HK3).
+        const uint32_t meshID = drawnMesh(registry, entity, renderable, anyLevels);
+        const GpuMesh* mesh = meshes.Get(meshID);
         if (!mesh || mesh->indexCount == 0) continue;
 
         ShadowCaster caster;
@@ -719,7 +1070,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
         caster.vertexBuffer = mesh->vertexBuffer->GetBuffer();
         caster.indexBuffer = mesh->indexBuffer->GetBuffer();
         caster.indexCount = mesh->indexCount;
-        caster.meshID = renderable.meshID;
+        caster.meshID = meshID;
 
         // The eight-corner transform, done once for the frame instead of once
         // per pass. The bounds do not depend on which light is looking.
@@ -730,6 +1081,9 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
             caster.skinPaletteBase = skin->paletteBase;
             caster.skinJointCount = static_cast<int32_t>(skin->jointMatrices.size());
         }
+
+        // A blended ground (HK11) is solid: binding 0 is its weight map, whose alpha is a share of soil D and not a hole.
+        if (renderable.soilBlended) alpha.cutoff = 0.0f;
 
         if (alpha.cutoff > 0.0f) {
             // Resolved HERE rather than in the depth pass, and that is not a
@@ -852,6 +1206,25 @@ uint64_t RenderSystem::MixSignature(uint64_t signature, const void* data, size_t
         signature *= 1099511628211ull;
     }
     return signature;
+}
+
+uint64_t RenderSystem::DigestPalette(uint64_t signature, const glm::mat4* matrices, size_t count) {
+    // Odd multipliers and rotations, each step one-to-one, so one changed word always changes the answer.
+    constexpr uint64_t kPrimeA = 0x9E3779B185EBCA87ull;
+    constexpr uint64_t kPrimeB = 0xC2B2AE3D27D4EB4Full;
+    static_assert(sizeof(glm::mat4) % sizeof(uint64_t) == 0, "the palette is read in whole words");
+
+    uint64_t hash = (signature ^ static_cast<uint64_t>(count)) * kPrimeA;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(matrices);
+    for (size_t i = 0; i < count * sizeof(glm::mat4); i += sizeof(uint64_t)) {
+        uint64_t word = 0;
+        std::memcpy(&word, bytes + i, sizeof(word));
+        hash ^= std::rotl(word * kPrimeB, 31) * kPrimeA;
+        hash = std::rotl(hash, 27) * kPrimeA + kPrimeB;
+    }
+    hash ^= hash >> 33;
+    hash *= kPrimeB;
+    return hash ^ (hash >> 29);
 }
 
 uint64_t RenderSystem::ShadowPassSignature(const std::vector<ShadowCaster>& casters,
@@ -1217,7 +1590,8 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
                            open->meshKey == draw.meshKey &&
                            open->firstIndex == draw.firstIndex &&
                            open->indexCount == draw.indexCount &&
-                           open->materialKey == draw.materialKey;
+                           open->materialKey == draw.materialKey &&
+                           open->surfaceShader == draw.surfaceShader;
 
         if (joins) {
             ++open->instanceCount;
@@ -1229,6 +1603,7 @@ RenderSystem::PassPlan RenderSystem::PlanPass(const std::vector<PassDraw>& draws
         batch.firstIndex = draw.firstIndex;
         batch.indexCount = draw.indexCount;
         batch.materialKey = draw.materialKey;
+        batch.surfaceShader = draw.surfaceShader;
         batch.firstInstance = slot;
         batch.instanceCount = 1;
         batch.bindsMesh = pendingMeshBind;
@@ -1247,6 +1622,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
     transparent.clear();
 
     const bool anyInactive = Activation::Any(registry);
+    const bool anyLevels = !registry.view<LodStateComponent>().empty();
 
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
@@ -1256,7 +1632,9 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
         if (!renderable.isVisible) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
-        const GpuMesh* mesh = meshes.Get(renderable.meshID);
+        // A level of detail changes what is drawn; the box culled below stays the entity's own mesh's (HK3).
+        const uint32_t meshID = drawnMesh(registry, entity, renderable, anyLevels);
+        const GpuMesh* mesh = meshes.Get(meshID);
         if (!mesh || mesh->indexCount == 0) continue;
 
         glm::vec3 worldMin, worldMax;
@@ -1267,11 +1645,20 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
             continue;
         }
         ++stats.drawn;
+        if (anyLevels) countLevel(registry, entity, *mesh, stats);
 
         // Diverted AFTER culling, so an off-screen pane costs nothing and the
         // culled count stays honest.
         const auto* material = registry.try_get<MaterialComponent>(entity);
-        const bool clampToEdge = material != nullptr && material->clampToEdge;
+        // A blended ground's soils repeat whatever the material says (HK11): one sampler covers the set.
+        const bool clampToEdge = material != nullptr && material->clampToEdge && !renderable.soilBlended;
+        // The material's own shader (HK9): the id the sync built it under, and a material that names one with no id is a
+        // draw the stock shader makes. A material that names none carries no id, whatever the renderable last held.
+        uint32_t surfaceShader = 0;
+        if (material && !material->surfaceShaderPath.empty()) {
+            surfaceShader = renderable.surfaceShaderID;
+            if (surfaceShader == 0) ++stats.surfaceFallbacks;
+        }
         if (material && material->transparent) {
             const glm::vec3 centre = (worldMin + worldMax) * 0.5f;
             ++stats.transparentDrawn;
@@ -1286,7 +1673,9 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
                 renderable.glossTextureID,
                 clampToEdge,
                 renderable.sortLayer,
-                YRankOf(renderable, world.matrix)});
+                YRankOf(renderable, world.matrix),
+                material->groundBias,
+                surfaceShader});
             continue;
         }
 
@@ -1298,7 +1687,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
             mesh->indexBuffer->GetBuffer(),
             entity,
             mesh->indexCount,
-            renderable.meshID,
+            meshID,
             renderable.albedoTextureID,
             renderable.normalTextureID,
             renderable.ormTextureID,
@@ -1307,7 +1696,8 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
             renderable.glossTextureID,
             clampToEdge,
             renderable.sortLayer,
-            YRankOf(renderable, world.matrix)});
+            YRankOf(renderable, world.matrix),
+            surfaceShader});
     }
 
     // Only when somebody has an opinion. With every key equal this returns
@@ -1335,10 +1725,7 @@ void RenderSystem::CountRefusedParticles(Stats& stats, const ParticleRecordFit& 
 
 void RenderSystem::Render(
     entt::registry& registry,
-    VulkanPipeline& pipeline,
-    VulkanPipeline& transparentPipeline,
-    VulkanPipeline& additivePipeline,
-    VulkanPipeline& premultipliedPipeline,
+    const ScenePipelines& pipelines,
     VulkanPipeline* skyPipeline,
     MeshRegistry& meshes,
     TextureRegistry& textures,
@@ -1351,6 +1738,7 @@ void RenderSystem::Render(
                           uint32_t maxInstances) {
     instances.clear();
 
+    VulkanPipeline& pipeline = pipelines.Opaque();
     // Appends one per-draw record and returns where it landed, or -1 when the
     // frame has produced more drawables than the buffer can hold.
     //
@@ -1445,6 +1833,8 @@ void RenderSystem::Render(
                                 VulkanPipeline& passPipeline) {
         size_t batchIndex = 0;
         uint32_t inBatch = 0;
+        // The surface shader of the pipeline that is bound: the pass bound the stock one.
+        uint32_t boundSurface = 0;
 
         for (const PassItem& item : items) {
             if (item.key.indexCount == 0) continue;
@@ -1456,6 +1846,14 @@ void RenderSystem::Render(
             const PassBatch& batch = plan.batches[batchIndex];
 
             if (inBatch == 0) {
+                // The opaque pass's batches can name another shader (HK9); a blended run is one shader, bound before it.
+                // Every one of these pipelines has the same layouts, so what is bound stays bound.
+                if (&passPipeline == &pipeline && batch.surfaceShader != boundSurface) {
+                    boundSurface = batch.surfaceShader;
+                    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                                               pipelines.Opaque(boundSurface).GetPipeline());
+                    ++stats.pipelineBinds;
+                }
                 if (batch.bindsMesh) {
                     const vk::Buffer buffers[] = { item.vertexBuffer };
                     const vk::DeviceSize offsets[] = { 0 };
@@ -1471,7 +1869,7 @@ void RenderSystem::Render(
             }
 
             const int32_t slot =
-                record(buildPushConstants(registry, item.entity, *item.matrix, item.surface));
+                record(BuildRecord(registry, item.entity, *item.matrix, item.surface, item.key.surfaceShader));
 
             // The plan stopped at the same capacity `record` enforces, so a
             // refusal here means the two disagree about how full the buffer
@@ -1601,7 +1999,8 @@ void RenderSystem::Render(
 
             PassItem item;
             item.key = PassDraw{ static_cast<uint64_t>(draw.meshID), firstIndex, indexCount,
-                                 HandleKey(static_cast<VkDescriptorSet>(materialSet)) };
+                                 HandleKey(static_cast<VkDescriptorSet>(materialSet)),
+                                 pipelines.OpaqueSurface(draw.surfaceShader) };
             item.vertexBuffer = draw.vertexBuffer;
             item.indexBuffer = draw.indexBuffer;
             item.materialSet = materialSet;
@@ -1677,9 +2076,8 @@ void RenderSystem::Render(
         // with no additive surface is one run, and records what it did before
         // there was a second blend.
         for (const BlendRun& run : BlendRuns(transparent)) {
-            VulkanPipeline& runPipeline = run.blend == BlendEquation::Add ? additivePipeline
-                                        : run.blend == BlendEquation::Premultiplied ? premultipliedPipeline
-                                        : transparentPipeline;
+            VulkanPipeline& runPipeline = pipelines.Pipeline(run.blend, run.biased, run.surfaceShader);
+            const uint32_t runSurface = pipelines.BlendedSurface(run.surfaceShader, run.blend, run.biased);
 
             commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
                                        runPipeline.GetPipeline());
@@ -1727,7 +2125,7 @@ void RenderSystem::Render(
                 // point; giving it sections here would be a behaviour change
                 // wearing a refactor's clothes.
                 item.key = PassDraw{ HandleKey(draw.mesh), 0, draw.mesh->indexCount,
-                                     HandleKey(static_cast<VkDescriptorSet>(blendedSet)) };
+                                     HandleKey(static_cast<VkDescriptorSet>(blendedSet)), runSurface };
                 item.vertexBuffer = draw.mesh->vertexBuffer->GetBuffer();
                 item.indexBuffer = draw.mesh->indexBuffer->GetBuffer();
                 item.materialSet = blendedSet;
@@ -1780,46 +2178,11 @@ void RenderSystem::Render(
 
     SortParticleDraws(particles);
 
-    // THIS PASS DOES NOT GO THROUGH PlanPass, and the reason is that it has
-    // no decision to make. Every particle in the frame shares one mesh, one
-    // pipeline and one material set - all three bound below, once, outside
-    // the loop - so no key can change inside the pass and the plan would be
-    // one batch of every particle, which is what the loop already builds. A
-    // list of twenty thousand identical planner inputs to be told that would
-    // be a megabyte of scratch a frame to reach a conclusion known in advance.
+    // THIS PASS DOES NOT GO THROUGH PlanPass: a particle's key is its texture, its blend and its lighting (ParticleKey), one instanced draw covers a RUN of
+    // consecutive equal keys in the sorted list (PlanParticleRuns), and every emitter that asks for none of the three shares one key, which is the one draw
+    // the pass always was. The order is never regrouped by key: it is what makes the blending right.
     //
-    // If a particle ever varies its material, this is where the rule has to
-    // come from PlanPass rather than from here.
-    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics,
-                               transparentPipeline.GetPipeline());
-    ++stats.pipelineBinds;
-    commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
-                                     transparentPipeline.GetLayout(),
-                                     VulkanPipeline::kSceneSet, 1, &sceneSet, 0, nullptr);
-
-    const vk::Buffer buffers[] = { particleMesh->vertexBuffer->GetBuffer() };
-    const vk::DeviceSize offsets[] = { 0 };
-    commandBuffer.bindVertexBuffers(0, 1, buffers, offsets);
-    commandBuffer.bindIndexBuffer(particleMesh->indexBuffer->GetBuffer(), 0, vk::IndexType::eUint32);
-    ++stats.meshBinds;
-
-    // UNCONDITIONAL, both of them, because this pass rebinds after whatever
-    // the blended pass left behind rather than comparing against it. That is
-    // one bind of each that a run-length rule would sometimes save, and it is
-    // what the pass does today - so the plan is told it starts with nothing
-    // bound, which is exactly what the two binds above make true.
-    vk::DescriptorSet whiteSet = textures.AcquireMaterialSet(
-        textures.GetWhiteTexture(), textures.GetFlatNormalTexture(),
-        textures.GetNeutralOrmTexture(), textures.GetBlackTexture(),
-        textures.GetWhiteTexture());
-    if (whiteSet) {
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
-                                         transparentPipeline.GetLayout(),
-                                         VulkanPipeline::kMaterialSet, 1, &whiteSet, 0, nullptr);
-        ++stats.materialBinds;
-    }
-
-    // ONE DRAW CALL, AND THE BACK-TO-FRONT ORDER SURVIVES IT.
+    // ONE DRAW CALL PER RUN, AND THE BACK-TO-FRONT ORDER SURVIVES IT.
     //
     // This used to be a call per particle, refused batching on the grounds that
     // "two of them submitted as one instanced draw have no defined order
@@ -1836,13 +2199,10 @@ void RenderSystem::Render(
     // already being appended in the sorted order. The only thing needed was to
     // stop cutting the run into pieces.
     //
-    // Every particle in the engine shares one mesh, one pipeline and one
-    // material set - all three are bound above, once, outside this loop - so
-    // there is no key to compare and the whole sorted list is one batch. That
-    // is the difference between a thousand-particle emitter costing a thousand
-    // draw calls and costing one.
-    int32_t batchFirst = -1;
-    uint32_t batchCount = 0;
+    // Particles that ask for nothing of their own share one mesh, one pipeline
+    // and one material set, so the whole sorted list is one run. That is the
+    // difference between a thousand-particle emitter costing a thousand draw
+    // calls and costing one.
 
     // WHAT THE BUFFER HAS ROOM FOR IS DECIDED BEFORE THE LOOP, and what it has not is counted.
     // A particle takes a record like a drawable, and every drawable of the frame has taken
@@ -1866,35 +2226,112 @@ void RenderSystem::Render(
         }
     }
 
-    for (size_t drawn = 0; drawn < room.fit; ++drawn) {
-        const auto& draw = particles[drawn];
-        PushConstantData push{};
-        push.model = glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
-        push.albedoColor = draw.color;
-        push.material = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
+    static thread_local std::vector<ParticleRun> runs;
+    PlanParticleRuns(particles, runs);
 
-        const int32_t slot = record(push);
+    const vk::DescriptorSet whiteSet = textures.AcquireMaterialSet(
+        textures.GetWhiteTexture(), textures.GetFlatNormalTexture(),
+        textures.GetNeutralOrmTexture(), textures.GetBlackTexture(),
+        textures.GetWhiteTexture());
 
-        // BREAK, not continue, and not reachable while the fit above holds: it
-        // is the defence for a `record` that disagrees with `ParticlesThatFit`.
-        // `record` refuses only when the frame's instance buffer is full, and it
-        // never empties again inside a frame - so every later particle would be
-        // refused too, and carrying on would build the same batch out of the
-        // same nothing while pretending to try.
-        if (slot < 0) break;
+    // A textured particle's quad faces the camera (BillboardModel).
+    const glm::vec3 cameraRight = frustum.RightDirection();
+    const glm::vec3 cameraUp = frustum.UpDirection();
 
-        // Contiguity is the invariant this batch rests on, and it holds because
-        // `record` appends and nothing else records between two particles.
-        if (batchCount == 0) batchFirst = slot;
-        ++batchCount;
-        ++stats.particlesDrawn;
+    // What is bound, so that a run binds only what it changes. The first run binds all of it: the pass starts with nothing bound, whatever the blended pass
+    // left behind.
+    vk::Pipeline boundPipeline{};
+    vk::Buffer boundVertices{};
+    vk::DescriptorSet boundMaterial{};
+    uint32_t draws = 0;
+    bool full = false;
+
+    for (const ParticleRun& run : runs) {
+        if (full || run.first >= room.fit) break;
+
+        VulkanPipeline& runPipeline = pipelines.Pipeline(run.key.blend, false);
+        if (runPipeline.GetPipeline() != boundPipeline) {
+            commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, runPipeline.GetPipeline());
+            ++stats.pipelineBinds;
+            // The scene set is the same for every blended pipeline (their layouts are compatible), so it is bound once.
+            if (!boundPipeline) {
+                commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, runPipeline.GetLayout(),
+                                                 VulkanPipeline::kSceneSet, 1, &sceneSet, 0, nullptr);
+            }
+            boundPipeline = runPipeline.GetPipeline();
+        }
+
+        // The quad for a textured run, the cube for the rest.
+        const GpuMesh* runMesh = particleMesh;
+        if (run.key.textured) {
+            const GpuMesh* quad = meshes.Get(run.key.meshID);
+            if (quad && quad->indexCount > 0) runMesh = quad;
+        }
+        if (runMesh->vertexBuffer->GetBuffer() != boundVertices) {
+            const vk::Buffer buffers[] = { runMesh->vertexBuffer->GetBuffer() };
+            const vk::DeviceSize offsets[] = { 0 };
+            commandBuffer.bindVertexBuffers(0, 1, buffers, offsets);
+            commandBuffer.bindIndexBuffer(runMesh->indexBuffer->GetBuffer(), 0, vk::IndexType::eUint32);
+            boundVertices = runMesh->vertexBuffer->GetBuffer();
+            ++stats.meshBinds;
+        }
+
+        // The white set, or the run's picture alone in the albedo slot with the other four neutral, clamped to its edges.
+        const vk::DescriptorSet runSet =
+            run.key.textured ? textures.AcquireMaterialSet(run.key.textureID, textures.GetFlatNormalTexture(), textures.GetNeutralOrmTexture(),
+                                                           textures.GetBlackTexture(), textures.GetWhiteTexture(), /*clampToEdge=*/true)
+                             : whiteSet;
+        if (runSet && runSet != boundMaterial) {
+            commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, runPipeline.GetLayout(),
+                                             VulkanPipeline::kMaterialSet, 1, &runSet, 0, nullptr);
+            boundMaterial = runSet;
+            ++stats.materialBinds;
+        }
+
+        int32_t batchFirst = -1;
+        uint32_t batchCount = 0;
+        const size_t end = std::min<size_t>(static_cast<size_t>(run.first) + run.count, room.fit);
+        for (size_t drawn = run.first; drawn < end; ++drawn) {
+            const auto& draw = particles[drawn];
+            PushConstantData push{};
+            push.model = run.key.textured ? BillboardModel(draw.position, draw.size, cameraRight, cameraUp)
+                                          : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
+            push.albedoColor = draw.color;
+            push.SetUvSlot(draw.uvSlot);
+            if (run.key.unlit) push.flags |= PushConstantData::kUnlit;
+            // The premultiplied pipeline takes the source colour whole, so the shader has to multiply it by alpha (as for a premultiplied material above).
+            if (run.key.blend == BlendEquation::Premultiplied) push.flags |= PushConstantData::kPremultiplied;
+            push.material = glm::vec4(1.0f, 0.0f, 1.0f, 0.0f);
+
+            const int32_t slot = record(push);
+
+            // BREAK, not continue, and not reachable while the fit above holds: it
+            // is the defence for a `record` that disagrees with `ParticlesThatFit`.
+            // `record` refuses only when the frame's instance buffer is full, and it
+            // never empties again inside a frame - so every later particle would be
+            // refused too, and carrying on would build the same batch out of the
+            // same nothing while pretending to try.
+            if (slot < 0) {
+                full = true;
+                break;
+            }
+
+            // Contiguity is the invariant a run's batch rests on, and it holds because
+            // `record` appends and nothing else records between two particles.
+            if (batchCount == 0) batchFirst = slot;
+            ++batchCount;
+            ++stats.particlesDrawn;
+        }
+
+        if (batchCount > 0) {
+            commandBuffer.drawIndexed(runMesh->indexCount, batchCount, 0, 0, static_cast<uint32_t>(batchFirst));
+            ++stats.drawCalls;
+            ++draws;
+        }
     }
 
-    if (batchCount > 0) {
-        commandBuffer.drawIndexed(particleMesh->indexCount, batchCount, 0, 0,
-                                  static_cast<uint32_t>(batchFirst));
-        ++stats.drawCalls;
-    }
+    // Counted only when the frame needed more than the one draw (see Stats::particleRuns).
+    if (draws > 1) stats.particleRuns = draws;
 }
 
 } // namespace Supersonic

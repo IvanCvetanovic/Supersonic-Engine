@@ -65,6 +65,18 @@ else()
     endif()
 endif()
 
+# A game's own surface shader (HK9), built by the function a game uses, for the probe suite: a compile that fails, or an include that does not resolve, fails the
+# suite's build. With no GLSL compiler nothing is built, and the configure says so: that is NOT CHECKED, not a pass.
+if (NOT COMMAND supersonic_add_surface_shader)
+    message(FATAL_ERROR "SUBPROJECT PROBE: the engine as a subproject did not give a game supersonic_add_surface_shader")
+endif()
+
 # One suite, by the function a game uses (a game's own is `add_subdirectory(tests)`): it compiles against the engine's PUBLIC interface alone, links SupersonicCore, and runs.
 enable_testing()
 add_subdirectory(suite)
+if (GLSL_COMPILER)
+    supersonic_add_surface_shader(subproject_probe "${CMAKE_CURRENT_LIST_DIR}/suite/probe_surface.frag" "${CMAKE_BINARY_DIR}/surface")
+    message(STATUS "SUBPROJECT PROBE: a surface shader is built to ${CMAKE_BINARY_DIR}/surface/probe_surface.spv")
+else()
+    message(STATUS "SUBPROJECT PROBE: NOT CHECKED - no GLSL compiler, so no surface shader is built")
+endif()

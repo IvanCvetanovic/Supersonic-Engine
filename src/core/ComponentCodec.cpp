@@ -321,6 +321,26 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // HK3. Written only when there are levels, so every other scene, prefab and snapshot keeps its text; the hysteresis only when it is
+    // not the default, and Unskinned only on a level that says it. The levels keep the author's order: the resolver sorts them.
+    if (const auto* lod = registry.try_get<LodComponent>(entity); lod != nullptr && !lod->levels.empty()) {
+        out << indent << "\"Lod\": {\n";
+        if (lod->hysteresis != LodComponent{}.hysteresis) {
+            out << indent << "  \"Hysteresis\": " << jsonSafe(lod->hysteresis, "LodComponent.hysteresis") << ",\n";
+        }
+        out << indent << "  \"Levels\": [\n";
+        for (size_t i = 0; i < lod->levels.size(); ++i) {
+            const LodLevel& level = lod->levels[i];
+            out << indent << "    {\n";
+            writeAssetRef(out, indent + "    ", "Mesh", level.filePath, ",\n");
+            out << indent << "      \"Distance\": " << jsonSafe(level.distance, "LodComponent.levels.distance");
+            if (level.unskinned) out << ",\n" << indent << "      \"Unskinned\": true";
+            out << "\n" << indent << "    }" << (i + 1 < lod->levels.size() ? "," : "") << "\n";
+        }
+        out << indent << "  ]\n";
+        out << indent << "},\n";
+    }
+
     if (const auto* light = registry.try_get<LightComponent>(entity)) {
         out << indent << "\"Light\": {\n";
         out << indent << "  \"Type\": " << light->type << ",\n";
@@ -395,10 +415,30 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (!mat->glossTexturePath.empty()) {
             writeAssetRef(out, indent, "GlossTexture", mat->glossTexturePath, ",\n");
         }
+        // HK12: only when named, so a scene that never used one saves to the bytes it did.
+        if (!mat->emissiveTexturePath.empty()) {
+            writeAssetRef(out, indent, "EmissiveTexture", mat->emissiveTexturePath, ",\n");
+        }
         // Only when set, like the maps above: a scene that never clamped saves
         // to the bytes it saved before the switch existed.
         if (mat->clampToEdge) {
             out << indent << "  \"ClampToEdge\": true,\n";
+        }
+        if (mat->groundBias) {
+            out << indent << "  \"GroundBias\": true,\n";
+        }
+        // A game's surface shader and its twelve numbers (HK9), each only when set.
+        if (!mat->surfaceShaderPath.empty()) {
+            writeAssetRef(out, indent, "SurfaceShader", mat->surfaceShaderPath, ",\n");
+        }
+        if (mat->surfaceParams != decltype(mat->surfaceParams){glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)}) {
+            out << indent << "  \"SurfaceParams\": [";
+            for (size_t i = 0; i < mat->surfaceParams.size(); ++i) {
+                const glm::vec4& p = mat->surfaceParams[i];
+                out << (i == 0 ? "[" : ", [") << jsonSafe(p.x, "surfaceParams.x") << ", " << jsonSafe(p.y, "surfaceParams.y")
+                    << ", " << jsonSafe(p.z, "surfaceParams.z") << ", " << jsonSafe(p.w, "surfaceParams.w") << "]";
+            }
+            out << "],\n";
         }
         if (mat->sprite2D != MaterialComponent::Sprite2DLight{}) {
             const MaterialComponent::Sprite2DLight& sprite = mat->sprite2D;
@@ -442,6 +482,21 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             }
             out << "\n";
             out << indent << "  },\n";
+        }
+        // HK11: written only when the block differs from the default, so a scene that never used one saves to the bytes it did; a block switched off
+        // keeps what it names, or the next save or undo would lose it.
+        if (mat->soilBlend != MaterialComponent::SoilBlend{}) {
+            const MaterialComponent::SoilBlend& soil = mat->soilBlend;
+            const std::string inner = indent + "  ";
+            out << inner << "\"SoilBlend\": {\n";
+            out << inner << "  \"Enabled\": " << (soil.enabled ? "true" : "false") << ",\n";
+            writeAssetRef(out, inner, "WeightMap", soil.weightMapPath, ",\n");
+            writeAssetRef(out, inner, "SoilA", soil.soilAPath, ",\n");
+            writeAssetRef(out, inner, "SoilB", soil.soilBPath, ",\n");
+            writeAssetRef(out, inner, "SoilC", soil.soilCPath, ",\n");
+            writeAssetRef(out, inner, "SoilD", soil.soilDPath, ",\n");
+            out << inner << "  \"Scale\": " << jsonSafe(soil.scale, "soilBlend.scale") << "\n";
+            out << inner << "},\n";
         }
         out << indent << "  \"OcclusionStrength\": "
             << jsonSafe(mat->occlusionStrength, "occlusionStrength") << ",\n";
@@ -1017,6 +1072,15 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
                 }
                 out << "]";
             }
+            // HK14, what a particle looks like, on the same rule.
+            if (!emitter->texturePath.empty()) { out << ",\n"; writeAssetRef(out, indent, "TexturePath", emitter->texturePath, ""); }
+            if (emitter->atlasColumns != defaults.atlasColumns) key("AtlasColumns") << emitter->atlasColumns;
+            if (emitter->atlasRows != defaults.atlasRows) key("AtlasRows") << emitter->atlasRows;
+            if (emitter->frameOverLife != defaults.frameOverLife) key("FrameOverLife") << (emitter->frameOverLife ? "true" : "false");
+            if (emitter->blend != defaults.blend) {
+                key("Blend") << (emitter->blend == MaterialComponent::BlendMode::Additive ? "\"Additive\"" : "\"Premultiplied\"");
+            }
+            if (emitter->unlit != defaults.unlit) key("Unlit") << (emitter->unlit ? "true" : "false");
         }
         out << "\n";
         out << indent << "},\n";
@@ -1301,6 +1365,27 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             m["Primitive"].AsString("Cube"), readAssetRef(m, "Path"), 0u, 0u);
     }
 
+    // HK3. A block that is not an object, or names no level, is no level of detail; an entry that is not an object is skipped. A distance
+    // is never negative and never infinite, the hysteresis is pinned into [0, 0.99] (Lod::Select's own range).
+    if (node.Has("Lod") && node["Lod"].IsObject() && node["Lod"]["Levels"].IsArray()) {
+        const auto& block = node["Lod"];
+        LodComponent lod;
+        if (block["Hysteresis"].IsNumber()) {
+            const float h = block["Hysteresis"].AsFloat(lod.hysteresis);
+            lod.hysteresis = h > 0.0f ? std::min(h, 0.99f) : 0.0f;
+        }
+        for (const auto& entry : block["Levels"].AsArray()) {
+            if (!entry.IsObject()) continue;
+            LodLevel level;
+            level.filePath = readAssetRef(entry, "Mesh");
+            const float distance = entry["Distance"].AsFloat(0.0f);
+            level.distance = distance > 0.0f ? std::min(distance, std::numeric_limits<float>::max()) : 0.0f;
+            level.unskinned = entry["Unskinned"].AsBool(false);
+            lod.levels.push_back(std::move(level));
+        }
+        if (!lod.levels.empty()) registry.emplace_or_replace<LodComponent>(entity, std::move(lod));
+    }
+
     if (node.Has("Light")) {
         const auto& l = node["Light"];
         auto& light = registry.emplace_or_replace<LightComponent>(entity);
@@ -1378,6 +1463,21 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         material.overlayTexturePath = readAssetRef(m, "OverlayTexture");
         // The same for the gloss map: absent is none, a uniform gloss of one.
         material.glossTexturePath = readAssetRef(m, "GlossTexture");
+        // Absent from every scene written before a surface could glow by a picture: none.
+        material.emissiveTexturePath = readAssetRef(m, "EmissiveTexture");
+        // Absent from every scene written before a ground could blend soils: a block that is off and names nothing.
+        if (m.Has("SoilBlend")) {
+            const auto& soil = m["SoilBlend"];
+            material.soilBlend.enabled = soil["Enabled"].AsBool(false);
+            material.soilBlend.weightMapPath = readAssetRef(soil, "WeightMap");
+            material.soilBlend.soilAPath = readAssetRef(soil, "SoilA");
+            material.soilBlend.soilBPath = readAssetRef(soil, "SoilB");
+            material.soilBlend.soilCPath = readAssetRef(soil, "SoilC");
+            material.soilBlend.soilDPath = readAssetRef(soil, "SoilD");
+            material.soilBlend.scale = soil["Scale"].AsFloat(1.0f);
+        } else {
+            material.soilBlend = MaterialComponent::SoilBlend{};
+        }
         // Absent from every scene written before the switch, and from every
         // one since that did not set it: each map read with its own wrap.
         material.clampToEdge = m["ClampToEdge"].AsBool(false);
@@ -1410,6 +1510,14 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // Absent in every scene written before the blended pass existed, and
         // false is what those scenes rendered as.
         material.transparent = m["Transparent"].AsBool(false);
+        // Absent in every scene written before a surface could ask for it (HK10), and false is what they were.
+        material.groundBias = m["GroundBias"].AsBool(false);
+        // Absent in every scene written before a surface could name a shader (HK9): none, and twelve zeros.
+        material.surfaceShaderPath = readAssetRef(m, "SurfaceShader");
+        const auto& surfaceParams = m["SurfaceParams"].AsArray();
+        for (size_t i = 0; i < material.surfaceParams.size(); ++i) {
+            material.surfaceParams[i] = i < surfaceParams.size() ? readVec4(surfaceParams[i], glm::vec4(0.0f)) : glm::vec4(0.0f);
+        }
         // Absent in every scene written before a surface could be added, and
         // mixing is what those scenes blended with.
         // Any other word reads as Alpha too, as an unknown Background reads as
@@ -1909,6 +2017,16 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             emitter.loop = e["Loop"].AsBool(defaults.loop);
             emitter.prewarm = e["Prewarm"].AsBool(defaults.prewarm);
             emitter.playOnAwake = e["PlayOnAwake"].AsBool(defaults.playOnAwake);
+            emitter.texturePath = readAssetRef(e, "TexturePath");
+            emitter.atlasColumns = asU32(e["AtlasColumns"].AsNumber(double(defaults.atlasColumns)));
+            emitter.atlasRows = asU32(e["AtlasRows"].AsNumber(double(defaults.atlasRows)));
+            emitter.frameOverLife = e["FrameOverLife"].AsBool(defaults.frameOverLife);
+            // As a material's Blend: any other word reads as Alpha.
+            const std::string blendWord = e["Blend"].AsString("Alpha");
+            emitter.blend = blendWord == "Additive"        ? MaterialComponent::BlendMode::Additive
+                          : blendWord == "Premultiplied" ? MaterialComponent::BlendMode::Premultiplied
+                                                         : MaterialComponent::BlendMode::Alpha;
+            emitter.unlit = e["Unlit"].AsBool(defaults.unlit);
             if (e["Bursts"].IsArray()) {
                 const auto& list = e["Bursts"].AsArray();
                 if (list.size() > kMaxBurstsPerEmitter) {

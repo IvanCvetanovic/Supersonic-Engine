@@ -114,7 +114,7 @@ Verified:   `test_gpupass` on lavapipe (the pictures bit for bit the same with a
 
 ### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4; no committed shader reads it yet (additive)    HK7 step 3, 24 December 2026
 Level:      Compile (`UniformBufferObject::fogHeight`, appended at the end; new header `renderer/FogHeight.hpp` with `FogVisibility`, `FogMeanDensity` and `FogHeightLanes`; new `VulkanRenderer::GetLastSceneUniforms`).
-Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in the last vec4 (zero when there is no layer). Every member before it is where it was, so the committed shaders, which declare the shorter block, read it as they did. Nothing draws differently. The shader batch W6-1 declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
+Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in a new vec4 (zero when there is no layer), with the surface shaders' clock (HK9, below) after it, 688 bytes with both. Every member before it is where it was, so the committed shaders, which declare the shorter block, read it as they did. Nothing draws differently. The shader batch W6-1 declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
 Affects:    A game whose own shader declares the scene block keeps working (it reads a prefix). A game that fills a `UniformBufferObject` by position, or compares its size, sees one more member.
 To do:      Nothing.
 Fallout:    None.
@@ -231,6 +231,258 @@ Fallout:    None: a scene at the defaults serialises byte for byte as before (`t
 Migrator:   none.
 Switch:     leave them at the defaults.
 Verified:   `test_serialize`, `test_undo`; no game suite run.
+
+### HK11, step 1: a lit ground names four soils and a weight map    the commit that carries this entry, 24 December 2026
+Level:      Additive (`MaterialComponent::SoilBlend` and `soilBlend`, the scene key `SoilBlend`, `RenderableComponent::soilBlended`, `RenderSystem::UsesSoilBlend` and `SoilSampling`,
+            `PushConstantData::kSoilBlend` and `kSoilBlendSampled`, `core/SoilBlend.hpp`; `RenderSystem::ResourceSignature` takes a `skinned` flag, defaulted)
+Changed:    A lit material may blend four soil pictures by an RGBA weight map (written only when the block is not the default). With the block on, the engine loads the weight map as DATA and the soils as
+            colour into the five map slots and sets bit 29 of the draw's flags, the soil scale in `skinJointCount`, no UV transform and no cut-out. THE SHADER DOES NOT SAMPLE IT YET (shader batch
+            W6-1): until then the engine does none of that and a surface with the block draws with its own maps, exactly as with the block off. It never applies to an unlit or skinned draw, a
+            surface-shader draw, a section of a mesh with several surfaces, or a block that names no weight map.
+Affects:    nothing at the default. When the shader lands: a material with the block on draws the soils and ignores its own albedo, normal, ORM, overlay, gloss and emissive maps.
+            A weight map saved without an alpha channel gives soil D a full share everywhere (alpha reads 1).
+To do:      nothing.
+Fallout:    none: the records of `AllPasses`, `MainScene` and the twelve fixtures are pinned and did not move.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_materials`, `test_resourcesync`, `test_assetwatcher`, `test_device`. Game suites not run.
+
+### HK12, step 1: a lit material names an emissive map    the commit that carries this entry, 24 December 2026
+Level:      Additive (`MaterialComponent::emissiveTexturePath` and `AssignEmissiveMap`, the scene key `EmissiveTexture`, `RenderableComponent::emissiveMapped`, `PushConstantData::kEmissiveMap`
+            and `kEmissiveMapSampled`)
+Changed:    A lit material may name a picture its emission is multiplied by (written only when set). The engine loads it as colour, puts it in the overlay slot of the material set and sets bit 28 of
+            the draw's flags. THE SHADER DOES NOT SAMPLE IT YET (shader batch W6-1): until then a surface that names a map glows with its colour and strength all over, as it did with none. A lit
+            material that names both a map and an overlay gets one warning line and the map (a lit surface never read the overlay). Unlit materials, sprites, surface-shader draws and
+            meshes with several surfaces ignore it.
+Affects:    nothing at the default. A game whose own surface shader reads the overlay slot of a lit material is unaffected (that draw keeps its overlay).
+To do:      nothing.
+Fallout:    none: the records of `AllPasses`, `MainScene` and the twelve fixtures are pinned and did not move.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_materials`, `test_resourcesync`, `test_assetwatcher`, `test_device`. Game suites not run.
+
+### HK14, step 7: a sample textured spark effect    the commit that carries this entry, 24 December 2026
+Level:      Additive (new files `assets/prefabs/TexturedSpark.prefab`, `assets/textures/spark.png` and its `.meta`)
+Changed:    `Effects::Play(registry, "assets/prefabs/TexturedSpark.prefab", position)` is a textured, additive, unlit burst that ends itself after a second.
+Affects:    a game that ships the engine's whole `assets` folder carries two more files.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_feedback` (the effect plays, draws textured additive quads and ends).
+
+### HK14, step 5: an emitter's particles can be additive, premultiplied or unlit    the commit that carries this entry, 24 December 2026
+Level:      Additive (`ParticleEmitterComponent::blend` (a `MaterialComponent::BlendMode`) and `unlit`)
+Changed:    Scene keys `Blend` ("Additive" or "Premultiplied"; any other word reads as Alpha) and `Unlit`, written only when not default, and a Blend combo and Unlit box in the inspector. A run of such
+            particles is drawn with the matching blended pipeline, `kPremultiplied` set for premultiplied ones and `kUnlit` for unlit ones. The global back-to-front order is unchanged: particles
+            of different modes interleave by depth.
+Affects:    a game that builds with `spritesOnlyScenePipelines` already draws every particle unlit; it must not ask for a lit one there (the key only adds the flag).
+To do:      nothing.
+Fallout:    none at the default (Alpha, lit, one draw).
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_emitters` (the key), `test_serialize`, `test_emitterui`, `test_gpupass` (Alpha, Additive and Premultiplied over grey, against the arithmetic).
+
+### HK14, step 4: a textured emitter's picture can be a flipbook sheet    the commit that carries this entry, 24 December 2026
+Level:      Additive (`ParticleEmitterComponent::atlasColumns`, `atlasRows`, `frameOverLife` and renderer scratch `uvSlotBase`, `uvSlotCount`; `RenderSystem::GatherParticleUvTransforms`)
+Changed:    A particle's picture is cut into `atlasColumns` x `atlasRows` cells (scene keys `AtlasColumns`, `AtlasRows`, `FrameOverLife`, written only when not default). A particle shows the first cell, or with
+            `frameOverLife` the cell its age says (floor of the lived part times the cells, the last at the end of its life). The cells are slots of the UV transform table after the materials' (one
+            block per grid, shared by emitters with that grid: 16 x 16 takes 256 of 4,095); cells past the table draw the whole picture and are in the renderer's full-table warning, whose words are now
+            "material(s) or particle atlas cell(s) draw untransformed". The inspector has a Look section (texture, columns, rows, frame over life).
+Affects:    a game that matches the old words of that warning in a log (none known).
+To do:      nothing. A sheet's cells want a margin, as a sprite sheet's do: the sampler blends a cell's edge with its neighbour's.
+Fallout:    none at the default.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `test_emitters` (slot blocks, sharing, overflow, the frame from the age), `test_emitterui`, `test_serialize`, `test_gpupass` (newborn and dying particle of a four-cell sheet).
+
+### HK14, step 3: a particle emitter can draw a picture: camera-facing quads    the commit that carries this entry, 24 December 2026
+Level:      Additive (new `ParticleEmitterComponent::texturePath` and the renderer scratch `textureID`, `quadMeshID`; a `ParticleKey` and `uvSlot` on `RenderSystem::ParticleDraw`, `ParticleRun`,
+            `PlanParticleRuns`, `BillboardModel`, `Stats::particleRuns`; `Frustum::RightDirection` and `UpDirection`; one row in `AssetRefs`)
+Changed:    An emitter with a `texturePath` draws each particle as a quad facing the camera, `particleSize` across, with the picture on it multiplied by the particle's colour (lit like any blended
+            surface), instead of the small cube with rainbow faces. The path is a scene and prefab key `TexturePath` (written only when set), is followed by the asset watcher, repointer, packager and
+            prefetch, and is read with its `.meta` as a material's albedo is, clamped to the edge. The particle pass is one instanced draw per run of consecutive particles with one picture and
+            state in the back-to-front order (`[Counts]` has a `Particle runs` row when a frame needed more than one).
+Affects:    a game that reads `[Counts]` or `AssetRefs::Table()` by position or size (one row more in each). A game that authors no `texturePath`: nothing.
+To do:      nothing.
+Fallout:    none at the default: an emitter without a path draws the cube it drew, in one draw.
+Migrator:   none.
+Switch:     opt-in (`texturePath`).
+Verified:   `test_draworder` (run plan), `test_emitters` (the quad faces the camera), `test_serialize`, `test_assetwatcher`, `test_gpupass` (a textured particle is the picture of a `Quad` mesh of the same size).
+
+### HK9, step 6: a game builds its own surface shaders    the commit that carries this entry, 24 December 2026
+Level:      Additive (one CMake module and function)
+Changed:    `supersonic_add_surface_shader(<target> <source.frag> <output dir>)`, available to a game that builds the engine as a subproject: compiles the shader with the engine's compiler into the game's folder and makes the target depend on it, with the pin guard of the engine's own shaders.
+Affects:    a game that defines a CMake function of this name (none known).
+To do:      nothing.
+Fallout:    none: no target, file or option of a build that does not call it changes.
+Migrator:   none.
+Switch:     opt-in.
+Verified:   `tests/subproject` builds a shader with it where there is a compiler (`tools/check.sh options`), says NOT CHECKED where there is none; here with the stand-in compiler of the shader tool's test.
+
+### HK9, step 4: a material's surface shader draws it    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new `renderer/SurfaceShaders.hpp`; a field at the end of `RenderableComponent`, `RenderSystem`'s draw, batch and run structs and `Stats`; a fifth, defaulted argument of
+            `RenderSystem::SyncResources`; a defaulted argument of the `ScenePipelines` constructor and of `Opaque` and `Pipeline`)
+Changed:    A material that names `surfaceShaderPath` is drawn with that fragment shader (and the engine's `vert.spv`), built by the sync the first time it is met. A shader that cannot be built is logged once
+            and its draws use the stock shader; `[Counts]` then has a `Surface shader fallbacks` row. Not offered under the compact scene set. A `.spv` that is cut off or has no fragment `main` is refused by
+            the engine; a complete module with a broken instruction is the driver's to refuse (checked on lavapipe only).
+Affects:    a game that calls `RenderSystem::SyncResources` itself and wants its shaders built passes `renderer.GetSurfaceShaders()`; without it they are drawn stock and counted. A tool that reads the
+            `[Counts]` block and rejects rows it does not know.
+To do:      nothing.
+Fallout:    none for a scene that names no shader: the draws, batches, runs and records are those of before. A positionally built `PassDraw`, `OpaqueDraw`, `TransparentDraw` or `BlendRun` still means the same.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_materials`, `test_renderplan`, `test_draworder`, `test_speed`, `test_gpupass` (a shader built from SPIR-V assembled by hand, opaque and blended, the stock quads beside it, the fallbacks).
+
+### HK9, step 3: the surface shaders' clock    the commit that carries this entry, 24 December 2026
+Level:      Additive (one new header, one registry context value, one member at the end of `UniformBufferObject`)
+Changed:    `SurfaceClock` (`core/SurfaceClock.hpp`) in the registry context holds world and real seconds, both wrapped at 4096; the app advances it beside animation and the renderer writes it into `UniformBufferObject::surfaceClock`. World seconds stop when the game is paused or held and follow the time scale. As animation, it advances only while the game runs, so in the editor a shader's time stands still in Edit mode.
+Affects:    nothing that draws today: no committed shader reads the new member (`scene_ubo.glsl` gets it with the Wave 6 shader batch). It is in no state hash, recording or script call.
+To do:      nothing.
+Fallout:    none. A game that fills `UniformBufferObject` itself (none does) would see it grow by 16 bytes.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_timecontrol` (fixed step, pause, wrap, bad deltas, the app's line, no tick names it), `test_materials` (the C++ struct begins with the include's members in order).
+
+### HK9, step 2: a material names a surface shader and gives it twelve numbers    the commit that carries this entry, 24 December 2026
+Level:      Additive (two `MaterialComponent` fields, two optional scene keys, one `AssetKind`, one content browser drag type)
+Changed:    `MaterialComponent::surfaceShaderPath` (empty) and `surfaceParams` (three `vec4`, zero). Scene keys `SurfaceShader` and `SurfaceParams`, written only when set. The inspector has a Surface Shader box (a `.spv` can be dragged onto it) and three Param rows. `AssetRefs` lists the path as `AssetKind::SurfaceShader`, so it follows a rename, is watched and is collected. Nothing draws with a named shader yet: that is the registry of step 4.
+Affects:    a game that walks `AssetRefs` and switches over every `AssetKind` with no default; a tool that compares scene text (a scene that sets neither field saves to the bytes it saved before).
+To do:      nothing.
+Fallout:    a switch over `AssetKind` with no `default` warns about the new value.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_materials` (round trip, absent keys, the record with and without a shader id, the signature), `test_undo`, `test_assetwatcher`, `test_device` (the reference scenes' records are unchanged).
+
+### HK9, step 2: the scene passes' record builder is `RenderSystem::BuildRecord`    the commit that carries this entry, 24 December 2026
+Level:      Additive (one new public static function)
+Changed:    The function that writes a draw's 128-byte record is public, `RenderSystem::BuildRecord(registry, entity, matrix, surface)`; it was a file-local function.
+Affects:    nothing.
+To do:      nothing.
+Fallout:    none: the body is the one there was.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_device` holds the records of every draw of AllPasses and MainScene to digests taken with the builder unchanged.
+
+### HK9, step 1: the contract a game's own surface shader is written against    the commit that carries this entry, 24 December 2026
+Level:      Additive (a GLSL include and a header; nothing includes them yet)
+Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member the scene block gets with a later shader batch: until then a shader that uses them does not compile.
+Affects:    nothing until a game writes a shader.
+To do:      nothing.
+Fallout:    none: no shader job includes the file, so no `.spv` changes.
+Migrator:   none.
+Switch:     not used unless a material names a shader.
+Verified:   `test_materials` (the include and `shader.frag` declare the same interface).
+
+### HK10, step 4: a scene keeps the ground bias, and the inspector sets it    the commit that carries this entry, 24 December 2026
+Level:      Additive (one optional scene key)
+Changed:    The material record of a `.scene` or `.prefab` gained `GroundBias`, written only when true; the inspector shows a Ground Bias box under Transparent.
+Affects:    a tool that writes or compares scene text: a scene that sets no bias saves to the bytes it saved before.
+To do:      nothing. A file that uses the key is read as unbiased by an engine before this entry.
+Fallout:    none for existing files.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_materials` (round trip, absent key, the same text again), `test_undo` (the box is an ordinary history step).
+
+### HK10: a ground-bias flag for decals and other blended surfaces that lie on something    the commit that carries this entry, 24 December 2026
+Level:      Additive (one `MaterialComponent` field; one `RenderSystem::TransparentDraw` and `BlendRun` field; `RenderSystem::Render` takes a `ScenePipelines` view)
+Changed:    `MaterialComponent::groundBias` (false by default): a BLENDED surface with it on is drawn by a variant of its blend's pipeline that carries a depth bias toward the camera (constant -4, slope -1, `renderer/ScenePipelines.cpp`), so a mesh that lies on another, a decal that follows the ground, does not flicker against it. It is a bias and nothing else: the order stays `sortLayer`'s. The three variants are built on the first draw that asks for one, so a game that never sets the flag builds none. `RenderSystem::Render` takes one `ScenePipelines` (opaque, and a blended pipeline per equation and bias) in place of its four pipeline arguments.
+Affects:    a game that calls `RenderSystem::Render` itself (none known: the engine's renderer is its only caller); a game that enumerates every field of `MaterialComponent`.
+To do:      for a decal: a mesh that follows the ground, `transparent` on, `sortLayer` below zero, `groundBias` on. Nothing otherwise.
+Fallout:    none at the default: the same pipelines, the same runs, the same pictures. A draw that switches between biased and unbiased cuts a run, and a run is a pipeline bind.
+Migrator:   none.
+Switch:     per material, off by default.
+Verified:   `test_draworder` (runs cut on the flag, the sort unchanged), `test_device` (the gather carries it), `test_gpupass` (no variant is built until a draw asks for one, then one per blend).
+
+### HK3, step 4: a far level can be drawn rigid, and then takes no room in the joint palette    the commit that carries this entry, 24 December 2026
+Level:      Additive; changed only for a unit whose current level is `unskinned`
+Changed:    A unit drawn at a level marked `"Unskinned": true` is drawn as a rigid mesh: the level file's vertices as the loader gives them, placed by the entity's transform, with no joint matrices. For a static mesh (no skin) that is the model as exported, node transforms included; for a skinned glTF it is the raw skinned vertices with no rest pose applied, so a rig whose rest joint matrices are not the identity (an armature node scaled or turned above the joints) draws another size or way up than its skinned draw. `AnimationSystem::GatherPalettes` gives it no palette slots: it does not count towards `Skinned dropped` and leaves the room to the skinned units. Its pose is still evaluated every frame (skipping that is backlog HS14).
+Affects:    a game that reads `SkinnedMeshComponent::paletteBase` to mean "dropped for lack of room": -1 is also a unit drawn rigid on purpose.
+To do:      author an unskinned level as a static mesh (exported without a skin) in the pose it should stand in.
+Fallout:    none without such a level.
+Migrator:   none.
+Switch:     per level, off by default.
+Verified:   `test_skeletal` (2,000 units of 5 joints: none near the palette past the far level, all near it, the flag off as the control, and the camera priority's demand).
+
+### HK3, step 3: `[Counts]` says what was drawn at each level of detail    the commit that carries this entry, 24 December 2026
+Level:      Additive (five `RenderSystem::Stats` fields, five `[Counts]` rows)
+Changed:    In a scene with levels of detail, `[Counts]` ends with `LOD 0 drawn`, `LOD 1 drawn`, `LOD 2 drawn`, `LOD 3+ drawn` (the units with levels that the camera pass drew, by level) and `Triangles drawn` (the triangles of every drawable it drew). A row that was zero all run is left out, as every row is, so a scene with no levels prints what it printed. `tools/speed.py`'s row list has the five and `tools/speed/counts.json` records them as 0 for the four speed scenes (added rows only).
+Affects:    a parser that reads `[Counts]` and refuses a row it does not know, in a scene with levels.
+To do:      nothing.
+Fallout:    none: no existing number moved.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_speed` (the rows and their order), `test_device` (the counts of a gather), `tools/speed.py record --counts` (the diff is the added zero rows).
+
+### HK3, step 2: levels of detail are drawn (the camera's distance chooses the mesh, and the shadow is its)    the commit that carries this entry, 24 December 2026
+Level:      Additive (an optional argument to `RenderSystem::SyncResources`); changed only for entities with a `LodComponent`
+Changed:    Each level's file is loaded once and resolved to a mesh (a file that does not load is refused with one log line, and on a rigged unit a level whose rig is not the unit's, joint for joint and bind pose for bind pose, is refused the same way unless it is `unskinned`). Every frame `Lod::Update` chooses a level from the camera's distance to the centre of the entity's bounds, with hysteresis, and the scene draws and the shadow casters use that level's mesh and its surfaces' colours; the entity's material, its bounds for culling and picking, physics and the cascade fit stay its own mesh's.
+Affects:    a game that calls `RenderSystem::SyncResources` itself and draws rigged units with levels: pass its `AnimationLibrary`, or only unskinned levels are used.
+To do:      nothing for a game that adds no levels.
+Fallout:    none: the existing fixtures, `AllPasses` and `MainScene` draw the same bytes, and the gathers of an entity with no levels are unchanged.
+Migrator:   none.
+Switch:     absent is off.
+Verified:   `test_device` (resolution, the refusals and both gathers), the new `lod` fixture (tests/fixtures/lod.scene, tools/make_lod_fixture.py), `tools/fixtures.py diff` against the tree before.
+
+### HK3, step 1: a level of detail component (`LodComponent`), chosen and saved but not yet drawn    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new component, a new scene key, a new table row)
+Changed:    An entity can carry `LodComponent { levels, hysteresis }`: a mesh file per level with the distance (camera to the centre of the entity's bounds) from which it is drawn. Level 0 is the entity's own `MeshComponent`. Scenes, prefabs, undo and Play/Stop carry it under the key `"Lod"`, written only when there are levels. `Lod::Select` chooses a level with hysteresis and `AssetRefs::Table()` has a row for the level meshes (26 rows where there were 25), so they are watched, fetched and re-pointed like any other mesh. Drawing them is step 2.
+Affects:    code that lists every asset row or every component (the table is one row longer; `RuntimeState::EngineStorages()` has two more rules).
+To do:      nothing. A game that adds a level names files that roughly fill the same box as the mesh.
+Fallout:    none; a scene without the component saves the bytes it always did.
+Migrator:   none.
+Switch:     absent is off.
+Verified:   `test_renderplan` (the selection as pure cases, hysteresis and its control), `test_serialize` (round trip, byte identity without it, hand-edited blocks), `test_undo`, `test_assetwatcher`, `test_checkpoint`.
+
+### HK1, step 5 (part): the shadow caches' palette seed is hashed a word at a time (`RenderSystem::DigestPalette`)    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new static function); nothing a run shows changes
+Changed:    Every frame the whole joint palette is folded into the signature that decides which shadow passes to record again. It was a byte-serial FNV; it is now eight bytes at a time, about six times faster (0.11 ms for 9,200 matrices where it was 0.76 ms on the cloud box, `skin_bench`). Which passes are recorded is unchanged: any change of any palette byte still changes every pass' signature. Signature values are held in memory only and were never pinned.
+Affects:    nothing that does not call the function.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_shadowcache` (every byte of a palette turned over once, order and count), `skin_bench`.
+
+### HK1, step 4: the joint palette holds 8,192 matrices and a game can ask for another number (`GameManifest::skinPaletteMatrices`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (a changed default), additive Compile (`core/SkinPalette.hpp`, `VulkanRenderer::kDefaultSkinPaletteMatrices`, a defaulted last argument on the renderer's constructor, `GameManifest::skinPaletteMatrices`)
+Changed:    The palette was 1,024 joint matrices for a frame; it is 8,192 unless `game.manifest` says `"SkinPaletteMatrices": N` (written only when not the default; 0, a missing key or a nonsense value is the default; never under 1,024, never over what the device's storage buffer may hold, and the log says so when the number was changed). A skin past the old 1,024 now animates instead of standing in its bind pose. A game whose skins never passed 1,024 draws the same picture, byte for byte.
+Affects:    A game with more than 1,024 skinned matrices on screen: units that stood frozen move. A game with no skinned mesh pays about 0.9 MiB more device memory (two buffers of 512 KiB where there were two of 64 KiB); a phone game that minds sets a smaller number. Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh, so neither picture moves. The editor's one-click and preset packagers write a manifest of their own, so a hand-set key in a project's manifest is not carried into a package they write.
+To do:      Nothing. A game that wants the old memory: `"SkinPaletteMatrices": 1024`.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     `"SkinPaletteMatrices"`, default 8192.
+Verified:   `test_gameruntime`, `test_device` (lavapipe: a crowd of 1,500 matrices, fitting and not, and the probe drawn from a base past 1,024, plus a planted fault in the descriptor range), `test_speed`; no game suite run.
+
+### HK1, step 3: a full joint palette serves the skins on screen first (`AnimationSystem::GatherPalettes`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (only when the joint palette overflows), additive Compile (a defaulted last argument, the camera's `Frustum`)
+Changed:    When the active skinned models together need more matrices than the palette holds, the ones whose posed bounds meet the camera's frustum are served first and the others fill what room is left, each group in registry order; before, registry order alone decided, so units in the middle of the screen could stand frozen while unseen ones moved. It is priority, never exclusion, and by membership of the view, never by distance, so a palette base moves (and a shadow pass records again) only when a skin enters or leaves the view. Over capacity, a unit out of view whose shadow falls into it can cast a bind-pose shadow. When everything fits, the assignment and the palette bytes are exactly what they were.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_skeletal` (a transcribed copy of the old assignment as the oracle for a scene that fits), four planted faults; no game suite run.
+
+### HK1, step 2: `skin_bench` and `AnimationLibrary::Insert` (additive)    the commit that carries this entry, 24 December 2026
+Level:      Additive (a new benchmark target behind `SUPERSONIC_BUILD_BENCHMARKS`, and `AnimationLibrary::Insert(key, skeleton, clips)` for a rig built in code); `tools/check.sh bench` builds and checks it too.
+Changed:    `tools/bench/skin_bench` times pose evaluation, the palette gather, the shadow cache's seed and the pass signatures against crowd size and joints per unit, with a checksum `tools/verify-skin-bench.sh` holds. Nothing a run does changes.
+Affects:    nothing that does not call it. Neither game is on this machine.
+To do:      nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `tools/verify-skin-bench.sh --selftest` (GCC 13.3); no game suite run.
+
+### HK1, step 1: the skinned models the joint palette leaves out are counted and said (`Skinned dropped`)    the commit that carries this entry, 24 December 2026
+Level:      Behaviour (only when the joint palette overflows), additive Compile (`RenderSystem::Stats::skinnedDropped`, a defaulted last argument on `AnimationSystem::GatherPalettes`)
+Changed:    A skinned model for which the joint palette has no room drew in the bind pose (on screen, a unit standing frozen) and nothing said so. It is now counted: `Stats::skinnedDropped`, a `Skinned dropped` row at the end of the `[Counts]` block (printed only when non-zero), and a warning `The joint palette is full: N skinned model(s) draw in the bind pose ...`, said again when the number changes. Which models are left out has not changed.
+Affects:    Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh. A script that reads every `[Counts]` row by position sees a new LAST row only on a run that overflowed; `tools/speed.py` knows it and `tools/speed/counts.json` holds it at zero.
+To do:      Nothing. A game that sees the warning has more skinned matrices on screen than the palette holds.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_activation`, `test_speed`, `tools/speed.py record --counts --replace-counts` (a diff of added zero rows only); no game suite run.
 
 ### Checkpoint saves: `SnapshotMode::Runtime` (additive; the default writes what it did)    S20R: the commits `S20R step 1` onward, 24 December 2026
 Level:      Additive (Compile: `SaveGame::SnapshotMode`, `WriteOptions::mode`, `RestoreOptions::{mode, engineVersion}`, `Envelope::{runtime, hasRuntime}`, `Compose`'s fourth argument, `core/RuntimeState.hpp`; `SceneManager::RequestRestore` and `SceneSerializer::DeserializeSnapshot` gain a defaulted argument).

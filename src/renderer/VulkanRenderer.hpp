@@ -26,6 +26,7 @@
 #include "core/ClusterGrid.hpp"
 #include "core/Light2D.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/SkinPalette.hpp"
 #include "renderer/ShadowCache.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/TextureRegistry.hpp"
@@ -77,6 +78,10 @@ public:
     // valid and means ImGui's built-in style.
     using UiStyleCallback = std::function<void(float dpiScale)>;
 
+    // How many joint matrices the palette holds unless a game says otherwise (core/SkinPalette.hpp). Public so that the tests that
+    // pack a crowd read the number the renderer uses.
+    static constexpr uint32_t kDefaultSkinPaletteMatrices = SkinPalette::kDefaultMatrices;
+
     // `shadowResolution` 0 is the shadow maps at their default sizes (cascades 2048, point and spot 1024); another number sets
     // all three to it. The second form says each kind's own size (GameRuntime::ResolveShadowMapSizes), and this one is that
     // form with ShadowSettings::Resolve(shadowResolution, 0).
@@ -87,12 +92,15 @@ public:
     // developer's editor wrote for another device nor overwrites it.
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
                    UiStyleCallback styleUi = {}, uint32_t shadowResolution = 0,
-                   std::string pipelineCachePath = "cache/pipeline_cache.bin");
+                   std::string pipelineCachePath = "cache/pipeline_cache.bin",
+                   uint32_t skinPaletteMatrices = kDefaultSkinPaletteMatrices);
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
-                   const ShadowMapSizes& shadowSizes, std::string pipelineCachePath = "cache/pipeline_cache.bin");
+                   const ShadowMapSizes& shadowSizes, std::string pipelineCachePath = "cache/pipeline_cache.bin",
+                   uint32_t skinPaletteMatrices = kDefaultSkinPaletteMatrices);
     // The same with a budget of lamps that may cast a shadow (GameRuntime::ResolveShadowCasterBudget); the two above are this one with the default, two and two.
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window, UiStyleCallback styleUi,
-                   const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath = "cache/pipeline_cache.bin");
+                   const ShadowMapSizes& shadowSizes, const ShadowCasterBudget& shadowBudget, std::string pipelineCachePath = "cache/pipeline_cache.bin",
+                   uint32_t skinPaletteMatrices = kDefaultSkinPaletteMatrices);
     ~VulkanRenderer();
 
     // How many point lamps and spot lamps may cast, now.
@@ -189,6 +197,14 @@ public:
 
     // Last frame's culling counters, for the editor's statistics panel.
     const RenderSystem::Stats& GetRenderStats() const { return m_renderStats; }
+
+    // How many of the depth-biased blended pipelines (MaterialComponent::groundBias) have been built: none until a draw
+    // asks for one, so a game that sets no groundBias pays for none. At most three, one per blend equation.
+    uint32_t GetBiasedPipelineCount() const;
+
+    // The game's own surface shaders (HK9), for RenderSystem::SyncResources to build the ones a scene names; null before the
+    // offscreen render pass has been set.
+    SurfaceShaders* GetSurfaceShaders() const { return m_surfaceShaders.get(); }
 
     // ---- GPU pass timers (renderer/GpuTimer.hpp) ----
     //
@@ -407,6 +423,13 @@ private:
     // surfaces a material marks premultiplied.
     std::unique_ptr<VulkanPipeline> m_premultipliedPipeline;
 
+    // The three of them again with a depth bias toward the camera, built on first use (ScenePipelines.hpp).
+    std::unique_ptr<BiasedPipelines> m_biasedPipelines;
+
+    // A game's own surface shaders (HK9), built as the sync meets them. Kept across a rebuild of the scene pipelines, which
+    // rebuilds its pipelines under the same ids.
+    std::unique_ptr<SurfaceShaders> m_surfaceShaders;
+
     // The sky, drawn at the far plane after opaque geometry.
     std::unique_ptr<VulkanPipeline> m_skyPipeline;
     std::unique_ptr<VulkanPipeline> m_gridPipeline;
@@ -524,7 +547,8 @@ private:
     // Every skinned entity's joint matrices for the frame, back to back. The
     // per-draw push constant holds an index into this rather than the matrices
     // themselves: 128 joints is 8 KB against the 128-byte push constant budget.
-    static constexpr uint32_t kMaxPaletteMatrices = 1024;
+    // HK1: a budget the game sets (GameManifest::skinPaletteMatrices), clamped by the device when the renderer is built.
+    uint32_t m_paletteCapacity{kDefaultSkinPaletteMatrices};
     std::vector<std::unique_ptr<VulkanBuffer>> m_jointPaletteBuffers;
 
     // Every texture coordinate transform in the frame, on the same terms and
@@ -604,6 +628,7 @@ private:
 
     // Reused between frames so the gather does not allocate every frame.
     std::vector<glm::mat4> m_paletteScratch;
+    uint32_t m_paletteOverflowReportedFor{0};
     std::vector<UvTransform> m_uvTransformScratch;
     RenderSystem::Stats m_renderStats{};
 

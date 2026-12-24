@@ -17,9 +17,11 @@
 #include "HeightmapTestFiles.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/Lod.hpp"
 #include "core/Log.hpp"
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
@@ -30,6 +32,8 @@
 #include "core/Profiler.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/TransformSystem.hpp"
 #include "renderer/BloomPass.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
@@ -40,6 +44,7 @@
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/SceneLimits.hpp"
 
+#include <bit>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <stb_image_write.h>
@@ -55,6 +60,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -557,6 +563,34 @@ static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceF
             CHECK_MSG(inGatherOrder, "blended draws that agree on everything come back in the order they were gathered, each carrying the index it was gathered at");
         }
 
+        // groundBias (HK10) rides the blended record and nothing else: a blended draw that asks for it says so, one that does not says not, and an opaque surface that
+        // asks for it is an ordinary opaque draw (the opaque record has no such field, and the material says it is not blended).
+        {
+            entt::registry registry;
+            const auto add = [&](float x, bool transparent, bool bias) {
+                const entt::entity entity = registry.create();
+                registry.emplace<WorldTransformComponent>(entity).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f));
+                registry.emplace<RenderableComponent>(entity).meshID = meshes.GetCubeMesh();
+                auto& material = registry.emplace<MaterialComponent>(entity);
+                material.transparent = transparent;
+                material.groundBias = bias;
+                return entity;
+            };
+            const entt::entity biased = add(-4.0f, true, true);
+            const entt::entity plain = add(0.0f, true, false);
+            const entt::entity solid = add(4.0f, false, true);
+            RenderSystem::Stats stats;
+            std::vector<RenderSystem::OpaqueDraw> opaque;
+            std::vector<RenderSystem::TransparentDraw> transparent;
+            RenderSystem::GatherDraws(registry, meshes, frustum, eye, stats, opaque, transparent);
+            CHECK_MSG(opaque.size() == 1 && opaque[0].entity == solid && transparent.size() == 2,
+                      "an opaque surface with groundBias is gathered as an opaque draw");
+            bool carried = transparent.size() == 2;
+            for (const RenderSystem::TransparentDraw& draw : transparent) carried = carried && draw.biased == (draw.entity == biased);
+            CHECK_MSG(carried, "the blended record carries the material's groundBias, set and unset");
+            (void)plain;
+        }
+
         // What the gather leaves out, and counts: a box outside the frustum is culled, an invisible renderable, a switched-off entity and one whose mesh id names nothing
         // are not gathered, and a blended draw is counted as such. A list that is not empty on entry is cleared, not appended to.
         entt::registry registry;
@@ -585,6 +619,293 @@ static void testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(DeviceF
     }
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
+}
+
+// HK12: the sync puts a lit surface's emissive map in the overlay slot and says so on the renderable, which the record reads. Which id is in the slot, and
+// whether the switch says so, is what a mistake here would get wrong without any record test noticing: the map is resolved on a real texture registry.
+static void testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshComponent>(entity).primitiveType = "Cube";
+        registry.emplace<RenderableComponent>(entity);
+        registry.emplace<MaterialComponent>(entity);
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        const std::string glow = "assets/textures/uv_grid.png";
+        const std::string other = "assets/textures/floor_tiles.png";
+        const auto sync = [&] { RenderSystem::SyncResources(registry, meshes, textures); };
+        const auto slot = [&] { return registry.get<RenderableComponent>(entity).overlayTextureID; };
+        const auto mapped = [&] { return registry.get<RenderableComponent>(entity).emissiveMapped; };
+        const auto bit = [&] { return (RenderSystem::BuildRecord(registry, entity, glm::mat4(1.0f)).flags & PushConstantData::kEmissiveMap) != 0; };
+
+        sync();
+        CHECK_MSG(slot() == textures.GetBlackTexture() && !mapped() && !bit(), "a surface that names neither has black in the slot and no switch");
+
+        auto& material = registry.get<MaterialComponent>(entity);
+        material.emissiveTexturePath = glow;
+        sync();
+        const uint32_t glowID = textures.Acquire(glow, true, textures.GetBlackTexture());
+        CHECK_MSG(glowID != textures.GetBlackTexture(), "the map itself was loaded, so the checks below can tell it from the fallback");
+        CHECK_MSG(slot() == glowID && mapped() && bit(), "a lit surface's map takes the overlay slot, and the record says so");
+
+        // The overlay it also names is not read by a lit surface, so the map wins it.
+        material.overlayTexturePath = other;
+        sync();
+        CHECK_MSG(slot() == glowID, "over the overlay the material names too");
+
+        // Another map is another texture, which the sync only sees because the path is in the signature.
+        material.overlayTexturePath.clear();
+        material.emissiveTexturePath = other;
+        sync();
+        CHECK_MSG(slot() == textures.Acquire(other, true, textures.GetBlackTexture()) && slot() != glowID && mapped(), "a changed path re-resolves");
+
+        // A missing file glows nowhere: the slot holds black, not the checkerboard and not white.
+        material.emissiveTexturePath = "assets/textures/no_such_glow.png";
+        sync();
+        CHECK_MSG(slot() == textures.GetBlackTexture() && mapped() && bit(), "an unreadable map is black");
+
+        // Unlit, the surface adds no emission, so it takes its overlay back and drops the switch.
+        material.emissiveTexturePath = glow;
+        material.overlayTexturePath = other;
+        material.unlit = true;
+        sync();
+        CHECK_MSG(slot() == textures.Acquire(other, true, textures.GetBlackTexture()) && !mapped() && !bit(), "an unlit surface uses its overlay and sets nothing");
+        material.unlit = false;
+        sync();
+        CHECK_MSG(slot() == glowID && mapped(), "lit again, the map is back");
+
+        // With no material at all nothing is left behind.
+        registry.remove<MaterialComponent>(entity);
+        sync();
+        CHECK_MSG(slot() == textures.GetBlackTexture() && !mapped() && !bit(), "a surface that lost its material holds black and no switch");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+// HK11: where the shader samples it, the sync hands the five map slots to a soil blend in binding order, weight map first and read as data. The shader does
+// not yet (PushConstantData::kSoilBlendSampled), so the same scene with the switch at its default must hold exactly what it held without a block.
+static void testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+
+        const std::string weights = "assets/textures/uv_grid.png";
+        const std::string soilA = "assets/textures/floor_tiles.png";
+        const std::string soilB = "assets/textures/spark.png";
+        const std::string soilC = "assets/textures/tiles_normal.png";
+        const std::string soilD = "assets/textures/uv_grid.png";
+
+        // One ground with every map the material has, and a soil block over them.
+        const auto ground = [&](entt::registry& registry) {
+            const entt::entity entity = registry.create();
+            registry.emplace<TransformComponent>(entity);
+            registry.emplace<MeshComponent>(entity).primitiveType = "Cube";
+            registry.emplace<RenderableComponent>(entity);
+            MaterialComponent& material = registry.emplace<MaterialComponent>(entity);
+            material.albedoTexturePath = "assets/textures/floor_tiles.png";
+            material.normalTexturePath = "assets/textures/tiles_normal.png";
+            material.ormTexturePath = "assets/textures/spark.png";
+            material.overlayTexturePath = "assets/textures/uv_grid.png";
+            material.glossTexturePath = "assets/textures/spark.png";
+            material.emissiveTexturePath = "assets/textures/uv_grid.png";
+            material.clampToEdge = true;
+            material.alphaCutoff = 0.5f;
+            material.soilBlend.enabled = true;
+            material.soilBlend.weightMapPath = weights;
+            material.soilBlend.soilAPath = soilA;
+            material.soilBlend.soilBPath = soilB;
+            material.soilBlend.soilCPath = soilC;
+            material.soilBlend.soilDPath = soilD;
+            material.soilBlend.scale = 8.0f;
+            return entity;
+        };
+        const auto slots = [](const RenderableComponent& r) {
+            return std::array<uint32_t, 5>{r.albedoTextureID, r.normalTextureID, r.ormTextureID, r.overlayTextureID, r.glossTextureID};
+        };
+
+        // At the default the block changes nothing: the same ids as the same ground without it, the emissive map still in the overlay slot.
+        {
+            entt::registry registry;
+            const entt::entity blended = ground(registry);
+            const entt::entity plain = ground(registry);
+            registry.get<MaterialComponent>(plain).soilBlend = {};
+            TransformSystem::UpdateWorldTransforms(registry);
+            RenderSystem::SyncResources(registry, meshes, textures);
+            const auto& a = registry.get<RenderableComponent>(blended);
+            const auto& b = registry.get<RenderableComponent>(plain);
+            CHECK_MSG(slots(a) == slots(b) && !a.soilBlended && a.emissiveMapped && b.emissiveMapped, "until the shader samples it, the block is not there");
+            const PushConstantData one = RenderSystem::BuildRecord(registry, blended, glm::mat4(1.0f));
+            const PushConstantData other = RenderSystem::BuildRecord(registry, plain, glm::mat4(1.0f));
+            CHECK_MSG(std::memcmp(&one, &other, sizeof(one)) == 0, "and the record is the same, byte for byte");
+        }
+
+        entt::registry registry;
+        registry.ctx().emplace<RenderSystem::SoilSampling>().sampled = true;
+        const entt::entity first = ground(registry);
+        const entt::entity second = ground(registry);
+        TransformSystem::UpdateWorldTransforms(registry);
+        RenderSystem::SyncResources(registry, meshes, textures);
+
+        const uint32_t expectedWeights = textures.Acquire(weights, false, textures.GetWhiteTexture());
+        const std::array<uint32_t, 5> expected{expectedWeights, textures.Acquire(soilA, true, textures.GetCheckerTexture()), textures.Acquire(soilB, true, textures.GetCheckerTexture()),
+                                               textures.Acquire(soilC, true, textures.GetCheckerTexture()), textures.Acquire(soilD, true, textures.GetCheckerTexture())};
+        CHECK_MSG(expectedWeights != textures.Acquire(weights, true, textures.GetWhiteTexture()), "the same file as data and as colour are two uploads, so the slot below can tell them apart");
+        const RenderableComponent& renderable = registry.get<RenderableComponent>(first);
+        CHECK_MSG(slots(renderable) == expected, "weight map as data, then soils A to D as colour, in binding order");
+        CHECK_MSG(renderable.soilBlended && !renderable.emissiveMapped, "the block takes the overlay slot too, so the emissive map is not used");
+        const PushConstantData record = RenderSystem::BuildRecord(registry, first, glm::mat4(1.0f));
+        CHECK_MSG((record.flags & PushConstantData::kSoilBlend) != 0 && (record.flags & PushConstantData::kEmissiveMap) == 0 && std::bit_cast<float>(record.skinJointCount) == 8.0f,
+                  "and the record says so, with the scale");
+
+        // Two entities with the same block are one material set, and the set repeats whatever clampToEdge says, as a cut-out caster has none.
+        RenderSystem::Stats stats;
+        std::vector<RenderSystem::OpaqueDraw> opaque;
+        std::vector<RenderSystem::TransparentDraw> blendedDraws;
+        const Frustum everything = Frustum::FromMatrix(glm::orthoRH_ZO(-1000.0f, 1000.0f, -1000.0f, 1000.0f, -1000.0f, 1000.0f));
+        RenderSystem::GatherDraws(registry, meshes, everything, glm::vec3(0.0f), stats, opaque, blendedDraws);
+        CHECK_EQ(opaque.size(), size_t{2});
+        const size_t setsBefore = textures.MaterialSetCount();
+        for (const auto& draw : opaque) {
+            CHECK_MSG(!draw.clampToEdge, "a soil repeats");
+            textures.AcquireMaterialSet(draw.albedoTextureID, draw.normalTextureID, draw.ormTextureID, draw.overlayTextureID, draw.glossTextureID, draw.clampToEdge);
+        }
+        CHECK_EQ(textures.MaterialSetCount(), setsBefore + 1);
+        std::vector<RenderSystem::ShadowCaster> casters;
+        RenderSystem::GatherShadowCasters(registry, meshes, textures, casters);
+        CHECK_EQ(casters.size(), size_t{2});
+        for (const RenderSystem::ShadowCaster& caster : casters) {
+            CHECK_MSG(caster.alphaCutoff == 0.0f && !caster.materialSet, "a blended ground casts solid: its weight map's alpha is not a cut-out");
+        }
+
+        // What is missing: an unnamed soil is white, a missing file the checkerboard, a missing weight map white (an even mix).
+        MaterialComponent& material = registry.get<MaterialComponent>(first);
+        material.soilBlend.soilAPath.clear();
+        material.soilBlend.soilBPath = "assets/textures/no_such_soil.png";
+        material.soilBlend.weightMapPath = "assets/textures/no_such_weights.png";
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const auto missing = slots(registry.get<RenderableComponent>(first));
+        CHECK_MSG(missing[0] == textures.GetWhiteTexture() && missing[1] == textures.GetWhiteTexture() && missing[2] == textures.GetCheckerTexture(),
+                  "white for the weights and an unnamed soil, the checkerboard for a soil that is not there");
+
+        // A skin takes the block's slots back, and the sync sees it: the signature carries it.
+        material.soilBlend.weightMapPath = weights;
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK(registry.get<RenderableComponent>(first).soilBlended);
+        registry.emplace<SkinnedMeshComponent>(first);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(!registry.get<RenderableComponent>(first).soilBlended && registry.get<RenderableComponent>(first).albedoTextureID == textures.Acquire(material.albedoTexturePath, true, textures.GetCheckerTexture()),
+                  "a skinned draw goes back to the material's own maps");
+        registry.remove<SkinnedMeshComponent>(first);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK(registry.get<RenderableComponent>(first).soilBlended);
+
+        // And with no material at all nothing is left behind.
+        registry.remove<MaterialComponent>(first);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(!registry.get<RenderableComponent>(first).soilBlended && registry.get<RenderableComponent>(second).soilBlended, "the switch goes with the material");
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+// HK9: A DRAW THAT NAMES NO SURFACE SHADER WRITES THE RECORD IT WROTE BEFORE. The digests were taken with the gather and the record builder as they stood
+// before this item (the builder only moved, out of RenderSystem.cpp's anonymous namespace), over every draw of the two reference scenes, expanded by
+// section as the pass expands them. A digest covers what the material decides (colour, factors, emission, flags, probe, skin); the model matrix is
+// held equal to the draw's own, since its bits come from the C library's trigonometry and differ between compilers.
+static void testTheReferenceScenesWriteTheRecordsTheyWroteBefore(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        const Frustum everything = Frustum::FromMatrix(glm::orthoRH_ZO(-1000.0f, 1000.0f, -1000.0f, 1000.0f, -1000.0f, 1000.0f));
+
+        struct Expected {
+            const char* scene;
+            size_t draws;
+            uint64_t digest;
+        };
+        // The fixtures' digests were taken before the emissive map (HK12), so that they hold for HK11 too: a scene that names neither writes the records
+        // it wrote, and none of bits 28 to 30 of its flags.
+        for (const Expected& expected : {Expected{"assets/scenes/AllPasses.scene", 14, 0x864c097631537a82ull},
+                                         Expected{"assets/scenes/MainScene.scene", 10, 0x943d9859ac52e072ull},
+                                         Expected{"tests/fixtures/ibl_flat.scene", 5, 0xfb8a5b4ce1d1ba0full},
+                                         Expected{"tests/fixtures/probe_box.scene", 5, 0xeb5b355d273474e1ull},
+                                         Expected{"tests/fixtures/spot_shadow.scene", 4, 0x719cbee8a20d7de0ull},
+                                         Expected{"tests/fixtures/sun_noshadow.scene", 4, 0xe848b332969532a9ull},
+                                         Expected{"tests/fixtures/cutout.scene", 3, 0xf0e7eb2e4a9728b2ull},
+                                         Expected{"tests/fixtures/skinned_caster.scene", 3, 0xea7ca7658ff186c3ull},
+                                         Expected{"tests/fixtures/light2d_sprite.scene", 3, 0xd92feeddc178febcull},
+                                         Expected{"tests/fixtures/light2d_standup_gloss.scene", 3, 0x5000653345dc4fecull},
+                                         Expected{"tests/fixtures/sprites_displayencoded.scene", 5, 0x787222b06e9cf84cull},
+                                         Expected{"tests/fixtures/skin_crowd.scene", 14, 0x8cd2d2fb52b53a39ull},
+                                         Expected{"tests/fixtures/lod.scene", 7, 0x8d1aee4d8b1c516dull},
+                                         Expected{"tests/fixtures/decal_ground.scene", 3, 0x2893b4b8782ad8adull}}) {
+            entt::registry registry;
+            const SerializationResult loaded = SceneSerializer::Deserialize(registry, expected.scene);
+            CHECK_MSG(loaded.ok, std::string(expected.scene) + " loads: " + loaded.message);
+            TransformSystem::UpdateWorldTransforms(registry);
+            RenderSystem::SyncResources(registry, meshes, textures);
+
+            RenderSystem::Stats stats;
+            std::vector<RenderSystem::OpaqueDraw> opaque;
+            std::vector<RenderSystem::TransparentDraw> blended;
+            RenderSystem::GatherDraws(registry, meshes, everything, glm::vec3(0.0f), stats, opaque, blended);
+
+            // Keyed by entity and section, so that the order a sort puts draws in is not part of the digest.
+            std::map<std::pair<uint32_t, uint32_t>, PushConstantData> records;
+            bool matrices = true;
+            const auto add = [&](entt::entity entity, uint32_t section, const glm::mat4& matrix, const MeshMaterial* surface) {
+                const PushConstantData record = RenderSystem::BuildRecord(registry, entity, matrix, surface);
+                matrices = matrices && std::memcmp(&record.model, &matrix, sizeof(glm::mat4)) == 0;
+                records[{entt::to_integral(entity), section}] = record;
+            };
+            for (const auto& draw : opaque) {
+                const GpuMesh* mesh = meshes.Get(draw.meshID);
+                if (mesh != nullptr && mesh->sections.size() > 1) {
+                    for (uint32_t i = 0; i < mesh->sections.size(); ++i) add(draw.entity, i, draw.matrix, &mesh->sections[i].material);
+                } else {
+                    add(draw.entity, 0, draw.matrix, nullptr);
+                }
+            }
+            for (const auto& draw : blended) add(draw.entity, 0, draw.matrix, nullptr);
+
+            uint64_t digest = 1469598103934665603ull;
+            const auto mix = [&](const void* bytes, size_t size) {
+                const auto* at = static_cast<const unsigned char*>(bytes);
+                for (size_t i = 0; i < size; ++i) digest = (digest ^ at[i]) * 1099511628211ull;
+            };
+            for (const auto& [key, record] : records) {
+                mix(&key.first, sizeof(key.first));
+                mix(&key.second, sizeof(key.second));
+                mix(&record.albedoColor, sizeof(record.albedoColor));
+                mix(&record.material, sizeof(record.material));
+                mix(&record.emissive, sizeof(record.emissive));
+                mix(&record.skinPaletteBase, sizeof(record.skinPaletteBase));
+                mix(&record.skinJointCount, sizeof(record.skinJointCount));
+                mix(&record.probeIndex, sizeof(record.probeIndex));
+                mix(&record.flags, sizeof(record.flags));
+            }
+            bool newBitsClear = true;
+            for (const auto& [key, record] : records) newBitsClear = newBitsClear && (record.flags & (7 << 28)) == 0;
+            CHECK_MSG(newBitsClear, std::string(expected.scene) + ": no record sets bit 28, 29 or 30 of its flags, which no scene asked for");
+            CHECK_MSG(matrices, std::string(expected.scene) + ": every record carries its draw's own matrix");
+            std::printf("  records of %s: %zu draws, digest 0x%016llx\n", expected.scene, records.size(), static_cast<unsigned long long>(digest));
+            CHECK_EQ(records.size(), expected.draws);
+            CHECK_MSG(digest == expected.digest, std::string(expected.scene) + ": the records are the ones pinned before the change");
+        }
+    }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
 }
 
 static void testARefusedUploadDoesNotStealTheFallbackImage(DeviceFixture& f) {
@@ -1416,6 +1737,226 @@ static void testTheSceneStagesBudgetFitsThisGpu(DeviceFixture& f) {
     CHECK(limits.maxPerStageDescriptorSamplers >= kSceneFragmentSamplers);
 }
 
+// HK3. A level's file is resolved to a mesh id with its surfaces' textures, levels are sorted by distance, one that does not load is refused, one with another rig
+// is ignored on a rigged unit unless it is drawn unskinned, and both gathers draw the mesh of the level Lod::Update chose from the camera's distance: three units at
+// three distances, three meshes. Without a level (before the choice, or with the component gone) the entity's own mesh is drawn, as it always was.
+static void testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        AnimationLibrary rigs;
+        entt::registry registry;
+
+        const std::string high = "tests/fixtures/lod_high.gltf", mid = "tests/fixtures/lod_mid.gltf", low = "tests/fixtures/lod_low.gltf";
+        const auto unit = [&](float x, const std::string& mesh, std::vector<LodLevel> levels) {
+            const entt::entity e = registry.create();
+            registry.emplace<WorldTransformComponent>(e).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f));
+            registry.emplace<MeshComponent>(e).filePath = mesh;
+            registry.emplace<RenderableComponent>(e);
+            registry.emplace<LodComponent>(e).levels = std::move(levels);
+            return e;
+        };
+        // Authored out of order on purpose: the resolver sorts them.
+        const std::vector<LodLevel> twoLevels = {{low, 12.0f, false}, {mid, 8.0f, false}};
+        const entt::entity near = unit(5.0f, high, twoLevels);
+        const entt::entity middle = unit(10.0f, high, twoLevels);
+        const entt::entity far = unit(15.0f, high, twoLevels);
+        const entt::entity pane = unit(10.5f, high, twoLevels);
+        registry.emplace<MaterialComponent>(pane).transparent = true;
+        const entt::entity broken = unit(20.0f, high, {{"tests/fixtures/there_is_no_such.gltf", 1.0f, false}, {"", 2.0f, false}, {mid, 3.0f, false}});
+        const entt::entity rigged = unit(25.0f, "assets/models/bender.gltf",
+                                         {{"tests/fixtures/crowd_rig.gltf", 1.0f, false}, {mid, 2.0f, false}, {"tests/fixtures/crowd_rig.gltf", 3.0f, true},
+                                          {"assets/models/bender_u16.gltf", 4.0f, false}});
+        registry.emplace<SkinnedMeshComponent>(rigged).jointMatrices.assign(2, glm::mat4(1.0f));
+
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+
+        const uint32_t highId = meshes.Acquire("", high), midId = meshes.Acquire("", mid), lowId = meshes.Acquire("", low);
+        CHECK_MSG(highId != meshes.GetCubeMesh() && midId != meshes.GetCubeMesh() && lowId != meshes.GetCubeMesh() && highId != midId && midId != lowId,
+                  "the three fixture models load, as three meshes");
+        const auto levelsOf = [&](entt::entity e) {
+            const auto* state = registry.try_get<LodStateComponent>(e);
+            std::vector<std::pair<uint32_t, float>> out;
+            if (state != nullptr) {
+                for (const auto& level : state->levels) out.push_back({level.meshID, level.distance});
+            }
+            return out;
+        };
+        CHECK_MSG((levelsOf(near) == std::vector<std::pair<uint32_t, float>>{{midId, 8.0f}, {lowId, 12.0f}}), "the levels resolve, nearest first");
+        CHECK_MSG((levelsOf(broken) == std::vector<std::pair<uint32_t, float>>{{midId, 3.0f}}), "a file that does not load and an empty path are no level");
+        const auto riggedLevels = levelsOf(rigged);
+        CHECK_MSG(riggedLevels.size() == 2 && riggedLevels[0].second == 3.0f && riggedLevels[1].second == 4.0f,
+                  "another rig and a mesh with no rig are ignored; the same rig is used, and an unskinned one whatever its rig: " + std::to_string(riggedLevels.size()));
+        const GpuMesh* gpuMid = meshes.Get(midId);
+        CHECK_MSG(gpuMid != nullptr && gpuMid->sections.size() == 2 && gpuMid->sectionTextureGeneration == textures.Generation(),
+                  "a level's surfaces have their textures resolved, though no entity's own mesh is it");
+
+        const glm::vec3 eye(0.0f, 0.0f, 10.0f);
+        const Frustum frustum = Frustum::FromMatrix(glm::orthoRH_ZO(-40.0f, 40.0f, -40.0f, 40.0f, 0.1f, 100.0f) *
+                                                    glm::lookAt(eye, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+        RenderSystem::Stats stats;   // of the last gather
+        const auto drawn = [&](std::vector<RenderSystem::OpaqueDraw>& opaque, std::vector<RenderSystem::TransparentDraw>& blended) {
+            stats = {};
+            RenderSystem::GatherDraws(registry, meshes, frustum, eye, stats, opaque, blended);
+            std::map<entt::entity, uint32_t> ids;
+            for (const auto& draw : opaque) ids[draw.entity] = draw.meshID;
+            return ids;
+        };
+        const auto cast = [&]() {
+            std::vector<RenderSystem::ShadowCaster> casters;
+            RenderSystem::GatherShadowCasters(registry, meshes, textures, casters);
+            std::multiset<uint32_t> ids;
+            for (const auto& caster : casters) ids.insert(caster.meshID);
+            return ids;
+        };
+        std::vector<RenderSystem::OpaqueDraw> opaque;
+        std::vector<RenderSystem::TransparentDraw> blended;
+
+        std::map<entt::entity, uint32_t> ids = drawn(opaque, blended);
+        CHECK_MSG(ids[near] == highId && ids[middle] == highId && ids[far] == highId && ids[broken] == highId, "before a choice every unit draws its own mesh");
+        CHECK_MSG(stats.lodDrawn0 == 6 && stats.lodDrawn1 == 0 && stats.lodDrawn2 == 0 && stats.lodDrawnFar == 0, "every unit with levels is counted at level 0");
+
+        Lod::Update(registry, glm::vec3(0.0f));
+        ids = drawn(opaque, blended);
+        CHECK_MSG(ids[near] == highId && ids[middle] == midId && ids[far] == lowId, "three distances, three meshes");
+        CHECK_MSG(ids[broken] == midId, "the one usable level of the broken unit");
+        CHECK_MSG(blended.size() == 1 && blended[0].mesh == meshes.Get(midId), "the blended pass draws the level's mesh too");
+        // Counted by level, blended and opaque: the near unit; the middle, the pane and the broken one; the far one and the rigged one. And the
+        // triangles of everything drawn, so what the levels save can be read.
+        CHECK_MSG(stats.lodDrawn0 == 1 && stats.lodDrawn1 == 3 && stats.lodDrawn2 == 2 && stats.lodDrawnFar == 0,
+                  "levels drawn: " + std::to_string(stats.lodDrawn0) + " " + std::to_string(stats.lodDrawn1) + " " + std::to_string(stats.lodDrawn2));
+        uint32_t triangles = blended.empty() ? 0u : blended[0].mesh->indexCount / 3;
+        for (const auto& draw : opaque) triangles += draw.indexCount / 3;
+        CHECK_MSG(meshes.Get(highId)->indexCount == 768 && meshes.Get(lowId)->indexCount == 18 && stats.lodTriangles == triangles,
+                  "the triangles of the meshes drawn: " + std::to_string(stats.lodTriangles));
+        for (const auto& draw : opaque) {
+            const GpuMesh* mesh = meshes.Get(draw.meshID);
+            CHECK_MSG(mesh != nullptr && draw.indexCount == mesh->indexCount && draw.vertexBuffer == mesh->vertexBuffer->GetBuffer(),
+                      "a record's buffers and count are the drawn mesh's");
+        }
+        const std::multiset<uint32_t> casters = cast();
+        CHECK_MSG(casters.count(highId) == 1 && casters.count(midId) == 2 && casters.count(lowId) == 1,
+                  "the shadow casters are the meshes the scene draws (the pane is blended and casts none)");
+
+        // A level's path edited is read again; a component removed hands the entity back to its own mesh.
+        registry.get<LodComponent>(far).levels[0].filePath = mid;
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        Lod::Update(registry, glm::vec3(0.0f));
+        ids = drawn(opaque, blended);
+        CHECK_MSG(ids[far] == midId, "an edited level path is resolved again");
+
+        // The state holds copies of the distances, the unit's rig decision and the unskinned marks, and ids into the registry: each of those inputs resolves it
+        // again. A distance edited in the inspector, then put back.
+        registry.get<LodComponent>(near).levels[0].distance = 30.0f;   // levels[0] is the low one, authored first
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG((levelsOf(near) == std::vector<std::pair<uint32_t, float>>{{midId, 8.0f}, {lowId, 30.0f}}), "an edited distance is resolved again");
+        registry.get<LodComponent>(near).levels[0].distance = 12.0f;
+        // The unit's own file: a mesh with no rig makes the unit unrigged, so the levels the rig refused are taken.
+        registry.get<MeshComponent>(rigged).filePath = mid;
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG(levelsOf(rigged).size() == 4, "a changed file on the unit resolves its levels again: " + std::to_string(levelsOf(rigged).size()));
+        registry.get<MeshComponent>(rigged).filePath = "assets/models/bender.gltf";
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        // The unskinned mark: without it the crowd rig's level at 3.0 is a skinned one with another rig, and refused.
+        registry.get<LodComponent>(rigged).levels[2].unskinned = false;
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG(levelsOf(rigged).size() == 1 && levelsOf(rigged)[0].second == 4.0f, "a changed unskinned mark is resolved again");
+        registry.get<LodComponent>(rigged).levels[2].unskinned = true;
+        // A caller that stops having a rig library (the state is not removed first): the unit takes only its unskinned level.
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        CHECK_MSG(levelsOf(rigged).size() == 1 && levelsOf(rigged)[0].second == 3.0f, "a caller with no rig library resolves it again");
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        // A level mesh hot reloaded (MeshRegistry::Invalidate): the new upload's id, not the one that has no buffers any more.
+        CHECK_MSG(meshes.Invalidate("file:" + mid), "the mid level's mesh was cached");
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        const uint32_t reloadedMid = meshes.Acquire("", mid);
+        CHECK_MSG(reloadedMid != midId && levelsOf(near).size() == 2 && levelsOf(near)[0].first == reloadedMid,
+                  "a reloaded level mesh is resolved again");
+        registry.remove<LodComponent>(far);
+        registry.get<LodComponent>(middle).levels.clear();
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG(registry.try_get<LodStateComponent>(far) == nullptr && registry.try_get<LodStateComponent>(middle) == nullptr,
+                  "a component removed, or left with no levels, takes its state with it");
+        Lod::Update(registry, glm::vec3(0.0f));
+        ids = drawn(opaque, blended);
+        CHECK_MSG(ids[far] == highId && ids[middle] == highId, "and the entity draws its own mesh");
+        registry.clear<LodStateComponent>();
+        drawn(opaque, blended);
+        CHECK_MSG(stats.lodDrawn0 == 0 && stats.lodDrawn1 == 0 && stats.lodDrawn2 == 0 && stats.lodTriangles == 0, "a scene with no levels counts none");
+
+        // A caller with no rig library cannot compare rigs: a rigged unit then takes only its unskinned levels.
+        registry.remove<LodStateComponent>(rigged);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const auto unchecked = levelsOf(rigged);
+        CHECK_MSG(unchecked.size() == 1 && unchecked[0].second == 3.0f, "without a rig library only the unskinned level");
+    }
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
+// HK1. A crowd of 750 two-joint skins is 1,500 matrices, past the 1,024 the palette used to hold. With a budget that fits them the probe (made
+// first, so packed LAST) is drawn from a base past 1,024, which only a buffer and a descriptor range of the new size can serve: its two matrices
+// move it two units to the right, and the picture must show it there. With the old size the on-screen probe is served first and the others are
+// left out, counted.
+static void testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(DeviceFixture& f) {
+    for (const uint32_t budget : {2048u, 1024u}) {
+        Supersonic::test::FrameHarness harness(f, 64, 64, vk::SampleCountFlagBits::e1, true, 64, false, nullptr, nullptr, budget);
+        entt::registry& registry = harness.Registry();
+
+        const entt::entity probe = registry.create();
+        registry.emplace<TransformComponent>(probe);
+        registry.emplace<MeshComponent>(probe).filePath = "assets/models/bender.gltf";
+        MaterialComponent& material = registry.emplace<MaterialComponent>(probe);
+        material.unlit = true;
+        material.albedoColor = glm::vec4(1.0f, 0.2f, 0.2f, 1.0f);
+        registry.emplace<RenderableComponent>(probe);
+        registry.emplace<SkinnedMeshComponent>(probe).jointMatrices.assign(2, glm::mat4(1.0f));
+        for (int i = 0; i < 749; ++i) {   // nothing to draw: they only ask for their two matrices
+            registry.emplace<SkinnedMeshComponent>(registry.create()).jointMatrices.assign(2, glm::mat4(1.0f));
+        }
+
+        CameraComponent camera;
+        camera.aspect = 1.0f;
+        camera.nearPlane = 0.1f;
+        camera.farPlane = 100.0f;
+        camera.position = glm::vec3(0.0f, 1.0f, 10.0f);
+        camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+        camera.up = glm::vec3(0.0f, 1.0f, 0.0f);
+        camera.right = glm::vec3(1.0f, 0.0f, 0.0f);
+
+        // The red channel in the middle (where the probe stands) and at x = +2 (where the matrices will carry it).
+        const auto look = [&](double& middle, double& right) {
+            harness.Render(camera);
+            const Supersonic::test::ImageF picture = harness.SceneHdr();
+            middle = Supersonic::test::RegionMean(picture, 31, 28, 33, 36, 0);
+            right = Supersonic::test::RegionMean(picture, 46, 28, 48, 36, 0);
+        };
+
+        double inPlace = 0.0, away = 0.0;
+        look(inPlace, away);
+        CHECK_MSG(inPlace > 0.5 && inPlace > away + 0.3, "the model is drawn in the middle, and nothing is at its right");
+
+        registry.get<SkinnedMeshComponent>(probe).jointMatrices.assign(2, glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f)));
+        double middle = 0.0, right = 0.0;
+        look(middle, right);
+        CHECK_MSG(right > 0.5 && right > middle + 0.3, "its matrices carry it to the right, so the palette it was served from is the one it reads");
+
+        const RenderSystem::Stats& stats = harness.Renderer().GetRenderStats();
+        const int32_t base = registry.get<SkinnedMeshComponent>(probe).paletteBase;
+        if (budget == 2048u) {
+            CHECK_EQ(stats.skinnedMatrices, 1500u);
+            CHECK_EQ(stats.skinnedDropped, 0u);
+            CHECK_EQ(base, 1498);
+        } else {
+            CHECK_EQ(stats.skinnedMatrices, 1024u);
+            CHECK_EQ(stats.skinnedDropped, 238u);
+            CHECK_EQ(base, 0);   // on screen, so served first
+        }
+        f.device->GetDevice().waitIdle();
+    }
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -1433,6 +1974,9 @@ int main() {
     testRemovingANineSliceHandsTheEntityBackToWhatItDrawsWithoutOne(*fixture);
     testAHeightmapTerrainKeepsItsOwnMeshAndHandsBackWhatItDrawsWithoutOne(*fixture);
     testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
+    testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
+    testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
+    testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(*fixture);
     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
     testAReplacedMeshKeepsItsId(*fixture);
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
@@ -1445,6 +1989,8 @@ int main() {
     testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
     testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(*fixture);
     testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
+    testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(*fixture);
+    testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
@@ -1466,5 +2012,7 @@ int main() {
     // the scene set, so the one the layers take off is the same one; the validation tree itself was NOT built or run at this pass (it needs a tree of its own).
     // S25 step 4's case of the heightmap terrain through the real mesh registry adds eleven checks to every leg (measured the same way, GCC 13.3, Release, lavapipe: 219 plain,
     // 214 with SUPERSONIC_TEST_COMPACT_SCENE=1, 219 with SUPERSONIC_TEST_VULKAN_1_0=1), none of which depends on the layers or the scene set, so the floor is 213.
-    return ::test::summary("test_device", 213);
+    // HK3's level of detail case adds nineteen (measured with no layers, GCC 13.3, Release, lavapipe: 248 with it and 229 without), none of which depends on
+    // the layers or the scene set, so the floor is 232.
+    return ::test::summary("test_device", 235);
 }

@@ -19,6 +19,7 @@
 #include "renderer/Frustum.hpp"
 #include "renderer/VulkanHandle.hpp"
 
+#include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <vector>
@@ -498,8 +499,39 @@ static void testTwoSurfacesOfOneMeshDoNotShareASignature() {
               "the same run hashes the same, or nothing is ever cached");
 }
 
+// HK1: the palette goes into the passes' seed word by word. A stale shadow is what a missed byte costs, so every byte is turned over once.
+static void testThePaletteDigestSeesEveryMatrixByteItsOrderAndItsCount() {
+    std::vector<glm::mat4> palette(3, glm::mat4(1.0f));
+    palette[1][3][0] = 2.0f;
+    const uint64_t seed = 1469598103934665603ull;
+    const uint64_t first = RenderSystem::DigestPalette(seed, palette.data(), palette.size());
+    CHECK_MSG(first == RenderSystem::DigestPalette(seed, palette.data(), palette.size()), "the same palette, the same answer");
+    CHECK_MSG(first != seed, "and it says something");
+    CHECK_MSG(first != RenderSystem::DigestPalette(seed + 1, palette.data(), palette.size()), "the seed goes in");
+
+    std::vector<unsigned char> bytes(palette.size() * sizeof(glm::mat4));
+    std::memcpy(bytes.data(), palette.data(), bytes.size());
+    size_t missed = 0;
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        std::vector<glm::mat4> turned = palette;
+        reinterpret_cast<unsigned char*>(turned.data())[i] ^= 0x10;
+        if (RenderSystem::DigestPalette(seed, turned.data(), turned.size()) == first) ++missed;
+    }
+    CHECK_EQ(missed, size_t{0});
+
+    std::vector<glm::mat4> swapped = { palette[1], palette[0], palette[2] };
+    CHECK_MSG(RenderSystem::DigestPalette(seed, swapped.data(), 3) != first, "two matrices swapped are another palette");
+    CHECK_MSG(RenderSystem::DigestPalette(seed, palette.data(), 2) != first, "and so is one matrix fewer");
+    const std::vector<glm::mat4> zeros(2, glm::mat4(0.0f));
+    CHECK_MSG(RenderSystem::DigestPalette(seed, zeros.data(), 1) != RenderSystem::DigestPalette(seed, zeros.data(), 2),
+              "a count of zero matrices is not no matrix at all");
+    CHECK_MSG(RenderSystem::DigestPalette(seed, nullptr, 0) != RenderSystem::DigestPalette(seed, zeros.data(), 1),
+              "an empty palette differs from a zero one");
+}
+
 static void runTests() {
     testTwoSurfacesOfOneMeshDoNotShareASignature();
+    testThePaletteDigestSeesEveryMatrixByteItsOrderAndItsCount();
     testAPassIsAlwaysRecordedTheFirstTime();
     testAChangedSignatureRecordsAgain();
     testPassesDoNotShareState();

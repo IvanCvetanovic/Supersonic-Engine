@@ -28,6 +28,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SimCounts.hpp"
 #include "core/TransformSystem.hpp"
+#include "renderer/VulkanRenderer.hpp"
 
 #include <cctype>
 #include <chrono>
@@ -394,6 +395,49 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(text.rfind("  Dropped draws") > text.rfind("  Shadow casters"),
               "the new row comes last, so the rows a parser already reads keep their places");
 
+    // The skins left out of the joint palette (HK1): the same rule as the refused draws, and after them, so every row a parser read stays.
+    std::vector<RenderSystem::Stats> frozen = refused;
+    frozen[1].skinnedDropped = 7;
+    const std::string left = RunReport::FormatCountsBlock(frozen);
+    CHECK_MSG(left.find("  Skinned dropped: 0 (worst 7)\n") != std::string::npos, left);
+    CHECK_MSG(left.rfind("  Skinned dropped") > left.rfind("  Dropped draws"), "the newest row is the last");
+    CHECK_MSG(RunReport::FormatCountsBlock(refused).find("Skinned dropped") == std::string::npos,
+              "a run that left no skin out prints no 'Skinned dropped' row");
+
+    // Levels of detail (HK3): a row per level drawn and the triangles drawn, after every other, only when a frame had a level.
+    std::vector<RenderSystem::Stats> levelled = frozen;
+    for (RenderSystem::Stats& frame : levelled) {
+        frame.lodDrawn0 = 1;
+        frame.lodDrawn1 = 3;
+        frame.lodDrawn2 = 2;
+        frame.lodDrawnFar = 4;
+        frame.lodTriangles = 1234;
+    }
+    const std::string levels = RunReport::FormatCountsBlock(levelled);
+    for (const char* row : {"  LOD 0 drawn: 1 (worst 1)\n", "  LOD 1 drawn: 3 (worst 3)\n", "  LOD 2 drawn: 2 (worst 2)\n",
+                            "  LOD 3+ drawn: 4 (worst 4)\n", "  Triangles drawn: 1234 (worst 1234)\n"}) {
+        CHECK_MSG(levels.find(row) != std::string::npos, levels);
+    }
+    CHECK_MSG(levels.rfind("  LOD 0 drawn") > levels.rfind("  Skinned dropped") && levels.rfind("  Triangles drawn") > levels.rfind("  LOD 3+ drawn"),
+              "the newest rows are the last");
+    CHECK_MSG(left.find("LOD ") == std::string::npos && left.find("Triangles drawn") == std::string::npos, "a run with no level prints none");
+
+    // A surface shader that was not built (HK9): after every row before it, and only when a frame had one.
+    std::vector<RenderSystem::Stats> stock = levelled;
+    stock[3].surfaceFallbacks = 2;
+    const std::string fallbacks = RunReport::FormatCountsBlock(stock);
+    CHECK_MSG(fallbacks.find("  Surface shader fallbacks: 0 (worst 2)\n") != std::string::npos, fallbacks);
+    CHECK_MSG(fallbacks.rfind("  Surface shader fallbacks") > fallbacks.rfind("  Triangles drawn"), "the newest row is the last");
+    CHECK_MSG(levels.find("Surface shader") == std::string::npos, "a run with no fallback prints none");
+
+    // The particle draws of a frame that needed more than one (HK14): last again, and only when a frame had them.
+    std::vector<RenderSystem::Stats> cut = stock;
+    cut[3].particleRuns = 5;
+    const std::string runs = RunReport::FormatCountsBlock(cut);
+    CHECK_MSG(runs.find("  Particle runs: 0 (worst 5)\n") != std::string::npos, runs);
+    CHECK_MSG(runs.rfind("  Particle runs") > runs.rfind("  Surface shader fallbacks"), "the newest row is the last");
+    CHECK_MSG(fallbacks.find("Particle runs") == std::string::npos, "a run whose particles were one draw prints none");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 
     // HK13: the HUD image copies. None, no rows (the four speed scenes draw no UI image, so their counts do not move); some, three rows after "Dropped draws".
@@ -554,7 +598,7 @@ void testTheRingReturnsFrameNMinusTwoAndNeverTwiceAndNeverAnUnwrittenSlot() {
 // compiler or the machine, which is the whole claim: the first run on the owner's MSVC laptop is the first cross-compiler check of it.
 
 constexpr const char* kCountsFile = "tools/speed/counts.json";
-constexpr uint32_t kPaletteCapacity = 1024;   // VulkanRenderer::kMaxPaletteMatrices, which is private
+constexpr uint32_t kPaletteCapacity = VulkanRenderer::kDefaultSkinPaletteMatrices;
 
 struct Ran {
     std::vector<SpeedCounts::SceneRun> runs;
@@ -564,7 +608,7 @@ struct Ran {
     // The properties each scene is meant to have beyond its counts (a light gathered, a palette that fits).
     bool lit2dRan{false};
     uint32_t lit2dLights{0}, lit2dLightsDropped{0}, lit2dStrips{0}, lit2dStripsDropped{0};
-    uint32_t characterMatrices{0}, charactersUnskinned{0};
+    uint32_t characterMatrices{0}, charactersUnskinned{0}, charactersDropped{0};
 };
 
 bool optimisedBuild() {
@@ -618,7 +662,7 @@ const Ran& ranScenes() {
             }
             if (name == "characters_300") {
                 std::vector<glm::mat4> palette;
-                out.characterMatrices = AnimationSystem::GatherPalettes(registry, palette, kPaletteCapacity);
+                out.characterMatrices = AnimationSystem::GatherPalettes(registry, palette, kPaletteCapacity, &out.charactersDropped);
                 for (auto [entity, skin] : registry.view<SkinnedMeshComponent>().each()) {
                     (void)entity;
                     if (skin.paletteBase < 0) ++out.charactersUnskinned;
@@ -693,9 +737,10 @@ void testTheFourScenesHoldTheirCounts() {
     }
     for (const SpeedCounts::SceneRun& run : ran.runs) {
         if (run.name != "characters_300") continue;
-        CHECK_EQ(ran.characterMatrices, 600u);             // three hundred characters of two joints, under the 1024 palette
+        CHECK_EQ(ran.characterMatrices, 600u);             // three hundred characters of two joints, under the palette
         CHECK_MSG(ran.characterMatrices < kPaletteCapacity, "the palette holds them all");
         CHECK_EQ(ran.charactersUnskinned, 0u);             // a character past the palette would silently draw unskinned
+        CHECK_EQ(ran.charactersDropped, 0u);               // and the engine's own count of those says the same
     }
 }
 

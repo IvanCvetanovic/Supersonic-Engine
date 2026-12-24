@@ -86,21 +86,25 @@ public:
     FrameHarness(DeviceFixture& fixture, uint32_t width, uint32_t height,
                  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1, bool sceneReadable = true,
                  uint32_t shadowResolution = 64, bool swapchainReadable = false, const ShadowMapSizes* shadowSizes = nullptr,
-                 const ShadowCasterBudget* shadowBudget = nullptr)
+                 const ShadowCasterBudget* shadowBudget = nullptr,
+                 uint32_t skinPaletteMatrices = VulkanRenderer::kDefaultSkinPaletteMatrices)
         : m_fixture(fixture) {
         // `swapchainReadable` (S13): the window's images can be copied from, so a case can read what the ImGui pass drew (VulkanRenderer::CaptureSwapchainThisFrame).
         m_swapchain = std::make_unique<VulkanSwapchain>(*fixture.device, *fixture.window, swapchainReadable);
-        // `shadowSizes` (HK5) gives each kind of shadow map its own size, in place of shadowResolution; `shadowBudget` (HK8) how many lamps may cast.
+        // `shadowSizes` (HK5) gives each kind of shadow map its own size, in place of shadowResolution; `shadowBudget` (HK8) how many lamps may cast;
+        // `skinPaletteMatrices` (HK1) the joint palette's size.
         if (shadowBudget != nullptr) {
             const ShadowMapSizes sizes = shadowSizes != nullptr ? *shadowSizes : ShadowSettings::Resolve(shadowResolution, 0);
             m_renderer = std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window, VulkanRenderer::UiStyleCallback{},
-                                                          sizes, *shadowBudget, m_cacheFile.Path());
+                                                          sizes, *shadowBudget, m_cacheFile.Path(), skinPaletteMatrices);
         } else {
             m_renderer = shadowSizes != nullptr
                              ? std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
-                                                                VulkanRenderer::UiStyleCallback{}, *shadowSizes, m_cacheFile.Path())
+                                                                VulkanRenderer::UiStyleCallback{}, *shadowSizes, m_cacheFile.Path(),
+                                                                skinPaletteMatrices)
                              : std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
-                                                                VulkanRenderer::UiStyleCallback{}, shadowResolution, m_cacheFile.Path());
+                                                                VulkanRenderer::UiStyleCallback{}, shadowResolution, m_cacheFile.Path(),
+                                                                skinPaletteMatrices);
         }
 
         // The target is built the way the app builds it (SupersonicApp.cpp): the cache first,
@@ -151,7 +155,8 @@ public:
             m_offscreen->ApplyPendingResize();
             applyRenderSettings();
             TransformSystem::UpdateWorldTransforms(m_registry);
-            RenderSystem::SyncResources(m_registry, m_renderer->GetMeshRegistry(), m_renderer->GetTextureRegistry());
+            RenderSystem::SyncResources(m_registry, m_renderer->GetMeshRegistry(), m_renderer->GetTextureRegistry(), nullptr,
+                                        m_renderer->GetSurfaceShaders());
             m_renderer->DrawFrame(m_registry, *m_offscreen, nullptr, camera);
         }
         // The readers below wait; this is for a caller that reads through another path.

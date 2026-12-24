@@ -988,6 +988,50 @@ struct MaterialComponent {
     glm::vec3 emissiveColor{0.0f};
     float emissiveStrength{0.0f};
 
+    // Where the surface glows (HK12): a picture, colour like the albedo, that the emission above is multiplied by, texel by texel, so that the glow is
+    // texel x emissiveColor x emissiveStrength and nothing else. Read by LIT surfaces only, and it takes the overlay slot of the material set (no new
+    // sampler): on a lit material that names both, this wins. An unlit material, a sprite included, ignores it, as does a draw made with a surface
+    // shader (which owns its pixel and its overlay slot) and a surface of a mesh with several surfaces (which draws the file's maps). Per entity, like the
+    // overlay, and not on a shared MaterialAsset. The shader samples it from shader batch W6-1 (PushConstantData::kEmissiveMapSampled): until then a
+    // surface that names one glows with the colour and strength alone.
+    std::string emissiveTexturePath;
+
+    // Names the map (empty takes it away). The FIRST map given to a surface whose emission would show nothing turns the colour white and the strength to
+    // one, whichever of the two was zero, since a map beside a black emission shows nothing; a colour or strength already chosen is left alone, and so is
+    // every later replacement. The editor's path box calls it once the shader samples the map.
+    void AssignEmissiveMap(const std::string& path) {
+        const bool first = emissiveTexturePath.empty() && !path.empty();
+        emissiveTexturePath = path;
+        if (!first) return;
+        if (emissiveColor == glm::vec3(0.0f)) emissiveColor = glm::vec3(1.0f);
+        if (emissiveStrength <= 0.0f) emissiveStrength = 1.0f;
+    }
+
+    // Blended soils on a ground mesh (HK11): four soil pictures mixed by a weight map, on ONE lit material of any mesh with a UV across it. When the
+    // block is on, names a weight map and draws lit with the stock shader and no skin (RenderSystem::UsesSoilBlend), the five map slots of the material
+    // set are the block's and not the five paths above: binding 0 the weight map, read as DATA (red is soil A's share, green B's, blue C's, alpha D's;
+    // every texel's shares are divided by their sum, and all zero is soil A), bindings 1 to 4 the soils A to D, colour, read with repeat whatever
+    // clampToEdge says. The normal map and the ORM are not read, so the normal is the geometric one and roughness and metallic come from the sliders;
+    // overlay, gloss and the emissive map are ignored (the slots are taken), and so is the UV transform: the weight map is read at the mesh's own UV and
+    // each soil at that UV times `scale`. A map saved without an alpha channel reads alpha 1 everywhere, which is a full share of soil D: paint D's share
+    // into the alpha channel. A missing weight map file is white (an even mix of the four), a missing soil file the checkerboard, an unnamed soil white.
+    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. The shader samples it from shader batch W6-1
+    // (PushConstantData::kSoilBlendSampled): until then a surface with the block draws with its own maps, exactly as if it were off.
+    struct SoilBlend {
+        bool enabled{false};
+        std::string weightMapPath;
+        std::string soilAPath;
+        std::string soilBPath;
+        std::string soilCPath;
+        std::string soilDPath;
+
+        // How many times each soil repeats across the mesh's 0 to 1 UV square. One number for all four; finite and above 0 (anything else draws as 1).
+        float scale{1.0f};
+
+        bool operator==(const SoilBlend&) const = default;
+    };
+    SoilBlend soilBlend;
+
     bool transparent{false};
 
     // How the blended pass composites a transparent surface: mixed over what is
@@ -1013,6 +1057,24 @@ struct MaterialComponent {
     // cannot express (Ethanon draws that light as a separate One, One pass).
     enum class BlendMode : uint8_t { Alpha, Additive, Premultiplied };
     BlendMode blend{BlendMode::Alpha};
+
+    // Draws a blended surface with a depth bias toward the camera (HK10), so a mesh that lies ON another one - a decal that
+    // follows the ground, a selection ring, a scorch mark - does not flicker against it. A bias and nothing else: the draw
+    // ORDER is still RenderableComponent::sortLayer's, and the recipe for a decal is a layer below zero with this on.
+    // Meaningless unless `transparent` is set (an opaque surface writes depth and fights with no one in the blended pass),
+    // and off by default, when a surface is drawn by exactly the pipeline it was always drawn by. The bias itself is the
+    // engine's (renderer/ScenePipelines.hpp).
+    bool groundBias{false};
+
+    // A game's own surface shader (HK9): the path of a compiled fragment shader written against
+    // renderer/surface/surface_interface.glsl, or empty, when the surface is drawn by the engine's own. A draw that uses it
+    // carries surfaceParams in its record where a lit draw carries the colour, the material factors and the emission (the
+    // shader reads them as SURFACE_PARAM0 to 2), so the numbers above do not reach it and it owns every discard it makes;
+    // shadows are still cast with alphaCutoff. A shader that cannot be used (a bad file, the compact scene set) leaves the
+    // surface drawn as it would be with no shader. Per entity and not on a shared MaterialAsset, which MaterialSystem::Sync
+    // copies over every frame.
+    std::string surfaceShaderPath;
+    std::array<glm::vec4, 3> surfaceParams{glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)};
 
     // Discard any fragment whose alpha falls below this, and zero means do not.
     //
@@ -1144,6 +1206,52 @@ struct MeshComponent {
     bool importMaterialOnResolve{false};
 };
 
+// ---- Level of detail (HK3) ----------------------------------------------------------------------------------------------------------------------
+//
+// A second mesh with a switch distance. Level 0 is the entity's own MeshComponent; each LodLevel is the mesh drawn from `distance` world units
+// (camera to the centre of level 0's bounds) on. Only the DRAWN mesh changes: culling, picking, physics, the cascade fit and the entity's
+// material all stay level 0's, so a level should roughly fill the same box.
+struct LodLevel {
+    std::string filePath;
+    float distance{0.0f};
+
+    // Drawn as a rigid mesh, with no joint matrices and no slot in the joint palette (step 4): for a unit too far away to see move. The file's vertices are drawn
+    // as loaded, so use a static mesh: a skinned glTF is drawn without its rest pose.
+    bool unskinned{false};
+};
+
+struct LodComponent {
+    std::vector<LodLevel> levels;
+
+    // How much nearer than a level's distance the camera must come before it goes back down, as a fraction of it: 0.1 comes back at 90% of
+    // the distance, so a unit standing on a boundary does not flicker between two meshes.
+    float hysteresis{0.1f};
+};
+
+// RUNTIME: what the levels resolved to (RenderSystem::SyncResources) and which one Lod::Update chose this frame. Never serialised and never
+// hashed; present only while the entity has a LodComponent with levels.
+struct LodStateComponent {
+    struct Level {
+        float distance{0.0f};
+        uint32_t meshID{0};
+        bool unskinned{false};
+    };
+
+    // The levels whose files loaded (and, on a rigged unit, share its rig), nearest switch distance first.
+    std::vector<Level> levels;
+
+    // What `levels` was resolved from, as RenderableComponent::resourceSignature is for the entity's own mesh. Zero is never resolved.
+    uint64_t signature{0};
+
+    // 0 is the entity's own mesh, k is levels[k - 1].
+    uint32_t level{0};
+
+    // The level being drawn, or nullptr for the entity's own mesh.
+    const Level* Current() const {
+        return (level > 0 && level <= levels.size()) ? &levels[level - 1] : nullptr;
+    }
+};
+
 struct RenderableComponent {
     // What the ids below were last resolved from: the mesh and texture paths,
     // and the registries' generation counters.
@@ -1175,7 +1283,8 @@ struct RenderableComponent {
     uint32_t ormTextureID{2};
 
     // The additive overlay (MaterialComponent::overlayTexturePath), 1x1 black
-    // when the material names none. The literal is TextureRegistry's fifth
+    // when the material names none. A lit material with an emissive map puts
+    // that map here instead (MaterialComponent::emissiveTexturePath). The literal is TextureRegistry's fifth
     // built-in, uploaded after the checker so the three above did not move.
     uint32_t overlayTextureID{4};
 
@@ -1183,6 +1292,18 @@ struct RenderableComponent {
     // material names none. The literal is TextureRegistry's first built-in,
     // the white albedo; white is 1 in every channel whatever its colour space.
     uint32_t glossTextureID{0};
+
+    // SurfaceShaders' id of the material's own shader (MaterialComponent::surfaceShaderPath), as the sync built it: 0 for
+    // none, or for one that could not be built. Never saved.
+    uint32_t surfaceShaderID{0};
+
+    // Whether the overlay slot above holds the material's emissive map (HK12), as the sync found: it is the record's kEmissiveMap switch, so that the
+    // switch and the picture it reads can never disagree for a frame. Never saved.
+    bool emissiveMapped{false};
+
+    // Whether the five map slots above hold the material's soil blend (HK11), as the sync found: it is the record's kSoilBlend switch, so that the
+    // switch and the pictures it reads can never disagree for a frame. Never saved.
+    bool soilBlended{false};
 
     bool isVisible{true};
     bool castsShadow{true};
@@ -2294,7 +2415,34 @@ struct ParticleEmitterComponent {
     bool playOnAwake{true};
     std::vector<EmitterBurst> bursts;
 
+    // ---- HK14: what a particle looks like (saved when not at the value below) -----------------------------------------------------
+
+    // A picture for the particles. With one, a particle is a quad facing the camera (`particleSize` across) with the picture on it, multiplied by the particle's
+    // colour; without one it is the small cube it always was. Read like a material's albedo: sRGB as the scene decodes colour, its .meta's filter and mips, clamped
+    // to the edge.
+    std::string texturePath;
+
+    // The picture as a sheet of `atlasColumns` x `atlasRows` cells, left to right and top to bottom as a sprite sheet's; 1 x 1 is the whole picture. A particle
+    // shows cell 0, or with `frameOverLife` the cell its age says: floor(age x cells), the last cell at the end of its life. The cells take slots of the UV
+    // transform table (4,095 usable, shared with every material's transform): 16 x 16 takes 256.
+    uint32_t atlasColumns{1};
+    uint32_t atlasRows{1};
+    bool frameOverLife{false};
+
+    // How a particle meets what is behind it (a material's three equations) and whether the lights touch it. Additive particles want `unlit` (a lit glow is
+    // darker where it should be bright) but nothing forces it.
+    MaterialComponent::BlendMode blend{MaterialComponent::BlendMode::Alpha};
+    bool unlit{false};
+
     // ---- the pool and what drives it ---------------------------------------------------------------------------------------------
+
+    // Renderer scratch, rewritten by RenderSystem::SyncResources for a textured emitter and read by the particle gather: the texture's id and the unit quad's
+    // mesh id. Not saved, not hashed.
+    uint32_t textureID{0xFFFFFFFFu};
+    uint32_t quadMeshID{0xFFFFFFFFu};
+    // The block of UV transform slots this frame's atlas cells are in (RenderSystem::GatherParticleUvTransforms); 0 cells when there is none.
+    int32_t uvSlotBase{0};
+    uint32_t uvSlotCount{0};
 
     // Each emitter owns its particles. They used to share one 200-entry static
     // pool, so two emitters silently halved each other's throughput and

@@ -401,6 +401,7 @@ std::string authored(const ParticleEmitterComponent& e) {
     text += std::to_string(e.maxParticles) + "," + std::to_string(e.seed) + "," + std::to_string(static_cast<int>(e.shape)) + "," +
             std::to_string(static_cast<int>(e.direction)) + "," + std::to_string(e.shapeShell) + std::to_string(e.loop) +
             std::to_string(e.prewarm) + std::to_string(e.playOnAwake) + ",";
+    text += e.texturePath + "," + std::to_string(e.atlasColumns) + "," + std::to_string(e.atlasRows) + "," + std::to_string(e.frameOverLife) + "," + std::to_string(static_cast<int>(e.blend)) + "," + std::to_string(e.unlit) + ",";
     add(e.emitRate); add(e.particleLifetime); add(e.particleSize); add(e.coneAngle); add(e.speedMin); add(e.speedMax); add(e.duration);
     add3(e.velocityRange); add3(e.shapeSize); add3(e.directionAxis);
     for (int i = 0; i < 4; ++i) { add(e.startColor[i]); add(e.endColor[i]); }
@@ -422,6 +423,8 @@ std::vector<std::pair<std::string, double>> fieldsOf(const ParticleEmitterCompon
     add("playOnAwake", e.playOnAwake); add("emitRate", e.emitRate); add("particleLifetime", e.particleLifetime);
     add("particleSize", e.particleSize); add("coneAngle", e.coneAngle); add("speedMin", e.speedMin); add("speedMax", e.speedMax);
     add("duration", e.duration); add("bursts", static_cast<double>(e.bursts.size()));
+    add("texturePath", static_cast<double>(std::hash<std::string>{}(e.texturePath))); add("atlasColumns", e.atlasColumns); add("atlasRows", e.atlasRows);
+    add("frameOverLife", e.frameOverLife); add("blend", static_cast<double>(e.blend)); add("unlit", e.unlit);
     add3("velocityRange", e.velocityRange); add3("shapeSize", e.shapeSize); add3("directionAxis", e.directionAxis);
     const char* channel[4] = {"x", "y", "z", "w"};
     for (int i = 0; i < 4; ++i) add((std::string("startColor.") + channel[i]).c_str(), static_cast<double>(e.startColor[i]));
@@ -739,6 +742,136 @@ static void testEveryAuthoredFieldHasAWidgetThatWritesItAndNothingElse() {
     }
 }
 
+// What a particle looks like (HK14): the picture's path is a text box, the sheet two numbers and a box, shown only with a picture.
+static void testTheLookFieldsWriteTheirOwnFieldAndShowWithAPicture() {
+    {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        drawFrame(emitter);
+        drawFrame(emitter);
+        CHECK_MSG(!appears(emitter, "Atlas Columns") && !appears(emitter, "Atlas Rows") && !appears(emitter, "Frame Over Life"),
+                  "without a picture there is no sheet to cut");
+        const ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(typeInto(emitter, "Texture", "spark.png"), "the Texture box takes a typed path");
+        CHECK_MSG(emitter.texturePath == "spark.png", "which is the path: " + emitter.texturePath);
+        CHECK_MSG(changedFields(before, emitter) == "texturePath", "and nothing else changed: " + changedFields(before, emitter));
+        CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+        CHECK_MSG(appears(emitter, "Atlas Columns") && appears(emitter, "Atlas Rows") && appears(emitter, "Frame Over Life"),
+                  "with a picture the sheet can be cut");
+    }
+    for (const char* which : {"Atlas Columns", "Atlas Rows"}) {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        emitter.texturePath = "spark.png";
+        drawFrame(emitter);
+        drawFrame(emitter);
+        const ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(typeInto(emitter, which, "8"), which);
+        const std::string wrote = std::string(which) == "Atlas Columns" ? "atlasColumns" : "atlasRows";
+        CHECK_MSG(changedFields(before, emitter) == wrote, std::string(which) + " writes " + wrote + ", wrote [" + changedFields(before, emitter) + "]");
+        CHECK_MSG((std::string(which) == "Atlas Columns" ? emitter.atlasColumns : emitter.atlasRows) == 8u, "a typed 8 is 8");
+        CHECK_MSG(typeInto(emitter, which, "0"), "takes another");
+        CHECK_MSG((std::string(which) == "Atlas Columns" ? emitter.atlasColumns : emitter.atlasRows) == 1u, "and a typed 0 is held to 1");
+    }
+    {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        emitter.texturePath = "spark.png";
+        drawFrame(emitter);
+        drawFrame(emitter);
+        const ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(click(emitter, "Frame Over Life"), "Frame Over Life");
+        CHECK_MSG(changedFields(before, emitter) == "frameOverLife", "toggles it and only that: " + changedFields(before, emitter));
+        CHECK_MSG(g_changedFrames == 1, "once");
+    }
+    // How it is blended and lit is offered with and without a picture: a cube can be added up too.
+    {
+        HeadlessImGui imgui;
+        ParticleEmitterComponent emitter;
+        drawFrame(emitter);
+        drawFrame(emitter);
+        ParticleEmitterComponent before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(pickCombo(emitter, "Blend", static_cast<int>(MaterialComponent::BlendMode::Additive), "Additive"), "the Blend combo opens and has an Additive row");
+        CHECK_MSG(emitter.blend == MaterialComponent::BlendMode::Additive, "pressing it adds the particles");
+        CHECK_MSG(changedFields(before, emitter) == "blend", "and nothing else changed: " + changedFields(before, emitter));
+        CHECK_MSG(g_changedFrames > 0, "and the section says it changed something");
+        before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(pickCombo(emitter, "Blend", static_cast<int>(MaterialComponent::BlendMode::Premultiplied), "Premultiplied"), "and a Premultiplied one");
+        CHECK_MSG(emitter.blend == MaterialComponent::BlendMode::Premultiplied, "which it becomes");
+        before = emitter;
+        g_changedFrames = 0;
+        CHECK_MSG(click(emitter, "Unlit"), "Unlit");
+        CHECK_MSG(changedFields(before, emitter) == "unlit" && emitter.unlit, "toggles it and only that: " + changedFields(before, emitter));
+        CHECK_MSG(g_changedFrames == 1, "once");
+    }
+}
+
+// Each keystroke that reached the component would be acquired as a texture (RenderSystem::SyncResources), and each partial name that fails logs an error and
+// is kept in the registry under that name. So the box writes on Enter or on leaving it, as the other path boxes of the inspector do, and Escape gives it up.
+static void testTheTextureBoxWritesAPathWhenItIsFinishedAndNotWhileItIsTyped() {
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    // Clicks the empty box and types, leaving it active.
+    const auto start = [&](ParticleEmitterComponent& emitter, const char* text) {
+        drawFrame(emitter);
+        drawFrame(emitter);
+        CHECK_MSG(click(emitter, "Texture"), "the Texture box is there to click");
+        const std::optional<ImVec2> at = find(emitter, "Texture");
+        io.AddMousePosEvent(at->x, at->y);
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, true);
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, false);
+        drawFrame(emitter);
+        g_changedFrames = 0;
+        io.AddInputCharactersUTF8(text);
+        drawFrame(emitter);
+        drawFrame(emitter);
+    };
+    const auto key = [&](ParticleEmitterComponent& emitter, ImGuiKey k) {
+        io.AddKeyEvent(k, true);
+        drawFrame(emitter);
+        io.AddKeyEvent(k, false);
+        drawFrame(emitter);
+        drawFrame(emitter);
+    };
+    {
+        ParticleEmitterComponent emitter;
+        start(emitter, "spa");
+        CHECK_MSG(emitter.texturePath.empty() && g_changedFrames == 0, "a half-typed path is not the emitter's: [" + emitter.texturePath + "]");
+        io.AddInputCharactersUTF8("rk.png");
+        drawFrame(emitter);
+        key(emitter, ImGuiKey_Enter);
+        CHECK_MSG(emitter.texturePath == "spark.png", "Enter writes it: [" + emitter.texturePath + "]");
+        CHECK_MSG(g_changedFrames == 1, "once: " + std::to_string(g_changedFrames));
+    }
+    {
+        ParticleEmitterComponent emitter;
+        start(emitter, "flame.png");
+        CHECK(emitter.texturePath.empty());
+        io.AddMousePosEvent(700.0f, 880.0f);   // away from every widget
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, true);
+        drawFrame(emitter);
+        io.AddMouseButtonEvent(0, false);
+        drawFrame(emitter);
+        drawFrame(emitter);
+        CHECK_MSG(emitter.texturePath == "flame.png", "leaving the box writes it: [" + emitter.texturePath + "]");
+        CHECK_MSG(g_changedFrames == 1, "once: " + std::to_string(g_changedFrames));
+    }
+    {
+        ParticleEmitterComponent emitter;
+        start(emitter, "gone.png");
+        key(emitter, ImGuiKey_Escape);
+        CHECK_MSG(emitter.texturePath.empty() && g_changedFrames == 0, "Escape gives it up: [" + emitter.texturePath + "]");
+    }
+}
+
 static void testTheSectionShowsTheFieldsTheChosenShapeAndDirectionUse() {
     // What is not used is not drawn: a field that did nothing would be a promise the system does not keep.
     struct Case { EmitterShape shape; EmitterDirection direction; bool size, shell, velocity, axis, angle, speed; };
@@ -817,6 +950,8 @@ static void runTests() {
     testATypedValueObeysTheFloorToo();
     testTheAddButtonStopsWhereTheSceneReaderStops();
     testEveryAuthoredFieldHasAWidgetThatWritesItAndNothingElse();
+    testTheLookFieldsWriteTheirOwnFieldAndShowWithAPicture();
+    testTheTextureBoxWritesAPathWhenItIsFinishedAndNotWhileItIsTyped();
     testTheSectionShowsTheFieldsTheChosenShapeAndDirectionUse();
     testTheStatusLineSaysWhatTheEmitterIsDoing();
     testTheBurstCountFieldIsWhatTheBurstButtonAsksFor();

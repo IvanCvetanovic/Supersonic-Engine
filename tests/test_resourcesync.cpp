@@ -268,6 +268,80 @@ static void testTheOverlayIsInTheSignatureToo() {
               "a sprite's light settings are not a resource, so they do not re-resolve it");
 }
 
+static void testTheEmissiveMapIsInTheSignatureToo() {
+    // HK12: the sixth path that selects a texture, into the overlay slot. Missed here, the resolve is skipped and the surface keeps whatever it held.
+    const MeshComponent m = mesh("Quad");
+
+    MaterialComponent none = material("wall.png");
+    MaterialComponent glowing = material("wall.png");
+    glowing.emissiveTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(sig(&m, &none) != sig(&m, &glowing), "gaining an emissive map must re-resolve the entity");
+
+    MaterialComponent other = glowing;
+    other.emissiveTexturePath = "textures/sign_glow.png";
+    CHECK_MSG(sig(&m, &glowing) != sig(&m, &other), "and so must swapping it for another");
+
+    MaterialComponent again = material("wall.png");
+    again.emissiveTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(sig(&m, &glowing) == sig(&m, &again), "an unchanged map must keep its signature");
+
+    // The same file as the overlay is the same slot and another meaning.
+    MaterialComponent asOverlay = material("wall.png");
+    asOverlay.overlayTexturePath = "textures/lamp_glow.png";
+    CHECK_MSG(sig(&m, &glowing) != sig(&m, &asOverlay), "the emissive map's path is not the overlay's");
+
+    // Whether the map takes the slot depends on the material being lit, so with a map that switch re-resolves...
+    MaterialComponent unlit = glowing;
+    unlit.unlit = true;
+    CHECK_MSG(sig(&m, &glowing) != sig(&m, &unlit), "a lit surface gone unlit gives the slot back to the overlay");
+    // ...and without one it is what it was, and re-resolves nothing.
+    MaterialComponent unlitPlain = none;
+    unlitPlain.unlit = true;
+    CHECK_MSG(sig(&m, &none) == sig(&m, &unlitPlain), "without a map the unlit switch selects no texture");
+}
+
+static void testTheSoilBlendIsInTheSignatureToo() {
+    // HK11: five paths, into the five slots, and whether the draw is skinned decides whether they take them.
+    const MeshComponent m = mesh("Quad");
+    MaterialComponent none = material("wall.png");
+    MaterialComponent soil = material("wall.png");
+    soil.soilBlend.enabled = true;
+    soil.soilBlend.weightMapPath = "textures/weights.png";
+    soil.soilBlend.soilAPath = "textures/grass.png";
+    soil.soilBlend.soilBPath = "textures/rock.png";
+    soil.soilBlend.soilCPath = "textures/sand.png";
+    soil.soilBlend.soilDPath = "textures/snow.png";
+    CHECK_MSG(sig(&m, &none) != sig(&m, &soil), "turning the block on must re-resolve the entity");
+
+    for (std::string MaterialComponent::SoilBlend::* path : {&MaterialComponent::SoilBlend::weightMapPath, &MaterialComponent::SoilBlend::soilAPath,
+                                                             &MaterialComponent::SoilBlend::soilBPath, &MaterialComponent::SoilBlend::soilCPath,
+                                                             &MaterialComponent::SoilBlend::soilDPath}) {
+        MaterialComponent other = soil;
+        other.soilBlend.*path = "textures/mud.png";
+        CHECK_MSG(sig(&m, &soil) != sig(&m, &other), "and so must swapping any of the five pictures");
+    }
+    MaterialComponent swapped = soil;
+    std::swap(swapped.soilBlend.soilAPath, swapped.soilBlend.soilBPath);
+    CHECK_MSG(sig(&m, &soil) != sig(&m, &swapped), "two soils exchanged is another ground");
+
+    MaterialComponent again = soil;
+    CHECK_MSG(sig(&m, &soil) == sig(&m, &again), "an unchanged block keeps its signature");
+    again.soilBlend.scale = 12.0f;
+    CHECK_MSG(sig(&m, &soil) == sig(&m, &again), "the scale is a number the record reads, not a resource");
+
+    MaterialComponent unlit = soil;
+    unlit.unlit = true;
+    CHECK_MSG(sig(&m, &soil) != sig(&m, &unlit), "a lit ground gone unlit gives the slots back to its own maps");
+    CHECK_MSG(RenderSystem::ResourceSignature(&m, &soil, 0, 0, true, false) != RenderSystem::ResourceSignature(&m, &soil, 0, 0, true, true),
+              "and so does one that starts being skinned");
+
+    MaterialComponent off = soil;
+    off.soilBlend.enabled = false;
+    CHECK_MSG(sig(&m, &off) == sig(&m, &none), "a block that is off selects no texture, whatever it names");
+    CHECK_MSG(RenderSystem::ResourceSignature(&m, &none, 0, 0, true, false) == RenderSystem::ResourceSignature(&m, &none, 0, 0, true, true),
+              "without a block, a skin changes no texture");
+}
+
 static void testTheGlossMapIsInTheSignatureToo() {
     // The fifth path, and one a sprite gains when its definition says <Gloss>.
     // Missed here, the resolve is skipped and the highlight keeps the white
@@ -313,6 +387,8 @@ static void runTests() {
     testThePackedMapIsInTheSignatureToo();
     testTheSceneColourSpaceIsInTheSignature();
     testTheOverlayIsInTheSignatureToo();
+    testTheEmissiveMapIsInTheSignatureToo();
+    testTheSoilBlendIsInTheSignatureToo();
     testTheGlossMapIsInTheSignatureToo();
 }
 
