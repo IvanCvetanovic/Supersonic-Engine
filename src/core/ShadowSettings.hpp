@@ -40,5 +40,8 @@ ShadowMapSizes Resolve(uint32_t all, uint32_t lamps);
 // Bytes of depth memory the three sizes allocate (four bytes a texel). The default is 120 MiB; 3072 all round is 648 MiB.
 uint64_t MemoryBytes(const ShadowMapSizes& sizes);
 
+// How far the sun casts this frame: the scene's distance (a number that is not finite is the default 60), shortened to a cap that is a positive number.
+float EffectiveDistance(float sceneDistance, float cap);
+
 } // namespace ShadowSettings
 } // namespace Supersonic

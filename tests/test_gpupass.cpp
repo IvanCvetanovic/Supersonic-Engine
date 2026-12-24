@@ -33,6 +33,7 @@
 #include "TestHarness.hpp"
 #include "DeviceFixture.hpp"
 #include "FrameHarness.hpp"
+#include "core/ShadowQualityControl.hpp"
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
@@ -1710,6 +1711,17 @@ void testTheSunsShadowReachesAsFarAsTheSceneSays(DeviceFixture& f, FrameHarness&
         for (uint32_t x = 0; x < kSize && !differs; ++x) differs = std::fabs(even.At(x, y, 1) - bunched.At(x, y, 1)) > 0.01f;
     }
     CHECK_MSG(differs, "splits spaced evenly and logarithmically draw different edges");
+
+    // A player's cap (ShadowQualityControl) shortens what the scene asks, and taking the cap away gives it back.
+    ShadowQualityControl control;
+    control.RequestDistanceCap(60.0f);
+    h.Renderer().ApplyShadowQuality(control);
+    const ImageF capped = picture(500.0f, 0.85f);
+    CHECK_MSG(std::fabs(inside(capped) - beside(capped)) < 0.02f * beside(capped), "a cap of 60 leaves the floor lit: " + std::to_string(inside(capped)) + " beside " + std::to_string(beside(capped)));
+    control.RequestDistanceCap(0.0f);
+    h.Renderer().ApplyShadowQuality(control);
+    const ImageF uncapped = picture(500.0f, 0.85f);
+    CHECK_MSG(inside(uncapped) < 0.7f * beside(uncapped), "and no cap, shadowed again: " + std::to_string(inside(uncapped)) + " beside " + std::to_string(beside(uncapped)));
 }
 
 // HK5 step 3: a point lamp's cube at its own size, and its shadow where the geometry says. A thin slab between the lamp and a floor: the slab's edges projected from the lamp
@@ -1779,6 +1791,102 @@ void testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(DeviceFixture& f
         CHECK_MSG(wrong == 0, label + ": every pixel clear of an edge agrees with the geometry, first " + first);
         CHECK_MSG(dark >= 10 && litOutside >= 60, label + ": and both kinds were looked at: " + std::to_string(dark) + " dark, " + std::to_string(litOutside) + " lit");
     }
+}
+
+// HK5 step 4: the maps replaced while the renderer runs. A lamp's pass does not know the size of its map, so only the renderer forgetting what it had drawn makes the new images
+// hold the shadow; a replacement by the same sizes is nothing; one that fails keeps the old maps; and the sizes come from ShadowQualityControl, where 0 is the launch's.
+void testTheShadowMapsAreReplacedAtRunTime(DeviceFixture& f) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    const ShadowMapSizes small{64, 64, 64};
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+    VulkanRenderer& renderer = h.Renderer();
+
+    for (const LightType kind : {LightType::Point, LightType::Spot}) {
+        const std::string name = kind == LightType::Point ? "a point lamp" : "a spot lamp";
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        linearScene(registry);
+        CameraComponent camera = sceneCamera();
+        camera.orthoHeight = 8.0f;
+        MaterialComponent matte;
+        matte.albedoColor = glm::vec4(1.0f);
+        matte.roughness = 1.0f;
+        matte.metallic = 0.0f;
+        const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+        registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+        // The cube-size test's slab and lamp: its shadow is x in [0.4, 1.6], y in [-0.6, 0.6].
+        const entt::entity slab = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.6f, 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = glm::vec3(-1.0f, 0.0f, 4.0f);
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(kind);
+        light.direction = glm::vec3(0.25f, 0.0f, -1.0f);   // a spot's aim; a point lamp has none
+        light.innerAngle = 0.7f;
+        light.outerAngle = 0.85f;
+        light.color = glm::vec3(1.0f);
+        light.intensity = 40.0f;
+        light.range = 30.0f;
+        light.castsShadow = true;
+
+        registry.get<RenderableComponent>(slab).castsShadow = false;
+        h.Render(camera);
+        const ImageF open = h.SceneHdr();
+        registry.get<RenderableComponent>(slab).castsShadow = true;
+
+        // The middle of the shadow (x 1.06, y 0.06) is dark and a floor pixel beside it (y 1.5) is lit, as much as with nothing casting.
+        const auto held = [&](const std::string& when) {
+            h.Render(camera);
+            const ImageF scene = h.SceneHdr();
+            const float inside = scene.At(40, 31, 1) / std::max(open.At(40, 31, 1), 1e-4f);
+            const float outside = scene.At(40, 20, 1) / std::max(open.At(40, 20, 1), 1e-4f);
+            CHECK_MSG(inside < 0.5f && outside > 0.9f, name + " " + when + ": ratio " + std::to_string(inside) + " in the shadow, " + std::to_string(outside) + " beside it");
+        };
+        held("at 64");
+
+        const uint64_t before = renderer.ShadowRebuilds();
+        CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{128, 128, 128}));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
+        CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 128, 128}));
+        held("at 128, replaced");
+        CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{128, 128, 128}));
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);   // the same sizes are nothing
+
+        renderer.FailNextShadowRebuildForTest();
+        std::ostringstream captured;
+        std::streambuf* const previous = std::cerr.rdbuf(captured.rdbuf());
+        const bool made = renderer.ApplyShadowResolution(ShadowMapSizes{256, 256, 256});
+        std::cerr.rdbuf(previous);
+        CHECK(!made);
+        CHECK_MSG(captured.str().find("could not be replaced") != std::string::npos && captured.str().find("256") != std::string::npos, captured.str());
+        CHECK_EQ(renderer.ShadowRebuilds(), before + 1);
+        CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 128, 128}));
+        held("after a replacement that failed");
+
+        CHECK(renderer.ApplyShadowResolution(small));
+        held("back at 64");
+    }
+
+    // A size under 16 is 16.
+    CHECK(renderer.ApplyShadowResolution(ShadowMapSizes{1, 8, 15}));
+    CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{16, 16, 16}));
+    CHECK(renderer.ApplyShadowResolution(small));
+
+    ShadowQualityControl control;
+    const uint64_t before = renderer.ShadowRebuilds();
+    renderer.ApplyShadowQuality(control);
+    CHECK(control.CurrentSizes() == small && renderer.ShadowRebuilds() == before);
+    control.RequestMapSizes(128, 32);
+    renderer.ApplyShadowQuality(control);
+    CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{128, 32, 32}) && control.CurrentSizes() == renderer.GetShadowMapSizes());
+    control.RequestMapSizes(0, 32);   // 0: the launch's
+    renderer.ApplyShadowQuality(control);
+    CHECK(renderer.GetShadowMapSizes() == (ShadowMapSizes{64, 32, 32}));
+    control.RequestMapSizes(0, 0);
+    renderer.ApplyShadowQuality(control);
+    CHECK(renderer.GetShadowMapSizes() == small && renderer.ShadowRebuilds() == before + 3);
 }
 
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
@@ -2140,6 +2248,7 @@ int main() {
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
+        guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
     });
 
     CheckValidationSilent();

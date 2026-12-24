@@ -1,5 +1,7 @@
 #include "core/ShadowSettings.hpp"
 
+#include <cmath>
+
 namespace Supersonic::ShadowSettings {
 
 uint32_t ClampMapSize(uint32_t texels) {
@@ -20,6 +22,11 @@ ShadowMapSizes Resolve(uint32_t all, uint32_t lamps) {
 uint64_t MemoryBytes(const ShadowMapSizes& sizes) {
     const auto square = [](uint32_t side) { return static_cast<uint64_t>(side) * side * 4u; };
     return square(sizes.sun) * kSunLayers + square(sizes.point) * kPointFaces + square(sizes.spot) * kSpotMaps;
+}
+
+float EffectiveDistance(float sceneDistance, float cap) {
+    const float distance = std::isfinite(sceneDistance) ? sceneDistance : 60.0f;
+    return (std::isfinite(cap) && cap > 0.0f && cap < distance) ? cap : distance;
 }
 
 } // namespace Supersonic::ShadowSettings

@@ -24,6 +24,20 @@ namespace Supersonic {
 // degradation rather than a stutter or a validation error.
 class PointShadowMap {
 public:
+    // The cubes and framebuffers at one resolution, as ShadowMap::Images: move only, and whatever is still in one when it goes is destroyed.
+    struct Images {
+        Images() = default;
+        ~Images();
+        Images(Images&&) noexcept = default;
+        Images& operator=(Images&& other) noexcept;
+
+        vk::Device device{nullptr};
+        uint32_t resolution{0};
+        std::array<std::unique_ptr<VulkanImage>, PointShadow::kMaxShadowCasters> cubes{};
+        std::vector<vk::Framebuffer> framebuffers;
+        std::vector<vk::DescriptorImageInfo> descriptorInfos;
+    };
+
     explicit PointShadowMap(VulkanDevice& device, uint32_t resolution = 1024);
     ~PointShadowMap();
 
@@ -39,24 +53,23 @@ public:
     // Always fully populated, so every descriptor is valid whether the scene
     // has that many shadow-casting lights or none at all.
     const std::vector<vk::DescriptorImageInfo>& GetDescriptorInfos() const {
-        return m_descriptorInfos;
+        return m_images.descriptorInfos;
     }
 
-    uint32_t GetResolution() const { return m_resolution; }
+    // As ShadowMap::Build and Adopt: replacements against the same render pass, and the swap once the GPU is idle.
+    Images Build(uint32_t resolution) const;
+    void Adopt(Images&& images) noexcept;
+
+    uint32_t GetResolution() const { return m_images.resolution; }
     static constexpr uint32_t Capacity() { return PointShadow::kMaxShadowCasters; }
 
 private:
     void createRenderPass();
-    void createResources();
 
     VulkanDevice& m_deviceRef;
-    uint32_t m_resolution;
     vk::Format m_format{vk::Format::eD32Sfloat};
     vk::RenderPass m_renderPass{nullptr};
-
-    std::array<std::unique_ptr<VulkanImage>, PointShadow::kMaxShadowCasters> m_cubes{};
-    std::vector<vk::Framebuffer> m_framebuffers;
-    std::vector<vk::DescriptorImageInfo> m_descriptorInfos;
+    Images m_images;
 };
 
 } // namespace Supersonic

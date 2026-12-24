@@ -41,6 +41,8 @@ struct ImDrawCmd;
 
 namespace Supersonic {
 
+class ShadowQualityControl;
+
 struct WindowOverlayCall;
 
 // Records and submits frames. Deliberately knows nothing about the editor:
@@ -90,6 +92,17 @@ public:
 
     // What the shadow maps are allocated at, now.
     ShadowMapSizes GetShadowMapSizes() const;
+
+    // HK5 step 4. The maps at other sizes (clamped to 16 to 4096), between frames: the replacements are made first, then the GPU is waited for (a Queue Drain in the
+    // profiler), they are swapped in against the same render passes, the three descriptors are written again and every shadow pass is recorded afresh. Sizes the maps have
+    // already are nothing at all. A device that cannot make them keeps the old ones, says so in the log, and this is false.
+    bool ApplyShadowResolution(const ShadowMapSizes& sizes);
+    // What a game asked of its shadows (core/ShadowQualityControl.hpp), taken at the top of a frame: new sizes, the cap on the sun's reach, and the sizes published back.
+    void ApplyShadowQuality(ShadowQualityControl& control);
+    // How many times the maps have been replaced.
+    uint64_t ShadowRebuilds() const { return m_shadowRebuilds; }
+    // Test seam, not for a game: the next replacement fails after it has made its first map.
+    void FailNextShadowRebuildForTest() { m_failNextShadowRebuild = true; }
 
     VulkanRenderer(const VulkanRenderer&) = delete;
     VulkanRenderer& operator=(const VulkanRenderer&) = delete;
@@ -419,6 +432,10 @@ private:
     // Depth-only pass from the primary directional light.
     std::unique_ptr<ShadowMap> m_shadowMap;
     bool m_shadowClampReported{false};   // the far plane capping a scene's shadow distance is said once
+    ShadowMapSizes m_launchShadowSizes;  // what a request of 0 means
+    float m_shadowDistanceCap{0.0f};     // ShadowQualityControl's, as last taken
+    uint64_t m_shadowRebuilds{0};
+    bool m_failNextShadowRebuild{false};
     std::unique_ptr<PointShadowMap> m_pointShadowMap;
 
     // The scene's surroundings, as the two cubemaps a shader lights from.

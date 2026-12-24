@@ -19,6 +19,7 @@
 #include "core/FrameLimiter.hpp"
 #include "core/FramePacer.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/ShadowQualityControl.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/PresentChoice.hpp"
@@ -28,6 +29,7 @@
 #include "platform/ExecutablePath.hpp"
 #include "platform/PreciseSleep.hpp"
 
+#include <limits>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -3224,6 +3226,41 @@ static void testTheLampShadowMapsCanHaveASizeOfTheirOwn() {
     CHECK_EQ(GameRuntime::Parse(GameRuntime::Serialize(asking)).lampShadowMapResolution, 0u);
 }
 
+// HK5 step 4: what a graphics menu asks for is latched for the engine to take at the top of the next frame (the last request wins, taken once), and a distance cap only shortens
+// a scene's reach.
+static void testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens() {
+    ShadowQualityControl control;
+    uint32_t sun = 7, lamps = 7;
+    CHECK_MSG(!control.TakeRequest(&sun, &lamps), "nothing asked, nothing to take");
+    CHECK_MSG(sun == 7 && lamps == 7, "and nothing written");
+    CHECK_MSG(control.CurrentSizes() == ShadowMapSizes{} && control.DistanceCap() == 0.0f, "before the engine says otherwise: the defaults and no cap");
+
+    control.RequestMapSizes(512, 256);
+    control.RequestMapSizes(4096, 0);
+    CHECK(control.TakeRequest(&sun, &lamps));
+    CHECK_MSG(sun == 4096 && lamps == 0, "the last request before the frame wins, as asked (0 keeps the launch size, which is the renderer's to know)");
+    CHECK_MSG(!control.TakeRequest(&sun, &lamps), "taken once");
+
+    control.Publish(ShadowMapSizes{64, 32, 32});
+    CHECK_MSG(control.CurrentSizes() == (ShadowMapSizes{64, 32, 32}), "what the engine published");
+
+    control.RequestDistanceCap(30.0f);
+    CHECK_NEAR(control.DistanceCap(), 30.0f);
+    for (const float none : {0.0f, -5.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        control.RequestDistanceCap(30.0f);
+        control.RequestDistanceCap(none);
+        CHECK_MSG(control.DistanceCap() == 0.0f, "not a positive number is no cap");
+    }
+
+    const auto reach = [](float scene, float cap) { return ShadowSettings::EffectiveDistance(scene, cap); };
+    CHECK_NEAR(reach(200.0f, 60.0f), 60.0f);
+    CHECK_NEAR(reach(30.0f, 60.0f), 30.0f);
+    CHECK_NEAR(reach(200.0f, 0.0f), 200.0f);
+    CHECK_NEAR(reach(std::numeric_limits<float>::quiet_NaN(), 0.0f), 60.0f);
+    CHECK_NEAR(reach(std::numeric_limits<float>::infinity(), 80.0f), 60.0f);
+    CHECK_NEAR(reach(200.0f, std::numeric_limits<float>::quiet_NaN()), 200.0f);
+}
+
 static void testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText() {
     // GameManifest::gpuTimers and debugLabels, appended last: a game that never heard of them gets neither a query pool nor a
     // new instance extension (the second reaches a shipped phone build's instance creation, which is why it is opt-in), and the
@@ -4526,6 +4563,7 @@ static void runTests() {
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
     testTheLampShadowMapsCanHaveASizeOfTheirOwn();
+    testTheShadowQualityControlLatchesItsRequestsAndTheCapOnlyShortens();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
     testTheSceneLimitsAreNamedWhenShort();
@@ -4559,5 +4597,5 @@ static void runTests() {
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-// (HK5 step 3: the lamp shadow sizes' case adds thirteen, 4131 to 4144.)
-TEST_MAIN("test_gameruntime", 4144)
+// (HK5 steps 3 and 4: the lamp shadow sizes and the quality control add thirteen and eighteen, 4131 to 4162.)
+TEST_MAIN("test_gameruntime", 4162)

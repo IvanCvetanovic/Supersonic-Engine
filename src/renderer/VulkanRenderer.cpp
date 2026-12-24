@@ -1,4 +1,5 @@
 #include "renderer/VulkanRenderer.hpp"
+#include "core/ShadowQualityControl.hpp"
 
 #include <chrono>
 #include "core/Activation.hpp"
@@ -76,6 +77,7 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
                                                   << ShadowSettings::MemoryBytes(shadowSizes) / (1024 * 1024) << " MiB).";
         }
     }
+    m_launchShadowSizes = shadowSizes;
     m_shadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.sun);
     m_pointShadowMap = std::make_unique<PointShadowMap>(m_deviceRef, shadowSizes.point);
     m_spotShadowMap = std::make_unique<ShadowMap>(m_deviceRef, shadowSizes.spot, SpotLight::kMaxShadowCasters);
@@ -97,6 +99,52 @@ VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain,
 
 ShadowMapSizes VulkanRenderer::GetShadowMapSizes() const {
     return ShadowMapSizes{m_shadowMap->GetResolution(), m_pointShadowMap->GetResolution(), m_spotShadowMap->GetResolution()};
+}
+
+bool VulkanRenderer::ApplyShadowResolution(const ShadowMapSizes& asked) {
+    const ShadowMapSizes sizes{ShadowSettings::ClampMapSize(asked.sun), ShadowSettings::ClampMapSize(asked.point), ShadowSettings::ClampMapSize(asked.spot)};
+    const ShadowMapSizes now = GetShadowMapSizes();
+    if (sizes == now) return true;
+
+    try {
+        // Only the maps whose size changes, so that the peak is no more than it has to be; all of them made before any is swapped in, so that a failure changes nothing.
+        std::optional<ShadowMap::Images> sun;
+        std::optional<PointShadowMap::Images> point;
+        std::optional<ShadowMap::Images> spot;
+        if (sizes.sun != now.sun) sun = m_shadowMap->Build(sizes.sun);
+        if (std::exchange(m_failNextShadowRebuild, false)) throw std::runtime_error("a test asked this replacement to fail");
+        if (sizes.point != now.point) point = m_pointShadowMap->Build(sizes.point);
+        if (sizes.spot != now.spot) spot = m_spotShadowMap->Build(sizes.spot);
+
+        // Frames in flight sample the old images through the sets about to be written.
+        { Profiler::DrainScope drain; m_deviceRef.GetDevice().waitIdle(); }
+        if (sun) m_shadowMap->Adopt(std::move(*sun));
+        if (point) m_pointShadowMap->Adopt(std::move(*point));
+        if (spot) m_spotShadowMap->Adopt(std::move(*spot));
+    } catch (const std::exception& error) {
+        SUPERSONIC_LOG_ERROR("VulkanRenderer") << "The shadow maps could not be replaced (the sun's " << sizes.sun << ", point lamps' " << sizes.point << ", spot lamps' "
+                                               << sizes.spot << "): " << error.what() << ". The old ones are kept." << std::endl;
+        return false;
+    }
+
+    writeShadowDescriptors();
+    // The new images are in no layout until a pass has drawn them, whatever the cache remembers: a lamp's pass does not know the map's size, so nothing else would tell it.
+    m_shadowCache.Invalidate();
+    ++m_shadowRebuilds;
+    SUPERSONIC_LOG_INFO("VulkanRenderer") << "Shadow maps replaced: the sun's " << sizes.sun << ", point lamps' " << sizes.point << ", spot lamps' " << sizes.spot << " ("
+                                          << ShadowSettings::MemoryBytes(sizes) / (1024 * 1024) << " MiB)." << std::endl;
+    return true;
+}
+
+void VulkanRenderer::ApplyShadowQuality(ShadowQualityControl& control) {
+    uint32_t sun = 0;
+    uint32_t lamps = 0;
+    if (control.TakeRequest(&sun, &lamps)) {
+        ApplyShadowResolution(ShadowMapSizes{sun != 0 ? sun : m_launchShadowSizes.sun, lamps != 0 ? lamps : m_launchShadowSizes.point,
+                                             lamps != 0 ? lamps : m_launchShadowSizes.spot});
+    }
+    m_shadowDistanceCap = control.DistanceCap();
+    control.Publish(GetShadowMapSizes());
 }
 
 vk::PipelineCache VulkanRenderer::GetPipelineCache() const {
@@ -1866,8 +1914,10 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // How far the sun casts and how the cascades share it are the scene's (RenderSettings); a scene that says nothing has the defaults, which are Build's own.
     const RenderSettings defaultLook;
     const RenderSettings& look = rendering != nullptr ? *rendering : defaultLook;
+    // A player's cap (ShadowQualityControl) only ever shortens it.
+    const float reach = ShadowSettings::EffectiveDistance(look.shadowDistance, m_shadowDistanceCap);
     const CascadeSetup cascades = ShadowCascades::Build(camera, shadowDirection, sceneMin, sceneMax, m_shadowMap->GetResolution(),
-                                                        look.shadowDistance, look.shadowSplitLambda);
+                                                        reach, look.shadowSplitLambda);
 
     // The camera's far plane caps the reach. At the default that has always happened quietly; a scene that chose its own distance is told, once.
     if (!m_shadowClampReported && look.shadowDistance != defaultLook.shadowDistance && std::isfinite(look.shadowDistance) &&

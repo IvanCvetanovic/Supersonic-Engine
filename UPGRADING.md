@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK5, step 4: the shadow maps can be resized while the game runs, and the player can cap how far the sun casts (`ShadowQualityControl`, `PlayerSettings::{shadowMapSize, lampShadowMapSize, shadowDistance}`; additive)    HK5 step 4, 24 December 2026
+Level:      Compile (new `PlayerSettings` members and `Targets::shadowQuality`; new `VulkanRenderer` methods) and Data (three new `Video` keys in settings.json).
+Changed:    The windowed app publishes `ShadowQualityControl*` in the registry context. `RequestMapSizes(sun, lamps)` (16 to 4096; 0 is the launch's size) replaces the maps at the top of the next frame (a wait for the GPU: ask when a player picks, not every frame; a device that cannot make them keeps the old ones and logs it), and `RequestDistanceCap(units)` shortens the reach any scene asks for. It lives with the app, so it outlasts a scene load. A player's `settings.json` can say `Video.ShadowMapSize`, `LampShadowMapSize` and `ShadowDistance`; `Apply` asks the control, and `ApplyToManifest` writes the two sizes into the manifest (leaving the other at what it was). A headless run publishes no control.
+Affects:    Nothing that asks for nothing. A settings.json that used one of those three keys as a game's own unknown `Video` key is now read as the engine's (and a wrong value is a warning).
+To do:      Nothing. A graphics menu adds a row (`registry.ctx().find<ShadowQualityControl*>()`) and saves the choice in `PlayerSettings`.
+Fallout:    None at the defaults.
+Migrator:   none.
+Switch:     ask for nothing.
+Verified:   `test_gameruntime` (the latch and the cap), `test_savegame` (the three keys: write, read, damage, apply, manifest), `test_gpupass` (maps replaced and the shadows right after, a lamp included; a replacement that fails keeps the old maps; the cap) on lavapipe, and with the validation layer and synchronization validation forced on, no message; no game suite run, no GPU.
+
 ### HK5, step 3: the lamps' shadow maps can have a size of their own (`GameManifest::lampShadowMapResolution`, `GameRuntime::ResolveShadowMapSizes`, `ShadowMapSizes`; additive)    HK5 step 3, 24 December 2026
 Level:      Compile (a new `GameManifest` member at the end, a new `VulkanRenderer` constructor taking `ShadowMapSizes`; the `uint32_t` form is unchanged).
 Changed:    `shadowMapResolution` keeps its meaning (0 the engine's 2048/1024/1024, N every map at N); the new `lampShadowMapResolution` sizes the point lamps' cube faces and the spot lamps' maps alone (0 follows the first). A run that states a size other than the default logs it; the default logs what it did. `VulkanRenderer(..., uint32_t, ...)` now clamps to 16..4096 as `ResolveShadowMapResolution` always did.
