@@ -73,6 +73,8 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <iostream>
+#include <sstream>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -1623,6 +1625,93 @@ void testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(DeviceFixture& f, Fra
 #endif
 }
 
+// HK5 step 2: how far the sun's shadows reach is the scene's (RenderSettings::shadowDistance), handed to the cascades. A floor 110 units in front of the camera and a
+// caster 20 units in front of it, lit at 45 degrees from the right, so that the caster's shadow falls in the middle of the picture. A reach of 60 (what a scene that says
+// nothing gets) leaves the floor lit; a reach of 200 shadows it; and naming 60 and 0.85 is the picture of naming neither. The oracle is the geometry: inside the shadow the
+// floor is darker than beside it, never a recorded picture.
+void testTheSunsShadowReachesAsFarAsTheSceneSays(DeviceFixture& f, FrameHarness& h) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no shadow to look at
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+
+    CameraComponent camera = sceneCamera();
+    camera.orthoHeight = 40.0f;   // the picture is x and y from -20 to 20
+    camera.farPlane = 150.0f;
+
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(60.0f, 60.0f), matte);
+    registry.get<TransformComponent>(floorQuad).position.z = -100.0f;
+    registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+    // The caster stands to the right: its shadow falls 20 units to the left of it, on x = 0, and the camera sees past it. A slab and not a quad: the shadow pass culls front
+    // faces, so a single-sided quad lit from its front is not in it.
+    const entt::entity caster = addQuad(registry, glm::vec2(20.0f, 0.0f), glm::vec2(14.0f, 14.0f), matte);
+    registry.get<MeshComponent>(caster).primitiveType = "Cube";
+    registry.get<TransformComponent>(caster).position.z = -80.0f;
+    registry.get<RenderableComponent>(caster).castsShadow = true;
+
+    const entt::entity sun = registry.create();
+    registry.emplace<TransformComponent>(sun);
+    LightComponent& light = registry.emplace<LightComponent>(sun);
+    light.direction = glm::vec3(1.0f, 0.0f, 1.0f);
+    light.color = glm::vec3(1.0f);
+    light.intensity = 2.0f;
+    light.castsShadow = true;
+
+    const auto picture = [&](float distance, float lambda) {
+        RenderSettings settings = registry.ctx().get<RenderSettings>();
+        settings.shadowDistance = distance;
+        settings.shadowSplitLambda = lambda;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+        h.Render(camera);
+        return h.SceneHdr();
+    };
+    // Green of the floor at the shadow's centre (the middle of the picture) and beside it (world x = -15).
+    const auto inside = [](const ImageF& scene) { return scene.At(32, 32, 1); };
+    const auto beside = [](const ImageF& scene) { return scene.At(8, 32, 1); };
+
+    h.Render(camera);
+    const ImageF silent = h.SceneHdr();
+    CHECK_MSG(std::fabs(inside(silent) - beside(silent)) < 0.02f * beside(silent),
+              "at the default 60 units a floor 110 away is lit: " + std::to_string(inside(silent)) + " beside " + std::to_string(beside(silent)));
+    CHECK_MSG(beside(silent) > 0.2f, "and lit enough for a shadow to show: " + std::to_string(beside(silent)));
+
+    const ImageF named = picture(60.0f, 0.85f);
+    bool samePixels = true;
+    for (uint32_t y = 0; y < kSize; ++y) {
+        for (uint32_t x = 0; x < kSize; ++x) {
+            for (uint32_t c = 0; c < 4; ++c) samePixels = samePixels && silent.At(x, y, c) == named.At(x, y, c);
+        }
+    }
+    CHECK_MSG(samePixels, "naming 60 and 0.85 is the picture of naming neither");
+
+    // The camera's own far plane (150) caps a reach of 500, which is said once, not once a frame.
+    std::ostringstream captured;
+    std::streambuf* const previous = std::cout.rdbuf(captured.rdbuf());
+    const ImageF far = picture(500.0f, 0.85f);
+    h.Render(camera, 3);
+    std::cout.rdbuf(previous);
+    std::cout << captured.str();
+    size_t said = 0;
+    const std::string log = captured.str();
+    for (size_t at = log.find("Sun shadows reach"); at != std::string::npos; at = log.find("Sun shadows reach", at + 1)) ++said;
+    CHECK_EQ(said, size_t{1});
+    CHECK_MSG(inside(far) < 0.7f * beside(far), "a reach past the floor shadows it: " + std::to_string(inside(far)) + " beside " + std::to_string(beside(far)));
+    CHECK_MSG(std::fabs(beside(far) - beside(silent)) < 0.02f * beside(silent), "and what is beside the shadow is lit as before");
+
+    // The split lambda reaches the cascades too: it moves the texel grid under the shadow's edge.
+    const ImageF even = picture(150.0f, 0.0f);
+    const ImageF bunched = picture(150.0f, 1.0f);
+    bool differs = false;
+    for (uint32_t y = 0; y < kSize && !differs; ++y) {
+        for (uint32_t x = 0; x < kSize && !differs; ++x) differs = std::fabs(even.At(x, y, 1) - bunched.At(x, y, 1)) > 0.01f;
+    }
+    CHECK_MSG(differs, "splits spaced evenly and logarithmically draw different edges");
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1969,6 +2058,7 @@ int main() {
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
+            guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
             guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });

@@ -410,6 +410,7 @@ private:
 
     // Depth-only pass from the primary directional light.
     std::unique_ptr<ShadowMap> m_shadowMap;
+    bool m_shadowClampReported{false};   // the far plane capping a scene's shadow distance is said once
     std::unique_ptr<PointShadowMap> m_pointShadowMap;
 
     // The scene's surroundings, as the two cubemaps a shader lights from.

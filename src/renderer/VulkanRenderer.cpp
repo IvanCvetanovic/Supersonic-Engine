@@ -1688,7 +1688,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // Fog comes from the scene, like gravity does. Absent means density zero,
     // which the shader treats as no fog at all.
-    if (const auto* rendering = registry.ctx().find<RenderSettings>()) {
+    const auto* rendering = registry.ctx().find<RenderSettings>();
+    if (rendering != nullptr) {
         ubo.fogColorAndDensity = glm::vec4(rendering->fogColor[0], rendering->fogColor[1],
                                            rendering->fogColor[2], rendering->fogDensity);
     } else {
@@ -1838,8 +1839,19 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         sceneMax = glm::vec3(20.0f);
     }
 
-    const CascadeSetup cascades = ShadowCascades::Build(
-        camera, shadowDirection, sceneMin, sceneMax, m_shadowMap->GetResolution());
+    // How far the sun casts and how the cascades share it are the scene's (RenderSettings); a scene that says nothing has the defaults, which are Build's own.
+    const RenderSettings defaultLook;
+    const RenderSettings& look = rendering != nullptr ? *rendering : defaultLook;
+    const CascadeSetup cascades = ShadowCascades::Build(camera, shadowDirection, sceneMin, sceneMax, m_shadowMap->GetResolution(),
+                                                        look.shadowDistance, look.shadowSplitLambda);
+
+    // The camera's far plane caps the reach. At the default that has always happened quietly; a scene that chose its own distance is told, once.
+    if (!m_shadowClampReported && look.shadowDistance != defaultLook.shadowDistance && std::isfinite(look.shadowDistance) &&
+        look.shadowDistance > camera.farPlane) {
+        m_shadowClampReported = true;
+        SUPERSONIC_LOG_INFO("VulkanRenderer") << "Sun shadows reach " << camera.farPlane << " units, the camera's far plane, not the "
+                                              << look.shadowDistance << " the scene asks for." << std::endl;
+    }
 
     for (uint32_t i = 0; i < kShadowCascadeCount; ++i) {
         ubo.cascadeViewProj[i] = cascades.viewProj[i];

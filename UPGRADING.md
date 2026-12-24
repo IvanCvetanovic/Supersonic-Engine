@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK5, step 2: the renderer casts the sun's shadows as far as the scene says (`ShadowCascades::Build` reads a number that is not finite as the default)    HK5 step 2, 24 December 2026
+Level:      Behaviour (only for a scene that sets the keys of step 1, or a caller that hands `Build` a NaN).
+Changed:    `DrawFrame` passes `RenderSettings::shadowDistance` and `shadowSplitLambda` to the cascades (it passed neither, so every scene had 60 and 0.85). A scene that asks for more than the camera's far plane is told so once in the log. `ShadowCascades::Build` reads a distance or lambda that is not finite as 60 or 0.85 instead of passing a NaN into the splits.
+Affects:    Nothing at the defaults. Neither Penumbra nor Magic Portals is on this machine.
+To do:      Nothing. A game whose casters stand further than 60 units from the camera sets `ShadowDistance` (and a lower `ShadowSplitLambda` moves texels outwards).
+Fallout:    None at the defaults: `test_cascades` holds the call naming 60 and 0.85 equal to the one naming neither, bit for bit, and `test_gpupass` holds the picture equal.
+Migrator:   none.
+Switch:     leave the keys at the defaults.
+Verified:   `test_cascades`, `test_gpupass` (lavapipe); no game suite run, no GPU.
+
 ### HK5, step 1: a scene can say how far the sun's shadows reach (`RenderSettings::{shadowDistance, shadowSplitLambda}`; additive)    HK5 step 1, 24 December 2026
 Level:      Data (two new optional scene keys), Compile (two members at the end of `RenderSettings`).
 Changed:    The scene's `Rendering` block can carry `ShadowDistance` (default 60 world units) and `ShadowSplitLambda` (default 0.85), with two drags in the Inspector, undoable and carried by Play/Stop. They are written only when not the default, so a scene that says nothing saves the bytes it did. Step 2 of the same card hands them to the renderer.

@@ -19,6 +19,7 @@
 #include "renderer/ShadowCascades.hpp"
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace Supersonic;
@@ -259,6 +260,36 @@ static void testShadowDistanceIsClampedToTheCamera() {
               "cascades must not be fitted past the camera's own far plane");
 }
 
+// HK5 step 2: the scene's two numbers. Naming the defaults must be the call that names nothing, to the bit; a longer reach moves the last split; and a number that is not finite
+// (a hand-edited scene, a script) is read as the default rather than handed to the splits, where std::clamp lets a NaN through.
+static void testTheDefaultsNamedAreTheDefaultsAndAReachThatIsNotANumberIsSixty() {
+    CameraComponent camera = makeCamera();
+    camera.farPlane = 500.0f;
+    const glm::vec3 sun(0.6f, 1.0f, 0.5f);
+    const auto build = [&](float distance, float lambda) {
+        return ShadowCascades::Build(camera, sun, glm::vec3(-40.0f), glm::vec3(40.0f), 2048, distance, lambda);
+    };
+    const auto same = [](const CascadeSetup& a, const CascadeSetup& b) {
+        for (uint32_t i = 0; i < kShadowCascadeCount; ++i) {
+            if (!matricesEqual(a.viewProj[i], b.viewProj[i]) || a.splitDepth[i] != b.splitDepth[i] || a.texelWorldSize[i] != b.texelWorldSize[i]) return false;
+        }
+        return true;
+    };
+    const CascadeSetup silent = ShadowCascades::Build(camera, sun, glm::vec3(-40.0f), glm::vec3(40.0f), 2048);
+    CHECK_MSG(same(silent, build(60.0f, 0.85f)), "60 and 0.85 named are the call that names neither");
+
+    const CascadeSetup farther = build(200.0f, 0.85f);
+    CHECK_NEAR(farther.splitDepth[kShadowCascadeCount - 1], 200.0f);
+    CHECK_MSG(!same(silent, farther), "a longer reach is a different fit");
+    CHECK_MSG(!same(silent, build(60.0f, 0.2f)), "and so is another split lambda");
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+    CHECK_MSG(same(build(nan, 0.85f), silent), "a distance that is not a number is read as 60");
+    CHECK_MSG(same(build(infinity, 0.85f), silent), "and so is an infinite one");
+    CHECK_MSG(same(build(60.0f, nan), silent), "a lambda that is not a number is read as 0.85");
+}
+
 static void testAnOrthographicSliceIsABoxAndNotAPyramid() {
     // The perspective construction is `d * tan(fov/2)`, which widens the slice
     // with distance because the rays diverge. Orthographic rays are parallel:
@@ -333,6 +364,7 @@ static void runTests() {
     testDegenerateInputsProduceFiniteMatrices();
     testZeroResolutionDoesNotDivideByZero();
     testShadowDistanceIsClampedToTheCamera();
+    testTheDefaultsNamedAreTheDefaultsAndAReachThatIsNotANumberIsSixty();
 }
 
-TEST_MAIN("test_cascades", 50)
+TEST_MAIN("test_cascades", 84)
