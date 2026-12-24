@@ -3330,3 +3330,22 @@ Built in the cloud on 24 December 2026 from three lanes and one fix found by the
 
 HS15 and HP17 are now "in review" as covered by HU17's gates; they can move to done when the HU17 handoff has been run on a Windows laptop (Phase 12).
 
+
+### Round B: lane b2 (S29 console, logging and assertions; S30 hot reload)
+
+Built in the cloud on 24 December 2026 on branch `cloud/b2`. The steps with their expected results are in [2026-12-24-s29-local-handoff.md](2026-12-24-s29-local-handoff.md) and
+[2026-12-24-s30-local-handoff.md](2026-12-24-s30-local-handoff.md). Nothing here was compiled by MSVC or for Android.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | each laptop | agent | B2.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release`; `test_log` and `test_assert` in Debug too | 0 failures; `test_log` 167, `test_assert` 72 (the `_WIN32` floor is derived, not measured) |
+| [ ] | one laptop | person | B2.02 A failed `SUPERSONIC_ASSERT` under the Visual Studio debugger, and without it, under `TEST_MAIN` (S29 handoff, step 2) | Breaks at the call; without a debugger an `[Assert]` line, a non-zero exit and no dialog |
+| [ ] | PC | person | B2.03 The editor Console by eye: levels, category, collapse, time, copy, scrolling | Rows as the handoff's step 3; scrolled up, new lines do not drag the view down |
+| [ ] | Android | agent | B2.04 Engine lines in logcat on a device or the games' emulator workflow | Tag `Supersonic`, V/I/W/E by level, no line twice. **The sink has never been compiled** |
+| [ ] | each laptop | agent | B2.05 Build and run `test_hotreload`, `test_platform`, `test_scriptabi`, `test_packaging`, `test_gameruntime`, `test_simdriver` | 0 failures; a DLL loads and swaps through `LoadLibraryW` |
+| [ ] | PC | agent | B2.06 A build folder with characters outside the ANSI code page loads and reloads the plugin, run once | `loaded GameScripts.dll with N script(s)` and a reload on rebuild |
+| [ ] | one MSVC laptop | person | B2.07 The editor's **Rebuild scripts**: build, output, reload; then close the editor mid-build | Output under `Build` in the Console, a reload; closing does not hang and leaves no `msbuild` or `cl` running |
+| [ ] | one MSVC laptop | person | B2.08 Rebuild the plugin with the debugger attached (the PDB candidate) | The link succeeds; `LNK1201` is a finding and the rename is then to be dropped |
+| [ ] | Windows | agent | B2.09 Two editors in one build tree, one rebuild | Both reload; nothing retries every 250 ms |
+| [ ] | PC | agent | B2.10 Package from the editor, run the package, then remove `"ScriptPlugin"` from its `game.manifest` | The key is written and the scripts run; without it one warning naming the key |
+| [ ] | PC | agent | B2.11 Smart App Control: **one** scripted attempt to load a freshly built plugin | A refusal is written down as "not run" and never retried |
