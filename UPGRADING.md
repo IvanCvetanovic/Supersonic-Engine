@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### `SupersonicEngine --package <dir>`: a package from a command line (`editor/ExportCommand`)    the S33 commits recorded in the tracker row, 24 December 2026
+Level:      Compile (additive: `src/editor/ExportCommand.{hpp,cpp}`, in the editor program's sources), Behaviour (the editor program's command line only: a new flag; `--help` prints its usage too).
+Changed:    A line with `--package` packages the project in the working directory (`--preset <name>`, `--package-scene <scene>`) with no window or Vulkan instance, printing one JSON line and exiting 0 packaged, 1 partial or 2 refused. A game's `LaunchOptions` does not know the flag and refuses it as before.
+Affects:    Neither game builds the editor program (read from the engine, not run).
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none (additive).
+Verified:   `test_exportpreset` and `tools/check.sh package`; no game suite run.
+
 ### A package holds `licenses/`: the engine's licence texts (`PackageOptions::{notices, noticesRoot}`, the preset key `"Notices"`)    the S33 commits recorded in the tracker row, 24 December 2026
 Level:      Behaviour (the packager), Compile (additive: two members of `PackageOptions`, one of `ExportPreset`).
 Changed:    "Package Standalone Game" and every preset export now write `licenses/` beside the program: `LICENSE`, `THIRD_PARTY_LICENSES.md` and the files of `licences/`, taken from the engine checkout the build names (`SUPERSONIC_ASSET_ROOT`), else the project root, and only from a folder with `licences/index.tsv`. A package that cannot find them, or misses a file the index names, is **partial** (the status bar says so and why), where the one-click used to report success.

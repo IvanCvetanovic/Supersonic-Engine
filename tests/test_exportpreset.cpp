@@ -13,7 +13,10 @@
 
 #include "core/ExportPreset.hpp"
 #include "core/GameRuntime.hpp"
+#include "core/Json.hpp"
+#include "core/LaunchOptions.hpp"
 #include "core/UIFonts.hpp"
+#include "editor/ExportCommand.hpp"
 #include "editor/ExportDialog.hpp"
 #include "editor/ExportRunner.hpp"
 
@@ -575,6 +578,144 @@ static void testTheModelRunsAPresetFromTheFile() {
     cleanup();
 }
 
+// ---- The command line (S33) -----------------------------------------------------------------------------------------
+
+static void testTheCommandsGrammar() {
+    using ExportCommand::Line;
+    const char* argv[] = {"engine", "--package", "out dir", "--preset", "Release"};
+    CHECK((ExportCommand::Arguments(5, argv) == std::vector<std::string>{"--package", "out dir", "--preset", "Release"}));
+    CHECK(ExportCommand::Wants({"--hidden", "--package", "x"}) && !ExportCommand::Wants({"--preset", "x"}) && !ExportCommand::Wants({}));
+
+    Line line;
+    std::string error;
+    CHECK_MSG(ExportCommand::Parse({"--package", "dist/x", "--preset", "Release", "--package-scene", "assets/scenes/a.scene"}, line, error), error);
+    CHECK(line.folder == "dist/x" && line.preset == "Release" && line.scene == "assets/scenes/a.scene" && !line.help);
+    CHECK_MSG(ExportCommand::Parse({"--help", "--package", "x"}, line, error) && line.help, error);
+
+    struct Row {
+        std::vector<std::string> arguments;
+        const char* says;
+    };
+    const std::vector<Row> refused_ = {
+        {{"--package"}, "--package needs a folder"},
+        {{"--package", "--preset", "x"}, "--package needs a folder"},
+        {{"--package", ""}, "--package needs a folder"},
+        {{"--package", "a", "--preset"}, "--preset needs a name"},
+        {{"--package", "a", "--package-scene"}, "--package-scene needs a scene"},
+        {{"--package", "a", "--package", "b"}, "--package is given twice"},
+        {{"--package", "a", "--preset", "x", "--preset", "y"}, "--preset is given twice"},
+        {{"--package", "a", "--frames", "5"}, "--frames"},
+        {{"--package", "a", "--record", "r"}, "--record"},
+        {{"--package", "a", "--replay", "r"}, "--replay"},
+        {{"--package", "a", "--screenshot", "s.png"}, "--screenshot"},
+        {{"--package", "a", "stray"}, "stray"},
+    };
+    for (const Row& row : refused_) {
+        error.clear();
+        CHECK_MSG(!ExportCommand::Parse(row.arguments, line, error) && error.find(row.says) != std::string::npos,
+                  std::string("refused saying \"") + row.says + "\": " + error);
+    }
+    // And the game's own command line does not learn the flag.
+    const char* game[] = {"game", "--package", "x"};
+    CHECK(!LaunchOptions::Parse(3, game).ok);
+    const std::string usage = ExportCommand::Usage();
+    CHECK(usage.find("--package <dir>") != std::string::npos && usage.find("--preset <name>") != std::string::npos &&
+          usage.find("--package-scene <scene>") != std::string::npos);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--package") == std::string::npos, "the shared usage does not mention it");
+}
+
+static Json::Value oneLine(const ExportCommand::Outcome& outcome) {
+    CHECK_MSG(outcome.json.find('\n') == std::string::npos, "one line: " + outcome.json);
+    Json::Value root;
+    std::string error;
+    CHECK_MSG(Json::Parse(outcome.json, root, error) && root.IsObject(), error + " in " + outcome.json);
+    return root;
+}
+
+static std::string firstNote(const Json::Value& root) {
+    return root.IsObject() && root.Has("notes") && !root["notes"].AsArray().empty() ? root["notes"].AsArray()[0].AsString("") : std::string();
+}
+
+static void testTheCommandPackages() {
+    cleanup();
+    UIFonts::Reset();
+    const fs::path root = makeGameProject();
+    const fs::path program = root / "bin" / "game";
+
+    // No preset file: the default preset, into the folder named, the scene from the line.
+    ExportCommand::Line line;
+    line.folder = "dist/a";
+    line.scene = "assets/scenes/Main.scene";
+    ExportCommand::Outcome outcome = ExportCommand::Run(line, root, program);
+    Json::Value json = oneLine(outcome);
+    CHECK_MSG(outcome.exitCode == 0 && json["ok"].AsBool(false) && outcome.reason.empty(), outcome.json);
+    CHECK_MSG(json["folder"].AsString("") == ExportPathToUtf8(fs::absolute(root / "dist" / "a")), outcome.json);
+    CHECK(json["files"].AsNumber(0) >= 5 && json["bytes"].AsNumber(0) > 0 && json["notes"].AsArray().empty());
+    CHECK_MSG(json["skipped"].IsArray() && !json["skipped"].AsArray().empty(), "the trees this project has not: " + outcome.json);
+    GameManifest expected;
+    expected.isGame = true;
+    expected.title = "a";
+    expected.startupScene = "assets/scenes/Main.scene";
+    expected.inputMap = "assets/input/default.inputmap";
+    CHECK_MSG(readAll(root / "dist" / "a" / GameRuntime::kManifestFilename) == GameRuntime::Serialize(expected),
+              readAll(root / "dist" / "a" / GameRuntime::kManifestFilename));
+    CHECK(readAll(root / "dist" / "a" / "game") == "program");
+
+    // Partial: the licence texts missing is exit 1, something written, ok false, the reason first.
+    std::error_code ec;
+    fs::remove_all(root / "licences", ec);
+    line.folder = (root / "dist" / "b").string();   // absolute is fine here
+    outcome = ExportCommand::Run(line, root, program);
+    json = oneLine(outcome);
+    CHECK_MSG(outcome.exitCode == 1 && !json["ok"].AsBool(true) && !outcome.reason.empty(), outcome.json);
+    CHECK_MSG(firstNote(json).find("licences/index.tsv") != std::string::npos, outcome.json);
+    CHECK(fs::exists(root / "dist" / "b" / "game"));
+
+    // Refused: exit 2, nothing written.
+    const auto refusedRun = [&](const ExportCommand::Line& asked, const std::string& says, const char* what) {
+        const fs::path out = root / asked.folder;
+        const bool there = fs::exists(out);
+        const ExportCommand::Outcome o = ExportCommand::Run(asked, root, program);
+        const Json::Value j = oneLine(o);
+        CHECK_MSG(o.exitCode == 2 && !j["ok"].AsBool(true), std::string(what) + ": " + o.json);
+        CHECK_MSG(o.reason.find(says) != std::string::npos && firstNote(j).find(says) != std::string::npos, std::string(what) + ": " + o.json);
+        CHECK_MSG(fs::exists(out) == there, std::string(what) + ": nothing is left behind");
+    };
+    ExportCommand::Line none;
+    none.folder = "dist/none";
+    refusedRun(none, "--package-scene", "no scene");
+    ExportCommand::Line inside = line;
+    inside.folder = "assets/x";
+    refusedRun(inside, "assets", "inside assets/");
+    ExportCommand::Line foreign = line;
+    foreign.folder = "bin";
+    refusedRun(foreign, "bin", "a folder somebody else filled");
+    ExportCommand::Line named = line;
+    named.folder = "dist/n";
+    named.preset = "Nightly";
+    refusedRun(named, "export_presets.json", "a preset with no file");
+    writeAll(root / kExportPresetsFilename, "{\"Version\": 1, \"Presets\": [");
+    refusedRun(named, "export_presets.json", "a broken file");
+    writeAll(root / kExportPresetsFilename, "{\"Version\": 1, \"Presets\": [{\"Name\": \"Nightly\", \"Output\": \"ignored\", "
+                                            "\"StartupScene\": \"assets/scenes/Main.scene\", \"Title\": \"N\", \"Notices\": false}]}");
+    ExportCommand::Line missing = named;
+    missing.preset = "Weekly";
+    refusedRun(missing, "Weekly", "a preset that is not there");
+
+    // The preset: its own scene and title, --package replacing its Output; --package-scene replacing its StartupScene.
+    outcome = ExportCommand::Run(ExportCommand::Line{"dist/n", "Nightly", "", false}, root, program);
+    CHECK_MSG(outcome.exitCode == 0, outcome.json);
+    CHECK(!fs::exists(root / "ignored"));
+    CHECK(readAll(root / "dist" / "n" / GameRuntime::kManifestFilename).find("\"N\"") != std::string::npos);
+    writeAll(root / "assets" / "scenes" / "Other.scene", "other");
+    outcome = ExportCommand::Run(ExportCommand::Line{"dist/o", "Nightly", "assets/scenes/Other.scene", false}, root, program);
+    CHECK_MSG(outcome.exitCode == 0, outcome.json);
+    CHECK(readAll(root / "dist" / "o" / GameRuntime::kManifestFilename).find("Other.scene") != std::string::npos);
+
+    const ExportCommand::Outcome refusedLine = ExportCommand::Refused("unknown \"thing\"");
+    CHECK(refusedLine.exitCode == 2 && firstNote(oneLine(refusedLine)) == "unknown \"thing\"");
+}
+
 // The dialog itself, drawn in an ImGui context with no backend: every state draws without an assertion, says nothing until a button is pressed, and
 // reads and writes nothing by being drawn. (Its buttons call the model's CreateDefault and Run, held above; a click is a person's.)
 static void testTheDialogDrawsEveryState() {
@@ -641,6 +782,8 @@ static void runTests() {
     testReadingAFontTableDefinesNothing();
     testTheModelRunsAPresetFromTheFile();
     testTheDialogDrawsEveryState();
+    testTheCommandsGrammar();
+    testTheCommandPackages();
 }
 
 TEST_MAIN("test_exportpreset", 495)

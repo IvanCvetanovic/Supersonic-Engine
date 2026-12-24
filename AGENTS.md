@@ -522,6 +522,16 @@ is strict: it is refused, writing nothing, when it can see the result would be b
 of that folder wrote and this one does not (`ARCHITECTURE.md` section 9). "Package Standalone Game" reads no preset. Every
 package also holds `licenses/`, the engine's licence texts (S33; `"Notices": false` leaves them out of a preset's export).
 
+```bash
+# The same export from a command line, with no window or Vulkan instance (the binary still needs the loader to start).
+./build/SupersonicEngine --package dist/MainGame --package-scene assets/scenes/MainScene.scene
+./build/SupersonicEngine --package dist/Release --preset Release     # export_presets.json in the working directory
+```
+
+A line with `--package` takes `--preset`, `--package-scene` and `--help` and nothing else (any other word is refused). stdout is one JSON
+line (`ok`, `folder`, `files`, `bytes`, `skipped`, `notes`), the reason for a failure also on stderr; exit 0 packaged, 1 partial
+(something was written), 2 refused (nothing was written). Without `--preset` it is the default preset, and needs `--package-scene`.
+
 ### Running with no window, device or audio at all: `--headless`
 
 ```bash

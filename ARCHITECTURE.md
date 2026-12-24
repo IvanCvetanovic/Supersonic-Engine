@@ -5458,7 +5458,7 @@ file's path, size and content hash. Libraries whose name holds `.loaded` are ski
 script plugin, so a build tree gathers `GameScripts.loaded1.dll` and friends, and shipping them would put a stale copy of the game's
 scripts in the release.
 
-Two callers use it.
+Three callers use it.
 
 - **File > Package Standalone Game** is `PackageStandaloneGame("dist/GameRelease", <open scene>)`, not strict: the running program and
   the libraries beside it, ten trees (shaders, scenes, textures, models, materials, audio, prefabs, branding, input, fonts),
@@ -5470,6 +5470,10 @@ Two callers use it.
   them; `editor/ExportRunner` turns one into options and runs it **strict**. A preset chooses the output folder, another program and
   its libraries, the scene, the window, the input map, the UI font table, the trees, the files to leave out (`*`, `?`, `**`), whether a
   manifest is written and whether a missing tree is an error.
+
+- **`SupersonicEngine --package <dir>`** (S33, `editor/ExportCommand`) is the same strict export from a command line, with no window and
+  no Vulkan instance: its own grammar (a line with `--package` takes `--preset`, `--package-scene` and `--help` and nothing else),
+  one JSON line on stdout, and an exit status of 0 packaged, 1 partial or 2 refused. There is no open scene, so one must be named.
 
 **The licence texts** (S33). Every package, one-click included, gets `licenses/`: `LICENSE`, `THIRD_PARTY_LICENSES.md` and the files of
 `licences/` (held to their sources by `tools/verify-notices.sh`). They come from the engine checkout the build names

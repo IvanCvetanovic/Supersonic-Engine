@@ -8,6 +8,7 @@
 #include "core/LaunchOptions.hpp"
 #include "core/Log.hpp"
 #include "renderer/VulkanContext.hpp"
+#include "editor/ExportCommand.hpp"
 #include "platform/ExecutablePath.hpp"
 
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include <exception>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -58,9 +60,37 @@ void reportFatal(const std::string& what, bool dialog) {
 #endif
 }
 
+// `--package` (S33): the whole line is the export command's own. No window, no Vulkan instance and no log file; the packaged folder is
+// the one thing it writes. One JSON line on stdout, the reason for a failure on stderr too.
+int runExport(const std::vector<std::string>& arguments) {
+    Supersonic::ExportCommand::Line line;
+    std::string error;
+    Supersonic::ExportCommand::Outcome outcome;
+    try {
+        if (!Supersonic::ExportCommand::Parse(arguments, line, error)) {
+            outcome = Supersonic::ExportCommand::Refused(error);
+        } else if (line.help) {
+            std::cout << Supersonic::ExportCommand::Usage();
+            return EXIT_SUCCESS;
+        } else {
+            outcome = Supersonic::ExportCommand::Run(line, ".");
+        }
+    } catch (const std::exception& e) {
+        // Not a refusal: the packager may have written before it threw.
+        outcome = Supersonic::ExportCommand::Refused(e.what());
+        outcome.exitCode = 1;
+    }
+    std::cout << outcome.json << std::endl;
+    if (!outcome.reason.empty()) std::cerr << "[Engine] " << outcome.reason << std::endl;
+    return outcome.exitCode;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    const std::vector<std::string> arguments = Supersonic::ExportCommand::Arguments(argc, argv);
+    if (Supersonic::ExportCommand::Wants(arguments)) return runExport(arguments);
+
     const auto options = Supersonic::LaunchOptions::Parse(argc, argv);
     // --user-data, before anything resolves a player's folder (a refused command line applies nothing).
     options.ApplyUserDataRoot();
@@ -68,7 +98,7 @@ int main(int argc, char** argv) {
     // Program output, not diagnostics: usage text is what the program was asked
     // to produce, so it goes to stdout whether or not anyone is filtering logs.
     if (options.helpRequested) {
-        std::cout << Supersonic::LaunchOptions::Usage();
+        std::cout << Supersonic::LaunchOptions::Usage() << Supersonic::ExportCommand::Usage();
         return EXIT_SUCCESS;
     }
 
