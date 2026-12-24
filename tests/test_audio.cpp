@@ -14,6 +14,7 @@
 #include "core/AudioClip.hpp"
 #include "core/AudioMixer.hpp"
 #include "core/AudioReadout.hpp"
+#include "core/AudioStream.hpp"
 #include "core/FlacDecode.hpp"
 #include "core/Mp3Decode.hpp"
 #include "AudioFixtures.hpp"
@@ -34,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <exception>
+#include <functional>
 #include <filesystem>
 #include <initializer_list>
 #include <iterator>
@@ -4150,6 +4152,235 @@ static void testAFlacTheProbeCannotProveIsNotAnswered() {
     }
 }
 
+// ---- the stream reader and its ring (card HK19 step 3) ----
+
+// The fixtures that stream, with the whole decode each must give.
+static std::vector<ProbeCase> streamCases() {
+    std::vector<ProbeCase> cases;
+    for (ProbeCase& c : probeCases()) {
+        if (std::string(c.extension) != ".wav") cases.push_back(std::move(c));
+    }
+    return cases;
+}
+
+static AudioClip wholeOf(const ProbeCase& c) {
+    const std::string path = std::string("test_audio_stream_tmp") + c.extension;
+    writeBinary(path, c.bytes);
+    AudioClip clip;
+    std::string error;
+    CHECK_MSG(AudioClip::LoadForLength(path, clip, error), c.what + ": " + error);
+    std::remove(path.c_str());
+    return clip;
+}
+
+static void testAStreamReaderGivesTheWholeDecodesSamples() {
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        std::string error;
+        auto reader = AudioStreamReader::Open(c.bytes, c.extension, error);
+        CHECK_MSG(reader != nullptr, c.what + ": " + error);
+        if (!reader) continue;
+        CHECK_EQ(reader->Channels(), whole.channels);
+        CHECK_EQ(reader->SampleRate(), whole.sampleRate);
+        CHECK_EQ(reader->BitsPerSample(), whole.bitsPerSample);
+        const size_t bytesPerFrame = reader->BytesPerFrame();
+        // Asks of every size, small and large, make the same bytes.
+        Bytes got;
+        std::vector<uint8_t> piece;
+        const size_t asks[] = {1, 7, 4096, 100, 3, 1153, 575, 577};
+        for (size_t i = 0;; ++i) {
+            const size_t ask = asks[i % std::size(asks)];
+            piece.assign(ask * bytesPerFrame, 0xAB);
+            const size_t read = reader->Read(piece.data(), ask);
+            got.insert(got.end(), piece.begin(), piece.begin() + static_cast<std::ptrdiff_t>(read * bytesPerFrame));
+            if (read < ask) break;
+        }
+        CHECK_MSG(got == whole.pcm, c.what + ": " + std::to_string(got.size()) + " bytes streamed, " + std::to_string(whole.pcm.size()) + " whole");
+        uint8_t more[16] = {};
+        CHECK_MSG(reader->Read(more, 1) == 0, c.what + ": nothing after the end");
+    }
+}
+
+static void testAStreamReaderSeeksToTheFrameAskedFor() {
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        std::string error;
+        auto reader = AudioStreamReader::Open(c.bytes, c.extension, error);
+        if (!reader) continue;
+        const uint64_t frames = whole.frames();
+        const size_t bytesPerFrame = reader->BytesPerFrame();
+        // Forward, back, to the start, to where it is, and close to the end.
+        const uint64_t targets[] = {frames / 3, frames / 2, 1, 0, frames - 5, 17, frames / 5, frames / 5 + 100};
+        for (const uint64_t at : targets) {
+            CHECK_MSG(reader->Seek(at), c.what + ": seek to " + std::to_string(at));
+            const size_t want = static_cast<size_t>(std::min<uint64_t>(300, frames - at));
+            Bytes piece(want * bytesPerFrame);
+            const size_t read = reader->Read(piece.data(), want);
+            CHECK_MSG(read == want, c.what + " at " + std::to_string(at) + ": read " + std::to_string(read));
+            CHECK_MSG(std::memcmp(piece.data(), whole.pcm.data() + at * bytesPerFrame, read * bytesPerFrame) == 0,
+                      c.what + " at " + std::to_string(at) + ": the frames after a seek are the clip's");
+        }
+    }
+}
+
+// Takes `count` frames from the source in play order, filling as it goes, and checks each against `clipFrame(position)`; false when it cannot.
+static bool consume(AudioStreamSource& source, const AudioClip& whole, uint64_t first, uint64_t count,
+                    const std::function<uint64_t(uint64_t)>& clipFrame, const std::string& what) {
+    const size_t bytesPerFrame = whole.channels * (whole.bitsPerSample / 8u);
+    for (uint64_t position = first; position < first + count; ++position) {
+        const uint8_t* frame = nullptr;
+        AudioStreamSource::At at = source.Frame(position, frame);
+        if (at == AudioStreamSource::At::NotYet) {
+            source.Release(position);
+            source.Fill(1);
+            at = source.Frame(position, frame);
+        }
+        if (at != AudioStreamSource::At::Have) {
+            CHECK_MSG(false, what + ": position " + std::to_string(position) + " is not there");
+            return false;
+        }
+        const uint64_t expected = clipFrame(position);
+        if (std::memcmp(frame, whole.pcm.data() + expected * bytesPerFrame, bytesPerFrame) != 0) {
+            CHECK_MSG(false, what + ": position " + std::to_string(position) + " is not clip frame " + std::to_string(expected));
+            return false;
+        }
+    }
+    return true;
+}
+
+static std::unique_ptr<AudioStreamSource> sourceOf(const ProbeCase& c, const AudioClip& whole, const AudioStreamConfig& config) {
+    std::string error;
+    auto reader = AudioStreamReader::Open(c.bytes, c.extension, error);
+    CHECK_MSG(reader != nullptr, c.what + ": " + error);
+    if (!reader) return nullptr;
+    return std::make_unique<AudioStreamSource>(std::move(reader), whole.frames(), whole.loopStartFrame, whole.loopEndFrame, c.what, config);
+}
+
+// A tiny ring: 37 frames a chunk and as few places as there can be, so that a few hundred frames wrap it many times.
+static AudioStreamConfig tinyRing() {
+    AudioStreamConfig config;
+    config.chunkFrames = 37;
+    config.ringSeconds = 0.0;   // the floor: three places
+    return config;
+}
+
+static void testARingGivesThePlayOrderOfAOneShotAndOfALoop() {
+    for (const ProbeCase& c : streamCases()) {
+        const AudioClip whole = wholeOf(c);
+        const uint64_t n = whole.frames();
+        auto source = sourceOf(c, whole, tinyRing());
+        if (!source) continue;
+        CHECK_EQ(source->ChunkPlaces(), 3u);
+
+        // From the start to the end, once: the whole clip, then past the end.
+        source->Restart(0, false, 0, 0);
+        const uint64_t some = std::min<uint64_t>(n, 1500);
+        consume(*source, whole, 0, some, [](uint64_t p) { return p; }, c.what + " once");
+        if (some == n) {
+            const uint8_t* frame = nullptr;
+            source->Release(n);
+            source->Fill(3);
+            CHECK_MSG(source->Frame(n, frame) == AudioStreamSource::At::PastEnd, c.what + ": nothing after the end");
+            CHECK_MSG(source->Frame(n + 40, frame) == AudioStreamSource::At::PastEnd, c.what);
+        }
+
+        // A loop inside the clip, started before it: the intro once, then [start, end) again and again.
+        const uint64_t start = n / 4;
+        const uint64_t end = std::max<uint64_t>(n / 4 + 101, n / 2);
+        const uint64_t length = end - start;
+        const auto looped = [&](uint64_t first) {
+            return [first, start, end, length](uint64_t p) {
+                const uint64_t raw = first + p;
+                return raw < end ? raw : start + (raw - start) % length;
+            };
+        };
+        source->Restart(0, true, start, end);
+        consume(*source, whole, 0, end + 3 * length + 11, looped(0), c.what + " looped");
+        // Started inside the loop, on its end, and past it: each wraps as a voice's cursor does.
+        for (const uint64_t first : {start + 3, end - 1, end, end + 2 * length + 5}) {
+            source->Restart(first, true, start, end);
+            consume(*source, whole, 0, length + 40, [&](uint64_t p) {
+                uint64_t raw = first < end ? first : start + (first - start) % length;
+                raw += p;
+                return raw < end ? raw : start + (raw - start) % length;
+            }, c.what + " looped from " + std::to_string(first));
+        }
+        // A loop that does not fit the track is the whole of it.
+        source->Restart(n - 2, true, n / 2, n * 3);
+        consume(*source, whole, 0, 60, [&](uint64_t p) { return (n - 2 + p) < n ? n - 2 + p : n / 2 + (n - 2 + p - n) % (n - n / 2); }, c.what + " clamped");
+    }
+}
+
+static void testARingHoldsNoMoreThanItsPlacesAndStartsAgainWhenToldTo() {
+    const ProbeCase c{".ogg", bytesOf(AudioStreamFixtures::kPagesOgg, sizeof(AudioStreamFixtures::kPagesOgg)), "kPagesOgg"};
+    const AudioClip whole = wholeOf(c);
+    AudioStreamConfig config;
+    config.chunkFrames = 1000;
+    config.ringSeconds = 0.2;   // 22050 Hz: 4.41 thousand frames, five places
+    auto source = sourceOf(c, whole, config);
+    if (!source) return;
+    CHECK_EQ(source->ChunkPlaces(), 5u);
+    CHECK(source->Priming());
+    CHECK_EQ(source->Fill(100), 5u);
+    CHECK_EQ(source->ChunksHeld(), 5u);
+    CHECK_EQ(source->Fill(100), 0u);   // full
+    const uint8_t* frame = nullptr;
+    CHECK(source->Frame(4999, frame) == AudioStreamSource::At::Have);
+    CHECK(!source->Priming());
+    CHECK(source->Frame(5000, frame) == AudioStreamSource::At::NotYet);
+    source->Release(1999);   // the first chunk ends at 1000: one place is free
+    CHECK_EQ(source->ChunksHeld(), 4u);
+    CHECK_EQ(source->Fill(100), 1u);
+    CHECK(source->Frame(5000, frame) == AudioStreamSource::At::Have);
+
+    // Told to start again, everything held is gone and the next chunks are the new order's.
+    source->Restart(30000, false, 0, 0);
+    CHECK(source->Priming());
+    CHECK_EQ(source->ChunksHeld(), 0u);
+    CHECK(source->Frame(0, frame) == AudioStreamSource::At::NotYet);
+    consume(*source, whole, 0, 3000, [](uint64_t p) { return 30000 + p; }, "from 30000");
+    // What the source holds: the file and five chunks of stereo 16-bit frames.
+    CHECK_EQ(source->BytesHeld(), c.bytes.size() + 5u * 1000u * 4u);
+}
+
+// The end of the data is the end of the stream: a length that promised more, a file cut short.
+static void testAStreamThatRunsOutBeforeItsLengthEndsThere() {
+    const ProbeCase c{".flac", bytesOf(AudioStreamFixtures::kMultiFrameFlac, sizeof(AudioStreamFixtures::kMultiFrameFlac)), "kMultiFrameFlac"};
+    const AudioClip whole = wholeOf(c);
+    Bytes cut = c.bytes;
+    cut.resize(cut.size() * 6 / 10);
+    std::string error;
+    auto reader = AudioStreamReader::Open(cut, ".flac", error);
+    CHECK_MSG(reader != nullptr, error);
+    if (!reader) return;
+    AudioStreamSource source(std::move(reader), 6000, 0, 0, "cut", tinyRing());
+    source.Restart(0, false, 0, 0);
+    const uint8_t* frame = nullptr;
+    uint64_t heard = 0;
+    AudioStreamSource::At at = AudioStreamSource::At::Have;
+    for (uint64_t position = 0; position < 7000 && at == AudioStreamSource::At::Have; ++position) {
+        at = source.Frame(position, frame);
+        if (at == AudioStreamSource::At::NotYet) {
+            source.Release(position);
+            source.Fill(1);
+            at = source.Frame(position, frame);
+        }
+        if (at == AudioStreamSource::At::Have) ++heard;
+    }
+    CHECK(at == AudioStreamSource::At::PastEnd);
+    CHECK_MSG(heard > 0 && heard < 6000, std::to_string(heard) + " frames heard");
+
+    // A loop whose start the file no longer reaches ends too, and does not spin.
+    auto again = AudioStreamReader::Open(cut, ".flac", error);
+    if (!again) return;
+    AudioStreamSource looping(std::move(again), 6000, 0, 0, "cut loop", tinyRing());
+    looping.Restart(5500, true, 5500, 6000);
+    CHECK_EQ(looping.Fill(3), 1u);
+    CHECK(looping.Frame(0, frame) == AudioStreamSource::At::PastEnd);
+    CHECK_EQ(looping.Fill(3), 0u);
+    (void)whole;
+}
+
 static void runStreamTests() {
     testStatsCountTheClipsHeld();
     testTheEndOfRunLineSaysTheClipBytesAboveAMegabyte();
@@ -4157,6 +4388,11 @@ static void runStreamTests() {
     testTheProbeOfADamagedFileAgreesWithTheDecodeOrDeclines();
     testAnOggTheProbeCannotProveIsNotAnswered();
     testAFlacTheProbeCannotProveIsNotAnswered();
+    testAStreamReaderGivesTheWholeDecodesSamples();
+    testAStreamReaderSeeksToTheFrameAskedFor();
+    testARingGivesThePlayOrderOfAOneShotAndOfALoop();
+    testARingHoldsNoMoreThanItsPlacesAndStartsAgainWhenToldTo();
+    testAStreamThatRunsOutBeforeItsLengthEndsThere();
 }
 
 static void runDiagnosticsTests() {

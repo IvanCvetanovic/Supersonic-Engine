@@ -44,12 +44,14 @@ void reserveWithin(std::vector<uint8_t>& pcm, std::size_t needed, std::size_t ca
     pcm.reserve(std::min(grown, cap));
 }
 
+} // namespace
+
 // ID3v2 tags in front of the stream (some taggers put them there) are skipped here and not left to dr_flac, whose own skip
 // does not work on a stream it can seek in: it counts the tag, then seeks to byte 42 of the stream as if STREAMINFO ended
 // there, and reads the tag's last bytes as a block header (measured on the vendored copy: every tag size fails).
 // A tag is "ID3", two version bytes, a flags byte (0x10: a ten-byte footer follows the tag) and a size in four
 // 7-bit bytes; one that claims more than the file holds is refused, and one whose size bytes are not 7-bit is not a tag.
-bool skipId3(const uint8_t* data, std::size_t size, std::size_t& skipped, std::string& reason) {
+bool SkipId3(const uint8_t* data, std::size_t size, std::size_t& skipped, std::string& reason) {
     skipped = 0;
     while (size - skipped >= 10 && std::memcmp(data + skipped, "ID3", 3) == 0) {
         const uint8_t* header = data + skipped;
@@ -70,7 +72,21 @@ bool skipId3(const uint8_t* data, std::size_t size, std::size_t& skipped, std::s
     return true;
 }
 
-} // namespace
+void FlacSamplesToBytes(const int32_t* samples, std::size_t count, uint16_t bits, uint8_t* out) {
+    // Byte by byte, because the clip's contract is little-endian, not the host's order. dr_flac's samples are left-justified in 32 bits
+    // whatever the file's depth: the top 16 or the top 24 are the sample.
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto sample = static_cast<uint32_t>(samples[i]);
+        if (bits == 16) {
+            out[2 * i] = static_cast<uint8_t>((sample >> 16) & 0xFFu);
+            out[2 * i + 1] = static_cast<uint8_t>((sample >> 24) & 0xFFu);
+        } else {
+            out[3 * i] = static_cast<uint8_t>((sample >> 8) & 0xFFu);
+            out[3 * i + 1] = static_cast<uint8_t>((sample >> 16) & 0xFFu);
+            out[3 * i + 2] = static_cast<uint8_t>((sample >> 24) & 0xFFu);
+        }
+    }
+}
 
 bool ProbeFlac(const uint8_t* data, std::size_t size, uint64_t& frames, uint16_t& channels, uint32_t& sampleRate, std::string& reason,
                std::size_t maxPcmBytes) {
@@ -82,7 +98,7 @@ bool ProbeFlac(const uint8_t* data, std::size_t size, uint64_t& frames, uint16_t
         return false;
     }
     std::size_t skipped = 0;
-    if (!skipId3(data, size, skipped, reason)) return false;
+    if (!SkipId3(data, size, skipped, reason)) return false;
     std::unique_ptr<drflac, FlacCloser> flac;
     {
         std::lock_guard<std::mutex> opening(DecoderOpenLock());
@@ -135,7 +151,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
     }
 
     std::size_t skipped = 0;
-    if (!skipId3(data, size, skipped, reason)) return false;
+    if (!SkipId3(data, size, skipped, reason)) return false;
 
     std::unique_ptr<drflac, FlacCloser> flac;
     {
@@ -187,19 +203,7 @@ bool DecodeFlac(const uint8_t* data, std::size_t size, FlacPcm& out, std::string
             const std::size_t at = pcm.size();
             reserveWithin(pcm, at + bytes, maxPcmBytes);
             pcm.resize(at + bytes);
-            // Byte by byte, because the clip's contract is little-endian, not the host's order. dr_flac's samples are
-            // left-justified in 32 bits whatever the file's depth: the top 16 or the top 24 are the sample.
-            for (std::size_t i = 0; i < count; ++i) {
-                const auto sample = static_cast<uint32_t>(chunk[i]);
-                if (outBits == 16) {
-                    pcm[at + 2 * i] = static_cast<uint8_t>((sample >> 16) & 0xFFu);
-                    pcm[at + 2 * i + 1] = static_cast<uint8_t>((sample >> 24) & 0xFFu);
-                } else {
-                    pcm[at + 3 * i] = static_cast<uint8_t>((sample >> 8) & 0xFFu);
-                    pcm[at + 3 * i + 1] = static_cast<uint8_t>((sample >> 16) & 0xFFu);
-                    pcm[at + 3 * i + 2] = static_cast<uint8_t>((sample >> 24) & 0xFFu);
-                }
-            }
+            FlacSamplesToBytes(chunk.data(), count, outBits, pcm.data() + at);
         }
     } catch (const std::bad_alloc&) {
         reason = "ran out of memory while decoding";

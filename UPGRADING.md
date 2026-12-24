@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A compressed track read a piece at a time (additive)    HK19 step 3, 24 December 2026
+Level:      Additive (Compile: `AudioStreamReader`, `AudioStreamSource`, `AudioStreamConfig` in `core/AudioStream.hpp`; `detail::SkipId3` and `detail::FlacSamplesToBytes` in `core/FlacDecode.hpp`).
+Changed:    Ogg Vorbis, MP3 (dr_mp3) and FLAC can be read in pieces with the decoder calls of the whole decode, so the samples are the same ones, and seeks land on the frame asked for. A ring of decoded chunks holds a track in play order, a loop unrolled into it. Nothing plays through it yet.
+Affects:    Nothing.
+To do:      Nothing.
+Fallout:    None.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_audio` (for every format and fixture the pieces are the whole decode's bytes at any size, and a seek reads the clip from that frame; the ring's play order of a one-shot, of loops started before, inside, at and past their end; its places are bounded and a cut file ends where it stops, without spinning).
+
 ### A file's length from its headers, and names declared streamed (additive)    HK19 step 2, 24 December 2026
 Level:      Additive (Compile: `AudioLength`, `AudioClip::ProbeLength`, `AudioClipInfo::Declare` / `IsStreamed`).
 Changed:    `AudioClip::ProbeLength` reads frames, rate, channels and loop from a WAV, Ogg, MP3 or FLAC without synthesising its samples, or says it cannot tell. A name declared streamed (`AudioClipInfo::Declare(path, true)`) is measured that way by the length service, so the ledger's first ask costs no whole decode; a file the headers cannot prove is decoded for its length as before. Every other name is decoded as before.
