@@ -17,9 +17,11 @@
 #include "HeightmapTestFiles.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/Lod.hpp"
 #include "core/Log.hpp"
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
@@ -53,6 +55,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1404,6 +1407,122 @@ static void testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(D
     fs::remove_all(folder, ec);
 }
 
+// HK3. A level's file is resolved to a mesh id with its surfaces' textures, levels are sorted by distance, one that does not load is refused, one with another rig
+// is ignored on a rigged unit unless it is drawn unskinned, and both gathers draw the mesh of the level Lod::Update chose from the camera's distance: three units at
+// three distances, three meshes. Without a level (before the choice, or with the component gone) the entity's own mesh is drawn, as it always was.
+static void testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(DeviceFixture& f) {
+    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+    {
+        TextureRegistry textures(*f.device, f.pool, layout);
+        MeshRegistry meshes(*f.device, f.pool);
+        AnimationLibrary rigs;
+        entt::registry registry;
+
+        const std::string high = "tests/fixtures/lod_high.gltf", mid = "tests/fixtures/lod_mid.gltf", low = "tests/fixtures/lod_low.gltf";
+        const auto unit = [&](float x, const std::string& mesh, std::vector<LodLevel> levels) {
+            const entt::entity e = registry.create();
+            registry.emplace<WorldTransformComponent>(e).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f));
+            registry.emplace<MeshComponent>(e).filePath = mesh;
+            registry.emplace<RenderableComponent>(e);
+            registry.emplace<LodComponent>(e).levels = std::move(levels);
+            return e;
+        };
+        // Authored out of order on purpose: the resolver sorts them.
+        const std::vector<LodLevel> twoLevels = {{low, 12.0f, false}, {mid, 8.0f, false}};
+        const entt::entity near = unit(5.0f, high, twoLevels);
+        const entt::entity middle = unit(10.0f, high, twoLevels);
+        const entt::entity far = unit(15.0f, high, twoLevels);
+        const entt::entity pane = unit(10.5f, high, twoLevels);
+        registry.emplace<MaterialComponent>(pane).transparent = true;
+        const entt::entity broken = unit(20.0f, high, {{"tests/fixtures/there_is_no_such.gltf", 1.0f, false}, {"", 2.0f, false}, {mid, 3.0f, false}});
+        const entt::entity rigged = unit(25.0f, "assets/models/bender.gltf",
+                                         {{"tests/fixtures/crowd_rig.gltf", 1.0f, false}, {mid, 2.0f, false}, {"tests/fixtures/crowd_rig.gltf", 3.0f, true},
+                                          {"assets/models/bender_u16.gltf", 4.0f, false}});
+        registry.emplace<SkinnedMeshComponent>(rigged).jointMatrices.assign(2, glm::mat4(1.0f));
+
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+
+        const uint32_t highId = meshes.Acquire("", high), midId = meshes.Acquire("", mid), lowId = meshes.Acquire("", low);
+        CHECK_MSG(highId != meshes.GetCubeMesh() && midId != meshes.GetCubeMesh() && lowId != meshes.GetCubeMesh() && highId != midId && midId != lowId,
+                  "the three fixture models load, as three meshes");
+        const auto levelsOf = [&](entt::entity e) {
+            const auto* state = registry.try_get<LodStateComponent>(e);
+            std::vector<std::pair<uint32_t, float>> out;
+            if (state != nullptr) {
+                for (const auto& level : state->levels) out.push_back({level.meshID, level.distance});
+            }
+            return out;
+        };
+        CHECK_MSG((levelsOf(near) == std::vector<std::pair<uint32_t, float>>{{midId, 8.0f}, {lowId, 12.0f}}), "the levels resolve, nearest first");
+        CHECK_MSG((levelsOf(broken) == std::vector<std::pair<uint32_t, float>>{{midId, 3.0f}}), "a file that does not load and an empty path are no level");
+        const auto riggedLevels = levelsOf(rigged);
+        CHECK_MSG(riggedLevels.size() == 2 && riggedLevels[0].second == 3.0f && riggedLevels[1].second == 4.0f,
+                  "another rig and a mesh with no rig are ignored; the same rig is used, and an unskinned one whatever its rig: " + std::to_string(riggedLevels.size()));
+        const GpuMesh* gpuMid = meshes.Get(midId);
+        CHECK_MSG(gpuMid != nullptr && gpuMid->sections.size() == 2 && gpuMid->sectionTextureGeneration == textures.Generation(),
+                  "a level's surfaces have their textures resolved, though no entity's own mesh is it");
+
+        const glm::vec3 eye(0.0f, 0.0f, 10.0f);
+        const Frustum frustum = Frustum::FromMatrix(glm::orthoRH_ZO(-40.0f, 40.0f, -40.0f, 40.0f, 0.1f, 100.0f) *
+                                                    glm::lookAt(eye, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+        const auto drawn = [&](std::vector<RenderSystem::OpaqueDraw>& opaque, std::vector<RenderSystem::TransparentDraw>& blended) {
+            RenderSystem::Stats stats;
+            RenderSystem::GatherDraws(registry, meshes, frustum, eye, stats, opaque, blended);
+            std::map<entt::entity, uint32_t> ids;
+            for (const auto& draw : opaque) ids[draw.entity] = draw.meshID;
+            return ids;
+        };
+        const auto cast = [&]() {
+            std::vector<RenderSystem::ShadowCaster> casters;
+            RenderSystem::GatherShadowCasters(registry, meshes, textures, casters);
+            std::multiset<uint32_t> ids;
+            for (const auto& caster : casters) ids.insert(caster.meshID);
+            return ids;
+        };
+        std::vector<RenderSystem::OpaqueDraw> opaque;
+        std::vector<RenderSystem::TransparentDraw> blended;
+
+        std::map<entt::entity, uint32_t> ids = drawn(opaque, blended);
+        CHECK_MSG(ids[near] == highId && ids[middle] == highId && ids[far] == highId && ids[broken] == highId, "before a choice every unit draws its own mesh");
+
+        Lod::Update(registry, glm::vec3(0.0f));
+        ids = drawn(opaque, blended);
+        CHECK_MSG(ids[near] == highId && ids[middle] == midId && ids[far] == lowId, "three distances, three meshes");
+        CHECK_MSG(ids[broken] == midId, "the one usable level of the broken unit");
+        CHECK_MSG(blended.size() == 1 && blended[0].mesh == meshes.Get(midId), "the blended pass draws the level's mesh too");
+        for (const auto& draw : opaque) {
+            const GpuMesh* mesh = meshes.Get(draw.meshID);
+            CHECK_MSG(mesh != nullptr && draw.indexCount == mesh->indexCount && draw.vertexBuffer == mesh->vertexBuffer->GetBuffer(),
+                      "a record's buffers and count are the drawn mesh's");
+        }
+        const std::multiset<uint32_t> casters = cast();
+        CHECK_MSG(casters.count(highId) == 1 && casters.count(midId) == 2 && casters.count(lowId) == 1,
+                  "the shadow casters are the meshes the scene draws (the pane is blended and casts none)");
+
+        // A level's path edited is read again; a component removed hands the entity back to its own mesh.
+        registry.get<LodComponent>(far).levels[0].filePath = mid;
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        Lod::Update(registry, glm::vec3(0.0f));
+        ids = drawn(opaque, blended);
+        CHECK_MSG(ids[far] == midId, "an edited level path is resolved again");
+        registry.remove<LodComponent>(far);
+        registry.get<LodComponent>(middle).levels.clear();
+        RenderSystem::SyncResources(registry, meshes, textures, &rigs);
+        CHECK_MSG(registry.try_get<LodStateComponent>(far) == nullptr && registry.try_get<LodStateComponent>(middle) == nullptr,
+                  "a component removed, or left with no levels, takes its state with it");
+        Lod::Update(registry, glm::vec3(0.0f));
+        ids = drawn(opaque, blended);
+        CHECK_MSG(ids[far] == highId && ids[middle] == highId, "and the entity draws its own mesh");
+
+        // A caller with no rig library cannot compare rigs: a rigged unit then takes only its unskinned levels.
+        registry.remove<LodStateComponent>(rigged);
+        RenderSystem::SyncResources(registry, meshes, textures);
+        const auto unchecked = levelsOf(rigged);
+        CHECK_MSG(unchecked.size() == 1 && unchecked[0].second == 3.0f, "without a rig library only the unskinned level");
+    }
+    f.device->GetDevice().destroyDescriptorSetLayout(layout);
+}
+
 // HK1. A crowd of 750 two-joint skins is 1,500 matrices, past the 1,024 the palette used to hold. With a budget that fits them the probe (made
 // first, so packed LAST) is drawn from a base past 1,024, which only a buffer and a descriptor range of the new size can serve: its two matrices
 // move it two units to the right, and the picture must show it there. With the old size the on-screen probe is served first and the others are
@@ -1494,6 +1613,7 @@ int main() {
     testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
     testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(*fixture);
     testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
+    testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(*fixture);
     testASkinCrowdFitsTheBudgetAndDrawsPastTheFirstThousandMatrices(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
@@ -1516,5 +1636,7 @@ int main() {
     // the scene set, so the one the layers take off is the same one; the validation tree itself was NOT built or run at this pass (it needs a tree of its own).
     // S25 step 4's case of the heightmap terrain through the real mesh registry adds eleven checks to every leg (measured the same way, GCC 13.3, Release, lavapipe: 219 plain,
     // 214 with SUPERSONIC_TEST_COMPACT_SCENE=1, 219 with SUPERSONIC_TEST_VULKAN_1_0=1), none of which depends on the layers or the scene set, so the floor is 213.
-    return ::test::summary("test_device", 213);
+    // HK3's level of detail case adds nineteen (measured with no layers, GCC 13.3, Release, lavapipe: 248 with it and 229 without), none of which depends on
+    // the layers or the scene set, so the floor is 232.
+    return ::test::summary("test_device", 232);
 }

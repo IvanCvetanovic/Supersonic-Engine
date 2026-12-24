@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### HK3, step 2: levels of detail are drawn (the camera's distance chooses the mesh, and the shadow is its)    the commit that carries this entry, 24 December 2026
+Level:      Additive (an optional argument to `RenderSystem::SyncResources`); changed only for entities with a `LodComponent`
+Changed:    Each level's file is loaded once and resolved to a mesh (a file that does not load is refused with one log line, and on a rigged unit a level whose rig is not the unit's, joint for joint and bind pose for bind pose, is refused the same way unless it is `unskinned`). Every frame `Lod::Update` chooses a level from the camera's distance to the centre of the entity's bounds, with hysteresis, and the scene draws and the shadow casters use that level's mesh and its surfaces' colours; the entity's material, its bounds for culling and picking, physics and the cascade fit stay its own mesh's.
+Affects:    a game that calls `RenderSystem::SyncResources` itself and draws rigged units with levels: pass its `AnimationLibrary`, or only unskinned levels are used.
+To do:      nothing for a game that adds no levels.
+Fallout:    none: the existing fixtures, `AllPasses` and `MainScene` draw the same bytes, and the gathers of an entity with no levels are unchanged.
+Migrator:   none.
+Switch:     absent is off.
+Verified:   `test_device` (resolution, the refusals and both gathers), the new `lod` fixture (tests/fixtures/lod.scene, tools/make_lod_fixture.py), `tools/fixtures.py diff` against the tree before.
+
 ### HK3, step 1: a level of detail component (`LodComponent`), chosen and saved but not yet drawn    the commit that carries this entry, 24 December 2026
 Level:      Additive (a new component, a new scene key, a new table row)
 Changed:    An entity can carry `LodComponent { levels, hysteresis }`: a mesh file per level with the distance (camera to the centre of the entity's bounds) from which it is drawn. Level 0 is the entity's own `MeshComponent`. Scenes, prefabs, undo and Play/Stop carry it under the key `"Lod"`, written only when there are levels. `Lod::Select` chooses a level with hysteresis and `AssetRefs::Table()` has a row for the level meshes (26 rows where there were 25), so they are watched, fetched and re-pointed like any other mesh. Drawing them is step 2.

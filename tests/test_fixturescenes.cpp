@@ -31,6 +31,7 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/GltfLoader.hpp"
 #include "core/Json.hpp"
+#include "core/Lod.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/SceneSerializer.hpp"
 
@@ -273,6 +274,37 @@ Verdict skinCrowd(entt::registry& registry) {
     return yes();
 }
 
+// Levels of detail that the camera's distance separates: every level loads, and seen from the primary camera the units are at three different
+// levels (their own mesh and two others), so the picture shows all of them.
+Verdict lodLevels(entt::registry& registry) {
+    glm::vec3 eye{0.0f};
+    bool camera = false;
+    registry.view<CameraComponent>().each([&](const CameraComponent& c) {
+        if (c.isPrimary) {
+            eye = c.position;
+            camera = true;
+        }
+    });
+    if (!camera) return no("no primary camera");
+
+    std::set<uint32_t> chosen;
+    std::string problem;
+    registry.view<TransformComponent, MeshComponent, LodComponent>().each(
+        [&](const TransformComponent& transform, const MeshComponent& mesh, const LodComponent& lod) {
+            std::vector<LodStateComponent::Level> levels;
+            for (const LodLevel& level : lod.levels) {
+                const GltfLoader::Scene scene = GltfLoader::Load(level.filePath);
+                if (!scene.ok) problem = level.filePath + ": " + scene.error;
+                if (level.filePath == mesh.filePath) problem = level.filePath + " is the unit's own mesh";
+                levels.push_back({level.distance, 0u, level.unskinned});
+            }
+            chosen.insert(Lod::Select(glm::length(transform.position - eye), 0u, levels, lod.hysteresis));
+        });
+    if (!problem.empty()) return no(problem);
+    if (chosen.size() < 3) return no("the units are at " + std::to_string(chosen.size()) + " level(s), not three");
+    return yes();
+}
+
 Verdict light2d(entt::registry& registry) {
     uint8_t layers = 0;
     registry.view<Light2DComponent>().each([&](const Light2DComponent& light) {
@@ -363,6 +395,10 @@ void thinTheCrowd(entt::registry& registry) {
     for (size_t i = 0; i < animated.size() && i < 3; ++i) registry.remove<AnimatorComponent>(animated[i]);
 }
 
+void noLevels(entt::registry& registry) {
+    registry.clear<LodComponent>();
+}
+
 void onlyAlpha(entt::registry& registry) {
     registry.view<MaterialComponent>().each([](MaterialComponent& material) {
         material.blend = MaterialComponent::BlendMode::Alpha;
@@ -400,6 +436,7 @@ const std::vector<TagDefinition>& tags() {
         {"sprite-blends", spriteBlends, onlyAlpha, true},
         {"rgb565", rgb565, noQuantize, true},
         {"skin-crowd", skinCrowd, thinTheCrowd, true},
+        {"lod", lodLevels, noLevels, true},
     };
     return table;
 }
@@ -438,7 +475,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 10, "ten fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd)");
+    CHECK_MSG(fixtures == 11, "eleven fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {

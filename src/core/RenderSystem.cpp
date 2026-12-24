@@ -1,7 +1,9 @@
 #include "core/Activation.hpp"
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
+#include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
 
@@ -9,6 +11,8 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <set>
+#include <string>
 #include "core/TransformSystem.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/RenderSettings.hpp"
@@ -153,6 +157,59 @@ PushConstantData buildPushConstants(const entt::registry& registry, entt::entity
         push.skinJointCount = static_cast<int32_t>(skin->jointMatrices.size());
     }
     return push;
+}
+
+// Every SURFACE of a mesh, its textures resolved once per mesh (see the call in SyncResources).
+void resolveSectionTextures(MeshRegistry& meshes, TextureRegistry& textures, uint32_t meshID, uint64_t textureGeneration,
+                            bool decodeColour) {
+    GpuMesh* gpuMesh = meshes.GetMutable(meshID);
+    if (!gpuMesh || (gpuMesh->sectionTextureGeneration == textureGeneration && gpuMesh->sectionDecodesColour == decodeColour)) return;
+
+    gpuMesh->sectionTextureGeneration = textureGeneration;
+    gpuMesh->sectionDecodesColour = decodeColour;
+
+    for (MeshSection& section : gpuMesh->sections) {
+        const MeshMaterial& surface = section.material;
+
+        // The same three fallbacks the entity path uses, and the same
+        // reasons: white multiplies to nothing, a flat normal points
+        // straight out, and a neutral ORM is 1 in every channel.
+        section.albedoTextureID = surface.albedoTexturePath.empty()
+                                ? textures.GetWhiteTexture()
+                                : textures.Acquire(surface.albedoTexturePath, decodeColour,
+                                                   textures.GetCheckerTexture());
+        section.normalTextureID = surface.normalTexturePath.empty()
+                                ? textures.GetFlatNormalTexture()
+                                : textures.Acquire(surface.normalTexturePath, false,
+                                                   textures.GetFlatNormalTexture());
+        section.ormTextureID = surface.ormTexturePath.empty()
+                             ? textures.GetNeutralOrmTexture()
+                             : textures.Acquire(surface.ormTexturePath, false,
+                                                textures.GetNeutralOrmTexture());
+    }
+}
+
+// The files a level of detail has been refused for, so that a crowd of units sharing one says so once.
+struct LodRefusals {
+    std::set<std::string> said;
+};
+
+void refuseLevel(entt::registry& registry, const std::string& path, const char* why) {
+    LodRefusals* refusals = registry.ctx().find<LodRefusals>();
+    if (refusals == nullptr) refusals = &registry.ctx().emplace<LodRefusals>();
+    if (refusals->said.insert(path + why).second) {
+        SUPERSONIC_LOG_WARN("RenderSystem") << "Level of detail " << path << " is not used: " << why << "." << std::endl;
+    }
+}
+
+// The mesh an entity is drawn with this frame: its level of detail's, when Lod::Update chose one (HK3), else its own.
+uint32_t drawnMesh(const entt::registry& registry, entt::entity entity, const RenderableComponent& renderable, bool anyLevels) {
+    if (anyLevels) {
+        if (const auto* state = registry.try_get<LodStateComponent>(entity)) {
+            if (const LodStateComponent::Level* level = state->Current()) return level->meshID;
+        }
+    }
+    return renderable.meshID;
 }
 
 } // namespace
@@ -433,7 +490,87 @@ MeshMaterial RenderSystem::ResolveSurface(const MeshMaterial& fromFile,
     return out;
 }
 
-void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures) {
+// The levels of detail (HK3): each level's file resolved to a mesh id once, cached on LodStateComponent until the files or the levels change.
+void RenderSystem::ResolveLevels(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs,
+                                 bool decodeColour) {
+    // A component taken away, or left with no levels, takes its state with it: the entity draws its own mesh again.
+    std::vector<entt::entity> stale;
+    for (const entt::entity entity : registry.view<LodStateComponent>()) {
+        const auto* lod = registry.try_get<LodComponent>(entity);
+        if (lod == nullptr || lod->levels.empty()) stale.push_back(entity);
+    }
+    registry.remove<LodStateComponent>(stale.begin(), stale.end());
+
+    const uint64_t meshGeneration = meshes.Generation();
+    const uint64_t textureGeneration = textures.Generation();
+    const bool anyInactive = Activation::Any(registry);
+
+    for (auto entity : registry.view<LodComponent, RenderableComponent>()) {
+        const LodComponent& lod = registry.get<LodComponent>(entity);
+        if (lod.levels.empty() || (anyInactive && !Activation::IsActive(registry, entity))) continue;
+
+        const auto* mesh = registry.try_get<MeshComponent>(entity);
+        const bool skinned = registry.all_of<SkinnedMeshComponent>(entity);
+
+        uint64_t signature = MixSignature(1469598103934665603ull, &meshGeneration, sizeof(meshGeneration));
+        const unsigned char how[2] = {rigs != nullptr, rigs == nullptr && skinned};
+        signature = MixSignature(signature, how, sizeof(how));
+        if (mesh) signature = MixSignature(signature, mesh->filePath.data(), mesh->filePath.size());
+        for (const LodLevel& level : lod.levels) {
+            const size_t length = level.filePath.size();
+            signature = MixSignature(signature, &length, sizeof(length));
+            signature = MixSignature(signature, level.filePath.data(), length);
+            signature = MixSignature(signature, &level.distance, sizeof(level.distance));
+            signature = MixSignature(signature, &level.unskinned, sizeof(level.unskinned));
+        }
+        if (signature == 0) signature = 1;
+
+        auto& state = registry.get_or_emplace<LodStateComponent>(entity);
+        if (signature != state.signature) {
+            state.signature = signature;
+            state.levels.clear();
+
+            // Acquired before any level's, because an Acquire may move the library's entries.
+            uint32_t unitRig = AnimationLibrary::kInvalidSkeleton;
+            if (rigs != nullptr && mesh != nullptr && !mesh->filePath.empty()) unitRig = rigs->Acquire(mesh->filePath);
+            const bool rigged = rigs != nullptr ? unitRig != AnimationLibrary::kInvalidSkeleton : skinned;
+
+            for (const LodLevel& level : lod.levels) {
+                if (level.filePath.empty()) continue;
+                const uint32_t meshID = meshes.Acquire("", level.filePath);
+                if (meshID == meshes.GetCubeMesh()) {
+                    refuseLevel(registry, level.filePath, "it does not load");
+                    continue;
+                }
+                if (rigged && !level.unskinned) {
+                    bool same = false;
+                    if (rigs != nullptr) {
+                        const uint32_t levelRig = rigs->Acquire(level.filePath);
+                        const Skeleton* ours = rigs->GetSkeleton(unitRig);
+                        const Skeleton* theirs = rigs->GetSkeleton(levelRig);
+                        same = ours != nullptr && theirs != nullptr && Lod::RigMatches(*ours, *theirs);
+                    }
+                    if (!same) {
+                        refuseLevel(registry, level.filePath, rigs != nullptr ? "its rig is not the unit's (mark it unskinned to draw it rigid)"
+                                                                     : "there is no rig library to compare its rig in (mark it unskinned to draw it rigid)");
+                        continue;
+                    }
+                }
+                state.levels.push_back({level.distance, meshID, level.unskinned});
+            }
+            std::stable_sort(state.levels.begin(), state.levels.end(),
+                             [](const LodStateComponent::Level& a, const LodStateComponent::Level& b) { return a.distance < b.distance; });
+        }
+
+        // Every level's surfaces, as the entity's own mesh's are: guarded by the mesh, so a level a crowd shares is resolved once.
+        for (const LodStateComponent::Level& level : state.levels) {
+            resolveSectionTextures(meshes, textures, level.meshID, textureGeneration, decodeColour);
+        }
+    }
+}
+
+void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures,
+                                 AnimationLibrary* rigs) {
     // Uploads happen here, before recording starts, because both registries
     // submit transfer command buffers of their own.
     // Tilemaps first, because a map's mesh is written onto its renderable here
@@ -575,32 +712,7 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         // And on the colour space, for the reason the entity signature mixes
         // it: a scene switching its encoding moves no generation, and without
         // this every model would keep the albedo upload of the mode before.
-        if (GpuMesh* gpuMesh = meshes.GetMutable(renderable.meshID);
-            gpuMesh && (gpuMesh->sectionTextureGeneration != textureGeneration ||
-                        gpuMesh->sectionDecodesColour != decodeColour)) {
-            gpuMesh->sectionTextureGeneration = textureGeneration;
-            gpuMesh->sectionDecodesColour = decodeColour;
-
-            for (MeshSection& section : gpuMesh->sections) {
-                const MeshMaterial& surface = section.material;
-
-                // The same three fallbacks the entity path uses, and the same
-                // reasons: white multiplies to nothing, a flat normal points
-                // straight out, and a neutral ORM is 1 in every channel.
-                section.albedoTextureID = surface.albedoTexturePath.empty()
-                                        ? textures.GetWhiteTexture()
-                                        : textures.Acquire(surface.albedoTexturePath, decodeColour,
-                                                           textures.GetCheckerTexture());
-                section.normalTextureID = surface.normalTexturePath.empty()
-                                        ? textures.GetFlatNormalTexture()
-                                        : textures.Acquire(surface.normalTexturePath, false,
-                                                           textures.GetFlatNormalTexture());
-                section.ormTextureID = surface.ormTexturePath.empty()
-                                     ? textures.GetNeutralOrmTexture()
-                                     : textures.Acquire(surface.ormTexturePath, false,
-                                                        textures.GetNeutralOrmTexture());
-            }
-        }
+        resolveSectionTextures(meshes, textures, renderable.meshID, textureGeneration, decodeColour);
 
         if (!resolve) continue;
 
@@ -657,6 +769,9 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     // for the same reason: the loop's own refresh of them has already passed. A replace here bumps the mesh generation, so every entity
     // re-resolves next frame, as a tilemap's does.
     NineSliceSystem::Sync(registry, meshes, textures);
+
+    // The levels of detail last: a level's mesh replaces only what is DRAWN, so nothing above reads it.
+    ResolveLevels(registry, meshes, textures, rigs, decodeColour);
 }
 
 RenderSystem::ShadowAlpha RenderSystem::ShadowAlphaFor(const MaterialComponent* material) {
@@ -695,6 +810,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
     out.clear();
 
     const bool anyInactive = Activation::Any(registry);
+    const bool anyLevels = !registry.view<LodStateComponent>().empty();
 
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
@@ -710,7 +826,9 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
         const ShadowAlpha alpha = ShadowAlphaFor(material);
         if (!alpha.casts) continue;
 
-        const GpuMesh* mesh = meshes.Get(renderable.meshID);
+        // The level the CAMERA chose: a unit casts the shadow of the mesh it is drawn with (HK3).
+        const uint32_t meshID = drawnMesh(registry, entity, renderable, anyLevels);
+        const GpuMesh* mesh = meshes.Get(meshID);
         if (!mesh || mesh->indexCount == 0) continue;
 
         ShadowCaster caster;
@@ -718,7 +836,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
         caster.vertexBuffer = mesh->vertexBuffer->GetBuffer();
         caster.indexBuffer = mesh->indexBuffer->GetBuffer();
         caster.indexCount = mesh->indexCount;
-        caster.meshID = renderable.meshID;
+        caster.meshID = meshID;
 
         // The eight-corner transform, done once for the frame instead of once
         // per pass. The bounds do not depend on which light is looking.
@@ -1209,6 +1327,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
     transparent.clear();
 
     const bool anyInactive = Activation::Any(registry);
+    const bool anyLevels = !registry.view<LodStateComponent>().empty();
 
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
@@ -1218,7 +1337,9 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
         if (!renderable.isVisible) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
-        const GpuMesh* mesh = meshes.Get(renderable.meshID);
+        // A level of detail changes what is drawn; the box culled below stays the entity's own mesh's (HK3).
+        const uint32_t meshID = drawnMesh(registry, entity, renderable, anyLevels);
+        const GpuMesh* mesh = meshes.Get(meshID);
         if (!mesh || mesh->indexCount == 0) continue;
 
         glm::vec3 worldMin, worldMax;
@@ -1260,7 +1381,7 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
             mesh->indexBuffer->GetBuffer(),
             entity,
             mesh->indexCount,
-            renderable.meshID,
+            meshID,
             renderable.albedoTextureID,
             renderable.normalTextureID,
             renderable.ormTextureID,

@@ -38,4 +38,20 @@ void Update(entt::registry& registry, const glm::vec3& cameraPosition) {
     }
 }
 
+bool RigMatches(const Skeleton& unit, const Skeleton& level) {
+    if (unit.joints.size() != level.joints.size()) return false;
+    for (size_t i = 0; i < unit.joints.size(); ++i) {
+        const Joint& a = unit.joints[i];
+        const Joint& b = level.joints[i];
+        if (a.name != b.name || a.parent != b.parent) return false;
+        for (int column = 0; column < 4; ++column) {
+            for (int row = 0; row < 4; ++row) {
+                // Two exporters of one rig differ in the last digits, never by a thousandth of a unit.
+                if (!(std::fabs(a.inverseBind[column][row] - b.inverseBind[column][row]) <= 1e-3f)) return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace Supersonic::Lod

@@ -84,6 +84,12 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "lod": {
+      "md5": "02dcfd0b58f8246f0b7406f6cd66b620",
+      "frames": 4,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }

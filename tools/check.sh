@@ -99,7 +99,7 @@
 # validation is AUTO, which is Debug only, so "validation clean" said by frames or device
 # is vacuous: nothing was looking. See check_validation below for what it runs and why.
 #
-# fixtures is tools/fixtures.py check over the validation tree: the ten scenes of tests/fixtures/ that exercise what
+# fixtures is tools/fixtures.py check over the validation tree: the eleven scenes of tests/fixtures/ that exercise what
 # AllPasses and MainScene do not (an environment, a probe, a spot, a lone non-casting sun, a cut-out, a skinned caster, two
 # Light2D scenes, the DisplayEncoded sprite shape the live games render) plus those two, each rendered TWICE (the pictures
 # must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. The engine runs as a
@@ -114,7 +114,7 @@
 # a skewed imgui.ini does not move a picture) run first. Not in the default set: it launches the engine about eighty
 # times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the trees already built): 4 minutes 28 seconds for the
 # selftest and the check together on a shared box (load average 5.7), MainScene's 120 frames at 1280x720 the slowest picture
-# (about 31 seconds a run, rendered four times in the step; the ten fixtures at 640x360 are 1 to 5 seconds a run).
+# (about 31 seconds a run, rendered four times in the step; the eleven fixtures at 640x360 are 1 to 5 seconds a run).
 #
 # speed is tools/speed.py over a tree of its own (Release, -DSUPERSONIC_BUILD_BENCHMARKS=ON, the suites and the script plugin
 # OFF): the Release tree builds no benchmark, and speed_bench is what writes the scenes the engine is run against. Its controls

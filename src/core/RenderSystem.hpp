@@ -15,6 +15,8 @@
 
 namespace Supersonic {
 
+class AnimationLibrary;
+
 class RenderSystem {
 public:
     // Per-pass counters, surfaced in the editor so culling is measurable
@@ -756,7 +758,10 @@ public:
     // Resolves MeshComponent descriptions and material texture paths to GPU
     // resources, uploading any that are new. Runs outside command buffer
     // recording because it performs transfers.
-    static void SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures);
+    //
+    // The levels of detail (HK3) are resolved here too. `rigs` is what a rigged unit's levels are compared with: a level of another rig is
+    // refused, and so, with no library to compare in, is every skinned level of a skinned entity.
+    static void SyncResources(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs = nullptr);
 
     // What a surface actually looks like once the entity has had its say.
     //
@@ -771,6 +776,11 @@ public:
     // not, so it can be tested against numbers instead of against a picture.
     static MeshMaterial ResolveSurface(const MeshMaterial& fromFile,
                                        const SurfaceOverridesComponent* overrides);
+
+private:
+    // SyncResources' half for levels of detail (HK3): each level's file resolved to a mesh id once, and cached until it changes.
+    static void ResolveLevels(entt::registry& registry, MeshRegistry& meshes, TextureRegistry& textures, AnimationLibrary* rigs,
+                              bool decodeColour);
 };
 
 } // namespace Supersonic

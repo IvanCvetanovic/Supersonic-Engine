@@ -9,6 +9,7 @@
 #include "core/Log.hpp"
 
 #include "core/AnimationSystem.hpp"
+#include "core/Lod.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
@@ -1865,6 +1866,10 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     // What the camera sees: the draw list is culled by it below, and the palette favours it when the skins do not all fit (HK1).
     const Frustum cameraFrustum = Frustum::FromMatrix(projMatrix * viewMatrix);
+
+    // Which mesh each unit with levels of detail is drawn with this frame (HK3), chosen once from the camera: before the palette and both
+    // gathers, which read it.
+    Lod::Update(registry, glm::vec3(ubo.cameraPosition));
 
     // Joint palettes for this frame. Must happen before recording, because the
     // per-draw push constant carries the offset this writes.
