@@ -65,6 +65,12 @@ std::string nameOf(const std::string& named) {
     return ExportPathToUtf8(fs::path(named).lexically_normal());
 }
 
+// A name as the manifest holds it: the narrow string the runtime opens it with (the code page on Windows), as StartupScene is written. Not nameOf, which is
+// the package's UTF-8.
+std::string manifestNameOf(const std::string& named) {
+    return fs::path(named).lexically_normal().generic_string();
+}
+
 void walkTree(const fs::path& folder, const std::string& at, std::vector<fs::path>& chain, Group& group) {
     std::error_code ec;
     std::vector<fs::path> entries;
@@ -434,11 +440,11 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
     std::string manifestInputMap;
     std::string manifestFontTable;
     if (!options.inputMap.empty() && planNamed(root, options.inputMap, "input map", named)) {
-        manifestInputMap = nameOf(options.inputMap);
+        manifestInputMap = manifestNameOf(options.inputMap);
     }
     if (!options.fontTable.empty() && planNamed(root, options.fontTable, "font file", named)) {
         // assets/fonts is copied above; a table anywhere else under assets/ is named in the manifest, or the runtime would not look for it.
-        if (nameOf(options.fontTable) != kConventionalFontTable) manifestFontTable = nameOf(options.fontTable);
+        if (nameOf(options.fontTable) != kConventionalFontTable) manifestFontTable = manifestNameOf(options.fontTable);
         for (const std::string& face : options.fontFiles) planNamed(root, face, "font file", named);
     }
     groups.push_back(std::move(named));
@@ -496,8 +502,11 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
     if (options.writeManifest) {
         GameManifest manifest;
         manifest.isGame = true;
+        // The window takes UTF-8, as a preset's Title is, and a folder of an export preset may hold a name no code page does. The one-click keeps the
+        // bytes it always wrote: a title names the player's folder.
         manifest.title = !options.title.empty()   ? options.title
                          : out.filename().empty() ? std::string("Supersonic Game")
+                         : strict                 ? ExportPathToUtf8(out.filename())
                                                   : out.filename().string();
         manifest.startupScene = options.startupScene;
         manifest.width = static_cast<std::uint32_t>(options.width > 0 ? options.width : 0);

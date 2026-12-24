@@ -639,6 +639,36 @@ static void testAWholeNameInsideTheProjectIsTheProjects() {
     cleanup();
 }
 
+// Every name the manifest holds opens in the package as the runtime opens it (the narrow string, which is the code page on Windows), and a title taken from
+// the folder is UTF-8, which the window takes. Only a system whose code page is not UTF-8 can tell the two apart: on Linux this holds either way.
+static void testTheManifestNamesAreTheOnesTheRuntimeOpens() {
+    cleanup();
+    UIFonts::Reset();
+    const fs::path root = makeGameProject();
+    const std::string e = "\xC3\xA9";   // e with an acute, in UTF-8
+    writeAll(root / ExportPathFromUtf8("assets/scenes/" + e + ".scene"), "scene");
+    writeAll(root / ExportPathFromUtf8("assets/input/" + e + ".inputmap"), "map");
+    writeAll(root / ExportPathFromUtf8("assets/ui/" + e + "/table.json"), "{\"Fonts\": {\"body\": [\"B.ttf\"]}}");
+    writeAll(root / ExportPathFromUtf8("assets/ui/" + e + "/B.ttf"), "face");
+    writeAll(root / kExportPresetsFilename,
+             "{\"Version\": 1, \"Presets\": [{\"Name\": \"A\", \"Output\": \"dist/Jeu " + e + "t" + e + "\", \"Executable\": \"bin/game\", "
+             "\"StartupScene\": \"assets/scenes/" + e + ".scene\", \"InputMap\": \"assets/input/" + e + ".inputmap\", "
+             "\"Fonts\": \"assets/ui/" + e + "/table.json\", \"Trees\": [\"shaders\", \"scenes\"]}]}");
+    ExportModel model(root);
+    model.Reload();
+    const PackageReport report = model.Run(0, "");
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, report.message);
+
+    const fs::path out = root / ExportPathFromUtf8("dist/Jeu " + e + "t" + e);
+    const GameManifest manifest = GameRuntime::Parse(readAll(out / GameRuntime::kManifestFilename));
+    CHECK(manifest.isGame);
+    CHECK_MSG(manifest.title == "Jeu " + e + "t" + e, manifest.title);
+    for (const std::string& name : {manifest.startupScene, manifest.inputMap, manifest.fontTable}) {
+        CHECK_MSG(!name.empty() && fs::is_regular_file(out / fs::path(name)), "the runtime opens '" + name + "' in the package");
+    }
+    cleanup();
+}
+
 // ---- The command line (S33) -----------------------------------------------------------------------------------------
 
 static void testTheCommandsGrammar() {
@@ -853,6 +883,7 @@ static void runTests() {
     testReadingAFontTableDefinesNothing();
     testTheModelRunsAPresetFromTheFile();
     testAWholeNameInsideTheProjectIsTheProjects();
+    testTheManifestNamesAreTheOnesTheRuntimeOpens();
     testTheDialogDrawsEveryState();
     testTheCommandsGrammar();
     testTheCommandPackages();
