@@ -631,6 +631,13 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& pointer,
             const UICanvas::UIKeyboard& keyboard,
             const glm::mat4& viewProj) {
+    // A HIDDEN HUD (UICanvas::UIHudSettings) draws nothing and lays nothing out, and the input pass still runs: it is what lets go of every flag, focus and drag the
+    // shown HUD left behind, so nothing stays held until the day it is shown again.
+    if (!UICanvas::HudVisible(registry)) {
+        UIInput::Update(registry, gameRect, pointer, keyboard, UICanvas::StackedLayout{});
+        return;
+    }
+
     const glm::vec2 screenSize = gameRect.size();
     if (screenSize.x < 1.0f || screenSize.y < 1.0f) return;
 

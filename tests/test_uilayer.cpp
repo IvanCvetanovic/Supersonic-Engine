@@ -2765,6 +2765,108 @@ static void testTheRingIsConfinedToTheClipOfItsElement() {
     CHECK_MSG(commands > 0 && every, "but it is drawn under the clip its container gives it: the viewport's right and bottom edges, 500 and 300");
 }
 
+// --- HK15: a hidden HUD -------------------------------------------------------------------------------------------------------------------------------------
+//
+// The draw half (test_uiinput has the input half): with UICanvas::UIHudSettings{false} the HUD adds NOTHING to the frame, and with the flag true or absent it adds
+// exactly what it did before the flag existed. "The same picture" is the draw data byte for byte: vertices, indices and each command's clip, count and texture.
+
+// Everything one frame's draw data holds, as bytes. `withUi` false is the same window with UISystem::Render not called at all, which is what "nothing" means here.
+static std::string frameBytes(entt::registry& registry, bool withUi) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1920.0f, 1080.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    if (withUi) {
+        UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, kAway, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    }
+    ImGui::End();
+    ImGui::Render();
+
+    std::string bytes;
+    const auto append = [&bytes](const void* data, size_t size) { bytes.append(static_cast<const char*>(data), size); };
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* commands = data->CmdLists[list];
+        append(commands->VtxBuffer.Data, static_cast<size_t>(commands->VtxBuffer.size_in_bytes()));
+        append(commands->IdxBuffer.Data, static_cast<size_t>(commands->IdxBuffer.size_in_bytes()));
+        for (const ImDrawCmd& cmd : commands->CmdBuffer) {
+            append(&cmd.ClipRect, sizeof(cmd.ClipRect));
+            append(&cmd.ElemCount, sizeof(cmd.ElemCount));
+            append(&cmd.VtxOffset, sizeof(cmd.VtxOffset));
+            append(&cmd.IdxOffset, sizeof(cmd.IdxOffset));
+            append(&cmd.TexRef._TexData, sizeof(cmd.TexRef._TexData));
+            append(&cmd.TexRef._TexID, sizeof(cmd.TexRef._TexID));
+        }
+    }
+    return bytes;
+}
+
+// One of every element the HUD draws, a stack among them.
+static void buildOneOfEverything(entt::registry& registry) {
+    buildScene(registry, true);   // two panels and a button, one panel on layer 9
+    const auto words = registry.create();
+    registry.emplace<UITextComponent>(words).text = "Score 1234";
+    const auto picture = registry.create();
+    auto& image = registry.emplace<UIImageComponent>(picture);
+    image.texture = 0x77;
+    image.offset = glm::vec2(500.0f, 300.0f);
+    const auto ring = registry.create();
+    auto& shape = registry.emplace<UIShapeComponent>(ring);
+    shape.worldSpace = false;
+    shape.anchor = UIAnchor::Center;
+    const auto box = registry.create();
+    registry.emplace<UIToggleComponent>(box).offset = glm::vec2(900.0f, 40.0f);
+    const auto bar = registry.create();
+    registry.emplace<UISliderComponent>(bar).offset = glm::vec2(900.0f, 140.0f);
+    const auto entry = registry.create();
+    registry.emplace<UITextFieldComponent>(entry).offset = glm::vec2(900.0f, 240.0f);
+    const auto stack = registry.create();
+    registry.emplace<UIStackComponent>(stack).anchor = UIAnchor::BottomRight;
+    const auto child = registry.create();
+    registry.emplace<UITextComponent>(child).text = "in a stack";
+    registry.emplace<HierarchyComponent>(child).parent = stack;
+}
+
+static void testAHiddenHudAddsNothingToTheFrameAndShownItIsWhatItWas() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    buildOneOfEverything(registry);
+
+    frameBytes(registry, true);   // once, so every glyph the frames need is in the atlas before the frames being compared
+    const std::string bare = frameBytes(registry, false);
+    const std::string shown = frameBytes(registry, true);
+    CHECK_MSG(shown.size() > bare.size() && shown != bare, "the control: a shown HUD adds to the frame");
+    CHECK_MSG(frameBytes(registry, true) == shown, "and adds the same thing twice running (the comparison can be trusted)");
+
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
+    CHECK_MSG(frameBytes(registry, true) == bare, "hidden, the frame is the window's alone: no command, vertex or index of the HUD's");
+
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{true});
+    CHECK_MSG(frameBytes(registry, true) == shown, "shown again, it is byte for byte what it was with no setting at all: nothing was lost");
+}
+
+static void testAHiddenHudLaysNothingOutBeforeTheTick() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    registry.ctx().emplace<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+    const auto cover = registry.create();
+    auto& panel = registry.emplace<UIPanelComponent>(cover);
+    panel.offset = glm::vec2(0.0f);
+    panel.size = glm::vec2(1920.0f, 1080.0f);
+    panel.blocksGame = true;
+
+    ImGui::NewFrame();
+    const bool shownLaidOut = UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(900.0f, 500.0f), false, true);
+    CHECK_MSG(shownLaidOut, "the control: a shown blocking panel is laid out");
+    CHECK_MSG(!registry.ctx().get<ViewportInfo>().pointerOverGame, "and takes the pointer from the game");
+
+    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, true});
+    registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false});
+    CHECK_MSG(!UISystem::ResolvePointerOwner(registry, ImGui::GetFont(), glm::vec2(900.0f, 500.0f), false, true), "hidden, nothing is laid out");
+    CHECK_MSG(registry.ctx().get<ViewportInfo>().pointerOverGame, "and the game keeps the pointer");
+    ImGui::EndFrame();
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -2833,7 +2935,11 @@ static void runTests() {
     testAToggleAndASliderAreRingedToo();
     testTheRingIsDrawnOnTheLayerOfItsElementOverWhatIsBelowAndUnderWhatIsAbove();
     testTheRingIsConfinedToTheClipOfItsElement();
+
+    // HK15: a hidden HUD.
+    testAHiddenHudAddsNothingToTheFrameAndShownItIsWhatItWas();
+    testAHiddenHudLaysNothingOutBeforeTheTick();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered.
-TEST_MAIN("test_uilayer", 248)
+TEST_MAIN("test_uilayer", 256)

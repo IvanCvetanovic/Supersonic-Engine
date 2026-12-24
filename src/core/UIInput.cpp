@@ -13,6 +13,7 @@ namespace Supersonic {
 namespace UIInput {
 
 bool AnyTextFieldFocused(const entt::registry& registry) {
+    if (!UICanvas::HudVisible(registry)) return false;   // a hidden HUD holds no keys, even before the next pass takes the focus off the field
     for (auto [entity, field] : registry.view<const UITextFieldComponent>().each()) {
         if (field.focused) return true;
     }
@@ -292,6 +293,26 @@ void collectNavigationCandidates(const entt::registry& registry, const UIRect& g
     }
 }
 
+// A HUD that is hidden (UICanvas::UIHudSettings) holds nothing: every frame flag of every element is let go, no field keeps the keyboard and the focus ring is gone.
+// The latches a tick has not taken yet (clickPending, submitPending, changedPending) are left alone: they are things the player did while the HUD was there.
+void letGoOfEverything(entt::registry& registry) {
+    for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
+        button.hovered = button.pressed = button.clicked = false;
+    }
+    for (auto [entity, toggle] : registry.view<UIToggleComponent>().each()) {
+        toggle.hovered = toggle.pressed = false;
+    }
+    for (auto [entity, slider] : registry.view<UISliderComponent>().each()) {
+        slider.hovered = slider.dragging = false;
+        slider.grabOffset = 0.0f;
+        slider.lastPointer = glm::vec2(0.0f);
+    }
+    for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
+        field.hovered = field.focused = field.submitted = false;
+    }
+    ResetNavigation(registry);
+}
+
 // The last thing Update does: read the input the frame owner published (and spend it), run the pure state machine over the candidates, and apply what it decided with
 // the rules a pointer uses. A game that never put UINavigationSettings in the context pays for one lookup, and no state is made for it.
 void updateNavigation(entt::registry& registry, const UIRect& gameRect, float scale, const UICanvas::StackedLayout& stacked) {
@@ -348,6 +369,12 @@ void Update(entt::registry& registry, const UIRect& gameRect,
             const UICanvas::UIPointer& pointer,
             const UICanvas::UIKeyboard& keyboard,
             const UICanvas::StackedLayout& stacked) {
+    // Before the rectangle test: a HUD hidden on a frame that has no rectangle is let go as well.
+    if (!UICanvas::HudVisible(registry)) {
+        letGoOfEverything(registry);
+        return;
+    }
+
     const glm::vec2 screenSize = gameRect.size();
     if (screenSize.x < 1.0f || screenSize.y < 1.0f) return;
 
@@ -492,6 +519,7 @@ void ResetNavigation(entt::registry& registry) {
 }
 
 bool NavigationCapturesGameInput(const entt::registry& registry) {
+    if (!UICanvas::HudVisible(registry)) return false;   // the ring of a hidden HUD is not there to hold the game's keys
     const auto* settings = registry.ctx().find<UICanvas::UINavigationSettings>();
     const auto* state = registry.ctx().find<UICanvas::UINavigationState>();
     return settings != nullptr && state != nullptr && settings->enabled && settings->captureGameInput && state->ringVisible && state->focused != entt::null &&
@@ -499,6 +527,9 @@ bool NavigationCapturesGameInput(const entt::registry& registry) {
 }
 
 bool PointerOwnerNeeded(const entt::registry& registry) {
+    // A hidden HUD owns nothing. This answer is the one that matters most: UISystem::ResolvePointerOwner lays nothing out and ResolvePointerOwner takes its early
+    // out, so a hidden blocksGame panel or button does not lower ViewportInfo::pointerOverGame, which a tick reads and a recording keeps.
+    if (!UICanvas::HudVisible(registry)) return false;
     // Anything that can be the topmost element AND take the game's tap. Shapes, images, stacks and labels never are: a label is a caption and not a lid (Topmost's
     // comment), and the others are not hit-tested at all.
     if (registry.view<const UIButtonComponent>().size() != 0) return true;

@@ -92,6 +92,20 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The HUD can be hidden with one flag    HK15 step 1, 24 December 2026
+Level:      Additive (Compile: `UICanvas::UIHudSettings` and `UICanvas::HudVisible`, both in `core/UICanvas.hpp`)
+Changed:    A game's layer can hide the scene's HUD: `registry.ctx().insert_or_assign(UICanvas::UIHudSettings{false})`. While it is false nothing of the UI components is drawn, no button, toggle, slider or
+            text field takes a click, a drag or the keyboard, the focus ring is gone, and a hidden blocking panel or button does NOT take the tap (`ViewportInfo::pointerOverGame` stays as the window said).
+            Every component keeps its state, so showing it again is exact. The editor's Stop puts back what Play found.
+Affects:    Nothing that does not set it. The flag is neither recorded in a replay nor hashed: a tick recorded with the HUD shown replays with it hidden (the recording carries `pointerOverGame` and the
+            clicks, and a replay installs them), and a tick recorded with it hidden replays with it shown. A layer's own ImGui drawing and a `ScreenOverlay` are not the HUD and are not hidden.
+To do:      Nothing. A click made while the HUD was shown, which no tick has taken yet, still reaches its tick.
+Fallout:    none.
+Migrator:   none.
+Switch:     `UIHudSettings{true}`, or none published.
+Verified:   `test_uiinput` (no click, drag, focus, ring or pointer while hidden; Stop; not hashed), `test_uilayer` (hidden, the frame's draw data is the window's alone, byte for byte; shown again it is what it was),
+            `test_replay` (both ways round).
+
 ### A source that is far away can sound far (muffling with distance)    HK18 step 4, 24 December 2026
 Level:      Data (additive: the scene key `LowPassAtMaxHz` on `AudioSource`, written only when set) and Compile (`AudioSourceComponent::lowPassAtMaxHz`, `AudioSpatialResult::lowPassHz`, a last,
             defaulted `lowPassAtMaxHz` parameter of `AudioSystem::ComputeSpatial`)

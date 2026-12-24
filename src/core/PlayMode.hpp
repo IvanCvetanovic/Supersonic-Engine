@@ -52,6 +52,7 @@ private:
     // a copy (or notes that there was none) and Stop puts it back, so a play session ends with the settings it began with, as it ends with the scene it began with.
     std::optional<UICanvas::UINavigationSettings> m_navigationBefore;
     std::optional<UICanvas::UIScaleSettings> m_scaleBefore;
+    std::optional<UICanvas::UIHudSettings> m_hudBefore;   // HK15: a layer's hide of the HUD is put back the same way
     bool m_singleStepRequested{false};
 };
 

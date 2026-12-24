@@ -2762,6 +2762,90 @@ static void testNoteStalledSetsBothFieldsAndFinishPrintsTheStallLine() {
               "a divergence and a stall are both said: " + bothVerdict.str());
 }
 
+// HK15: A HIDDEN HUD AND A RECORDING. The flag (UICanvas::UIHudSettings) is neither recorded nor hashed. What the recording holds is what the tick was handed, the
+// clicks and ViewportInfo::pointerOverGame, so a tick recorded with the HUD shown replays with it hidden, and the other way round: a replay overwrites the live fold
+// with the recorded value.
+static void testAClickRecordedWithTheHudShownOrHiddenReplaysAsRecorded() {
+    const UIRect screen{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)};
+    const glm::vec2 onButton(140.0f, 70.0f);
+    const auto addOne = [](entt::registry& registry) {
+        const auto entity = registry.create();
+        auto& button = registry.emplace<UIButtonComponent>(entity);
+        button.anchor = UIAnchor::TopLeft;
+        button.offset = glm::vec2(40.0f, 40.0f);
+        button.size = glm::vec2(200.0f, 60.0f);
+        return entity;
+    };
+    struct Pointer { glm::vec2 at; bool down; };
+    const Pointer plan[4] = {{glm::vec2(900.0f, 500.0f), false}, {onButton, true}, {onButton, false}, {glm::vec2(900.0f, 500.0f), false}};
+
+    for (const bool recordedHidden : {false, true}) {
+        const std::string which = recordedHidden ? "recorded hidden" : "recorded shown";
+        restDevices();
+        const fs::path file = sessionFile(recordedHidden ? "hud_hidden" : "hud_shown");
+        std::error_code ec;
+        fs::remove(file, ec);
+        SessionWorld live;
+        const entt::entity button = addOne(live.registry);
+        live.registry.ctx().insert_or_assign(UICanvas::UIHudSettings{!recordedHidden});
+        live.registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{screen, true});
+        RecordingSession recorder;
+        CHECK(recorder.SetUp(live.registry, {"", file.string()}, kSessionScene));
+        bool over[4] = {};
+        bool clicked[4] = {};
+        bool wasDown = false;
+        for (size_t t = 0; t < 4; ++t) {
+            // The app's order: the pre-tick owner pass, the tick (its latched clicks, then the session), then the frame's UI pass and the publication.
+            UICanvas::UIPointer pointer;
+            pointer.position = plan[t].at;
+            pointer.down = plan[t].down;
+            pointer.wasDown = wasDown;
+            pointer.active = true;
+            wasDown = plan[t].down;
+            UIInput::ResolvePointerOwner(live.registry, screen, pointer, UICanvas::StackedLayout{});
+            UIInput::BeginTickClicks(live.registry);
+            over[t] = live.registry.ctx().get<ViewportInfo>().pointerOverGame;
+            clicked[t] = live.registry.get<UIButtonComponent>(button).clickedThisTick;
+            CHECK(live.tick(recorder, false));
+            UIInput::Update(live.registry, screen, pointer, UICanvas::UIKeyboard{}, UICanvas::StackedLayout{});
+            live.registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{screen, true});
+        }
+        std::ostringstream said;
+        CHECK(recorder.Finish(live.registry, file.string(), said));
+        // What the tick was handed: shown, the button takes the press and is clicked; hidden, the game keeps the pointer and nothing is clicked.
+        if (recordedHidden) {
+            CHECK_MSG(over[1] && over[2] && !clicked[0] && !clicked[1] && !clicked[2] && !clicked[3], "hidden, the tick reads the pointer as the game's and no click: " + which);
+        } else {
+            CHECK_MSG(!over[1] && !over[2] && clicked[3] && over[3], "shown, the press is the UI's and the click reaches its tick: " + which);
+        }
+
+        const InputRecording back = InputRecording::Load(file.string());
+        CHECK_MSG(back.ok && back.ticks.size() == 4, "the recording reads back: " + which);
+        if (!back.ok || back.ticks.size() != 4) continue;
+
+        // Replayed with the flag the OTHER way round, against a live pointer that sits on the button the whole time: the tick still reads what the file says.
+        ReplayRig rig(back, recordedHidden ? "hud_hidden_replay" : "hud_shown_replay");
+        entt::registry& registry = rig.world.registry;
+        const entt::entity again = addOne(registry);
+        CHECK(again == button);
+        registry.ctx().insert_or_assign(UICanvas::UIHudSettings{recordedHidden});
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{screen, true});
+        for (size_t t = 0; t < 4; ++t) {
+            UICanvas::UIPointer pointer;
+            pointer.position = onButton;
+            pointer.down = true;
+            pointer.active = true;
+            UIInput::ResolvePointerOwner(registry, screen, pointer, UICanvas::StackedLayout{});
+            CHECK_MSG(rig.world.tick(rig.session, false), "the replay accepts the tick");
+            const auto* viewport = registry.ctx().find<ViewportInfo>();
+            CHECK_MSG(viewport != nullptr && viewport->pointerOverGame == over[t], "pointerOverGame is the recorded tick's (" + which + ", tick " + std::to_string(t) + ")");
+            CHECK_MSG(registry.get<UIButtonComponent>(again).clickedThisTick == clicked[t], "and so is the click (" + which + ", tick " + std::to_string(t) + ")");
+            UIInput::Update(registry, screen, pointer, UICanvas::UIKeyboard{}, UICanvas::StackedLayout{});
+            registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{screen, true});
+        }
+    }
+}
+
 static void testASessionCarriesTheClicksAndTheViewportOfATick() {
     // The two UI facts a tick is handed besides what the devices did: which buttons were clicked (UIInput) and the rectangle
     // the frame was drawn into (ViewportInfo). Step takes both in on the way out of a recording and puts both back on the way
@@ -4313,6 +4397,7 @@ static void runTests() {
     testAReplayWithNoTicksAndARecordingThatCannotBeSavedAreSaidAloud();
     testNoteStalledSetsBothFieldsAndFinishPrintsTheStallLine();
     testASessionCarriesTheClicksAndTheViewportOfATick();
+    testAClickRecordedWithTheHudShownOrHiddenReplaysAsRecorded();
     testASessionCarriesTheWidgetValuesOfATickAndAReplayIgnoresTheMouse();
     testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays();
     testARecordedTickCarriesTheTicksOwnMouseDelta();
@@ -4419,4 +4504,4 @@ static void runTests() {
 // S26's review pass: the queue's window (a tick far past the run is refused and the tick the run waits for is always taken, the window follows the run) and a provider that is handed
 // before SetUp is not replaced by a recording or a replay: 3641 (GCC 13.3, Release); the mutation pass's check that the window only moves up makes it 3643. Nothing in the suite depends on the machine.
 // Wave 5 integration: the two lanes' counts add (3098 + 292 from S24 + 545 from S26 = 3935, measured on the merged tree).
-TEST_MAIN("test_replay", 3935)
+TEST_MAIN("test_replay", 3981)

@@ -78,6 +78,11 @@ float ScaleOf(const entt::registry& registry, const UIRect& gameRect) {
     return settings != nullptr ? ScaleFor(gameRect.size(), *settings) : ScaleFor(gameRect.size());
 }
 
+bool HudVisible(const entt::registry& registry) {
+    const UIHudSettings* settings = registry.ctx().find<UIHudSettings>();
+    return settings == nullptr || settings->visible;
+}
+
 glm::vec2 MeasureStack(const std::vector<glm::vec2>& sizes, bool horizontal, float spacing) {
     glm::vec2 block(0.0f);
     for (size_t i = 0; i < sizes.size(); ++i) {
