@@ -1215,7 +1215,8 @@ struct LodLevel {
     std::string filePath;
     float distance{0.0f};
 
-    // Drawn as a rigid mesh, in its bind pose, and given no slot in the joint palette (step 4): for a unit too far away to see move.
+    // Drawn as a rigid mesh, with no joint matrices and no slot in the joint palette (step 4): for a unit too far away to see move. The file's vertices are drawn
+    // as loaded, so use a static mesh: a skinned glTF is drawn without its rest pose.
     bool unskinned{false};
 };
 

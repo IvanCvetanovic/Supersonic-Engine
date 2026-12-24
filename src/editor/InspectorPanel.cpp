@@ -868,8 +868,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 level.distance = std::max(level.distance, 0.0f);
                 ImGui::Checkbox("Unskinned", &level.unskinned);
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Draw this level as a rigid mesh in its bind pose, and give it no room in the joint palette.\n"
-                                      "For a unit too far away to see move.");
+                    ImGui::SetTooltip("Draw this level as a rigid mesh, with no joints, and give it no room in the joint palette.\n"
+                                      "For a unit too far away to see move. Use a static mesh: a skinned file is drawn without its rest pose.");
                 }
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Remove level")) remove = static_cast<int>(i);

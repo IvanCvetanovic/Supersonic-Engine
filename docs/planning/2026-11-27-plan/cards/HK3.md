@@ -29,7 +29,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK3
 ## Limits
 
 - A level is culled by level 0's box, so levels should fill the same box.
-- An unskinned level is the mesh as authored, placed by the entity's transform: author it in the pose it should stand in.
+- An unskinned level is the level file's vertices as the loader gives them, placed by the entity's transform: author it as a static mesh (no skin) in the pose it should stand in. A skinned glTF used as one is drawn with its raw vertices, not its rest pose: a scaled or turned armature above the joints gives another size or way up (measured on a copy of bender.gltf under a 0.5-scale armature node: 2.0 units tall raw, 1.0 skinned at rest). Baking the rest pose into such a level is not built.
 - A level switches at once, with no blend: hysteresis stops flicker on a boundary, not the pop.
 - That `VulkanRenderer::DrawFrame` calls `Lod::Update` is held by the `lod` fixture (`tools/check.sh fixtures`), not by a ctest suite. Removing the call was planted and the fixture failed.
 - Editor picking and the collider of a unit are level 0's whatever is drawn.

@@ -256,9 +256,9 @@ Verified:   `test_draworder` (runs cut on the flag, the sort unchanged), `test_d
 
 ### HK3, step 4: a far level can be drawn rigid, and then takes no room in the joint palette    the commit that carries this entry, 24 December 2026
 Level:      Additive; changed only for a unit whose current level is `unskinned`
-Changed:    A unit drawn at a level marked `"Unskinned": true` is drawn as a rigid mesh placed by its transform (the level mesh as authored, its bind pose), and `AnimationSystem::GatherPalettes` gives it no palette slots: it does not count towards `Skinned dropped` and leaves the room to the skinned units. Its pose is still evaluated every frame (skipping that is backlog HS14).
+Changed:    A unit drawn at a level marked `"Unskinned": true` is drawn as a rigid mesh: the level file's vertices as the loader gives them, placed by the entity's transform, with no joint matrices. For a static mesh (no skin) that is the model as exported, node transforms included; for a skinned glTF it is the raw skinned vertices with no rest pose applied, so a rig whose rest joint matrices are not the identity (an armature node scaled or turned above the joints) draws another size or way up than its skinned draw. `AnimationSystem::GatherPalettes` gives it no palette slots: it does not count towards `Skinned dropped` and leaves the room to the skinned units. Its pose is still evaluated every frame (skipping that is backlog HS14).
 Affects:    a game that reads `SkinnedMeshComponent::paletteBase` to mean "dropped for lack of room": -1 is also a unit drawn rigid on purpose.
-To do:      author an unskinned level as a static mesh in the pose it should stand in.
+To do:      author an unskinned level as a static mesh (exported without a skin) in the pose it should stand in.
 Fallout:    none without such a level.
 Migrator:   none.
 Switch:     per level, off by default.
