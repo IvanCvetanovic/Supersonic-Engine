@@ -1302,19 +1302,19 @@ RestoreResult Restore(entt::registry& registry, const fs::path& folder, const st
         std::string why;
         std::shared_ptr<const RuntimeState::Block> runtime;
         if (options.mode == SnapshotMode::Runtime) {
-            const Envelope& read_ = result.read.envelope;
-            if (!read_.hasRuntime) {
+            const Envelope& saved = result.read.envelope;
+            if (!saved.hasRuntime) {
                 result.error = result.label + " holds no checkpoint (it was written as SnapshotMode::Gameplay); restore it with that mode";
                 return result;
             }
-            runtime = RuntimeState::Parse(read_.runtime, read_.snapshot, why);
+            runtime = RuntimeState::Parse(saved.runtime, saved.snapshot, why);
             if (runtime == nullptr || !RuntimeState::CanApply(registry, *runtime, why)) {
                 result.error = result.label + " cannot be restored as a checkpoint: " + why;
                 return result;
             }
             const std::string mine = options.engineVersion.empty() ? abiVersion() : options.engineVersion;
-            if (read_.slot.engineVersion != mine) {
-                result.read.warnings.push_back(result.label + " was written by version " + capText(read_.slot.engineVersion, 40) + " and this run is " + capText(mine, 40) +
+            if (saved.slot.engineVersion != mine) {
+                result.read.warnings.push_back(result.label + " was written by version " + capText(saved.slot.engineVersion, 40) + " and this run is " + capText(mine, 40) +
                                                "; a checkpoint continues bit for bit only on the same build");
             }
             result.read.envelope.runtime = Json::Value{};   // the block is what Parse made of it
