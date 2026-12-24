@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <vector>
 
 namespace Supersonic {
 
@@ -95,5 +97,54 @@ constexpr uint32_t kMaxAudible = 256;      // and its largest
 constexpr uint32_t kCeiling = 256;         // voices of every kind, silent ones included; a newcomer past it is refused
 constexpr uint32_t kEventQueue = 256;      // AudioEvents waiting for PollEvents; past it the OLDEST is dropped and counted
 } // namespace AudioVoiceLimits
+
+// ---- WHAT THE MIXER SAYS ABOUT ITSELF (S34) ----
+//
+// Diagnostics only: nothing here is read back into a sample, and nothing of it is state a replay or a hash sees. It is filled from what the
+// mixer has already written (the meters) and copied from its bookkeeping (the voice table).
+
+// The LAST block's level on the master, measured after the clamp: what the device was given. [0] is left (or mono), [1] right.
+struct AudioMeter {
+    float peak[2]{};      // the largest |sample| of the block
+    float rms[2]{};       // sqrt(mean of the squares) over the block
+    float highest[2]{};   // the largest peak since the mixer was made
+};
+
+// What a mix block costs, timed on the audio thread with std::chrono::steady_clock and measured from before the lock is waited for, so
+// a block the game thread made wait counts its wait.
+struct AudioMixCost {
+    uint64_t blocks{0};
+    uint64_t frames{0};
+    uint64_t lastNanos{0};
+    uint64_t maxNanos{0};
+    uint64_t totalNanos{0};
+};
+
+// One voice, with no strings in it: the mixer fills these while it holds its lock. The engine joins the clip's name outside it.
+struct AudioVoiceRow {
+    uint32_t id{0};
+    uint8_t group{0};
+    uint8_t priority{0};
+    bool loop{false};
+    bool paused{false};        // by its own pause or its group's (or Master's)
+    bool isVirtual{false};     // silent: held by the voice cap, or at a gain of exactly zero
+    float volume{0.0f};        // what the voice is at now, a fade or a ramp included (not times its group's gain)
+    float left{0.0f};          // the two pan gains
+    float right{0.0f};
+    float pitch{1.0f};
+    double positionSeconds{0.0};   // of the clip
+    double durationSeconds{0.0};
+};
+
+// A copy of the mixer's state at one moment (AudioMixer::TrySnapshot). `voices` is in id order and leaves out the voices that have
+// finished and the ones the cap took the place of that are still fading out: no call that takes an id reaches them.
+struct AudioMixerSnapshot {
+    AudioStats stats;
+    AudioMeter master;
+    AudioMixCost cost;
+    std::array<float, AudioGroups::kSlots> groupGain{};     // the gain each group was set to
+    std::array<bool, AudioGroups::kSlots> groupPaused{};
+    std::vector<AudioVoiceRow> voices;
+};
 
 } // namespace Supersonic

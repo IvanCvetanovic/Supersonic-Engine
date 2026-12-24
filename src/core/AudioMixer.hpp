@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -190,6 +192,22 @@ public:
     void SetGroupGain(uint8_t group, float gain, float seconds);
     size_t TakeEvents(std::vector<AudioEvent>& out);
 
+    // ---- WHAT A DEBUG PANEL READS (S34) ----------------------------------------------------------------------------
+    //
+    // A copy of the meters, the mix time, the groups and the voices, WITHOUT waiting for the audio thread: false, with `out` left as it
+    // was, when the lock is held (a block is being mixed, or another call is in). The room for every voice is reserved before the lock is
+    // tried, so nothing is allocated while it is held. The meters are of the last block and the mix time is read on the audio thread; neither
+    // is ever an input to a sample.
+    bool TrySnapshot(AudioMixerSnapshot& out) const;
+    uint16_t Channels() const { return m_outputChannels; }
+
+    // TEST SEAMS, not for a game. SetClockForTest replaces the clock the mix time is read from (two reads a block, in nanoseconds);
+    // nullptr restores std::chrono::steady_clock. SetBlockProbeForTest is called inside Mix with the lock held, which is how a test asks
+    // for a snapshot during a mix without a sleep.
+    using ClockFn = uint64_t (*)();
+    void SetClockForTest(ClockFn clock);
+    void SetBlockProbeForTest(std::function<void()> probe);
+
     // Writes `frames` interleaved output frames, overwriting whatever was in
     // the buffer. Called from the audio thread; every other method may be
     // called from the game thread at the same time.
@@ -361,6 +379,18 @@ private:
     uint64_t m_eventsDropped{0};
 
     std::vector<float> m_scratch;
+
+    // --- diagnostics (S34); everything but the clock pointer is under the mutex ---
+    // The counts of Stats(), taken with the lock held.
+    AudioStats statsLocked() const;
+    // Peak, RMS and highest of the block just written, and the block's time. `out` is read and never written.
+    void meterLocked(const float* out, size_t frames);
+    void costLocked(uint64_t began, ClockFn clock, size_t frames);
+
+    AudioMeter m_meter;
+    AudioMixCost m_cost;
+    std::atomic<ClockFn> m_clock;
+    std::function<void()> m_blockProbe;
 };
 
 } // namespace Supersonic
