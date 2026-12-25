@@ -179,9 +179,12 @@ void overlapSphere() {
     std::vector<SpatialGrid::Found> found{SpatialGrid::Found{99u, 5u, 1.0}};
     grid.OverlapSphere(glm::vec3(2.5f, 0.0f, 2.5f), 1.5f, {}, found);
     CHECK_IDS(idsOf(found), 99, 3, 5, 7);
-    CHECK_EQ(found[1].distanceSquared, 4.0);
-    CHECK_EQ(found[1].handle, uint32_t{1003});
-    CHECK_EQ(found[2].distanceSquared, 0.0);
+    CHECK_EQ(found.size(), size_t{4});
+    if (found.size() == 4) {
+        CHECK_EQ(found[1].distanceSquared, 4.0);
+        CHECK_EQ(found[1].handle, uint32_t{1003});
+        CHECK_EQ(found[2].distanceSquared, 0.0);
+    }
 }
 
 void overlapBox() {
@@ -219,11 +222,71 @@ void xyPlane() {
     CHECK_IDS(box(grid, glm::vec3(5.0f, 7.5f, 0.0f), glm::vec3(2.5f, 0.0f, 100.0f)), 1, 3);
 }
 
+Ids nearest(const SpatialGrid& grid, const glm::vec3& centre, size_t k, float maxRadius = kInf, const SpatialGrid::Filter& filter = {}) {
+    std::vector<SpatialGrid::Found> found;
+    grid.NearestN(centre, k, maxRadius, filter, found);
+    return idsOf(found);
+}
+
+void nearestN() {
+    SpatialGrid grid;
+    grid.Configure(square(10));
+    grid.Build(handScene());
+    const glm::vec3 five(2.5f, 0.0f, 2.5f);
+
+    // From id 5: id 7 sqrt(2), id 3 2, id 9 4, id 1 5.5, id 2 about 17.7.
+    CHECK_IDS(nearest(grid, five, 1), 5);
+    CHECK_IDS(nearest(grid, five, 3), 5, 7, 3);
+    CHECK_IDS(nearest(grid, five, 100), 5, 7, 3, 9, 1, 2);
+    CHECK_IDS(nearest(grid, five, 0));
+    // maxRadius is OverlapSphere's: id 3 is 2 away but its radius of 0.5 reaches a disc of 1.5.
+    CHECK_IDS(nearest(grid, five, 10, 1.5f), 5, 7, 3);
+    CHECK_IDS(nearest(grid, five, 2, 1.5f), 5, 7);
+    CHECK_IDS(nearest(grid, five, 10, 0.0f));
+    CHECK_IDS(nearest(grid, five, 10, -2.0f));
+    CHECK_IDS(nearest(grid, five, 10, kNaN));
+    CHECK_IDS(nearest(grid, glm::vec3(kNaN), 1));
+    // Far outside the grid: id 2, past the far corner, is the nearest; then id 9 (1,982,048.5) before id 7 (1,986,024.5).
+    CHECK_IDS(nearest(grid, glm::vec3(1000.0f, 0.0f, 1000.0f), 2), 2, 9);
+
+    SpatialGrid::Filter filter;
+    filter.ignore = 5;
+    CHECK_IDS(nearest(grid, five, 2, kInf, filter), 7, 3);
+    filter.layerMask = 1u;
+    CHECK_IDS(nearest(grid, five, 2, kInf, filter), 3, 9);
+
+    // Appends, ordering only what it appended.
+    std::vector<SpatialGrid::Found> found{SpatialGrid::Found{99u, 0u, 7.0}};
+    grid.NearestN(five, 2, kInf, {}, found);
+    CHECK_IDS(idsOf(found), 99, 5, 7);
+    CHECK_EQ(found.size(), size_t{3});
+    if (found.size() == 3) CHECK_EQ(found[2].distanceSquared, 2.0);
+
+    // Equal distances go by id, then by handle.
+    SpatialGrid::Entry twin = at(4, -1.0f, 0.0f, 0.0f);
+    twin.handle = 7u;
+    grid.Build({at(8, 1.0f, 0.0f, 0.0f), at(4, 0.0f, 0.0f, 1.0f), twin});
+    std::vector<SpatialGrid::Found> ties;
+    grid.NearestN(glm::vec3(0.0f), 3, kInf, {}, ties);
+    CHECK_IDS(idsOf(ties), 4, 4, 8);
+    CHECK_EQ(ties.size(), size_t{3});
+    if (ties.size() == 3) {
+        CHECK_EQ(ties[0].handle, uint32_t{7});
+        CHECK_EQ(ties[1].handle, uint32_t{1004});
+    }
+    CHECK_IDS(nearest(grid, glm::vec3(0.0f), 1), 4);
+
+    // An empty grid answers nothing, however far it is asked to look.
+    grid.Build({});
+    CHECK_IDS(nearest(grid, glm::vec3(0.0f), 3));
+}
+
 void runTests() {
     configureAndBuild();
     overlapSphere();
     overlapBox();
     xyPlane();
+    nearestN();
 }
 
 } // namespace

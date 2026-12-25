@@ -27,6 +27,12 @@ bool foundById(const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
     return a.distanceSquared < b.distanceSquared;
 }
 
+bool foundByDistance(const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
+    if (a.distanceSquared != b.distanceSquared) return a.distanceSquared < b.distanceSquared;
+    if (a.id != b.id) return a.id < b.id;
+    return a.handle < b.handle;
+}
+
 bool sees(const SpatialGrid::Filter& filter, const SpatialGrid::Entry& entry) {
     if ((filter.layerMask & entry.mask) == 0u) return false;
     return filter.ignore == 0u || entry.id != filter.ignore;
@@ -217,7 +223,36 @@ double SpatialGrid::reachFrom(const Planar& from) const {
     return std::sqrt(du * du + dv * dv) + m_maxRadius;
 }
 
-void SpatialGrid::NearestN(const glm::vec3&, size_t, float, const Filter&, std::vector<Found>&, Stats*) const {}
+void SpatialGrid::NearestN(const glm::vec3& centre, size_t k, float maxRadius, const Filter& filter, std::vector<Found>& out,
+                           Stats* stats) const {
+    if (k == 0 || !(maxRadius > 0.0f) || !finite(centre) || m_entries.empty()) return;
+    const Planar c = planar(centre);
+    const double limit = static_cast<double>(maxRadius);
+    const double reach = reachFrom(c);
+    const size_t first = out.size();
+
+    // A disc that doubles until it holds k centres. An entry it did not gather is farther than the disc's radius (it does not even
+    // touch it), so the k nearest of those inside are the k nearest of all. Once the disc is past maxRadius, or past everything,
+    // it is the whole query's.
+    double radius = std::min(static_cast<double>(m_config.bounds.cellSize), limit);
+    for (;;) {
+        const bool last = radius >= limit || radius >= reach;
+        if (last) radius = limit;
+        out.resize(first);
+        gatherDisc(c, radius, filter, out, stats);
+        if (last) break;
+        const double squared = radius * radius;
+        const auto begin = out.begin() + static_cast<std::ptrdiff_t>(first);
+        const auto inside = std::partition(begin, out.end(), [squared](const Found& f) { return f.distanceSquared <= squared; });
+        if (static_cast<size_t>(inside - begin) >= k) {
+            out.erase(inside, out.end());
+            break;
+        }
+        radius *= 2.0;
+    }
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), foundByDistance);
+    if (out.size() - first > k) out.resize(first + k);
+}
 
 void SpatialGrid::RaycastAll(const glm::vec3&, const glm::vec3&, float, const Filter&, std::vector<Hit>&, size_t,
                              Stats*) const {}
