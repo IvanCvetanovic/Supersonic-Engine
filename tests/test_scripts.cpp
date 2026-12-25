@@ -283,7 +283,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 16);   // 14.16: S19's globals block, after 14.15: S27's effects block, after 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 17);   // 14.17: HP13's animation graph block, after 14.16: S19's globals block, after 14.15: S27's effects block, after 14.14: S16's camera block, after 14.13: X6's emitter block, after 14.12: S18's animation gameplay block, after 14.11: S14's widgets block, after 14.10: S12's padConnected, rumble and vibrate on the input block, after 14.9: S11's audio block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than

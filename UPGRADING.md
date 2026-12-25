@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Script ABI 14.17: a script drives an animation graph (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Additive (one new block after the context's last pointer, `animGraph`); a plugin rebuilt against it is refused by an older engine
+Changed:    `SupersonicScriptAnimationGraph` with `setParameter`, `setTrigger`, `getParameter` and `isInState`. The context grows from 208 to 216 bytes (64-bit). Writes act on a graph on either clock; reads answer only for a simulated animator. A save slot's default `EngineVersion` reads `14.17`.
+Affects:    No plugin built against 14.16 or earlier. A game that compares a slot's `EngineVersion` text (it is information only).
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     a plugin that calls the block.
+Verified:   `test_scriptabi`, `test_scripts`; no game suite run.
+
 ### Animation graphs run on the tick for a simulated animator (HP13)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a `simulated` animator with an `AnimationGraphComponent`); state hash and Runtime checkpoint (new terms, only for those)
 Changed:    Such a graph is stepped in the tick's `sprites` step, drawn between the last two ticks, posed for `SimAnimationSystem::JointModelMatrices` (hitboxes) with the deterministic sampler, and folded into the state hash (graph content, parameters, layer states). A Runtime checkpoint carries the layer states in an optional `AnimationGraphs` list; a Gameplay slot starts the graph over. No `SimAnimatorComponent` is kept for it.

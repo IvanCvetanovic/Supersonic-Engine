@@ -96,6 +96,15 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.17 (HP13) - the animation graph block: one new BLOCK, SupersonicScriptAnimationGraph, after the last pointer of the context (`animGraph`), four calls on an entity whose animator an
+ *       animation graph drives (an AnimationGraphComponent with a graph asset, core/AnimationGraphSystem.hpp). IMMEDIATE (scope: tick): a parameter set in a tick is what this tick's animation step reads.
+ *       setParameter sets a Float, an Int or a Bool (0 is false) by name; setTrigger sets a Trigger, which the next transition that reads it clears. Both answer 1 when stored and 0, changing
+ *       nothing, for a token that names nothing, an entity with no graph, a graph that cannot be read, a name the graph does not declare, a value that is not finite, and setTrigger on a parameter
+ *       that is not a Trigger. They act on a graph on either clock (on the frame clock it is presentation, as playClip is).
+ *       getParameter answers the parameter's value (what was set, else the graph's default) and isInState answers 1 when the layer is in the state (the one a cross-fade is going to counts), but
+ *       ONLY for a graph on a SIMULATED animator: on the frame clock the states and the triggers follow the frame rate, which a tick must not read, so getParameter answers `fallback` and isInState
+ *       answers 0. isInState's `layer` is the layer's name, null or empty for the first.
+ *       A plugin built against an earlier minor loads in an engine of 14.17 and has no animation graph block; one built against 14.17 is refused by an older engine.
  *  14.16 (S19; after S27's 14.15, the first of Wave 4) - the globals block (S19): one new BLOCK, SupersonicScriptGlobals, after the last pointer of the context (`globals`): named numbers and named
  *       strings that OUTLIVE A LEVEL, and the two calls a level change is made of (a scene load that says which kind it is, and whether the last one failed). The store is the engine's (core/GlobalState.hpp):
  *       it is in the registry, no scene load touches it (that is what it is for: the score, the lives left, which door the player came through), it is in the state hash while it holds an entry, so a replay
@@ -358,7 +367,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block) and 14.16 (S19's globals block); they are filed in the history above, and no further minor
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's), 14.8 (S2's), 14.9 (S11's audio block), 14.10 (S12's pad calls), 14.11 (S14's widgets block), 14.12 (S18's animation block), 14.13 (X6's emitter block), 14.14 (S16's camera block), 14.15 (S27's effects block), 14.16 (S19's globals block) and 14.17 (HP13's animation graph block); they are filed in the history above, and no further minor
  * is assigned. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -411,12 +420,13 @@
  *                       events drive it without a script: an event named `fx:<prefab>` plays an effect and `cue:<cue>` sounds a cue (core/AnimationFeedback.hpp), which is the engine's, not a slot.
  *  14.16 [S19] LANDED   the globals block (named numbers and strings that outlive a level, a scene load that says Replace or Switch, and whether the last load failed), a new block after the
  *                       effects block; see the 14.16 entry above.
+ *  14.17 [HP13] LANDED  the animation graph block (setParameter, setTrigger, getParameter and isInState on an animator a graph drives), a new block after the globals block; see the 14.17 entry above.
  *  [S20] NO MINOR       S20 (save-game and player settings) took none: a slot is written and restored by a game's C++ layer
  *                       (core/SaveGame.hpp). A script-facing save or load waits for a game that needs it, and takes the next free minor then.
  * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 16
+#define SUPERSONIC_SCRIPT_API_MINOR 17
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -1640,6 +1650,24 @@ typedef struct SupersonicScriptGlobals {
     int (*lastLoadFailed)(void* opaque);
 } SupersonicScriptGlobals;
 
+/* The animation graph block, appended in 14.17, see the history: the parameters and states of an animator that an animation graph drives. Scope: tick (immediate). */
+typedef struct SupersonicScriptAnimationGraph {
+    void* opaque;
+
+    /* Stores a Float, Int or Bool parameter of the entity's graph (0 is false), now. 1 when stored; 0 for a token that names nothing, an entity with no graph, a graph that cannot be read,
+     * a name the graph does not declare and a value that is not finite. */
+    int (*setParameter)(void* opaque, SupersonicEntity entity, const char* name, float value);
+
+    /* Sets a Trigger parameter, which the next transition that reads it clears. 1 when set; 0 as setParameter, and for a parameter that is not a Trigger. */
+    int (*setTrigger)(void* opaque, SupersonicEntity entity, const char* name);
+
+    /* The parameter's value (what was set, else the graph's default) of a graph on a SIMULATED animator; `fallback` otherwise. */
+    float (*getParameter)(void* opaque, SupersonicEntity entity, const char* name, float fallback);
+
+    /* 1 when the layer of a graph on a SIMULATED animator is in `state` (a cross-fade counts the state it goes to), 0 otherwise. A null or empty `layer` is the first layer. */
+    int (*isInState)(void* opaque, SupersonicEntity entity, const char* layer, const char* state);
+} SupersonicScriptAnimationGraph;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1687,6 +1715,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptCamera* camera;   /* appended in 14.14 */
     const SupersonicScriptEffects* effects;   /* appended in 14.15 */
     const SupersonicScriptGlobals* globals;   /* appended in 14.16 */
+    const SupersonicScriptAnimationGraph* animGraph;   /* appended in 14.17 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1822,6 +1851,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEffectParams) == 32,
     "SupersonicEffectParams changed; it is 32 bytes on every ABI");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptGlobals) == 8 * sizeof(void*),
     "SupersonicScriptGlobals changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimationGraph) == 5 * sizeof(void*),
+    "SupersonicScriptAnimationGraph changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -2007,11 +2038,17 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, emitter)   == 56 + 15 * 
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, camera)    == 56 + 16 * sizeof(void*), "14.14 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, effects)   == 56 + 17 * sizeof(void*), "14.15 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, globals)   == 56 + 18 * sizeof(void*), "14.16 context layout changed");
+/* 14.17, frozen: the animation graph block (HP13), every slot. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationGraph, setParameter) == 1 * sizeof(void*), "14.17 animation graph layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationGraph, setTrigger)   == 2 * sizeof(void*), "14.17 animation graph layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationGraph, getParameter) == 3 * sizeof(void*), "14.17 animation graph layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimationGraph, isInState)    == 4 * sizeof(void*), "14.17 animation graph layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, animGraph) == 56 + 19 * sizeof(void*), "14.17 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 19 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 20 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

@@ -28,6 +28,7 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/AnimationEvents.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/Easing.hpp"
 #include "core/SpriteAnimationSystem.hpp"
@@ -60,6 +61,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -125,7 +127,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera && ctx->effects && ctx->globals;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character && ctx->audio && ctx->widgets && ctx->animationEx && ctx->emitter && ctx->camera && ctx->effects && ctx->globals && ctx->animGraph;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -263,6 +265,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("effects", blocks.effects, &registry);
     // 14.16: the globals block S19 appended. Its opaque is the registry.
     checkEverySlotIsWired("globals", blocks.globals, &registry);
+    // 14.17: the animation graph block HP13 appended. Its opaque is the registry.
+    checkEverySlotIsWired("animGraph", blocks.animGraph, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -280,25 +284,26 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera, effects, globals; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character, audio, widgets, animationEx, emitter, camera, effects, globals, animGraph; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
-    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
-    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
-    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
-    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
-    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
-    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0, 0, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
-    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
-    /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 0}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
-    /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0, 0},   // S11: the audio block, a new block after the character block: opaque and ten calls
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 0, 0, 0, 0, 0, 0, 0}, // S12: padConnected, rumble and vibrate appended to the input block after cursorMode
+    /* 14.11 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 0, 0, 0, 0, 0, 0}, // S14: the widgets block, a new block after the audio block: opaque and eleven calls
+    /* 14.12 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 0, 0, 0, 0, 0}, // S18: the animation gameplay block, a new block after the widgets block: opaque and eleven calls (no skeletal read: review pass)
+    /* 14.13 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 0, 0, 0, 0}, // X6: the emitter block, a new block after the animation block: opaque and five calls
+    /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0, 0, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
+    /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 0, 0}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
+    /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 0}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
+    /* 14.17 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8, 5}, // HP13: the animation graph block, a new block after the globals block: opaque, setParameter, setTrigger, getParameter and isInState
 };
 
 std::string readFile(const char* path) {
@@ -362,7 +367,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 16);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 17);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -378,7 +383,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera && before.effects <= after.effects && before.globals <= after.globals,
+                      before.random <= after.random && before.character <= after.character && before.audio <= after.audio && before.widgets <= after.widgets && before.animationEx <= after.animationEx && before.emitter <= after.emitter && before.camera <= after.camera && before.effects <= after.effects && before.globals <= after.globals && before.animGraph <= after.animGraph,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -403,6 +408,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptCamera), now.camera * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptEffects), now.effects * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptGlobals), now.globals * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptAnimationGraph), now.animGraph * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -627,9 +633,15 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, camera), size_t{56} + 16 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, effects), size_t{56} + 17 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, globals), size_t{56} + 18 * kPointer);
-    // 14.16 puts the context at 56 plus nineteen pointers (the animation block's 14.12, the emitter block's 14.13, the camera block's 14.14, the effects block's 14.15 and the globals block's 14.16), rounded to its own alignment: 208 bytes on a 64-bit
+    CHECK_EQ(offsetof(SupersonicScriptContext, animGraph), size_t{56} + 19 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptAnimationGraph, setParameter), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptAnimationGraph, setTrigger), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptAnimationGraph, getParameter), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptAnimationGraph, isInState), size_t{4} * kPointer);
+    // 14.17 puts the context at 56 plus twenty pointers (HP13's animation graph block): 216 bytes on a 64-bit build.
+    // 14.16 puts it at 56 plus nineteen pointers (the animation block's 14.12, the emitter block's 14.13, the camera block's 14.14, the effects block's 14.15 and the globals block's 14.16), rounded to its own alignment: 208 bytes on a 64-bit
     // build (200 at 14.15, 192 at 14.14, 184 at 14.13, 176 at 14.12, 168 at 14.11, 160 at 14.9 and 14.10, 152 at 14.8, 144 at 14.3), 132 rounded up to 136 on a 32-bit one that aligns a 64-bit integer to 8 (56 + 19 * 4 = 132).
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 19 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 20 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -4762,6 +4774,96 @@ static void testAScriptRunThroughTheEnginePassIsHandedTheGlobalsBlockAndItsStore
     CHECK_MSG(StateHash::Compute(registry) != before, "which is state: the hash moved");
 }
 
+// ---- 14.17 (HP13): the animation graph block ---------------------------------------------------------------------------------------------
+
+namespace {
+
+struct GraphScriptSeen {
+    int blockWasNull{1};
+    int set{-1}, trigger{-1}, unknown{-1}, notATrigger{-1}, notFinite{-1}, noGraph{-1};
+    float got{-1.0f}, gotDefault{-1.0f}, gotUnknown{-1.0f};
+    int inIdle{-1}, inOtherLayer{-1}, inNamedLayer{-1}, inWalk{-1};
+} g_graphSeen;
+
+SupersonicEntity g_graphBare = 0;
+
+void graphDriverScript(SupersonicScriptContext* ctx) {
+    g_graphSeen.blockWasNull = ctx->animGraph == nullptr ? 1 : 0;
+    if (ctx->animGraph == nullptr) return;
+    const SupersonicScriptAnimationGraph* g = ctx->animGraph;
+    g_graphSeen.gotDefault = g->getParameter(g->opaque, ctx->entityId, "speed", -5.0f);
+    g_graphSeen.set = g->setParameter(g->opaque, ctx->entityId, "speed", 0.75f);
+    g_graphSeen.got = g->getParameter(g->opaque, ctx->entityId, "speed", -5.0f);
+    g_graphSeen.trigger = g->setTrigger(g->opaque, ctx->entityId, "go");
+    g_graphSeen.unknown = g->setParameter(g->opaque, ctx->entityId, "spede", 1.0f);
+    g_graphSeen.gotUnknown = g->getParameter(g->opaque, ctx->entityId, "spede", -5.0f);
+    g_graphSeen.notATrigger = g->setTrigger(g->opaque, ctx->entityId, "speed");
+    g_graphSeen.notFinite = g->setParameter(g->opaque, ctx->entityId, "speed", std::numeric_limits<float>::infinity());
+    g_graphSeen.noGraph = g->setParameter(g->opaque, g_graphBare, "speed", 1.0f);
+    g_graphSeen.inIdle = g->isInState(g->opaque, ctx->entityId, nullptr, "Idle");
+    g_graphSeen.inNamedLayer = g->isInState(g->opaque, ctx->entityId, "Base", "Idle");
+    g_graphSeen.inOtherLayer = g->isInState(g->opaque, ctx->entityId, "Top", "Idle");
+    g_graphSeen.inWalk = g->isInState(g->opaque, ctx->entityId, "", "Walk");
+}
+
+// An animator driven by a graph written beside the test, one step taken (so it is in its entry state).
+void graphed(entt::registry& registry, entt::entity entity, bool simulated) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "supersonic_scriptabi_hp13.animgraph";
+    std::ofstream(path, std::ios::binary) << R"({ "Version": 1,
+      "Parameters": [ { "Name": "speed", "Type": "Float", "Default": 0.25 }, { "Name": "go", "Type": "Trigger" } ],
+      "Layers": [ { "Name": "Base", "States": [ { "Name": "Idle" }, { "Name": "Walk" } ] } ] })";
+    registry.emplace<AnimatorComponent>(entity).simulated = simulated;
+    auto& driven = registry.emplace<AnimationGraphComponent>(entity);
+    driven.graphPath = path.generic_string();
+    AnimationGraphLayerState layer;
+    layer.state = "Idle";
+    driven.layers.push_back(layer);
+}
+
+} // namespace
+
+static void testAScriptDrivesAnAnimationGraphThroughTheBlock() {
+    entt::registry registry;
+    g_graphSeen = GraphScriptSeen{};
+    ScriptRegistry::Get().Register("AbiGraphDriver", &graphDriverScript, ScriptRegistry::Origin::Plugin);
+    const entt::entity driven = addScripted(registry, "AbiGraphDriver", glm::vec3(0.0f));
+    graphed(registry, driven, true);
+    const entt::entity bare = registry.create();
+    registry.emplace<TransformComponent>(bare);
+    g_graphBare = ScriptEngine::TokenOf(registry, bare);
+    tick(registry);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+
+    CHECK(g_graphSeen.blockWasNull == 0);
+    CHECK_EQ(g_graphSeen.gotDefault, 0.25f);
+    CHECK(g_graphSeen.set == 1 && g_graphSeen.got == 0.75f);
+    CHECK(g_graphSeen.trigger == 1);
+    CHECK_MSG(g_graphSeen.unknown == 0 && g_graphSeen.gotUnknown == -5.0f, "a name the graph does not declare is refused");
+    CHECK(g_graphSeen.notATrigger == 0 && g_graphSeen.notFinite == 0 && g_graphSeen.noGraph == 0);
+    CHECK(g_graphSeen.inIdle == 1 && g_graphSeen.inNamedLayer == 1 && g_graphSeen.inOtherLayer == 0 && g_graphSeen.inWalk == 0);
+    const auto& component = registry.get<AnimationGraphComponent>(driven);
+    double value = 0.0;
+    CHECK(AnimationGraphSystem::FindParameter(component, "speed", value) && value == 0.75);
+    CHECK(AnimationGraphSystem::FindParameter(component, "go", value) && value == 1.0);
+    CHECK(!AnimationGraphSystem::FindParameter(component, "spede", value));
+    CHECK(!registry.all_of<AnimationGraphComponent>(bare));
+}
+
+static void testOnTheFrameClockAScriptMayWriteAGraphButNotReadIt() {
+    entt::registry registry;
+    g_graphSeen = GraphScriptSeen{};
+    ScriptRegistry::Get().Register("AbiGraphDriver", &graphDriverScript, ScriptRegistry::Origin::Plugin);
+    const entt::entity driven = addScripted(registry, "AbiGraphDriver", glm::vec3(0.0f));
+    graphed(registry, driven, false);
+    g_graphBare = 0;
+    tick(registry);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+
+    CHECK(g_graphSeen.set == 1 && g_graphSeen.trigger == 1);
+    CHECK_MSG(g_graphSeen.gotDefault == -5.0f && g_graphSeen.got == -5.0f, "a frame graph's parameters are not read by a tick");
+    CHECK(g_graphSeen.inIdle == 0 && g_graphSeen.inNamedLayer == 0);
+}
+
 static void testTheGlobalsBlockCopiesAStringTheWaySnprintfDoes() {
     entt::registry registry;
     const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
@@ -5004,6 +5106,8 @@ static void runTests() {
     testTheEffectsBlocksCallsAreRefusedWithAnOpaqueOfNullAndATokenThatNamesNothing();
     testTheHeaderAndTheEngineNameTheEndOfTheTickAndNotAFrameBoundaryForQueuedSpawns();
     testAScriptRunThroughTheEnginePassIsHandedTheGlobalsBlockAndItsStoreActsAtOnce();
+    testAScriptDrivesAnAnimationGraphThroughTheBlock();
+    testOnTheFrameClockAScriptMayWriteAGraphButNotReadIt();
     testTheGlobalsBlockCopiesAStringTheWaySnprintfDoes();
     testTheGlobalsBlockRefusesWhatTheStoreRefusesAndSaysSoOncePerReason();
     testLoadSceneModeAsksForTheKindOfLoadAndLastLoadFailedReadsTheAnswer();
