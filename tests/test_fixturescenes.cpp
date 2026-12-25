@@ -3,7 +3,7 @@
 //
 // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
 // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
-// the next edits touch. tests/fixtures/ holds fourteen small scenes that do, and tools/fixtures.py renders them and
+// the next edits touch. tests/fixtures/ holds sixteen small scenes that do, and tools/fixtures.py renders them and
 // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
 // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
 // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
@@ -521,6 +521,34 @@ void noSoilBlend(entt::registry& registry) {
     registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.soilBlend.enabled = false; });
 }
 
+// HK7: a layer of mist (a fog density and a falloff above zero) with something drawn that the base height cuts through, so that the picture holds both sides
+// of it, seen from a primary camera above the base or inside the layer.
+Verdict mist(entt::registry& registry, bool cameraInside) {
+    const RenderSettings* settings = registry.ctx().find<RenderSettings>();
+    if (settings == nullptr || !(settings->fogDensity > 0.0f)) return no("the scene has no fog");
+    if (!(settings->fogHeightFalloff > 0.0f)) return no("the fog has no height falloff");
+    const float base = settings->fogBaseHeight;
+    const bool cut = anyOf<TransformComponent>(registry, [&](const TransformComponent& at) {
+        const float half = std::fabs(at.scale.y) * 0.5f;
+        return half > 0.0f && at.position.y - half < base && at.position.y + half > base;
+    });
+    if (!cut) return no("nothing stands through the base height, so no surface is on both sides of it");
+    Verdict result = no("no primary camera");
+    registry.view<CameraComponent>().each([&](const CameraComponent& camera) {
+        if (!camera.isPrimary) return;
+        const bool inside = camera.position.y <= base;
+        result = inside == cameraInside ? yes() : no(std::string("the primary camera is ") + (inside ? "inside" : "above") + " the layer");
+    });
+    return result;
+}
+
+Verdict mistFromAbove(entt::registry& registry) { return mist(registry, false); }
+Verdict mistFromInside(entt::registry& registry) { return mist(registry, true); }
+
+void noHeightFalloff(entt::registry& registry) {
+    if (RenderSettings* settings = registry.ctx().find<RenderSettings>()) settings->fogHeightFalloff = 0.0f;
+}
+
 const std::vector<TagDefinition>& tags() {
     static const std::vector<TagDefinition> table = {
         {"spot-shadow", spotShadow, unspot, true},
@@ -540,6 +568,8 @@ const std::vector<TagDefinition>& tags() {
         {"decal-ground", groundDecal, noGroundBias, true},
         {"emissive-map", emissiveMap, noEmissiveMap, true},
         {"soil-blend", soilBlend, noSoilBlend, true},
+        {"mist-from-above", mistFromAbove, noHeightFalloff, true},
+        {"mist-from-inside", mistFromInside, noHeightFalloff, true},
     };
     return table;
 }
@@ -578,7 +608,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
         }
     }
     CHECK_EQ(references, size_t{2});
-    CHECK_MSG(fixtures == 14, "fourteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend)");
+    CHECK_MSG(fixtures == 16, "sixteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend; HK7's two views of the mist)");
 }
 
 void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {

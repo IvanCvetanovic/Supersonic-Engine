@@ -66,6 +66,7 @@
 #include "core/SurfaceClock.hpp"
 #include "renderer/CompositeMath.hpp"
 #include "renderer/DebugLabels.hpp"
+#include "renderer/FogHeight.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/PostPlan.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -3650,6 +3651,122 @@ void testAnEmissiveMapGlowsWhereItsTextureSays(DeviceFixture& f, FrameHarness& h
     fs::remove(map, ec);
 }
 
+// --- height fog (HK7) ------------------------------------------------------------------------------------------------------------------
+
+// The drawn mist against its CPU twin (renderer/FogHeight.hpp, which test_cascades holds to a numeric integration). A lit surface that nothing lights and that
+// emits (0, 2, 0) draws exactly that, so a red fog leaves a pixel at (1 - v, 2 v, 0) where v is what comes through: two readings of v a pixel, held to the
+// twin's at the point of the surface under that pixel's centre. The surface is a sheet that leans away from a level orthographic camera, so that a row of the
+// picture is one height and one depth and the rows run from the camera's distance outwards; the camera and the base are placed so that the rays of one view or
+// another are wholly in the layer, wholly above it, across it, and level enough for the series. The controls: a falloff of 0 is the distance fog, the same picture
+// whether or not a base was named, and a mist picture is far from the distance fog's. Needs the scene shader of HK7 step 4 (shader batch W6-1).
+void testTheDrawnMistIsTheTwins(DeviceFixture& f, FrameHarness& h) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
+
+    const glm::vec3 fogColour(1.0f, 0.0f, 0.0f);
+    const glm::vec3 emitted(0.0f, 2.0f, 0.0f);
+    const float lean = glm::radians(55.0f);   // the sheet's top leans away from the camera by this
+
+    struct View {
+        const char* name;
+        float eyeY;   // the camera's height, and the middle of the picture
+        float density;
+        float base;
+        float falloff;
+    };
+    const View views[] = {
+        {"the camera inside the layer", 0.0f, 0.12f, 0.3f, 1.5f},
+        {"the camera above the layer", 1.6f, 0.12f, 0.0f, 0.75f},
+        {"across the layer from close above", 0.0f, 0.14f, -0.9f, 2.0f},
+        // Every ray so nearly level for this falloff that the whole picture takes the series, far from x = 0 where any series agrees.
+        {"a thin falloff, every ray in the series", 0.0f, 0.12f, -10.0f, 0.02f},
+    };
+
+    const auto render = [&](const View& view, float base, float falloff) {
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        unlitByAnything(registry);
+        RenderSettings settings = registry.ctx().get<RenderSettings>();
+        settings.fogDensity = view.density;
+        for (int c = 0; c < 3; ++c) settings.fogColor[c] = fogColour[c];
+        settings.fogBaseHeight = base;
+        settings.fogHeightFalloff = falloff;
+        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+        MaterialComponent material;
+        material.emissiveColor = emitted / 2.0f;
+        material.emissiveStrength = 2.0f;
+        const entt::entity sheet = addQuad(registry, glm::vec2(0.0f, view.eyeY), glm::vec2(kOrthoHeight + 1.0f, (kOrthoHeight + 1.0f) / std::cos(lean)), material);
+        registry.get<TransformComponent>(sheet).rotation.x = -lean;
+        CameraComponent camera = sceneCamera();
+        camera.position.y = view.eyeY;
+        h.Render(camera);
+        return h.SceneHdr();
+    };
+    // The point of the sheet under a pixel's centre, and the camera it is seen from.
+    const auto pointAt = [&](const View& view, uint32_t x, uint32_t y) {
+        const glm::vec2 flat = worldAt(x, y);
+        const float up = flat.y;   // from the camera's height
+        return glm::vec3(flat.x, view.eyeY + up, -up * std::tan(lean));
+    };
+    const auto eyeOf = [](const View& view) { return glm::vec3(0.0f, view.eyeY, 10.0f); };
+
+    // What the picture reads for v at a pixel, both ways, against `expected`: the largest difference over every pixel.
+    const auto worstOf = [&](const View& view, const ImageF& image, float base, float falloff, uint32_t& atX, uint32_t& atY) {
+        float worst = 0.0f;
+        for (uint32_t y = 0; y < kSize; ++y) {
+            for (uint32_t x = 0; x < kSize; ++x) {
+                const float v = FogVisibility(eyeOf(view), pointAt(view, x, y), view.density, base, falloff);
+                const float off = std::max({std::fabs(image.At(x, y, 0) - (1.0f - v)), std::fabs(image.At(x, y, 1) / emitted.g - v), std::fabs(image.At(x, y, 2))});
+                if (!(off <= worst)) {
+                    worst = off;
+                    atX = x;
+                    atY = y;
+                }
+            }
+        }
+        return worst;
+    };
+    const auto describeAt = [](const ImageF& image, uint32_t x, uint32_t y) {
+        return "(" + std::to_string(image.At(x, y, 0)) + ", " + std::to_string(image.At(x, y, 1)) + ", " + std::to_string(image.At(x, y, 2)) + ") at (" +
+               std::to_string(x) + ", " + std::to_string(y) + ")";
+    };
+
+    const float tolerance = 1.0f / 255.0f;
+    size_t wholly = 0, above = 0, across = 0, series = 0;
+    for (const View& view : views) {
+        // Which of the closed form's cases this view's pixels take, worked from the geometry and not from the picture.
+        for (uint32_t y = 0; y < kSize; ++y) {
+            const float h1 = view.eyeY, h2 = pointAt(view, 0, y).y;
+            const float low = std::min(h1, h2), high = std::max(h1, h2);
+            if (high <= view.base) ++wholly;
+            else if (low >= view.base) ++above;
+            else ++across;
+            const float rise = low >= view.base ? high - low : high - view.base;
+            if (high > view.base && view.falloff * rise < kFogSeriesBelow) ++series;
+        }
+
+        const ImageF mist = render(view, view.base, view.falloff);
+        uint32_t mistX = 0, mistY = 0;
+        const float worst = worstOf(view, mist, view.base, view.falloff, mistX, mistY);
+        const ImageF distance = render(view, view.base, 0.0f);
+        uint32_t distanceX = 0, distanceY = 0;
+        const float distanceWorst = worstOf(view, distance, view.base, 0.0f, distanceX, distanceY);
+        const ImageF named = render(view, 1234.0f, 0.0f);
+        std::printf("  height fog, %s: worst difference %.5f in the mist and %.5f with no falloff (tolerance %.5f)\n", view.name, worst, distanceWorst, tolerance);
+        CHECK_MSG(worst <= tolerance, std::string("height fog, ") + view.name + ": worst difference " + std::to_string(worst) + ", the picture reads " +
+                                          describeAt(mist, mistX, mistY) + ", the twin's visibility there is " +
+                                          std::to_string(FogVisibility(eyeOf(view), pointAt(view, mistX, mistY), view.density, view.base, view.falloff)));
+        CHECK_MSG(distanceWorst <= tolerance, std::string("height fog, ") + view.name + ", no falloff: the distance fog, worst difference " +
+                                                  std::to_string(distanceWorst) + ", " + describeAt(distance, distanceX, distanceY));
+        CHECK_MSG(DiffImages(distance, named, 0.0).differing == 0, std::string("height fog, ") + view.name + ": a base with no falloff changes nothing");
+        CHECK_MSG(DiffImages(mist, distance, 0.05).differing > kSize * kSize / 4, std::string("height fog, ") + view.name +
+                                                                                       ": the mist picture is far from the distance fog's (" +
+                                                                                       std::to_string(DiffImages(mist, distance, 0.05).differing) + " pixels)");
+    }
+    CHECK_MSG(wholly > 0 && above > 0 && across > 0 && series > 0, "the views hold rays wholly in the layer (" + std::to_string(wholly) +
+                                                                     " rows), above it (" + std::to_string(above) + "), across it (" +
+                                                                     std::to_string(across) + ") and level enough for the series (" + std::to_string(series) + ")");
+}
+
 // --- the soil blend (HK11) ------------------------------------------------------------------------------------------------------------
 
 // A picture of `width` x `height` RGBA texels, row 0 the top: what one of the test's maps holds, and how the sampler reads it, bilinear and repeating
@@ -4356,7 +4473,7 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
 }
 
 // HK7 step 3: the mist layer's two numbers reach the scene block beside the fog's colour and density, zero when the scene has no layer. A layer that covers
-// the whole ray is the distance fog, so the picture is that fog's whether or not a shader reads the numbers yet (none committed does).
+// the whole ray is the distance fog, so the picture is that fog's however the shader reads the numbers. The drawn layer itself is the next case's (step 5).
 void testTheMistLayerIsHandedToTheSceneBlock(DeviceFixture& f, FrameHarness& h) {
     if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
     h.ResetScene();
@@ -5517,6 +5634,7 @@ int main() {
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });
             guarded("mist layer uniforms", [&] { testTheMistLayerIsHandedToTheSceneBlock(f, h); });
+            guarded("height fog", [&] { testTheDrawnMistIsTheTwins(f, h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
             guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });

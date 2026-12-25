@@ -2143,7 +2143,7 @@ To do:      ship the seven blobs built from this source (the engine's own), and 
 Fallout:    a picture golden of a scene with a height falloff moves. AllPasses, MainScene and every fixture the engine had before draw byte for byte as before (scratch blobs on lavapipe, `tools/shader-equivalence.sh --base-ref`), the five jobs whose own source did not change included.
 Migrator:   none.
 Switch:     `FogHeightFalloff` 0 (the default).
-Verified:   `test_materials` (every blob declares the whole block; the stock shader and `SurfaceFog` call the one function), with scratch blobs (not the pinned compiler's). Game suites not run.
+Verified:   `test_gpupass` (the drawn mist against `FogVisibility` within 1/255 from inside the layer, from above it, across it and with every ray in the series; seen failing with the older blobs, and failing with each of four wrong laws put into `fog.glsl`), `test_materials` (every blob declares the whole block; the stock shader and `SurfaceFog` call the one function), the `fog_height` and `fog_height_inside` fixtures, all with scratch blobs (not the pinned compiler's); no validation or synchronization-validation message with the Khronos layer forced on. Game suites not run.
 
 ### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)

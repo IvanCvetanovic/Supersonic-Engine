@@ -108,6 +108,18 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "fog_height": {
+      "md5": "e6333f59a89b2a3b9c031c5635ab0350",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
+    },
+    "fog_height_inside": {
+      "md5": "54e0e111e68d194fa80017e8cb307c3d",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }
