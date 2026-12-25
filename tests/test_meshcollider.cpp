@@ -590,6 +590,193 @@ void testAGapIsKeptForTheNearestSurfaceOnly() {
     CHECK_NEAR(touching.points[1].penetration, -0.05f);
 }
 
+
+// ---- Contacts with boxes and hulls --------------------------------------------------------------------------------------------
+
+CollisionSAT::Obb obbAt(const glm::vec3& centre, const glm::vec3& half, const glm::mat3& axes = glm::mat3(1.0f)) {
+    CollisionSAT::Obb box;
+    box.centre = centre;
+    box.halfExtent = half;
+    box.axes = axes;
+    return box;
+}
+
+MeshCollision::Manifold boxContacts(const Level& level, const CollisionSAT::Obb& box, float margin = 0.0f) {
+    MeshCollision::Collector collector;
+    collector.Hull(level.placed, CollisionHull::InstanceFromObb(box), margin);
+    return collector.Reduce();
+}
+
+glm::mat3 randomRotation(Lcg& rng) {
+    glm::vec3 x = rng.point(1.0f);
+    if (glm::dot(x, x) < 0.01f) x = glm::vec3(1, 0, 0);
+    x = glm::normalize(x);
+    glm::vec3 y = rng.point(1.0f);
+    y -= x * glm::dot(x, y);
+    if (glm::dot(y, y) < 0.01f) y = glm::cross(x, glm::vec3(0, 0, 1));
+    y = glm::normalize(y);
+    return glm::mat3(x, y, glm::cross(x, y));
+}
+
+// Whether a box and a triangle intersect, by another route than a separating axis: a corner or edge of the triangle in the box, or an edge of
+// the box through the triangle.
+bool boxMeetsTriangle(const CollisionSAT::Obb& box, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
+    const glm::mat3 back = glm::transpose(box.axes);
+    const glm::vec3 local[3] = {back * (a - box.centre), back * (b - box.centre), back * (c - box.centre)};
+    const glm::vec3 h = box.halfExtent;
+    const auto segmentInBox = [&h](const glm::vec3& p, const glm::vec3& q) {
+        float low = 0.0f;
+        float high = 1.0f;
+        const glm::vec3 d = q - p;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (d[axis] == 0.0f) {
+                if (std::fabs(p[axis]) > h[axis]) return false;
+                continue;
+            }
+            float t0 = (-h[axis] - p[axis]) / d[axis];
+            float t1 = (h[axis] - p[axis]) / d[axis];
+            if (t0 > t1) std::swap(t0, t1);
+            low = std::max(low, t0);
+            high = std::min(high, t1);
+        }
+        return low <= high;
+    };
+    for (int k = 0; k < 3; ++k) {
+        if (segmentInBox(local[k], local[(k + 1) % 3])) return true;
+    }
+    for (int axis = 0; axis < 3; ++axis) {
+        for (int i = 0; i < 4; ++i) {
+            glm::vec3 p(0.0f);
+            p[(axis + 1) % 3] = (i & 1) ? h[(axis + 1) % 3] : -h[(axis + 1) % 3];
+            p[(axis + 2) % 3] = (i & 2) ? h[(axis + 2) % 3] : -h[(axis + 2) % 3];
+            glm::vec3 q = p;
+            p[axis] = -h[axis];
+            q[axis] = h[axis];
+            float t = 0.0f;
+            if (rayTriangle(p, q - p, local[0], local[1], local[2], t) && t <= 1.0f) return true;
+        }
+    }
+    return false;
+}
+
+// The same question with face directions only, which is what a separating-axis test without the edge pairs would answer.
+bool facesOnlyMeets(const CollisionSAT::Obb& box, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
+    const glm::vec3 n = glm::normalize(glm::cross(b - a, c - a));
+    const glm::vec3 axes[4] = {n, box.axes[0], box.axes[1], box.axes[2]};
+    for (const glm::vec3& axis : axes) {
+        float reach = 0.0f;
+        for (int k = 0; k < 3; ++k) reach += std::fabs(glm::dot(box.axes[k], axis)) * box.halfExtent[k];
+        const float centre = glm::dot(box.centre, axis);
+        const float low = std::min(glm::dot(a, axis), std::min(glm::dot(b, axis), glm::dot(c, axis)));
+        const float high = std::max(glm::dot(a, axis), std::max(glm::dot(b, axis), glm::dot(c, axis)));
+        if (low > centre + reach || high < centre - reach) return false;
+    }
+    return true;
+}
+
+void testBoxContactsAgreeWithIntersection() {
+    Lcg rng{9u};
+    int met = 0;
+    int missed = 0;
+    int facesAloneWrong = 0;
+    for (int i = 0; i < 600; ++i) {
+        Soup soup = randomSoup(rng, 1, 0.3f, 1.2f);
+        const glm::vec3 a = soup.positions[0];
+        const glm::vec3 b = soup.positions[1];
+        const glm::vec3 c = soup.positions[2];
+        Level level;
+        if (!level.mesh.Build(soup.positions, soup.indices).empty()) continue;
+        CHECK(MeshCollision::Place(level.mesh, glm::mat4(1.0f), true, level.placed));
+        const CollisionSAT::Obb box = obbAt(rng.point(1.0f), glm::abs(rng.point(0.6f)) + 0.1f, randomRotation(rng));
+        CollisionSAT::Obb smaller = box;
+        smaller.halfExtent *= 0.995f;
+        CollisionSAT::Obb bigger = box;
+        bigger.halfExtent *= 1.005f;
+        const bool exact = boxMeetsTriangle(smaller, a, b, c);
+        if (exact != boxMeetsTriangle(bigger, a, b, c)) continue;
+        const MeshCollision::Manifold manifold = boxContacts(level, box);
+        CHECK_MSG((manifold.count > 0) == exact, "case " + std::to_string(i));
+        if (exact) {
+            ++met;
+        } else {
+            ++missed;
+            if (facesOnlyMeets(box, a, b, c)) ++facesAloneWrong;
+        }
+        if (exact && manifold.count > 0) {
+            // Pushed out along the normal by the depth, the box no longer meets the triangle.
+            const MeshCollision::Contact& deepest = manifold.points[0];
+            CollisionSAT::Obb moved = box;
+            moved.centre += deepest.normal * (deepest.penetration + 0.02f);
+            CHECK_MSG(!boxMeetsTriangle(moved, a, b, c), "case " + std::to_string(i) + " not separated by " + std::to_string(deepest.penetration));
+        }
+    }
+    CHECK_MSG(met > 80 && missed > 80, "met " + std::to_string(met) + " missed " + std::to_string(missed));
+    CHECK_MSG(facesAloneWrong > 0, "the control: without the edge pairs some separated boxes look like they meet");
+}
+
+void testABoxOnAFloorRestsOnItsCorners() {
+    Level level;
+    build(level, grid(8, 0.7f));
+    const CollisionSAT::Obb box = obbAt({0.1f, 0.49f, -0.2f}, {0.5f, 0.5f, 0.5f});
+    const MeshCollision::Manifold manifold = boxContacts(level, box);
+    CHECK_EQ(manifold.count, 4);
+    float minX = 1.0f;
+    float maxX = -1.0f;
+    float minZ = 1.0f;
+    float maxZ = -1.0f;
+    for (int p = 0; p < manifold.count; ++p) {
+        const MeshCollision::Contact& c = manifold.points[static_cast<size_t>(p)];
+        CHECK_NEAR(c.normal.y, 1.0f);
+        CHECK_NEAR(c.penetration, 0.01f);
+        minX = std::min(minX, c.point.x);
+        maxX = std::max(maxX, c.point.x);
+        minZ = std::min(minZ, c.point.z);
+        maxZ = std::max(maxZ, c.point.z);
+    }
+    // The patch is the box's own footprint, not one triangle's.
+    CHECK_NEAR(minX, -0.4f);
+    CHECK_NEAR(maxX, 0.6f);
+    CHECK_NEAR(minZ, -0.7f);
+    CHECK_NEAR(maxZ, 0.3f);
+    // A tilted box over seams keeps vertical normals.
+    for (int i = -10; i <= 10; ++i) {
+        const float angle = 0.02f * static_cast<float>(i);
+        const glm::mat3 axes(glm::vec3(std::sqrt(1.0f - angle * angle), angle, 0), glm::vec3(-angle, std::sqrt(1.0f - angle * angle), 0), glm::vec3(0, 0, 1));
+        const CollisionSAT::Obb tilted = obbAt({0.05f * static_cast<float>(i), 0.45f, 0.0f}, {0.5f, 0.45f, 0.5f}, axes);
+        const MeshCollision::Manifold m = boxContacts(level, tilted);
+        CHECK(m.count >= 1);
+        for (int p = 0; p < m.count; ++p) CHECK_MSG(m.points[static_cast<size_t>(p)].normal.y > 0.99999f, "slant at " + std::to_string(i));
+    }
+}
+
+void testABoxInACornerAndOverARidge() {
+    Level room;
+    build(room, cube(2.0f, true));
+    const MeshCollision::Manifold corner = boxContacts(room, obbAt({1.6f, -1.6f, 0.0f}, {0.41f, 0.42f, 0.3f}));
+    bool floor = false;
+    bool wall = false;
+    for (int p = 0; p < corner.count; ++p) {
+        const glm::vec3 n = corner.points[static_cast<size_t>(p)].normal;
+        floor = floor || n.y > 0.999f;
+        wall = wall || n.x < -0.999f;
+        CHECK_MSG(n.y > 0.999f || n.x < -0.999f, "no diagonal in a corner");
+    }
+    CHECK(floor && wall);
+
+    // Balanced on the top edge of a block from outside, turned so its corner points down and in: the ridge's own direction.
+    Level block;
+    build(block, cube(1.0f, false));
+    const float c = std::sqrt(0.5f);
+    const glm::mat3 turned(glm::vec3(c, c, 0), glm::vec3(-c, c, 0), glm::vec3(0, 0, 1));
+    const MeshCollision::Manifold ridge = boxContacts(block, obbAt({1.0f + 0.2f, 1.0f + 0.2f, 0.0f}, {0.3f, 0.3f, 0.2f}, turned));
+    CHECK(ridge.count >= 1);
+    for (int p = 0; p < ridge.count; ++p) {
+        CHECK_NEAR(ridge.points[static_cast<size_t>(p)].normal.x, c);
+        CHECK_NEAR(ridge.points[static_cast<size_t>(p)].normal.y, c);
+        CHECK_NEAR(ridge.points[static_cast<size_t>(p)].penetration, 0.3f - 0.2f * std::sqrt(2.0f));
+    }
+}
+
 void runTests() {
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
@@ -605,6 +792,9 @@ void runTests() {
     testARidgeKeepsItsEdgeAndAValleyDoesNot();
     testOneSidedAndMirrored();
     testAGapIsKeptForTheNearestSurfaceOnly();
+    testBoxContactsAgreeWithIntersection();
+    testABoxOnAFloorRestsOnItsCorners();
+    testABoxInACornerAndOverARidge();
 }
 
 } // namespace
