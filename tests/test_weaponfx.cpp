@@ -14,6 +14,7 @@
 #include "core/AnimationFeedback.hpp"
 #include "core/EntityIds.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/MaterialLibrary.hpp"
 #include "core/RandomService.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationHost.hpp"
@@ -930,6 +931,15 @@ void testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe() {
         CHECK_MSG(SoundCue::Parse(slurp(entry.impactCue), entry.impactCue, cue, error), entry.impactCue + ": " + error);
         CHECK(!cue.clips.empty());
         for (const SoundCueClip& clip : cue.clips) CHECK_MSG(std::filesystem::file_size(clip.path) > 44, clip.path);
+        // And a bullet hole (HP4): a material that loads, whose picture is there, with an alpha to cut it out of the wall (PNG colour type 6).
+        MaterialLibrary materials;
+        const MaterialAsset* hole = materials.Get(materials.Acquire(entry.decal));
+        CHECK_MSG(hole != nullptr, entry.name + ": " + entry.decal);
+        if (hole != nullptr) {
+            const std::string picture = slurp(hole->albedoTexturePath);
+            CHECK_MSG(picture.size() > 26 && picture[25] == 6, "an RGBA png at " + hole->albedoTexturePath);
+        }
+        CHECK_MSG(entry.decalSize > 0.0f && entry.decalSize < 1.0f, entry.name);
     }
 
     entt::registry sim;
@@ -972,6 +982,8 @@ void testTheSampleSceneShootsThreeWalls() {
     if (!std::filesystem::exists(options.scenePath)) return;
     SimulationHost host(options);
     host.RunFrames(150);
+    CHECK_EQ(decalsOf(host.Registry()).size(), size_t{3});   // a hole in each wall, riding it
+    for (const DecalDraw& d : decalsOf(host.Registry())) CHECK(d.on != entt::null);
     const std::map<std::string, int> tags = effectTags(host.Registry());
     CHECK_EQ(tags.count("MuzzleFlash") ? tags.at("MuzzleFlash") : 0, 3);
     for (const char* name : {"ImpactMetal", "ImpactDirt", "ImpactConcrete"}) CHECK_MSG(tags.count(name) && tags.at(name) == 1, name);

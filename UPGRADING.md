@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The weapon samples leave bullet holes (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Additive: assets
+Changed:    `assets/materials/weapons/hole_*.material` and `assets/textures/weapons/hole_*.png` (made by `tools/make_weapon_assets.py`, which writes the older files byte for byte as before), and `assets/materials/weapons.surfaces` names a hole and a size for metal, dirt and concrete, so `assets/scenes/WeaponEffects.scene` leaves three holes.
+Affects:    A packaged export of the engine's own project now copies them. A game's own project is not touched.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the materials load, their pictures have alpha, a headless run of the scene holds three holes); a packaged-game frame of the sample scene looked at on lavapipe. No game suite run.
+
 ### A hit leaves the decal its surface names, and a surface may size it (HP4)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour changes only for a surface table that names a `Decal`; a file format grows by two optional keys
 Changed:    `WeaponEffects::Impact` spawns the entry's `decal` in the decal pool, on `ImpactSite::on` (new, last), and `AfterProjectiles` sets it to what the projectile struck, so a `WeaponFeedbackComponent` with `impacts` on leaves a hole. A `.surfaces` entry may give `DecalSize` (metres) and `DecalTicks`; both are written only when set. `Decals::SpawnForSurface` and `SpawnForHit` (a hitscan `RayHit`) are new. The pool also refuses an entity with hit zones, or with a skinned or animated one below it. The surface inspector drags the two numbers.

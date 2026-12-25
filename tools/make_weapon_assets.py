@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The sample pictures and sounds of the weapon effects kit (HP9), made from nothing so that no file of anyone's is in the repository.
+"""The sample pictures and sounds of the weapon effects kit (HP9) and the bullet holes of its decals (HP4), made from nothing so that no file of anyone's is in the repository.
 
-    python3 tools/make_weapon_assets.py            writes assets/textures/weapons/*.png and assets/audio/weapons/*.wav
+    python3 tools/make_weapon_assets.py            writes assets/textures/weapons/*.png, assets/audio/weapons/*.wav and assets/materials/weapons/*.material
 
 Standard library only. The files are committed; this is how to make them again (and how to change them). No `.meta` file is shipped beside them: the engine's
 default import settings are right for these.
@@ -85,6 +85,70 @@ def beam_pixel(x, y):
     return (255, 255, 255, byte(along * across))
 
 
+HOLE = 64
+
+
+def hole_coords(x, y):
+    """u, v in -1..1 from the middle, and the polar pair."""
+    u = (x + 0.5) / (HOLE / 2.0) - 1.0
+    v = (y + 0.5) / (HOLE / 2.0) - 1.0
+    return u, v, math.hypot(u, v), math.atan2(v, u)
+
+
+def hole_metal(noise):
+    """A punched hole in a plate: black inside, a bright torn rim, a scorch that fades out."""
+    def pixel(x, y):
+        _, _, r, a = hole_coords(x, y)
+        jag = 0.04 * math.sin(9.0 * a) + 0.03 * math.sin(17.0 * a + 1.0)
+        grain = noise.next() * 0.08
+        dark = 1.0 - smooth(0.20, 0.28, r + jag)
+        rim = smooth(0.20, 0.28, r + jag) * (1.0 - smooth(0.34, 0.46, r + jag))
+        scorch = (1.0 - smooth(0.45, 0.95, r)) * (1.0 - dark) * (1.0 - rim) * 0.55
+        alpha = min(1.0, dark + rim * 0.9 + scorch)
+        value = dark * 0.02 + rim * (0.72 + grain) + (1.0 - dark - rim) * 0.12
+        return (byte(value), byte(value), byte(value * 1.04), byte(alpha))
+    return pixel
+
+
+def hole_dirt(noise):
+    """A ragged dark crater with loose grains round it."""
+    def pixel(x, y):
+        _, _, r, a = hole_coords(x, y)
+        edge = r + 0.06 * math.sin(3.0 * a + 1.0) + 0.05 * math.sin(7.0 * a + 2.0) + 0.04 * math.sin(13.0 * a + 4.0) + noise.next() * 0.1
+        body = 1.0 - smooth(0.3, 0.75, edge)
+        deep = 1.0 - smooth(0.1, 0.45, edge)
+        shade = 0.28 - 0.2 * deep
+        return (byte(shade * 1.15), byte(shade * 0.85), byte(shade * 0.55), byte(body * 0.95))
+    return pixel
+
+
+def hole_concrete(noise):
+    """A dark core, a pale chipped ring and five cracks running out of it."""
+    def pixel(x, y):
+        u, v, r, a = hole_coords(x, y)
+        jag = 0.05 * math.sin(7.0 * a + 0.5) + noise.next() * 0.04
+        core = 1.0 - smooth(0.14, 0.22, r + jag)
+        chip = smooth(0.14, 0.22, r + jag) * (1.0 - smooth(0.34, 0.50, r + jag))
+        crack = 0.0
+        for index, angle in enumerate((0.35, 1.65, 2.9, 4.1, 5.3)):
+            wobble = 0.03 * math.sin(14.0 * r + index * 2.1)
+            across = abs(u * -math.sin(angle) + v * math.cos(angle) + wobble)
+            along = u * math.cos(angle) + v * math.sin(angle)
+            if along > 0.2:
+                crack = max(crack, (1.0 - smooth(0.02, 0.06, across)) * (1.0 - smooth(0.45, 0.9, along)))
+        alpha = min(1.0, core + chip * 0.85 + crack * 0.8)
+        value = core * 0.05 + chip * 0.66 + (1.0 - core - chip) * 0.1
+        return (byte(value), byte(value * 0.98), byte(value * 0.94), byte(alpha))
+    return pixel
+
+
+def material(path, name, picture, roughness, metallic):
+    text = ('{\n  "Version": 2,\n  "Material": "%s",\n  "Albedo": [1, 1, 1, 1],\n  "Roughness": %s,\n  "Metallic": %s,\n  "AO": 1,\n'
+            '  "AlbedoTexture": "%s",\n  "NormalTexture": "",\n  "OrmTexture": "",\n  "OcclusionStrength": 1\n}\n') % (name, roughness, metallic, picture)
+    with open(path, "wb") as f:
+        f.write(text.encode("ascii"))
+
+
 def wav(path, samples, rate=22050):
     data = b"".join(struct.pack("<h", max(-32767, min(32767, int(round(s * 32767.0))))) for s in samples)
     header = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(data))
@@ -116,6 +180,12 @@ def main():
     wav(os.path.join(sounds, "ping.wav"), burst(1, 0.18, 26.0, 2100.0, 0.15))
     wav(os.path.join(sounds, "thud.wav"), burst(2, 0.22, 18.0, 95.0, 0.55))
     wav(os.path.join(sounds, "chip.wav"), burst(3, 0.12, 40.0, 700.0, 0.8))
+    materials = os.path.join(ROOT, "assets", "materials", "weapons")
+    os.makedirs(materials, exist_ok=True)
+    for name, pixels, roughness, metallic in (("metal", hole_metal(Noise(11)), "0.45", "0.6"), ("dirt", hole_dirt(Noise(12)), "0.95", "0"),
+                                              ("concrete", hole_concrete(Noise(13)), "0.85", "0")):
+        png(os.path.join(textures, "hole_%s.png" % name), HOLE, HOLE, pixels)
+        material(os.path.join(materials, "hole_%s.material" % name), "Hole" + name.capitalize(), "assets/textures/weapons/hole_%s.png" % name, roughness, metallic)
     return 0
 
 

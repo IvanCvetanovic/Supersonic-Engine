@@ -1,8 +1,8 @@
 {
   "Version": 1,
   "Surfaces": [
-    {"Id": 1, "Name": "metal", "ImpactEffect": "assets/prefabs/weapons/impact_metal.prefab", "ImpactCue": "assets/audio/weapons/impact_metal.cue"},
-    {"Id": 2, "Name": "dirt", "ImpactEffect": "assets/prefabs/weapons/impact_dirt.prefab", "ImpactCue": "assets/audio/weapons/impact_dirt.cue"},
-    {"Id": 3, "Name": "concrete", "ImpactEffect": "assets/prefabs/weapons/impact_concrete.prefab", "ImpactCue": "assets/audio/weapons/impact_concrete.cue"}
+    {"Id": 1, "Name": "metal", "ImpactEffect": "assets/prefabs/weapons/impact_metal.prefab", "Decal": "assets/materials/weapons/hole_metal.material", "ImpactCue": "assets/audio/weapons/impact_metal.cue", "DecalSize": 0.2},
+    {"Id": 2, "Name": "dirt", "ImpactEffect": "assets/prefabs/weapons/impact_dirt.prefab", "Decal": "assets/materials/weapons/hole_dirt.material", "ImpactCue": "assets/audio/weapons/impact_dirt.cue", "DecalSize": 0.3},
+    {"Id": 3, "Name": "concrete", "ImpactEffect": "assets/prefabs/weapons/impact_concrete.prefab", "Decal": "assets/materials/weapons/hole_concrete.material", "ImpactCue": "assets/audio/weapons/impact_concrete.cue", "DecalSize": 0.25}
   ]
 }
