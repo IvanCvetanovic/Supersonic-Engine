@@ -11,6 +11,8 @@
 #include "core/Components.hpp"
 #include "core/Heightfield.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/Raycast.hpp"
+#include "core/StrategyCamera.hpp"
 #include "core/TerrainPick.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -24,11 +26,13 @@
 #include <filesystem>
 #include <limits>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
 using namespace Supersonic;
 namespace fs = std::filesystem;
+namespace sc = Supersonic::StrategyCamera;
 
 namespace {
 
@@ -371,6 +375,307 @@ void testGroundPanFollowsTheYaw() {
     }
 }
 
+
+// ---- the camera's arithmetic -------------------------------------------------------------------------------------------------------------------------------------
+
+// Everything instant and unscaled, so a frame's movement is a number.
+StrategyCameraSettings plain() {
+    StrategyCameraSettings settings;
+    settings.panSpeed = 10.0f;
+    settings.referenceDistance = 0.0f;
+    settings.zoomHalfLife = 0.0f;
+    settings.focusHalfLife = 0.0f;
+    settings.zoomStep = 0.2f;
+    return settings;
+}
+
+StrategyCameraState placed(const StrategyCameraSettings& settings, const glm::vec3& focus = glm::vec3(0.0f), float distance = 20.0f) {
+    StrategyCameraState state;
+    sc::Place(state, settings, focus, -90.0f, -50.0f, distance);
+    return state;
+}
+
+CameraComponent lens() {
+    CameraComponent camera;
+    camera.aspect = 800.0f / 600.0f;
+    camera.farPlane = 500.0f;
+    return camera;
+}
+
+// The point on the plane y = height the view's pixel sees.
+glm::vec3 seenAt(const CameraComponent& camera, const glm::vec2& pixel, const glm::vec2& size, float height) {
+    const Ray ray = Raycast::ScreenPointToRay(pixel, size, camera);
+    const glm::vec3 direction = glm::normalize(ray.direction);
+    return ray.origin + direction * ((height - ray.origin.y) / direction.y);
+}
+
+void testTheCameraLooksAtItsFocus() {
+    const StrategyCameraSettings settings = plain();
+    const StrategyCameraState state = placed(settings, {3.0f, 1.0f, -2.0f}, 15.0f);
+    CHECK(state.initialised);
+    const CameraComponent camera = sc::Apply(lens(), state, settings);
+    CHECK(gap(camera.position, glm::vec3(3.0f, 1.0f, -2.0f) - CameraRig3D::Forward(-90.0f, -50.0f) * 15.0f) < 1e-5f);
+    CHECK(camera.yaw == -90.0f && camera.pitch == -50.0f);
+    CHECK_MSG(gap(seenAt(camera, {400.0f, 300.0f}, {800.0f, 600.0f}, 1.0f), {3.0f, 1.0f, -2.0f}) < 1e-3f, "the middle of the view is the focus");
+    CHECK_MSG(gap(seenAt(camera, {400.0f, 200.0f}, {800.0f, 600.0f}, 1.0f), {3.0f, 1.0f, -2.0f}) > 1.0f, "CONTROL: another pixel is not");
+    // The lens is the caller's: only the pose is written.
+    CHECK(camera.fov == lens().fov && camera.farPlane == 500.0f);
+
+    // Placed past the limits, it is held in them.
+    StrategyCameraState wild;
+    sc::Place(wild, settings, {0.0f, 0.0f, 0.0f}, 450.0f, 30.0f, 1000.0f);
+    CHECK(std::fabs(wild.yaw - 90.0f) < 1e-4f);
+    CHECK(wild.pitch == settings.maxPitch);
+    CHECK(wild.distance == settings.maxDistance && wild.distanceGoal == settings.maxDistance);
+}
+
+void testPanFollowsTheViewAndTheZoom() {
+    StrategyCameraSettings settings = plain();
+    StrategyCameraState state = placed(settings);
+    StrategyCameraInput input;
+    input.pan = {0.0f, 1.0f};
+    sc::Update(state, settings, input, 0.5f);
+    CHECK_MSG(gap(state.focus, {0.0f, 0.0f, -5.0f}) < 1e-5f, "forward is -Z at yaw -90, 10 a second");
+    input.pan = {1.0f, 0.0f};
+    sc::Update(state, settings, input, 0.5f);
+    CHECK(gap(state.focus, {5.0f, 0.0f, -5.0f}) < 1e-5f);
+    const glm::vec3 before = state.focus;
+    input.pan = {1.0f, 1.0f};
+    sc::Update(state, settings, input, 0.1f);
+    CHECK_MSG(std::fabs(glm::length(state.focus - before) - 1.0f) < 1e-5f, "a diagonal is no faster");
+    // Turned, forward follows the yaw.
+    state.yaw = 0.0f;
+    const glm::vec3 turned = state.focus;
+    input.pan = {0.0f, 1.0f};
+    sc::Update(state, settings, input, 0.1f);
+    CHECK(gap(state.focus, turned + glm::vec3(1.0f, 0.0f, 0.0f)) < 1e-5f);
+    // Half as close, half as fast; with no reference the zoom does not matter.
+    settings.referenceDistance = 20.0f;
+    StrategyCameraState near = placed(settings, glm::vec3(0.0f), 10.0f);
+    StrategyCameraState far = placed(settings, glm::vec3(0.0f), 40.0f);
+    sc::Update(near, settings, input, 0.1f);
+    sc::Update(far, settings, input, 0.1f);
+    CHECK(std::fabs(near.focus.z - -0.5f) < 1e-5f);
+    CHECK(std::fabs(far.focus.z - -2.0f) < 1e-5f);
+    settings.referenceDistance = 0.0f;
+    StrategyCameraState unscaled = placed(settings, glm::vec3(0.0f), 40.0f);
+    sc::Update(unscaled, settings, input, 0.1f);
+    CHECK_MSG(std::fabs(unscaled.focus.z - -1.0f) < 1e-5f, "CONTROL: with no reference distance it pans at panSpeed");
+    // No time, no pan.
+    const glm::vec3 still = unscaled.focus;
+    sc::Update(unscaled, settings, input, 0.0f);
+    sc::Update(unscaled, settings, input, -1.0f);
+    sc::Update(unscaled, settings, input, std::numeric_limits<float>::quiet_NaN());
+    CHECK(unscaled.focus == still);
+}
+
+void testEdgeScroll() {
+    const StrategyCameraSettings settings = plain();
+    StrategyCameraInput input;
+    input.viewSize = {800.0f, 600.0f};
+    input.pointerInView = true;
+    const auto moved = [&](const glm::vec2& pointer, const StrategyCameraSettings& with) {
+        StrategyCameraState state = placed(with);
+        input.pointer = pointer;
+        sc::Update(state, with, input, 0.1f);
+        return state.focus;
+    };
+    CHECK(gap(moved({2.0f, 300.0f}, settings), {-1.0f, 0.0f, 0.0f}) < 1e-5f);
+    CHECK(gap(moved({797.0f, 300.0f}, settings), {1.0f, 0.0f, 0.0f}) < 1e-5f);
+    CHECK(gap(moved({400.0f, 3.0f}, settings), {0.0f, 0.0f, -1.0f}) < 1e-5f);
+    CHECK(gap(moved({400.0f, 598.0f}, settings), {0.0f, 0.0f, 1.0f}) < 1e-5f);
+    CHECK_MSG(moved({400.0f, 300.0f}, settings) == glm::vec3(0.0f), "CONTROL: the middle does not pan");
+    CHECK_MSG(moved({8.0f, 300.0f}, settings) == glm::vec3(0.0f), "CONTROL: nor a pointer just inside the margin");
+    CHECK_MSG(moved({-3.0f, 300.0f}, settings) == glm::vec3(0.0f), "CONTROL: nor one outside the view");
+    input.pointerConfined = true;
+    CHECK_MSG(gap(moved({-3.0f, 300.0f}, settings), {-1.0f, 0.0f, 0.0f}) < 1e-5f, "a confined pointer past the edge is on it");
+    CHECK(gap(moved({800.0f, 600.0f}, settings), glm::normalize(glm::vec3(1.0f, 0.0f, 1.0f))) < 1e-5f);
+    input.pointerConfined = false;
+    input.pointerInView = false;
+    CHECK_MSG(moved({2.0f, 300.0f}, settings) == glm::vec3(0.0f), "CONTROL: a pointer that is not the game's");
+    input.pointerInView = true;
+    StrategyCameraSettings off = settings;
+    off.edgeScroll = false;
+    CHECK_MSG(moved({2.0f, 300.0f}, off) == glm::vec3(0.0f), "CONTROL: edge scroll off");
+}
+
+void testZoomAndTurn() {
+    StrategyCameraSettings settings = plain();
+    StrategyCameraState state = placed(settings);
+    StrategyCameraInput input;
+    input.notches = 1.0f;
+    sc::Update(state, settings, input, 1.0f / 60.0f);
+    CHECK_MSG(std::fabs(state.distance - 16.0f) < 1e-5f, "one notch is a fifth closer");
+    input.notches = -2.0f;
+    sc::Update(state, settings, input, 1.0f / 60.0f);
+    CHECK(std::fabs(state.distance - 25.0f) < 1e-4f);
+    input.notches = 100.0f;
+    sc::Update(state, settings, input, 0.0f);
+    CHECK_MSG(state.distanceGoal == settings.minDistance, "a wheel counts with no time, and stops at the limit");
+    input.notches = -100.0f;
+    sc::Update(state, settings, input, 1.0f);
+    CHECK(state.distance == settings.maxDistance);
+    input.notches = 0.0f;
+    input.zoomRate = 1.0f;
+    StrategyCameraState keyed = placed(settings);
+    sc::Update(keyed, settings, input, 0.5f);
+    CHECK_MSG(std::fabs(keyed.distance - 20.0f * std::pow(0.8f, 3.0f)) < 1e-4f, "6 notches a second on the zoom axis");
+
+    // Eased: half of the way in one half-life, and two half frames are one frame.
+    settings.zoomHalfLife = 0.1f;
+    StrategyCameraState one = placed(settings), two = placed(settings);
+    one.distanceGoal = two.distanceGoal = 10.0f;
+    sc::Update(one, settings, StrategyCameraInput{}, 0.1f);
+    CHECK(std::fabs(one.distance - 15.0f) < 1e-4f);
+    sc::Update(two, settings, StrategyCameraInput{}, 0.05f);
+    sc::Update(two, settings, StrategyCameraInput{}, 0.05f);
+    CHECK(std::fabs(two.distance - one.distance) < 1e-4f);
+    CHECK_MSG(std::fabs(one.distance - 10.0f) > 1.0f, "CONTROL: it is not there yet");
+
+    // Turn and tilt, by axis and by the mouse while rotating.
+    settings.zoomHalfLife = 0.0f;
+    StrategyCameraState turned = placed(settings);
+    StrategyCameraInput turn;
+    turn.turn = 1.0f;
+    sc::Update(turned, settings, turn, 0.25f);
+    CHECK(std::fabs(turned.yaw - -60.0f) < 1e-4f);
+    turn = {};
+    turn.mouseDelta = {100.0f, 50.0f};
+    sc::Update(turned, settings, turn, 0.25f);
+    CHECK_MSG(turned.yaw == -60.0f, "CONTROL: the mouse does nothing unless rotating");
+    turn.rotating = true;
+    sc::Update(turned, settings, turn, 0.25f);
+    CHECK(std::fabs(turned.yaw - -40.0f) < 1e-4f);
+    CHECK(std::fabs(turned.pitch - -60.0f) < 1e-4f);
+    turn.mouseDelta = {0.0f, -10000.0f};
+    sc::Update(turned, settings, turn, 0.25f);
+    CHECK(turned.pitch == settings.maxPitch);
+    turn = {};
+    turn.tilt = -1.0f;
+    sc::Update(turned, settings, turn, 10.0f);
+    CHECK(turned.pitch == settings.minPitch);
+}
+
+void testBoundsAndFocus() {
+    StrategyCameraSettings settings = plain();
+    settings.useBounds = true;
+    settings.boundsMin = {-4.0f, -2.0f};
+    settings.boundsMax = {4.0f, 6.0f};
+    StrategyCameraState state = placed(settings, {100.0f, 0.0f, -100.0f});
+    CHECK_MSG(state.focus == glm::vec3(4.0f, 0.0f, -2.0f), "placed outside, held on the edge");
+    StrategyCameraInput input;
+    input.pan = {-1.0f, -1.0f};
+    for (int i = 0; i < 100; ++i) sc::Update(state, settings, input, 0.1f);
+    CHECK(gap(state.focus, {-4.0f, 0.0f, 6.0f}) < 1e-5f);
+    CHECK(gap(state.focusGoal, {-4.0f, 0.0f, 6.0f}) < 1e-5f);
+    input = {};
+    input.drag = {50.0f, 3.0f, -50.0f};
+    sc::Update(state, settings, input, 0.1f);
+    CHECK_MSG(gap(state.focus, {4.0f, 0.0f, -2.0f}) < 1e-5f, "a drag is held too, and keeps the height");
+
+    CHECK(sc::Focus(state, settings, {1.0f, 2.0f, 3.0f}, true));
+    CHECK(state.focus == glm::vec3(1.0f, 2.0f, 3.0f) && state.distance == 20.0f && state.yaw == -90.0f);
+    const std::vector<glm::vec3> squad{{-2.0f, 0.0f, 0.0f}, {2.0f, 1.0f, 2.0f}, {0.0f, 0.0f, 4.0f}, {std::numeric_limits<float>::infinity(), 0.0f, 0.0f}};
+    CHECK(sc::Focus(state, settings, std::span<const glm::vec3>(squad), true));
+    CHECK_MSG(gap(state.focus, {0.0f, 0.5f, 2.0f}) < 1e-6f, "the middle of the finite points' bounds");
+    CHECK(!sc::Focus(state, settings, std::span<const glm::vec3>{}, true));
+    CHECK(!sc::Focus(state, settings, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, true));
+    CHECK(gap(state.focus, {0.0f, 0.5f, 2.0f}) < 1e-6f);
+    // Eased: the goal is there at once and the focus on its way.
+    settings.focusHalfLife = 0.1f;
+    CHECK(sc::Focus(state, settings, {4.0f, 0.5f, 2.0f}));
+    CHECK(state.focusGoal == glm::vec3(4.0f, 0.5f, 2.0f) && std::fabs(state.focus.x) < 1e-6f);
+    sc::Update(state, settings, StrategyCameraInput{}, 0.1f);
+    CHECK_MSG(std::fabs(state.focus.x - 2.0f) < 1e-4f, "half way after one half-life");
+    // Not following the ground, the height eases as x and z do.
+    CHECK(sc::Focus(state, settings, {4.0f, 10.5f, 2.0f}));
+    sc::Update(state, settings, StrategyCameraInput{}, 0.1f);
+    CHECK(std::fabs(state.focus.y - 5.5f) < 1e-4f);
+}
+
+void testTheDragKeepsTheGroundUnderThePointer() {
+    StrategyCameraSettings settings = plain();
+    settings.focusHalfLife = 0.5f;   // a drag is not eased: what was grabbed stays under the pointer the same frame
+    for (const auto projection : {CameraComponent::Projection::Perspective, CameraComponent::Projection::Orthographic}) {
+        CameraComponent glass = lens();
+        glass.projection = projection;
+        glass.orthoHeight = 20.0f;
+        StrategyCameraState state = placed(settings, {2.0f, 1.0f, 3.0f}, 25.0f);
+        state.yaw = 30.0f;
+        const glm::vec2 size(800.0f, 600.0f), before(250.0f, 420.0f), now(330.0f, 380.0f);
+        const CameraComponent camera = sc::Apply(glass, state, settings, false);
+        const glm::vec3 grabbed = seenAt(camera, before, size, 1.0f);
+        const auto offset = sc::DragOffset(camera, size, before, now, 1.0f);
+        CHECK(offset.has_value() && std::fabs(offset->y) == 0.0f && glm::length(*offset) > 0.5f);
+        if (!offset) continue;
+        StrategyCameraInput input;
+        input.drag = *offset;
+        sc::Update(state, settings, input, 1.0f / 60.0f);
+        const CameraComponent dragged = sc::Apply(glass, state, settings, false);
+        CHECK_MSG(gap(seenAt(dragged, now, size, 1.0f), grabbed) < 1e-3f, "what was grabbed is under the pointer");
+        StrategyCameraState backwards = placed(settings, {2.0f, 1.0f, 3.0f}, 25.0f);
+        backwards.yaw = 30.0f;
+        input.drag = -*offset;
+        sc::Update(backwards, settings, input, 1.0f / 60.0f);
+        CHECK_MSG(gap(seenAt(sc::Apply(glass, backwards, settings, false), now, size, 1.0f), grabbed) > 0.5f, "CONTROL: the offset the other way does not");
+    }
+    // A ray that does not come down meets no plane.
+    CameraComponent level = lens();
+    level.yaw = -90.0f;
+    level.pitch = 0.0f;
+    CameraRig3D::SetBasis(level);
+    CHECK(!sc::DragOffset(level, {800.0f, 600.0f}, {400.0f, 100.0f}, {400.0f, 120.0f}, 0.0f));
+    CHECK(!sc::DragOffset(level, {0.0f, 600.0f}, {0.0f, 100.0f}, {0.0f, 120.0f}, 0.0f));
+    level.position = {0.0f, 10.0f, 0.0f};
+    CHECK_MSG(!sc::DragOffset(level, {800.0f, 600.0f}, {400.0f, 305.0f}, {400.0f, 310.0f}, 0.0f), "a ray that barely comes down grabs nothing near");
+    CHECK(sc::DragOffset(level, {800.0f, 600.0f}, {400.0f, 500.0f}, {400.0f, 520.0f}, 0.0f).has_value());
+}
+
+void testGroundAndShake() {
+    StrategyCameraSettings settings = plain();
+    settings.followGround = true;
+    settings.groundHalfLife = 0.1f;
+    StrategyCameraState state = placed(settings, {0.0f, 0.0f, 0.0f});
+    sc::FollowGround(state, settings, 8.0f, 0.1f);
+    CHECK(state.focusGoal.y == 8.0f && std::fabs(state.focus.y - 4.0f) < 1e-4f);
+    sc::Update(state, settings, StrategyCameraInput{}, 0.1f);
+    CHECK_MSG(std::fabs(state.focus.y - 4.0f) < 1e-4f, "following the ground, the height has one half-life and Update leaves it");
+    sc::FollowGround(state, settings, std::numeric_limits<float>::quiet_NaN(), 0.1f);
+    CHECK(state.focusGoal.y == 8.0f);
+    settings.followGround = false;
+    sc::FollowGround(state, settings, 100.0f, 1.0f);
+    CHECK_MSG(state.focusGoal.y == 8.0f, "CONTROL: following off");
+
+    // Shake moves only the shaken pose, and wears off.
+    StrategyCameraState quiet = placed(settings);
+    const CameraComponent still = sc::Apply(lens(), quiet, settings);
+    sc::AddTrauma(quiet, 0.8f);
+    sc::AddTrauma(quiet, 0.8f);
+    CHECK(quiet.trauma == 1.0f);
+    sc::Update(quiet, settings, StrategyCameraInput{}, 0.02f);
+    CHECK(std::fabs(quiet.trauma - 0.97f) < 1e-5f);
+    const CameraComponent shaken = sc::Apply(lens(), quiet, settings);
+    const CameraComponent picking = sc::Apply(lens(), quiet, settings, false);
+    CHECK_MSG(picking.position == still.position, "the pick is not shaken");
+    const float moved = glm::length(shaken.position - still.position);
+    CHECK_MSG(moved > 1e-3f && moved < settings.shakeMaxOffset * std::sqrt(2.0f) + 1e-4f, "the drawn camera is, within its amplitude");
+    CHECK(shaken.front == still.front);
+    for (int i = 0; i < 100; ++i) sc::Update(quiet, settings, StrategyCameraInput{}, 0.02f);
+    CHECK(quiet.trauma == 0.0f);
+    CHECK(sc::Apply(lens(), quiet, settings).position == still.position);
+
+    // An orthographic height zooms with the distance it was taken over at.
+    CameraComponent ortho = lens();
+    ortho.projection = CameraComponent::Projection::Orthographic;
+    ortho.orthoHeight = 12.0f;
+    StrategyCameraState zoomed = placed(settings, glm::vec3(0.0f), 20.0f);
+    CHECK_MSG(sc::Apply(ortho, zoomed, settings).orthoHeight == 12.0f, "with none taken over, the lens's own");
+    zoomed.orthoHeight = 12.0f;
+    zoomed.orthoDistance = 20.0f;
+    zoomed.distance = 10.0f;
+    CHECK(std::fabs(sc::Apply(ortho, zoomed, settings).orthoHeight - 6.0f) < 1e-5f);
+}
+
 void runTests() {
     testHandWorkedHits();
     testAPickComingInAtTheFarEdge();
@@ -380,6 +685,13 @@ void runTests() {
     testGroundPoint();
     testHeightUnder();
     testGroundPanFollowsTheYaw();
+    testTheCameraLooksAtItsFocus();
+    testPanFollowsTheViewAndTheZoom();
+    testEdgeScroll();
+    testZoomAndTurn();
+    testBoundsAndFocus();
+    testTheDragKeepsTheGroundUnderThePointer();
+    testGroundAndShake();
 }
 
 }   // namespace
