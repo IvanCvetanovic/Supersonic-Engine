@@ -11,13 +11,13 @@
 
 namespace Supersonic {
 
-// What the screen is shown of a 2D camera rig (S16) and of a first-person camera's feel (HP10, core/CameraFeel.hpp): the
+// What the screen is shown of a 2D camera rig (S16), of the shake of the 3D rig driving a camera (HU18) and of a first-person camera's feel (HP10, core/CameraFeel.hpp): the
 // camera copy the renderer draws and the parallax shift it draws the layers under. PRESENTATION ONLY. Nothing here writes
 // CameraComponent or anything a tick reads, nothing is in the state hash or a recording, and a camera with neither a
 // CameraFollowComponent nor a CameraFeelComponent is drawn as it is.
 //
 // The copy is made once per frame where SupersonicApp picks the render camera, from the interpolated pose the frame
-// computed, in this order: FIT (an orthographic height that makes the picture whole pixels, or shows the whole design area),
+// computed (a camera a 3D rig drives takes its shake at the SHAKE step), in this order: FIT (an orthographic height that makes the picture whole pixels, or shows the whole design area),
 // SHAKE (the tick's trauma, along the camera's own right and up), the first-person FEEL (bob, field of view kick, a turning
 // shake) and SNAP (the position rounded to a whole target pixel).
 namespace CameraPresentation {
@@ -30,7 +30,7 @@ namespace CameraPresentation {
 CameraComponent Make(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,
                      uint32_t targetWidth, uint32_t targetHeight);
 
-// The camera a pointer ray goes through (Raycast::ScreenPointToRay): what Make draws, without the shake unless the rig's
+// The camera a pointer ray goes through (Raycast::ScreenPointToRay): what Make draws, without a rig's shake unless that rig's
 // `shakeAffectsPicking` is set, and never with the first-person feel's shake (its bob and kick are in it). The fit and the snap are in it, because they are what the picture is: a ray through a camera
 // the picture was not drawn with lands somewhere else.
 CameraComponent PickingCamera(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,

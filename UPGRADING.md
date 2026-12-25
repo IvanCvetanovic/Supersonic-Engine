@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### 3D camera rigs shake the picture (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only when `CameraRig3DSystem::AddTrauma` has given a rig trauma.
+**Changed:** `CameraPresentation` offsets the drawn camera of a camera a 3D rig is driving by `CameraFollow::ShakeOffset` of the rig's trauma, seed, `shakeMaxOffset` and `shakeFrequency`, exactly as S16's 2D rig does; the camera component, the tick and the hash are not touched. A pointer ray (`PickingCamera`) leaves it out unless the rig's `shakeAffectsPicking`. The 2D rig's shake is computed by the same shared step.
+**Affects:** nothing that does not add trauma to a 3D rig.
+**To do:** nothing.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** `ShakeMaxOffset` 0.
+**Verified:** `test_camerarig3d` (the offset, the camera unchanged, the ray, and a rig that is not live), `test_camera2d`, `test_camerarig`.
+
 ### 3D camera rigs: the camera is pulled in by the world (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only for a world with a follow, orbit or RTS rig that wins its camera and has `collision` on.

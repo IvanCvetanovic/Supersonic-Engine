@@ -5,6 +5,8 @@
 
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
+#include "core/CameraFollow.hpp"
+#include "core/CameraPresentation.hpp"
 #include "core/Activation.hpp"
 #include "core/Application.hpp"
 #include "core/Components.hpp"
@@ -19,6 +21,7 @@
 #include "core/PlayerAim.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SceneSwitch.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/SplineComponents.hpp"
 #include "core/SplineComponents.hpp"
@@ -1266,6 +1269,40 @@ void testWhichModesPushIn() {
     CHECK_MSG(gap(w.cam().position, {0, 1, 0}) < 1e-5f, "first person has no boom");
 }
 
+// ---- shake: in the picture, not in the camera --------------------------------------------------------------------------------------
+
+void testShakeIsPresentationOnly() {
+    World w;
+    const entt::entity rig = w.rig("Rig");
+    CameraRig3DComponent& r = w.get(rig);
+    r.shakeMaxOffset = 0.5f;
+    r.shakeFrequency = 11.0f;
+    r.shakeSeed = 7;
+    r.traumaDecay = 0.0f;
+    auto& clock = w.registry.ctx().emplace<SimulationClock>();
+    clock.tick = 41;
+    clock.alpha = 0.25f;
+    w.tick();
+    CHECK(CameraRig3DSystem::AddTrauma(w.registry, w.camera, 1.0f));
+    const CameraComponent kept = w.cam();
+    const CameraComponent drawn = CameraPresentation::Make(w.registry, w.camera, w.cam(), 1280, 720);
+    checkSameCamera(w.cam(), kept);   // the camera itself is never written
+    const double t = (41.0 - 1.0 + 0.25) * static_cast<double>(clock.fixedDelta);
+    const glm::vec2 offset = CameraFollow::ShakeOffset(7, 1.0f, 0.5f, 11.0f, t);
+    CHECK(std::fabs(offset.x) + std::fabs(offset.y) > 0.01f);
+    CHECK_MSG(gap(drawn.position, kept.position + kept.right * offset.x + kept.up * offset.y) < 1e-6f, "moved by ShakeOffset along the camera's right and up");
+    CHECK(sameBits(drawn.front, kept.front));
+    checkSameCamera(CameraPresentation::PickingCamera(w.registry, w.camera, w.cam(), 1280, 720), kept);
+    w.get(rig).shakeAffectsPicking = true;
+    CHECK_MSG(sameBits(CameraPresentation::PickingCamera(w.registry, w.camera, w.cam(), 1280, 720).position, drawn.position), "CONTROL: asked to, the ray shakes too");
+    w.get(rig).state.trauma = 0.0f;
+    checkSameCamera(CameraPresentation::Make(w.registry, w.camera, w.cam(), 1280, 720), kept);
+    // CONTROL: a rig that is not driving the camera shakes nothing.
+    w.get(rig).state.trauma = 1.0f;
+    w.get(rig).state.live = false;
+    checkSameCamera(CameraPresentation::Make(w.registry, w.camera, w.cam(), 1280, 720), kept);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1296,6 +1333,7 @@ void runTests() {
     testAWallPullsTheCameraIn();
     testWhatPushesTheCameraAndWhatDoesNot();
     testWhichModesPushIn();
+    testShakeIsPresentationOnly();
 }
 
 }   // namespace
