@@ -41,3 +41,6 @@ __pycache__/
 
 # Crowds tools/make_lod_fixture.py --crowd writes to time levels of detail on a real GPU (HK3).
 /lod_crowd_out/
+
+# Skinned crowds tools/make_crowd_rig.py --crowd writes to time the joint palette on a real GPU (HK1).
+/skin_crowd_out/

@@ -38,5 +38,5 @@ The same rows are in the [local testing queue](../../2026-12-05-local-testing-qu
 1. MSVC build with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release`: zero warnings, 0 failures.
 2. `skin_bench` once on each laptop: the palette checksum is `5b74c16511d4e226` (a difference is a finding about floating point, not a value to move); record the milliseconds.
 3. `tools/check.sh fixtures` on each GPU (record a baseline first): `skin_crowd` shows 13 bent towers, and its flip three of them straight.
-4. `--gpu-timers` on a 400-unit and a 1,000-unit crowd before and after this card: record palette upload, Scene and Shadow milliseconds.
+4. `--gpu-timers` on a 400-unit and a 1,000-unit crowd before and after this card (`python3 tools/make_crowd_rig.py --crowd 400`, then `--crowd 1000`, writes them): record palette upload, Scene and Shadow milliseconds.
 5. A person looks at a crowd of 400 units that stood frozen before: every unit moves.
