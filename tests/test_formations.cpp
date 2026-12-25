@@ -8,6 +8,7 @@
 #include "core/Activation.hpp"
 #include "core/Application.hpp"
 #include "core/Commands.hpp"
+#include "core/CrowdAvoidance.hpp"
 #include "core/Components.hpp"
 #include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
@@ -1325,6 +1326,48 @@ void testALongRunIsTheSameRun() {
     CHECK_MSG(slowed.states.size() == 50 && slowed.states[24] == once.states[24] && slowed.states[25] != once.states[25], "units a hundredth slower are not seen by the comparison");
 }
 
+// Two formations that change places walk through each other; with a crowd (HS6) they go round each other and still end in their slots.
+void testTwoFormationsWithACrowd() {
+    for (const bool crowded : {true, false}) {
+        Ground ground(40, 40, false);
+        CrowdStore crowd;
+        if (crowded) ground.world.crowd = &crowd;
+        entt::registry registry;
+        std::vector<entt::entity> south;
+        std::vector<entt::entity> north;
+        for (int i = 0; i < 6; ++i) south.push_back(makeUnit(registry, 18.0f + 1.5f * static_cast<float>(i % 3), 8.0f - 1.5f * static_cast<float>(i / 3)));
+        for (int i = 0; i < 6; ++i) north.push_back(makeUnit(registry, 18.0f + 1.5f * static_cast<float>(i % 3), 28.0f + 1.5f * static_cast<float>(i / 3), 2.0f * kQuarterTurn));
+        std::vector<entt::entity> units = south;
+        units.insert(units.end(), north.begin(), north.end());
+        FormationStore store;
+        const uint32_t a = store.Form(registry, south, shaped(FormationShape::Box, 1.5f, 3));
+        const uint32_t b = store.Form(registry, north, shaped(FormationShape::Box, 1.5f, 3));
+        store.Update(registry, ground.world, kTick);
+        CHECK(store.Move(a, {19.5f, 0.0f, 30.5f}));
+        CHECK(store.Move(b, {19.5f, 0.0f, 8.5f}));
+        float closest = 1.0e9f;
+        bool arrived = false;
+        for (int i = 0; i < 2400 && !arrived; ++i) {
+            step(registry, store, ground.world);
+            for (const entt::entity x : south) {
+                for (const entt::entity y : north) closest = std::min(closest, glm::length(planeOf(registry, x) - planeOf(registry, y)));
+            }
+            arrived = store.Find(a)->status == FormationStatus::Arrived && store.Find(b)->status == FormationStatus::Arrived;
+        }
+        if (!crowded) {
+            // The control of the measure: without the crowd they do run through each other.
+            CHECK_MSG(closest < 0.4f, "the two groups never met: " + std::to_string(closest));
+            continue;
+        }
+        CHECK_MSG(arrived, "formations with a crowd never arrived");
+        CHECK_MSG(closest > 0.75f, "a unit of each came within " + std::to_string(closest) + " m, their radius is 0.4");
+        for (const entt::entity unit : units) {
+            const uint32_t group = store.GroupOf(idOf(registry, unit));
+            CHECK(glm::length(planeOf(registry, unit) - slotPosition(store, registry, group, unit)) <= 0.3f);
+        }
+    }
+}
+
 } // namespace
 
 static void runTests() {
@@ -1361,6 +1404,7 @@ static void runTests() {
     testTheStateHashHoldsTheFormations();
     testACheckpointResumesTheFormations();
     testALongRunIsTheSameRun();
+    testTwoFormationsWithACrowd();
 }
 
-TEST_MAIN("test_formations", 1)
+TEST_MAIN("test_formations", 3900)
