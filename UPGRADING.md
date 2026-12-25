@@ -100,7 +100,7 @@ To do:      Nothing. A game that already has its own types named `Supersonic::Co
 Fallout:    none. No pinned value, golden or recording moves: the hash gains terms only for an entity with one of the new components.
 Migrator:   none.
 Switch:     none needed.
-Verified:   `test_orders`, `test_assetwatcher`, `test_checkpoint`, `test_statebreakdown`, `test_navagent` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
+Verified:   `test_orders` (a match of eight units in lockstep over a lossy loopback network equal to one lone host, recorded and replayed through `RunHeadless` and from its command log, with a pinned hash), `test_assetwatcher`, `test_checkpoint`, `test_statebreakdown`, `test_navagent` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
 
 ### A unit that a path follower moves is no longer moved by NavAgentSystem as well    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only an entity with both a `PathFollowerComponent` that has a path and a `NavAgentComponent`; no scene in the repository has one)
