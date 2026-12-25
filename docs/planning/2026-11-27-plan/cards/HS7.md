@@ -145,4 +145,7 @@ Found by review after the closing commit, each written as a test first and seen 
   with the aim point. `kFormationPin` 657677819654489692 to 1281429488758248297.
 - **A member that cannot walk.** A child, a dynamic body or a unit a path follower moves could be a member, set the pace and keep the group `Moving` for
   ever. `NavAgentSystem::CanWalk` now says which members the leader's place and pace come from and which are waited for; they stay members.
+- **A middle nothing leads to.** Members standing round a walled yard put the leader inside it, and the group went `Stuck` although every member could
+  walk to the goal. Where no member walks straight to the middle and no route leads there from the nearest, the leader starts on that member. No pinned
+  value moves.
 

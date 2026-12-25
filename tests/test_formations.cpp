@@ -777,6 +777,29 @@ void testAMemberThatCannotWalkIsNotWaitedFor() {
     }
 }
 
+// A group standing round a walled yard has its middle inside it. The leader is not put where no member can go: the group marches.
+void testTheLeaderIsNotPutInAWalledYard() {
+    for (const bool flows : {false, true}) {
+        Ground ground(60, 60, flows);
+        for (uint32_t i = 18; i <= 24; ++i) {
+            ground.wall(i, 18);
+            ground.wall(i, 24);
+            ground.wall(18, i);
+            ground.wall(24, i);
+        }
+        entt::registry registry;
+        const std::vector<entt::entity> units = {makeUnit(registry, 16.5f, 21.5f), makeUnit(registry, 26.5f, 21.5f), makeUnit(registry, 21.5f, 16.5f),
+                                                 makeUnit(registry, 21.5f, 26.5f)};
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 1.0f));
+        CHECK(store.Move(group, {45.5f, 0.0f, 21.5f}));
+        for (int i = 0; i < 60 * 40; ++i) step(registry, store, ground.world);
+        const std::string name = flows ? "flow field" : "path";
+        CHECK_MSG(store.Find(group)->status == FormationStatus::Arrived, name);
+        for (const entt::entity unit : units) CHECK_MSG(glm::length(planeOf(registry, unit) - glm::vec2(45.5f, 21.5f)) < 4.0f, name);
+    }
+}
+
 // Two slots that a wall pushes into one cell: their members share the place and crowd round it, so the one further off than its arrive radius is not
 // sent in again, and the group says it has arrived.
 void testMembersSharingAPlaceSettle() {
@@ -1652,6 +1675,7 @@ static void runTests() {
     testASlotInAThinWallStaysOnItsSide();
     testAHeavyMembersPathIsNotSearchedEveryTick();
     testAMemberThatCannotWalkIsNotWaitedFor();
+    testTheLeaderIsNotPutInAWalledYard();
     testMembersSharingAPlaceSettle();
     testAGoalNothingReachesIsStuck();
     testAWallBuiltOnTheLeadersPathIsFoundOut();

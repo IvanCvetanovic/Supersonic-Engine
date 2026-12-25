@@ -271,6 +271,31 @@ bool routeHolds(const Formation& formation, const NavBounds& bounds, const NavCo
     return true;
 }
 
+// A route over `walls`, the grid's own map or a size class's.
+NavRoute routeOver(const NavAgentWorld& world, const NavCostMap& walls, const glm::vec2& from, const glm::vec2& to) {
+    const glm::vec3 start = inWorld(world.bounds, from);
+    const glm::vec3 goal = inWorld(world.bounds, to);
+    return &walls == &world.grid->CostMap() ? NavSystem::FindRoute(*world.grid, world.bounds, start, goal)
+                                            : NavSystem::FindRoute(NavGrid(walls), world.bounds, start, goal);
+}
+
+// Where a group's leader is put: the middle of the members at `at`, unless no way leads there from the nearest of them (a walled yard they stand
+// round, or a building in their midst), when it is put on that member.
+glm::vec2 leaderPlace(const NavAgentWorld& world, const NavCostMap* walls, const std::vector<glm::vec2>& at) {
+    glm::vec2 middle(0.0f);
+    for (const glm::vec2& point : at) middle += point;
+    middle /= static_cast<float>(at.size());
+    if (walls == nullptr) return middle;
+    for (const glm::vec2& point : at) {
+        if (NavAgentSystem::Walkable(world.bounds, *walls, point, middle)) return middle;
+    }
+    const glm::vec2 nearest = *std::min_element(at.begin(), at.end(), [&middle](const glm::vec2& a, const glm::vec2& b) {
+        return lengthOf(a - middle) < lengthOf(b - middle);
+    });
+    glm::vec2 out = middle;   // where it comes to once it has walked out of a wall it is put in
+    return openPlace(world.bounds, *walls, out) && routeOver(world, *walls, nearest, out).found ? middle : nearest;
+}
+
 // The way along the leader's own path (a world without flow fields): searched among the cells its units fit, again only when a wall has come onto
 // it, a corner passed when the next one can be walked to.
 Way alongRoute(Formation& formation, const NavAgentWorld& world, const NavCostMap& walls, const glm::vec2& end, float step) {
@@ -279,9 +304,7 @@ Way alongRoute(Formation& formation, const NavAgentWorld& world, const NavCostMa
     if (!routeHolds(formation, world.bounds, walls, end)) {
         formation.route.clear();
         formation.cursor = 0;
-        const glm::vec3 from = inWorld(world.bounds, formation.leader);
-        NavRoute found = &walls == &world.grid->CostMap() ? NavSystem::FindRoute(*world.grid, world.bounds, from, inWorld(world.bounds, end))
-                                                          : NavSystem::FindRoute(NavGrid(walls), world.bounds, from, inWorld(world.bounds, end));
+        NavRoute found = routeOver(world, walls, formation.leader, end);
         if (!found.found) {
             way.stuck = true;
             return way;
@@ -734,16 +757,17 @@ void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world
         std::copy_if(entities.begin(), entities.end(), std::back_inserter(walkers),
                      [&](entt::entity entity) { return NavAgentSystem::CanWalk(registry, entity); });
 
+        const Pace pace = paceOf(registry, walkers, m_settings);
         if (!formation.placed) {
-            const std::vector<entt::entity>& placing = walkers.empty() ? entities : walkers;
-            glm::vec2 middle(0.0f);
-            for (const entt::entity entity : placing) middle += planar(plane, registry.get<TransformComponent>(entity).position);
-            formation.leader = middle / static_cast<float>(placing.size());
+            std::vector<glm::vec2> placing;
+            for (const entt::entity entity : walkers.empty() ? entities : walkers) {
+                placing.push_back(planar(plane, registry.get<TransformComponent>(entity).position));
+            }
+            formation.leader = leaderPlace(world, wallsFor(world, pace.sizeClass), placing);
             formation.heading = facingOf(registry, entities.front(), plane);
             formation.placed = true;
             formation.reassign = true;
         }
-        const Pace pace = paceOf(registry, walkers, m_settings);
         const glm::vec2 velocity = moveLeader(formation, world, pace, m_settings, tick, dt);
         const float kept = formation.heading.x * formation.assignedHeading.x + formation.heading.y * formation.assignedHeading.y;
         if (formation.reassign || kept < DetMath::cos(std::max(0.0f, m_settings.reassignAngle))) {
