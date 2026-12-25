@@ -19,6 +19,8 @@
 // Nothing here does anything for a registry with no HitboxSetComponent.
 namespace Supersonic {
 
+struct Skeleton;
+
 // The most zones a scene file may give one entity; what is past it is dropped with a warning.
 inline constexpr std::size_t kMaxHitboxes = 256;
 
@@ -144,6 +146,11 @@ public:
                                      const QueryFilter& filter = {});
     static void RaycastHitboxesAll(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                                    const QueryFilter& filter, std::vector<HitboxHit>& out);
+
+    // One capsule per bone of a skeleton, from each parent joint to its child in the bind pose, bound to the parent: radius a fifth of the
+    // bone's length, group 0, multiplier 1. A bone of no length, or from a joint a zone could not name, gets none. A head is a leaf joint and
+    // gets none either.
+    static std::vector<Hitbox> GenerateFromSkeleton(const Skeleton& skeleton);
 
     // Takes this tick's zones into the history. The tick calls it in its `commands` step, after the scripts and what they spawned or
     // destroyed. Emptied first when the world was replaced (SceneGeneration) or the tick did not move forward (a rewind). A registry that

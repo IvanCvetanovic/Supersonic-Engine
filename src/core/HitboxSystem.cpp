@@ -8,6 +8,8 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/ColliderGeometry.hpp"
 #include "core/Components.hpp"
+#include "core/DetMath.hpp"
+#include "core/Skeleton.hpp"
 #include "core/EntityIds.hpp"
 #include "core/RayGeometry.hpp"
 #include "core/SimAnimator.hpp"
@@ -250,6 +252,33 @@ void HitboxSystem::Record(entt::registry& registry, std::uint64_t tick) {
 const HitboxHistory* HitboxSystem::History(const entt::registry& registry) {
     const HitboxHistory* history = registry.ctx().find<const HitboxHistory>();
     return history != nullptr && history->m_generation == generationOf(registry) ? history : nullptr;
+}
+
+std::vector<Hitbox> HitboxSystem::GenerateFromSkeleton(const Skeleton& skeleton) {
+    std::vector<Hitbox> boxes;
+    for (const Joint& child : skeleton.joints) {
+        if (child.parent < 0 || static_cast<std::size_t>(child.parent) >= skeleton.joints.size() || boxes.size() >= kMaxHitboxes) continue;
+        const Joint& parent = skeleton.joints[static_cast<std::size_t>(child.parent)];
+        // A zone names its joint: a parent without a name, or whose name means an earlier joint, cannot be named.
+        if (SocketSystem::FindJoint(skeleton, parent.name) != child.parent) continue;
+        // Where the child is in the parent's joint space, in the bind pose: the space a zone's offset is in.
+        const glm::vec3 to(parent.inverseBind * glm::inverse(child.inverseBind)[3]);
+        const float length = glm::length(to);
+        if (!(finite(length) && length > 1.0e-5f)) continue;
+        const glm::vec3 along = to / length;
+
+        Hitbox box;
+        box.joint = parent.name;
+        box.shape = HitboxShape::Capsule;
+        box.offset = to * 0.5f;
+        // The turn that carries a capsule's +Y to the bone: Rx(a) * Rz(c) applied to (0, 1, 0) is (-sin c, cos a cos c, sin a cos c).
+        box.rotation.z = DetMath::asin(std::clamp(-along.x, -1.0f, 1.0f));
+        box.rotation.x = DetMath::atan2(along.z, along.y);
+        box.radius = 0.2f * length;
+        box.height = length + 2.0f * box.radius;
+        boxes.push_back(std::move(box));
+    }
+    return boxes;
 }
 
 } // namespace Supersonic

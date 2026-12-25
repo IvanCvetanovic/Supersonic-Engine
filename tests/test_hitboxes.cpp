@@ -31,6 +31,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -755,6 +756,59 @@ void testTheSwitchIsWrittenOnlyWhenSet() {
     CHECK(read != nullptr && read->hitHitboxes);
 }
 
+// ---- generated from a skeleton ---------------------------------------------------------------------------------------------------------
+
+// A joint whose bind pose is at `position`, turned `turn` degrees about Z, in the mesh's space.
+Joint bound(const std::string& name, int parent, const glm::vec3& position, float turn) {
+    Joint joint;
+    joint.name = name;
+    joint.parent = parent;
+    joint.inverseBind = glm::inverse(glm::translate(glm::mat4(1.0f), position) * glm::rotate(glm::mat4(1.0f), glm::radians(turn), glm::vec3(0.0f, 0.0f, 1.0f)));
+    return joint;
+}
+
+void testCapsulesGeneratedFromASkeleton() {
+    const std::vector<Hitbox> chainMade = HitboxSystem::GenerateFromSkeleton(chain());
+    CHECK_EQ(chainMade.size(), std::size_t{2});
+    if (chainMade.size() == 2) {
+        CHECK(chainMade[0].joint == "j0" && chainMade[1].joint == "j1");
+        for (const Hitbox& box : chainMade) {
+            CHECK(box.shape == HitboxShape::Capsule && box.group == 0 && bits(box.damage) == bits(1.0f));
+            CHECK(std::abs(box.radius - 0.2f) < 1e-5f && std::abs(box.height - 1.4f) < 1e-5f && near3(box.offset, glm::vec3(0.0f, 0.5f, 0.0f)) &&
+                  near3(box.rotation, glm::vec3(0.0f)));
+        }
+    }
+
+    // Bones every way, from a parent whose bind pose is turned: each capsule's ends are the two joints' bind positions.
+    const std::vector<glm::vec3> at{glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, -1.0f, 0.0f), glm::vec3(2.0f, 1.0f, -1.5f), glm::vec3(1.0f, 0.5f, 2.0f)};
+    Skeleton bent;
+    bent.joints = {bound("root", -1, at[0], 0.0f), bound("hip", 0, at[1], 90.0f), bound("down", 1, at[2], -30.0f), bound("away", 1, at[3], 0.0f),
+                   bound("back", 1, at[4], 45.0f)};
+    const std::vector<Hitbox> made = HitboxSystem::GenerateFromSkeleton(bent);
+    CHECK_EQ(made.size(), std::size_t{4});
+    Rig rig;
+    rig.library->Insert("rig:bent", bent, {});
+    const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), made);
+    rig.registry.get<MeshComponent>(hero).filePath = "rig:bent";
+    const std::vector<HitShape> shapes = rig.shapes();
+    CHECK_EQ(shapes.size(), made.size());
+    const std::pair<std::size_t, std::size_t> bones[] = {{0, 1}, {1, 2}, {1, 3}, {1, 4}};
+    for (std::size_t i = 0; i < shapes.size() && i < 4; ++i) {
+        const glm::vec3 a = at[bones[i].first];
+        const glm::vec3 b = at[bones[i].second];
+        const bool ends = (near3(shapes[i].endA, a) && near3(shapes[i].endB, b)) || (near3(shapes[i].endA, b) && near3(shapes[i].endB, a));
+        CHECK_MSG(ends, "bone " + std::to_string(i) + ": " + text3(shapes[i].endA) + " " + text3(shapes[i].endB));
+        CHECK_MSG(std::abs(shapes[i].radius - 0.2f * glm::length(b - a)) < 1e-5f, "radius of bone " + std::to_string(i));
+    }
+
+    // No capsule for a bone of no length, or from a joint a zone cannot name.
+    Skeleton odd;
+    odd.joints = {bound("", -1, glm::vec3(0.0f), 0.0f), bound("child", 0, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f), bound("same", 1, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f),
+                  bound("child", -1, glm::vec3(5.0f, 0.0f, 0.0f), 0.0f), bound("twin", 3, glm::vec3(5.0f, 1.0f, 0.0f), 0.0f)};
+    CHECK_MSG(HitboxSystem::GenerateFromSkeleton(odd).empty(), "nameless, zero length, and a name that means an earlier joint");
+    CHECK(HitboxSystem::GenerateFromSkeleton(Skeleton{}).empty());
+}
+
 // ---- the run ----------------------------------------------------------------------------------------------------------------------------
 
 void restProcess() {
@@ -825,6 +879,7 @@ void runTests() {
     testZonesAreTargetsAsColliderAre();
     testWhoseColliderAZonedCharacterKeeps();
     testTheSwitchIsWrittenOnlyWhenSet();
+    testCapsulesGeneratedFromASkeleton();
 }
 
 TEST_MAIN("test_hitboxes", 1)

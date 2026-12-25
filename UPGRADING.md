@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Capsules generated from a skeleton: `HitboxSystem::GenerateFromSkeleton` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (a new function)
+Changed:    One capsule per bone of a rig, from parent to child joint in the bind pose, bound to the parent: radius a fifth of the bone's length, group 0, multiplier 1. A leaf joint (a head, usually) gets none.
+Affects:    No game.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_hitboxes`.
+
 ### A projectile can meet a character's hit zones: `ProjectileComponent::hitHitboxes` (HP7)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new members of `ProjectileComponent` and `ProjectileHit`; `ProjectileSystem.hpp` includes `HitboxSystem.hpp`) and Data (a new optional key); Behaviour only for a projectile with the flag
 Changed:    `ProjectileComponent::hitHitboxes` (default false, scene key `"HitHitboxes": true` of the Projectile object, written only when set). A projectile that has it is swept against every `HitboxSetComponent` zone its `layerMask` sees, posed once per tick (this tick's transforms, the last tick's pose); a character with such a zone is hit through its zones only, its own collider left out. The nearest of zones and colliders wins, ties by stable id; owner, self and what was passed are refused as for colliders, and a pierced character is passed whole. `ProjectileHit` gains `hitbox` (`kNoHitbox` for a collider), `group` (0) and `damage` (1).
