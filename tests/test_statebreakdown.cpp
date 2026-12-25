@@ -954,6 +954,17 @@ void testADamagedDumpIsRefused() {
         refused(joinedLines(gone), "add up", "a dump missing a contributor's write");
     }
     {
+        // A term's field is in no entity's chain: only the total can say it was changed.
+        std::vector<std::string> bad = lines;
+        const size_t gravity = lineWith(" physics.gravity.y f32 ");
+        CHECK(gravity != 0);
+        const size_t at = bad[gravity].find(" m ");
+        CHECK(at != std::string::npos);
+        if (at == std::string::npos) return;
+        bad[gravity].replace(at + 3, 2, bad[gravity].compare(at + 3, 2, "00") == 0 ? "01" : "00");
+        refused(joinedLines(bad), "total", "a term's field changed");
+    }
+    {
         std::vector<std::string> bad = lines;
         const size_t hex = bad[position].find(" m ");
         CHECK(hex != std::string::npos);
@@ -1001,6 +1012,23 @@ StateHash::HashRing recordRow(const StateHash::HashRing::Config& config, uint64_
         stepRow(registry, tick, at, what);
     }
     return ring;
+}
+
+// A term of the world that one side has and the other does not is named, whichever side it is on.
+void testATermOnOneSideOnly() {
+    StateHash::ClearContributors();
+    entt::registry with;
+    buildRow(with, 3);
+    entt::registry without;
+    buildRow(without, 3);
+    without.ctx().erase<PhysicsSettings>();
+    const StateHash::StateBreakdown a = StateHash::Breakdown(with);
+    const StateHash::StateBreakdown b = StateHash::Breakdown(without);
+    const StateHash::Divergence first = StateHash::FirstDivergence(a, b);
+    CHECK(first.kind == StateHash::Divergence::Kind::World && first.term == "physics" && first.onlyIn == 1);
+    const StateHash::Divergence second = StateHash::FirstDivergence(b, a);
+    CHECK(second.kind == StateHash::Divergence::Kind::World && second.term == "physics" && second.onlyIn == 2);
+    CHECK(StateHash::DescribeDivergence(b, a).find("only in the second") != std::string::npos);
 }
 
 void testATickOfHashes() {
@@ -1074,6 +1102,23 @@ void testTheRingFindsTheFirstDifferingTick() {
     const std::optional<StateHash::RingDivergence> named = StateHash::FirstDivergence(recordRow(config, 12, 1000, 0), recordRow(config, 12, 7, 0));
     CHECK(named.has_value() && named->entities == std::vector<std::string>{"id:6"});
     CHECK(named.has_value() && StateHash::DescribeDivergence(*named).find("id:6") != std::string::npos);
+}
+
+// The lists a tick holds are compared themselves, not only the total they were summed into (rings read from two files).
+void testTheRingComparesTheChunks() {
+    const auto ringWith = [](uint64_t chunkHash) {
+        StateHash::TickHashes tick;
+        tick.tick = 5;
+        tick.total = 1;
+        tick.chunkSize = 64;
+        tick.chunks.push_back(StateHash::ChunkHash{true, 0, 1, chunkHash});
+        StateHash::HashRing ring;
+        ring.Push(tick);
+        return ring;
+    };
+    CHECK(!StateHash::FirstDivergence(ringWith(2), ringWith(2)).has_value());
+    const std::optional<StateHash::RingDivergence> found = StateHash::FirstDivergence(ringWith(2), ringWith(3));
+    CHECK(found.has_value() && found->tick == 5 && found->chunks == std::vector<std::string>{"id:0..63"});
 }
 
 void testTheRingIsBounded() {
@@ -1314,6 +1359,25 @@ void testTwoRunsDumpTheirSides() {
 
 void testTheDumpAtATick() {
     StateHash::ClearContributors();
+    // A tick that was asked for is the one written, in a run that also diverges: before the divergence is found and after it.
+    {
+        const std::string recording = scratch("ticked.replay").string();
+        {
+            entt::registry registry;
+            RecordingSession session;
+            CHECK(runSession(session, registry, {"", recording}, 1000));
+        }
+        for (const uint64_t asked : {uint64_t{40}, uint64_t{70}}) {
+            entt::registry registry;
+            RecordingSession session;
+            const std::filesystem::path file = scratch("diverging.dump");
+            session.SetStateDump(file.string(), asked);
+            CHECK(runSession(session, registry, {recording, ""}, 30));
+            CHECK(session.Diverged() && session.DivergedAtTick() == 60);
+            const std::optional<StateHash::StateBreakdown> parsed = StateHash::ParseDump(readWhole(file));
+            CHECK_MSG(parsed.has_value() && parsed->tick == asked, "the state of tick " + std::to_string(asked));
+        }
+    }
     // The last tick of a run, which Step never reaches, is written by Finish; a plain run dumps too.
     {
         entt::registry registry;
@@ -1362,8 +1426,10 @@ void runTests() {
     testAReplayThatDivergesCallsTheHook();
     testTwoRunsDumpTheirSides();
     testTheDumpAtATick();
+    testATermOnOneSideOnly();
+    testTheRingComparesTheChunks();
 }
 
 } // namespace
 
-TEST_MAIN("test_statebreakdown", 8)
+TEST_MAIN("test_statebreakdown", 1400)
