@@ -121,6 +121,8 @@ def spring_step(x, v, omega, dt):
     temp = fmul(fadd(v, fmul(omega, x)), dt)
     nv = fmul(fsub(v, fmul(omega, temp)), e)
     nx = fmul(fadd(x, temp), e)
+    if not (math.isfinite(nx) and math.isfinite(nv)):
+        return 0.0, 0.0
     if abs(nx) < f32(1e-6) and abs(nv) < f32(1e-5):
         return 0.0, 0.0
     return nx, nv

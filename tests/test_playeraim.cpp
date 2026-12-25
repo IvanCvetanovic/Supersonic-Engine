@@ -337,6 +337,14 @@ static void testTheSpringFollowsTheClosedForm() {
     PlayerAim::SpringStep(x1, v1, 0.0f, 0.5f);
     CHECK_NEAR(x1, 1.5f);
     CHECK(v1 == 2.0f);
+    // A spring past what a float can carry is at rest, and no number that is not one is left in a world that is hashed and saved.
+    for (const float stiff : {1.0e25f, std::numeric_limits<float>::max()}) {
+        for (const float from : {0.1f, -0.1f, 0.0f}) {
+            float x = from, v = 1.0f;
+            PlayerAim::SpringStep(x, v, stiff, 1.0f / 60.0f);
+            CHECK_MSG(x == 0.0f && v == 0.0f, "omega " + std::to_string(stiff) + " from " + std::to_string(from) + ": " + std::to_string(x) + " " + std::to_string(v));
+        }
+    }
     float rest = 0.3f, restVelocity = 0.0f;
     for (int n = 0; n < 200; ++n) PlayerAim::SpringStep(rest, restVelocity, 12.0f, 1.0f / 60.0f);
     CHECK_MSG(rest == 0.0f && restVelocity == 0.0f, "a settled spring is exactly zero, got " + std::to_string(rest));

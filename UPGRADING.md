@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A recoil spring too stiff for a float is at rest, not a NaN (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a `RecoilComponent` with a recovery of about 1e25 or more)
+Changed:    `PlayerAim::SpringStep` overflowed to -inf and multiplied it by a decay of zero, so the recoil velocity became a NaN that stayed in hashed state, and a Runtime save then refused the world. A step that is not finite now leaves the spring at rest (0, 0).
+Affects:    Only such values.
+To do:      Nothing.
+Fallout:    none: no hash, recording, golden or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim`, `tools/aim_ref.py --check` on GCC 13.3.
+
 ### A mesh collider keeps the fronts of a mirrored glTF node (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a `MeshCollider` over a glTF file with a node of negative scale)
 Changed:    Baking a mirroring node transform turns the triangles' winding over, so the collider's one-sided faces pointed inward and bodies fell through that part of the level. The collider now winds them back. The drawn mesh is as it was (with back-face culling a mirrored node is still drawn inside out).

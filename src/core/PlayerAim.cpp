@@ -55,6 +55,13 @@ void SpringStep(float& value, float& velocity, float omega, float dt) {
     const float temp = (velocity + omega * value) * dt;
     const float nextVelocity = (velocity - omega * temp) * decay;
     const float nextValue = (value + temp) * decay;
+    // A spring too stiff for a float (an omega of a scene file or a script, large past any use) overflows before the decay of zero takes it, and
+    // -inf times zero is a NaN that would stay in hashed state. Such a spring is at rest.
+    if (!std::isfinite(nextValue) || !std::isfinite(nextVelocity)) {
+        value = 0.0f;
+        velocity = 0.0f;
+        return;
+    }
     // Exactly zero once it is too small to see, so that no denormal is left for one machine to flush and another to keep.
     if (std::fabs(nextValue) < 1e-6f && std::fabs(nextVelocity) < 1e-5f) {
         value = 0.0f;
