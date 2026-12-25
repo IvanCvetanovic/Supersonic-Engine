@@ -15,6 +15,7 @@
 #include "core/CameraFollow.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/EventQueue.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/Light2D.hpp"
@@ -507,6 +508,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(Light2DShadowsComponent, "Light2DShadows", Carry::Presentation, "a game sets it every frame and nothing saves it"),
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
         SS_STORAGE(BeamComponent, "Beam", Carry::Scene, ""),
+        SS_STORAGE(LightPulseComponent, "LightPulse", Carry::Scene, ""),
     };
     return rules;
 }

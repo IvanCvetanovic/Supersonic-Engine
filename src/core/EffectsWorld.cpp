@@ -6,6 +6,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/EntityIds.hpp"
 #include "core/ParticleSystem.hpp"
@@ -196,11 +197,42 @@ void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const An
             if (world) place(effect.root, *world);
         }
 
+        // A pulse fades its light linearly from the authored intensity to nothing.
+        std::vector<entt::entity> members;
+        TransformSystem::CollectSubtree(*m_registry, effect.root, members);
+        for (const entt::entity member : members) {
+            auto* pulse = m_registry->try_get<LightPulseComponent>(member);
+            auto* light = m_registry->try_get<LightComponent>(member);
+            if (pulse == nullptr || light == nullptr) continue;
+            if (pulse->base < 0.0f) pulse->base = light->intensity;
+            const float left = pulse->duration > 0.0f ? 1.0f - effect.age / pulse->duration : 0.0f;
+            light->intensity = pulse->base * std::max(0.0f, left);
+        }
         ++i;
     }
 
     TransformSystem::UpdateWorldTransforms(*m_registry);
     ParticleSystem::Update(*m_registry, dt, nullptr);
+}
+
+std::vector<entt::entity> EffectsWorld::Lights(std::size_t room) const {
+    std::vector<entt::entity> lights;
+    const bool anyInactive = Activation::Any(*m_registry);
+    std::vector<entt::entity> members;
+    for (auto it = m_effects.rbegin(); it != m_effects.rend() && lights.size() < room; ++it) {
+        if (!m_registry->valid(it->root)) continue;
+        members.clear();
+        TransformSystem::CollectSubtree(*m_registry, it->root, members);
+        for (const entt::entity member : members) {
+            if (lights.size() >= room) break;
+            const auto* light = m_registry->try_get<LightComponent>(member);
+            if (light == nullptr || light->type == static_cast<int>(LightType::Directional)) continue;
+            if (!(light->intensity > 0.0f)) continue;
+            if (anyInactive && !Activation::IsActive(*m_registry, member)) continue;
+            lights.push_back(member);
+        }
+    }
+    return lights;
 }
 
 } // namespace Supersonic

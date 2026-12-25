@@ -19,6 +19,7 @@
 #include "core/SpriteEvents.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/Beam.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/TerrainGenerator.hpp"
 
 #include <algorithm>
@@ -1280,6 +1281,11 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << "\n" << indent << "},\n";
     }
 
+    // A light's pulse in an effect (HP9).
+    if (const auto* pulse = registry.try_get<LightPulseComponent>(entity)) {
+        out << indent << "\"LightPulse\": {\"Duration\": " << jsonSafe(pulse->duration, "LightPulse Duration") << "},\n";
+    }
+
     // A projectile's AUTHORED fields (HP1). The running state (ticks moved, pierces and bounces used, the targets passed) is not scene data: Stop, load and undo make it new, and a
     // checkpoint carries it (core/RuntimeState.cpp). Nothing for an entity without the component.
     if (const auto* projectile = registry.try_get<ProjectileComponent>(entity)) {
@@ -2410,6 +2416,11 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         beam.unlit = b["Unlit"].AsBool(fresh.unlit);
         beam.trail = b["Trail"].AsFloat(fresh.trail);
     }
+    if (node.Has("LightPulse")) {
+        auto& pulse = registry.emplace_or_replace<LightPulseComponent>(entity);
+        pulse.duration = node["LightPulse"]["Duration"].AsFloat(LightPulseComponent{}.duration);
+    }
+
     // A projectile (HP1). A count below zero is zero and one past a uint32 is the most it holds (asCount); the mask is read as bits, as a collider's is.
     if (node.Has("Projectile")) {
         const auto& p = node["Projectile"];

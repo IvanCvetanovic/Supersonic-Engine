@@ -1330,6 +1330,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/SimAnimator.hpp",       // HP5: the tick clock of an animator, no path
         "src/core/HitboxSystem.hpp",      // HP7: hit zones bound to joint names, no path
         "src/core/Beam.hpp",              // HP9: a beam's picture is a row
+        "src/core/EffectsWorld.hpp",      // HP9: a light's pulse, no path
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});

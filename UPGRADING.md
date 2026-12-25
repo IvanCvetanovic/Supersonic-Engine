@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A muzzle flash's light, `LightPulseComponent`, and effects lights (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a game that uses it; new component and codec key
+Changed:    A prefab played in the effects world may hold point and spot lights; the renderer adds them after the simulation's lights, into the slots those left (newest effect first), and they cast no shadow. `LightPulseComponent` (codec key `"LightPulse": {"Duration": s}`) fades such a light from its authored intensity to nothing over the duration. It is `Carry::Scene` in the runtime state. A light in the simulation registry is not pulsed.
+Affects:    Nothing until an effect with a light is played. A scene that already fills all the light slots shows none of them.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the fade, the list of cosmetic lights), `test_checkpoint`, `test_assetwatcher`, `test_gpupass` (a flash brightens a quad and is gone with its effect, with a control). No game suite run.
+
 ### The effects world: cosmetic effects outside the simulation (HP9)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour only for a game that calls it; source-compatible API addition
 Changed:    `EffectsWorld` (`core/EffectsWorld.hpp`) is a second registry held by the simulation registry's context. `EffectsWorld::For(registry).Play(prefab, position, ...)` makes a prefab there, `Tracer` a beam that travels, `Follow` keeps one on an entity or a joint. It is drawn with the simulation's particles and beams and is in no state hash, save, checkpoint or recording; it ages by the world's delta (frozen by a pause, a hit-stop or a hold), holds at most 256 effects (the oldest is dropped) and is emptied when the scene is replaced. `RenderSystem::GatherEffectDraws` takes an optional effects registry.

@@ -3004,6 +3004,35 @@ void testABeamIsAQuadFromItsTailToItsHead(FrameHarness& h) {
     fs::remove(picture, ec);
 }
 
+// A flash's light (HP9) lights the scene: it is added after the simulation's lights, into the slots they left, and it is gone when the effect is.
+void testAnEffectsLightLightsTheScene(FrameHarness& h) {
+    const fs::path prefab = scratchFile("flashlight", ".prefab");
+    std::ofstream(prefab, std::ios::binary) << "{\"Version\": 2, \"Tag\": \"Flash\", \"Transform\": {\"Position\": [0,0,0]},\n"
+                                               " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": 5}},\n"
+                                               " \"Light\": {\"Type\": 1, \"Color\": [1, 1, 1], \"Intensity\": 6, \"Range\": 6, \"CastsShadow\": false},\n \"HasRenderable\": false}\n";
+    const auto picture = [&](bool flash) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.1f));
+        MaterialComponent material;
+        material.albedoColor = glm::vec4(0.15f, 0.15f, 0.15f, 1.0f);
+        material.roughness = 1.0f;
+        material.metallic = 0.0f;
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(3.0f), material);
+        EffectsWorld::For(h.Registry()).Clear();
+        if (flash) EffectsWorld::For(h.Registry()).Play(prefab.generic_string(), glm::vec3(0.0f, 0.0f, 1.0f));
+        EffectsWorld::Advance(h.Registry(), 0.01f);
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+    const Image8 dark = picture(false);
+    const Image8 lit = picture(true);
+    const Image8 after = picture(false);
+    CHECK_MSG(lit.At(32, 32, 0) > dark.At(32, 32, 0) + 20, "a flash in front of the quad brightens it: " + describePixel(lit, 32, 32) + " against " + describePixel(dark, 32, 32));
+    CHECK_MSG(largestDifference(dark, after) <= 1, "and it is gone with the effect");
+    std::error_code ec;
+    fs::remove(prefab, ec);
+}
+
 // The largest difference between two pictures over the pixels [x0, x1) x [y0, y1).
 int largestDifferenceIn(const Image8& a, const Image8& b, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
     int largest = 0;
@@ -4076,6 +4105,7 @@ int main() {
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
             guarded("beam", [&] { testABeamIsAQuadFromItsTailToItsHead(h); });
+            guarded("effect light", [&] { testAnEffectsLightLightsTheScene(h); });
             guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });

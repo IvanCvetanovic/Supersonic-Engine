@@ -517,6 +517,69 @@ void testTheRendererReadsBothWorlds() {
     CHECK_EQ(beams, size_t{1});
 }
 
+// ---- the light pulse and the cosmetic lights (HP9, step 4) -------------------------------------------------------------------------
+
+std::string writeLightPrefab(const std::string& stem, float lifetime, float intensity, float pulse, int type = 1) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_weaponfx";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / (stem + ".prefab");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << "{\"Version\": 2, \"Tag\": \"" << stem << "\", \"Transform\": {\"Position\": [0,0,0]},\n"
+        << " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": " << lifetime << "}},\n"
+        << " \"Light\": {\"Type\": " << type << ", \"Color\": [1, 0.5, 0.25], \"Intensity\": " << intensity << ", \"Range\": 6, \"CastsShadow\": true},\n";
+    if (pulse > 0.0f) out << " \"LightPulse\": {\"Duration\": " << pulse << "},\n";
+    out << " \"HasRenderable\": false}\n";
+    return path.generic_string();
+}
+
+#define CHECK_NEARLY(a, b) CHECK_MSG(test::nearly((a), (b), 1e-4f), std::to_string(a) + " is not " + std::to_string(b))
+
+float intensityOf(const EffectsWorld& effects, entt::entity entity) { return effects.Registry().get<LightComponent>(entity).intensity; }
+
+void testAPulseFadesALightToNothingOverItsDuration() {
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    const entt::entity pulsed = effects.Play(writeLightPrefab("pulsed", 1.0f, 8.0f, 0.2f), {});
+    const entt::entity steady = effects.Play(writeLightPrefab("steady", 1.0f, 8.0f, 0.0f), {});
+    CHECK(pulsed != entt::null && steady != entt::null);
+    if (pulsed == entt::null || steady == entt::null) return;
+    CHECK(effects.Registry().all_of<LightPulseComponent>(pulsed));
+    CHECK_NEARLY(intensityOf(effects, pulsed), 8.0f);
+    EffectsWorld::Advance(sim, 0.05f);
+    CHECK_NEARLY(intensityOf(effects, pulsed), 6.0f);
+    EffectsWorld::Advance(sim, 0.05f);
+    CHECK_NEARLY(intensityOf(effects, pulsed), 4.0f);
+    CHECK_NEARLY(intensityOf(effects, steady), 8.0f);   // the control: no pulse, no fade
+    for (int i = 0; i < 3; ++i) EffectsWorld::Advance(sim, 0.05f);
+    CHECK_NEARLY(intensityOf(effects, pulsed), 0.0f);
+
+    // A light of the simulation is not pulsed by it.
+    const entt::entity lamp = sim.create();
+    sim.emplace<LightComponent>(lamp).intensity = 3.0f;
+    sim.emplace<LightPulseComponent>(lamp).duration = 0.1f;
+    EffectsWorld::Advance(sim, 0.05f);
+    CHECK_NEARLY(sim.get<LightComponent>(lamp).intensity, 3.0f);
+}
+
+void testTheCosmeticLightsAreTheLiveOnesNewestFirst() {
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    const entt::entity first = effects.Play(writeLightPrefab("first", 5.0f, 2.0f, 0.0f), {});
+    const entt::entity sun = effects.Play(writeLightPrefab("sun", 5.0f, 2.0f, 0.0f, 0), {});
+    const entt::entity dark = effects.Play(writeLightPrefab("dark", 5.0f, 0.0f, 0.0f), {});
+    const entt::entity spot = effects.Play(writeLightPrefab("spot", 5.0f, 2.0f, 0.0f, 2), {});
+    const entt::entity off = effects.Play(writeLightPrefab("off", 5.0f, 2.0f, 0.0f), {});
+    CHECK(first != entt::null && sun != entt::null && dark != entt::null && spot != entt::null && off != entt::null);
+    if (off == entt::null || spot == entt::null) return;
+    effects.Registry().emplace<InactiveComponent>(off);
+    const std::vector<entt::entity> lights = effects.Lights(16);
+    CHECK_EQ(lights.size(), size_t{2});   // no directional, no dark one, none switched off
+    CHECK(lights.size() == 2 && lights[0] == spot && lights[1] == first);
+    CHECK_EQ(effects.Lights(1).size(), size_t{1});
+    CHECK(effects.Lights(1).size() == 1 && effects.Lights(1)[0] == spot);
+    CHECK(effects.Lights(0).empty());
+}
+
 void runTests() {
     testTheBeamQuadRunsFromTailToHead();
     testTheBeamQuadIsAcrossTheEyeAtAnyAngle();
@@ -535,8 +598,10 @@ void runTests() {
     testAnEffectFollowsItsTarget();
     testATracerEffectTravelsAndEnds();
     testTheRendererReadsBothWorlds();
+    testAPulseFadesALightToNothingOverItsDuration();
+    testTheCosmeticLightsAreTheLiveOnesNewestFirst();
 }
 
 } // namespace
 
-TEST_MAIN("test_weaponfx", 138)
+TEST_MAIN("test_weaponfx", 152)

@@ -27,6 +27,15 @@ namespace Supersonic {
 
 class AnimationLibrary;
 
+// A light in an effect that fades from its authored intensity to nothing over `duration` seconds (a muzzle's or a hit's pulse). Read by the effects world only: a light in the simulation
+// registry is not pulsed.
+struct LightPulseComponent {
+    float duration{0.08f};
+
+    // ---- runtime: the authored intensity, taken the first time the effects world fades it ----
+    float base{-1.0f};
+};
+
 class EffectsWorld {
 public:
     static constexpr std::size_t kMaxEffects = 256;
@@ -57,6 +66,10 @@ public:
     bool Follow(entt::entity effect, entt::entity target, std::string joint = {});
 
     void Clear();
+
+    // The point and spot lights of the effects that are switched on and not dark, newest effect first, at most `room` of them. The renderer adds them after the simulation's, into the
+    // light slots those left, and they cast no shadow.
+    std::vector<entt::entity> Lights(std::size_t room) const;
 
     std::size_t Live() const { return m_effects.size(); }
     std::uint64_t Dropped() const { return m_dropped; }
