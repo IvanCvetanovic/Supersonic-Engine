@@ -14,6 +14,7 @@
 #include "core/SpatialIndex.hpp"
 #include "core/StateHash.hpp"
 #include "core/VisionGrid.hpp"
+#include "core/VisionPresentation.hpp"
 #include "core/VisionSystem.hpp"
 #include "editor/InspectorPanel.hpp"
 
@@ -1213,6 +1214,198 @@ static void testHillsHide() {
     CHECK_EQ(differing, 0);
 }
 
+static entt::entity drawn(entt::registry& registry, entt::entity e, entt::entity parent = entt::null, bool visible = true) {
+    if (!registry.all_of<TransformComponent>(e)) registry.emplace<TransformComponent>(e);
+    registry.emplace<RenderableComponent>(e).isVisible = visible;
+    if (parent != entt::null) registry.emplace<HierarchyComponent>(e, HierarchyComponent{parent});
+    return e;
+}
+
+static bool shown(const entt::registry& registry, entt::entity e) { return registry.get<RenderableComponent>(e).isVisible; }
+
+static void testUnseenUnitsAreHidden() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(32, 24, 1)));
+    const entt::entity mine = drawn(registry, unit(registry, at(4, 4), 0, 6.0f), entt::null, false);   // left hidden by an earlier save
+    const entt::entity near = drawn(registry, unit(registry, at(7, 4), 1));
+    const entt::entity far = drawn(registry, unit(registry, at(24, 16), 1));
+    const entt::entity turret = drawn(registry, registry.create(), far);
+    const entt::entity flag = drawn(registry, registry.create(), turret);
+    const entt::entity stowed = drawn(registry, registry.create(), far, false);   // hidden by the game
+    const entt::entity crate = drawn(registry, registry.create());
+    VisionSystem::Update(registry);
+
+    FogHider hider;
+    hider.Apply(registry, 0);
+    CHECK(shown(registry, mine) && shown(registry, near) && shown(registry, crate));
+    CHECK(!shown(registry, far) && !shown(registry, turret) && !shown(registry, flag) && !shown(registry, stowed));
+    CHECK_EQ(hider.HiddenCount(), size_t{3});
+    hider.Apply(registry, 0);
+    CHECK_EQ(hider.HiddenCount(), size_t{3});
+
+    registry.get<TransformComponent>(far).position = at(6, 6);
+    VisionSystem::Update(registry);
+    hider.Apply(registry, 0);
+    CHECK(shown(registry, far) && shown(registry, turret) && shown(registry, flag));
+    CHECK_MSG(!shown(registry, stowed), "what the game hid stays hidden");
+    CHECK_EQ(hider.HiddenCount(), size_t{0});
+
+    // From the other side: its own units, and what it sees.
+    registry.get<TransformComponent>(far).position = at(24, 16);
+    VisionSystem::Update(registry);
+    hider.Apply(registry, 1);
+    CHECK(shown(registry, far) && shown(registry, mine) == VisionSystem::Sees(registry, 1, mine));
+    hider.Apply(registry, 0);
+    CHECK(!shown(registry, far));
+
+    // A save written while something is hidden is put right by the next hider's first call once it is seen; a spectator and Restore show everything again.
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, snapshot).ok);
+    CHECK(VisionSystem::Configure(loaded, config(32, 24, 1)));
+    VisionSystem::Update(loaded);
+    int saved = 0;
+    for (const entt::entity e : loaded.view<VisionComponent>()) saved += loaded.get<RenderableComponent>(e).isVisible ? 0 : 1;
+    CHECK_MSG(saved == 1, "control: the save holds the hidden unit: " + std::to_string(saved));
+    FogHider fresh;
+    fresh.Apply(loaded, 1);   // its own team: nothing of it stays hidden
+    int wrong = 0;
+    for (const entt::entity e : loaded.view<VisionComponent>()) {
+        wrong += loaded.get<RenderableComponent>(e).isVisible != VisionSystem::Sees(loaded, 1, e);
+        wrong += loaded.get<VisionComponent>(e).team == 1 && !loaded.get<RenderableComponent>(e).isVisible;
+    }
+    CHECK_EQ(wrong, 0);
+
+    hider.Apply(registry, 0);
+    hider.Apply(registry, 9);
+    CHECK(shown(registry, far) && shown(registry, turret));
+    CHECK_EQ(hider.HiddenCount(), size_t{0});
+    hider.Apply(registry, 0);
+    hider.Restore(registry);
+    CHECK(shown(registry, far) && shown(registry, turret) && !shown(registry, stowed));
+    hider.Apply(registry, 0);
+    VisionSystem::Remove(registry);
+    hider.Apply(registry, 0);
+    CHECK_MSG(shown(registry, far) && shown(registry, turret), "no store: no fog");
+
+    // A destroyed entity's identifier given to another is not shown by mistake.
+    CHECK(VisionSystem::Configure(registry, config(32, 24, 1)));
+    VisionSystem::Update(registry);
+    hider.Apply(registry, 0);
+    registry.destroy(flag);
+    const entt::entity other = drawn(registry, registry.create(), entt::null, false);
+    EntityIds::Assign(registry, other);
+    hider.Restore(registry);
+    CHECK(!shown(registry, other) && shown(registry, far));
+}
+
+static void testTheFogPicture() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(32, 24, 1)));
+    const entt::entity scout = unit(registry, at(5, 6), 0, 5.0f);
+    building(registry, at(8, 6), glm::vec2(0.4f, 1.0f), 4.0f);
+    VisionSystem::Update(registry);
+    registry.get<TransformComponent>(scout).position = at(14, 14);
+    VisionSystem::Update(registry);
+    const VisionState& state = *VisionSystem::Find(registry);
+
+    FogColours colours;
+    colours.unexplored = {10, 20, 30, 255};
+    colours.explored = {40, 50, 60, 140};
+    colours.visible = {70, 80, 90, 0};
+    FogImage hard;
+    CHECK(ComposeFog(state, 0, colours, false, hard));
+    CHECK(hard.width == 32 && hard.height == 24 && hard.rgba.size() == size_t{32} * 24 * 4);
+    if (hard.rgba.size() != size_t{32} * 24 * 4) return;
+    int wrong = 0;
+    int kinds[3] = {0, 0, 0};
+    for (int y = 0; y < 24; ++y)
+        for (int x = 0; x < 32; ++x) {
+            const bool visible = VisionSystem::IsVisible(registry, 0, x, y);
+            const bool explored = VisionSystem::IsExplored(registry, 0, x, y);
+            ++kinds[visible ? 2 : (explored ? 1 : 0)];
+            const std::array<uint8_t, 4>& want = visible ? colours.visible : (explored ? colours.explored : colours.unexplored);
+            for (int c = 0; c < 4; ++c) wrong += hard.rgba[size_t(y * 32 + x) * 4 + c] != want[c];
+        }
+    CHECK_EQ(wrong, 0);
+    CHECK_MSG(kinds[0] > 100 && kinds[1] > 20 && kinds[2] > 40, "all three states are there");
+
+    // Smooth: twice the size, each pixel the rounded mean of the nine around it in the doubled hard picture.
+    FogImage soft;
+    CHECK(ComposeFog(state, 0, colours, true, soft));
+    CHECK(soft.width == 64 && soft.height == 48 && soft.rgba.size() == size_t{64} * 48 * 4);
+    if (soft.rgba.size() != size_t{64} * 48 * 4) return;
+    wrong = 0;
+    int between = 0;
+    for (int y = 0; y < 48; ++y)
+        for (int x = 0; x < 64; ++x)
+            for (int c = 0; c < 4; ++c) {
+                int sum = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int sx = std::clamp(x + dx, 0, 63) / 2;
+                        const int sy = std::clamp(y + dy, 0, 47) / 2;
+                        sum += hard.rgba[size_t(sy * 32 + sx) * 4 + c];
+                    }
+                const int got = soft.rgba[size_t(y * 64 + x) * 4 + c];
+                wrong += got != (sum + 4) / 9;
+                between += c == 3 && got != 0 && got != 140 && got != 255;
+            }
+    CHECK_EQ(wrong, 0);
+    CHECK_MSG(between > 40, "the edges are soft");
+    FogImage none;
+    CHECK(!ComposeFog(state, 2, colours, true, none) && none.width == 0 && none.rgba.empty());
+}
+
+static void testTheOverlayMesh() {
+    for (const bool flat2d : {false, true}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        VisionConfig c = config(6, 4, 1);
+        c.bounds.cellSize = 2.0f;
+        c.bounds.origin = glm::vec3(1.0f, flat2d ? 20.0f : 0.0f, flat2d ? 0.5f : 3.0f);
+        c.bounds.plane = flat2d ? NavBounds::Plane::XY : NavBounds::Plane::XZ;
+        CHECK(VisionSystem::Configure(registry, c));
+        if (!flat2d) {
+            terrain(registry, glm::vec3(6.0f, 0.0f, 7.0f), 5.0f, 9, 7);
+            CHECK(VisionSystem::StampTerrain(registry) > 0);
+        }
+        const VisionState& state = *VisionSystem::Find(registry);
+        MeshData mesh;
+        BuildFogOverlayMesh(state, 0.25f, mesh);
+        CHECK_EQ(mesh.vertices.size(), size_t{7 * 5});
+        CHECK_EQ(mesh.indices.size(), size_t{6 * 4 * 6});
+        if (mesh.vertices.size() != 35) continue;
+        int wrong = 0;
+        float highest = 0.0f;
+        for (int j = 0; j <= 4; ++j)
+            for (int i = 0; i <= 6; ++i) {
+                const Vertex& v = mesh.vertices[size_t(j * 7 + i)];
+                int32_t ground = -1'000'000;
+                for (int y = j - 1; y <= j; ++y)
+                    for (int x = i - 1; x <= i; ++x)
+                        if (x >= 0 && x < 6 && y >= 0 && y < 4) ground = std::max(ground, state.Grid().GroundAt(x, y));
+                const float height = float(ground) / 1000.0f + 0.25f;
+                const glm::vec3 want = flat2d ? glm::vec3(1.0f + 2.0f * i, 20.0f - 2.0f * j, 0.75f) : glm::vec3(1.0f + 2.0f * i, height, 3.0f + 2.0f * j);
+                wrong += glm::length(v.pos - want) > 1e-4f;
+                wrong += glm::length(v.texCoord - glm::vec2(float(i) / 6.0f, float(j) / 4.0f)) > 1e-5f;
+                highest = std::max(highest, v.pos.y);
+            }
+        CHECK_EQ(wrong, 0);
+        if (!flat2d) CHECK_MSG(highest > 1.0f, "control: the ground is not flat");
+        int facing = 0;
+        const glm::vec3 up = flat2d ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const glm::vec3 a = mesh.vertices[mesh.indices[t]].pos;
+            facing += glm::dot(glm::cross(mesh.vertices[mesh.indices[t + 1]].pos - a, mesh.vertices[mesh.indices[t + 2]].pos - a), up) > 0.0f;
+        }
+        CHECK_EQ(facing, 48);
+        CHECK(mesh.boundsMax.x == 13.0f && mesh.boundsMin.x == 1.0f);
+    }
+}
+
 namespace {
 
 void runTests() {
@@ -1240,6 +1433,9 @@ void runTests() {
     testHillsHide();
     testTheStoreAsBytes();
     testTheComponentsAreSaved();
+    testUnseenUnitsAreHidden();
+    testTheFogPicture();
+    testTheOverlayMesh();
     testTheInspectorShowsVisionAndBlocker();
 }
 

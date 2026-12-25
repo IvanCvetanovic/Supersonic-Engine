@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Fog presentation: hidden units, a fog picture and its overlay mesh (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions
+Changed:    `core/VisionPresentation.hpp`: `FogHider` writes `RenderableComponent::isVisible` of vision units (and their children) for one team; `ComposeFog` makes a team's fog an RGBA8 picture; `BuildFogOverlayMesh` makes a mesh over the grid that follows the ground.
+Affects:    Nothing that does not call them. A game that uses `FogHider` should not also write the visibility of an entity with a `VisionComponent`, and calls `Restore` before it writes a save.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (hidden and shown units and subtrees, after a saved snapshot, the picture pixel by pixel, the mesh).
+
 ### Heightfield terrain is the ground of the vision grid (HS12)    the commit that carries this entry, 25 December 2026
 Level:      Additive: one function
 Changed:    `VisionSystem::StampTerrain(registry, layerMask)` writes each cell's ground from the heightfield colliders under its middle (the highest wins; XZ only), so hills block sight.
