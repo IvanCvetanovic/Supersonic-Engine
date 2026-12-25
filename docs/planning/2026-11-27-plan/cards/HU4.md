@@ -58,3 +58,48 @@ A string table for the engine's own UI components, plural rules for the eleven l
 - `setText` clears the key.
 
 **Not built**: keys on `UIToggleComponent` and world text, the Android and Apple language queries, locale number and date formatting, ordinal plurals, PO import, a language list in the editor, and fonts, shaping, direction and CJK breaking (HU5).
+
+## As built
+
+Built on `cloud/bk-ui` from `b763724`, 25 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`. Script ABI **14.17** is taken (`setTextKey` and `setTextArg` on the `ui` block, ten slots; the context's size is unchanged).
+
+### Commits
+
+| Commit | What it is |
+|---|---|
+| `cb51c9f` | this card |
+| `c084345` | `core/Locale.hpp`, `core/PluralRules.hpp`, the new suite `test_localisation` (116 suites) |
+| `250ac37` | `core/StringTable.hpp`, `core/Localisation.hpp` (fallback, placeholders, plural strings, pseudo-localisation) |
+| `e217d7f` | `textKey` and `args` on the three UI components, the codec, the undo case |
+| `df10c67` | the canvas draws a key's string (layout, hit areas, drawing), the inspector edits it |
+| `118dc5e` | ABI 14.17: `setTextKey`, `setTextArg`; `setText` takes a label's and a button's key back |
+| `355b856` | the app loads the tables, `--language`, the saved language in `PlayerSettings::Apply`, the manifest's `"Strings"`, packaging |
+| `08f98cd` | `core/StringCheck.hpp`, `--check-strings`, the documentation |
+| `07640c3` | a recorded run replays while a layer switches language mid-run |
+| the closing commit | this section, the queue rows, the owner decisions, the tracker row |
+
+### Where it differs from the design above
+
+- **`setText` and a field.** It takes the key back from a label and a button. A text field's key is its placeholder's, and `setText` writes what the player typed, so it keeps it.
+- **A headless run** accepts `--language` and loads no table, as it loads no font table.
+
+### Seen to fail first, and controls
+
+The new cases were run against stubs of the new functions (declarations only) and failed: `test_localisation` 197 of 289 checks, `test_undo` 4, `test_scriptabi` 7, `test_gameruntime` 6, `test_launchoptions` 5, `test_savegame` 8, `test_packaging` 4. `test_scripts` only pins the ABI's minor and size, which moved with the header. The replay case first crashed against the stubs on a fault of its own (it read a layer after the host that owned it was gone); the test was fixed. Controls inside the suite: a picture with no table draws the literal; a layer that changes something hashed at the switching tick makes the replay diverge; a clean table gives the checker nothing; `es` without `many` is not a finding. Four mutants of the finished code, each caught: the stack measuring the literal, the Russian `few` taking the teens, the codec dropping a button's `Args`, the checker ignoring missing plural forms.
+
+### Checks run at the tip
+
+- Every target with `-DSUPERSONIC_WERROR=ON`, no warning.
+- `ctest` under `xvfb-run -a` (lavapipe): 118 entries, 0 failed; 114 pass and four end Skipped by their own lines (`test_json`, `test_inputmap` and `test_savegame` for no comma-decimal locale, `test_hotreload` as root). `test_localisation`: 289 checks, 0 failures.
+- `tools/check.sh docs`: green. `tools/verify-mingw-syntax.sh`: 57 units, `Locale.cpp` among them (syntax only, not MSVC, nothing run).
+- Each feature commit's changed translation units pass a syntax check of that commit's own tree, and its version of `test_localisation` compiles.
+- By hand in a scratch project with tables: a `--hidden` run with `--language de`, `pseudo` and `ja` shows de, pseudo, and English with a warning; a windowed run under Xvfb with `LANG=de_DE.UTF-8` shows de; an `en.json` of another format is left alone; a wrong table is logged by the editor and the literals are drawn; `--check-strings` exits 1 on a lost placeholder, 2 on a missing folder, and `SupersonicHeadless` refuses it.
+- No pinned value, hash, checksum or golden moved. Not run: the other `tools/check.sh` steps (the integration gate), Windows, MSVC, Android, Apple, and a person at a pseudo-localised layout.
+
+### Owner decisions
+
+As listed above, plus: a headless run loads no table, so a layer in `SupersonicHeadless` finds no `Localisation`. All are in the backlog table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md).
+
+### Left
+
+The rows BK.HU4.01 to 04 of the local testing queue. Not built: keys on toggles and world text, the Android and Apple language queries, locale number and date formatting, ordinals, PO import, a language list in the editor, and fonts, shaping, direction and CJK breaking (HU5).

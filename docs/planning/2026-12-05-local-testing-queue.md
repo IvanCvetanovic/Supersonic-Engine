@@ -1303,6 +1303,14 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP11: does a trigger mesh report a body wholly inside it? | As built: no, a mesh is a surface and has no inside. Other way: a closed mesh as a volume, which needs an inside test and a closedness check. | HP11 card |
 | HP11: what one surface of a mesh is to a piercing shot | As built: the flat stretch of the triangle it passed, and what bends from it by at most about 53 degrees within the shot's width; a wall bent 45 degrees is met once, a floor and a wall twice. Other way: another angle, or only shared edges, or surfaces named in the asset. | HP11 card |
 | HP11: wind a mirrored glTF node back for drawing too? | As built: only the mesh collider does; the drawn mesh keeps the loader's winding, so with back-face culling a mirrored node is drawn inside out, as before this card. Other way: the loader reverses it for every user (the picture and hull decompositions of such files change). | HP11 card |
+| HU4: which `assets/lang/` files are the engine's | As built: the manifest's `"Strings"` folder, else `assets/lang/` only when its `en.json` is an object with `"language"` and `"strings"`; a game's own JSON there is left alone. Other way: load only what the manifest names. | HU4 card, BK.HU4.02 |
+| HU4: the exact-million `many` of es, fr, it and pt | As built: the rule answers it, as CLDR does, and `--check-strings` does not ask a table for the form. Other way: ask for it, or drop the category. | HU4 card |
+| HU4: `pt` and `pt-PT` | As built: one rule (zero and one are `one`). Other way: European Portuguese's own (only one is `one`). | HU4 card |
+| HU4: a language with no rule | As built: the English rule. Other way: `other` only. | HU4 card |
+| HU4: the language of a run that reads no live input | As built: English, so a capture or a replay does not depend on the machine. Other way: the system's, as an interactive run. | HU4 card, BK.HU4.02 |
+| HU4: a game whose named strings folder does not load | As built: it stops at startup, as for its fonts; the editor logs and draws the literals. Other way: draw the literals and go on. | HU4 card |
+| HU4: what `setText` does to a key | As built: a label's and a button's key is taken back; a field's `setText` writes what the player typed and leaves its placeholder's key. Other way: take that key too. | HU4 card |
+| HU4: tables in a headless run | As built: none, as with fonts, so a layer in `SupersonicHeadless` finds no `Localisation`. Other way: load them in `SimulationHost` too. | HU4 card |
 
 ## 6. What the cloud already ran
 
@@ -3683,3 +3691,14 @@ Card: [HP11.md](2026-11-27-plan/cards/HP11.md). `tests/smoke/meshcollider.scene`
 | [ ] | PC and a laptop | agent | BK.HP11.02: from the repository root, `SupersonicHeadless --scene tests/smoke/meshcollider.scene --frames 240 --record mesh.replay` on one, `--replay mesh.replay` on the other | `Replay reproduced 240 of 240`. The cloud's result line (GCC 13.3, x64) ends `hash=a63e134df13761f0`: record the machines' own and say whether they equal it |
 | [ ] | one laptop | person | BK.HP11.03: the editor on `tests/smoke/meshcollider.scene`: View > Debug Draw > Colliders, then "Mesh collider tree leaves"; Play; add a Mesh Collider to another entity from Add Component, drop a model on it | The level's triangles are outlined once each and the leaf boxes hold them; the ball rolls down the steps and nothing sinks or jitters; the section reads well and says what a Rigid Body does |
 | [ ] | one laptop | person | BK.HP11.04: a real level of a game (a room with stairs, a slope with a curb) as a mesh collider, walked with `PlatformerDemo`'s character or a game's own controller, and a few boxes dropped in corners | No catch on a seam, stairs are climbed within the step height, a box rests in a corner without creeping; say the triangle count and whether the step time is acceptable |
+
+#### HU4, localisation (branch `cloud/bk-ui`)
+
+Card: [HU4.md](2026-11-27-plan/cards/HU4.md). The tables are made by hand for the rows below: `assets/lang/en.json` as `{"language": "en", "strings": {"menu.play": "Play", "hud.lives": {"one": "{count} life", "other": "{count} lives"}}}`, and a `de.json` beside it with German strings.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU4.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_localisation`, `test_scriptabi`, `test_scripts`, `test_launchoptions`, `test_gameruntime`, `test_savegame`, `test_packaging`, `test_undo` | No warning, 0 failures |
+| [ ] | PC and a laptop | person | BK.HU4.02: with the two tables above, run `SupersonicEngine --frames 30` from the project root with the system's display language set to German (Windows) or `LANG=de_DE.UTF-8` (Linux), then with `--language pseudo` and `--language ja` | The log line says `Strings: 2 language(s) from assets/lang, showing de`, then `pseudo`, then `There is no string table for --language ja; English is shown` |
+| [ ] | one laptop | person | BK.HU4.03: the editor on a scene with a HUD label and button: set their Text Key in the inspector, give `hud.lives` an argument `count`, then restart with `--language pseudo`; add a label with `wrapWidth` inside a stack | The "Shows:" line follows the key and the arguments; pseudo text is bracketed, accented and longer, and nothing is clipped or overlaps that should not; save, reopen and undo keep the keys |
+| [ ] | one laptop | agent | BK.HU4.04: `SupersonicEngine --check-strings assets/lang` in a project that has a table, a missing key and a lost placeholder | Exit 1 with one line each, naming the language; 0 once they are right; 2 for a folder that is not there |
