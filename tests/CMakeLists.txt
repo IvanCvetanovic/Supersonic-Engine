@@ -765,3 +765,7 @@ add_test(NAME test_shaderlock
 # A run that left a group out (no git, no symlinks, no stand-in given) ends with "SKIPPED: test_shaderlock ...", which ctest
 # lists as Skipped; a run with a failure never prints it.
 set_tests_properties(test_shaderlock PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED: test_shaderlock" TIMEOUT 300)
+# First-person aim, recoil and camera feel (HP10, core/PlayerAim.hpp, core/CameraFeel.hpp): golden tables, the closed form of the recoil spring, the hash and the replay. CPU only, no device.
+add_engine_test(test_playeraim)
+# WORKING_DIRECTORY: its replay and checkpoint cases load assets/scenes/MainScene.scene.
+set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

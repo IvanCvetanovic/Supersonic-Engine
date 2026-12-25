@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### First-person aim: the arithmetic (`core/PlayerAim.hpp`, HP10)    the commit that carries this entry, 25 December 2026
+Level:      Build (new source file in the engine library; no CMake option, no change to any existing API)
+Changed:    New `core/PlayerAim.hpp`: `PlayerAim::WrapAngle`, `PitchLimit`, `SpringStep` (one exact step of a critically damped spring), `Forward` (an aim's unit vector, yaw and pitch in radians in the camera's convention) and `SpreadCone` (a uniform direction in a cone from two numbers), all through `DetMath`. Nothing in the engine calls them yet.
+Affects:    A game with a namespace or type of its own called `PlayerAim` inside `namespace Supersonic`.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3; no game suite run.
+
 ### One cost map, many flow fields: `NavCostMap`, `FlowField`, `FlowFieldCache` (HS3)    the commit that carries this entry, 25 December 2026
 Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
 Changed:    New `core/NavCostMap.hpp`: the costs of a navigation grid without a field over them (`NavCell`, `SetCost`, `Fill`, a change counter and a content digest). `NavGrid` stores its costs in one and hands it out as `CostMap()`; `NavGrid::Cell` is now an alias of `NavCell`, and every value, hash and answer of `NavGrid` is what it was. New `core/FlowField.hpp`: a flow field over a frozen copy of a cost map, searched a fixed number of cells at a time (`Step`), answering unreachable everywhere until it is complete, with `FlowDirection(x, y)`, a unit vector down the gradient of the distances that lets a unit glide where `FlowAt` walks a staircase (`NavBounds::Direction` puts it in the world, on either plane), held so that a unit that takes the direction of the cell it is in, from anywhere in it, enters no wall and arrives (so it glides less beside walls and mud than the raw gradient would). New `core/FlowFieldCache.hpp`: fields kept by goal set and agent class, built a budget of cells at a time, the newest readable while a changed map is rebuilt, evicted by the least recently requested. `NavSystem::PublishCostMap` and `PublishFlowFields` put them in the state hash beside a published grid; a name with only a grid folds what it did. `NavGrid::Build` runs the same search (a radix heap where it had an ordered map of buckets): the distances are identical, and a build on a large grid with varied costs is faster.

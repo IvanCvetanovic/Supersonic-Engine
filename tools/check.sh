@@ -477,9 +477,14 @@ EXTERNAL
             fail_msg tools/make_heightmap.py "its selftest failed (run: python3 tools/make_heightmap.py selftest), or the committed fixtures differ from what it writes (python3 tools/make_heightmap.py fixtures --write)"
             fail=1
         fi
+        # And the first-person aim's (HP10): tools/aim_ref.py transcribes core/PlayerAim.cpp, the tables in tests/test_playeraim.cpp are what it prints.
+        if ! "$py" -I tools/aim_ref.py --check tests/test_playeraim.cpp; then
+            fail_msg tests/test_playeraim.cpp "a golden block differs from tools/aim_ref.py, or the file lost one (regenerate with: python3 tools/aim_ref.py --write tests/test_playeraim.cpp)"
+            fail=1
+        fi
         golden_checked=1
     else
-        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py or tools/make_heightmap.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py, tools/aim_ref.py or tools/make_heightmap.py."
     fi
 
     # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place

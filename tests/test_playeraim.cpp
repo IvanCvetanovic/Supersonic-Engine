@@ -1,0 +1,271 @@
+// FIRST-PERSON AIM, RECOIL AND CAMERA FEEL (HP10, core/PlayerAim.hpp, core/CameraFeel.hpp). No window and no device.
+//
+// The golden tables are made by tools/aim_ref.py, a transcription of the same float operations in Python (tools/check.sh docs
+// runs its --check), and never from the C++ under test.
+
+#include "TestHarness.hpp"
+
+#include "core/Components.hpp"
+#include "core/PlayerAim.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <string>
+
+using namespace Supersonic;
+
+namespace {
+
+uint32_t bits(float value) {
+    uint32_t out = 0;
+    std::memcpy(&out, &value, sizeof(out));
+    return out;
+}
+
+float floatOf(uint32_t value) {
+    float out = 0.0f;
+    std::memcpy(&out, &value, sizeof(out));
+    return out;
+}
+
+bool sameBits(const glm::vec3& a, const glm::vec3& b) { return bits(a.x) == bits(b.x) && bits(a.y) == bits(b.y) && bits(a.z) == bits(b.z); }
+
+constexpr float kPi = 3.14159274101257324f;
+
+// The angle between two directions, computed in double so that the measure is finer than what it measures.
+double angleBetween(const glm::vec3& a, const glm::vec3& b) {
+    const double dot = static_cast<double>(a.x) * b.x + static_cast<double>(a.y) * b.y + static_cast<double>(a.z) * b.z;
+    const double cx = static_cast<double>(a.y) * b.z - static_cast<double>(a.z) * b.y;
+    const double cy = static_cast<double>(a.z) * b.x - static_cast<double>(a.x) * b.z;
+    const double cz = static_cast<double>(a.x) * b.y - static_cast<double>(a.y) * b.x;
+    return std::atan2(std::sqrt(cx * cx + cy * cy + cz * cz), dot);
+}
+
+// Written by tools/aim_ref.py: `python3 tools/aim_ref.py --write tests/test_playeraim.cpp`. Do not edit by hand.
+// BEGIN GOLDEN aim-forward
+constexpr size_t kForwardSamples = 12;
+// yaw, pitch, then the forward vector's x, y, z (all as float bits).
+constexpr uint32_t kForwardGolden[kForwardSamples][5] = {
+    {0x00000000u, 0x00000000u, 0x3F800000u, 0x00000000u, 0x00000000u},
+    {0xBFC90FDBu, 0x00000000u, 0xB33BBD2Eu, 0x00000000u, 0xBF800000u},
+    {0x3FC90FDBu, 0x00000000u, 0xB33BBD2Eu, 0x00000000u, 0x3F800000u},
+    {0x40490FDBu, 0x00000000u, 0xBF800000u, 0x00000000u, 0xB3BBBD2Eu},
+    {0xC0490FDBu, 0x00000000u, 0xBF800000u, 0x00000000u, 0x33BBBD2Eu},
+    {0x3E99999Au, 0x3F000000u, 0x3F56A082u, 0x3EF57744u, 0x3E84C8A8u},
+    {0x40200000u, 0xBF99999Au, 0xBE94A247u, 0xBF6E9A1Fu, 0x3E5E10D0u},
+    {0xC039999Au, 0x3FC00000u, 0xBD8CA999u, 0x3F7F5BD5u, 0xBC8AA3D3u},
+    {0x3E32B8C2u, 0x3FC6D3F2u, 0x3C8CCC42u, 0x3F7FF605u, 0x3B469C9Bu},
+    {0x3F800000u, 0xBFC6D3F2u, 0x3C1A7E74u, 0xBF7FF605u, 0x3C709C2Eu},
+    {0x42C80000u, 0x3E800000u, 0x3F55E414u, 0x3E7D5777u, 0xBEFB3311u},
+    {0x3A83126Fu, 0xBB03126Fu, 0x3F7FFFD6u, 0xBB031269u, 0x3A83125Du},
+};
+// END GOLDEN aim-forward
+
+// BEGIN GOLDEN aim-spread
+constexpr size_t kSpreadSamples = 7;
+// yaw, pitch, half angle, u1, u2, then the direction's x, y, z (all as float bits).
+constexpr uint32_t kSpreadGolden[kSpreadSamples][8] = {
+    {0x00000000u, 0x00000000u, 0x3D4CCCCDu, 0x00000000u, 0x00000000u, 0x3F800000u, 0x00000000u, 0x00000000u},
+    {0x00000000u, 0x00000000u, 0x3D4CCCCDu, 0x3F7D70A4u, 0x3E800000u, 0x3F7FAEEBu, 0x3D4BB06Du, 0xB1156065u},
+    {0xBFC90FDBu, 0x00000000u, 0x3E99999Au, 0x3F000000u, 0x3F000000u, 0xBE5732B0u, 0xB29DD10Bu, 0xBF7A4877u},
+    {0x3F333333u, 0x3ECCCCCDu, 0x3DCCCCCDu, 0x3E800000u, 0x3F400000u, 0x3F37ED82u, 0x3EAF9239u, 0x3F1AEB93u},
+    {0x40000000u, 0xBF800000u, 0x3F800000u, 0x3F400000u, 0x3DCCCCCDu, 0xBF5BC91Fu, 0xBE9F7570u, 0x3ED08D5Fu},
+    {0x00000000u, 0x3FC6D3F2u, 0x3E4CCCCDu, 0x3F19999Au, 0x3F666666u, 0x3DDCE876u, 0x3F7C7EAAu, 0x3DFF7C5Du},
+    {0x3FA66666u, 0x3E4CCCCDu, 0x40400000u, 0x3F666666u, 0x3EA8F5C3u, 0x3D45316Eu, 0x3EBC9383u, 0xBF6DAF34u},
+};
+// END GOLDEN aim-spread
+
+// BEGIN GOLDEN aim-spring
+constexpr size_t kSpringRuns = 3;
+constexpr size_t kSpringSteps = 12;
+// Run r starts at x0, v0 with omega (the first three bits); steps at 1/60 s give x, v pairs.
+constexpr uint32_t kSpringStart[kSpringRuns][3] = {
+    {0x3DCCCCCDu, 0x00000000u, 0x41400000u},
+    {0x00000000u, 0x40000000u, 0x41C80000u},
+    {0xBD4CCCCDu, 0xBE99999Au, 0x40800000u},
+};
+constexpr uint32_t kSpringGolden[kSpringRuns][kSpringSteps][2] = {
+    {{0x3DC93617u, 0xBE493617u}, {0x3DC031B6u, 0xBEA4BCE4u}, {0x3DB3D5AAu, 0xBECA505Du}, {0x3DA5A403u, 0xBEDCDAADu}, {0x3D96AEF8u, 0xBEE20673u}, {0x3D87B4C4u, 0xBEDE1085u}, {0x3D726A2Eu, 0xBED41CE8u}, {0x3D570305u, 0xBEC678F1u}, {0x3D3D93FCu, 0xBEB6CEB3u}, {0x3D264CD1u, 0xBEA64CD1u}, {0x3D113B63u, 0xBE95C53Eu}, {0x3CFCACCEu, 0xBE85C4E5u}},
+    {{0x3CB40443u, 0x3F44E4A8u}, {0x3CED593Cu, 0x3E1457C3u}, {0x3CEAB469u, 0xBE12B0C5u}, {0x3CCE4D72u, 0xBE80F068u}, {0x3CAA00F5u, 0xBE8A20C8u}, {0x3C867CF0u, 0xBE7C2A43u}, {0x3C4EDF8Fu, 0xBE546A1Fu}, {0x3C1BDCADu, 0xBE2A795Eu}, {0x3BE73053u, 0xBE0473B0u}, {0x3BA957E6u, 0xBDC91862u}, {0x3B759A88u, 0xBD96037Bu}, {0x3B30A193u, 0xBD5CC9F9u}},
+    {{0xBD5F8618u, 0xBE7F74AFu}, {0xBD6EFB0Du, 0xBE511BACu}, {0xBD7B839Bu, 0xBE27AD13u}, {0xBD82B7EBu, 0xBE02B7ECu}, {0xBD86844Du, 0xBDC3A92Cu}, {0xBD894813u, 0xBD894814u}, {0xBD8B2152u, 0xBD2B3CB6u}, {0xBD8C2B59u, 0xBCA0318Eu}, {0xBD8C7EEBu, 0xB1B39E0Au}, {0xBD8C3275u, 0x3C8C3273u}, {0xBD8B5A42u, 0x3D0327C5u}, {0xBD8A08AAu, 0x3D380B8Eu}},
+};
+// END GOLDEN aim-spring
+
+} // namespace
+
+// ---- the pure functions ---------------------------------------------------------------------------------------------------------
+
+static void testTheForwardTableIsReproducedBitForBit() {
+    for (size_t i = 0; i < kForwardSamples; ++i) {
+        const float yaw = floatOf(kForwardGolden[i][0]);
+        const float pitch = floatOf(kForwardGolden[i][1]);
+        const glm::vec3 f = PlayerAim::Forward(yaw, pitch);
+        CHECK_MSG(bits(f.x) == kForwardGolden[i][2] && bits(f.y) == kForwardGolden[i][3] && bits(f.z) == kForwardGolden[i][4],
+                  "forward row " + std::to_string(i) + " got " + std::to_string(f.x) + " " + std::to_string(f.y) + " " + std::to_string(f.z));
+    }
+    // CONTROL: the table is not satisfied by any direction. With the pitch negated every row that has a pitch gives another y.
+    int pitched = 0;
+    int differed = 0;
+    for (size_t i = 0; i < kForwardSamples; ++i) {
+        const float pitch = floatOf(kForwardGolden[i][1]);
+        if (pitch == 0.0f) continue;
+        ++pitched;
+        if (bits(PlayerAim::Forward(floatOf(kForwardGolden[i][0]), -pitch).y) != kForwardGolden[i][3]) ++differed;
+    }
+    CHECK_MSG(pitched > 3 && differed == pitched, "control: a negated pitch is seen, " + std::to_string(differed) + " of " + std::to_string(pitched));
+}
+
+static void testForwardIsTheCamerasConvention() {
+    CHECK_NEAR(PlayerAim::Forward(-kPi / 2.0f, 0.0f).z, -1.0f);
+    CHECK(PlayerAim::Forward(-kPi / 2.0f + 0.1f, 0.0f).x > 0.0f);   // yaw growing turns right, seen from -Z
+    CHECK(PlayerAim::Forward(0.0f, 0.5f).y > 0.0f);
+    // The same direction the camera's own (libm) vectors give, to within float noise, over a sweep of its degrees.
+    float worst = 0.0f;
+    float worstLength = 0.0f;
+    for (int yaw = -180; yaw <= 180; yaw += 15) {
+        for (int pitch = -89; pitch <= 89; pitch += 11) {
+            CameraComponent camera;
+            camera.yaw = static_cast<float>(yaw);
+            camera.pitch = static_cast<float>(pitch);
+            camera.updateCameraVectors();
+            const glm::vec3 f = PlayerAim::Forward(camera.yaw * (kPi / 180.0f), camera.pitch * (kPi / 180.0f));
+            worst = std::max(worst, std::max(std::fabs(f.x - camera.front.x), std::max(std::fabs(f.y - camera.front.y), std::fabs(f.z - camera.front.z))));
+            worstLength = std::max(worstLength, std::fabs(std::sqrt(f.x * f.x + f.y * f.y + f.z * f.z) - 1.0f));
+        }
+    }
+    CHECK_MSG(worst < 1e-5f, "worst component difference from the camera " + std::to_string(worst));
+    CHECK_MSG(worstLength < 1e-6f, "worst length error " + std::to_string(worstLength));
+    const glm::vec3 bad = PlayerAim::Forward(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity());
+    CHECK(std::isfinite(bad.x) && std::isfinite(bad.y) && std::isfinite(bad.z));
+}
+
+static void testTheSpreadTableIsReproducedBitForBit() {
+    for (size_t i = 0; i < kSpreadSamples; ++i) {
+        const glm::vec3 forward = PlayerAim::Forward(floatOf(kSpreadGolden[i][0]), floatOf(kSpreadGolden[i][1]));
+        const glm::vec3 d = PlayerAim::SpreadCone(forward, floatOf(kSpreadGolden[i][2]), floatOf(kSpreadGolden[i][3]), floatOf(kSpreadGolden[i][4]));
+        CHECK_MSG(bits(d.x) == kSpreadGolden[i][5] && bits(d.y) == kSpreadGolden[i][6] && bits(d.z) == kSpreadGolden[i][7],
+                  "spread row " + std::to_string(i) + " got " + std::to_string(d.x) + " " + std::to_string(d.y) + " " + std::to_string(d.z));
+    }
+}
+
+static void testSpreadStaysInItsCone() {
+    const glm::vec3 forwards[] = {PlayerAim::Forward(0.4f, 0.2f), PlayerAim::Forward(2.0f, -1.3f), glm::vec3(0.0f, 1.0f, 0.0f)};
+    const float half = 0.2f;
+    for (const glm::vec3& forward : forwards) {
+        double widest = 0.0;
+        int beyondHalfOfIt = 0;
+        bool inside = true;
+        bool unit = true;
+        for (int i = 0; i < 64; ++i) {
+            for (int j = 0; j < 64; ++j) {
+                const float u1 = (static_cast<float>(i) + 0.5f) / 64.0f;
+                const float u2 = static_cast<float>(j) / 64.0f;
+                const glm::vec3 d = PlayerAim::SpreadCone(forward, half, u1, u2);
+                const double angle = angleBetween(forward, d);
+                widest = std::max(widest, angle);
+                if (angle > static_cast<double>(half) * 0.5) ++beyondHalfOfIt;
+                if (angle > static_cast<double>(half) + 1e-6) inside = false;
+                if (std::fabs(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - 1.0f) > 1e-5f) unit = false;
+            }
+        }
+        CHECK(inside);
+        CHECK(unit);
+        CHECK_MSG(widest > static_cast<double>(half) * 0.98, "the cone is used up to its edge, widest " + std::to_string(widest));
+        // CONTROL: the same draws do leave a cone of half the angle (about three quarters of a uniform cap is outside it), so
+        // the bound above could have failed.
+        CHECK_MSG(beyondHalfOfIt > 2500 && beyondHalfOfIt < 3600, "draws past half the angle " + std::to_string(beyondHalfOfIt));
+    }
+    const glm::vec3 f = PlayerAim::Forward(0.4f, 0.2f);
+    CHECK(sameBits(PlayerAim::SpreadCone(f, 0.0f, 0.7f, 0.3f), f));
+    CHECK(sameBits(PlayerAim::SpreadCone(f, -1.0f, 0.7f, 0.3f), f));
+    CHECK(sameBits(PlayerAim::SpreadCone(f, std::numeric_limits<float>::quiet_NaN(), 0.7f, 0.3f), f));
+}
+
+static void testTheSpringTableIsReproducedBitForBit() {
+    const float step = 1.0f / 60.0f;
+    for (size_t run = 0; run < kSpringRuns; ++run) {
+        float x = floatOf(kSpringStart[run][0]);
+        float v = floatOf(kSpringStart[run][1]);
+        const float omega = floatOf(kSpringStart[run][2]);
+        for (size_t n = 0; n < kSpringSteps; ++n) {
+            PlayerAim::SpringStep(x, v, omega, step);
+            CHECK_MSG(bits(x) == kSpringGolden[run][n][0] && bits(v) == kSpringGolden[run][n][1],
+                      "spring run " + std::to_string(run) + " step " + std::to_string(n) + " got " + std::to_string(x) + " " + std::to_string(v));
+        }
+    }
+}
+
+static void testTheSpringFollowsTheClosedForm() {
+    const double x0 = 0.2;
+    const double v0 = 1.5;
+    const double omega = 12.0;
+    const float step = 1.0f / 60.0f;
+    float x = static_cast<float>(x0);
+    float v = static_cast<float>(v0);
+    double worstX = 0.0;
+    double worstV = 0.0;
+    double worstAtTwiceTheOmega = 0.0;
+    for (int n = 1; n <= 120; ++n) {
+        PlayerAim::SpringStep(x, v, static_cast<float>(omega), step);
+        const double t = n * static_cast<double>(step);
+        const double e = std::exp(-omega * t);
+        worstX = std::max(worstX, std::fabs(static_cast<double>(x) - (x0 + (v0 + omega * x0) * t) * e));
+        worstV = std::max(worstV, std::fabs(static_cast<double>(v) - (v0 - (v0 + omega * x0) * omega * t) * e));
+        const double e2 = std::exp(-2.0 * omega * t);
+        worstAtTwiceTheOmega = std::max(worstAtTwiceTheOmega, std::fabs(static_cast<double>(x) - (x0 + (v0 + 2.0 * omega * x0) * t) * e2));
+    }
+    CHECK_MSG(worstX < 1e-5, "value off the closed form by " + std::to_string(worstX));
+    CHECK_MSG(worstV < 1e-4, "velocity off the closed form by " + std::to_string(worstV));
+    CHECK_MSG(worstAtTwiceTheOmega > 1e-2, "control: twice the omega does not fit, " + std::to_string(worstAtTwiceTheOmega));
+
+    // The step is exact for the spring: half the step twice as often lands in the same place.
+    float a = 0.1f, va = -0.7f, b = 0.1f, vb = -0.7f;
+    for (int n = 0; n < 30; ++n) PlayerAim::SpringStep(a, va, 9.0f, 1.0f / 30.0f);
+    for (int n = 0; n < 60; ++n) PlayerAim::SpringStep(b, vb, 9.0f, 1.0f / 60.0f);
+    CHECK_MSG(std::fabs(a - b) < 1e-6f && std::fabs(va - vb) < 1e-5f, std::to_string(a) + " " + std::to_string(b));
+
+    // No time, no change; no spring, the value drifts at its velocity; and a spring at rest is exactly at rest.
+    float x1 = 0.5f, v1 = 2.0f;
+    PlayerAim::SpringStep(x1, v1, 10.0f, 0.0f);
+    PlayerAim::SpringStep(x1, v1, 10.0f, -1.0f);
+    CHECK(x1 == 0.5f && v1 == 2.0f);
+    PlayerAim::SpringStep(x1, v1, 0.0f, 0.5f);
+    CHECK_NEAR(x1, 1.5f);
+    CHECK(v1 == 2.0f);
+    float rest = 0.3f, restVelocity = 0.0f;
+    for (int n = 0; n < 200; ++n) PlayerAim::SpringStep(rest, restVelocity, 12.0f, 1.0f / 60.0f);
+    CHECK_MSG(rest == 0.0f && restVelocity == 0.0f, "a settled spring is exactly zero, got " + std::to_string(rest));
+}
+
+static void testWrappingAndTheLimit() {
+    for (const float inside : {0.0f, -0.0f, 1.0f, -1.0f, 3.14f, -kPi}) CHECK(bits(PlayerAim::WrapAngle(inside)) == bits(inside));
+    CHECK_NEAR(PlayerAim::WrapAngle(kPi), -kPi);
+    CHECK_NEAR(PlayerAim::WrapAngle(1.5f * kPi), -0.5f * kPi);
+    CHECK_NEAR(PlayerAim::WrapAngle(-1.5f * kPi), 0.5f * kPi);
+    CHECK_NEAR(PlayerAim::WrapAngle(7.0f * kPi + 0.25f), -kPi + 0.25f);
+    CHECK(PlayerAim::WrapAngle(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+    CHECK(PlayerAim::WrapAngle(std::numeric_limits<float>::infinity()) == 0.0f);
+    for (int i = -2000; i <= 2000; ++i) {
+        const float w = PlayerAim::WrapAngle(static_cast<float>(i) * 0.37f);
+        if (!(w >= -kPi && w < kPi)) { CHECK_MSG(false, "wrapped out of range " + std::to_string(w)); break; }
+    }
+    CHECK_NEAR(PlayerAim::PitchLimit(1.0f), 1.0f);
+    CHECK_NEAR(PlayerAim::PitchLimit(10.0f), PlayerAim::kMaxPitch);
+    CHECK(PlayerAim::PitchLimit(-1.0f) == 0.0f);
+    CHECK_NEAR(PlayerAim::PitchLimit(std::numeric_limits<float>::quiet_NaN()), 1.5533431f);
+}
+
+static void runTests() {
+    testTheForwardTableIsReproducedBitForBit();
+    testForwardIsTheCamerasConvention();
+    testTheSpreadTableIsReproducedBitForBit();
+    testSpreadStaysInItsCone();
+    testTheSpringTableIsReproducedBitForBit();
+    testTheSpringFollowsTheClosedForm();
+    testWrappingAndTheLimit();
+}
+
+TEST_MAIN("test_playeraim", 60)
