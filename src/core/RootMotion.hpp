@@ -17,7 +17,8 @@
 // by a graph). The body moved is `body`, else the hierarchy parent, else the entity itself: a capsule character with the model as a child
 // is the usual shape, and the body's motion is exact for a model offset, turned or scaled under it. A character body
 // (CharacterControllerComponent) is moved by CharacterController::Move, with a built-in gravity, so walls stop it and it falls off a
-// ledge; any other body has its transform written.
+// ledge; any other body has its transform written. A body another system places is left to it, the clip still posed in place: the
+// precedence is PathFollowerComponent (with a path), then NavAgentComponent, then root motion.
 //
 // MOTIONS. M(t) is the rigid motion of the model's space (a turn about +Y, then an offset) that carries the root's place at the clip's
 // start to its place at t. The motion of a stretch of the unwrapped clock is M(t0)^-1 * M(d)^laps * M(t1), so a loop's wrap and a clip

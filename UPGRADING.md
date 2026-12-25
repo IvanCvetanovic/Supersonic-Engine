@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Root motion yields a body to a path follower or a NavAgent (HP6)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only an entity with `RootMotion` whose body has a `PathFollowerComponent` with a path or a `NavAgentComponent`; no scene in the repository has one)
+Changed:    Such a body is now placed by one system: the precedence is `PathFollower`, then `NavAgent`, then root motion. Root motion does not move or turn a body whose follower has a path (a route or a spline, finished or still) or that has a `NavAgentComponent` (with an order or not, whether or not the game calls `NavAgentSystem::Update`), and a character body does not fall by it (`verticalSpeed` is held at 0). The clip is still posed in place, and `motion` and `turned` still answer what the clip did. A velocity root motion had given a kinematic body is taken back when an agent takes it; a follower writes its own. Before, two systems wrote one position: the clip's step was added on every tick on top of the follower's place or the agent's steering.
+Affects:    No game: neither has the components.
+To do:      Nothing. For root motion to move the body again, remove the follower or clear its route and spline, or remove the `NavAgentComponent`. To walk at the clip's pace, set the follower's `speed` (or the agent's `maxSpeed`) from `motion` or from the clip.
+Fallout:    none. No pinned value, golden or recording moves; a recording of a world with such an entity plays differently.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_rootmotion` (the new case fails 15 checks without the rule), `test_navagent`, `test_spline` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux); not run against either game.
+
 ### Inverse kinematics on the drawn pose: `IKComponent` and `FootIKComponent` (HP6)    the commit that carries this entry, 25 December 2026
 Level:      Additive (opt-in; the picture only)
 Changed:    Two components, `IK` and `FootIK` in a scene file (core/InverseKinematics.hpp). `IK` is up to 8 chains: a two-bone limb whose end reaches an entity or a world point (with an optional pole), or one joint that looks or aims at it, clamped. `FootIK` casts a ray down from each foot, lowers the hips by the lowest and solves each leg, so feet stand on steps and slopes (the character's own colliders and surfaces steeper than 60 degrees are passed over). A knee bends as the pose has it, and forwards for a leg a hair past straight; `Pole` says otherwise. They run in the frame path's pose evaluation, after the joint overrides; the tick's joint queries, a headless host and the state hash never see them. Sockets follow the drawn pose, and a chain's target (and an entity with chains) that rides a socket is read where the picture has it: a socket on the character being solved from the pose as it is being solved, one on another character from its last drawn pose. The Inspector has sections for `RootMotion`, `IK` and `FootIK` and Add Component entries for them.

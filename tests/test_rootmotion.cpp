@@ -17,6 +17,8 @@
 #include "core/Input.hpp"
 #include "core/Json.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/RootMotion.hpp"
@@ -829,6 +831,128 @@ void testACharacterRootMotionDoesNotDriveIsTheGames() {
     CHECK(world.position(h.body).y < 6.0f);
 }
 
+// A path follower with a path, or a NavAgent, holds the body: the precedence is PathFollower, then NavAgent, then root motion. Root
+// motion does not move or turn it and drops nothing on it, still says what the clip did, and the clip is still posed in place.
+void testAFollowerOrAnAgentHoldsTheBody() {
+    const auto followed = [](World& world) {
+        PathFollowerSystem::Update(world.registry, kTick);
+        world.tick();
+    };
+    const auto velocity = [](World& world, entt::entity e) { return world.registry.get<RigidBodyComponent>(e).velocity; };
+    const auto inPlace = [](World& world, entt::entity e) {
+        AnimationSystem::EvaluatePoses(world.registry, *world.library);
+        const std::uint32_t hips = 1;
+        glm::mat4 one(1.0f);
+        CHECK_EQ(SimAnimationSystem::JointModelMatrices(world.registry, e, &hips, 1, &one), static_cast<std::size_t>(1));
+        CHECK_MSG(std::fabs(one[3].z) < 1.0e-4f, std::to_string(one[3].z));
+    };
+
+    {   // The follower goes along +X at a metre a second, the clip walks +Z at two: the body is the follower's alone.
+        World world;
+        const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+        CHECK(PathFollowerSystem::FollowRoute(world.registry, a, {glm::vec3(10.0f, 0.0f, 0.0f)}, 1.0f));
+        for (int i = 0; i < 30; ++i) followed(world);
+        CHECK_MSG(close(world.position(a), glm::vec3(0.5f, 0.0f, 0.0f), 1.0e-4f),
+                  std::to_string(world.position(a).x) + " " + std::to_string(world.position(a).z));
+        // What the clip did is still answered, for a game that drives the follower by it.
+        CHECK(close(world.motion(a).motion, glm::vec3(0.0f, 0.0f, 2.0f * kTick), 1.0e-5f));
+        inPlace(world, a);
+    }
+    {   // CONTROL: a follower with no path holds nothing.
+        World world;
+        const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+        world.registry.emplace<PathFollowerComponent>(a);
+        world.run(30);
+        CHECK_MSG(close(world.position(a), glm::vec3(0.0f, 0.0f, 1.0f), 1.0e-3f), std::to_string(world.position(a).z));
+    }
+    {   // A finished follower still holds it, at its end; a route taken away gives it back.
+        World world;
+        const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+        CHECK(PathFollowerSystem::FollowRoute(world.registry, a, {glm::vec3(0.1f, 0.0f, 0.0f)}, 1.0f));
+        for (int i = 0; i < 30; ++i) followed(world);
+        CHECK(world.registry.get<PathFollowerComponent>(a).finished);
+        CHECK_MSG(close(world.position(a), glm::vec3(0.1f, 0.0f, 0.0f), 1.0e-5f), std::to_string(world.position(a).z));
+        world.registry.get<PathFollowerComponent>(a).route.clear();
+        world.tick();
+        CHECK(close(world.position(a), glm::vec3(0.1f, 0.0f, 2.0f * kTick), 1.0e-5f));
+    }
+    {   // A kinematic body's velocity is the follower's, even where it is bit for bit the one root motion gave.
+        World world;
+        const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+        world.registry.emplace<RigidBodyComponent>(a).isKinematic = true;
+        world.run(3);
+        CHECK(PathFollowerSystem::FollowRoute(world.registry, a, {glm::vec3(10.0f, 0.0f, world.position(a).z)}, 1.0f));
+        for (int i = 0; i < 3; ++i) followed(world);
+        CHECK_MSG(close(velocity(world, a), glm::vec3(1.0f, 0.0f, 0.0f), 1.0e-3f), std::to_string(velocity(world, a).x));
+        PathFollowerSystem::Update(world.registry, kTick);
+        const glm::vec3 followersOwn = velocity(world, a);
+        world.motion(a).givenVelocity = followersOwn;
+        world.tick();
+        CHECK_MSG(velocity(world, a) == followersOwn, std::to_string(velocity(world, a).x));
+    }
+    {   // An agent with no order holds a character: not walked, not turned, not dropped, and no fall gathers while it does.
+        World world;
+        const Hero h = hero(world, glm::vec3(0.0f, 10.0f, 0.0f), "Corner");
+        world.registry.emplace<NavAgentComponent>(h.body);
+        world.run(60);
+        CHECK_MSG(world.position(h.body) == glm::vec3(0.0f, 10.0f, 0.0f), std::to_string(world.position(h.body).y));
+        CHECK(world.registry.get<TransformComponent>(h.body).rotation == glm::vec3(0.0f));
+        CHECK_EQ(world.motion(h.model).verticalSpeed, 0.0f);
+        CHECK(world.motion(h.model).turned != 0.0f);
+    }
+    {   // With an order the agent moves it exactly as it moves the same character with no root motion on its model.
+        World world;
+        World plain;
+        const Hero h = hero(world, glm::vec3(0.0f, 1.0f, 0.0f), "Corner");
+        const Hero p = hero(plain, glm::vec3(0.0f, 1.0f, 0.0f), "Corner");
+        plain.registry.remove<RootMotionComponent>(p.model);
+        for (auto [which, body] : {std::make_pair(&world, h.body), std::make_pair(&plain, p.body)}) {
+            which->registry.emplace<NavAgentComponent>(body);
+            CHECK(NavAgentSystem::MoveTo(which->registry, body, glm::vec3(3.0f, 1.0f, 0.0f)));
+            for (int i = 0; i < 90; ++i) {
+                which->tick();
+                NavAgentSystem::Update(which->registry, NavAgentWorld{}, kTick);
+            }
+        }
+        CHECK(world.position(h.body).x > 1.0f);
+        CHECK(world.position(h.body) == plain.position(p.body));
+        CHECK(world.registry.get<TransformComponent>(h.body).rotation == plain.registry.get<TransformComponent>(p.body).rotation);
+    }
+    {   // A kinematic body an agent takes over stops carrying: the velocity root motion gave is taken back, the agent writes none.
+        World world;
+        const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+        world.registry.emplace<RigidBodyComponent>(a).isKinematic = true;
+        world.run(3);
+        CHECK(close(velocity(world, a), glm::vec3(0.0f, 0.0f, 2.0f), 1.0e-3f));
+        world.registry.emplace<NavAgentComponent>(a);
+        const glm::vec3 at = world.position(a);
+        world.run(5);
+        CHECK_MSG(velocity(world, a) == glm::vec3(0.0f), std::to_string(velocity(world, a).z));
+        CHECK(world.position(a) == at);
+    }
+    {   // A character that was falling is taken over with no speed left to fall with when it is let go.
+        World world;
+        const Hero h = hero(world, glm::vec3(0.0f, 30.0f, 0.0f));
+        world.run(30);
+        CHECK(world.motion(h.model).verticalSpeed < -1.0f);
+        world.registry.emplace<NavAgentComponent>(h.body);
+        world.tick();
+        CHECK_EQ(world.motion(h.model).verticalSpeed, 0.0f);
+        world.registry.remove<NavAgentComponent>(h.body);
+        world.tick();
+        CHECK(world.motion(h.model).verticalSpeed > -0.2f);
+    }
+    {   // Both at once: the follower moves it, root motion stays out.
+        World world;
+        const Hero h = hero(world, glm::vec3(0.0f, 10.0f, 0.0f));
+        world.registry.emplace<NavAgentComponent>(h.body);
+        CHECK(PathFollowerSystem::FollowRoute(world.registry, h.body, {glm::vec3(10.0f, 10.0f, 0.0f)}, 1.0f));
+        for (int i = 0; i < 60; ++i) followed(world);
+        CHECK_MSG(close(world.position(h.body), glm::vec3(1.0f, 10.0f, 0.0f), 1.0e-3f),
+                  std::to_string(world.position(h.body).x) + " " + std::to_string(world.position(h.body).y));
+    }
+}
+
 // A kinematic body under a parent goes by the motion alone, before any transform pass has run and however many ticks there are between
 // two of them: what moves the parent is not moved into the child a second time.
 void testAParentedKinematicBodyIsMovedByItsMotionAlone() {
@@ -1228,6 +1352,7 @@ void runTests() {
     testAKinematicBodyCarriesItsVelocityAndADynamicOneIsNotMoved();
     testAStoppedKinematicBodyStops();
     testACharacterRootMotionDoesNotDriveIsTheGames();
+    testAFollowerOrAnAgentHoldsTheBody();
     testAParentedKinematicBodyIsMovedByItsMotionAlone();
     testTheTurnIsTheSameWhateverWayTheRotationIsWritten();
     testAZeroScaleMovesNothingAndWritesNoNaN();
@@ -1240,4 +1365,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("rootmotion", 1300)
+TEST_MAIN("rootmotion", 1350)

@@ -93,3 +93,5 @@ Commits on `cloud/bk-anim2`: `06cb3ea` (this card), `6adbf8d` (the baked clip), 
 - A rig or model scaled flat on an axis writes no NaN.
 - A chain reaches for what rides a bone socket where the picture has it.
 - Foot IK bends a knee a hair past straight forwards, and `Foot IK` has a `Pole` (zero is the old choice of side, saved only when set).
+
+**At the merge into the integration branch** (with HU8's path followers and HS5's agents): one body could be placed by two systems. The precedence is now `PathFollower`, then `NavAgent`, then root motion: where the body has a follower with a path, or a `NavAgentComponent`, root motion neither moves nor turns it and a character body does not fall by it, the clip still posed in place and `motion`/`turned` still answered. Owner decision in the local testing queue, Section 5. The new case of `test_rootmotion` failed 15 checks before the rule; 1371 checks (floor 1350) after it.
