@@ -659,6 +659,10 @@ SerializationResult GamePackager::PackageStandaloneGame(const std::string& outpu
     PackageOptions options;
     options.outputFolder = outputFolder;
     options.startupScene = startupScene;
+    // The project's input map, when it has one, as the default export preset does (DefaultExportPreset): a packaged game
+    // applies only the map its manifest names, so without this an edited map was copied into the package and ignored.
+    std::error_code ec;
+    if (fs::is_regular_file("assets/input/default.inputmap", ec)) options.inputMap = "assets/input/default.inputmap";
     options.fontTable = UIFonts::TablePath();
     options.fontFiles = UIFonts::Files();
     const PackageReport report = Package(options);

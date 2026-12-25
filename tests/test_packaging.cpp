@@ -163,6 +163,8 @@ static void testTheOneClickShipsEveryProjectFileAndNothingElse() {
     expected.isGame = true;
     expected.title = "GameRelease";
     expected.startupScene = "assets/scenes/MainScene.scene";
+    // The project's own input map is named, or a game whose map was edited plays with the built-in bindings.
+    expected.inputMap = "assets/input/default.inputmap";
     // S30: the manifest asks for the script plugin exactly when one is among the libraries shipped, which is when one sits beside this suite.
     std::error_code beside;
     for (const char* name : {"GameScripts.so", "GameScripts.dll", "GameScripts.dylib"})

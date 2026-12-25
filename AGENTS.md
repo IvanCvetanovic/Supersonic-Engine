@@ -662,7 +662,7 @@ tools/check.sh device         # the suites that need a Vulkan device (ctest -L d
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
 tools/check.sh fixtures       # the twelve fixture scenes and the two reference scenes, twice each, against this GPU's md5s
 tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
-tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers) equal to the recorded ones, and skin_bench's held (HK1), with controls that must fail; no display needed
+tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers), audio_bench's one and skin_bench's, held to the recorded ones, with controls that must fail; no display needed
 tools/check.sh net            # two and three PROCESSES of tests/net_peer_host over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh): the hash of every tick of MainScene equal (the plain pair also equal to the pinned oracle's trail), plain and behind a wifi LinkSimulator that is shown to have damaged datagrams, and the negative control that must differ at its tick; no display and no GPU; NOT CHECKED (77) with no UDP socket or none that carries a datagram, in any pair, a failure under SUPERSONIC_REQUIRE_NET=1
 tools/check.sh terrain        # S25's two large terrain scenes, which no suite reads: their maps made by tools/make_heightmap.py, each run by SupersonicHeadless for 240 frames, held to the recorded content and state hashes (tools/verify-terrain-scenes.sh, with a control over another map); needs python3, NOT CHECKED without one
 tools/check.sh mingw          # a MinGW `-fsyntax-only` pass over every unit and header with a `_WIN32` branch (tools/verify-mingw-syntax.sh): NOT MSVC, no link, nothing run; NOT CHECKED without MinGW (SUPERSONIC_REQUIRE_MINGW=1 makes that a failure); not in the default set
@@ -805,7 +805,7 @@ at 300 frames, `selftest` with its engine leg 2 minutes 23 seconds.
 #### `bench`: the solver's four checksums and the skinning checksums, held (S1's review pass, HK1)
 
 ```bash
-tools/check.sh bench                                                   # builds physics_bench and skin_bench in the speed tree and checks them, with their controls
+tools/check.sh bench                                                   # builds physics_bench, audio_bench and skin_bench in the speed tree and checks them, with their controls
 bash tools/verify-bench-checksums.sh --exe build-w/tools/bench/physics_bench   # the check alone, against any Release build with the benchmarks on
 bash tools/verify-skin-bench.sh --exe build-w/tools/bench/skin_bench         # HK1: a repeat equal, a moved keyframe different, the palettes' recorded value
 ```

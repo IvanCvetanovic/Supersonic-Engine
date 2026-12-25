@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### "Package Standalone Game" names the project's input map    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (the one-click package's `game.manifest`, only for a project with `assets/input/default.inputmap`)
+Changed:    The one-click package copied `assets/input/default.inputmap` but did not name it in its manifest, and a packaged game applies only the map its manifest names, so a project that had edited its default map played with the built-in bindings in that package and with its own in the editor. The manifest now names it, as the default export preset does.
+Affects:    A game packaged with "Package Standalone Game" from a project that has that file. An unedited map equals the built-in bindings, so nothing changes for it. A named map also turns on the player's own controls file for the packaged game, as with a preset.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     delete the `InputMap` key from the package's `game.manifest`.
+Verified:   `test_packaging` (the one-click manifest, byte for byte), seen failing before the change.
+
 ### A picture whose `.meta` says `"Filter": "nearest"` is drawn with its texels whole on surfaces and particles    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (pictures of a scene that draws a Nearest texture), no API or file change
 Changed:    Every sampler asked for anisotropic filtering, a Nearest one included, and what a driver does with the two together is its own business: lavapipe averaged, so a pixel-art sprite, tile or particle came out smeared between its texels. A Nearest colour texture now has no anisotropy, and a magnified texel is one flat block of its own colour. The shadow maps' samplers are as they were, the HUD (ImGui's own samplers, which had none) is as it was, and a linear texture keeps its anisotropy.
@@ -497,7 +507,7 @@ Verified:   `test_shadowcache` (every byte of a palette turned over once, order 
 ### HK1, step 4: the joint palette holds 8,192 matrices and a game can ask for another number (`GameManifest::skinPaletteMatrices`)    the commit that carries this entry, 24 December 2026
 Level:      Behaviour (a changed default), additive Compile (`core/SkinPalette.hpp`, `VulkanRenderer::kDefaultSkinPaletteMatrices`, a defaulted last argument on the renderer's constructor, `GameManifest::skinPaletteMatrices`)
 Changed:    The palette was 1,024 joint matrices for a frame; it is 8,192 unless `game.manifest` says `"SkinPaletteMatrices": N` (written only when not the default; 0, a missing key or a nonsense value is the default; never under 1,024, never over what the device's storage buffer may hold, and the log says so when the number was changed). A skin past the old 1,024 now animates instead of standing in its bind pose. A game whose skins never passed 1,024 draws the same picture, byte for byte.
-Affects:    A game with more than 1,024 skinned matrices on screen: units that stood frozen move. A game with no skinned mesh pays about 0.9 MiB more device memory (two buffers of 512 KiB where there were two of 64 KiB); a phone game that minds sets a smaller number. Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh, so neither picture moves. The editor's one-click and preset packagers write a manifest of their own, so a hand-set key in a project's manifest is not carried into a package they write.
+Affects:    A game with more than 1,024 skinned matrices on screen: units that stood frozen move. A game with no skinned mesh pays about 0.9 MiB more device memory (two buffers of 512 KiB where there were two of 64 KiB); a phone game that minds sets a smaller number. Neither Penumbra (pin 1a05128) nor Magic Portals (pin 1fc77be) uses a skinned mesh, so neither picture moves. The editor's one-click and preset packagers carry the key from a `game.manifest` at the project root into the package (see "A package carries the project's `SkinPaletteMatrices`").
 To do:      Nothing. A game that wants the old memory: `"SkinPaletteMatrices": 1024`.
 Fallout:    none. No pinned value moves.
 Migrator:   none.
