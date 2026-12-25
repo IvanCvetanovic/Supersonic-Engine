@@ -1280,6 +1280,10 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP14: the penetration factor | As built: data only; HP1's mover does not read it. Other way: the mover pierces by it. | HP14 card |
 | HP14: the surface of a contact Exit | As built: 0, like its normal and point. Other way: the last Stay's. | HP14 card |
 | HP14: where the table's path lives | As built: `assets/materials/default.surfaces` or `SurfaceLibrary::SetPath`; in no scene or manifest, and not watched. Other way: a manifest key and a reload on change. | HP14 card |
+| HS17: what the ring of recent ticks keeps | As built: a hash per 64 entities and per world term and contributor, 600 ticks and 4 MiB; per-entity hashes on request, field detail only by running to the tick again (a replay reproduces it). Other way: keep whole breakdowns of the last few ticks, at many times the memory. | [HS17](2026-11-27-plan/cards/HS17.md) |
+| HS17: widen the default hash for strategy components | As built: no; there are none yet, and `RegisterExtendedCoverage` is unchanged. Other way: add each as it is built, moving pinned values with an UPGRADING entry. | [HS17](2026-11-27-plan/cards/HS17.md) |
+| HS17: naming a contributor's writes | As built: numbered (`#3`), or named by the contributor with `StateHash::Mixer::Named`, which moves no hash. Other way: require a name in a new signature. | [HS17](2026-11-27-plan/cards/HS17.md) |
+| HS17: how a dump is asked for | As built: two launch flags, `--state-dump` and `--state-dump-tick`; a game may call `RecordingSession::SetDivergenceHook` itself. Other way: write one beside every diverging replay without being asked. | [HS17](2026-11-27-plan/cards/HS17.md) |
 
 ## 6. What the cloud already ran
 
@@ -3601,6 +3605,16 @@ Card: [HS3.md](2026-11-27-plan/cards/HS3.md).
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS3.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_flowfield`, `test_nav`, `test_determinism`, `test_replay` | No warning; 0 failures in each. `test_flowfield` holds `NavGrid`'s distances, flow steps and hashes to values read under GCC 13.3 before the change: one that differs on MSVC is a finding to report, not a value to move |
 | [ ] | both laptops | agent | BK.HS3.02: a Release tree with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, then `flowfield_bench --rounds 7` | Record the six rows per machine, never gated. The last line should read `checksum 18d98650b7480247` as under GCC 13.3; another value is a finding to report |
+
+#### HS17, desync diagnosis (branch `cloud/bk-nav`)
+
+Card: [HS17.md](2026-11-27-plan/cards/HS17.md). `--state-dump <file>` writes what the state hash is made of, entity by entity and field by field.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS17.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_statebreakdown`, `test_determinism`, `test_replay`, `test_launchoptions`, `test_simdriver` | No warning, 0 failures. `test_statebreakdown` holds `StateHash::Compute` to values read under GCC 13.3 before the change: one that differs on MSVC is a finding to report, not a value to move |
+| [ ] | PC and a laptop | agent | BK.HS17.02: from the repository root, `SupersonicHeadless --scene assets/scenes/MainScene.scene --frames 180 --record run.replay --state-dump a.dump --state-dump-tick 120` on one; `--replay run.replay --state-dump b.dump --state-dump-tick 120` on the other; compare the two files | The same bytes. If they differ, the first line that differs names a tick, or an entity and a field: record it (that is a cross-machine desync, what the card is for). A difference only in the readable value after the hex bytes is a formatting finding |
+| [ ] | one laptop | agent | BK.HS17.03: the windowed app: `SupersonicEngine --scene assets/scenes/MainScene.scene --frames 130 --fixed-step --state-dump w.dump --state-dump-tick 120` | A `[StateDump] Wrote the state of tick 120` line; `w.dump` equals `a.dump` of BK.HS17.02 from the same machine, byte for byte |
 
 #### HP1, fast projectiles (branch `cloud/bk-shooter`)
 
