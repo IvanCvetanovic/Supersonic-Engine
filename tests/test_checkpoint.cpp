@@ -733,6 +733,64 @@ static void testComponentRunningStateComesBack() {
 }
 
 // PROJECTILES (HP1) caught in flight: one inside the wall it has pierced, one with its one ricochet spent and another surface ahead, one with a lifetime half run. None of that is in the scene.
+// A compound body at rest on the floor (HP12): its events name its parts, and the slot keeps them.
+static Game compoundGame() {
+    Game game;
+    game.write = [](const fs::path& world, const fs::path& start) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        box(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), false, glm::vec3(60.0f, 1.0f, 60.0f));
+        const entt::entity bench = named(registry, "Bench", glm::vec3(0.0f, 1.0f, 0.0f));
+        auto& compound = registry.emplace<CompoundColliderComponent>(bench);
+        ColliderPart top;
+        top.center = glm::vec3(0.0f, 0.5f, 0.0f);
+        top.size = glm::vec3(4.0f, 0.2f, 1.0f);
+        ColliderPart left;
+        left.center = glm::vec3(-1.5f, 0.0f, 0.0f);
+        left.size = glm::vec3(0.4f, 0.8f, 1.0f);
+        ColliderPart right = left;
+        right.center.x = 1.5f;
+        compound.parts = {top, left, right};
+        registry.emplace<RigidBodyComponent>(bench).mass = 5.0f;
+        writeScene(registry, world);
+        writeFloorOnly(start);
+    };
+    return game;
+}
+
+static std::vector<ContactTracker::Event> eventsOf(entt::registry& registry, const char* name) {
+    if (auto* const* tracker = registry.ctx().find<ContactTracker*>()) {
+        if (const std::vector<ContactTracker::Event>* events = (*tracker)->For(EntityLookup::FindByName(registry, name))) return *events;
+    }
+    return {};
+}
+
+static void testACompoundAndItsContactsComeBack() {
+    Game game = compoundGame();
+    std::vector<ContactTracker::Event> saved;
+    game.atSave = [&saved](entt::registry& r) { saved = eventsOf(r, "Floor"); };
+    const fs::path root = scratch("compound");
+    const fs::path world = root / "world.scene";
+    const fs::path start = root / "start.scene";
+    game.write(world, start);
+    const Run original = runOriginal(game, world, root / "slot", 90, 40);
+    std::vector<ContactTracker::Event> back;
+    game.atSave = nullptr;
+    const Run restored = runRestored(game, start, root / "slot", 40, runtimeRestore(), [&back](SimulationHost& host) { back = eventsOf(host.Registry(), "Floor"); });
+    const Comparison same = compare(original.trail, restored.trail);
+    CHECK_MSG(same.compared == 41 && same.differing == 0, "a resting compound resumed differently, first at " + std::to_string(same.first));
+    CHECK(original.end.scene == restored.end.scene);
+    CHECK(original.end.block == restored.end.block);
+
+    // The events the slot put back are the saved ones, the parts included.
+    CHECK_MSG(!saved.empty() && saved.front().part != kNoPart, "the floor's event does not name a part");
+    CHECK_EQ(back.size(), saved.size());
+    for (std::size_t i = 0; i < back.size() && i < saved.size(); ++i) {
+        CHECK_EQ(back[i].part, saved[i].part);
+        CHECK_EQ(back[i].selfPart, saved[i].selfPart);
+    }
+}
+
 static Game projectileGame() {
     Game game;
     game.write = [](const fs::path& world, const fs::path& start) {
@@ -1432,6 +1490,7 @@ static void runTests() {
     testWorldAndDriverMemoryComesBack();
     testAnIndefiniteWorldHoldComesBack();
     testProjectilesInFlightComeBack();
+    testACompoundAndItsContactsComeBack();
     testAnOwedSceneLoadedComesBack();
     testARestoreIntoTheWorldThatWroteItRewinds();
     testAGamesOwnStateTravelsThroughItsHooks();

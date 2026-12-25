@@ -71,6 +71,11 @@ public:
 
         // Appended in HP14: what `other` is made of (core/SurfaceId.hpp), 0 for none and 0 on an Exit, like the point. A held tick keeps the Stay's.
         SurfaceId surface{kDefaultSurface};
+
+        // Appended in HP12: the part of `other`'s compound collider and of this entity's own that touched, kNoPart for a collider that is one shape, and on an Exit.
+        // An entity pair has ONE event a tick whatever its parts: a solid touch is reported over a trigger one, else the first.
+        uint32_t part{kNoPart};
+        uint32_t selfPart{kNoPart};
     };
 
     // How many consecutive ticks a pair may be in neither list and not touching before its approach memory is forgotten (S1), AT LEAST: the window is a time (below), and

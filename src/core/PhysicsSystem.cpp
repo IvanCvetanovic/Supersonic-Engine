@@ -183,6 +183,8 @@ struct Body {
     uint32_t part{kNoPart};
     size_t partFirst{0};
     size_t partCount{1};
+    // A compound part's own surface id (reported in the contacts); 0 takes the entity's.
+    SurfaceId surface{kDefaultSurface};
     // A compound's inverse inertia while awake, locks applied: what a wake puts back.
     glm::mat3 awakeInverseInertia{0.0f};
 };
@@ -1664,6 +1666,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             body.inverseInertia = sleeping ? glm::mat3(0.0f) : body.awakeInverseInertia;
             body.massCentre = dynamic ? mass.centre : glm::vec3(world[3]);
             body.part = static_cast<uint32_t>(i);
+            body.surface = part.surface;
             body.partFirst = first;
             body.partCount = count;
             const glm::vec3 sweep = presentsVelocity(rigid, body) ? glm::abs(rigid->velocity) * deltaTime : glm::vec3(0.0f);
@@ -2491,8 +2494,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             contact.isTrigger = isTrigger;
             contact.point = point;
             contact.approachSpeed = closingSpeed(a, b, point, normal);
-            contact.surfaceA = SurfaceOf(registry, a.entity);
-            contact.surfaceB = SurfaceOf(registry, b.entity);
+            contact.partA = a.part;
+            contact.partB = b.part;
+            contact.surfaceA = a.surface != kDefaultSurface ? a.surface : SurfaceOf(registry, a.entity);
+            contact.surfaceB = b.surface != kDefaultSurface ? b.surface : SurfaceOf(registry, b.entity);
             reported = outContacts->size();
             outContacts->push_back(contact);
         }
@@ -2509,8 +2514,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             contact.isTrigger = isTrigger;
             contact.point = point;
             contact.approachSpeed = closingSpeed(a, b, point, normal);
-            contact.surfaceA = SurfaceOf(registry, a.entity);
-            contact.surfaceB = SurfaceOf(registry, b.entity);
+            contact.partA = a.part;
+            contact.partB = b.part;
+            contact.surfaceA = a.surface != kDefaultSurface ? a.surface : SurfaceOf(registry, a.entity);
+            contact.surfaceB = b.surface != kDefaultSurface ? b.surface : SurfaceOf(registry, b.entity);
             outApproaching->push_back(contact);
         }
 

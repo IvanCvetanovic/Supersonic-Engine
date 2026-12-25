@@ -1215,8 +1215,13 @@ void writeDriver(const DriverState& driver, Out& out) {
             out.v3(event.point);
             out.f(event.impulse);
             out.f(event.approachSpeed);
-            // Only when there is one (HP14), so a world with no surface writes the block it always wrote.
-            if (event.surface != kDefaultSurface) out.integer(static_cast<long long>(event.surface));
+            // Only when there is one (HP14), so a world with no surface writes the block it always wrote; the parts (HP12) only for a compound, after the surface.
+            const bool parts = event.part != kNoPart || event.selfPart != kNoPart;
+            if (event.surface != kDefaultSurface || parts) out.integer(static_cast<long long>(event.surface));
+            if (parts) {
+                out.integer(static_cast<long long>(event.part));
+                out.integer(static_cast<long long>(event.selfPart));
+            }
             out.close();
         }
         out.w.EndArray();
@@ -1794,6 +1799,10 @@ bool parseDriver(const Json::Value& driver, Block& out, std::string& why) {
                     event.impulse = r.f();
                     event.approachSpeed = r.f();
                     if (r.ok() && r.items != nullptr && r.at < r.items->size()) event.surface = static_cast<SurfaceId>(r.whole(std::numeric_limits<SurfaceId>::max()));
+                    if (r.ok() && r.items != nullptr && r.at < r.items->size()) {
+                        event.part = r.u32();
+                        event.selfPart = r.u32();
+                    }
                     r.done();
                     entry.events.push_back(event);
                 }

@@ -5,6 +5,7 @@
 #include "core/ColliderGeometry.hpp"
 #include "core/CompoundCollider.hpp"
 #include "core/Components.hpp"
+#include "core/ContactTracker.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
@@ -13,6 +14,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -453,6 +455,73 @@ static void testAFrozenCompoundDoesNotTurn() {
     CHECK_EQ(glm::length(pose(registry, e).rotation), 0.0f);
 }
 
+// A contact names the part on each side; an entity pair still has ONE event, which names the part.
+static void testAContactNamesThePart() {
+    entt::registry registry;
+    const entt::entity floor = staticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const CompoundColliderComponent bench = compoundOf({boxPart(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(4.0f, 0.2f, 1.0f)), boxPart(glm::vec3(-1.5f, 0.0f, 0.0f), glm::vec3(0.4f, 0.8f, 1.0f)),
+                                                        boxPart(glm::vec3(1.5f, 0.0f, 0.0f), glm::vec3(0.4f, 0.8f, 1.0f))});
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f, 0.39f, 0.0f), bench, 5.0f);
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(registry, kStep, &contacts);
+    std::set<uint32_t> parts;
+    for (const PhysicsSystem::Contact& contact : contacts) {
+        const bool floorIsA = contact.a == floor;
+        CHECK_EQ(floorIsA ? contact.partA : contact.partB, kNoPart);
+        parts.insert(floorIsA ? contact.partB : contact.partA);
+    }
+    CHECK(parts == (std::set<uint32_t>{1u, 2u}));
+
+    ContactTracker tracker;
+    tracker.Update(contacts);
+    const std::vector<ContactTracker::Event>* onFloor = tracker.For(floor);
+    const std::vector<ContactTracker::Event>* onBench = tracker.For(e);
+    CHECK(onFloor != nullptr && onFloor->size() == 1);
+    CHECK(onBench != nullptr && onBench->size() == 1);
+    if (onFloor == nullptr || onBench == nullptr) return;
+    CHECK(onFloor->front().part == 1u || onFloor->front().part == 2u);
+    CHECK_EQ(onFloor->front().selfPart, kNoPart);
+    CHECK_EQ(onBench->front().selfPart, onFloor->front().part);
+    CHECK_EQ(onBench->front().part, kNoPart);
+}
+
+// One pair touching through a trigger part and a solid part reports the solid one, whichever is seen first and whichever way round the solver lists the pair.
+static void testTheSolidPartBeatsTheTriggerPart() {
+    entt::registry registry;
+    const entt::entity wall = staticBox(registry, glm::vec3(0.0f), glm::vec3(1.0f));
+    // The trigger part is left of the wall and is listed before it (the broadphase sorts on x); the solid part is right of it.
+    ColliderPart zone = boxPart(glm::vec3(-0.9f, 0.0f, 0.0f));
+    zone.isTrigger = true;
+    ColliderPart solid = boxPart(glm::vec3(0.9f, 0.0f, 0.0f));
+    solid.surface = 7;
+    settings(registry, glm::vec3(0.0f));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), compoundOf({zone, solid}));
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(registry, kStep, &contacts);
+    CHECK_EQ(contacts.size(), size_t{2});
+    CHECK(!contacts.empty() && contacts.front().isTrigger);   // the trigger record is first, or this proves nothing
+
+    ContactTracker tracker;
+    tracker.Update(contacts);
+    const std::vector<ContactTracker::Event>* onWall = tracker.For(wall);
+    const std::vector<ContactTracker::Event>* onBody = tracker.For(e);
+    CHECK(onWall != nullptr && onWall->size() == 1 && onBody != nullptr && onBody->size() == 1);
+    if (onWall == nullptr || onBody == nullptr) return;
+    CHECK(!onWall->front().isTrigger);
+    CHECK_EQ(onWall->front().part, 1u);
+    CHECK_EQ(static_cast<int>(onWall->front().surface), 7);
+    CHECK_MSG(onWall->front().normal.x > 0.9f, "the wall's normal points " + std::to_string(onWall->front().normal.x));
+    CHECK(!onBody->front().isTrigger);
+    CHECK_EQ(onBody->front().selfPart, 1u);
+    CHECK(onBody->front().normal.x < -0.9f);
+
+    // What the pair was is remembered for its Exit.
+    tracker.Update({});
+    const std::vector<ContactTracker::Event>* left = tracker.For(wall);
+    CHECK(left != nullptr && left->size() == 1 && left->front().phase == ContactTracker::Phase::Exit && !left->front().isTrigger);
+}
+
 // The world ground plane holds the lowest point of the parts, not a box of the default size.
 static void testTheGroundPlaneUnderTheLowestPart() {
     entt::registry registry;
@@ -548,6 +617,8 @@ static void runTests() {
     testASleepingCompoundWakesWhole();
     testAPartOfASleeperIsDynamicOnTheStepItWakes();
     testAContactTurnsTheWholeBodyAboutItsCentreOfMass();
+    testAContactNamesThePart();
+    testTheSolidPartBeatsTheTriggerPart();
     testAFrozenCompoundDoesNotTurn();
     testTheGroundPlaneUnderTheLowestPart();
     testImpulsesUseTheCentreOfMass();

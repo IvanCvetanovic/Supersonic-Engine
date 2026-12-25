@@ -267,6 +267,10 @@ public:
         // What the two colliders are made of (HP14, core/SurfaceId.hpp): `surfaceA` is a's, `surfaceB` b's, 0 for none. Appended, so positional initialisers still compile.
         SurfaceId surfaceA{kDefaultSurface};
         SurfaceId surfaceB{kDefaultSurface};
+
+        // The part of a compound collider on each side (HP12): its index in the component, kNoPart for a collider that is one shape. Appended.
+        uint32_t partA{kNoPart};
+        uint32_t partB{kNoPart};
     };
 
     // Advances one fixed step. outContacts, when given, is cleared and filled
