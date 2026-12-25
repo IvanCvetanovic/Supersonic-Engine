@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -824,6 +825,146 @@ void testWhatIsOnOneSideOnly() {
     }
 }
 
+// ---- the dump ---------------------------------------------------------------------------------------
+
+std::vector<std::string> linesOf(const std::string& text) {
+    std::vector<std::string> lines;
+    size_t at = 0;
+    while (at < text.size()) {
+        const size_t end = text.find('\n', at);
+        lines.push_back(text.substr(at, end == std::string::npos ? std::string::npos : end - at));
+        if (end == std::string::npos) break;
+        at = end + 1;
+    }
+    return lines;
+}
+
+std::string joinedLines(const std::vector<std::string>& lines) {
+    std::string text;
+    for (const std::string& line : lines) text += line + "\n";
+    return text;
+}
+
+// The lines of `second` that `first` does not have, as a plain diff would show them.
+std::vector<std::string> onlyInSecond(const std::string& first, const std::string& second) {
+    const std::vector<std::string> before = linesOf(first);
+    const std::set<std::string> had(before.begin(), before.end());
+    std::vector<std::string> out;
+    for (const std::string& line : linesOf(second)) {
+        if (had.count(line) == 0) out.push_back(line);
+    }
+    return out;
+}
+
+void testTheDumpRoundTrips() {
+    StateHash::ClearContributors();
+    registerContributors();
+    CHECK(StateHash::RegisterContributor("hs17 text with spaces", [](const entt::registry&, StateHash::Mixer& out) { out.Text("two words\nand a line %"); }));
+    World world;
+    buildWorld(world);
+    // Names a line-based file could trip on.
+    world.registry.get<TagComponent>(world.crate).tag = "a b\n% - \"q\" \x01";
+    world.registry.get<TagComponent>(world.lift).tag = "-";
+    world.registry.get<TagComponent>(world.hero).tag = "";
+    world.registry.ctx().get<GlobalState>().SetString("a name", "");
+
+    StateHash::StateBreakdown breakdown = StateHash::Breakdown(world.registry);
+    breakdown.tick = 61;
+    const std::string text = StateHash::Dump(breakdown);
+    CHECK_MSG(text.rfind("statebreakdown 1\ntick 61\ntotal ", 0) == 0, "the dump begins with its format, tick and total");
+
+    std::string error;
+    const std::optional<StateHash::StateBreakdown> back = StateHash::ParseDump(text, &error);
+    CHECK_MSG(back.has_value(), error);
+    CHECK(back.has_value() && *back == breakdown);
+    CHECK(back.has_value() && StateHash::Dump(*back) == text);
+    CHECK(StateHash::ParseDump("something first\nhashring 1\n" + text, &error).has_value());
+
+    StateHash::ClearContributors();
+    const std::optional<StateHash::StateBreakdown> empty = StateHash::ParseDump(StateHash::Dump(StateHash::Breakdown(entt::registry{})), &error);
+    CHECK_MSG(empty.has_value() && empty->entities.empty() && empty->total == 0, error);
+}
+
+// A plain diff of two dumps names the entity and the field: every line that differs says whose it is.
+void testADiffOfTwoDumpsNamesTheField() {
+    StateHash::ClearContributors();
+    World first;
+    World second;
+    buildWorld(first);
+    buildWorld(second);
+    CHECK(StateHash::Dump(StateHash::Breakdown(first.registry)) == StateHash::Dump(StateHash::Breakdown(second.registry)));
+    second.registry.get<TransformComponent>(second.crate).position.x = 7.0f;
+    const std::string crate = "id:" + std::to_string(EntityIds::Of(second.registry, second.crate));
+    const std::vector<std::string> different = onlyInSecond(StateHash::Dump(StateHash::Breakdown(first.registry)), StateHash::Dump(StateHash::Breakdown(second.registry)));
+    bool named = false;
+    bool stray = false;
+    for (const std::string& line : different) {
+        if (line.rfind(crate + " Transform.position.x f32 ", 0) == 0 && line.size() > 2 && line.substr(line.size() - 2) == " 7") named = true;
+        else if (line.rfind("total ", 0) != 0 && line.rfind("entity " + crate + " ", 0) != 0) stray = true;
+    }
+    CHECK_MSG(named, "the line names the entity, the field and the value: " + joinedLines(different));
+    CHECK_MSG(!stray, "and no other line differs but the entity's own and the total: " + joinedLines(different));
+    CHECK_EQ(different.size(), size_t{3});
+}
+
+void testADamagedDumpIsRefused() {
+    StateHash::ClearContributors();
+    registerContributors();
+    World world;
+    buildWorld(world);
+    const std::string text = StateHash::Dump(StateHash::Breakdown(world.registry));
+    const std::vector<std::string> lines = linesOf(text);
+    CHECK(lines.size() > 100);
+    if (lines.size() <= 100) return;
+
+    const auto refused = [&](const std::string& damaged, const std::string& word, const std::string& what) {
+        std::string error;
+        const bool taken = StateHash::ParseDump(damaged, &error).has_value();
+        CHECK_MSG(!taken && error.find(word) != std::string::npos, what + " is refused: \"" + error + "\"");
+    };
+    refused("", "no", "nothing");
+    refused("statebreakdown 2\n" + text.substr(std::min<size_t>(17, text.size())), "no", "another version");
+    {
+        std::vector<std::string> cut = lines;
+        cut.resize(lines.size() - 1);
+        refused(joinedLines(cut), "cut short", "a dump without its last line");
+        cut.resize(lines.size() / 2);
+        refused(joinedLines(cut), "cut short", "half a dump");
+    }
+    const auto lineWith = [&](const std::string& part) {
+        for (size_t i = 0; i < lines.size(); ++i) {
+            if (lines[i].find(part) != std::string::npos) return i;
+        }
+        return size_t{0};
+    };
+    const size_t position = lineWith(" Transform.position.x f32 ");
+    const size_t write = lineWith("contributor:hs17.map ");
+    CHECK(position != 0 && write != 0);
+    {
+        std::vector<std::string> gone = lines;
+        gone.erase(gone.begin() + static_cast<std::ptrdiff_t>(position));
+        refused(joinedLines(gone), "add up", "a dump missing a field");
+        gone = lines;
+        gone.erase(gone.begin() + static_cast<std::ptrdiff_t>(write));
+        refused(joinedLines(gone), "add up", "a dump missing a contributor's write");
+    }
+    {
+        std::vector<std::string> bad = lines;
+        const size_t hex = bad[position].find(" m ");
+        CHECK(hex != std::string::npos);
+        if (hex == std::string::npos) return;
+        bad[position].replace(hex + 3, 2, "zz");
+        refused(joinedLines(bad), "line", "bytes that are not hex");
+        bad = lines;
+        bad[position] = "nonsense";
+        refused(joinedLines(bad), "line", "a line of nothing");
+        bad = lines;
+        bad[position].replace(0, bad[position].find(' '), "id:999");
+        refused(joinedLines(bad), "line", "a field under another's name");
+    }
+    StateHash::ClearContributors();
+}
+
 void runTests() {
     testComputeIsWhatItWasBeforeTheBreakdown();
     testTheBreakdownAddsUpToCompute();
@@ -832,6 +973,9 @@ void runTests() {
     testEachChangeIsNamed();
     testTheTableCoversEveryField();
     testWhatIsOnOneSideOnly();
+    testTheDumpRoundTrips();
+    testADiffOfTwoDumpsNamesTheField();
+    testADamagedDumpIsRefused();
 }
 
 } // namespace

@@ -147,6 +147,149 @@ std::vector<FieldDifference> differingFields(const std::vector<Field>& first, co
 // The canonical order of entities (core/StateBreakdown.hpp): ids first, ascending, then the slots.
 std::tuple<bool, uint64_t> placeOf(const EntityState& entity) { return {!entity.hasId, entity.key}; }
 
+// --- the dump's words -------------------------------------------------------------------------------
+
+constexpr const char* kDumpHeader = "statebreakdown 1";
+
+const char* typeWord(FieldType type) {
+    switch (type) {
+    case FieldType::Marker: return "marker";
+    case FieldType::F32: return "f32";
+    case FieldType::F64: return "f64";
+    case FieldType::U8: return "u8";
+    case FieldType::U32: return "u32";
+    case FieldType::I32: return "i32";
+    case FieldType::U64: return "u64";
+    case FieldType::I64: return "i64";
+    case FieldType::Text: return "text";
+    case FieldType::Bytes: return "bytes";
+    case FieldType::I32Array: return "i32s";
+    }
+    return "bytes";
+}
+
+std::optional<FieldType> typeOfWord(std::string_view word) {
+    for (int i = 0; i <= static_cast<int>(FieldType::I32Array); ++i) {
+        const auto type = static_cast<FieldType>(i);
+        if (word == typeWord(type)) return type;
+    }
+    return std::nullopt;
+}
+
+// A name or a path as one word: space, % and what a terminal would not show are %XX, and "-" stands for nothing.
+std::string word(std::string_view text) {
+    if (text.empty()) return "-";
+    if (text == "-") return "%2d";
+    std::string out;
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte <= 0x20 || byte == 0x7F || c == '%') out += "%" + bytesInHex(std::string_view(&c, 1));
+        else out.push_back(c);
+    }
+    return out;
+}
+
+int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+bool fromHex(std::string_view text, std::string& out) {
+    out.clear();
+    if (text.size() % 2 != 0) return false;
+    for (size_t i = 0; i < text.size(); i += 2) {
+        const int high = hexDigit(text[i]);
+        const int low = hexDigit(text[i + 1]);
+        if (high < 0 || low < 0) return false;
+        out.push_back(static_cast<char>((high << 4) | low));
+    }
+    return true;
+}
+
+bool fromWord(std::string_view text, std::string& out) {
+    out.clear();
+    if (text == "-") return true;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '%') {
+            out.push_back(text[i]);
+            continue;
+        }
+        std::string byte;
+        if (i + 2 >= text.size() || !fromHex(text.substr(i + 1, 2), byte)) return false;
+        out += byte;
+        i += 2;
+    }
+    return true;
+}
+
+// Sixteen hex digits, with or without "0x".
+bool fromHash(std::string_view text, uint64_t& out) {
+    if (text.substr(0, 2) == "0x") text.remove_prefix(2);
+    if (text.size() != 16) return false;
+    out = 0;
+    for (const char c : text) {
+        const int digit = hexDigit(c);
+        if (digit < 0) return false;
+        out = (out << 4) | static_cast<uint64_t>(digit);
+    }
+    return true;
+}
+
+bool fromNumber(std::string_view text, uint64_t& out) {
+    if (text.empty() || text.size() > 20) return false;
+    out = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') return false;
+        const auto digit = static_cast<uint64_t>(c - '0');
+        if (out > (~uint64_t{0} - digit) / 10) return false;
+        out = out * 10 + digit;
+    }
+    return true;
+}
+
+bool fromEntityKey(std::string_view text, bool& hasId, uint64_t& key) {
+    if (text.substr(0, 3) == "id:") {
+        hasId = true;
+        return fromNumber(text.substr(3), key);
+    }
+    if (text.substr(0, 5) == "slot:") {
+        hasId = false;
+        return fromNumber(text.substr(5), key);
+    }
+    return false;
+}
+
+// The next line of `rest`, without its end (and without a CR, for a file that went through Windows).
+bool nextLine(std::string_view& rest, std::string_view& line) {
+    if (rest.empty()) return false;
+    const size_t end = rest.find('\n');
+    line = rest.substr(0, end);
+    rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    return true;
+}
+
+// The next word of `line`, cut off it.
+std::string_view nextWord(std::string_view& line) {
+    const size_t end = line.find(' ');
+    const std::string_view out = line.substr(0, end);
+    line = end == std::string_view::npos ? std::string_view() : line.substr(end + 1);
+    return out;
+}
+
+void writeFields(std::string& out, const std::string& owner, const std::vector<Field>& fields) {
+    for (const Field& field : fields) {
+        out += owner + " " + word(field.path) + " " + typeWord(field.type) + (field.mixed ? " m " : " d ");
+        out += field.bytes.empty() ? "-" : bytesInHex(field.bytes);
+        out += " " + FieldValueText(field) + "\n";
+    }
+}
+
+uint64_t contributorChain(const ContributorState& contributor) {
+    return mixFields(mix(kContributorSeed, contributor.name.data(), contributor.name.size()), contributor.writes);
+}
+
 } // namespace
 
 std::string EntityKeyText(bool hasId, uint64_t key) { return (hasId ? "id:" : "slot:") + std::to_string(key); }
@@ -185,9 +328,7 @@ uint64_t Recompose(const StateBreakdown& breakdown) {
 
     if (!breakdown.contributors.empty()) {
         uint64_t gameTotal = 0;
-        for (const ContributorState& contributor : breakdown.contributors) {
-            gameTotal += mixFields(mix(kContributorSeed, contributor.name.data(), contributor.name.size()), contributor.writes);
-        }
+        for (const ContributorState& contributor : breakdown.contributors) gameTotal += contributorChain(contributor);
         const uint64_t count = breakdown.contributors.size();
         hash = mix(hash, &gameTotal, sizeof(gameTotal));
         hash = mix(hash, &count, sizeof(count));
@@ -284,6 +425,112 @@ std::string DescribeDivergence(const StateBreakdown& first, const StateBreakdown
         for (const std::string& term : found.otherTerms) out += " " + term;
         out += "\n";
     }
+    return out;
+}
+
+std::string Dump(const StateBreakdown& breakdown) {
+    std::string out = std::string(kDumpHeader) + "\n";
+    out += "tick " + std::to_string(breakdown.tick) + "\n";
+    out += "total " + hexOf(breakdown.total) + "\n";
+    for (const EntityState& entity : breakdown.entities) {
+        const std::string owner = EntityKeyText(entity.hasId, entity.key);
+        out += "entity " + owner + " seed " + hexOf(entity.seed) + " hash " + hexOf(entity.hash) + " name " + word(entity.name) + "\n";
+        writeFields(out, owner, entity.fields);
+    }
+    for (const WorldTerm& term : breakdown.world) {
+        out += "term " + word(term.name) + "\n";
+        writeFields(out, "term:" + word(term.name), term.fields);
+    }
+    for (const ContributorState& contributor : breakdown.contributors) {
+        out += "contributor " + word(contributor.name) + " " + hexOf(contributor.value) + "\n";
+        writeFields(out, "contributor:" + word(contributor.name), contributor.writes);
+    }
+    return out + "end\n";
+}
+
+std::optional<StateBreakdown> ParseDump(std::string_view text, std::string* error) {
+    size_t number = 0;
+    const auto refuse = [&](const std::string& why) -> std::optional<StateBreakdown> {
+        if (error != nullptr) *error = why;
+        return std::nullopt;
+    };
+    const auto badLine = [&] { return refuse("line " + std::to_string(number) + " of the dump is not one of a state breakdown"); };
+
+    std::string_view rest = text;
+    std::string_view line;
+    bool found = false;
+    while (!found && nextLine(rest, line)) {
+        ++number;
+        found = line == kDumpHeader;
+    }
+    if (!found) return refuse("there is no \"" + std::string(kDumpHeader) + "\" line");
+
+    StateBreakdown out;
+    std::string owner;                    // of the field lines that may follow
+    std::vector<Field>* fields = nullptr; // and where they go
+    bool ticked = false;
+    bool totalled = false;
+    bool ended = false;
+    while (!ended && nextLine(rest, line)) {
+        ++number;
+        std::string_view words = line;
+        const std::string_view first = nextWord(words);
+        if (first == "tick" && !ticked) {
+            if (!fromNumber(words, out.tick)) return badLine();
+            ticked = true;
+        } else if (first == "total" && !totalled) {
+            if (!fromHash(words, out.total)) return badLine();
+            totalled = true;
+        } else if (first == "entity") {
+            EntityState entity;
+            const std::string_view key = nextWord(words);
+            if (!fromEntityKey(key, entity.hasId, entity.key) || nextWord(words) != "seed" || !fromHash(nextWord(words), entity.seed) || nextWord(words) != "hash"
+                || !fromHash(nextWord(words), entity.hash) || nextWord(words) != "name" || !fromWord(nextWord(words), entity.name)) {
+                return badLine();
+            }
+            owner = std::string(key);
+            out.entities.push_back(std::move(entity));
+            fields = &out.entities.back().fields;
+        } else if (first == "term") {
+            WorldTerm term;
+            const std::string_view name = nextWord(words);
+            if (!fromWord(name, term.name)) return badLine();
+            owner = "term:" + std::string(name);
+            out.world.push_back(std::move(term));
+            fields = &out.world.back().fields;
+        } else if (first == "contributor") {
+            ContributorState contributor;
+            const std::string_view name = nextWord(words);
+            if (!fromWord(name, contributor.name) || !fromHash(nextWord(words), contributor.value)) return badLine();
+            owner = "contributor:" + std::string(name);
+            out.contributors.push_back(std::move(contributor));
+            fields = &out.contributors.back().writes;
+        } else if (first == "end" && words.empty()) {
+            ended = true;
+        } else if (fields != nullptr && first == owner) {
+            Field field;
+            const std::string_view path = nextWord(words);
+            const std::optional<FieldType> type = typeOfWord(nextWord(words));
+            const std::string_view mixed = nextWord(words);
+            const std::string_view bytes = nextWord(words);
+            if (!fromWord(path, field.path) || !type || (mixed != "m" && mixed != "d") || (bytes != "-" && !fromHex(bytes, field.bytes))) return badLine();
+            field.type = *type;
+            field.mixed = mixed == "m";
+            fields->push_back(std::move(field));
+        } else {
+            return badLine();
+        }
+    }
+    if (!ended || !ticked || !totalled) return refuse("the dump is cut short");
+
+    // What was read must be what was written: every chain adds up to its own number.
+    for (const EntityState& entity : out.entities) {
+        if (Recompose(entity) != entity.hash) return refuse("the fields of " + EntityKeyText(entity.hasId, entity.key) + " do not add up to its hash");
+    }
+    for (const ContributorState& contributor : out.contributors) {
+        if (contributorChain(contributor) != contributor.value) return refuse("the writes of contributor " + contributor.name + " do not add up to its value");
+    }
+    if (Recompose(out) != out.total) return refuse("the dump's fields do not add up to its total");
     return out;
 }
 
