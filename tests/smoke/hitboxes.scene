@@ -266,6 +266,40 @@
           }
         ]
       }
+    },
+    {
+      "Tag": "Shot",
+      "Transform": {
+        "Position": [
+          -3,
+          1.85,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Projectile": {
+        "Velocity": [
+          9,
+          0,
+          0
+        ],
+        "GravityScale": 0,
+        "Radius": 0.05,
+        "LifetimeTicks": 100,
+        "BounceCount": 1,
+        "Restitution": 0.5,
+        "HitHitboxes": true
+      },
+      "HasRenderable": false
     }
   ]
 }

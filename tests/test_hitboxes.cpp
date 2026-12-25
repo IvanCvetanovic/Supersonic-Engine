@@ -17,6 +17,7 @@
 #include "core/HitboxSystem.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/SaveGame.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimAnimator.hpp"
@@ -33,6 +34,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <limits>
 #include <memory>
 #include <string>
@@ -40,6 +44,8 @@
 #include <vector>
 
 using namespace Supersonic;
+namespace fs = std::filesystem;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -984,6 +990,147 @@ LaunchOptions headlessOptions(const std::string& scene) {
 
 const std::string kSmoke = "tests/smoke/hitboxes.scene";
 
+// The whole run as a game can see it: the state hash after every frame, and every hit the sweep reported with the frame it came in.
+struct Trail {
+    std::vector<std::uint64_t> hashes;
+    std::vector<std::string> hits;
+};
+
+void runOn(SimulationHost& host, int frames, Trail& trail) {
+    for (int i = 0; i < frames; ++i) {
+        host.RunFrames(1);
+        trail.hashes.push_back(host.Hash());
+        for (const ProjectileHit& hit : ProjectileSystem::Hits(host.Registry())) {
+            std::ostringstream line;
+            std::uint32_t bits[3];
+            std::memcpy(bits, &hit.point, sizeof bits);
+            line << trail.hashes.size() << ' ' << static_cast<int>(hit.outcome) << ' ' << hit.hitbox << ' ' << hit.group << ' ' << bits[0] << ' ' << bits[1] << ' ' << bits[2];
+            trail.hits.push_back(line.str());
+        }
+    }
+}
+
+Trail runOf(const std::string& scene, int frames) {
+    restProcess();
+    Trail trail;
+    {
+        SimulationHost host(headlessOptions(scene));
+        runOn(host, frames, trail);
+    }
+    restProcess();
+    return trail;
+}
+
+fs::path scratch(const std::string& name) {
+    const fs::path folder = fs::temp_directory_path() / ("ss_hp7_" + name);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+// The smoke scene with the head zone a centimetre higher. Empty when the line to move is not there.
+std::string movedHead(const fs::path& folder) {
+    std::ifstream in(kSmoke, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t at = text.find("1.05,");
+    if (at == std::string::npos) return {};
+    text.replace(at, 5, "1.06,");
+    const fs::path path = folder / "moved.scene";
+    std::ofstream(path, std::ios::binary) << text;
+    return path.generic_string();
+}
+
+int headlessRun(const LaunchOptions& options, std::string& out) {
+    restProcess();
+    std::ostringstream printed;
+    std::ostringstream errors;
+    const int code = RunHeadless(options, nullptr, {}, {&printed, &errors});
+    out = printed.str() + errors.str();
+    restProcess();
+    return code;
+}
+
+void testAHeadlessRunIsTheSameTwice() {
+    const Trail first = runOf(kSmoke, 60);
+    const Trail second = runOf(kSmoke, 60);
+    CHECK_MSG(!first.hits.empty(), "the shot met something");
+    CHECK(first.hashes == second.hashes && first.hits == second.hits);
+    bool head = false;
+    for (const std::string& hit : first.hits) head = head || hit.find(" 1 1 ") != std::string::npos;   // zone 1, group 1
+    CHECK_MSG(head, first.hits.empty() ? std::string("none") : first.hits.front());
+
+    // The control: the head a centimetre higher is another run.
+    const fs::path folder = scratch("moved");
+    const std::string scene = movedHead(folder);
+    CHECK(!scene.empty());
+    if (scene.empty()) return;
+    const Trail moved = runOf(scene, 60);
+    CHECK_MSG(moved.hits != first.hits, "a moved zone is hit at another place");
+    CHECK_MSG(moved.hashes != first.hashes, "and the shot that bounced off it flies another way");
+
+    // A recording of the run replays, and does not replay against the moved zone.
+    LaunchOptions record = headlessOptions(kSmoke);
+    record.maxFrames = 90;
+    record.recordPath = (folder / "run.replay").string();
+    std::string out;
+    const int recorded = headlessRun(record, out);
+    CHECK_MSG(recorded == 0, out);
+    LaunchOptions replay = record;
+    replay.recordPath.clear();
+    replay.replayPath = (folder / "run.replay").string();
+    const int again = headlessRun(replay, out);
+    CHECK_MSG(again == 0 && out.find("result=ok") != std::string::npos, out);
+    replay.scenePath = scene;
+    const int wrong = headlessRun(replay, out);
+    CHECK_MSG(wrong != 0, "a moved zone replayed the recording: " + out);
+}
+
+// A checkpoint in the middle of the shot's flight resumes to the same run: the zones are authored data and the history is not state.
+void testACheckpointResumesTheShot() {
+    const fs::path folder = scratch("checkpoint");
+    const auto saveAndRun = [&](sg::SnapshotMode mode, const std::string& slot, Trail& trail) {
+        restProcess();
+        {
+            SimulationHost host(headlessOptions(kSmoke));
+            host.RunFrames(10);
+            sg::WriteOptions options;
+            options.mode = mode;
+            options.slot.name = slot;
+            options.slot.savedAt = 1798000000.0;
+            const sg::WriteResult written = sg::Write(folder, slot, host.Registry(), options);
+            CHECK_MSG(written.ok, written.error);
+            trail.hashes.push_back(host.Hash());
+            runOn(host, 40, trail);
+        }
+        restProcess();
+    };
+    const auto restoreAndRun = [&](sg::SnapshotMode mode, const std::string& slot, Trail& trail) {
+        restProcess();
+        {
+            SimulationHost host(headlessOptions(kSmoke));
+            sg::RestoreOptions options;
+            options.mode = mode;
+            options.recover = false;
+            const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, slot, options);
+            CHECK_MSG(restored.queued, restored.error);
+            host.RunFrames(1);
+            trail.hashes.push_back(host.Hash());
+            runOn(host, 40, trail);
+        }
+        restProcess();
+    };
+    Trail original, restored, gameplayOriginal, gameplay;
+    saveAndRun(sg::SnapshotMode::Runtime, "runtime", original);
+    restoreAndRun(sg::SnapshotMode::Runtime, "runtime", restored);
+    CHECK_MSG(!original.hits.empty(), "the shot meets the zone after the save");
+    CHECK(original.hashes == restored.hashes && original.hits == restored.hits);
+    // The control: a gameplay save keeps no flight, so the comparison can fail.
+    saveAndRun(sg::SnapshotMode::Gameplay, "gameplay", gameplayOriginal);
+    restoreAndRun(sg::SnapshotMode::Gameplay, "gameplay", gameplay);
+    CHECK_MSG(gameplayOriginal.hashes != gameplay.hashes, "a gameplay restore is not the same run");
+}
+
 void testTheTickRecordsTheHistory() {
     restProcess();
     {
@@ -1024,6 +1171,8 @@ void runTests() {
     testWhatAQuerySees();
     testTheHistoryKeepsTheLastTicks();
     testTheTickRecordsTheHistory();
+    testAHeadlessRunIsTheSameTwice();
+    testACheckpointResumesTheShot();
     testAProjectileMeetsTheZones();
     testZonesAreTargetsAsColliderAre();
     testWhoseColliderAZonedCharacterKeeps();
