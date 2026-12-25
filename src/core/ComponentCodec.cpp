@@ -758,6 +758,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << ", \"Enabled\": " << (joint->enabled ? "true" : "false");
         // Only when it is set: a world that never set it writes the line it always wrote, byte for byte.
         if (joint->collideConnected) out << ", \"CollideConnected\": true";
+        // Only a cone twist has a cone, so every other joint writes the line it always wrote.
+        if (joint->type == JointComponent::Type::ConeTwist) out << ", \"SwingLimit\": " << jsonSafe(joint->swingLimit, "Joint.swingLimit");
         out << " },\n";
         // `broken` is deliberately not written. A scene that reloaded with its
         // joints already snapped would be a level you could only play once.
@@ -1977,6 +1979,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         joint.type = (type == 1) ? JointComponent::Type::Distance
                    : (type == 2) ? JointComponent::Type::Hinge
                    : (type == 3) ? JointComponent::Type::Weld
+                   : (type == 4) ? JointComponent::Type::ConeTwist
                                  : JointComponent::Type::Point;
         joint.anchor = readVec3(node["Joint"]["Anchor"], glm::vec3(0.0f));
         joint.connectedAnchor = readVec3(node["Joint"]["ConnectedAnchor"], glm::vec3(0.0f));
@@ -1990,6 +1993,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         joint.useLimit = node["Joint"]["UseLimit"].AsBool(false);
         joint.minAngle = node["Joint"]["MinAngle"].AsFloat(-1.5707963f);
         joint.maxAngle = node["Joint"]["MaxAngle"].AsFloat(1.5707963f);
+        joint.swingLimit = node["Joint"]["SwingLimit"].AsFloat(JointComponent{}.swingLimit);
         joint.solveOrder = asI32(node["Joint"]["SolveOrder"].AsFloat(0.0f));
         joint.useSpring = node["Joint"]["UseSpring"].AsBool(false);
         joint.springFrequency = node["Joint"]["SpringFrequency"].AsFloat(0.0f);

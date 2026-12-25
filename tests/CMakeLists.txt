@@ -836,3 +836,7 @@ set_tests_properties(test_ik PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 
 # HP12: compound colliders. Mass properties, the codec, precedence, the solver's bodies of several parts and the part index of contacts and queries.
 add_engine_test(test_compound)
+
+# HP8: ragdolls and the cone-twist joint they are made of. The joint's arithmetic and solver, the definition made from a skeleton, the spawner
+# and its cap, the pose write-back and what carries it.
+add_engine_test(test_ragdoll)

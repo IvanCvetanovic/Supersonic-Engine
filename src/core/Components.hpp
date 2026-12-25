@@ -1852,6 +1852,10 @@ struct JointComponent {
         // motion on top of its own, so it is CARRIED rather than held - it
         // never pushes back, and the pair has no shared response to being hit.
         Weld = 3,
+
+        // Point, plus a cone and a twist range (HP8): the bone `axis` must stay within `swingLimit` of `connectedAxis`, and the turn about it
+        // within [minAngle, maxAngle]. `useLimit` turns both on; `useSpring` makes both soft. A ragdoll's joints are these.
+        ConeTwist = 4,
     };
 
     Type type{Type::Point};
@@ -1903,6 +1907,8 @@ struct JointComponent {
     bool useLimit{false};
     float minAngle{-1.5707963f};   // -90 degrees
     float maxAngle{1.5707963f};
+    // Cone twist only: the half angle of the cone, radians (0 to pi). For that type minAngle and maxAngle are the twist range.
+    float swingLimit{0.7853981f};   // 45 degrees
 
     // Drive the joint at a speed rather than let it swing. A powered hinge is
     // a wheel, a winch, a lift, a turret.

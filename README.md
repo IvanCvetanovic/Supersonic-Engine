@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-128%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-129%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-128 suites, each a plain executable with no test framework behind it —
+129 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -861,6 +861,7 @@ verified by a screenshot of geometry it never touched.
 | `test_rootmotion` | Root motion (HP6, `core/RootMotion.hpp`): the baked clip's metres per lap and degrees per lap (a turn of more than half a turn unwrapped), the loop wrap and a clip played backwards, a quarter turn a lap walking a square, the body and the pose in place putting the root where the clip did (also a Z-up armature), height left in the pose unless asked; the component moving a body on the tick (a character stopped by a wall and falling off a ledge), the picture and the joint queries posing the same root, the hash, a checkpoint mid-fall and a headless replay |
 | `test_ik` | Inverse kinematics on a pose (HP6, `core/InverseKinematics.hpp`): the two-bone limb against analytic targets (also under a Z-up armature at a hundredth and a mirrored one), targets out of reach and at the shoulder, a straight arm, the pole, weight, look-at and aim with their clamps; the `IK` and `FootIK` components on a drawn pose (targets, steps, pits, slopes), and a run whose state hash is the same with and without them |
 | `test_compound` | Compound colliders (HP12, `core/CompoundCollider.hpp`): the mass, centre and inertia of several boxes, spheres and capsules against the hand formulas and against the one box two halves make, the parallel-axis term, a part placed by its own rotation, the codec and the 32-part cap, a single collider beside a compound winning; the solver's one body of several parts, the part index of contacts and queries |
+| `test_ragdoll` | Ragdolls (HP8, `core/Ragdoll.hpp`) and their cone-twist joint: swing and twist angles of known rotations and ranges past half a turn, a hung arm that stops at its cone's edge (and one without limits that does not), a spun bone at its twist stop, a soft limit against a hard one, the codec |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

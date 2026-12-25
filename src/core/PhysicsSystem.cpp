@@ -2859,6 +2859,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             case JointComponent::Type::Hinge:    constraint.type = Joints::Type::Hinge; break;
             case JointComponent::Type::Weld:     constraint.type = Joints::Type::Weld; break;
             case JointComponent::Type::Point:    constraint.type = Joints::Type::Point; break;
+            case JointComponent::Type::ConeTwist: constraint.type = Joints::Type::ConeTwist; break;
             }
 
             // Through the full basis, scale included: an anchor is a point ON
@@ -2910,6 +2911,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // door between two stops rather than a range that means nothing.
             constraint.minAngle = std::min(authored.minAngle, authored.maxAngle);
             constraint.maxAngle = std::max(authored.minAngle, authored.maxAngle);
+
+            // A half angle; NaN or less than nothing is a straight bone that cannot swing, more than a half turn is any direction at all.
+            constraint.swingLimit = authored.swingLimit >= 0.0f ? std::min(authored.swingLimit, 3.14159265f) : 0.0f;
 
             constraint.useMotor = authored.useMotor;
             constraint.motorSpeed = authored.motorSpeed;
@@ -3047,6 +3051,24 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         return glm::vec3(column);
     };
 
+    // A cone twist past its cone or its twist range is turned back as a hinge past a stop is, about the axis that says how: the two
+    // ends share it by how hard each is to turn. The joint's own cached directions and arms go with them (a cone twist's anchors are at the
+    // ends of bones, where a turn moves them a long way). A soft limit is left to the velocity solver's spring.
+    const auto turnPair = [&turnBack](JointRuntime& joint, const glm::vec3& axis, float radians) {
+        const float aboutA = glm::dot(axis, joint.a.state.inverseInertia * axis);
+        const float aboutB = glm::dot(axis, joint.b.state.inverseInertia * axis);
+        const float total = aboutA + aboutB;
+        if (!(total > 1e-9f)) return;
+        const glm::mat3 spunA = turnBack(joint.a, axis, radians * (aboutA / total));
+        joint.constraint.referenceA = spunA * joint.constraint.referenceA;
+        joint.constraint.axisA = spunA * joint.constraint.axisA;
+        joint.constraint.armA = spunA * joint.constraint.armA;
+        const glm::mat3 spunB = turnBack(joint.b, axis, -radians * (aboutB / total));
+        joint.constraint.referenceB = spunB * joint.constraint.referenceB;
+        joint.constraint.axisB = spunB * joint.constraint.axisB;
+        joint.constraint.armB = spunB * joint.constraint.armB;
+    };
+
     if (!joints.empty()) {
         for (int pass = 0; pass < solver.jointIterations; ++pass) {
             for (JointRuntime& joint : joints) {
@@ -3071,7 +3093,16 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 // Split by how hard each end is to turn ABOUT THE AXIS, so a
                 // door hinged to the world takes all of it and a hinge between
                 // two crates shares it the way their inertias say.
-                const float overshoot = Joints::LimitOvershoot(joint.constraint);
+                const bool cone = joint.constraint.type == Joints::Type::ConeTwist;
+                if (cone && !(joint.constraint.useSpring && joint.constraint.springBiasRate > 0.0f)) {
+                    const float swing = Joints::SwingOvershoot(joint.constraint);
+                    if (swing > 1.0e-5f) turnPair(joint, Joints::SwingAxis(joint.constraint), -swing * joint.stiffness);
+                    const float twist = Joints::TwistOvershoot(joint.constraint);
+                    if (std::fabs(twist) > 1.0e-5f) turnPair(joint, Joints::TwistAxis(joint.constraint), twist * joint.stiffness);
+                }
+
+                // A cone twist's limits are not a hinge angle, so the hinge's pass does not read them.
+                const float overshoot = cone ? 0.0f : Joints::LimitOvershoot(joint.constraint);
                 if (std::fabs(overshoot) > 1.0e-5f) {
                     const glm::vec3 axis = joint.constraint.axisA;
                     const float aboutA = glm::dot(axis, joint.a.state.inverseInertia * axis);

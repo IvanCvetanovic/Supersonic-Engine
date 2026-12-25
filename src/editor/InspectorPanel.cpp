@@ -1893,7 +1893,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (removableHeader<JointComponent>("Joint", registry, entity)) {
             auto& joint = registry.get<JointComponent>(entity);
 
-            static const char* kTypes[] = { "Point", "Distance", "Hinge", "Weld" };
+            static const char* kTypes[] = { "Point", "Distance", "Hinge", "Weld", "Cone Twist" };
             int type = static_cast<int>(joint.type);
             if (ImGui::Combo("Type##joint", &type, kTypes, IM_ARRAYSIZE(kTypes))) {
                 joint.type = static_cast<JointComponent::Type>(
@@ -2006,6 +2006,26 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                      0.0f, 10000.0f);
                     ImGui::TextDisabled("Without a torque cap a motor is infinitely strong "
                                         "and drives whatever is in the way through a wall.");
+                }
+            }
+
+            if (joint.type == JointComponent::Type::ConeTwist) {
+                Theme::DrawVec3Control("Bone Axis##joint", joint.axis, 0.0f);
+                Theme::DrawVec3Control("Cone Axis##joint", joint.connectedAxis, 0.0f);
+                ImGui::TextDisabled("The bone's direction, and the middle of the cone it must stay in, seen from each end.");
+                ImGui::Checkbox("Limit##cone", &joint.useLimit);
+                if (joint.useLimit) {
+                    float swing = glm::degrees(joint.swingLimit);
+                    if (ImGui::DragFloat("Swing Limit##cone", &swing, 1.0f, 0.0f, 180.0f)) joint.swingLimit = glm::radians(swing);
+                    float minDegrees = glm::degrees(joint.minAngle);
+                    float maxDegrees = glm::degrees(joint.maxAngle);
+                    if (ImGui::DragFloat("Twist Min##cone", &minDegrees, 1.0f, -360.0f, 360.0f)) joint.minAngle = glm::radians(minDegrees);
+                    if (ImGui::DragFloat("Twist Max##cone", &maxDegrees, 1.0f, -360.0f, 360.0f)) joint.maxAngle = glm::radians(maxDegrees);
+                    ImGui::Checkbox("Soft##cone", &joint.useSpring);
+                    if (joint.useSpring) {
+                        ImGui::DragFloat("Frequency (Hz)##cone", &joint.springFrequency, 0.05f, 0.0f, 30.0f);
+                        ImGui::DragFloat("Damping Ratio##cone", &joint.springDamping, 0.01f, 0.0f, 4.0f);
+                    }
                 }
             }
 
