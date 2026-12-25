@@ -194,6 +194,8 @@ Result Layout(std::string_view utf8, const Style& style, const Metrics& metrics)
                 logical.resize(keep);
                 while (!logical.empty() && isSpace(logical.back())) logical.pop_back();
             }
+            // The mark reads in the paragraph's direction: it must not take the levels of the characters it replaces.
+            if (!asIs) levels.resize(logical.size());
             logical += ellipsis;
             if (!asIs) levels.resize(logical.size(), paragraph.base);
         }

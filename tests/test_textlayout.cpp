@@ -344,6 +344,23 @@ static void testTheLineLimitAndTheEllipsis() {
     CHECK_MSG(cut.width == 110.0f && cut.clipWidth == 0.0f && !cut.truncated, "visible: a line wider than the limit is left as it is");
 }
 
+// The mark of the cut reads in the paragraph's direction, whatever was cut: it does not take the direction of the characters it replaces.
+static void testTheMarkOfACutReadsWithTheParagraph() {
+    const std::string dots = "\xE2\x80\xA6";
+    const auto cut = [](const std::u32string& text, float width, char32_t without = 0) {
+        return linesOf(UIText::Layout(utf8(text), style(0.0f, width, Overflow::Ellipsis), fixedMetrics(without)));
+    };
+    const auto is = [](const std::vector<std::string>& got, const std::string& want, const char* what) {
+        CHECK_MSG((got == std::vector<std::string>{want}), std::string(what) + ": " + shown(got) + " and not [" + want + "]");
+    };
+    // A left-to-right paragraph: the three dots stay together at its end, whatever the letters they replaced.
+    is(cut(U"ab \u05D0\u05D1\u05D2 cd ef", 70.0f, 0x2026), utf8(U"ab \u05D0..."), "cut inside Hebrew");
+    is(cut(U"ab \u05D0\u05D1\u05D2 cd ef", 80.0f, 0x2026), utf8(U"ab \u05D1\u05D0..."), "one letter later");
+    // A right-to-left paragraph whose cut tail is digits: the mark is at the left end, the end of the line.
+    is(cut(U"\u05D0\u05D1\u05D2 123456789", 80.0f), dots + utf8(U"123 \u05D2\u05D1\u05D0"), "digits cut");
+    is(cut(U"\u05D0\u05D1\u05D2 abcdefgh", 80.0f), dots + utf8(U"abc \u05D2\u05D1\u05D0"), "Latin cut");
+}
+
 static void testShrinkToFit() {
     const std::string dots = "\xE2\x80\xA6";
     UIText::Result fit = UIText::Layout("Hello world", style(0.0f, 88.0f, Overflow::ShrinkToFit), fixedMetrics());
@@ -933,6 +950,7 @@ static void runTests() {
     testLinesBreakAtBlanksAndHyphens();
     testJapaneseBreaksAndKinsoku();
     testTheLineLimitAndTheEllipsis();
+    testTheMarkOfACutReadsWithTheParagraph();
     testShrinkToFit();
     testAlignmentAndDirection();
     testWhichLabelsNeedTheLayout();
