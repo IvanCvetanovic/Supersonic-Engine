@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A ProjectileComponent, and what a scene, the hash and a checkpoint say of it (HP1)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new header) and Data (a new optional scene object); no existing value changes
+Changed:    New `core/ProjectileSystem.hpp` with `ProjectileComponent`, `ProjectileHit` and `ProjectileHits`. A scene or prefab may carry a `"Projectile"` object (authored fields only). `StateHash` folds a projectile's velocity and running state for an entity that has the component, and a Runtime checkpoint carries the running state in an optional `Projectiles` list. A scene without the component is written, hashed and checkpointed byte for byte as before.
+Affects:    No game: nothing has the component. A game with a type of its own called `ProjectileComponent` or `ProjectileHit` inside `namespace Supersonic` now clashes with the engine's.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_projectiles`, `test_checkpoint`; no game suite run.
+
 ### The Ogg decoder fills its CRC table once    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (a data race removed; no output, API or file change)
 Changed:    The vendored Ogg decoder rewrote its shared CRC table on every open. With a streaming voice reading the table on the audio thread (or a level preparing decodes on workers) while another thread opened a file, that was a data race. The table is now filled once. The values written were the same every time, so no audible difference is expected.

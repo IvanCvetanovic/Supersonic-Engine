@@ -9,6 +9,7 @@
 #include "core/HeightfieldCache.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SimulationClock.hpp"
@@ -100,6 +101,7 @@ constexpr uint64_t kCameraRigDomain = 0x43414d52494721ull;     // "CAMRIG!": a 2
 constexpr uint64_t kSceneMemberDomain = 0x53434d454d424552ull; // "SCMEMBER": the additive scene an entity belongs to (X4, core/SceneMembership.hpp)
 constexpr uint64_t kLoadedScenesDomain = 0x4c4f414445445343ull; // "LOADEDSC": the additive scenes that are loaded (X4)
 constexpr uint64_t kHeightmapDomain = 0x4845494748544d50ull;    // "HEIGHTMP": the heightmap file a terrain collider is read from (S25)
+constexpr uint64_t kProjectileDomain = 0x50524f4a45435449ull;   // "PROJECTI": a projectile's running state (HP1)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -359,6 +361,30 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mix(hash, &floor, sizeof(floor));
             const uint32_t since = state.ticksSinceGrounded;
             hash = mix(hash, &since, sizeof(since));
+        }
+
+        // A PROJECTILE'S RUNNING STATE (HP1), only for an entity that has the component: the velocity the next tick moves it by, the ticks it has moved, the pierces and bounces it
+        // has used and what it has passed through. Its tuning (radius, drag, counts, mask, owner) is authored and no tick writes it; its place is hashed above as any transform's.
+        // A scene with none contributes nothing, so no pinned value moves.
+        if (const auto* projectile = registry.try_get<const ProjectileComponent>(entity)) {
+            hash = mix(hash, &kProjectileDomain, sizeof(kProjectileDomain));
+            hash = mixVec3(hash, projectile->velocity);
+            hash = mix(hash, &projectile->ticksAlive, sizeof(projectile->ticksAlive));
+            hash = mix(hash, &projectile->pierced, sizeof(projectile->pierced));
+            hash = mix(hash, &projectile->bounced, sizeof(projectile->bounced));
+            const unsigned char stopped = projectile->stopped ? 1 : 0;
+            hash = mix(hash, &stopped, sizeof(stopped));
+            const uint64_t passedCount = projectile->passed.size();
+            hash = mix(hash, &passedCount, sizeof(passedCount));
+            for (const ProjectileComponent::Passed& past : projectile->passed) {
+                uint64_t target = ~0ull;
+                if (past.entity != entt::null && registry.valid(past.entity)) {
+                    const uint64_t stable = stableIdOf(registry, past.entity);
+                    target = stable != 0 ? (kIdSeedDomain ^ stable) : static_cast<uint64_t>(entt::to_entity(past.entity));
+                }
+                hash = mix(hash, &target, sizeof(target));
+                hash = mix(hash, &past.part, sizeof(past.part));
+            }
         }
 
         // WHERE A MOVING PLATFORM IS ON ITS PATH (S35), only for an entity that has the component: a tick writes the segment, the distance along it and the wait that is

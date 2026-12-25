@@ -21,6 +21,7 @@
 #include "core/NineSliceSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneMembership.hpp"
@@ -300,6 +301,14 @@ struct Body {
     bool stirring{false};
 };
 
+struct Projectile {
+    std::uint32_t ticksAlive{0};
+    std::uint32_t pierced{0};
+    std::uint32_t bounced{0};
+    bool stopped{false};
+    std::vector<ProjectileComponent::Passed> passed;
+};
+
 struct Platform {
     std::uint32_t segment{0};
     float along{0.0f};
@@ -348,6 +357,7 @@ struct Block {
     Records<Body> bodies;
     Records<CharacterControllerComponent::State> controllers;
     Records<Platform> platforms;
+    Records<Projectile> projectiles;
     Records<Rig> rigs;
     Records<Script> scripts;
     Records<Joint> joints;
@@ -432,6 +442,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(TilemapColliderComponent, "TilemapCollider", Carry::Scene, ""),
         SS_STORAGE(OneWayPlatformComponent, "OneWayPlatform", Carry::Scene, ""),
         SS_STORAGE(MovingPlatformComponent, "MovingPlatform", Carry::Scene, ""),
+        SS_STORAGE(ProjectileComponent, "Projectile", Carry::Scene, ""),
         SS_STORAGE(SpriteAnimationComponent, "SpriteAnimation", Carry::Scene, ""),
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),
@@ -622,6 +633,27 @@ void writeComponents(const entt::registry& registry, Out& out) {
         out.close();
     }
     out.end();
+
+    // Written only when there is a projectile (HP1), so that a checkpoint of a world with none is byte for byte what it was before there were any. Read as optional for the same reason.
+    if (const auto view = registry.view<const ProjectileComponent>(); view.size() != 0) {
+        out.begin("Projectiles");
+        for (auto [e, projectile] : view.each()) {
+            out.where = "a projectile";
+            out.open();
+            out.entity(e);
+            out.integer(projectile.ticksAlive);
+            out.integer(projectile.pierced);
+            out.integer(projectile.bounced);
+            out.boolean(projectile.stopped);
+            out.integer(static_cast<long long>(projectile.passed.size()));
+            for (const ProjectileComponent::Passed& past : projectile.passed) {
+                out.entity(past.entity);
+                out.integer(past.part);
+            }
+            out.close();
+        }
+        out.end();
+    }
 
     out.begin("Rigs");
     for (auto [e, rig] : registry.view<const CameraFollowComponent>().each()) {
@@ -1080,6 +1112,23 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                     p.pauseLeft = in.i32();
                     out.platforms.emplace_back(e, p);
                 }) &&
+           (!block.Has("Projectiles") ||
+            each("Projectiles",
+                 [&](In& in, entt::entity e) {
+                     Projectile p;
+                     p.ticksAlive = in.u32();
+                     p.pierced = in.u32();
+                     p.bounced = in.u32();
+                     p.stopped = in.boolean();
+                     const std::uint32_t passed = in.u32();
+                     for (std::uint32_t i = 0; i < passed && in.ok(); ++i) {
+                         ProjectileComponent::Passed past;
+                         past.entity = in.entity();
+                         past.part = in.u32();
+                         p.passed.push_back(past);
+                     }
+                     out.projectiles.emplace_back(e, std::move(p));
+                 })) &&
            each("Rigs",
                 [&](In& in, entt::entity e) {
                     Rig r;
@@ -1491,6 +1540,15 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             platform->segment = p.segment;
             platform->along = p.along;
             platform->pauseLeft = p.pauseLeft;
+        }
+    }
+    for (const auto& [e, p] : block.projectiles) {
+        if (auto* projectile = registry.try_get<ProjectileComponent>(e)) {
+            projectile->ticksAlive = p.ticksAlive;
+            projectile->pierced = p.pierced;
+            projectile->bounced = p.bounced;
+            projectile->stopped = p.stopped;
+            projectile->passed = p.passed;
         }
     }
     for (const auto& [e, r] : block.rigs) {

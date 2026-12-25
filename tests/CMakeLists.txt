@@ -326,6 +326,8 @@ add_engine_test(test_log)
 # ENSURE, ASSERT and VERIFY (S29). The two extra units compile core/Assert.hpp with asserts on and off, so both modes are covered in every tree.
 add_engine_test(test_assert)
 target_sources(test_assert PRIVATE assert_mode_on.cpp assert_mode_off.cpp)
+# Fast projectiles (HP1, core/ProjectileSystem.hpp): the component's codec and hash, the swept mover, pierce and ricochet, the hit list and the pushes.
+add_engine_test(test_projectiles)
 add_engine_test(test_platform)
 # The programs it runs are CMake's own command mode (S30: platform/Process and core/ScriptBuild), so the suite is told where this CMake is.
 target_compile_definitions(test_platform PRIVATE SUPERSONIC_TEST_CMAKE="${CMAKE_COMMAND}")
