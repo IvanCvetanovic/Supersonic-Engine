@@ -467,10 +467,14 @@ void prefilterRow(const Cubemap& source, float roughness, uint32_t face, uint32_
 template <typename Row>
 bool forEachRow(uint32_t size, const Rows& rows, const Row& row) {
     const uint32_t count = size * Cubemap::kFaceCount;
+    const auto compute = [&](uint32_t i) {
+        if (rows.beforeRow) rows.beforeRow();
+        row(i / size, i % size);
+    };
     if (!rows.parallel) {
         for (uint32_t i = 0; i < count; ++i) {
             if (cancelled(rows.cancel)) return false;
-            row(i / size, i % size);
+            compute(i);
         }
         return !cancelled(rows.cancel);
     }
@@ -480,7 +484,7 @@ bool forEachRow(uint32_t size, const Rows& rows, const Row& row) {
     const uint32_t groupSize = (count + groups - 1) / groups;
     // Waits for THIS dispatch only: the global JobSystem::Wait, from inside a job, would wait for the job it is in.
     JobSystem::Dispatch(count, groupSize, [&](JobSystem::JobArgs args) {
-        if (!cancelled(rows.cancel)) row(args.jobIndex / size, args.jobIndex % size);
+        if (!cancelled(rows.cancel)) compute(args.jobIndex);
     }).Wait();
     return !cancelled(rows.cancel);
 }

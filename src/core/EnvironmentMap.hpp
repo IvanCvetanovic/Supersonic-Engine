@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -86,6 +87,9 @@ struct Rows {
     bool parallel = false;
     // Asked before every row; a convolution that finds it set stops there and answers false, leaving what it was writing unfinished.
     const std::atomic<bool>* cancel = nullptr;
+    // For a suite: called before each row that is computed, on the thread that computes it (so concurrently when parallel). What holds that the flag above
+    // is asked between rows and not only before the first: a suite sets it from in here.
+    std::function<void()> beforeRow;
 };
 
 // A Radiance .hdr, which is what an HDRI actually ships as.

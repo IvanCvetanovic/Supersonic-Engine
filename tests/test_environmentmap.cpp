@@ -577,6 +577,60 @@ void testASetCancelFlagStopsAConvolution() {
     }
 }
 
+// The flag is asked between the rows, not only before the first: set while the rows run, it stops them. Every row a convolution computes is reported to
+// Rows::beforeRow, so what was computed after the flag was set is counted.
+void testAFlagSetWhileTheRowsRunStopsTheConvolutionAtTheNextRow() {
+    const Cubemap source = unevenSource(8);
+    constexpr uint32_t kIrradianceRows = 4 * Cubemap::kFaceCount;                  // 24
+    constexpr uint32_t kPrefilterRows = (8 + 4 + 2) * Cubemap::kFaceCount;         // 84: three levels of 8, 4 and 2 a side
+    constexpr uint32_t kSetAt = 3;
+
+    for (const bool parallel : {false, true}) {
+        const char* where = parallel ? " (on workers)" : "";
+        if (parallel) {
+            JobSystem::Initialize(3);
+            CHECK_EQ(JobSystem::ThreadCount(), 3u);
+        }
+        std::atomic<bool> cancel{false};
+        std::atomic<uint32_t> computed{0};
+        uint32_t setAt = kSetAt;
+        EnvironmentMap::Rows rows;
+        rows.parallel = parallel;
+        rows.cancel = &cancel;
+        rows.beforeRow = [&] {
+            if (++computed == setAt) cancel = true;
+        };
+
+        // On workers, the other of the two groups may already have passed its check when the flag is set; the serial loop has no such row.
+        const uint32_t mayFollow = parallel ? 5u : 0u;
+
+        Cubemap irradiance;
+        CHECK_MSG(!EnvironmentMap::Irradiance(source, 4, irradiance, rows), std::string("a flag set during the third row: irradiance not done") + where);
+        CHECK_MSG(computed >= kSetAt && computed <= kSetAt + mayFollow,
+                  std::string("and no row is computed after it") + where + ": " + std::to_string(computed.load()) + " of " + std::to_string(kIrradianceRows));
+
+        computed = 0;
+        cancel = false;
+        std::vector<Cubemap> levels;
+        CHECK_MSG(!EnvironmentMap::Prefilter(source, 8, 3, levels, rows), std::string("a flag set during the third row: prefilter not done") + where);
+        CHECK_MSG(computed >= kSetAt && computed <= kSetAt + mayFollow,
+                  std::string("and no row of it, or of any later level, is computed after it") + where + ": " + std::to_string(computed.load()) + " of " +
+                      std::to_string(kPrefilterRows));
+        CHECK_MSG(levels.empty(), std::string("and no unfinished level is handed back") + where);
+
+        // The control: with the flag never set, every row is computed and reported, so the counts above could be told from a whole convolution.
+        setAt = 0;
+        computed = 0;
+        cancel = false;
+        CHECK(EnvironmentMap::Irradiance(source, 4, irradiance, rows));
+        CHECK_EQ(computed.load(), kIrradianceRows);
+        computed = 0;
+        CHECK(EnvironmentMap::Prefilter(source, 8, 3, levels, rows));
+        CHECK_EQ(computed.load(), kPrefilterRows);
+        if (parallel) JobSystem::Shutdown();
+    }
+}
+
 std::string readBytes(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -901,6 +955,7 @@ void runTests() {
 
     testTheRowsOnWorkersGiveTheBytesTheSerialLoopGives();
     testASetCancelFlagStopsAConvolution();
+    testAFlagSetWhileTheRowsRunStopsTheConvolutionAtTheNextRow();
     testReadingFromMemoryGivesWhatReadingTheFileGives();
     testABakeIsTheFileReadScaledProjectedAndConvolved();
     testABakeThatCannotBeMadeSaysWhy();
@@ -916,4 +971,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_environmentmap", 165)
+TEST_MAIN("test_environmentmap", 184)
