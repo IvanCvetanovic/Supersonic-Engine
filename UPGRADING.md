@@ -100,7 +100,7 @@ To do:      Usually nothing. Check two things. (1) Code of yours (a layer, a scr
 Fallout:    none. No pinned value moves; the baked bytes are the same as before, computed serially or in parallel.
 Migrator:   none.
 Switch:     none for a game built on `SupersonicApp`, in a manifest or on the command line (a `--fixed-step` or `--frames` run draws the environment from the first frame, but those are a developer's capture modes and not a player's). A host that owns its own `VulkanRenderer` keeps synchronous loading unless it calls `SetEnvironmentLoading(Background)`.
-Verified:   `test_environmentmap` (the parallel rows give the serial bytes; the cache), `test_assetwatcher` (the tickets), `test_launchoptions` (which runs take which path), `test_device` in a tree with the validation layers and synchronization validation (the background picture is the synchronous one byte for byte; each superseded load is dropped), and a scripted interactive run of the editor, cold and warm.
+Verified:   `test_environmentmap` (the parallel rows give the serial bytes; the cache), `test_assetwatcher` (the tickets), `test_launchoptions` (which runs take which path), `test_device` in a tree with the validation layers and synchronization validation (the background picture is the synchronous one byte for byte; each superseded load is dropped), and `tools/verify-background-environment.sh`, run by `tools/check.sh frames` (the editor watched, cold and warm, and a `--frames` run that keeps nothing).
 
 ### The Ogg decoder fills its CRC table once    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (a data race removed; no output, API or file change)
