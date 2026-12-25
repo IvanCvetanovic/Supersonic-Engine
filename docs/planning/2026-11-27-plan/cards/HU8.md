@@ -80,3 +80,10 @@ What changed against the design above:
 What holds it: `test_spline` (golden samples and follower steps from `tools/spline_ref.py`, checked by `tools/check.sh docs`; a demo scene with a crate carried by a lift; a replay; a changed scene that diverges at tick 60; a Runtime save mid-walk; the hash; the editor's arithmetic and one headless ImGui frame of the gizmo). Mutants that the suite kills: a follower that writes the Transform instead of `MoveKinematic`, no `* 3` on a tangent drag, a click that writes, the wrong points removed from a Bezier, a tangent drawn at full length, a gizmo that offers handles in Play, one that follows the selection to another spline, one that lights under a floating panel, and a reference that the additive load does not visit.
 
 Not held by any suite: the inspector sections and Add Component entries (nothing drives the inspector here), the toolbar button and the menu item, the P key being read by the editor (the rule it feeds is held), and what the tool looks and feels like on a real window: the local testing queue has them (BK.HU8.03 to BK.HU8.05). No script ABI block: the ABI stays 14.16.
+
+**Review pass (25 December 2026).** Four findings, each reproduced by a failing test first, then fixed:
+
+- A kinematic follower under a moving parent left its path, by the parent's motion within each frame, and the result depended on how many ticks a frame had (`MoveKinematic` reads the parent's per-frame world cache). It is now written from the parent's matrix composed from its locals, with the velocity of its motion within the parent.
+- A follower under a parent with a zero scale wrote NaN; it now stays put until the parent has a size.
+- A distance past the end of the path (a path cut shorter, a finished `Once` follower made a `Loop`) was walked to in one tick without a snap; it is now a jump. `tools/spline_ref.py` says the same and no golden moved.
+- The Path tool treated a closed Bezier chain as open (removing the last anchor broke the three-points-a-segment layout, adding padded the list, the last control hung from the wrong anchor).
