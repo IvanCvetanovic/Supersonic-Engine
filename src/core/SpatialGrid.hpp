@@ -121,6 +121,10 @@ public:
     const Config& Configuration() const { return m_config; }
     size_t Size() const { return m_entries.size(); }
 
+    // What was built, in CELL order: not the order it was given, and nothing may depend on it. For a caller that walks every
+    // entry and orders its own answer (core/SelectionPick: a pick is a 3D ray or a projection, which the planar queries are not).
+    const std::vector<Entry>& Entries() const { return m_entries; }
+
     // ---- Queries. All are const and touch no member, so threads may share one built grid. -----------
     //
     // Each APPENDS to `out` (and sorts only what it appended), as PhysicsSystem's queries do.

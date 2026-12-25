@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Click, box and same-type picking for units (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class, new `SpatialGrid::Entries`
+Changed:    `SelectionPick` (`core/SelectionPick.hpp`) picks over a `SpatialIndex`: `ClickPick`/`ClickPickAt` take the nearest unit whose sphere the ray meets, `BoxPick` takes those whose centre projects into a screen rectangle, `SameTypeOnScreen` those of one type in view. A `SelectionFilter` carries the team or type mask, a callable, a centre offset, a minimum click radius and a farthest distance.
+Affects:    Nothing that does not call it. `Raycast::PickEntity` is unchanged and still what the editor uses.
+To do:      Nothing. A game that picks its units with its own code may move to it, with an index of the units it lets be selected.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (hand cases; a brute force with its own projection and ray over 200 units, perspective and orthographic, with a moved camera as the control; the state hash unchanged). No game suite run.
+
 ### A selection set and control groups (HS11)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new classes
 Changed:    `SelectionSet` (`core/SelectionSet.hpp`) holds the selected units as sorted stable ids and `ControlGroups` ten of them. Ids are read and never made. `Prune` drops what is destroyed or switched off and empties a set whose scene was replaced. Local presentation state: not a component, not saved, not hashed, not read by the simulation.
