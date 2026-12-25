@@ -1,0 +1,30 @@
+{
+  "Version": 1,
+  "Period": 4,
+  "Blackboard": [
+    { "Key": "enemy", "Type": "Id" },
+    { "Key": "shots", "Type": "Int", "Default": 3 },
+    { "Key": "nerve", "Type": "Float", "Default": 0.5 },
+    { "Key": "post", "Type": "Vec3", "Default": [2, 0, 3] }
+  ],
+  "Tree": {
+    "Type": "Selector",
+    "Reactive": true,
+    "Children": [
+      {
+        "Type": "Sequence",
+        "Children": [
+          { "Type": "Condition", "Leaf": "sees_enemy", "Args": [8], "Keys": ["enemy"] },
+          { "Type": "Cooldown", "Ticks": 30, "Children": [ { "Type": "Action", "Leaf": "shoot", "Keys": ["enemy", "shots"] } ] }
+        ]
+      },
+      {
+        "Type": "Sequence",
+        "Children": [
+          { "Type": "Action", "Leaf": "walk_to", "Keys": ["post"] },
+          { "Type": "Wait", "Ticks": 60 }
+        ]
+      }
+    ]
+  }
+}

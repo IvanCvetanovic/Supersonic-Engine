@@ -854,3 +854,8 @@ set_tests_properties(test_turnsession PROPERTIES WORKING_DIRECTORY "${SUPERSONIC
 # Formations (HS7, core/Formations.hpp). CPU only, no device. WORKING_DIRECTORY: its checkpoint and replay cases load the built-in input bindings from the repository.
 add_engine_test(test_formations)
 set_tests_properties(test_formations PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# Unit AI: brains, behaviour trees, state machines, the think schedule (HS8, core/AiBrain.hpp and core/AiWorld.hpp). CPU only, no device.
+# WORKING_DIRECTORY: it loads tests/fixtures/ai/guard.aibrain, and its replay and checkpoint cases the built-in input bindings from the repository.
+add_engine_test(test_ai)
+set_tests_properties(test_ai PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
