@@ -1942,6 +1942,113 @@ void testAPiercingShotMeetsEachWallOfAMeshOnce() {
 // ---- The counters, the debug view and the editor ----
 
 // A ball on a floor of 20,000 triangles asks the tree about a handful of them: the guardrail is counts, not milliseconds.
+// A quad with its front toward whoever sees a, b, c counter-clockwise.
+void addQuad(Soup& soup, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec3& d) {
+    const uint32_t base = static_cast<uint32_t>(soup.positions.size());
+    for (const glm::vec3& v : {a, b, c, d}) soup.positions.push_back(v);
+    for (const uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) soup.indices.push_back(base + i);
+}
+
+// The hits of one piercing (and bouncing) shot against one mesh over `ticks` ticks.
+std::vector<ProjectileHit> shootAt(const Soup& soup, const std::string& name, const glm::vec3& from, const glm::vec3& velocity, int ticks,
+                                   uint32_t pierces, uint32_t bounces = 0) {
+    Field field;
+    field.addMesh(soup, name);
+    const entt::entity shot = field.registry.create();
+    field.registry.emplace<TransformComponent>(shot).position = from;
+    ProjectileComponent& projectile = field.registry.emplace<ProjectileComponent>(shot);
+    projectile.velocity = velocity;
+    projectile.gravityScale = 0.0f;
+    projectile.radius = 0.05f;
+    projectile.pierceCount = pierces;
+    projectile.bounceCount = bounces;
+    std::vector<ProjectileHit> hits;
+    for (int i = 0; i < ticks; ++i) {
+        ProjectileSystem::Update(field.registry, 1.0f / 60.0f);
+        for (const ProjectileHit& hit : ProjectileSystem::Hits(field.registry)) hits.push_back(hit);
+    }
+    return hits;
+}
+
+std::string pointsOf(const std::vector<ProjectileHit>& hits) {
+    std::string out = std::to_string(hits.size()) + " hits";
+    for (const ProjectileHit& hit : hits) out += " (" + std::to_string(hit.point.x) + ", " + std::to_string(hit.point.y) + ", " + std::to_string(hit.point.z) + ")";
+    return out;
+}
+
+// A floor of two quads with a partition standing on the line between them: the partition's foot is welded to the floor.
+Soup floorAndPartition() {
+    Soup soup;
+    addQuad(soup, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, 1.0f}, {2.0f, 0.0f, 1.0f}, {2.0f, 0.0f, -1.0f});
+    addQuad(soup, {2.0f, 0.0f, -1.0f}, {2.0f, 0.0f, 1.0f}, {6.0f, 0.0f, 1.0f}, {6.0f, 0.0f, -1.0f});
+    addQuad(soup, {2.0f, 0.0f, -1.0f}, {2.0f, 0.0f, 1.0f}, {2.0f, 2.0f, 1.0f}, {2.0f, 2.0f, -1.0f});
+    return soup;
+}
+
+// Surfaces of one mesh that share a corner are not for that one surface: a shot through a wall still meets the floor it stands on and the wall
+// that leans against it.
+void testAPiercingShotMeetsASurfaceThatSharesACorner() {
+    const std::vector<ProjectileHit> floor = shootAt(floorAndPartition(), "partition", {0.0f, 1.5f, 0.3f}, {60.0f, -30.0f, 0.0f}, 6, 5);
+    CHECK_MSG(floor.size() == 2 && std::fabs(floor[0].point.x - 2.0f) < 0.01f && std::fabs(floor[1].point.y) < 0.01f && floor[1].point.x > 2.5f,
+              "the partition, then the floor behind it: " + pointsOf(floor));
+
+    // Its one pierce spent on the partition, it bounces off that floor.
+    const std::vector<ProjectileHit> bounced = shootAt(floorAndPartition(), "partition_bounce", {0.0f, 1.5f, 0.3f}, {60.0f, -30.0f, 0.0f}, 6, 1, 1);
+    CHECK_MSG(bounced.size() == 2 && bounced[1].outcome == ProjectileOutcome::Bounced, "a bounce off the floor: " + pointsOf(bounced));
+
+    // Two walls that meet at an edge, the second coming back toward the shot's line, turned 45 and 30 degrees from the first and crossed well away from the edge.
+    for (const float lean : {2.0f, 1.1547f}) {
+        Soup wedge;
+        addQuad(wedge, {2.0f, -1.0f, 0.0f}, {2.0f, -1.0f, 2.0f}, {2.0f, 1.0f, 2.0f}, {2.0f, 1.0f, 0.0f});
+        addQuad(wedge, {2.0f, -1.0f, 2.0f}, {2.0f + lean, -1.0f, 0.0f}, {2.0f + lean, 1.0f, 0.0f}, {2.0f, 1.0f, 2.0f});
+        // The second wall's front must be the shot's side.
+        std::swap(wedge.indices[7], wedge.indices[8]);
+        std::swap(wedge.indices[10], wedge.indices[11]);
+        const std::vector<ProjectileHit> hits = shootAt(wedge, "wedge" + std::to_string(lean), {0.0f, 0.1f, 0.5f}, {600.0f, 0.0f, 0.0f}, 2, 5);
+        CHECK_MSG(hits.size() == 2 && std::fabs(hits[1].point.x - (2.0f + lean * 0.75f)) < 0.1f, "both walls of the wedge: " + pointsOf(hits));
+    }
+}
+
+// One wall is one hit, however finely it is cut and whether or not it curves; and the wall behind it in the same mesh is still there.
+void testAPiercingShotMeetsOneWallOfSmallTrianglesOnce() {
+    for (const bool curved : {false, true}) {
+        Soup soup;
+        const int across = 40;
+        const int up = 40;
+        const float step = 0.02f;
+        const auto at = [&](int i, int j) {
+            const float along = (static_cast<float>(i) - across / 2) * step;
+            const float y = (static_cast<float>(j) - up / 2) * step;
+            // Curved: an arc of radius 1 whose near point is at x = 2, its front toward the shot.
+            return curved ? glm::vec3(3.0f - std::cos(along), y, std::sin(along)) : glm::vec3(2.0f, y, along);
+        };
+        for (int i = 0; i < across; ++i) {
+            for (int j = 0; j < up; ++j) addQuad(soup, at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+        }
+        addQuad(soup, {3.5f, -1.0f, -1.0f}, {3.5f, -1.0f, 1.0f}, {3.5f, 1.0f, 1.0f}, {3.5f, 1.0f, -1.0f});
+        const std::string name = curved ? "fine_curved" : "fine_flat";
+        for (const glm::vec2& off : {glm::vec2(0.0f), glm::vec2(0.007f, 0.013f), glm::vec2(0.01f, 0.01f)}) {
+            const std::vector<ProjectileHit> hits = shootAt(soup, name, {0.0f, off.x, off.y}, {600.0f, 0.0f, 0.0f}, 2, 100);
+            CHECK_MSG(hits.size() == 2 && std::fabs(hits[0].point.x - 2.0f) < 0.05f && std::fabs(hits[1].point.x - 3.5f) < 0.01f, name + ": " + pointsOf(hits));
+        }
+        // Slower, so that ticks end inside the wall.
+        const std::vector<ProjectileHit> slow = shootAt(soup, name + "_slow", {1.9f, 0.007f, 0.013f}, {1.2f, 0.0f, 0.0f}, 100, 100);
+        CHECK_MSG(slow.size() == 2, name + " slowly: " + pointsOf(slow));
+    }
+}
+
+// A wall that bends by 22.5 degrees is one wall at its seam.
+void testAPiercingShotMeetsABentWallOnceAtItsSeam() {
+    Soup soup;
+    const float lean = std::tan(0.3926991f);
+    addQuad(soup, {2.0f, -1.0f, -1.0f}, {2.0f, -1.0f, 0.0f}, {2.0f, 1.0f, 0.0f}, {2.0f, 1.0f, -1.0f});
+    addQuad(soup, {2.0f, -1.0f, 0.0f}, {2.0f + lean, -1.0f, 1.0f}, {2.0f + lean, 1.0f, 1.0f}, {2.0f, 1.0f, 0.0f});
+    for (const float z : {-0.02f, 0.0f, 0.02f}) {
+        const std::vector<ProjectileHit> hits = shootAt(soup, "bent" + std::to_string(z), {0.0f, 0.1f, z}, {600.0f, 0.0f, 0.0f}, 2, 5);
+        CHECK_MSG(hits.size() == 1, "z " + std::to_string(z) + ": " + pointsOf(hits));
+    }
+}
+
 void testTheCountersCountWhatWasWalked() {
     Field field;
     const entt::entity floor = field.addMesh(grid(100, 0.5f), "counted");
@@ -2123,6 +2230,9 @@ void runTests() {
     testCastsSlideOverSeamsAndStopAtSteps();
     testACharacterWalksOnAMesh();
     testAPiercingShotMeetsEachWallOfAMeshOnce();
+    testAPiercingShotMeetsASurfaceThatSharesACorner();
+    testAPiercingShotMeetsOneWallOfSmallTrianglesOnce();
+    testAPiercingShotMeetsABentWallOnceAtItsSeam();
     testTheCountersCountWhatWasWalked();
     testTheDebugViewDrawsTheMesh();
     testTheEditorKnowsAMeshCollider();

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 namespace Supersonic::MeshCollision {
 
@@ -479,6 +480,17 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
     }
 }
 
+void Collector::Refuse(bool (*keep)(void* user, const Contact& contact), void* user, float from, std::vector<uint32_t>& refused) {
+    const size_t before = refused.size();
+    for (const Candidate& candidate : m_candidates) {
+        if (candidate.contact.penetration > from && !keep(user, candidate.contact)) refused.push_back(candidate.contact.triangle);
+    }
+    if (refused.size() == before) return;
+    std::erase_if(m_candidates, [&](const Candidate& candidate) {
+        return std::find(refused.begin(), refused.end(), candidate.contact.triangle) != refused.end();
+    });
+}
+
 Manifold Collector::Reduce() const {
     Manifold manifold;
     if (m_candidates.empty()) return manifold;
@@ -751,6 +763,36 @@ struct SweepCandidate {
 
 } // namespace
 
+bool ContinuesSheet(const Placed& placed, uint32_t passed, uint32_t hit, const glm::vec3& point, float reach) {
+    const std::vector<TriangleMesh::Triangle>& triangles = placed.mesh->triangles();
+    if (passed >= triangles.size() || hit >= triangles.size()) return false;
+    if (triangles[passed].patch == triangles[hit].patch) return true;
+
+    // How many triangles a walk looks at before it gives up and calls the hit another surface.
+    constexpr size_t kMaxWalk = 4096;
+    const auto nearby = [&](const WorldTriangle& triangle) {
+        const glm::vec3 offset = ClosestOnTriangle(triangle, point).point - point;
+        return glm::dot(offset, offset) <= reach * reach;
+    };
+    WorldTriangle start;
+    if (!Triangle(placed, passed, start) || !nearby(start)) return false;
+
+    std::vector<uint32_t> walk{passed};
+    std::unordered_set<uint32_t> seen{passed};   // asked "was it", never walked, so its order is not part of any answer
+    WorldTriangle next;
+    for (size_t i = 0; i < walk.size() && seen.size() <= kMaxWalk; ++i) {
+        for (const uint32_t vertex : triangles[walk[i]].v) {
+            for (const uint32_t* t = placed.mesh->trianglesAtBegin(vertex); t != placed.mesh->trianglesAtEnd(vertex); ++t) {
+                if (!seen.insert(*t).second) continue;
+                if (!Triangle(placed, *t, next) || glm::dot(next.normal, start.normal) < kSheetCosine || !nearby(next)) continue;
+                if (*t == hit) return true;
+                walk.push_back(*t);
+            }
+        }
+    }
+    return false;
+}
+
 bool Ray(const Placed& placed, const glm::vec3& origin, const glm::vec3& ray, float maxDistance, float& distance, glm::vec3& normal, uint32_t& triangle,
          uint64_t* visits, uint64_t* tests) {
     // The tree is walked in the mesh's own space, where the same parameter is the same distance; the triangles are tested in the world.
@@ -779,7 +821,7 @@ bool Ray(const Placed& placed, const glm::vec3& origin, const glm::vec3& ray, fl
 }
 
 ShapeSweep::Result Sweep(const Placed& placed, const ShapeSweep::Caster& caster, const glm::vec3& motion, float tolerance, uint32_t& triangle,
-                         const uint32_t* skip, int skipCount, uint64_t* visits, uint64_t* tests) {
+                         const uint32_t* skip, int skipCount, uint64_t* visits, uint64_t* tests, SweepKeep keep, void* keepUser) {
     ShapeSweep::Result nearest;
     const float length = glm::length(motion);
     if (!(length > 0.0f)) return nearest;
@@ -842,26 +884,38 @@ ShapeSweep::Result Sweep(const Placed& placed, const ShapeSweep::Caster& caster,
         hits.push_back(hit);
     }
 
+    // What the caller says is there, asked only about a hit that could matter and once each: 0 not yet, 1 kept, 2 refused.
+    std::vector<uint8_t> asked(keep != nullptr ? hits.size() : 0, 0);
+    const auto kept = [&](size_t i) {
+        if (keep == nullptr) return true;
+        if (asked[i] == 0) asked[i] = keep(keepUser, hits[i].triangle, hits[i].result) ? 1 : 2;
+        return asked[i] == 1;
+    };
+
     // A welded hit is left to a neighbour that shares its edge or corner and is met as soon.
     const float slack = 2.0f * tolerance / length;
     const SweepCandidate* best = nullptr;
-    for (const SweepCandidate& hit : hits) {
+    for (size_t h = 0; h < hits.size(); ++h) {
+        const SweepCandidate& hit = hits[h];
+        // Ascending index, and only a strictly sooner one replaces it.
+        if (best != nullptr && !(hit.result.t < best->result.t)) continue;
         if (hit.welded) {
             bool covered = false;
-            for (const SweepCandidate& other : hits) {
-                if (other.welded || &other == &hit || other.result.t > hit.result.t + slack) continue;
+            for (size_t o = 0; o < hits.size(); ++o) {
+                const SweepCandidate& other = hits[o];
+                if (other.welded || o == h || other.result.t > hit.result.t + slack) continue;
                 if (hit.feature <= 3) {
                     covered = other.triangle == hit.neighbour[static_cast<size_t>(hit.feature - 1)];
                 } else {
                     const uint32_t corner = hit.vertex[static_cast<size_t>(hit.feature - 4)];
                     covered = other.vertex[0] == corner || other.vertex[1] == corner || other.vertex[2] == corner;
                 }
+                covered = covered && kept(o);
                 if (covered) break;
             }
             if (covered) continue;
         }
-        // Ascending index, and only a strictly sooner one replaces it.
-        if (best == nullptr || hit.result.t < best->result.t) best = &hit;
+        if (kept(h)) best = &hit;
     }
     if (best != nullptr) {
         nearest = best->result;

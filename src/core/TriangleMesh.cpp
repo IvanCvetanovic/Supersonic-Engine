@@ -192,6 +192,27 @@ std::string TriangleMesh::Build(const std::vector<glm::vec3>& positions, const s
         first = last;
     }
 
+    // The flat stretches. Each grows from its lowest triangle and takes only what faces as that one does, so that a long chain of nearly-flat seams
+    // cannot carry it round a bend.
+    for (Triangle& triangle : m_triangles) triangle.patch = kNoTriangle;
+    std::vector<uint32_t> frontier;
+    for (uint32_t seed = 0; seed < m_triangles.size(); ++seed) {
+        if (m_triangles[seed].patch != kNoTriangle) continue;
+        m_triangles[seed].patch = seed;
+        frontier.assign(1, seed);
+        while (!frontier.empty()) {
+            const uint32_t at = frontier.back();
+            frontier.pop_back();
+            for (size_t side = 0; side < 3; ++side) {
+                const uint32_t next = m_triangles[at].neighbour[side];
+                if (m_triangles[at].edge[side] != EdgeKind::Flat || next == kNoTriangle || m_triangles[next].patch != kNoTriangle) continue;
+                if (glm::dot(m_triangles[next].normal, m_triangles[seed].normal) < kFlatCosine) continue;
+                m_triangles[next].patch = seed;
+                frontier.push_back(next);
+            }
+        }
+    }
+
     // The triangles at each vertex.
     m_vertexStart.assign(m_vertices.size() + 1, 0);
     for (const Triangle& triangle : m_triangles) {

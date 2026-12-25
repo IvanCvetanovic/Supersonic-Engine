@@ -219,7 +219,8 @@ struct ShapeCastOptions {
     // the slab along the cast with it. The nearest cell of a tile map is therefore first handed to acceptPart (with the user pointer above), the hit as it would be
     // reported (`part` the cell); false leaves that cell out of the map and the map is cast again, so that what lies behind the slab is still an obstacle; the first
     // cell that is accepted is the map's hit, which `accept` is then asked about as ever. At most kMaxRefusedParts cells of one map are refused in one cast (the
-    // cast then reports nothing of that map). A triangle mesh (HP11) is asked in the same way, triangle by triangle. Not asked of any other kind of target. The same rules as
+    // cast then reports nothing of that map). A triangle mesh (HP11) is asked too, of every triangle that could be the hit, with no such limit (`part` the
+    // triangle). Not asked of any other kind of target. The same rules as
     // `accept`: pure, no registry, no query. Not exposed to scripts.
     bool (*acceptPart)(void* user, const ShapeCastHit& candidate){nullptr};
 

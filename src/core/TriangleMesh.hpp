@@ -28,6 +28,8 @@ public:
     static constexpr uint32_t kLeafSize = 4;
     // A dihedral whose sine is at most this is flat: a seam, not a ridge.
     static constexpr float kFlatSine = 1e-4f;
+    // Two triangles of one flat stretch face the same way at least this closely.
+    static constexpr float kFlatCosine = 0.999999f;
 
     // What lies across one edge. Boundary: nothing (or more than one neighbour, or a neighbour wound the other way). Convex: the surface bends
     // away behind this triangle's front, a ridge. Concave: it bends up into the front, a valley. Flat: a seam in a plane.
@@ -43,6 +45,9 @@ public:
         glm::vec3 normal{0.0f, 1.0f, 0.0f};
         glm::vec3 boundsMin{0.0f};
         glm::vec3 boundsMax{0.0f};
+        // The flat stretch this triangle is part of: the lowest index of the triangles it reaches across Flat edges that face its way. Derived from
+        // what contentHash already covers.
+        uint32_t patch{0};
     };
 
     // A leaf when count > 0: the triangles are order()[first .. first + count). Otherwise its children are the next node and node `first`.

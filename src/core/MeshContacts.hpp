@@ -94,12 +94,22 @@ void BoxTriangleGap(const CollisionSAT::Obb& box, const WorldTriangle& triangle,
 bool Ray(const Placed& placed, const glm::vec3& origin, const glm::vec3& ray, float maxDistance, float& distance, glm::vec3& normal, uint32_t& triangle,
          uint64_t* visits = nullptr, uint64_t* tests = nullptr);
 
+// Whether `hit` is more of the surface that `passed` is part of: the same flat stretch, or a piece near by that the surface reaches by bending
+// gently (never more than kSheetCosine away from how `passed` faces), walking over triangles that share a corner and lie within `reach` of `point`,
+// where `hit` was met. What only meets it at a corner, or stands apart from it, is another surface.
+constexpr float kSheetCosine = 0.6f;
+bool ContinuesSheet(const Placed& placed, uint32_t passed, uint32_t hit, const glm::vec3& point, float reach);
+
+// Whether a hit of a sweep counts. A triangle it refuses is not there: it is not met and it does not speak for a neighbour.
+using SweepKeep = bool (*)(void* user, uint32_t triangle, const ShapeSweep::Result& result);
+
 // A sphere, a capsule or a box moved along `motion` against every triangle its path meets (core/ShapeSweep's conservative advancement, one
 // triangle at a time): the first it touches, and which. Seams are filtered as the contacts are: a hit on an edge or a corner that is not one
 // takes the face's normal, is dropped when the motion does not approach that face, and is left to a neighbour that shares the feature and is hit
 // as soon. A one-sided mesh is not met from behind. The `skipCount` triangles of `skip` are not there.
 ShapeSweep::Result Sweep(const Placed& placed, const ShapeSweep::Caster& caster, const glm::vec3& motion, float tolerance, uint32_t& triangle,
-                         const uint32_t* skip = nullptr, int skipCount = 0, uint64_t* visits = nullptr, uint64_t* tests = nullptr);
+                         const uint32_t* skip = nullptr, int skipCount = 0, uint64_t* visits = nullptr, uint64_t* tests = nullptr,
+                         SweepKeep keep = nullptr, void* keepUser = nullptr);
 
 // At most four points, deepest first. Gaps (negative penetrations) are kept only where no touching contact has the same normal, so a body
 // resting on a floor is still braked before a wall it is about to meet.
@@ -121,6 +131,8 @@ public:
         m_skip = triangles;
         m_skipCount = count;
     }
+    // Forgets every triangle that has a contact deeper than `from` which `keep` refuses, so that it speaks for no neighbour either, and lists those in `refused`.
+    void Refuse(bool (*keep)(void* user, const Contact& contact), void* user, float from, std::vector<uint32_t>& refused);
     // Forgets what has been gathered, so one collector serves pair after pair without allocating again.
     void Clear() { m_candidates.clear(); }
 

@@ -906,13 +906,70 @@ float depthOf(const CollisionSAT::Manifold& manifold) {
     return std::max(deepest, 0.0f);
 }
 
+// What a sweep found, as the hit a caller is told of.
+void fillHit(ShapeCastHit& out, const ShapeSweep::Result& result, uint32_t part, float length) {
+    out.hit = true;
+    out.part = part;
+    out.fraction = result.t;
+    out.distance = result.t * length;
+    out.point = result.point;
+    out.normal = ShapeSweep::UnitNormal(result.normal);
+    out.converged = result.converged;
+    out.iterations = result.iterations;
+}
+
+// ShapeCastOptions::acceptPart over a triangle mesh. A shape lies on many triangles at once, so the hook is asked inside the one sweep (and the one overlap test)
+// of every triangle that could be the hit, rather than the mesh being cast again for each it refuses. The candidate is put as it would be reported.
+struct MeshPartHook {
+    const QueryShape* target{nullptr};
+    const ShapeCastOptions* options{nullptr};
+    const ShapeSweep::Caster* caster{nullptr};
+    float length{0.0f};
+    float tolerance{0.0f};
+    uint32_t surface{0};
+    std::vector<uint32_t> refused;   // by the overlap test: the sweep leaves them out
+
+    bool Ask(ShapeCastHit& candidate) const {
+        candidate.entity = target->entity;
+        candidate.isTrigger = target->isTrigger;
+        candidate.surface = surface;
+        return options->acceptPart(options->acceptUser, candidate);
+    }
+
+    static bool KeepHit(void* user, uint32_t triangle, const ShapeSweep::Result& result) {
+        const MeshPartHook& hook = *static_cast<const MeshPartHook*>(user);
+        ShapeCastHit candidate;
+        fillHit(candidate, result, triangle, hook.length);
+        return hook.Ask(candidate);
+    }
+
+    static void fillOverlap(ShapeCastHit& out, const ShapeSweep::Caster& caster, const glm::vec3& normal, float depth, uint32_t part, float tolerance) {
+        out.hit = true;
+        out.startsOverlapping = true;
+        out.fraction = 0.0f;
+        out.distance = 0.0f;
+        out.penetration = depth;
+        out.part = part;
+        out.normal = ShapeSweep::UnitNormal(normal);
+        out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), out.normal, -depth, tolerance);
+    }
+
+    static bool KeepContact(void* user, const MeshCollision::Contact& contact) {
+        const MeshPartHook& hook = *static_cast<const MeshPartHook*>(user);
+        ShapeCastHit candidate;
+        fillOverlap(candidate, *hook.caster, contact.normal, contact.penetration, contact.triangle, hook.tolerance);
+        return hook.Ask(candidate);
+    }
+};
+
 // Does `probe` overlap the already-placed `target`, and which way out? The narrowphase function the solver picks
 // for the pair of kinds, with margin 0: a touch counts, a gap does not, a speculative contact is not an overlap.
 // `out.normal` moves the PROBE out of the target; `out.depth` is how far the narrowphase says.
 //
 // This is the function a shape CAST calls (X1), directly and never through forEachShape: forEachShape Trims the
 // terrain cache, and a nested walk would free a grid the outer one holds.
-bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsSystem::OverlapHit& out, const uint32_t* skipCells = nullptr, int skipCount = 0) {
+bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsSystem::OverlapHit& out, const uint32_t* skipCells = nullptr, int skipCount = 0,
+                          MeshPartHook* meshParts = nullptr) {
     // Reject by the probe's AABB against the target's bounds (a superset of its shape, whatever the kind). The
     // narrowphase below is not free - a capsule against a hull is eight passes over every face - and most
     // colliders in a scene are nowhere near a probe. Written as the negation of the overlap so that a NaN
@@ -1107,6 +1164,7 @@ bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsS
         } else {
             contacts.Capsule(*target.mesh, probe.endA, probe.endB, probe.radius, 0.0f);
         }
+        if (meshParts != nullptr) contacts.Refuse(&MeshPartHook::KeepContact, meshParts, meshParts->options->initialOverlapDepth, meshParts->refused);
         const MeshCollision::Manifold manifold = contacts.Reduce();
         if (manifold.count == 0 || manifold.points[0].penetration < 0.0f) return false;
         out.normal = manifold.points[0].normal;   // out of the mesh toward the probe: the way it leaves
@@ -1575,7 +1633,7 @@ float largestAbsolute(const glm::vec3& v) {
 // What one target of a cast says: false for no hit (and for an overlapped target a caller asked not to see). `skipCells` are the cells of a tile map that are left out of it
 // (ShapeCastOptions::acceptPart refused them).
 bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
-                     const ShapeCastOptions& options, ShapeCastHit& out, const uint32_t* skipCells, int skipCount) {
+                     const ShapeCastOptions& options, ShapeCastHit& out, const uint32_t* skipCells, int skipCount, uint32_t surface) {
     // The scale-aware tolerance: the largest coordinate the pair can have, the shape's bounds at both ends of the motion and the target's.
     const glm::vec3 endMin = probe.boundsMin + motion;
     const glm::vec3 endMax = probe.boundsMax + motion;
@@ -1604,17 +1662,12 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
 
     // A shape that starts deeper in the target than the resting band is OVERLAPPING it: reported at fraction 0 with the way out, or skipped. A shape
     // within the band is resting on it, and its motion is swept (a cast into the surface hits at distance 0, along it or away from it does not).
+    MeshPartHook parts{&target, &options, &caster, length, tolerance, surface, {}};
+    MeshPartHook* meshParts = target.kind == QueryShape::Kind::Mesh && options.acceptPart != nullptr ? &parts : nullptr;
     PhysicsSystem::OverlapHit overlap;
-    if (overlapAgainstPlaced(target, probe, overlap, skipCells, skipCount) && overlap.depth > options.initialOverlapDepth) {
+    if (overlapAgainstPlaced(target, probe, overlap, skipCells, skipCount, meshParts) && overlap.depth > options.initialOverlapDepth) {
         if (!options.reportInitialOverlap) return false;
-        out.hit = true;
-        out.startsOverlapping = true;
-        out.fraction = 0.0f;
-        out.distance = 0.0f;
-        out.penetration = overlap.depth;
-        out.part = overlap.part;
-        out.normal = ShapeSweep::UnitNormal(overlap.normal);
-        out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), out.normal, -overlap.depth, tolerance);
+        MeshPartHook::fillOverlap(out, caster, overlap.normal, overlap.depth, overlap.part, tolerance);
         return true;
     }
 
@@ -1738,41 +1791,36 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
     case QueryShape::Kind::Mesh: {
         if (!target.mesh) return false;
         uint32_t triangle = 0;
-        result = MeshCollision::Sweep(*target.mesh, caster, motion, tolerance, triangle, skipCells, skipCount);
+        result = MeshCollision::Sweep(*target.mesh, caster, motion, tolerance, triangle, parts.refused.data(), static_cast<int>(parts.refused.size()), nullptr,
+                                      nullptr, meshParts != nullptr ? &MeshPartHook::KeepHit : nullptr, meshParts);
         if (result.hit) part = triangle;
         break;
     }
     }
     if (!result.hit) return false;
 
-    out.hit = true;
-    out.part = part;
-    out.fraction = result.t;
-    out.distance = result.t * length;
-    out.point = result.point;
-    out.normal = ShapeSweep::UnitNormal(result.normal);
-    out.converged = result.converged;
-    out.iterations = result.iterations;
+    fillHit(out, result, part, length);
     return true;
 }
 
 // One target of a cast. A TILE MAP is more than one surface, and the hit is its nearest cell: where the caller has a hook for ONE PART of a map (ShapeCastOptions::acceptPart)
 // that cell is asked first, and a cell it refuses is left out of the map, which is cast again, so that a one-way slab that is being passed does not take with it every solid
-// cell behind it. A TRIANGLE MESH is the same with its triangles (HP11). Every other target, and these with no such hook, is the one cast.
+// cell behind it. A TRIANGLE MESH has its triangles asked inside the one cast (MeshPartHook). Every other target, and these with no such hook, is the one cast.
 bool castAgainst(const entt::registry& registry, const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
                  const ShapeCastOptions& options, ShapeCastHit& out) {
     // The surface is read only for a target that was hit, and before either hook is asked (HP14).
-    if ((target.kind != QueryShape::Kind::TileGrid && target.kind != QueryShape::Kind::Mesh) || options.acceptPart == nullptr) {
-        if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0)) return false;
-        out.surface = PhysicsSystem::SurfaceOf(registry, target.entity);
+    const uint32_t surface = PhysicsSystem::SurfaceOf(registry, target.entity);
+    if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) {
+        if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0, surface)) return false;
+        out.surface = surface;
         return true;
     }
     uint32_t refused[ShapeCastOptions::kMaxRefusedParts];
     int refusedCount = 0;
     for (;;) {
         ShapeCastHit hit;
-        if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount)) return false;
-        hit.surface = PhysicsSystem::SurfaceOf(registry, target.entity);
+        if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount, surface)) return false;
+        hit.surface = surface;
         if (hit.part == kNoPart || options.acceptPart(options.acceptUser, hit)) {
             out = hit;
             return true;

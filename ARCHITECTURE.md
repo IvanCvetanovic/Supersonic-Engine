@@ -4080,7 +4080,8 @@ must not fall through its floor, a body further in than that was already through
 `dropThrough` is set, when the hit is not the platform's surface, or when the motion is not into it. **A cast reports one hit per target, and for a map that is its nearest cell**, so a hook that refuses
 a one-way CELL refused every solid cell of the same map behind it along the cast (a walker went through the ceiling above a one-way row and the wall beside a ledge of one map, and not of two maps):
 `ShapeCastOptions::acceptPart` is asked about the map's nearest cell first; a cell it refuses is left out of the map (`TileGrid::Options::skipCells`) and the map is cast again, at most
-`kMaxRefusedParts` = 16 cells, and the controller sets it to its one-way decision. Nothing but a map is asked, and a cast with no such hook is the one cast it was. **The solver's half is a heuristic** (it knows a velocity and a depth, not a history: a body that began
+`kMaxRefusedParts` = 16 cells, and the controller sets it to its one-way decision. A triangle mesh (HP11) is asked too, of every triangle that could be the hit, inside the one sweep and overlap test and with no
+limit; nothing else is asked, and a cast with no such hook is the one cast it was. **The solver's half is a heuristic** (it knows a velocity and a depth, not a history: a body that began
 the step deeper in than the limit is taken as already through, and one that began shallower is taken as standing on it, whatever it did the step before) and is flagged for a person to look at, with
 the three constants a person would tune; the controller's half is exact (it knows the whole motion).
 A one-way **trigger** reports only what falls onto it. `CharacterMoveOptions::dropThrough` is no longer reserved: a character holding it passes through every one-way platform it meets for that
