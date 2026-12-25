@@ -2821,15 +2821,14 @@ static void testAnEmissiveMapIsOneBitOfTheRecord() {
               "nor on a draw made with a game's surface shader");
 }
 
-// The record says the map is there before the shader can read it. The constant says whether shader.frag does, and this holds it to the text of the file,
-// so that the commit that adds the GLSL (batch W6-1) cannot leave the constant behind.
+// The shader's side of the switch (HK12 step 2): the same bit, and the emission multiplied by the overlay slot's texel only where it is set. The constant says the
+// shader samples the map, which the inspector asks before it turns a black emission white. The picture is test_gpupass's; this runs with no device.
 static void testTheShaderSideOfTheEmissiveMap() {
-    const std::string frag = withoutComments("assets/shaders/shader.frag");
-    const bool declared = frag.find("FLAG_EMISSIVE_MAP") != std::string::npos;
-    CHECK_MSG(declared == PushConstantData::kEmissiveMapSampled, "kEmissiveMapSampled says whether shader.frag samples the map");
-    if (declared) {
-        CHECK_MSG(squeezed(frag).find("const int FLAG_EMISSIVE_MAP = 1 << 28;") != std::string::npos, "and at the same bit");
-    }
+    const std::string frag = squeezed(withoutComments("assets/shaders/shader.frag"));
+    CHECK_MSG(PushConstantData::kEmissiveMapSampled, "shader.frag samples the emissive map");
+    CHECK_MSG(frag.find("const int FLAG_EMISSIVE_MAP = 1 << 28;") != std::string::npos, "and reads the switch at the record's bit");
+    CHECK_MSG(frag.find("if ((instances[fragInstance].flags & FLAG_EMISSIVE_MAP) != 0) emission *= texture(overlayMap, uv).rgb;") != std::string::npos,
+              "multiplying the emission by the map, at the surface's coordinates, only where the switch is set");
 }
 
 // What the inspector does when a map is assigned: a map beside a black emission shows nothing, so the first one turns it white.

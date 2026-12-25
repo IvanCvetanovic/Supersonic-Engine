@@ -245,14 +245,14 @@ struct PushConstantData {
     static constexpr int32_t kLightShadows2D = 1 << 7;
 
     // A lit surface whose overlay slot holds its emissive map (HK12): the record's emission is multiplied by that texel. Bits 28 to 30 are the first
-    // above the light mask (core/Components.hpp); HK11 takes 29 and 30. The record says so before the shader can read it: kEmissiveMapSampled says
-    // whether shader.frag samples the map yet, and test_materials holds it to the file, so the commit that adds the GLSL has to change it too.
+    // above the light mask (core/Components.hpp); HK11 takes 29 and 30. kEmissiveMapSampled says whether shader.frag samples the map, and test_materials
+    // holds it to the file.
     static constexpr int32_t kEmissiveMap = 1 << 28;
-    static constexpr bool kEmissiveMapSampled = false;
+    static constexpr bool kEmissiveMapSampled = true;
 
     // A lit surface whose five map slots hold a soil blend (HK11): binding 0 the weight map, 1 to 4 the soils, and `skinJointCount` the soil scale as a
     // float's bits (a draw that is skinned never blends soils, so the field is free, as it is for kBakedEye2D). HK11's optional detail map would take 30.
-    // Like the emissive switch above, the record says it only when the shader reads it: kSoilBlendSampled, which test_materials holds to shader.frag.
+    // The record says it only when the shader reads it: kSoilBlendSampled, which test_materials holds to shader.frag, as it does the emissive switch above.
     static constexpr int32_t kSoilBlend = 1 << 29;
     static constexpr bool kSoilBlendSampled = false;
 

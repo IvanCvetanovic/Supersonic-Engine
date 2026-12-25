@@ -783,10 +783,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
 the switch and the picture it reads cannot disagree for a frame. The emission is
 then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
 its overlay; so does a surface shader's draw, and a mesh with several surfaces
-draws its file's maps, with no switch. `shader.frag` does not sample it yet
-(shader batch W6-1): `kEmissiveMapSampled` says so and `test_materials` holds it
-to the file, and until then a surface with a map glows by its colour and strength
-alone.
+draws its file's maps, with no switch. `shader.frag` samples it in the lit
+path's emission alone (shader batch W6-1; `kEmissiveMapSampled`, which
+`test_materials` holds to the file, and `test_gpupass` holds the picture): shader
+blobs built before that batch glow by the colour and strength alone. The compact
+scene set has no lit surface, so it has no emissive map either.
 
 **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
 instead. On a LIT surface, not skinned, drawn by the stock shader, whose block

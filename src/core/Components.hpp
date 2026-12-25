@@ -1057,13 +1057,13 @@ struct MaterialComponent {
     // texel x emissiveColor x emissiveStrength and nothing else. Read by LIT surfaces only, and it takes the overlay slot of the material set (no new
     // sampler): on a lit material that names both, this wins. An unlit material, a sprite included, ignores it, as does a draw made with a surface
     // shader (which owns its pixel and its overlay slot) and a surface of a mesh with several surfaces (which draws the file's maps). Per entity, like the
-    // overlay, and not on a shared MaterialAsset. The shader samples it from shader batch W6-1 (PushConstantData::kEmissiveMapSampled): until then a
-    // surface that names one glows with the colour and strength alone.
+    // overlay, and not on a shared MaterialAsset. The scene shader samples it (PushConstantData::kEmissiveMapSampled, shader batch W6-1); shader blobs
+    // built before that batch glow with the colour and strength alone.
     std::string emissiveTexturePath;
 
     // Names the map (empty takes it away). The FIRST map given to a surface whose emission would show nothing turns the colour white and the strength to
     // one, whichever of the two was zero, since a map beside a black emission shows nothing; a colour or strength already chosen is left alone, and so is
-    // every later replacement. The editor's path box calls it once the shader samples the map.
+    // every later replacement. The editor's path box calls it.
     void AssignEmissiveMap(const std::string& path) {
         const bool first = emissiveTexturePath.empty() && !path.empty();
         emissiveTexturePath = path;

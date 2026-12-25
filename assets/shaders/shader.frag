@@ -53,7 +53,8 @@ layout(set = 1, binding = 1) uniform sampler2D normalMap;
 layout(set = 1, binding = 2) uniform sampler2D ormMap;
 // An additive map, sampled at the surface's coordinates and added after the
 // multiply by the 2D sprite path only (shadeSprite2D). Materials without one
-// bind a 1x1 black texture, so the add needs no branch either.
+// bind a 1x1 black texture, so the add needs no branch either. A lit surface
+// with an emissive map holds that map here instead (FLAG_EMISSIVE_MAP).
 layout(set = 1, binding = 3) uniform sampler2D overlayMap;
 // How much of a 2D light's specular highlight each texel takes, per channel,
 // sampled by shadeSprite2D alone and only while the draw's specular strength is
@@ -115,6 +116,10 @@ const int FLAG_LIGHT_ALPHA_TEST_2D = 1 << 6;
 // Must match PushConstantData::kLightShadows2D. Read only by shadeSprite2D's
 // light loop, and only when set.
 const int FLAG_LIGHT_SHADOWS_2D = 1 << 7;
+// Must match PushConstantData::kEmissiveMap. Set on a lit surface whose overlay
+// slot holds its emissive map (MaterialComponent::emissiveTexturePath), and read
+// only by the lit path's emission.
+const int FLAG_EMISSIVE_MAP = 1 << 28;
 const int LIGHT_MASK_SHIFT   = 20;
 const uint LIGHT_MASK_BITS   = 0xFFu;
 
@@ -1019,7 +1024,16 @@ void main() {
     // Not clamped. Above 1.0 is the point: the target is floating point and the
     // bright pass thresholds at 1.0, so an intensity above one is how a
     // material is authored to actually glow rather than merely to be pale.
-    color += instances[fragInstance].emissive.rgb;
+    //
+    // With an emissive map (FLAG_EMISSIVE_MAP) the surface glows where the map
+    // says: the texel times the record's emission, which is the colour times the
+    // strength. The overlay slot holds the map, read through the surface's UV
+    // like every other. The branch is uniform over a fragment quad (the flag is
+    // the instance's), so the sample keeps its derivatives. Without the flag the
+    // add is the one it always was.
+    vec3 emission = instances[fragInstance].emissive.rgb;
+    if ((instances[fragInstance].flags & FLAG_EMISSIVE_MAP) != 0) emission *= texture(overlayMap, uv).rgb;
+    color += emission;
 
     // Distance fog, applied last and in LINEAR space.
     //
