@@ -9,14 +9,20 @@
 //
 // And the composite it is drawn over: the numbers BloomPass hands
 // bloom_composite.frag for each RenderSettings::SceneEncoding, and that the
-// shader's branches are numbered as the enum is (remaster step 43).
+// shader's branches are numbered as the enum is (remaster step 43). And the CPU
+// twin of the three post-chain shaders (renderer/CompositeMath.hpp): held to
+// bytes worked out by hand and to the constants of the shaders it copies, so
+// that test_gpupass can hold what BloomPass draws to it.
 
 #include "TestHarness.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/BloomPass.hpp"
+#include "renderer/CompositeMath.hpp"
+#include "renderer/PostPlan.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -287,6 +293,188 @@ void testTheCompositeShaderBranchesOnTheEnumsNumbers() {
     CHECK_MSG(source.find("vec3(31.0, 63.0, 31.0)") != std::string::npos, "to 5, 6 and 5 bits");
 }
 
+// ---- The CPU twin of the post chain (renderer/CompositeMath.hpp) ----------------
+//
+// test_gpupass holds BloomPass's pictures to it. Here it is held to bytes worked
+// out by hand, and to the constants of the three shaders it copies.
+
+void testTheCompositeTwinWritesTheBytesTheShaderWrites() {
+    const glm::vec3 none(0.0f);
+    BloomPass::Settings settings{};
+    settings.intensity = 0.0f;
+    const auto bytes = [&](const glm::vec3& scene) {
+        const glm::vec3 color = CompositeMath::Composite(scene, none, BloomPass::CompositeValue(settings));
+        return glm::ivec3(CompositeMath::ToUnorm8(color.x), CompositeMath::ToUnorm8(color.y),
+                          CompositeMath::ToUnorm8(color.z));
+    };
+
+    // LinearHdr: 1.0 is Reinhard's half, encoded.
+    CHECK_MSG(bytes(glm::vec3(1.0f)) == glm::ivec3(186), "LinearHdr: a radiance of 1.0 is 186");
+
+    // LinearNoToneMap: the same single encode over a clamp, so 1.0 is white and 0.5 is 186.
+    settings.encoding = RenderSettings::SceneEncoding::LinearNoToneMap;
+    CHECK_MSG(bytes(glm::vec3(1.0f)) == glm::ivec3(255), "LinearNoToneMap: 1.0 is white");
+    CHECK_MSG(bytes(glm::vec3(0.5f)) == glm::ivec3(186), "and 0.5 is 186, the encode over no curve");
+    CHECK_MSG(bytes(glm::vec3(3.0f)) == glm::ivec3(255), "and above white it is clipped");
+
+    // Exposure multiplies the radiance, the bloom added to it included, before the curve or the clamp: the cases above are all at 1.0, where leaving it out
+    // of the twin would not show.
+    for (const auto encoding : {RenderSettings::SceneEncoding::LinearHdr, RenderSettings::SceneEncoding::LinearNoToneMap}) {
+        const bool tone = encoding == RenderSettings::SceneEncoding::LinearHdr;
+        const glm::vec4 value(0.5f, 2.0f, static_cast<float>(encoding), 0.0f);   // bloom at half strength, exposure 2
+        // (0.25 + 0.5 x 0.5) x 2 is 1.0: Reinhard's half, encoded, or white.
+        const glm::vec3 color = CompositeMath::Composite(glm::vec3(0.25f), glm::vec3(0.5f), value);
+        CHECK_MSG(CompositeMath::ToUnorm8(color.x) == (tone ? 186 : 255), std::string(tone ? "LinearHdr" : "LinearNoToneMap") + " at exposure 2 reads " +
+                                                                              std::to_string(CompositeMath::ToUnorm8(color.x)));
+    }
+
+    // DisplayEncoded: the numbers are already the picture's.
+    settings.encoding = RenderSettings::SceneEncoding::DisplayEncoded;
+    int wrong = 0;
+    for (int k = 0; k <= 255; ++k) {
+        if (bytes(glm::vec3(static_cast<float>(k) / 255.0f)) != glm::ivec3(k)) ++wrong;
+    }
+    CHECK_EQ(wrong, 0);
+    settings.exposure = 0.5f;
+    CHECK_MSG(bytes(glm::vec3(200.0f / 255.0f)) == glm::ivec3(100), "DisplayEncoded scales by the exposure");
+    settings.exposure = 1.0f;
+
+    // Rgb565: level 20 of 31 is read as 165 in red and blue; green has 63 levels and is read as 166.
+    settings.quantize = RenderSettings::OutputQuantize::Rgb565;
+    CHECK_MSG(bytes(glm::vec3(20.0f / 31.0f)) == glm::ivec3(165, 166, 165),
+              "Rgb565: five bits of red and blue, six of green");
+    // And the numbers in front of the quantise step are unchanged by it: the same value unquantised is not 165.
+    settings.quantize = RenderSettings::OutputQuantize::None;
+    CHECK_MSG(bytes(glm::vec3(20.0f / 31.0f)) == glm::ivec3(165), "20/31 is 164.516 of 255 and rounds to 165");
+}
+
+void testTheCompositeTwinsBrightPassAndBlurSum() {
+    const auto near3 = [](const glm::vec3& a, const glm::vec3& b) {
+        return std::fabs(a.x - b.x) <= 1e-5f && std::fabs(a.y - b.y) <= 1e-5f && std::fabs(a.z - b.z) <= 1e-5f;
+    };
+    // threshold 1, knee 0.5: the engine's defaults.
+    CHECK_MSG(near3(CompositeMath::BrightPass(glm::vec3(4.0f), 1.0f, 0.5f), glm::vec3(3.0f)),
+              "a brightness of 4 keeps what is above the threshold");
+    CHECK_MSG(near3(CompositeMath::BrightPass(glm::vec3(0.4f), 1.0f, 0.5f), glm::vec3(0.0f)),
+              "below the knee nothing is kept");
+    CHECK_MSG(near3(CompositeMath::BrightPass(glm::vec3(1.0f), 1.0f, 0.5f), glm::vec3(0.125f)),
+              "at the threshold the knee keeps soft * soft * knee");
+    // Luminance, not the largest channel: a red of 4.0 is a brightness of 0.85.
+    const glm::vec3 red = CompositeMath::BrightPass(glm::vec3(4.0f, 0.0f, 0.0f), 1.0f, 0.5f);
+    CHECK_MSG(red.x > 0.2f && red.x < 0.4f && red.y == 0.0f && red.z == 0.0f,
+              "a saturated red blooms far less than a white of the same level: " + std::to_string(red.x));
+
+    CHECK_MSG(std::fabs(CompositeMath::BlurWeightSum() - 1.0005181f) <= 1e-6f && CompositeMath::BlurWeightSum() > 1.0f,
+              "the blur's weights sum to about 1.0005, not 1: " + std::to_string(CompositeMath::BlurWeightSum()));
+}
+
+void testTheCompositeTwinCopiesTheShadersConstants() {
+    const auto read = [](const char* path) {
+        std::ifstream file(path);
+        CHECK_MSG(file.good(), std::string(path) + " opens (the suite runs from the project root)");
+        std::stringstream text;
+        text << file.rdbuf();
+        return text.str();
+    };
+    const auto has = [](const std::string& source, const char* statement) {
+        CHECK_MSG(source.find(statement) != std::string::npos, std::string("the shader still says: ") + statement);
+    };
+
+    const std::string composite = read("assets/shaders/bloom_composite.frag");
+    has(composite, "vec3 color = (scene + bloom * params.value.x) * max(params.value.y, 0.0001);");
+    has(composite, "color = color / (color + vec3(1.0));");
+    has(composite, "color = pow(color, vec3(1.0 / 2.2));");
+    has(composite, "color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));");
+    has(composite, "color = clamp(scene * max(params.value.y, 0.0001), 0.0, 1.0);");
+    has(composite, "const vec3 levels = vec3(31.0, 63.0, 31.0);");
+    has(composite, "color = floor(floor(color * levels + 0.5) * 255.0 / levels + 0.5) / 255.0;");
+
+    const std::string bright = read("assets/shaders/bloom_bright.frag");
+    has(bright, "float brightness = dot(color, vec3(0.2126, 0.7152, 0.0722));");
+    has(bright, "float knee = max(params.value.y, 0.0001);");
+    has(bright, "float soft = clamp((brightness - threshold + knee) / (2.0 * knee), 0.0, 1.0);");
+    has(bright, "float contribution = max(brightness - threshold, 0.0);");
+    has(bright, "contribution = max(contribution, soft * soft * knee);");
+    has(bright, "float weight = brightness > 0.0001 ? contribution / brightness : 0.0;");
+
+    const std::string blur = read("assets/shaders/bloom_blur.frag");
+    const std::regex list(R"(weights\[5\]\s*=\s*float\[\]\(([^)]*)\))");
+    std::smatch match;
+    std::vector<float> weights;
+    if (std::regex_search(blur, match, list)) {
+        std::stringstream numbers(match[1].str());
+        std::string item;
+        while (std::getline(numbers, item, ',')) weights.push_back(std::stof(item));
+    }
+    CHECK_EQ(static_cast<int>(weights.size()), 5);
+    CHECK_MSG(weights.size() == 5 && std::equal(weights.begin(), weights.end(), CompositeMath::kBlurWeights.begin()),
+              "bloom_blur.frag's five weights are the twin's");
+}
+
+// ---- Which passes the chain records (renderer/PostPlan.hpp) ----------------------
+
+std::vector<PostStage> plannedFor(const BloomPass::Settings& settings) {
+    const PostPlan plan = PlanFor(settings);
+    return std::vector<PostStage>(plan.begin(), plan.end());
+}
+
+void testThePlanRunsTheBloomPassesOnlyWhereTheyAddSomething() {
+    const std::vector<PostStage> chain{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown,
+                                       PostStage::CompositeWithBloom};
+    const std::vector<PostStage> alone{PostStage::CompositeSceneOnly};
+    using Encoding = RenderSettings::SceneEncoding;
+
+    BloomPass::Settings settings{};   // LinearHdr at the engine's own intensity
+    CHECK_MSG(plannedFor(settings) == chain,
+              "a LinearHdr scene: bright, blur across, blur down, then the composite with their bloom");
+    settings.encoding = Encoding::LinearNoToneMap;
+    CHECK_MSG(plannedFor(settings) == chain, "a linear scene with no tone map blooms too");
+
+    settings.encoding = Encoding::DisplayEncoded;
+    CHECK_MSG(plannedFor(settings) == alone, "a DisplayEncoded scene: the composite alone");
+    settings.intensity = 2.0f;
+    CHECK_MSG(plannedFor(settings) == alone, "whatever its intensity");
+
+    settings = {};
+    settings.intensity = 0.0f;
+    CHECK_MSG(plannedFor(settings) == alone, "a bloom of exactly nothing: the composite alone");
+    settings.intensity = 1e-4f;
+    CHECK_MSG(plannedFor(settings) == chain, "and any other intensity, however small, records the chain");
+    settings.intensity = -0.5f;
+    CHECK_MSG(plannedFor(settings) == chain, "a negative one too: the early-out is for exactly zero");
+
+    // Nothing else chooses a pass: the composite takes them as numbers.
+    settings = {};
+    settings.exposure = 0.0f;
+    settings.threshold = 1000.0f;
+    settings.softKnee = 0.0f;
+    settings.quantize = RenderSettings::OutputQuantize::Rgb565;
+    CHECK_MSG(plannedFor(settings) == chain, "the exposure, the threshold, the knee and the quantise step choose no pass");
+}
+
+void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
+    // A plan that records no bloom binds the scene where the composite reads it, so an intensity that was not zero would add the scene to itself.
+    using Encoding = RenderSettings::SceneEncoding;
+    for (const Encoding encoding : {Encoding::LinearHdr, Encoding::LinearNoToneMap, Encoding::DisplayEncoded}) {
+        for (const float intensity : {0.0f, 0.55f, 2.0f}) {
+            BloomPass::Settings settings{};
+            settings.encoding = encoding;
+            settings.intensity = intensity;
+            const std::vector<PostStage> plan = plannedFor(settings);
+            if (plan.empty()) {
+                CHECK_MSG(false, "a plan is never empty: the composite writes the image the overlay loads");
+                continue;
+            }
+            const PostStage last = plan.back();
+            CHECK_MSG(last == PostStage::CompositeWithBloom || last == PostStage::CompositeSceneOnly, "and ends with the composite");
+            if (last == PostStage::CompositeSceneOnly) {
+                CHECK_MSG(BloomPass::CompositeValue(settings).x == 0.0f,
+                          "a composite with no bloom is sent an intensity of zero");
+            }
+        }
+    }
+}
+
 void testThePlacementDecidesWhereTheOverlayIsDrawn() {
     // A game that sets nothing draws into the picture, whatever the picture's
     // size; WindowWhenScaled leaves the picture only when it is not the image's
@@ -457,10 +645,15 @@ static void runTests() {
     testTheCompositeUnderTheOverlayIsUnchangedByDefault();
     testADisplayEncodedCompositeRunsNoBloomWhateverItsIntensity();
     testTheCompositeShaderBranchesOnTheEnumsNumbers();
+    testTheCompositeTwinWritesTheBytesTheShaderWrites();
+    testTheCompositeTwinsBrightPassAndBlurSum();
+    testTheCompositeTwinCopiesTheShadersConstants();
+    testThePlanRunsTheBloomPassesOnlyWhereTheyAddSomething();
+    testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
 
     testThePlacementDecidesWhereTheOverlayIsDrawn();
     testTheWindowRectIsWhereThePictureIsShown();
     testTheWindowPipelineBlendsAsImGuiDoes();
 }
 
-TEST_MAIN("test_screenoverlay", 80)
+TEST_MAIN("test_screenoverlay", 135)

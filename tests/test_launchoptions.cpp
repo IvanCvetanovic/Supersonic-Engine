@@ -1313,6 +1313,33 @@ static void testARunAPersonPlaysSwitchesTheDecodeCacheOnAndACapturedOrReproduced
     CHECK_MSG(!headless.wantsPrefetch(), "and a --headless run does not");
 }
 
+static void testOnlyARunAPersonWatchesLoadsEnvironmentsInTheBackground() {
+    // S21 A2: an HDRI loaded in a job arrives whenever the job ends, so a run whose pictures or recording must reproduce (and a capture nobody sees) keeps the
+    // synchronous load, which draws the environment from its first frame.
+    CHECK_MSG(LaunchOptions{}.loadsEnvironmentsInBackground() && !LaunchOptions{}.reproducible(), "a plain run: the editor, or a game being played");
+    CHECK_MSG(parse({"--scene", "assets/scenes/MainScene.scene"}).loadsEnvironmentsInBackground(), "and with a scene named");
+    const std::initializer_list<std::pair<const char*, LaunchOptions>> reproducible = {
+        {"--frames", parse({"--frames", "60"})},
+        {"--fixed-step", parse({"--fixed-step"})},
+        {"--screenshot", parse({"--screenshot", "shot.png"})},
+        {"--screenshot-ui", parse({"--screenshot-ui", "ui.png"})},
+        {"--screenshot-every", parse({"--screenshot", "shot.png", "--screenshot-every", "5"})},
+        {"--record", parse({"--record", "session.replay"})},
+        {"--replay", parse({"--frames", "5", "--fixed-step", "--scene", "assets/scenes/MainScene.scene", "--replay", "session.replay"})},
+    };
+    for (const auto& [flag, options] : reproducible) {
+        CHECK_MSG(options.reproducible(), std::string(flag) + " is a run that must reproduce");
+        CHECK_MSG(!options.loadsEnvironmentsInBackground(), std::string(flag) + " loads its environment on the frame that asks");
+    }
+    LaunchOptions everyNth;
+    everyNth.screenshotEvery = 5;
+    CHECK_MSG(everyNth.reproducible(), "a stamped capture alone counts too");
+    CHECK_MSG(!parse({"--hidden"}).loadsEnvironmentsInBackground(), "a hidden window is a capture with nobody to watch it fill in");
+    LaunchOptions headless;
+    headless.headless = true;
+    CHECK_MSG(!headless.loadsEnvironmentsInBackground(), "and a headless run has no renderer to load anything into");
+}
+
 static void testTheVerdictOfAHeadlessRunIsAPureFunctionOfWhatItKnew() {
     HeadlessFacts ran;
     ran.framesGiven = true;
@@ -1673,6 +1700,7 @@ static void runTests() {
     testTheLineAndTheNoteAreTheSameInEveryLocale();
     testUserDataFlagIsMadeAbsoluteAndAppliedWithoutClearing();
     testARunAPersonPlaysSwitchesTheDecodeCacheOnAndACapturedOrReproducedOneDoesNot();
+    testOnlyARunAPersonWatchesLoadsEnvironmentsInTheBackground();
     testLogLevelFlagAndEnvironmentSetTheThreshold();
     testFailOnEnsureIsOffUnlessAsked();
 }
@@ -1680,4 +1708,4 @@ static void runTests() {
 // The floor is the count (6576 on Linux since S29 added --fail-on-ensure, four checks; 6572 since S29 added the log-level case, fifteen checks; 6557 since X4 step 3 added the decode-cache case, six checks; one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
 // (HK5 step 5: --shadow-maps and its headless refusal; the count is 6621 on Linux.) (HK8 step 1: --shadow-casters and its headless refusal; 6653.)
-TEST_MAIN("test_launchoptions", 6653)
+TEST_MAIN("test_launchoptions", 6672)

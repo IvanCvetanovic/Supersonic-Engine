@@ -665,7 +665,7 @@ tools/check.sh docs           # the documented counts, the badge, the Testing ta
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, terrain, mingw, package, all
 tools/check.sh package        # the engine's own project packaged by `SupersonicEngine --package` (S33, tools/verify-package.sh): refusals that write nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run from an empty folder (NOT CHECKED without a display), with controls that must fail
-tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them), and the decode cache's windowed path (`tools/verify-prefetch-host.sh`, X4, below)
+tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg); and `--no-audio` read by the app (`tools/verify-no-audio.sh`, S10), and the UI font table through the real app (`tools/verify-ui-fonts.sh`, S13: loaded at startup, drawn in the faces, a game that lost its fonts stopped naming them), and the decode cache's windowed path (`tools/verify-prefetch-host.sh`, X4, below), and the app's background loading of environments (`tools/verify-background-environment.sh`, S21, below)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
 tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
@@ -1016,6 +1016,20 @@ not, and holds (1) the prepared run's `decode cache:` line to at least four requ
 must fail: a level of five pictures against the cold run of four (the comparison can see a difference), a 700-byte file and a missing file as a picture, a log with no packaged-game line,
 and five stand-ins (exits 1, silent, never requests, holds failures, always requests on a cold run). It is about 50 seconds on lavapipe with two jobs. It does not hold that the picture
 is *right*, only that the cache on and off draw the same one; `tests/test_device.cpp` holds the consumers.
+
+#### `frames`' background loading leg: only a watched run loads an environment in a job (S21 A2)
+
+```bash
+tools/verify-background-environment.sh --exe build-check/release/SupersonicEngine    # `tools/check.sh frames` runs it; NOT CHECKED (77) with nowhere to open a window
+```
+
+`SupersonicApp` asks the renderer to load an HDRI or a reflection probe in a job, and to keep what it baked, only for a run a person watches
+(`LaunchOptions::loadsEnvironmentsInBackground()`: not `--hidden`, not `--frames`, no capture, recording, replay or fixed step). The rule is `test_launchoptions`' and the
+renderer's background path is `test_device`'s, but the one line that connects them is in a constructor no suite can run, and every other gate runs the app `--hidden` or with
+`--frames`. The script runs the editor on `tests/fixtures/ibl_flat.scene` in a scratch project folder with a user data folder of its own (`SUPERSONIC_USER_DATA`): a
+`--hidden --frames` run loads the HDRI and keeps nothing; a watched run keeps a `.ibl`; the next says it read it `from the cache.`. A watched run has no end of its own, so
+the script stops the engine it started, by its process id, once what it waits for has happened (or 30 s after the HDRI was loaded without it, or after
+`SUPERSONIC_BACKGROUND_WAIT` seconds, 180). Stand-ins that must fail run first. About twenty seconds on lavapipe with the tree built.
 
 ### Checking the determinism claim before a push
 

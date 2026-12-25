@@ -2233,6 +2233,87 @@ static void testAReReadThatFailsKeepsTheCubesTheSlotHadAndNothingElseDoes() {
     CHECK_MSG(!louder.HasMap(0) && louder.Mask() == 0u, "and Clear still lets go of a kept map");
 }
 
+static void testAPendingLoadIsOneTicketUntilItIsAppliedOrVoided() {
+    // S21 A2: an HDRI is convolved in a job, so a slot is asked for its file on every frame while the load runs, and a result can arrive after the scene asks
+    // for something else. A ticket names one request; a result is applied only while its ticket is Live.
+    using Slots = EnvironmentSlots<3>;
+    Slots slots;
+
+    const Slots::Asked first = slots.Ask(0, "a.hdr", 1.0f);
+    CHECK_MSG(first.answer == Slots::Answer::Start && first.ticket != 0u, "a fresh slot asked for a file starts a load");
+    CHECK_MSG(slots.Pending(0) && slots.Live(0, first.ticket), "and it is pending");
+    CHECK_MSG(!slots.Live(0, 0u) && !slots.Live(1, first.ticket), "no ticket is live, and a ticket is its slot's own");
+    const Slots::Asked again = slots.Ask(0, "a.hdr", 1.0f);
+    CHECK_MSG(again.answer == Slots::Answer::InFlight && again.ticket == first.ticket, "asked again while it loads, nothing new starts");
+    CHECK_MSG(slots.Stale(0) == false && slots.Mask() == 0u, "and nothing is recorded until the result is");
+
+    // Another file, or another intensity, voids the first.
+    const Slots::Asked other = slots.Ask(0, "b.hdr", 1.0f);
+    CHECK_MSG(other.answer == Slots::Answer::Start && other.ticket != first.ticket && !slots.Live(0, first.ticket) && slots.Live(0, other.ticket), "a change of path starts again and voids the first");
+    const Slots::Asked louder = slots.Ask(0, "b.hdr", 2.0f);
+    CHECK_MSG(louder.answer == Slots::Answer::Start && louder.ticket != other.ticket && !slots.Live(0, other.ticket), "and so does a change of intensity");
+
+    // The result is recorded: the request is over.
+    slots.Record(0, "b.hdr", 2.0f, true);
+    CHECK_MSG(!slots.Pending(0) && !slots.Live(0, louder.ticket), "a recorded result ends its ticket");
+    CHECK_MSG(slots.Ask(0, "b.hdr", 2.0f).answer == Slots::Answer::UpToDate, "and the slot then holds what is asked");
+
+    // The scene asks for what the slot already holds while something else is pending: that is no longer wanted.
+    const Slots::Asked away = slots.Ask(0, "c.hdr", 1.0f);
+    CHECK(away.answer == Slots::Answer::Start);
+    const Slots::Asked back = slots.Ask(0, "b.hdr", 2.0f);
+    CHECK_MSG(back.answer == Slots::Answer::UpToDate && back.ticket == 0u && !slots.Live(0, away.ticket) && !slots.Pending(0),
+              "asking for what is held voids the request for something else");
+    CHECK_MSG(slots.HasMap(0) && slots.Path(0) == "b.hdr", "and leaves what is held alone");
+
+    // Invalidating a path that is only pending (a first load, with nothing recorded): InvalidateEnvironment must say yes and the watcher log it,
+    // and the old bytes' result must not be applied.
+    const Slots::Asked loading = slots.Ask(1, "p.hdr", 1.0f);
+    CHECK_EQ(slots.Invalidate("p.hdr"), size_t{1});
+    CHECK_MSG(!slots.Live(1, loading.ticket) && !slots.Pending(1), "the file changed while it was being read: that result is void");
+    const Slots::Asked reread = slots.Ask(1, "p.hdr", 1.0f);
+    CHECK_MSG(reread.answer == Slots::Answer::Start && reread.ticket != loading.ticket, "and the next frame starts it over");
+    CHECK_EQ(slots.Invalidate("unrelated.hdr"), size_t{0});
+    CHECK_MSG(slots.Live(1, reread.ticket), "another file's edit leaves it alone");
+
+    // A recorded file being re-read, and edited again before the re-read is done: one slot, counted once, and still stale until Record.
+    slots.Record(1, "p.hdr", 1.0f, true);
+    CHECK_EQ(slots.Invalidate("p.hdr"), size_t{1});
+    const Slots::Asked rebuild = slots.Ask(1, "p.hdr", 1.0f);
+    CHECK_MSG(rebuild.answer == Slots::Answer::Start && slots.Stale(1), "a stale slot starts a load and stays stale while it runs");
+    CHECK_MSG(slots.Ask(1, "p.hdr", 1.0f).answer == Slots::Answer::InFlight, "one load for it");
+    CHECK_EQ(slots.Invalidate("p.hdr"), size_t{1});
+    CHECK_MSG(!slots.Live(1, rebuild.ticket) && slots.Stale(1) && slots.HasMap(1), "the recorded and the pending path are one slot; the old cubes still light it");
+    const Slots::Asked once = slots.Ask(1, "p.hdr", 1.0f);
+    CHECK(once.answer == Slots::Answer::Start);
+    slots.Record(1, "p.hdr", 1.0f, true);
+    CHECK_MSG(!slots.Stale(1) && !slots.Live(1, once.ticket), "Record ends it");
+
+    // A slot no probe claims any more, whose first load is still pending: it has no path and no map, so NeedsClearing says no, and only Cancel stops its result.
+    const Slots::Asked gone = slots.Ask(2, "room.hdr", 1.0f);
+    CHECK_MSG(!slots.NeedsClearing(2), "there is nothing to clear while the first load runs");
+    slots.Cancel(2);
+    CHECK_MSG(!slots.Live(2, gone.ticket) && !slots.Pending(2), "so the unclaimed slot's request is cancelled before that question");
+    CHECK_MSG(slots.Ask(2, "room.hdr", 1.0f).answer == Slots::Answer::Start, "and a probe that comes back starts again");
+
+    // Giving a slot back voids what it was loading; a change to the constant colour is a request like any other.
+    const Slots::Asked leaving = slots.Ask(0, "d.hdr", 1.0f);
+    slots.Clear(0);
+    CHECK_MSG(!slots.Live(0, leaving.ticket) && !slots.Pending(0) && !slots.HasMap(0), "Clear voids it");
+    slots.Record(0, "d.hdr", 1.0f, true);
+    CHECK(slots.Ask(0, "", 1.0f).answer == Slots::Answer::Start);
+    slots.Record(0, "", 1.0f, false);
+    CHECK_MSG(slots.Ask(0, "", 1.0f).answer == Slots::Answer::UpToDate && !slots.HasMap(0), "an empty path is loaded as a constant and recorded like any other");
+
+    // Tickets are never reused, so a late result of one slot can never pass for another's.
+    Slots unique;
+    const uint64_t one = unique.Ask(0, "x.hdr", 1.0f).ticket;
+    const uint64_t two = unique.Ask(1, "x.hdr", 1.0f).ticket;
+    unique.Cancel(0);
+    const uint64_t three = unique.Ask(0, "x.hdr", 1.0f).ticket;
+    CHECK_MSG(one != two && two != three && one != three, "every request has its own ticket");
+}
+
 // ---- What this suite has always held: on real files, with the clock faked ------------------------------------------------------------------------------
 
 static void testAnUnchangedFileNeverFires() {
@@ -2500,6 +2581,7 @@ static void runTests() {
     testASceneSaveIsNotReadBackAsAnEdit();
     testTheEnvironmentSlotsRememberWhatTheyWereBuiltFromAndForgetOnRequest();
     testAReReadThatFailsKeepsTheCubesTheSlotHadAndNothingElseDoes();
+    testAPendingLoadIsOneTicketUntilItIsAppliedOrVoided();
     testAnUnchangedFileNeverFires();
     testAChangedFileFiresOnceWithItsPath();
     testADeletedFileDoesNotFire();
@@ -2511,4 +2593,4 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 615)
+TEST_MAIN("test_assetwatcher", 650)

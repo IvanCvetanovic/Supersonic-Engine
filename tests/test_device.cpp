@@ -20,6 +20,8 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/Components.hpp"
+#include "core/EnvironmentBake.hpp"
+#include "core/EnvironmentCache.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/Lod.hpp"
 #include "core/Log.hpp"
@@ -50,6 +52,7 @@
 #include <stb_image_write.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -62,6 +65,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -1467,8 +1471,14 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
         // compact leg found it out: the middle of the picture was black, r and b equal.
         const bool seesTheSky = !f.device->UsesCompactSceneSet();
         double r = 0.0, b = 0.0;
+        Log::Clear();
         harness.Render(camera, 2);
         middle(r, b);
+        bool fullSize = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.message.find(path + " (8x4) into a 256 cube with 5 roughness levels.") != std::string::npos) fullSize = true;
+        }
+        CHECK_MSG(fullSize, "a renderer nobody told otherwise bakes at the probe's sizes, and says them");
         if (seesTheSky) CHECK_MSG(r > 2.0 * b && r > 0.1, "a scene whose HDRI is red is lit, and its sky drawn, red (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
 
         writeFlatRadiance(path, blue);   // edited in another program
@@ -1534,6 +1544,436 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
         channelsOfMiddle(gr, gg, gb);
         if (seesTheSky) CHECK_MSG(gg > 2.0 * gr && gg > 2.0 * gb && gg > 0.1, "and read: the sky is green (r " + std::to_string(gr) + ", g " + std::to_string(gg) + ", b " + std::to_string(gb) + ")");
     }
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    fs::remove_all(folder, ec);
+}
+
+// S21 A2: in background mode an HDRI or a probe is read and convolved in a job, and arrives some frames later.
+
+namespace {
+
+// The bake hook's gate: a background bake runs it before it bakes, and waits there until the test opens it or the bake is cancelled, with a deadline so
+// that a renderer that does neither cannot hang the suite.
+struct EnvironmentGate {
+    std::atomic<bool> open{false};
+    std::atomic<int> entered{0};
+    std::atomic<int> cancelled{0};
+};
+
+std::function<void(const std::atomic<bool>&)> holdAt(const std::shared_ptr<EnvironmentGate>& gate) {
+    return [gate](const std::atomic<bool>& cancel) {
+        ++gate->entered;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!gate->open && !cancel && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (cancel) ++gate->cancelled;
+    };
+}
+
+template <typename Condition>
+bool waitUntil(const Condition& met, int seconds = 10) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!met()) {
+        if (std::chrono::steady_clock::now() > deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+}
+
+// Frames until nothing is waiting to be loaded.
+bool renderUntilLoaded(Supersonic::test::FrameHarness& harness, const CameraComponent& camera) {
+    return waitUntil([&] {
+        harness.Render(camera, 1);
+        return !harness.Renderer().EnvironmentLoadPending();
+    }, 60);
+}
+
+size_t logged(const std::string& text) {
+    size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.message.find(text) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+size_t loggedErrorsOfTheProbe() {
+    size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == "EnvironmentProbe" && entry.level == Log::Level::Error) ++count;
+    }
+    return count;
+}
+
+size_t cacheFiles(const fs::path& folder) {
+    std::error_code ec;
+    size_t count = 0;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() == ".ibl") ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOneWould(DeviceFixture& f) {
+    using Loading = VulkanRenderer::EnvironmentLoading;
+    const fs::path folder = scratchRoot() / "background";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const unsigned char red[4] = {200, 20, 20, 130};
+    const unsigned char blue[4] = {20, 20, 200, 130};
+    const std::string redPath = (folder / "red.hdr").generic_string();
+    const std::string bluePath = (folder / "blue.hdr").generic_string();
+    writeFlatRadiance(redPath, red);
+    writeFlatRadiance(bluePath, blue);
+
+    CameraComponent camera;
+    camera.aspect = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 100.0f;
+    camera.position = glm::vec3(0.0f, 0.0f, 10.0f);
+    camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+    camera.up = glm::vec3(0.0f, 1.0f, 0.0f);
+    camera.right = glm::vec3(1.0f, 0.0f, 0.0f);
+
+    const bool seesTheSky = !f.device->UsesCompactSceneSet();   // as the case above: the compact set draws no sky
+    const auto isRed = [](const Supersonic::test::ImageF& picture) {
+        const double r = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
+        const double b = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
+        return r > 2.0 * b && r > 0.1;
+    };
+    const auto isBlue = [](const Supersonic::test::ImageF& picture) {
+        const double r = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 0);
+        const double b = Supersonic::test::RegionMean(picture, 12, 12, 20, 20, 2);
+        return b > 2.0 * r && b > 0.1;
+    };
+    const auto environment = [](Supersonic::test::FrameHarness& harness, const std::string& path, float intensity = 1.0f) {
+        harness.Registry().ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{path, intensity});
+    };
+    // Small cubes for every renderer of this case: a panorama of one colour draws the same picture from them, and this case bakes a dozen times. At the
+    // probe's own sizes it took the suite past its five minutes under AddressSanitizer.
+    const EnvironmentBake::Sizes smallSizes{/*source*/ 64, /*irradiance*/ 4, /*prefiltered*/ 32, /*levels*/ 5};
+    const auto small = [&smallSizes](Supersonic::test::FrameHarness& harness) { harness.Renderer().SetEnvironmentBakeSizes(smallSizes); };
+    const std::string smallSaid = "(8x4) into a 32 cube with 5 roughness levels";
+
+    // A harness in background mode whose bakes wait at `gate`.
+    const auto background = [&small](Supersonic::test::FrameHarness& harness, const std::shared_ptr<EnvironmentGate>& gate, const fs::path& cache = {}) {
+        small(harness);
+        harness.Renderer().SetEnvironmentLoading(Loading::Background, cache);
+        harness.Renderer().SetEnvironmentBakeHook(holdAt(gate));
+    };
+
+    // Without a pool Submit runs the job on the spot, and a held one would never be released.
+    JobSystem::Initialize(2);
+    CHECK_EQ(JobSystem::ThreadCount(), 2u);
+
+    // What the frame that asks draws when it does the work itself.
+    Supersonic::test::Image8 synchronous;
+    Supersonic::test::ImageF synchronousHdr;
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        small(harness);
+        environment(harness, redPath);
+        Log::Clear();
+        harness.Render(camera, 2);
+        CHECK_MSG(logged(smallSaid) == 1u, "the sizes it was given are the sizes it bakes on the frame thread");
+        synchronous = harness.Composited();
+        synchronousHdr = harness.SceneHdr();
+        CHECK_MSG(!harness.Renderer().EnvironmentLoadPending(), "synchronous mode, the default, leaves nothing waiting");
+    }
+
+    // --- A first load arrives later, and is the same picture; then an edit is read again, with the old cubes lighting meanwhile.
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto gate = std::make_shared<EnvironmentGate>();
+        background(harness, gate);
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        environment(harness, redPath);
+        Log::Clear();
+        harness.Render(camera, 2);
+        CHECK_MSG(waitUntil([&] { return gate->entered == 1; }), "the bake runs as a job");
+        CHECK_MSG(harness.Renderer().EnvironmentLoadPending() && !slots.HasMap(0), "while it runs the slot holds no map and a load is waiting");
+        if (seesTheSky) CHECK_MSG(!isRed(harness.SceneHdr()), "and the scene is not yet red: it is lit as without an HDRI");
+        CHECK_EQ(logged("Loaded " + redPath), size_t{0});
+
+        gate->open = true;
+        CHECK_MSG(renderUntilLoaded(harness, camera), "the finished bake is applied by a later frame");
+        CHECK_MSG(slots.HasMap(0) && slots.Path(0) == redPath && logged("Loaded " + redPath) == 1u, "adopted once");
+        CHECK_MSG(logged(smallSaid) == 1u, "and the job baked them too");
+        if (seesTheSky) CHECK_MSG(isRed(harness.SceneHdr()), "and the scene is red");
+        CHECK_MSG(harness.Composited().data == synchronous.data, "the picture is the synchronous one, byte for byte");
+        CHECK_MSG(harness.SceneHdr().data == synchronousHdr.data, "and so is the linear one");
+        CHECK_EQ(gate->entered.load(), 1);
+
+        // Edited on disk: the old cubes light the scene until the new ones arrive.
+        writeFlatRadiance(redPath, blue);
+        gate->open = false;
+        Log::Clear();
+        CHECK(harness.Renderer().InvalidateEnvironment(redPath));
+        harness.Render(camera, 2);
+        CHECK_MSG(waitUntil([&] { return gate->entered == 2; }), "the re-read is a job as well");
+        CHECK_MSG(slots.HasMap(0), "the slot keeps its map while it runs");
+        if (seesTheSky) CHECK_MSG(isRed(harness.SceneHdr()), "and the scene is still lit by the old cubes");
+        CHECK_EQ(logged("changed on disk and was read again"), size_t{0});
+        gate->open = true;
+        CHECK(renderUntilLoaded(harness, camera));
+        CHECK_MSG(logged(redPath + " changed on disk and was read again in ") == 1u, "the line is written when the result is applied");
+        if (seesTheSky) CHECK_MSG(isBlue(harness.SceneHdr()), "and the edited file lights it");
+        writeFlatRadiance(redPath, red);
+    }
+
+    // --- The file changes while its first load is held: that result is not adopted.
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto gate = std::make_shared<EnvironmentGate>();
+        background(harness, gate);
+        const std::string path = (folder / "swapped.hdr").generic_string();
+        writeFlatRadiance(path, red);
+        environment(harness, path);
+        Log::Clear();
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 1; }));
+        writeFlatRadiance(path, blue);
+        CHECK_MSG(harness.Renderer().InvalidateEnvironment(path), "a path that is only being loaded is still a slot's file");
+        harness.Render(camera, 1);
+        CHECK_MSG(waitUntil([&] { return gate->cancelled == 1; }), "the superseded bake is told to stop");
+        CHECK_MSG(waitUntil([&] { return gate->entered == 2; }), "and the file is read again");
+        CHECK_EQ(logged("Loaded " + path), size_t{0});
+        gate->open = true;
+        CHECK(renderUntilLoaded(harness, camera));
+        CHECK_MSG(logged("Loaded " + path) == 1u, "only the second result is adopted");
+        CHECK_EQ(loggedErrorsOfTheProbe(), size_t{0});
+        if (seesTheSky) CHECK_MSG(isBlue(harness.SceneHdr()), "it is the edited file");
+    }
+
+    // --- Another file is asked for while the first is held, and then none: neither earlier result is adopted, and only an adopted one is cached.
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto gate = std::make_shared<EnvironmentGate>();
+        const fs::path cache = folder / "cache_superseded";
+        background(harness, gate, cache);
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        environment(harness, redPath);
+        Log::Clear();
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 1; }));
+        environment(harness, bluePath);
+        harness.Render(camera, 1);
+        CHECK_MSG(waitUntil([&] { return gate->cancelled == 1; }), "a change of path stops the first");
+        CHECK(waitUntil([&] { return gate->entered == 2; }));
+        gate->open = true;
+        CHECK(renderUntilLoaded(harness, camera));
+        JobSystem::Wait();   // the write of the cache file is a job of its own
+        CHECK_MSG(logged("Loaded " + redPath) == 0u && logged("Loaded " + bluePath) == 1u, "only the file the scene asks for is adopted");
+        CHECK_MSG(cacheFiles(cache) == 1u, "and only it is written to the cache");
+
+        gate->open = false;
+        environment(harness, redPath);
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 3; }));
+        environment(harness, "");
+        harness.Render(camera, 1);
+        CHECK_MSG(!harness.Renderer().EnvironmentLoadPending() && !slots.HasMap(0) && slots.Path(0).empty(), "no HDRI is the black cube at once, in both modes");
+        CHECK(waitUntil([&] { return gate->cancelled == 2; }));
+        gate->open = true;
+        for (int frame = 0; frame < 3; ++frame) harness.Render(camera, 1);
+        JobSystem::Wait();
+        harness.Render(camera, 2);
+        CHECK_MSG(!slots.HasMap(0) && logged("Loaded " + redPath) == 0u && cacheFiles(cache) == 1u, "and the load it replaced is not adopted");
+    }
+
+    // --- A probe switched off before its first load ends is not given it.
+    const auto probeAt = [](entt::registry& registry, const std::string& path) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<ReflectionProbeComponent>(entity).hdriPath = path;
+        return entity;
+    };
+    const auto cubeAtOrigin = [](entt::registry& registry) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshComponent>(entity).primitiveType = "Cube";
+        registry.emplace<RenderableComponent>(entity);
+        registry.emplace<MaterialComponent>(entity);
+        return entity;
+    };
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto gate = std::make_shared<EnvironmentGate>();
+        background(harness, gate);
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        entt::registry& registry = harness.Registry();
+        const entt::entity probe = probeAt(registry, redPath);
+        const entt::entity cube = cubeAtOrigin(registry);
+        Log::Clear();
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 1; }));
+        CHECK_MSG(registry.get<ReflectionProbeComponent>(probe).resolvedSlot == 1 && registry.get<RenderableComponent>(cube).probeSlot == 0,
+                  "a probe whose file is loading has its slot and lights nothing yet");
+        Activation::SetActive(registry, probe, false);
+        harness.Render(camera, 1);
+        CHECK_MSG(!harness.Renderer().EnvironmentLoadPending(), "a slot no probe claims waits for nothing");
+        CHECK(waitUntil([&] { return gate->cancelled == 1; }));
+        gate->open = true;
+        for (int frame = 0; frame < 3; ++frame) harness.Render(camera, 1);
+        JobSystem::Wait();
+        harness.Render(camera, 2);
+        CHECK_MSG(!slots.HasMap(1) && slots.Path(1).empty() && logged("Loaded " + redPath) == 0u, "and the result of a probe that is gone is not adopted");
+    }
+
+    // --- A slot handed to another probe holds the old cubes while it loads, and the new probe is not placed until they are its own.
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto gate = std::make_shared<EnvironmentGate>();
+        background(harness, gate);
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        entt::registry& registry = harness.Registry();
+        const entt::entity first = probeAt(registry, redPath);
+        const entt::entity second = probeAt(registry, bluePath);
+        const entt::entity cube = cubeAtOrigin(registry);
+        Activation::SetActive(registry, second, false);
+        gate->open = true;
+        CHECK(renderUntilLoaded(harness, camera));
+        CHECK_MSG(registry.get<RenderableComponent>(cube).probeSlot == 1 && slots.Path(1) == redPath, "the first probe lights the cube");
+
+        gate->open = false;
+        Activation::SetActive(registry, first, false);
+        Activation::SetActive(registry, second, true);
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 2; }));
+        CHECK_MSG(registry.get<ReflectionProbeComponent>(second).resolvedSlot == 1 && slots.HasMap(1) && slots.Path(1) == redPath,
+                  "the second probe has the slot, which still holds the first's cubes");
+        CHECK_MSG(registry.get<RenderableComponent>(cube).probeSlot == 0, "and is not placed: the room would be lit by another room's environment");
+        gate->open = true;
+        CHECK(renderUntilLoaded(harness, camera));
+        harness.Render(camera, 1);
+        CHECK_MSG(registry.get<RenderableComponent>(cube).probeSlot == 1 && slots.Path(1) == bluePath, "until its own arrive");
+
+        gate->open = false;
+        CHECK(harness.Renderer().InvalidateEnvironment(bluePath));
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 3; }));
+        CHECK_MSG(registry.get<RenderableComponent>(cube).probeSlot == 1, "a re-read of the probe's own file is still placed, with the old cubes");
+        gate->open = true;
+        CHECK(renderUntilLoaded(harness, camera));
+    }
+
+    // --- A renderer destroyed while a bake is held: it cancels it and does not wait for it.
+    {
+        const auto gate = std::make_shared<EnvironmentGate>();
+        {
+            Supersonic::test::FrameHarness harness(f, 32, 32);
+            background(harness, gate);
+            environment(harness, redPath);
+            harness.Render(camera, 1);
+            CHECK(waitUntil([&] { return gate->entered == 1; }));
+        }
+        CHECK_MSG(waitUntil([&] { return gate->cancelled == 1; }, 5), "the renderer's destructor cancelled it");
+        gate->open = true;
+    }
+
+    // --- A job that throws is recorded as no map, once.
+    {
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto calls = std::make_shared<std::atomic<int>>(0);
+        harness.Renderer().SetEnvironmentLoading(Loading::Background, {});
+        harness.Renderer().SetEnvironmentBakeHook([calls](const std::atomic<bool>&) {
+            ++*calls;
+            throw std::runtime_error("the bake failed on purpose");
+        });
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        environment(harness, redPath);
+        Log::Clear();
+        CHECK(renderUntilLoaded(harness, camera));
+        for (int frame = 0; frame < 4; ++frame) harness.Render(camera, 1);
+        CHECK_MSG(!slots.HasMap(0) && slots.Path(0) == redPath && *calls == 1, "recorded as tried, with no map, and not started again");
+        CHECK_MSG(logged("the bake failed on purpose") >= 1u && loggedErrorsOfTheProbe() == 1u, "and said so once");
+    }
+
+    // --- A bake that FINISHED and was superseded before any frame applied it: its cubes are thrown away, and nothing of it is written. A load stopped while it
+    // is held never has cubes to write, so only a finished one can show that what is cached is what was adopted.
+    {
+        const fs::path cache = folder / "cache_finished";
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto gate = std::make_shared<EnvironmentGate>();
+        background(harness, gate, cache);
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        environment(harness, redPath);
+        Log::Clear();
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 1; }));
+        gate->open = true;
+        JobSystem::Wait();   // the bake is done; no frame has applied it
+        environment(harness, bluePath);
+        harness.Render(camera, 1);
+        CHECK_MSG(logged("Loaded " + redPath) == 0u && !slots.HasMap(0), "the finished result of a file the scene no longer names is dropped");
+        CHECK(renderUntilLoaded(harness, camera));
+        CHECK_MSG(slots.Path(0) == bluePath && slots.HasMap(0), "and the one it does name arrives");
+        JobSystem::Wait();   // the write of the cache file is a job of its own
+
+        std::ifstream blueFile(bluePath, std::ios::binary);
+        const std::string blueBytes((std::istreambuf_iterator<char>(blueFile)), std::istreambuf_iterator<char>());
+        EnvironmentBake::Baked kept;
+        CHECK_MSG(cacheFiles(cache) == 1u, "one file is written, not one for each bake that finished: " + std::to_string(cacheFiles(cache)));
+        CHECK_MSG(EnvironmentCache::Load(cache, EnvironmentCache::Key(blueBytes, 1.0f, smallSizes), smallSizes, kept),
+                  "and it is the one that was adopted");
+    }
+
+    // --- The disk cache, through the renderer.
+    {
+        const fs::path cache = folder / "cache";
+        {
+            Supersonic::test::FrameHarness harness(f, 32, 32);
+            small(harness);
+            harness.Renderer().SetEnvironmentLoading(Loading::Background, cache);
+            environment(harness, redPath);
+            Log::Clear();
+            CHECK(renderUntilLoaded(harness, camera));
+            JobSystem::Wait();
+            CHECK_MSG(cacheFiles(cache) == 1u && logged("from the cache") == 0u, "the first load computes and then writes");
+        }
+        std::error_code ignored;
+        fs::file_time_type written{};
+        for (fs::directory_iterator it(cache, ignored), end; !ignored && it != end; it.increment(ignored)) written = fs::last_write_time(it->path(), ignored);
+        {
+            Supersonic::test::FrameHarness harness(f, 32, 32);
+            small(harness);
+            harness.Renderer().SetEnvironmentLoading(Loading::Background, cache);
+            environment(harness, redPath);
+            Log::Clear();
+            CHECK(renderUntilLoaded(harness, camera));
+            JobSystem::Wait();
+            CHECK_MSG(logged("from the cache") == 1u && logged("Loaded " + redPath) == 1u, "the second reads it back");
+            CHECK_MSG(harness.Composited().data == synchronous.data && harness.SceneHdr().data == synchronousHdr.data,
+                      "and draws what the computed one drew, byte for byte");
+            for (fs::directory_iterator it(cache, ignored), end; !ignored && it != end; it.increment(ignored)) {
+                CHECK_MSG(fs::last_write_time(it->path(), ignored) == written, "what came from the cache is not written again");
+            }
+        }
+        // A load that has finished is not installed by the frame that asks for something else: a frame asks before it applies. The wait on the pool makes sure
+        // that the job (which reads the cache) has finished, and no frame has applied it.
+        {
+            Supersonic::test::FrameHarness harness(f, 32, 32);
+            const auto gate = std::make_shared<EnvironmentGate>();
+            background(harness, gate, cache);
+            const auto& slots = harness.Renderer().GetEnvironmentSlots();
+            environment(harness, redPath);
+            harness.Render(camera, 1);
+            CHECK(waitUntil([&] { return gate->entered == 1; }));
+            gate->open = true;
+            JobSystem::Wait();
+            environment(harness, bluePath);
+            Log::Clear();
+            harness.Render(camera, 1);
+            CHECK_MSG(logged("Loaded " + redPath) == 0u && !slots.HasMap(0), "the finished result of the file the scene no longer names is dropped");
+            CHECK(renderUntilLoaded(harness, camera));
+            CHECK_MSG(slots.Path(0) == bluePath && slots.HasMap(0), "and the one it does name arrives");
+            JobSystem::Wait();
+        }
+    }
+
+    JobSystem::Shutdown();
     f.device->GetDevice().waitIdle();
     f.device->FlushDeferredDestroys();
     fs::remove_all(folder, ec);
@@ -2001,6 +2441,7 @@ int main() {
     testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(*fixture);
     testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(*fixture);
     testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(*fixture);
+    testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOneWould(*fixture);
     testAPrefetchedPictureAndModelAreInstalledAsThoseReadOnTheMainThreadAre(*fixture);
     testAPrefetchedPictureTheDeviceRefusesKeepsTheConsumersOwnFallback(*fixture);
     testALevelOfDetailIsResolvedAndBothGathersDrawTheMeshForTheDistance(*fixture);
@@ -2030,5 +2471,7 @@ int main() {
     // 214 with SUPERSONIC_TEST_COMPACT_SCENE=1, 219 with SUPERSONIC_TEST_VULKAN_1_0=1), none of which depends on the layers or the scene set, so the floor is 213.
     // HK3's level of detail case adds nineteen (measured with no layers, GCC 13.3, Release, lavapipe: 248 with it and 229 without), none of which depends on
     // the layers or the scene set, so the floor is 232.
-    return ::test::summary("test_device", 235);
+    // S21 A2's case of the environment loaded in the background adds 70 checks, five of them of the sky's colour, which the compact scene set does not make, so
+    // the floor rises by 65.
+    return ::test::summary("test_device", 306);
 }

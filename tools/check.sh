@@ -47,6 +47,8 @@
 #                                 and the UI font table through the real app (S13: tools/verify-ui-fonts.sh: loaded, built into a real atlas, drawn, a game that lost its fonts stopped),
 #                                 and the decode cache's windowed path (X4: tools/verify-prefetch-host.sh: a level prepared in the window and a level not prepared, the cache's
 #                                 line, and the same last frame, with controls)
+#                                 and the app's background loading of environments (S21 A2: tools/verify-background-environment.sh: a watched run keeps what it
+#                                 baked and the next reads it from the cache, a reproducible one keeps nothing, with controls)
 #   tools/check.sh package        the engine's own project packaged by `SupersonicEngine --package` in a scratch copy (S33, tools/verify-package.sh): refusals that write
 #                                 nothing, one JSON line whose file count is the manifest's, licenses/ there, two packages byte for byte equal, the packaged game run
 #                                 from an empty folder (NOT CHECKED without a display, a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1), with controls that must fail
@@ -777,7 +779,7 @@ check_tsan() {
     # nothing a single thread can do.
     TSAN_OPTIONS="halt_on_error=1" \
         ctest --test-dir "$BUILD_ROOT/tsan" -C RelWithDebInfo --output-on-failure \
-              -R '^test_(jobs|mixer|audio|scripts|layerstack|assetwatcher|log|assetdatabase|assetprefetch|sceneload|gltf|meshgen|simdriver|userdata|assert|platform)$'
+              -R '^test_(jobs|mixer|audio|scripts|layerstack|assetwatcher|log|assetdatabase|assetprefetch|sceneload|gltf|meshgen|simdriver|userdata|assert|platform|environmentmap)$'
 }
 
 check_tidy() {
@@ -891,6 +893,16 @@ check_frames() {
     case "$code" in
         0)  ;;
         77) echo "frames: the decode cache's windowed path is NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$code" ;;
+    esac
+    # And the app's one line that loads an HDRI or a reflection probe in a job for a watched run (S21 A2): no suite can construct the app, and every other gate runs it
+    # with --hidden or --frames, which draw the environment from the first frame.
+    code=0
+    bash tools/verify-background-environment.sh --exe "$BUILD_ROOT/release/SupersonicEngine" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "frames: the background loading of environments is NOT CHECKED (above). This is not a pass."
             if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
         *)  return "$code" ;;
     esac

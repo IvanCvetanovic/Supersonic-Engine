@@ -2,7 +2,11 @@
 
 #include <cstdint>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <memory>
 #include <string>
@@ -21,6 +25,8 @@
 #include "renderer/DepthPrepass.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanOffscreen.hpp"
+#include "core/EnvironmentBake.hpp"
+#include "core/JobSystem.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/ShadowSettings.hpp"
 #include "core/ClusterGrid.hpp"
@@ -318,6 +324,27 @@ public:
     // the file. Cheap, and safe to call from the asset watcher's callback at the top of a frame: it reads no file and touches no GPU object.
     bool InvalidateEnvironment(const std::string& path);
 
+    // How an HDRI or a reflection probe's file becomes its slot's cubes (S21 A2). Synchronous, the default and what every tool and suite has: the frame that
+    // first asks does the read and both convolutions, seconds of work inside it. Background: they run in a job (one at a time), the slot goes on holding what
+    // it had (a first load is lit by the analytic hemisphere, a change by the previous environment), and a later frame uploads the result, before its command
+    // buffer begins. `cacheFolder` is where baked results are kept and read from (core/EnvironmentCache.hpp); empty, no cache. An empty path, "no HDRI", is a
+    // black cube at once in both modes. The swap itself still waits the graphics queue for each upload, so it is a short hitch and not nothing.
+    enum class EnvironmentLoading { Synchronous, Background };
+    void SetEnvironmentLoading(EnvironmentLoading mode, std::filesystem::path cacheFolder = {});
+
+    // For a suite: run by a background bake before it bakes, on the worker, with the flag that says the bake was cancelled. It must return when the flag is set.
+    void SetEnvironmentBakeHook(std::function<void(const std::atomic<bool>& cancel)> hook);
+
+    // For a suite: the sizes an environment is baked at, on the frame thread and in a job alike, in place of EnvironmentProbe::BakeSizes(). The convolution's
+    // time goes with them.
+    void SetEnvironmentBakeSizes(const EnvironmentBake::Sizes& sizes);
+
+    // Whether a slot is waiting for a load to finish, in a job or for its turn.
+    bool EnvironmentLoadPending() const;
+
+    // What each slot holds, for a tool or a suite.
+    const EnvironmentSlots<VulkanPipeline::kMaxEnvironmentProbes>& GetEnvironmentSlots() const { return m_environmentSlots; }
+
 private:
     void createRenderPass();
     void createFramebuffers();
@@ -349,16 +376,20 @@ private:
     // this waits for the device first.
     void updateEnvironmentDescriptors();
 
-    // Gives the scene's reflection probes descriptor slots, loads what they
-    // name, and tells every renderable which slot lights it.
+    // The environment's part of a frame, in this order, all before the command buffer begins: ask for slot 0 (askEnvironmentSlot), give the probes their slots
+    // and ask for what they name (claimProbeSlots), apply what a job has finished and start the next (stepEnvironmentLoads), then tell every renderable which
+    // slot lights it (placeProbes). Applying before asking would install a result the scene no longer wants.
     //
-    // Runs from the per-frame uniform update, which is AFTER every system has
-    // had its turn - including the pose pass, which is the last thing to write
-    // a renderable's bounds. Choosing a probe from bounds that a later system
-    // is going to rewrite is a frame-late answer that looks like a flicker.
-    void syncProbes(entt::registry& registry);
+    // All of it runs from the per-frame uniform update, which is AFTER every system has had its turn - including the pose pass, which is the last thing to
+    // write a renderable's bounds. Choosing a probe from bounds that a later system is going to rewrite is a frame-late answer that looks like a flicker.
+    void claimProbeSlots(entt::registry& registry);
+    void placeProbes(entt::registry& registry);
+    // Asks one slot for a file. In synchronous mode, or for an empty path, the slot is built now; in background mode a new request waits for its turn.
+    void askEnvironmentSlot(size_t slot, const std::string& path, float intensity);
+    void stepEnvironmentLoads();
     // Reads a Radiance file into one environment slot; the time it takes is logged when the slot was marked stale (InvalidateEnvironment).
     bool loadEnvironmentSlot(size_t slot, const std::string& path, float intensity);
+    void logReadAgain(size_t slot, const std::string& path, double milliseconds, bool hasMap, bool keeps) const;
     void initImGui();
 
     UiStyleCallback m_styleUi;
@@ -526,6 +557,30 @@ private:
     // expensive part of the whole feature - and what InvalidateEnvironment marks
     // for building again (S31). Three parallel arrays until then; see EnvironmentSlots.hpp.
     EnvironmentSlots<VulkanPipeline::kMaxEnvironmentProbes> m_environmentSlots;
+
+    // A background load (S21 A2): a slot's request waiting for its turn, and the one job that is running. The job holds copies of everything it reads and a
+    // shared flag, never the renderer, so a renderer that goes while it runs only has to set the flag.
+    struct EnvironmentRequest {
+        uint64_t ticket{0};   // EnvironmentSlots' ticket; 0: nothing waiting
+        std::string path;
+        float intensity{1.0f};
+        std::chrono::steady_clock::time_point asked{};
+    };
+    struct EnvironmentJob {
+        size_t slot{0};
+        EnvironmentRequest request;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        JobResult<EnvironmentBake::Baked> result;
+    };
+    void submitEnvironmentJob(size_t slot, EnvironmentRequest request);
+    void applyEnvironmentJob(EnvironmentJob& job);
+
+    EnvironmentLoading m_environmentLoading{EnvironmentLoading::Synchronous};
+    std::filesystem::path m_environmentCache;
+    EnvironmentBake::Sizes m_environmentSizes{EnvironmentProbe::BakeSizes()};
+    std::function<void(const std::atomic<bool>&)> m_environmentBakeHook;
+    std::array<EnvironmentRequest, VulkanPipeline::kMaxEnvironmentProbes> m_environmentRequests{};
+    std::optional<EnvironmentJob> m_environmentJob;
 
     // One array image, a layer per shadow-casting spot light.
     std::unique_ptr<ShadowMap> m_spotShadowMap;

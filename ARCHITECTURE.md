@@ -262,7 +262,7 @@ What each system does with an inactive entity - it is the audit of card S5, ever
 | **Either end** | a joint | ignored when its own entity OR its `connectedBody` is inactive, as the existing "destroyed partner" branch ignores one: a body hung from an inactive partner falls |
 | **React** | the editor's collider tool | the outline of an inactive selection is drawn dimmed (Brand::TextDim) and its handles still work: the entity stays selectable in the hierarchy and an author may be placing a collider on something that is not switched on yet (card S22b) |
 | **React** | audio | an inactive source is treated as not playing (`AudioSystem::ShouldSound`), so the branch that already stops a voice and forgets it runs; a plain skip would leave it sounding |
-| **Seed** | the UI, `VulkanRenderer::syncProbes` | `layoutStacksImpl` puts every inactive entity and all its descendants into the hidden set both passes already test, before its early return (and a switched-off child of a stack takes no row); an inactive probe takes the branch of a probe over the cap and sets its slot to -1, because a plain `continue` would leave the slot it held |
+| **Seed** | the UI, `VulkanRenderer::claimProbeSlots` | `layoutStacksImpl` puts every inactive entity and all its descendants into the hidden set both passes already test, before its early return (and a switched-off child of a stack takes no row); an inactive probe takes the branch of a probe over the cap and sets its slot to -1, because a plain `continue` would leave the slot it held |
 | **Choose** | `FindPrimaryCamera`, `FindAmbientLight`, the audio listener | only active entities are candidates; a scene whose only camera or only sun is off is a scene without one |
 | **Slots** | `MaterialSystem::GatherUvTransforms`, `AnimationSystem::GatherPalettes` | a material nothing draws (an inactive entity, or a renderable with `isVisible == false`, which every pass already skips) spends no UV slot and has its slot reset to 0, so a hidden pooled quad no longer holds one of the 4095; an inactive skin spends none of the palette |
 | **Not touched** | the transform pass, `StateHash`'s walk, the scene writer, the asset repointer, material sync, the audio unload walk, the time-travel debugger, the warm-up and asset-watch registrations, the by-name and by-group lookups, `InterpolationSystem` | they must see inactive entities (an inactive entity keeps a world matrix, so the gizmo and reactivation work; a script finds a pooled entity in order to switch it on) |
@@ -400,12 +400,22 @@ animation library, audio engine, hull cache, then the prefab cache), implemented
 over the real owners by `SupersonicApp` and over fakes by a test. A `.meta` path is
 told only to the texture and the HUD image store of the picture beside it.
 
-An edited HDRI is the one reload that is a visible stall by nature: the renderer's
-environment slots (`EnvironmentSlots`, header only, no Vulkan) remember the path and
-intensity each was built from, `VulkanRenderer::InvalidateEnvironment` marks the
-slots built from the file, and the next frame that draws convolves it again
-(seconds of CPU on the frame thread, logged with its milliseconds) while the old
-cubes go on lighting the scene.
+An HDRI or a probe's file is made into two cubemaps by a convolution that takes
+seconds (`EnvironmentBake`, `EnvironmentMap`, no Vulkan). The renderer's environment
+slots (`EnvironmentSlots`, header only, no Vulkan) remember the path and intensity
+each was built from, `VulkanRenderer::InvalidateEnvironment` marks the slots built
+from an edited file, and the next frame that draws asks for it again while the old
+cubes go on lighting the scene. How the asked file is built is the renderer's mode.
+`Synchronous`, the default and every reproducible run's: that frame does the work
+(logged with its milliseconds). `Background`, which the app chooses for a run a person
+watches (`LaunchOptions::loadsEnvironmentsInBackground`): one job at a time does it,
+the rows of both convolutions spread over the pool and the same bytes as serial, and
+the frame that finds it done uploads it before its command buffer begins. A slot's
+pending request is named by a ticket, so a result nobody wants any more (another file,
+another intensity, an edit, a probe switched off) is dropped and its job told to stop;
+a probe is placed only with cubes of its own file; an adopted result is written to a
+disk cache under the user data folder (`EnvironmentCache`, keyed by the source's bytes
+and everything that changes the answer), which a later load reads instead.
 
 None of this is in the tick: the watcher, the sweep and every reload run outside
 `SimulationDriver::Simulate` and none is read by the state hash (what can move a
@@ -1244,6 +1254,16 @@ linear light against 0.28 on encoded values (remaster, step 43).
 **Not converted by the mode:** `grid.frag`'s pre-linearised colours, the procedural
 sky pass, the PBR path's lights and fog, all of which assume radiance, and ImGui. A
 `DisplayEncoded` scene is expected to draw unlit, over a `Color` background.
+
+**Which passes a frame records is `PlanFor`** (`renderer/PostPlan.hpp`), a function of
+the settings that a suite holds without a device: the composite alone for a
+`DisplayEncoded` scene and for a bloom intensity of exactly zero, else the bright
+pass, the blur across, the blur down and the composite with their bloom.
+`BloomPass::Record` walks it over a table made with the target, one row a pass (its
+render pass, framebuffer, extent, fragment shader, the images it samples and the
+bytes it is pushed), from which the descriptor pool, the sets, the pipeline layouts
+and the pipelines are all made. A pass that is added is a row there and a name in the
+plan, and a pass that needs more than the 16 bytes pushes them from its own row.
 
 **Transparency, and where its alpha stops mattering.** A material marked
 transparent is diverted out of the opaque walk and drawn afterwards, sorted back

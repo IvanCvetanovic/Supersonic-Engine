@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include "core/EnvironmentBake.hpp"
 #include "core/EnvironmentMap.hpp"
 #include "renderer/VulkanImage.hpp"
 
@@ -46,12 +47,19 @@ public:
 
     EnvironmentProbe(VulkanDevice& device, vk::CommandPool commandPool);
 
-    // Reads a Radiance .hdr, convolves it, and uploads both maps.
+    // The sizes a bake for a probe is made with: the three face sizes and the level count above.
+    static EnvironmentBake::Sizes BakeSizes() { return {kPrefilteredSize, kIrradianceSize, kPrefilteredSize, kPrefilteredLevels}; }
+
+    // Reads a Radiance .hdr, convolves it, and uploads both maps: EnvironmentBake::Bake on this thread, then Adopt.
     //
     // On failure the probe keeps whatever it had and returns false, so a scene
     // naming a file that is not there renders with the environment it was
     // already using rather than with nothing.
-    bool Load(const std::string& path, float intensity = 1.0f);
+    bool Load(const std::string& path, float intensity = 1.0f, const EnvironmentBake::Sizes& sizes = BakeSizes());
+
+    // Uploads a baked environment, wherever it was baked. On a bake that failed it logs why, keeps what it had and returns false. This queues the images
+    // it replaces for destruction and waits the graphics queue for each upload: it belongs on the thread that draws, between frames.
+    bool Adopt(const EnvironmentBake::Baked& baked);
 
     // One colour in every direction. What an unloaded probe is, and the
     // baseline the renderer is checked against: with the scene's sky and ground
