@@ -8,12 +8,14 @@
 #include <vector>
 
 #include "core/CameraFollow.hpp"
+#include "core/CameraRig3D.hpp"
 #include "core/Components.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/SplineComponents.hpp"
 #include "core/TransformSystem.hpp"
 
 namespace Supersonic::SceneSwitch {
@@ -104,6 +106,12 @@ void ForEachReference(entt::registry& registry, entt::entity entity, const std::
     if (auto* follow = registry.try_get<CameraFollowComponent>(entity)) visit(follow->target);
     if (auto* attach = registry.try_get<BoneAttachComponent>(entity)) visit(attach->skinned);
     if (auto* projectile = registry.try_get<ProjectileComponent>(entity)) visit(projectile->owner);
+    if (auto* follower = registry.try_get<PathFollowerComponent>(entity)) visit(follower->spline);
+    if (auto* rig = registry.try_get<CameraRig3DComponent>(entity)) {
+        visit(rig->camera);
+        visit(rig->target);
+        visit(rig->rail);
+    }
 
     ReferenceVisitor visitor(visit);
     for (const ComponentFields::Described& described : ComponentFields::All()) {

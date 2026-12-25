@@ -92,6 +92,138 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The editor edits 3D camera rigs (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Compile (the editor only, additive): the inspector has a "Camera Rig (3D)" section and an Add Component entry.
+**Changed:** `editor/CameraRig3DInspector` shows the fields the rig's mode uses, with entity ids for the camera, target and rail; add, remove and undo work as for any component.
+**Affects:** nothing that does not use the editor.
+**To do:** nothing.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** nothing happens until a rig is added.
+**Verified:** `test_camerarig3d` (a headless frame for each mode changes nothing untouched, and undo takes a rig out and brings it back), `test_camerarig`. What the section looks like on a real window is not held: the local testing queue has it.
+
+### 3D camera rigs shake the picture (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only when `CameraRig3DSystem::AddTrauma` has given a rig trauma.
+**Changed:** `CameraPresentation` offsets the drawn camera of a camera a 3D rig is driving by `CameraFollow::ShakeOffset` of the rig's trauma, seed, `shakeMaxOffset` and `shakeFrequency`, exactly as S16's 2D rig does; the camera component, the tick and the hash are not touched. A pointer ray (`PickingCamera`) leaves it out unless the rig's `shakeAffectsPicking`. The 2D rig's shake is computed by the same shared step. The trauma fades even while the rig cannot pose (its target gone), and a rig switched off with no other to take over lets go of its camera, its trauma and the pointer confinement it asked for.
+**Affects:** nothing that does not add trauma to a 3D rig.
+**To do:** nothing.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** `ShakeMaxOffset` 0.
+**Verified:** `test_camerarig3d` (the offset, the camera unchanged, the ray, and a rig that is not live), `test_camera2d`, `test_camerarig`.
+
+### 3D camera rigs: the camera is pulled in by the world (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a follow, orbit or RTS rig that wins its camera and has `collision` on.
+**Changed:** such a rig casts a sphere of `collisionRadius` from its pivot to where the camera wants to be and pulls the camera in to the first thing on a `collisionMask` layer, at once; it eases back out with a half-life of `recoverTime`. Triggers are not obstacles, nor are the target, the camera or anything under them, nor the character the target is a part of (the nearest ancestor with a character controller, or an ancestor's collider that holds the pivot). A collider the sphere overlaps at the pivot (the floor under an RTS focus, a wall the target brushes) is measured again with a sphere that fits the gap, so it stops the boom only where the boom would really meet it. First person and rail have no push-in. One-way platforms are obstacles like any other.
+**Affects:** a game with invisible collision volumes that should not move the camera: put them on a layer left out of `collisionMask`.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** `Collision` false turns it off; `collisionMask` chooses what counts.
+**Verified:** `test_camerarig3d` (a wall, the easing back, triggers, layers, the target's own colliders, the start the cast leaves, the modes that have it, with a control for each).
+
+### 3D camera rigs: first person composes with the aim, and a rail runs on a spline (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a rig in `firstperson` or `rail` mode that wins its camera.
+**Changed:** a first-person rig puts the camera at its target plus `lookOffset` turned with the target's heading (the `offset` field is not used by it), with no damping. When the camera has a `PlayerAimComponent` that drives it, the rig writes the position and nothing of the look: the aim stays in charge of yaw, pitch and the vectors, and the drawn picture takes the newest angles rather than a blend of two ticks. Otherwise it looks the target's way at `pitch`. A rail rig rides an HU8 `Spline`: at the point nearest its target (`railTracksTarget`) or advancing `railSpeed` units a second (a closed curve wraps, an open one stops), looking at the target or along the curve. A rig with no rail takes no camera. `RiggedCameraComponent` gains `aimAngles`, in the hash and a checkpoint.
+**Affects:** a game that moves a first-person camera itself: the rig writes after it and wins the tick.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** the component is opt-in.
+**Verified:** `test_camerarig3d` (the eye, the aim's angles to the bit, the picture, the tracking and advancing rail, and controls with no aim and no rail), `test_playeraim`, `test_spline`.
+
+### 3D camera rigs: orbit and RTS modes read the tick's input (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a rig in `orbit` or `rts` mode that wins its camera.
+**Changed:** an orbit rig turns with `LookX`/`LookY` at `turnSpeed`, with the mouse while `AltFire` is held, and zooms with the wheel (an orthographic camera zooms with the distance, never to less than 0.01 high). An RTS rig pans with `MoveX`/`MoveY` and with the pointer at the edge of the game view (only while the pointer is over the game), turns with `LookX` or an `AltFire` drag, zooms with the wheel or `LookY`, keeps its focus in `useBounds`, and with `confinePointer` asks `CursorMode::Confined` when it takes a camera over (a rig without it that takes over from it asks `Normal`), and again when a Runtime checkpoint puts it back on a camera. `CameraRig3DSystem::Focus` jumps the focus. A rig that reads input reads the same axes a game reads; a game that uses them too sees them.
+**Affects:** a game that adds such a rig and also uses `AltFire`, the wheel, `MoveX`/`MoveY` or `LookX`/`LookY` for something else: set `readsInput` false.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** the component is opt-in, and `ReadsInput` false ignores all input.
+**Verified:** `test_camerarig3d` (turns, zooms, pans, bounds, the pointer mode, and controls with input ignored).
+
+### 3D camera rigs step in the tick: follow, priorities and blends (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a `CameraRig3DComponent`, which no earlier scene has.
+**Changed:** (a target of a rig faces its local +Z, the way a path follower turns a unit; `followYaw` and first person read that) `core/CameraRig3DSystem` runs once a tick in the `commands` step, after the 2D rig, while time passes. For each camera that has rigs, the active rig with the highest priority (a tie goes to the lower stable id) writes its position, yaw, pitch, `front`, `right`, `up` and (when the rig sets one) `fov`; a rig that takes the camera over from another blends to it over its `blendTicks` with its easing curve (0 cuts, and so does the first rig a camera ever has), turning the yaw the way the goal started even if the goal goes on past the opposite point (a blend in progress is hashed and checkpointed with that turn). The camera gets an `InterpolatedCameraComponent` and a runtime `RiggedCameraComponent` that keeps its authored lens (a scene written from such a registry, a Gameplay save included, writes the authored `FOV` and `OrthoHeight` while the camera still has the driven ones); a root camera's `Transform.position` follows, unless the target hangs off the camera. A driven camera's basis is built with DetMath, in the tick and by the interpolation (straight down or up its `right` comes from the yaw); **a camera no rig drives is computed exactly as before, to the bit**. `AddTrauma`, `Cut` and `Focus` are static functions of `CameraRig3DSystem`; a cut asked for on the tick the winning rig changes is made by the new one, with no blend, and a cut does not restart a `railSpeed` fly-through (only taking the camera over does).
+**Affects:** a game that also writes a driven camera in a layer or script: the rig writes after them and wins the tick.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none for a world without rigs.
+**Migrator:** none.
+**Switch:** the component is opt-in; an inactive rig is not in the running.
+**Verified:** `test_camerarig3d` (the tracking, the blend, the takeover, the driver's step and hold, and that an unrigged camera's basis and matrices do not change by a bit), `test_simdriver`, `test_replay`, `test_camerarig`, `test_playeraim`, `test_checkpoint`.
+
+### A scene can hold a 3D camera rig: `CameraRig3D` (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Data. One new scene component; a scene without it is written byte for byte as before.
+**Changed:** `core/CameraRig3D.hpp` adds `CameraRig3DComponent` (a virtual camera: mode follow/orbit/rts/firstperson/rail, priority, the camera and target it names, blend ticks and ease, and the fields of its mode). The scene writes `"CameraRig3D": {"Mode": ..}` and only the fields that are not at their defaults; a value that is not finite or a word this build does not know reads as that field's default. The `camera`, `target` and `rail` references are renumbered by an additive load. The rig's run-time state is folded into the state hash and kept by a Runtime save, for an entity that has a rig only.
+**Affects:** a tool that reads scene files and fails on an unknown member. The new pools `CameraRig3D` and `RiggedCamera` have RuntimeState rows.
+**To do:** nothing.
+**Fallout:** none for a scene without rigs: no pinned hash moves.
+**Migrator:** none. An older build ignores the member.
+**Switch:** the component is opt-in.
+**Verified:** `test_camerarig3d` (round trip, hostile values, references, hash), `test_checkpoint`, `test_assetwatcher`.
+
+### The editor edits splines: the Path tool (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Compile (the editor only). `ViewportTool` gains `Path`, and `ViewportToolRules::AfterKeys` takes a sixth argument for its key, defaulted to false.
+**Changed:** the editor has a third viewport tool (`P`, a toolbar button, a menu item): the points, Bezier controls and Hermite tangents of the selected entity's spline are drawn and dragged on the plane that faces the camera, snapped with the translate step, one undo step per drag, outline only in Play. On a closed Bezier chain, removing an anchor merges its two segments and keeps three points a segment, and adding a point splits the closing segment so the curve stays as it was. The inspector has Spline and Path Follower sections and Add Component entries; removing a Path Follower zeroes a kinematic body's velocity as removing a Moving Platform does.
+**Affects:** a game or tool that switches over every `ViewportTool` value, or that uses the `P` key in the editor viewport.
+**To do:** nothing for a game that does not extend the editor.
+**Fallout:** none. A packaged game and Play draw no handles.
+**Migrator:** none.
+**Switch:** opt-in: nothing happens until the tool is chosen.
+**Verified:** `test_spline` (the arithmetic and one headless ImGui frame of the layer), `test_collideredit`. What the tool looks and feels like on a real window is not held: the local testing queue has it.
+
+### A route can be walked: `PathFollowerSystem::FollowRoute` (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Compile. A new static function; nothing existing changes.
+**Changed:** `PathFollowerSystem::FollowRoute(registry, entity, points, speed, options)` gives an entity a route of world points (`NavRoute::waypoints`, for one) and starts it at distance 0: the entity's own position is put before the first point (`options.fromEntity`), `options.offset` is added to every point, `mode` and `facing` are set, and any spline reference is dropped. It returns false, changing nothing, for no Transform, no points, a point that is not finite, or more than 4096. There is no script ABI block: a script writes the component's fields, a game calls the function.
+**Affects:** nothing that does not call it.
+**To do:** nothing.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** opt-in.
+**Verified:** `test_spline` (a route from `NavSystem::FindRoute` walked to its last waypoint in length/speed ticks).
+
+### Path followers move in the tick (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a `PathFollowerComponent`, which no earlier scene has.
+**Changed:** `core/PathFollowerSystem` runs once a tick inside the `physics` step, after the moving platforms. It moves every follower along its path by `speed` times the game tick (a hit-stop, a pause or a smaller time scale runs fewer ticks, so it slows or stops with them; a held tick stops it): a kinematic body by `PhysicsSystem::MoveKinematic`, so riders are carried (one under a parent is written in the parent's frame from the parent's own matrix, with the velocity of its motion within the parent, so it keeps to its path at any frame rate; a follower under a parent with a zero scale stays where it is until the parent has a size again), a static or bodiless entity by writing its Transform, a dynamic body not at all (one warning). `Loop` on an open path jumps back to the start and snaps the interpolation (as does a distance found past the end of the path, after it was cut shorter or a finished follower was made a `Loop`); `PingPong` turns round; `Once` stops and sets `finished`. The follower's state (distance, direction, finished, speed, mode, facing, spline, route) is folded into the state hash, for an entity that has the component only.
+**Affects:** a game with a component or system of its own that moves entities with a follower: the follower writes the Transform after the platforms and before the solver.
+**To do:** nothing.
+**Fallout:** none for a world without followers: every pinned hash and recording is what it was (MainScene's four checkpoints held).
+**Migrator:** none.
+**Switch:** the component is opt-in.
+**Verified:** `test_spline` (the motion, the hash, replay, a Runtime save), `tools/verify-replay.sh --headless` over MainScene's pin.
+
+### A scene can hold curves and followers: `Spline` and `PathFollower` (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Data. Two new scene components; a scene without them is written byte for byte as before.
+**Changed:** `core/SplineComponents.hpp` adds `SplineComponent` (type, closed, local points) and `PathFollowerComponent` (the spline it follows, speed, mode once/loop/pingpong, facing none/yaw/angle2d, how far along it is, and an optional world route). The scene writes `"Spline": {"Type", "Closed", "Points"}` and `"PathFollower": {"Spline" (only when set), "Speed", "Mode", "Facing", "Distance"/"Backwards"/"Finished"/"Route" (only when not default)}`; `Distance` is an authored start offset as much as a saved state. A number that is not finite or a word this build does not know reads as that field's default, and a list is truncated at 4096 points. A Runtime save refuses a list longer than that. A follower's `Spline` is an `EntityRef`: an additive load that renumbers the rail keeps the follower on it.
+**Affects:** a tool that reads scene files and fails on an unknown member. The new pools `Spline` and `PathFollower` have RuntimeState rows (carried by the scene).
+**To do:** nothing.
+**Fallout:** none for a scene without them.
+**Migrator:** none. An older build ignores the two members.
+**Switch:** the components are opt-in.
+**Verified:** `test_spline` (round trip to the bit, hostile files, undo, renumbering load), `test_checkpoint`, `test_assetwatcher`.
+
+### Curves as values: core/Spline.hpp (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Compile. A new header and a new library type; nothing existing changes.
+**Changed:** `core/Spline.hpp` adds `SplineType` (polyline, Catmull-Rom, Bezier, Hermite), `SplinePath` (a curve built from a point list and measured with 32 chords a segment: `Sample(t)`, `SampleByDistance(s)`, `Tangent`, `ClosestPoint`, `Length`) and the constants `kSplineSubdivisions` and `kMaxSplinePoints` (4096). Points that are not finite or a length that overflows give an empty path; equal points and zero-length stretches are stepped over.
+**Affects:** nothing that does not include the header. A game with a type of its own named `SplineType` or `SplinePath` in namespace `Supersonic` would collide.
+**To do:** nothing.
+**Fallout:** none: no component, no scene key, no hash and no ABI change in this entry.
+**Migrator:** none.
+**Switch:** the type is opt-in.
+**Verified:** `test_spline` (analytic lengths, golden samples made by `tools/spline_ref.py` and held by `tools/check.sh docs`), on GCC 13.3, Release, Werror.
+
 ### An interactive run loads an HDRI or a reflection probe in the background    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the first seconds of an interactive editor or game run whose scene names an HDRI or a probe, and an edited one); source-compatible API additions
 Changed:    The convolution of an HDRI ran inside the frame that first asked for it, seconds of work with nothing on screen. A run a person watches (no `--frames`, `--fixed-step`, `--screenshot`, `--record`, `--replay` or `--hidden`) now does it in a job: the scene is lit as without the HDRI (the analytic hemisphere), or by the previous environment, until the result is swapped in, and a reflection probe lights nothing until its own file is in. What a job computed is kept as `cache/ibl/<16 hex>.ibl` (about 6.3 MB each, at most sixteen, and a half-written one that a killed process left is swept a day later by the next write) under the user data folder, the manifest's title for a game, "Supersonic Engine" for the editor, and a later start reads it. New: `VulkanRenderer::SetEnvironmentLoading`, `GetEnvironmentSlots`, `EnvironmentLoadPending`, `EnvironmentProbe::Adopt`, `core/EnvironmentBake.hpp`, `core/EnvironmentCache.hpp`, `LaunchOptions::loadsEnvironmentsInBackground`; `EnvironmentMap::Irradiance` and `Prefilter` take an optional `Rows` (with a `beforeRow` hook for a suite), `LoadRadiance` an optional cancel flag, `EnvironmentProbe::Load` an optional `EnvironmentBake::Sizes`, and `VulkanRenderer::SetEnvironmentBakeSizes` (for a suite) replaces the sizes a renderer bakes at; the default and the "Loaded ... into a 256 cube" log line are as before.

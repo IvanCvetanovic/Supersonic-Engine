@@ -1,5 +1,6 @@
 #include "editor/InspectorPanel.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/CameraRig3D.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
@@ -34,6 +35,8 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/TransformSystem.hpp"
 #include "editor/PlacementCommands.hpp"
+#include "editor/CameraRig3DInspector.hpp"
+#include "editor/SplineEdit.hpp"
 #include "renderer/VulkanPipeline.hpp"   // LightType
 
 // GLM_ENABLE_EXPERIMENTAL is set on the target in CMakeLists.txt.
@@ -49,6 +52,8 @@
 #include "core/Log.hpp"
 #include "core/UIFonts.hpp"
 #include "core/MovingPlatformSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
+#include "core/SplineComponents.hpp"
 #include "core/TerrainGenerator.hpp"
 
 #include <algorithm>
@@ -583,6 +588,10 @@ bool InspectorPanel::removableHeader(const char* label, entt::registry& registry
                 // A platform whose component is taken away is no longer driven, and a kinematic body that nobody moves stands still: its last move's velocity is zeroed first, or what
                 // stands on it is carried at that speed from a platform that does not move.
                 if constexpr (std::is_same_v<Component, MovingPlatformComponent>) MovingPlatformSystem::Halt(registry, entity);
+                // The same for a path follower, unless a platform still drives the body (it is moved by the platform from then on).
+                if constexpr (std::is_same_v<Component, PathFollowerComponent>) {
+                    if (!registry.all_of<MovingPlatformComponent>(entity)) MovingPlatformSystem::Halt(registry, entity);
+                }
                 // An interpolated entity's transform holds the DRAWN pose between ticks; take the component away and nothing would put the
                 // simulated one back, so the world would carry the picture's value from here on (card S17).
                 if constexpr (std::is_same_v<Component, InterpolatedTransformComponent>) {
@@ -2321,6 +2330,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     if (registry.all_of<ParallaxComponent>(entity)) {
         if (removableHeader<ParallaxComponent>("Parallax", registry, entity)) CameraRigInspector::DrawParallax(registry, entity);
     }
+    // The 3D camera rig (HU18); its body is in editor/CameraRig3DInspector.cpp, which a headless frame can run.
+    if (registry.all_of<CameraRig3DComponent>(entity)) {
+        if (removableHeader<CameraRig3DComponent>("Camera Rig (3D)", registry, entity)) CameraRig3DInspector::Draw(registry, entity);
+    }
 
     ImGui::Spacing();
 
@@ -2448,7 +2461,66 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
-    // 7g. ProjectileComponent (HP1)
+    // 7g. SplineComponent and PathFollowerComponent (HU8). The points are a list here and handles in the viewport with the Path tool (P).
+    if (registry.all_of<SplineComponent>(entity)) {
+        if (removableHeader<SplineComponent>("Spline", registry, entity)) {
+            auto& spline = registry.get<SplineComponent>(entity);
+            const char* types[] = {"Polyline", "Catmull-Rom", "Bezier", "Hermite"};
+            int type = static_cast<int>(spline.type);
+            if (ImGui::Combo("Type##spline", &type, types, 4)) spline.type = static_cast<SplineType>(type);
+            ImGui::Checkbox("Closed##spline", &spline.closed);
+            if (spline.type == SplineType::Bezier) ImGui::TextDisabled("Anchor, control, control, anchor, ...");
+            if (spline.type == SplineType::Hermite) ImGui::TextDisabled("Point, tangent, point, tangent, ...");
+            int remove = -1;
+            for (size_t i = 0; i < spline.points.size() && i < 256; ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::SetNextItemWidth(-60.0f);
+                ImGui::DragFloat3("##point", &spline.points[i].x, 0.05f);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove")) remove = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (spline.points.size() > 256) ImGui::TextDisabled("%zu points; the first 256 are listed.", spline.points.size());
+            if (remove >= 0) SplineEdit::RemovePoint(spline, static_cast<size_t>(remove));
+            if (ImGui::Button("Add Point##spline")) SplineEdit::AddPoint(spline);
+            ImGui::Text("Length %.3f in the world", static_cast<double>(PathFollowerSystem::SplineInWorld(registry, entity).Length()));
+            ImGui::TextDisabled("Points are in this entity's frame. With the Path tool (P), drag them in the viewport.");
+        }
+    }
+
+    if (registry.all_of<PathFollowerComponent>(entity)) {
+        if (removableHeader<PathFollowerComponent>("Path Follower", registry, entity)) {
+            auto& follower = registry.get<PathFollowerComponent>(entity);
+            if (const auto* body = registry.try_get<RigidBodyComponent>(entity); body != nullptr && !body->isKinematic) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A dynamic Rigid Body is moved by the solver: this follower does not move it.");
+            }
+            ImGuiFieldVisitor fields(registry);
+            fields.Entity("Spline##follower", follower.spline);
+            ImGui::TextDisabled("None: its route, else the parent's spline.");
+            ImGui::DragFloat("Speed##follower", &follower.speed, 0.05f, -1000.0f, 1000.0f);
+            const char* modes[] = {"Once", "Loop", "Ping-Pong"};
+            int mode = static_cast<int>(follower.mode);
+            if (ImGui::Combo("Mode##follower", &mode, modes, 3)) follower.mode = static_cast<PathMode>(mode);
+            const char* facings[] = {"None", "Yaw (+Z)", "Angle 2D (+X)"};
+            int facing = static_cast<int>(follower.facing);
+            if (ImGui::Combo("Facing##follower", &facing, facings, 3)) follower.facing = static_cast<PathFacing>(facing);
+            ImGui::DragFloat("Distance##follower", &follower.distance, 0.05f, 0.0f, 1000000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Backwards##follower", &follower.backwards);
+            ImGui::SameLine();
+            ImGui::Checkbox("Finished##follower", &follower.finished);
+            if (!follower.route.empty()) {
+                ImGui::Text("A route of %zu world points.", follower.route.size());
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Clear Route##follower")) follower.route.clear();
+            }
+            const float length = PathFollowerSystem::PathOf(registry, entity).Length();
+            if (length > 0.0f) ImGui::Text("The path is %.3f long.", static_cast<double>(length));
+            else ImGui::TextDisabled("No path: name a spline, hang it from an entity that has one, or give it a route.");
+            ImGui::TextDisabled("Moved once per game tick, before physics: a kinematic body carries what stands on it.");
+        }
+    }
+
+    // 7h. ProjectileComponent (HP1)
     if (registry.all_of<ProjectileComponent>(entity)) {
         if (removableHeader<ProjectileComponent>("Projectile", registry, entity)) {
             auto& projectile = registry.get<ProjectileComponent>(entity);
@@ -3581,6 +3653,16 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             }
             ImGui::CloseCurrentPopup();
         }
+        // Two points to start with: a spline with fewer has no line and nothing to drag.
+        if (!registry.all_of<SplineComponent>(entity) && ImGui::MenuItem("Spline")) {
+            auto& spline = registry.emplace<SplineComponent>(entity);
+            spline.points = {glm::vec3(0.0f), glm::vec3(2.0f, 0.0f, 0.0f)};
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<PathFollowerComponent>(entity) && ImGui::MenuItem("Path Follower")) {
+            registry.emplace<PathFollowerComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
         if (!registry.all_of<ProjectileComponent>(entity) && ImGui::MenuItem("Projectile")) {
             registry.emplace<ProjectileComponent>(entity);
             ImGui::CloseCurrentPopup();
@@ -3624,6 +3706,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (!registry.all_of<CameraFollowComponent>(entity) && ImGui::MenuItem("Camera Follow")) {
             // The 2D camera rig (S16). An entity with no camera is given an orthographic one, which the rig needs to have anything to move.
             CameraRigInspector::AddFollow(registry, entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<CameraRig3DComponent>(entity) && ImGui::MenuItem("Camera Rig (3D)")) {
+            registry.emplace<CameraRig3DComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<ParallaxComponent>(entity) && ImGui::MenuItem("Parallax")) {

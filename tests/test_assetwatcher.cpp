@@ -1327,6 +1327,8 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/CameraFeel.hpp",        // HP10: no path either
         "src/core/SimAnimator.hpp",       // HP5: the tick clock of an animator, no path
         "src/core/HitboxSystem.hpp",      // HP7: hit zones bound to joint names, no path
+        "src/core/SplineComponents.hpp",  // HU8: no path either
+        "src/core/CameraRig3D.hpp",       // HU18: no path either
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});

@@ -484,9 +484,14 @@ EXTERNAL
             fail_msg tests/test_playeraim.cpp "a golden block differs from tools/aim_ref.py, or the file lost one (regenerate with: python3 tools/aim_ref.py --write tests/test_playeraim.cpp)"
             fail=1
         fi
+        # And the splines' and path followers' (HU8): tools/spline_ref.py transcribes core/Spline.cpp and the follower's step, the tables in tests/test_spline.cpp are what it prints.
+        if ! "$py" -I tools/spline_ref.py --check tests/test_spline.cpp; then
+            fail_msg tests/test_spline.cpp "a golden block differs from tools/spline_ref.py, or the file lost one (regenerate with: python3 tools/spline_ref.py --write tests/test_spline.cpp)"
+            fail=1
+        fi
         golden_checked=1
     else
-        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py, tools/aim_ref.py or tools/make_heightmap.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py, tools/aim_ref.py, tools/spline_ref.py or tools/make_heightmap.py."
     fi
 
     # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place

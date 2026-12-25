@@ -7,9 +7,10 @@
 
 namespace Supersonic::ViewportToolRules {
 
-ViewportTool AfterKeys(ViewportTool current, bool translate, bool rotate, bool scale, bool collider) {
+ViewportTool AfterKeys(ViewportTool current, bool translate, bool rotate, bool scale, bool collider, bool path) {
     if (translate || rotate || scale) current = ViewportTool::Transform;
     if (collider) current = ViewportTool::Collider;
+    if (path) current = ViewportTool::Path;
     return current;
 }
 

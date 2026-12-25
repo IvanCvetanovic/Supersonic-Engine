@@ -5,6 +5,7 @@
 #include "core/Application.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/CameraRig3DSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/EventQueue.hpp"
@@ -12,6 +13,7 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/LayerStack.hpp"
 #include "core/MovingPlatformSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -179,6 +181,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             // dt is the game tick (a rider takes the platform's velocity in each of the N steps below, so it is displacement over the TICK that carries it by exactly
             // the move), and the layers and scripts that run after the solver see the platforms already moved, which is the order S2's carry needs.
             MovingPlatformSystem::Update(m_p.registry, gameTick);
+            // AND THE PATH FOLLOWERS (HU8), in the same place for the same reasons: a held tick moves none, and whatever stands on a kinematic one is carried by the move.
+            PathFollowerSystem::Update(m_p.registry, gameTick);
 
             // THIS TICK'S SOLVER PLAN, from the settings as the tick finds them (see the note above on why not once a frame). Inside the
             // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer
@@ -354,6 +358,9 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             // does nothing for a registry with no rig, and reads the recording's own ViewportInfo, never CameraComponent::aspect. Not a step of its own: a
             // statement of this one's block, which ARCHITECTURE.md 8f says in the `commands` row.
             if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);
+            // THE 3D CAMERA RIGS (HU18, core/CameraRig3DSystem.hpp), after the 2D one and under the same gate: a camera a rig drives takes this tick's step, from the
+            // world as the scripts left it, and the interpolation below captures it. A registry with no rig is not touched.
+            if (tickPlan.runScripts) CameraRig3DSystem::Update(m_p.registry, gameTick);
             // HIT ZONES' HISTORY (HP7, core/HitboxSystem.hpp): where every zone is at the end of this tick's moves, for a rewind to read. After the
             // commands above, so a character a script spawned or destroyed is in or out of it. Every tick, a held one too; a registry that never had
             // a set pays one lookup. Also a statement of this block and not a step.

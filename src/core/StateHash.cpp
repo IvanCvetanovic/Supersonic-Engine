@@ -3,6 +3,7 @@
 #include "core/AudioLedger.hpp"
 #include "core/GlobalState.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/CameraRig3D.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
@@ -17,6 +18,7 @@
 #include "core/SceneMembership.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SplineComponents.hpp"
 #include "core/StateBreakdown.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TweenComponent.hpp"
@@ -119,6 +121,9 @@ constexpr uint64_t kPlayerAimDomain = 0x504c415941494d21ull;    // "PLAYAIM!": a
 constexpr uint64_t kRecoilDomain = 0x5245434f494c2121ull;       // "RECOIL!!": its recoil offset (HP10)
 constexpr uint64_t kMeshColliderDomain = 0x4d455348434f4c4cull; // "MESHCOLL": the triangles a mesh collider is built from (HP11)
 constexpr uint64_t kSimAnimatorDomain = 0x53494d414e494d21ull;   // "SIMANIM!": an animator that runs on the tick (HP5)
+constexpr uint64_t kPathFollowerDomain = 0x5041544846574c52ull; // "PATHFWLR": a path follower and how far along it is (HU8)
+constexpr uint64_t kCameraRig3DDomain = 0x43414d5249473344ull;  // "CAMRIG3D": a 3D camera rig's state (HU18)
+constexpr uint64_t kRiggedCameraDomain = 0x5249474745444341ull; // "RIGGEDCA": a camera a rig has driven (HU18)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -490,6 +495,9 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<AnimatorComponent> animators{registry};
     const Column<SimAnimatorComponent> simAnimators{registry};
     const Column<MeshComponent> meshes{registry};
+    const Column<PathFollowerComponent> followers{registry};
+    const Column<CameraRig3DComponent> cameraRigs{registry};
+    const Column<RiggedCameraComponent> riggedCameras{registry};
     const Column<IdComponent> identities{registry};
 
     for (auto entity : registry.view<entt::entity>()) {
@@ -878,6 +886,59 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 if (mesh != nullptr && library != nullptr && *library != nullptr) digest = (*library)->DigestOf((*library)->Acquire(mesh->filePath));
                 chain.u64("SimAnimator.rigDigest", digest);
             }
+        }
+
+        // A PATH FOLLOWER (HU8, core/SplineComponents.hpp), only for an entity that has the component, so a world without one hashes as it always did. What a tick writes (how far
+        // along the path it is, the way back of a ping-pong, whether it is done) and what a script may write between ticks (the speed, the mode, the facing, the spline it names,
+        // its route) are folded; the curve itself is authored and is not, as a moving platform's waypoints are not.
+        if (const auto* follower = followers.of(entity)) {
+            chain.marker("PathFollower", kPathFollowerDomain);
+            chain.u64("PathFollower.spline", follower->spline.id);
+            chain.f32("PathFollower.speed", follower->speed);
+            chain.u8("PathFollower.mode", static_cast<unsigned char>(follower->mode));
+            chain.u8("PathFollower.facing", static_cast<unsigned char>(follower->facing));
+            chain.f32("PathFollower.distance", follower->distance);
+            chain.u8("PathFollower.flags", static_cast<uint8_t>((follower->backwards ? 1u : 0u) | (follower->finished ? 2u : 0u)));
+            chain.u64("PathFollower.routeCount", follower->route.size());
+            for (const glm::vec3& point : follower->route) chain.vec3("PathFollower.route", point);
+        }
+
+        // A 3D CAMERA RIG (HU18, core/CameraRig3D.hpp): only for an entity that has the component, so a world without one hashes as it always did. What a tick leaves behind and
+        // the next reads, what selects the winner, and what it looks at; the authored geometry is not folded, as a platform's waypoints are not: it shows in the pose.
+        if (const auto* rig = cameraRigs.of(entity)) {
+            const CameraRigState& s = rig->state;
+            chain.marker("CameraRig3D", kCameraRig3DDomain);
+            chain.u8("CameraRig3D.mode", static_cast<uint8_t>(rig->mode));
+            chain.u64("CameraRig3D.priority", static_cast<uint64_t>(static_cast<int64_t>(rig->priority)));
+            chain.u64("CameraRig3D.camera", rig->camera.id);
+            chain.u64("CameraRig3D.target", rig->target.id);
+            chain.u64("CameraRig3D.rail", rig->rail.id);
+            chain.u8("CameraRig3D.flags", static_cast<uint8_t>((s.live ? 1u : 0u) | (s.initialised ? 2u : 0u) | (s.anglesSet ? 4u : 0u)));
+            chain.u64("CameraRig3D.blendTick", s.blendTick);
+            chain.u64("CameraRig3D.blendTicks", s.blendTicks);
+            for (const CameraRigPose* pose : {&s.blendFrom, &s.pose}) {
+                chain.vec3("CameraRig3D.pose.position", pose->position);
+                chain.f32("CameraRig3D.pose.yaw", pose->yaw);
+                chain.f32("CameraRig3D.pose.pitch", pose->pitch);
+                chain.f32("CameraRig3D.pose.fov", pose->fov);
+                chain.f32("CameraRig3D.pose.orthoHeight", pose->orthoHeight);
+            }
+            chain.vec3("CameraRig3D.pivot", s.pivot);
+            chain.vec3("CameraRig3D.pivotVelocity", s.pivotVelocity);
+            chain.f32("CameraRig3D.yaw", s.yaw);
+            chain.f32("CameraRig3D.pitch", s.pitch);
+            chain.f32("CameraRig3D.distance", s.distance);
+            chain.f32("CameraRig3D.boom", s.boom);
+            chain.f32("CameraRig3D.railDistance", s.railDistance);
+            chain.f32("CameraRig3D.trauma", s.trauma);
+            if (s.blendTick < s.blendTicks) chain.f32("CameraRig3D.blendTurn", s.blendTurn);
+        }
+        if (const auto* rigged = riggedCameras.of(entity)) {
+            chain.marker("RiggedCamera", kRiggedCameraDomain);
+            chain.f32("RiggedCamera.fov", rigged->fov);
+            chain.f32("RiggedCamera.orthoHeight", rigged->orthoHeight);
+            chain.u64("RiggedCamera.aimAngles", rigged->aimAngles ? 1u : 0u);
+            if (rigged->cutNext) chain.u64("RiggedCamera.cutNext", 1u);
         }
 
         // Addition, so the order entities are visited in cannot change the

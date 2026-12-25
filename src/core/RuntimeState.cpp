@@ -12,6 +12,8 @@
 
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/CameraRig3D.hpp"
+#include "core/CameraRig3DSystem.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
@@ -32,6 +34,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/SplineComponents.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
@@ -352,6 +355,13 @@ struct Rig {
     float trauma{0.0f};
 };
 
+// A camera a 3D rig drives (HU18): its component, and the lens the camera itself had.
+struct Lens {
+    RiggedCameraComponent component;
+    float fov{45.0f};
+    float orthoHeight{10.0f};
+};
+
 struct Script {
     float elapsed{0.0f};
     float clockOrigin{0.0f};
@@ -385,6 +395,8 @@ struct Block {
     Records<Recoil> recoils;
     Records<SimAnimator> simAnimators;
     Records<Rig> rigs;
+    Records<CameraRigState> rigs3d;
+    Records<Lens> riggedCameras;
     Records<Script> scripts;
     Records<Joint> joints;
     Records<InterpolatedTransformComponent> interpolated;
@@ -505,6 +517,10 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(SkinnedMeshComponent, "SkinnedMesh", Carry::Presentation, "the pose a skinned mesh is drawn in, made on the frame clock"),
         SS_STORAGE(Light2DShadowsComponent, "Light2DShadows", Carry::Presentation, "a game sets it every frame and nothing saves it"),
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
+        SS_STORAGE(SplineComponent, "Spline", Carry::Scene, ""),
+        SS_STORAGE(PathFollowerComponent, "PathFollower", Carry::Scene, ""),
+        SS_STORAGE(CameraRig3DComponent, "CameraRig3D", Carry::Scene, ""),
+        SS_STORAGE(RiggedCameraComponent, "RiggedCamera", Carry::Block, ""),
     };
     return rules;
 }
@@ -566,6 +582,24 @@ bool finiteWorld(const entt::registry& registry, std::string& why) {
     for (auto [entity, recoil] : registry.view<const RecoilComponent>().each()) {
         if (!std::isfinite(recoil.pitch) || !std::isfinite(recoil.yaw) || !std::isfinite(recoil.pitchVelocity) || !std::isfinite(recoil.yawVelocity)) return bad(entity, "the recoil");
     }
+    for (auto [entity, rig] : registry.view<const CameraRig3DComponent>().each()) {
+        const CameraRigState& s = rig.state;
+        const auto pose = [&](const CameraRigPose& p) {
+            return finite(p.position) && std::isfinite(p.yaw) && std::isfinite(p.pitch) && std::isfinite(p.fov) && std::isfinite(p.orthoHeight);
+        };
+        if (!pose(s.blendFrom) || !pose(s.pose) || !finite(s.pivot) || !finite(s.pivotVelocity) || !std::isfinite(s.yaw) || !std::isfinite(s.pitch) || !std::isfinite(s.distance) ||
+            !std::isfinite(s.boom) || !std::isfinite(s.railDistance) || !std::isfinite(s.trauma) || !std::isfinite(s.blendTurn)) {
+            return bad(entity, "the camera rig");
+        }
+    }
+    for (auto [entity, camera] : registry.view<const RiggedCameraComponent>().each()) {
+        if (!std::isfinite(camera.fov) || !std::isfinite(camera.orthoHeight) || !std::isfinite(camera.drivenFov) || !std::isfinite(camera.drivenOrthoHeight)) {
+            return bad(entity, "the rigged camera");
+        }
+        if (const auto* component = registry.try_get<CameraComponent>(entity); component != nullptr && (!std::isfinite(component->fov) || !std::isfinite(component->orthoHeight))) {
+            return bad(entity, "the rigged camera");
+        }
+    }
     for (auto [entity, script] : registry.view<const ScriptComponent>().each()) {
         for (const auto& [name, value] : script.parameters) {
             if (!std::isfinite(value)) return bad(entity, "a script parameter");
@@ -576,6 +610,19 @@ bool finiteWorld(const entt::registry& registry, std::string& why) {
 
 // The lists the snapshot writes whole and the reader cuts short: a checkpoint of one would not come back as the world it was taken from.
 bool readerKeepsWorld(const entt::registry& registry, std::string& why) {
+    for (auto [entity, spline] : registry.view<const SplineComponent>().each()) {
+        if (spline.points.size() > kMaxSplinePoints) {
+            why = "the spline of entity " + std::to_string(number(entity)) + " has " + std::to_string(spline.points.size()) + " points and a restore keeps the first " + std::to_string(kMaxSplinePoints);
+            return false;
+        }
+    }
+    for (auto [entity, follower] : registry.view<const PathFollowerComponent>().each()) {
+        if (follower.route.size() > kMaxSplinePoints) {
+            why = "the route of entity " + std::to_string(number(entity)) + " has " + std::to_string(follower.route.size()) + " points and a restore keeps the first " +
+                  std::to_string(kMaxSplinePoints);
+            return false;
+        }
+    }
     for (auto [entity, platform] : registry.view<const MovingPlatformComponent>().each()) {
         if (platform.waypoints.size() > ComponentCodec::kMaxPlatformWaypoints) {
             why = "the moving platform of entity " + std::to_string(number(entity)) + " has " + std::to_string(platform.waypoints.size()) + " waypoints and a restore keeps the first " +
@@ -760,6 +807,60 @@ void writeComponents(const entt::registry& registry, Out& out) {
         out.close();
     }
     out.end();
+
+    // Written only when there is a 3D camera rig (HU18), as the projectiles are, so that a checkpoint of a world with none is byte for byte what it was before there were any.
+    if (const auto view = registry.view<const CameraRig3DComponent>(); view.size() != 0) {
+        out.begin("Rigs3D");
+        for (auto [e, rig] : view.each()) {
+            const CameraRigState& s = rig.state;
+            out.where = "a camera rig";
+            out.open();
+            out.entity(e);
+            out.boolean(s.live);
+            out.boolean(s.initialised);
+            out.boolean(s.anglesSet);
+            out.integer(s.blendTick);
+            out.integer(s.blendTicks);
+            for (const CameraRigPose* pose : {&s.blendFrom, &s.pose}) {
+                out.v3(pose->position);
+                out.f(pose->yaw);
+                out.f(pose->pitch);
+                out.f(pose->fov);
+                out.f(pose->orthoHeight);
+            }
+            out.v3(s.pivot);
+            out.v3(s.pivotVelocity);
+            out.f(s.yaw);
+            out.f(s.pitch);
+            out.f(s.distance);
+            out.f(s.boom);
+            out.f(s.railDistance);
+            out.f(s.trauma);
+            out.f(s.blendTurn);
+            out.close();
+        }
+        out.end();
+    }
+    if (const auto view = registry.view<const RiggedCameraComponent>(); view.size() != 0) {
+        out.begin("RiggedCameras");
+        for (auto [e, camera] : view.each()) {
+            out.where = "a rigged camera";
+            out.open();
+            out.entity(e);
+            out.f(camera.fov);
+            out.f(camera.orthoHeight);
+            out.boolean(camera.aimAngles);
+            out.f(camera.drivenFov);
+            out.f(camera.drivenOrthoHeight);
+            out.boolean(camera.cutNext);
+            // What the camera itself has now: the scene text writes the authored lens (ComponentCodec), and a released rig no longer writes the driven one.
+            const auto* component = registry.try_get<CameraComponent>(e);
+            out.f(component != nullptr ? component->fov : camera.fov);
+            out.f(component != nullptr ? component->orthoHeight : camera.orthoHeight);
+            out.close();
+        }
+        out.end();
+    }
 
     out.begin("Scripts");
     for (auto [e, script] : registry.view<const ScriptComponent>().each()) {
@@ -1267,6 +1368,47 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                     r.trauma = in.f();
                     out.rigs.emplace_back(e, r);
                 }) &&
+           (!block.Has("Rigs3D") ||
+            each("Rigs3D",
+                 [&](In& in, entt::entity e) {
+                     CameraRigState s;
+                     s.live = in.boolean();
+                     s.initialised = in.boolean();
+                     s.anglesSet = in.boolean();
+                     s.blendTick = in.u32();
+                     s.blendTicks = in.u32();
+                     for (CameraRigPose* pose : {&s.blendFrom, &s.pose}) {
+                         pose->position = in.v3();
+                         pose->yaw = in.f();
+                         pose->pitch = in.f();
+                         pose->fov = in.f();
+                         pose->orthoHeight = in.f();
+                     }
+                     s.pivot = in.v3();
+                     s.pivotVelocity = in.v3();
+                     s.yaw = in.f();
+                     s.pitch = in.f();
+                     s.distance = in.f();
+                     s.boom = in.f();
+                     s.railDistance = in.f();
+                     s.trauma = in.f();
+                     s.blendTurn = in.f();
+                     out.rigs3d.emplace_back(e, s);
+                 })) &&
+           (!block.Has("RiggedCameras") ||
+            each("RiggedCameras",
+                 [&](In& in, entt::entity e) {
+                     Lens lens;
+                     lens.component.fov = in.f();
+                     lens.component.orthoHeight = in.f();
+                     lens.component.aimAngles = in.boolean();
+                     lens.component.drivenFov = in.f();
+                     lens.component.drivenOrthoHeight = in.f();
+                     lens.component.cutNext = in.boolean();
+                     lens.fov = in.f();
+                     lens.orthoHeight = in.f();
+                     out.riggedCameras.emplace_back(e, lens);
+                 })) &&
            each("Scripts",
                 [&](In& in, entt::entity e) {
                     Script s;
@@ -1712,6 +1854,18 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             rig->trauma = r.trauma;
         }
     }
+    for (const auto& [e, s] : block.rigs3d) {
+        if (auto* rig = registry.try_get<CameraRig3DComponent>(e)) rig->state = s;
+    }
+    for (const auto& [e, lens] : block.riggedCameras) {
+        if (auto* camera = registry.try_get<CameraComponent>(e)) {
+            registry.emplace_or_replace<RiggedCameraComponent>(e, lens.component);
+            camera->fov = lens.fov;
+            camera->orthoHeight = lens.orthoHeight;
+        }
+    }
+    // A camera a 3D rig drives (HU18): the codec rebuilt its basis with libm, the rig built it with DetMath. After the aim's, which builds the same from the same angles.
+    CameraRig3DSystem::RestoreCameras(registry);
     for (const auto& [e, s] : block.scripts) {
         if (auto* script = registry.try_get<ScriptComponent>(e)) {
             script->elapsed = s.elapsed;
