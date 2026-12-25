@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 #include "core/Activation.hpp"
@@ -16,7 +17,9 @@
 #include "core/EntityIds.hpp"
 #include "core/FlowFieldCache.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/Log.hpp"
 #include "core/NavSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpatialIndex.hpp"
 #include "core/Steering.hpp"
@@ -324,12 +327,36 @@ bool movable(const entt::registry& registry, entt::entity entity) {
     return true;
 }
 
+// A unit whose PathFollower has a path is the follower's (HU8, ARCHITECTURE.md 12d): it writes the position every tick, a finished or a still one too, so a move
+// made here would be undone on the next. An empty path is the test PathFollowerSystem::Update itself makes for a follower it does not move.
+bool followed(const entt::registry& registry, entt::entity entity) {
+    return registry.all_of<PathFollowerComponent>(entity) && !PathFollowerSystem::PathOf(registry, entity).Empty();
+}
+
+// Said for a unit with an order waiting on its follower: once per (entity, scene) and bounded, as the follower's own warning is.
+constexpr size_t kMaxFollowedWarned = 64;
+void warnFollowed(const entt::registry& registry, entt::entity entity) {
+    static std::unordered_set<uint64_t> warned;
+    const auto* scene = registry.ctx().find<SceneGeneration>();
+    const uint64_t generation = scene != nullptr ? (scene->value & 0xFFFFFFull) : 0ull;
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 32) | generation;
+    if (warned.count(key) != 0) return;
+    if (warned.size() >= kMaxFollowedWarned) warned.clear();
+    warned.insert(key);
+    SUPERSONIC_LOG_WARN("NavAgent") << "A unit with an order also has a PathFollowerComponent with a path, which moves it, so NavAgentSystem leaves it alone. "
+                                       "Remove the follower, or clear its route and spline, for the order to be carried out." << std::endl;
+}
+
 // The units of this tick, in stable-id order (EntityIds::Before).
 std::vector<entt::entity> gatherUnits(const entt::registry& registry) {
     std::vector<entt::entity> units;
     const bool anyInactive = Activation::Any(registry);
     for (auto [entity, agent, transform] : registry.view<const NavAgentComponent, const TransformComponent>().each()) {
         if ((anyInactive && !Activation::IsActive(registry, entity)) || !movable(registry, entity) || !finite(transform.position)) continue;
+        if (followed(registry, entity)) {
+            if (agent.state.status == Status::Moving) warnFollowed(registry, entity);
+            continue;
+        }
         units.push_back(entity);
     }
     std::sort(units.begin(), units.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });

@@ -21,6 +21,10 @@
 // wall, by the nearest cell open to its class from the margin (searched 16 cells each way). Units are moved in stable-id order, each reading
 // the start of the tick. A unit that is inactive, has a parent or has a dynamic rigid body is not moved.
 //
+// NOR IS ONE ITS PATH FOLLOWER MOVES (core/PathFollowerSystem.hpp): while the entity has a PathFollowerComponent with a path, finished or not, the
+// follower owns its place. The unit is left alone, its order and state untouched, and is not in the crowd; a warning says so once while an order
+// waits. When the follower is removed or has no path, the unit carries the order out from where it is.
+//
 // DETERMINISTIC (+ - * / sqrt and core/DetMath), and every rule is in seconds, so 20 Hz and 60 Hz behave alike.
 //
 // Nothing here does anything, and nothing is created, for a registry with no NavAgentComponent.

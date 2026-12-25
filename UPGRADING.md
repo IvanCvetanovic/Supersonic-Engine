@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A unit that a path follower moves is no longer moved by NavAgentSystem as well    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only an entity with both a `PathFollowerComponent` that has a path and a `NavAgentComponent`; no scene in the repository has one)
+Changed:    `NavAgentSystem::Update` leaves such a unit alone. Before, both systems wrote its position every tick: the unit left its path by one step of the agent's order, was put back on the next tick and left it again, and with a crowd it could be pushed off it too. Now the follower owns the unit while it has a path (a route, or a spline it names; a finished or a still follower too). The agent's orders are accepted and kept, its running state is not touched, it is not in the crowd (the others do not avoid it) and it does not count as arrived at a point; while an order waits, one warning is logged per unit and scene.
+Affects:    No game: neither has a `NavAgentComponent`.
+To do:      Nothing. For the agent to carry an order out, remove the `PathFollowerComponent` or clear its route and spline; the unit goes on from where it stands.
+Fallout:    No pinned value, golden or recording moves. A recording of a world with such a unit plays differently (it did not follow its path before).
+Migrator:   none.
+Switch:     none.
+Verified:   `test_navagent` (the new case fails 8 checks without the rule), `test_crowd`, `test_spline` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux); not run against either game.
+
 ### The HUD can read right to left: mirrored canvas, `--ui-direction` and the manifest's `UIDirection` (HU5)    the commits that carry this entry, 25 December 2026
 Level:      Data (a new optional `game.manifest` key `"UIDirection"`: `"ltr"`, `"rtl"` or `"language"`, written only when set), Compile (additive: `UICanvas::UIDirectionSettings`, `FlowOf`, `Mirrored`, `StackedLayout::mirrored`, `GameManifest::uiDirection`, `LaunchOptions::uiDirection`, `Locale::IsRightToLeft`)
 Changed:    A game may publish `UICanvas::UIDirectionSettings` in the registry context, or name the direction in its manifest or with `--ui-direction` (the flag wins; a packaged game keeps the project manifest's key). `RightToLeft`, or `FollowLanguage` with an Arabic, Hebrew, Persian or Urdu language, mirrors the screen-space HUD about the game rectangle's vertical middle for drawing and for clicks alike: anchors, offsets, stacks, panel fill, toggle box and caption, horizontal slider ends, screen-space shapes, and the meaning of left and right in focus navigation. World-space labels and shapes, pictures and typed field text are not mirrored. `PlayMode::Stop` puts the setting back as it found it.
