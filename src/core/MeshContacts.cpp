@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace Supersonic::MeshCollision {
 
@@ -147,13 +148,20 @@ void Collector::sphereOn(const Placed& placed, const WorldTriangle& triangle, co
     m_candidates.push_back(candidate);
 }
 
+bool Collector::skipped(uint32_t triangle) const {
+    for (int i = 0; i < m_skipCount; ++i) {
+        if (m_skip[i] == triangle) return true;
+    }
+    return false;
+}
+
 void Collector::Sphere(const Placed& placed, const glm::vec3& centre, float radius, float margin, uint64_t* visits, uint64_t* tests) {
     const glm::vec3 reach(radius + margin);
     Candidates(placed, centre - reach, centre + reach, m_triangles, visits);
     WorldTriangle triangle;
     for (const uint32_t index : m_triangles) {
         if (tests) ++*tests;
-        if (Triangle(placed, index, triangle)) sphereOn(placed, triangle, centre, radius, margin);
+        if (!skipped(index) && Triangle(placed, index, triangle)) sphereOn(placed, triangle, centre, radius, margin);
     }
 }
 
@@ -166,7 +174,7 @@ void Collector::Capsule(const Placed& placed, const glm::vec3& a, const glm::vec
     WorldTriangle triangle;
     for (const uint32_t index : m_triangles) {
         if (tests) ++*tests;
-        if (!Triangle(placed, index, triangle)) continue;
+        if (skipped(index) || !Triangle(placed, index, triangle)) continue;
         sphereOn(placed, triangle, a, radius, margin);
         if (!(length2 > 1e-12f)) continue;
         sphereOn(placed, triangle, b, radius, margin);
@@ -314,7 +322,7 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
     WorldTriangle triangle;
     for (const uint32_t index : m_triangles) {
         if (tests) ++*tests;
-        if (!Triangle(placed, index, triangle)) continue;
+        if (skipped(index) || !Triangle(placed, index, triangle)) continue;
 
         const float centreHeight = glm::dot(hull.centre - triangle.p[0], triangle.normal);
         if (!placed.doubleSided && centreHeight < 0.0f) continue;
@@ -552,6 +560,292 @@ Manifold Collector::Reduce() const {
     std::sort(chosen.begin(), chosen.end());
     for (const size_t n : chosen) manifold.points[static_cast<size_t>(manifold.count++)] = m_candidates[unique[n]].contact;
     return manifold;
+}
+
+SegmentClosest SegmentToTriangle(const glm::vec3& a, const glm::vec3& b, const WorldTriangle& triangle) {
+    const float heightA = glm::dot(a - triangle.p[0], triangle.normal);
+    const float heightB = glm::dot(b - triangle.p[0], triangle.normal);
+    if ((heightA < 0.0f) != (heightB < 0.0f)) {
+        const glm::vec3 crossing = a + (b - a) * (heightA / (heightA - heightB));
+        const Closest through = ClosestOnTriangle(triangle, crossing);
+        if (through.feature == 0) return SegmentClosest{crossing, Closest{crossing, 0}, 0.0f};
+    }
+
+    SegmentClosest best;
+    float bestSquared = 0.0f;
+    const auto offer = [&](const glm::vec3& onSegment) {
+        const Closest closest = ClosestOnTriangle(triangle, onSegment);
+        const float squared = dot2(onSegment - closest.point);
+        if (bestSquared <= 0.0f || squared < bestSquared) {
+            best.onSegment = onSegment;
+            best.onTriangle = closest;
+            bestSquared = squared > 0.0f ? squared : std::numeric_limits<float>::min();
+            best.distance = std::sqrt(squared);
+        }
+    };
+    offer(a);
+    if (dot2(b - a) > 1e-12f) {
+        offer(b);
+        for (int k = 0; k < 3; ++k) {
+            glm::vec3 onSegment(0.0f);
+            glm::vec3 onEdge(0.0f);
+            CollisionSAT::ClosestPointsBetweenSegments(a, b, triangle.p[static_cast<size_t>(k)], triangle.p[static_cast<size_t>((k + 1) % 3)], onSegment, onEdge);
+            offer(onSegment);
+        }
+    }
+    return best;
+}
+
+void BoxTriangleGap(const CollisionSAT::Obb& box, const WorldTriangle& triangle, glm::vec3& normal, float& gap) {
+    bool first = true;
+    const auto axis = [&](glm::vec3 direction, float bias) {
+        const float length2 = dot2(direction);
+        if (!(length2 > 1e-12f)) return;
+        direction /= std::sqrt(length2);
+        const float centre = glm::dot(direction, box.centre);
+        float reach = 0.0f;
+        for (int k = 0; k < 3; ++k) reach += std::fabs(glm::dot(direction, box.axes[k])) * box.halfExtent[k];
+        const float d0 = glm::dot(direction, triangle.p[0]);
+        const float d1 = glm::dot(direction, triangle.p[1]);
+        const float d2 = glm::dot(direction, triangle.p[2]);
+        const float above = std::min(d0, std::min(d1, d2)) - (centre + reach);
+        const float under = (centre - reach) - std::max(d0, std::max(d1, d2));
+        const float separation = std::max(above, under);
+        if (first || separation > gap + bias) {
+            gap = separation;
+            normal = above >= under ? direction : -direction;
+            first = false;
+        }
+    };
+    // The triangle's own normal first, and another axis only where it is clearly wider, so a box set on a face is told the face.
+    axis(triangle.normal, 0.0f);
+    for (int k = 0; k < 3; ++k) axis(box.axes[k], 1e-5f);
+    for (int k = 0; k < 3; ++k) {
+        const glm::vec3 edge = triangle.p[static_cast<size_t>((k + 1) % 3)] - triangle.p[static_cast<size_t>(k)];
+        for (int i = 0; i < 3; ++i) axis(glm::cross(box.axes[i], edge), 1e-5f);
+    }
+}
+
+namespace {
+
+// Woop, Benthin and Wald's watertight ray and triangle, either face: the edge functions of two triangles on a shared edge are exact negations,
+// so a ray cannot pass between them. (No fused multiply-add: the build sets -ffp-contract=off.)
+bool rayTriangle(const glm::vec3& origin, const glm::vec3& direction, const WorldTriangle& triangle, float maxT, float& t) {
+    int kz = 0;
+    if (std::fabs(direction.y) > std::fabs(direction[kz])) kz = 1;
+    if (std::fabs(direction.z) > std::fabs(direction[kz])) kz = 2;
+    if (direction[kz] == 0.0f) return false;
+    int kx = (kz + 1) % 3;
+    int ky = (kx + 1) % 3;
+    if (direction[kz] < 0.0f) std::swap(kx, ky);
+    const float sx = direction[kx] / direction[kz];
+    const float sy = direction[ky] / direction[kz];
+    const float sz = 1.0f / direction[kz];
+    const glm::vec3 a = triangle.p[0] - origin;
+    const glm::vec3 b = triangle.p[1] - origin;
+    const glm::vec3 c = triangle.p[2] - origin;
+    const float ax = a[kx] - sx * a[kz], ay = a[ky] - sy * a[kz];
+    const float bx = b[kx] - sx * b[kz], by = b[ky] - sy * b[kz];
+    const float cx = c[kx] - sx * c[kz], cy = c[ky] - sy * c[kz];
+    float u = cx * by - cy * bx;
+    float v = ax * cy - ay * cx;
+    float w = bx * ay - by * ax;
+    if (u == 0.0f || v == 0.0f || w == 0.0f) {
+        u = static_cast<float>(static_cast<double>(cx) * by - static_cast<double>(cy) * bx);
+        v = static_cast<float>(static_cast<double>(ax) * cy - static_cast<double>(ay) * cx);
+        w = static_cast<float>(static_cast<double>(bx) * ay - static_cast<double>(by) * ax);
+    }
+    if ((u < 0.0f || v < 0.0f || w < 0.0f) && (u > 0.0f || v > 0.0f || w > 0.0f)) return false;
+    const float det = u + v + w;
+    if (det == 0.0f) return false;
+    t = (u * (sz * a[kz]) + v * (sz * b[kz]) + w * (sz * c[kz])) / det;
+    return t >= 0.0f && t <= maxT;
+}
+
+struct RoundPose {
+    glm::vec3 a{0.0f};
+    glm::vec3 b{0.0f};
+    float radius{0.0f};
+    const WorldTriangle* triangle{nullptr};
+    glm::vec3 faceTowardShape{0.0f};
+};
+
+ShapeSweep::OraclePose roundPose(void* user, const glm::vec3& delta, float margin) {
+    const RoundPose& shape = *static_cast<const RoundPose*>(user);
+    const SegmentClosest closest = SegmentToTriangle(shape.a + delta, shape.b + delta, *shape.triangle);
+    ShapeSweep::OraclePose pose;
+    pose.gap = closest.distance - shape.radius;
+    pose.normal = closest.distance > 1e-6f ? (closest.onTriangle.point - closest.onSegment) / closest.distance : -shape.faceTowardShape;
+    pose.found = pose.gap <= margin;
+    return pose;
+}
+
+struct BoxPose {
+    CollisionSAT::Obb box;
+    const WorldTriangle* triangle{nullptr};
+};
+
+ShapeSweep::OraclePose boxPose(void* user, const glm::vec3& delta, float margin) {
+    const BoxPose& shape = *static_cast<const BoxPose*>(user);
+    CollisionSAT::Obb box = shape.box;
+    box.centre += delta;
+    ShapeSweep::OraclePose pose;
+    BoxTriangleGap(box, *shape.triangle, pose.normal, pose.gap);
+    pose.found = pose.gap <= margin;
+    return pose;
+}
+
+// The feature of a triangle that faces a box along `towardTriangle`: the corners nearest the box along it, three the face, two an edge.
+int supportFeature(const WorldTriangle& triangle, const glm::vec3& towardTriangle) {
+    std::array<float, 3> along{};
+    for (size_t k = 0; k < 3; ++k) along[k] = glm::dot(triangle.p[k], towardTriangle);
+    const float nearest = std::min(along[0], std::min(along[1], along[2]));
+    std::array<bool, 3> facing{};
+    int count = 0;
+    for (size_t k = 0; k < 3; ++k) {
+        facing[k] = along[k] <= nearest + 1e-3f;
+        count += facing[k] ? 1 : 0;
+    }
+    if (count == 3) return 0;
+    if (count == 2) {
+        for (int k = 0; k < 3; ++k) {
+            if (facing[static_cast<size_t>(k)] && facing[static_cast<size_t>((k + 1) % 3)]) return 1 + k;
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        if (facing[static_cast<size_t>(k)]) return 4 + k;
+    }
+    return 0;
+}
+
+struct SweepCandidate {
+    ShapeSweep::Result result;
+    uint32_t triangle{0};
+    bool welded{false};
+    int feature{0};
+    std::array<uint32_t, 3> neighbour{};
+    std::array<uint32_t, 3> vertex{};
+};
+
+} // namespace
+
+bool Ray(const Placed& placed, const glm::vec3& origin, const glm::vec3& ray, float maxDistance, float& distance, glm::vec3& normal, uint32_t& triangle,
+         uint64_t* visits, uint64_t* tests) {
+    // The tree is walked in the mesh's own space, where the same parameter is the same distance; the triangles are tested in the world.
+    const glm::vec3 localOrigin = glm::vec3(placed.inverse * glm::vec4(origin, 1.0f));
+    const glm::vec3 localRay = glm::mat3(placed.inverse) * ray;
+    float best = maxDistance;
+    uint32_t found = TriangleMesh::kNoTriangle;
+    WorldTriangle candidate;
+    placed.mesh->AlongRay(
+        localOrigin, localRay, best,
+        [&](uint32_t index) {
+            if (tests) ++*tests;
+            if (!Triangle(placed, index, candidate)) return;
+            float at = 0.0f;
+            if (!rayTriangle(origin, ray, candidate, best, at)) return;
+            if (found != TriangleMesh::kNoTriangle && !(at < best || index < found)) return;
+            best = at;
+            found = index;
+            normal = glm::dot(candidate.normal, ray) > 0.0f ? -candidate.normal : candidate.normal;
+        },
+        visits);
+    if (found == TriangleMesh::kNoTriangle) return false;
+    distance = best;
+    triangle = found;
+    return true;
+}
+
+ShapeSweep::Result Sweep(const Placed& placed, const ShapeSweep::Caster& caster, const glm::vec3& motion, float tolerance, uint32_t& triangle,
+                         const uint32_t* skip, int skipCount, uint64_t* visits, uint64_t* tests) {
+    ShapeSweep::Result nearest;
+    const float length = glm::length(motion);
+    if (!(length > 0.0f)) return nearest;
+
+    glm::vec3 low(0.0f);
+    glm::vec3 high(0.0f);
+    glm::vec3 middle(0.0f);
+    if (caster.box) {
+        glm::vec3 reach(0.0f);
+        for (int k = 0; k < 3; ++k) reach += glm::abs(caster.obb.axes[k]) * caster.obb.halfExtent[k];
+        low = caster.obb.centre - reach;
+        high = caster.obb.centre + reach;
+        middle = caster.obb.centre;
+    } else {
+        low = glm::min(caster.endA, caster.endB) - glm::vec3(caster.radius);
+        high = glm::max(caster.endA, caster.endB) + glm::vec3(caster.radius);
+        middle = (caster.endA + caster.endB) * 0.5f;
+    }
+    const glm::vec3 grow(tolerance);
+    std::vector<uint32_t> triangles;
+    Candidates(placed, glm::min(low, low + motion) - grow, glm::max(high, high + motion) + grow, triangles, visits);
+
+    std::vector<SweepCandidate> hits;
+    WorldTriangle candidate;
+    for (const uint32_t index : triangles) {
+        if (tests) ++*tests;
+        if (std::find(skip, skip + skipCount, index) != skip + skipCount) continue;
+        if (!Triangle(placed, index, candidate)) continue;
+        const float startHeight = glm::dot(middle - candidate.p[0], candidate.normal);
+        if (!placed.doubleSided && startHeight < 0.0f) continue;
+
+        SweepCandidate hit;
+        if (caster.box) {
+            BoxPose shape{caster.obb, &candidate};
+            hit.result = ShapeSweep::SweepOracle(caster, motion, &boxPose, &shape, tolerance);
+        } else {
+            RoundPose shape{caster.endA, caster.endB, caster.radius, &candidate, startHeight >= 0.0f ? candidate.normal : -candidate.normal};
+            hit.result = ShapeSweep::SweepOracle(caster, motion, &roundPose, &shape, tolerance);
+        }
+        if (!hit.result.hit) continue;
+
+        // Which feature of the triangle is touched, where it touches.
+        const glm::vec3 delta = motion * hit.result.t;
+        const bool front = glm::dot(middle + delta - candidate.p[0], candidate.normal) >= 0.0f;
+        if (caster.box) {
+            hit.feature = supportFeature(candidate, -hit.result.normal);
+        } else {
+            hit.feature = SegmentToTriangle(caster.endA + delta, caster.endB + delta, candidate).onTriangle.feature;
+        }
+        if (placed.filterSeams && hit.feature != 0 && !ActiveFeature(candidate, hit.feature, front)) {
+            const glm::vec3 face = front ? candidate.normal : -candidate.normal;
+            if (glm::dot(motion, face) >= -ShapeSweep::kGrazingCos * length) continue;
+            hit.welded = true;
+            hit.result.normal = face;
+            hit.result.point = ShapeSweep::ContactPoint(caster, delta, face, hit.result.gap, tolerance);
+        }
+        hit.triangle = index;
+        hit.neighbour = candidate.neighbour;
+        hit.vertex = candidate.vertex;
+        hits.push_back(hit);
+    }
+
+    // A welded hit is left to a neighbour that shares its edge or corner and is met as soon.
+    const float slack = 2.0f * tolerance / length;
+    const SweepCandidate* best = nullptr;
+    for (const SweepCandidate& hit : hits) {
+        if (hit.welded) {
+            bool covered = false;
+            for (const SweepCandidate& other : hits) {
+                if (other.welded || &other == &hit || other.result.t > hit.result.t + slack) continue;
+                if (hit.feature <= 3) {
+                    covered = other.triangle == hit.neighbour[static_cast<size_t>(hit.feature - 1)];
+                } else {
+                    const uint32_t corner = hit.vertex[static_cast<size_t>(hit.feature - 4)];
+                    covered = other.vertex[0] == corner || other.vertex[1] == corner || other.vertex[2] == corner;
+                }
+                if (covered) break;
+            }
+            if (covered) continue;
+        }
+        // Ascending index, and only a strictly sooner one replaces it.
+        if (best == nullptr || hit.result.t < best->result.t) best = &hit;
+    }
+    if (best != nullptr) {
+        nearest = best->result;
+        triangle = best->triangle;
+    }
+    return nearest;
 }
 
 } // namespace Supersonic::MeshCollision

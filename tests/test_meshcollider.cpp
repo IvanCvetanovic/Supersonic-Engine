@@ -2,6 +2,7 @@
 // queries. Most of it against brute-force oracles over random triangle soups, every one with a control that must disagree.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -18,7 +19,9 @@
 #include "core/MeshContacts.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/CharacterController.hpp"
 #include "core/Components.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneSerializer.hpp"
@@ -1256,6 +1259,531 @@ void testASecondRunIsTheSameBytes() {
     CHECK(run() == run());
 }
 
+// ---- The queries --------------------------------------------------------------------------------------------------------------
+
+// The oracles below are in doubles and this suite's own: a closest point of a triangle (Ericson, Real-Time Collision Detection 5.1.5), and the distances
+// built on it.
+using Tri = std::array<glm::dvec3, 3>;
+
+glm::dvec3 nearestOnTri(const glm::dvec3& p, const Tri& t) {
+    const glm::dvec3 ab = t[1] - t[0], ac = t[2] - t[0], ap = p - t[0];
+    const double d1 = glm::dot(ab, ap), d2 = glm::dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) return t[0];
+    const glm::dvec3 bp = p - t[1];
+    const double d3 = glm::dot(ab, bp), d4 = glm::dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) return t[1];
+    const double vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) return t[0] + ab * (d1 / (d1 - d3));
+    const glm::dvec3 cp = p - t[2];
+    const double d5 = glm::dot(ab, cp), d6 = glm::dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) return t[2];
+    const double vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) return t[0] + ac * (d2 / (d2 - d6));
+    const double va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) return t[1] + (t[2] - t[1]) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    const double denom = 1.0 / (va + vb + vc);
+    return t[0] + ab * (vb * denom) + ac * (vc * denom);
+}
+
+double pointDistance(const glm::dvec3& p, const Tri& t) { return glm::length(p - nearestOnTri(p, t)); }
+
+double segmentsApart(const glm::dvec3& p0, const glm::dvec3& p1, const glm::dvec3& q0, const glm::dvec3& q1) {
+    const glm::dvec3 d1 = p1 - p0, d2 = q1 - q0, r = p0 - q0;
+    const double a = glm::dot(d1, d1), e = glm::dot(d2, d2), f = glm::dot(d2, r);
+    double s = 0.0, u = 0.0;
+    const double c = glm::dot(d1, r), b = glm::dot(d1, d2);
+    const double denom = a * e - b * b;
+    if (denom > 1e-18) s = glm::clamp((b * f - c * e) / denom, 0.0, 1.0);
+    u = e > 0.0 ? (b * s + f) / e : 0.0;
+    if (u < 0.0) {
+        u = 0.0;
+        s = a > 0.0 ? glm::clamp(-c / a, 0.0, 1.0) : 0.0;
+    } else if (u > 1.0) {
+        u = 1.0;
+        s = a > 0.0 ? glm::clamp((b - c) / a, 0.0, 1.0) : 0.0;
+    }
+    return glm::length((p0 + d1 * s) - (q0 + d2 * u));
+}
+
+double segmentToTri(const glm::dvec3& a, const glm::dvec3& b, const Tri& t) {
+    const glm::dvec3 n = glm::cross(t[1] - t[0], t[2] - t[0]);
+    const double ha = glm::dot(a - t[0], n), hb = glm::dot(b - t[0], n);
+    if ((ha < 0.0) != (hb < 0.0)) {
+        const glm::dvec3 x = a + (b - a) * (ha / (ha - hb));
+        if (glm::length(x - nearestOnTri(x, t)) < 1e-12) return 0.0;
+    }
+    double best = std::min(pointDistance(a, t), pointDistance(b, t));
+    for (int k = 0; k < 3; ++k) best = std::min(best, segmentsApart(a, b, t[static_cast<size_t>(k)], t[static_cast<size_t>((k + 1) % 3)]));
+    return best;
+}
+
+double nearestOf(const std::vector<Tri>& tris, const glm::dvec3& a, const glm::dvec3& b) {
+    double best = 1e30;
+    for (const Tri& t : tris) best = std::min(best, segmentToTri(a, b, t));
+    return best;
+}
+
+TransformComponent placement(Lcg& rng, bool mirrored) {
+    TransformComponent transform;
+    transform.position = rng.point(1.5f);
+    transform.rotation = rng.point(3.1f);
+    transform.scale = glm::vec3(rng.range(0.7f, 1.6f), rng.range(0.7f, 1.6f), rng.range(0.7f, 1.6f));
+    if (mirrored) transform.scale.x = -transform.scale.x;
+    return transform;
+}
+
+// A registry with one mesh in it, and its triangles in the world.
+struct MeshScene {
+    entt::registry registry;
+    entt::entity mesh{entt::null};
+    std::vector<Tri> tris;
+
+    MeshScene(const Soup& soup, const std::string& name, const TransformComponent& transform, bool doubleSided) {
+        const std::string path = writeObj("hp11_q_" + name + ".obj", soup);
+        mesh = registry.create();
+        registry.emplace<TransformComponent>(mesh) = transform;
+        MeshColliderComponent& collider = registry.emplace<MeshColliderComponent>(mesh);
+        collider.sourcePath = path;
+        collider.doubleSided = doubleSided;
+        const glm::mat4 world = transform.getModelMatrix();
+        for (size_t i = 0; i + 2 < soup.indices.size(); i += 3) {
+            Tri t;
+            for (size_t k = 0; k < 3; ++k) t[k] = glm::dvec3(glm::vec3(world * glm::vec4(soup.positions[soup.indices[i + k]], 1.0f)));
+            tris.push_back(t);
+        }
+    }
+};
+
+// Moller-Trumbore in doubles, either face; false also when the answer is at an edge or a corner, where the boundary tests decide instead.
+bool clearRayHit(const glm::dvec3& o, const glm::dvec3& d, const Tri& t, double& out, bool& near) {
+    near = false;
+    const glm::dvec3 e1 = t[1] - t[0], e2 = t[2] - t[0], p = glm::cross(d, e2);
+    const double det = glm::dot(e1, p);
+    if (std::fabs(det) < 1e-12) return false;
+    const glm::dvec3 s = o - t[0], q = glm::cross(s, e1);
+    const double u = glm::dot(s, p) / det, v = glm::dot(d, q) / det, w = 1.0 - u - v;
+    out = glm::dot(e2, q) / det;
+    if (out < 0.0) return false;
+    if (std::min({u, v, w}) < -1e-4) return false;
+    near = std::min({u, v, w}) < 1e-4;
+    return true;
+}
+
+void testRaysAgreeWithEveryTriangle() {
+    Lcg rng{71u};
+    int hits = 0;
+    int misses = 0;
+    int controlDisagreements = 0;
+    for (int round = 0; round < 12; ++round) {
+        const Soup soup = randomSoup(rng, 60, 2.0f, 0.7f);
+        const TransformComponent transform = placement(rng, round % 3 == 0);
+        MeshScene scene(soup, "rays" + std::to_string(round), transform, false);
+        // The control: every tenth triangle missing, asked the same questions against the whole list.
+        Soup holed = soup;
+        holed.indices.clear();
+        for (size_t i = 0; i + 2 < soup.indices.size(); i += 3) {
+            if ((i / 3) % 4 != 0) holed.indices.insert(holed.indices.end(), soup.indices.begin() + static_cast<long>(i), soup.indices.begin() + static_cast<long>(i) + 3);
+        }
+        MeshScene broken(holed, "raysholed" + std::to_string(round), transform, false);
+        for (int ray = 0; ray < 150; ++ray) {
+            const glm::vec3 origin = rng.point(6.0f);
+            const glm::vec3 direction = glm::normalize(rng.point(2.0f) - origin);
+            const float range = 12.0f;
+            double best = 1e30;
+            double nearest = 1e30;   // of the ambiguous ones
+            glm::dvec3 normal(0.0);
+            for (const Tri& t : scene.tris) {
+                double at = 0.0;
+                bool near = false;
+                if (!clearRayHit(glm::dvec3(origin), glm::dvec3(direction), t, at, near) || at > range) continue;
+                if (near) {
+                    nearest = std::min(nearest, at);
+                } else if (at < best) {
+                    best = at;
+                    normal = glm::normalize(glm::cross(t[1] - t[0], t[2] - t[0]));
+                    if (glm::dot(normal, glm::dvec3(direction)) > 0.0) normal = -normal;
+                }
+            }
+            if (nearest <= best + 1e-4 && nearest < 1e29) continue;
+            const auto hit = PhysicsSystem::Raycast(scene.registry, origin, direction, range, QueryFilter{});
+            const auto holedHit = PhysicsSystem::Raycast(broken.registry, origin, direction, range, QueryFilter{});
+            if (best > range) {
+                ++misses;
+                CHECK(!hit.hit);
+                continue;
+            }
+            ++hits;
+            CHECK(hit.hit && hit.entity == scene.mesh);
+            if (!hit.hit) continue;
+            CHECK_MSG(std::fabs(hit.distance - best) < 1e-4 * (1.0 + best), "distance " + std::to_string(hit.distance) + " for " + std::to_string(best));
+            CHECK_MSG(glm::dot(glm::dvec3(hit.normal), normal) > 0.999, "normal");
+            CHECK(!hit.startsInside);
+            if (!holedHit.hit || std::fabs(holedHit.distance - best) > 1e-3) ++controlDisagreements;
+        }
+    }
+    CHECK_MSG(hits > 200 && misses > 100, std::to_string(hits) + " hits, " + std::to_string(misses) + " misses");
+    CHECK_MSG(controlDisagreements > 20, "a mesh with holes agreed: " + std::to_string(controlDisagreements));
+}
+
+// Straight down on every inner vertex and edge of a turned and shifted grid: the ray goes through the seam, not between the two triangles.
+void testRaysDoNotSlipBetweenTriangles() {
+    const Soup soup = grid(8, 0.37f);
+    TransformComponent transform;
+    transform.position = glm::vec3(0.13f, -0.7f, 0.29f);
+    transform.rotation = glm::vec3(0.0f, 0.3f, 0.0f);
+    transform.scale = glm::vec3(1.3f, 1.0f, 0.9f);
+    MeshScene scene(soup, "seamrays", transform, false);
+    const glm::mat4 world = transform.getModelMatrix();
+    int tried = 0;
+    const auto down = [&](const glm::vec3& local) {
+        const glm::vec3 target = glm::vec3(world * glm::vec4(local, 1.0f));
+        const auto hit = PhysicsSystem::Raycast(scene.registry, target + glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 10.0f, QueryFilter{});
+        ++tried;
+        CHECK_MSG(hit.hit && std::fabs(hit.distance - 2.0f) < 1e-4f && hit.normal.y > 0.999f,
+                  "slipped at " + std::to_string(local.x) + " " + std::to_string(local.z));
+    };
+    const float cell = 0.37f;
+    const float half = cell * 4.0f;
+    for (int z = 1; z < 8; ++z) {
+        for (int x = 1; x < 8; ++x) {
+            const glm::vec3 at(static_cast<float>(x) * cell - half, 0.0f, static_cast<float>(z) * cell - half);
+            down(at);                                                  // a vertex
+            down(at + glm::vec3(cell * 0.5f, 0.0f, 0.0f));             // an edge
+            down(at + glm::vec3(0.0f, 0.0f, cell * 0.5f));
+            down(at + glm::vec3(cell * 0.5f, 0.0f, cell * 0.5f));      // a diagonal
+        }
+    }
+    CHECK_EQ(tried, 196);
+}
+
+// The queries of before S3 had no mesh to be approximate about: under that switch a mesh is still its triangles, not their box.
+void testTheApproximateQueriesSeeTheTriangles() {
+    Soup one;
+    one.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 1}};
+    one.indices = {0, 1, 2};
+    MeshScene scene(one, "onetriangle", TransformComponent{}, true);
+    QueryFilter old;
+    old.approximateShapes = true;
+    // Down through the part of the triangle's box that the triangle is not in.
+    CHECK(!PhysicsSystem::Raycast(scene.registry, {0.9f, 3.0f, 0.9f}, {0.0f, -1.0f, 0.0f}, 10.0f, old).hit);
+    CHECK(PhysicsSystem::Raycast(scene.registry, {0.2f, 3.0f, 0.2f}, {0.0f, -1.0f, 0.0f}, 10.0f, old).hit);
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapSphere(scene.registry, {0.95f, 0.9f, 0.9f}, 0.2f, found, old);
+    CHECK(found.empty());
+    PhysicsSystem::OverlapSphere(scene.registry, {0.2f, 0.25f, 0.2f}, 0.2f, found, old);
+    CHECK_EQ(found.size(), static_cast<size_t>(1));
+    std::vector<PhysicsSystem::RayHit> all;
+    PhysicsSystem::RaycastAll(scene.registry, {0.2f, 3.0f, 0.2f}, {0.0f, -1.0f, 0.0f}, 10.0f, old, all);
+    CHECK_EQ(all.size(), static_cast<size_t>(1));
+}
+
+void testOverlapsAgreeWithEveryTriangle() {
+    Lcg rng{73u};
+    int inside[3] = {0, 0, 0};
+    int outside[3] = {0, 0, 0};
+    for (int round = 0; round < 10; ++round) {
+        const Soup soup = randomSoup(rng, 40, 1.5f, 0.6f);
+        MeshScene scene(soup, "overlap" + std::to_string(round), placement(rng, round % 3 == 0), true);
+        for (int i = 0; i < 80; ++i) {
+            const glm::vec3 centre = rng.point(2.5f);
+            const float radius = rng.range(0.1f, 0.6f);
+            const glm::vec3 axis = glm::normalize(rng.point(1.0f) + glm::vec3(1e-3f));
+            const int kind = i % 3;
+            std::vector<PhysicsSystem::OverlapHit> hits;
+            PhysicsShape probe;
+            bool expected = false;
+            double apart = 0.0;
+            if (kind == 2) {
+                const CollisionSAT::Obb box = obbAt(centre, glm::vec3(rng.range(0.1f, 0.6f), rng.range(0.1f, 0.6f), rng.range(0.1f, 0.6f)), randomRotation(rng));
+                CollisionSAT::Obb bigger = box;
+                CollisionSAT::Obb smaller = box;
+                bigger.halfExtent += glm::vec3(1e-3f);
+                smaller.halfExtent -= glm::vec3(1e-3f);
+                bool some = false;
+                bool sure = false;
+                for (const Tri& t : scene.tris) {
+                    some = some || boxMeetsTriangle(bigger, glm::vec3(t[0]), glm::vec3(t[1]), glm::vec3(t[2]));
+                    sure = sure || boxMeetsTriangle(smaller, glm::vec3(t[0]), glm::vec3(t[1]), glm::vec3(t[2]));
+                }
+                if (some != sure) continue;
+                expected = sure;
+                probe = PhysicsShape::MakeBox(box.centre, box.axes, box.halfExtent);
+            } else {
+                const float length = kind == 1 ? rng.range(0.2f, 1.2f) : 0.0f;
+                const glm::vec3 a = centre - axis * (length * 0.5f);
+                const glm::vec3 b = centre + axis * (length * 0.5f);
+                apart = nearestOf(scene.tris, glm::dvec3(a), glm::dvec3(b));
+                if (std::fabs(apart - radius) < 1e-3) continue;
+                expected = apart < radius;
+                if (kind == 0) {
+                    probe = PhysicsShape::MakeSphere(centre, radius);
+                } else {
+                    // The capsule's y axis along `axis`.
+                    const glm::vec3 side = glm::normalize(glm::cross(axis, std::fabs(axis.x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 0, 1)));
+                    probe = PhysicsShape::MakeCapsule(centre, glm::mat3(side, axis, glm::cross(side, axis)), radius, length + radius * 2.0f);
+                }
+            }
+            PhysicsSystem::OverlapShapeHits(scene.registry, probe, hits, QueryFilter{});
+            (expected ? inside : outside)[kind] += 1;
+            CHECK_MSG(hits.size() == (expected ? 1u : 0u), "kind " + std::to_string(kind) + " expected " + std::to_string(expected ? 1 : 0));
+            if (hits.size() != 1) continue;
+            CHECK(hits[0].entity == scene.mesh);
+            CHECK(hits[0].part < scene.tris.size());
+            CHECK_MSG(std::fabs(glm::length(hits[0].normal) - 1.0f) < 1e-3f, "unit normal");
+            if (kind == 0 && hits[0].part < scene.tris.size() && apart > 1e-3) {
+                const double deep = radius - pointDistance(glm::dvec3(centre), scene.tris[hits[0].part]);
+                CHECK_MSG(std::fabs(hits[0].depth - deep) < 1e-3, "depth " + std::to_string(hits[0].depth) + " for " + std::to_string(deep));
+                CHECK_MSG(std::fabs(hits[0].depth - (radius - apart)) < 1e-3, "not the deepest");
+                const glm::dvec3 away = glm::normalize(glm::dvec3(centre) - nearestOnTri(glm::dvec3(centre), scene.tris[hits[0].part]));
+                CHECK(glm::dot(glm::dvec3(hits[0].normal), away) > 0.99);
+            }
+        }
+    }
+    for (int kind = 0; kind < 3; ++kind) {
+        CHECK_MSG(inside[kind] > 20 && outside[kind] > 20, std::to_string(kind) + ": " + std::to_string(inside[kind]) + " in, " + std::to_string(outside[kind]) + " out");
+    }
+}
+
+// A mesh is a surface: no point is inside it, whatever it encloses.
+void testNoPointIsInsideAMesh() {
+    MeshScene scene(cube(1.0f, false), "hollow", TransformComponent{}, false);
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapPoint(scene.registry, {0.0f, 0.0f, 0.0f}, found, QueryFilter{});
+    CHECK(found.empty());
+    entt::registry solid;
+    const entt::entity box = solid.create();
+    solid.emplace<TransformComponent>(box);
+    solid.emplace<BoxColliderComponent>(box).size = glm::vec3(2.0f);
+    PhysicsSystem::OverlapPoint(solid, {0.0f, 0.0f, 0.0f}, found, QueryFilter{});
+    CHECK_EQ(found.size(), static_cast<size_t>(1));
+}
+
+void testQueriesRespectTheFilterAndTheSide() {
+    Field field;
+    const entt::entity floor = field.addMesh(grid(4, 1.0f), "filtered");
+    MeshColliderComponent& collider = field.registry.get<MeshColliderComponent>(floor);
+    collider.layer = 4u;
+    collider.isTrigger = true;
+    const glm::vec3 above(0.3f, 1.0f, 0.2f);
+    const glm::vec3 down(0.0f, -1.0f, 0.0f);
+    QueryFilter filter;
+    CHECK(!PhysicsSystem::Raycast(field.registry, above, down, 10.0f, filter).hit);   // triggers are not asked for
+    filter.includeTriggers = true;
+    CHECK(PhysicsSystem::Raycast(field.registry, above, down, 10.0f, filter).hit);
+    filter.layerMask = 1u;
+    CHECK(!PhysicsSystem::Raycast(field.registry, above, down, 10.0f, filter).hit);
+    filter.layerMask = 4u;
+    CHECK(PhysicsSystem::Raycast(field.registry, above, down, 10.0f, filter).hit);
+    filter.ignore = floor;
+    CHECK(!PhysicsSystem::Raycast(field.registry, above, down, 10.0f, filter).hit);
+
+    // One-sided: a ray hits either face (as it does terrain); a shape from behind is not stopped and not overlapped.
+    collider.isTrigger = false;
+    const auto below = PhysicsSystem::Raycast(field.registry, {0.3f, -1.0f, 0.2f}, {0.0f, 1.0f, 0.0f}, 10.0f, QueryFilter{});
+    CHECK(below.hit && below.normal.y < -0.999f);
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(field.registry, PhysicsShape::MakeSphere({0.3f, -0.1f, 0.2f}, 0.3f), found, QueryFilter{});
+    CHECK(found.empty());
+    PhysicsSystem::OverlapShape(field.registry, PhysicsShape::MakeSphere({0.3f, 0.1f, 0.2f}, 0.3f), found, QueryFilter{});
+    CHECK_EQ(found.size(), static_cast<size_t>(1));
+    const PhysicsShape ball = PhysicsShape::MakeSphere({0.3f, -1.0f, 0.2f}, 0.3f);
+    CHECK(!PhysicsSystem::ShapeCast(field.registry, ball, {0.0f, 2.0f, 0.0f}, QueryFilter{}).hit);
+    collider.doubleSided = true;
+    const ShapeCastHit hit = PhysicsSystem::ShapeCast(field.registry, ball, {0.0f, 2.0f, 0.0f}, QueryFilter{});
+    CHECK_MSG(hit.hit && std::fabs(hit.distance - 0.7f) < 1e-3f && hit.normal.y < -0.999f, "from below " + std::to_string(hit.distance));
+    CHECK(PhysicsSystem::IsGrounded(field.registry, {0.3f, 0.05f, 0.2f}, 0.1f));
+    CHECK(!PhysicsSystem::IsGrounded(field.registry, {0.3f, 0.2f, 0.2f}, 0.1f));
+}
+
+// Each cast against every triangle, sampled along the motion: at the answer the shape touches, and before it it did not.
+void testCastsAgreeWithSteppedSweeps() {
+    Lcg rng{79u};
+    int hits[3] = {0, 0, 0};
+    int clear[3] = {0, 0, 0};
+    for (int round = 0; round < 8; ++round) {
+        const Soup soup = randomSoup(rng, 30, 1.5f, 0.6f);
+        MeshScene scene(soup, "casts" + std::to_string(round), placement(rng, round % 3 == 0), true);
+        for (int i = 0; i < 90; ++i) {
+            const int kind = i % 3;
+            const glm::vec3 centre = rng.point(3.5f);
+            const glm::vec3 motion = (rng.point(1.5f) - centre) * rng.range(0.5f, 1.4f);
+            const float radius = rng.range(0.1f, 0.4f);
+            const glm::vec3 axis = glm::normalize(rng.point(1.0f) + glm::vec3(1e-3f));
+            const float length = kind == 1 ? rng.range(0.2f, 0.9f) : 0.0f;
+            const CollisionSAT::Obb box = obbAt(centre, glm::vec3(rng.range(0.1f, 0.4f), rng.range(0.1f, 0.4f), rng.range(0.1f, 0.4f)), randomRotation(rng));
+            const float travel = glm::length(motion);
+            if (travel < 0.5f) continue;
+
+            // Whether the shape, moved by `fraction` of the motion and grown by `grow`, meets the mesh.
+            const auto meets = [&](double fraction, double grow) {
+                const glm::vec3 at = motion * static_cast<float>(fraction);
+                if (kind == 2) {
+                    CollisionSAT::Obb moved = box;
+                    moved.centre += at;
+                    moved.halfExtent += glm::vec3(static_cast<float>(grow));
+                    for (const Tri& t : scene.tris) {
+                        if (boxMeetsTriangle(moved, glm::vec3(t[0]), glm::vec3(t[1]), glm::vec3(t[2]))) return true;
+                    }
+                    return false;
+                }
+                const glm::vec3 half = axis * (length * 0.5f);
+                return nearestOf(scene.tris, glm::dvec3(centre + at - half), glm::dvec3(centre + at + half)) <= radius + grow;
+            };
+            if (meets(0.0, 0.02)) continue;   // a start in the mesh is the overlap's business
+
+            PhysicsShape shape;
+            if (kind == 0) {
+                shape = PhysicsShape::MakeSphere(centre, radius);
+            } else if (kind == 1) {
+                const glm::vec3 side = glm::normalize(glm::cross(axis, std::fabs(axis.x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 0, 1)));
+                shape = PhysicsShape::MakeCapsule(centre, glm::mat3(side, axis, glm::cross(side, axis)), radius, length + radius * 2.0f);
+            } else {
+                shape = PhysicsShape::MakeBox(box.centre, box.axes, box.halfExtent);
+            }
+            const ShapeCastHit hit = PhysicsSystem::ShapeCast(scene.registry, shape, motion, QueryFilter{});
+            const double end = hit.hit ? hit.fraction : 1.0;
+            if (hit.hit) {
+                ++hits[kind];
+                CHECK(hit.entity == scene.mesh && !hit.startsOverlapping);
+                CHECK(hit.part < scene.tris.size());
+                CHECK_MSG(meets(hit.fraction, 3e-3), "kind " + std::to_string(kind) + " stopped short of the mesh at " + std::to_string(hit.fraction));
+                CHECK(std::fabs(glm::length(hit.normal) - 1.0f) < 1e-3f);
+                CHECK_MSG(glm::dot(hit.normal, motion) < 0.0f, "the normal faces the motion");
+            } else {
+                ++clear[kind];
+            }
+            // Nothing was passed on the way: sampled every few millimetres, a shape a little smaller meets nothing before the answer.
+            const int samples = static_cast<int>(travel * end / 0.01) + 1;
+            for (int k = 0; k <= samples; ++k) {
+                const double fraction = end * k / samples - (hit.hit ? 3e-3 / travel : 0.0);
+                if (fraction <= 0.0) continue;
+                if (meets(fraction, -3e-3)) {
+                    CHECK_MSG(false, "kind " + std::to_string(kind) + " went through at " + std::to_string(fraction) + " of " + std::to_string(end));
+                    break;
+                }
+            }
+        }
+    }
+    for (int kind = 0; kind < 3; ++kind) {
+        CHECK_MSG(hits[kind] > 30 && clear[kind] > 20, std::to_string(kind) + ": " + std::to_string(hits[kind]) + " hits, " + std::to_string(clear[kind]) + " clear");
+    }
+}
+
+// Sliding along a floor of many triangles stops at nothing, resting on it or a hair into it; into a step or down onto the floor it stops where it touches.
+void testCastsSlideOverSeamsAndStopAtSteps() {
+    Field field;
+    field.addMesh(grid(10, 1.0f), "slide");
+    const glm::vec3 along(6.0f, 0.0f, 1.7f);
+    for (const float sink : {0.0f, 0.002f}) {
+        const PhysicsShape ball = PhysicsShape::MakeSphere({-3.0f, 0.5f - sink, 0.13f}, 0.5f);
+        const PhysicsShape box = PhysicsShape::MakeBox({-3.0f, 0.5f - sink, 0.13f}, glm::mat3(1.0f), glm::vec3(0.5f));
+        const glm::mat3 lying(glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), glm::vec3(0, -1, 0));
+        const PhysicsShape capsule = PhysicsShape::MakeCapsule({-3.0f, 0.3f - sink, 0.13f}, lying, 0.3f, 1.6f);
+        for (const PhysicsShape& shape : {ball, box, capsule}) {
+            const ShapeCastHit hit = PhysicsSystem::ShapeCast(field.registry, shape, along, QueryFilter{});
+            CHECK_MSG(!hit.hit, "caught on a seam at " + std::to_string(hit.distance) + ", part " + std::to_string(hit.part) + " sink " + std::to_string(sink));
+        }
+    }
+    // The control: with the seams not filtered the same floor stops the box.
+    {
+        const std::string path = field.registry.get<MeshColliderComponent>(field.registry.view<MeshColliderComponent>().front()).sourcePath;
+        const TriangleMesh* mesh = MeshColliderCache::For(field.registry).Get("", path);
+        MeshCollision::Placed placed;
+        CHECK(mesh && MeshCollision::Place(*mesh, glm::mat4(1.0f), false, placed));
+        ShapeSweep::Caster caster;
+        caster.box = true;
+        caster.obb = obbAt({-3.0f, 0.498f, 0.13f}, glm::vec3(0.5f), glm::mat3(1.0f));
+        uint32_t part = 0;
+        CHECK(!MeshCollision::Sweep(placed, caster, along, 1e-4f, part).hit);
+        placed.filterSeams = false;
+        CHECK_MSG(MeshCollision::Sweep(placed, caster, along, 1e-4f, part).hit, "the unfiltered sweep caught nothing: the control shows nothing");
+    }
+    // Down onto a vertex of the grid: the distance to the floor, the floor's own normal.
+    for (const PhysicsShape& shape : {PhysicsShape::MakeSphere({0.0f, 2.0f, 0.0f}, 0.5f), PhysicsShape::MakeBox({0.0f, 2.0f, 0.0f}, glm::mat3(1.0f), glm::vec3(0.5f)),
+                                      PhysicsShape::MakeCapsule({0.0f, 2.0f, 0.0f}, glm::mat3(1.0f), 0.25f, 1.0f)}) {
+        const ShapeCastHit hit = PhysicsSystem::ShapeCast(field.registry, shape, {0.0f, -5.0f, 0.0f}, QueryFilter{});
+        CHECK_MSG(hit.hit && std::fabs(hit.distance - 1.5f) < 1e-3f && hit.normal.y > 0.999f, "down " + std::to_string(hit.distance));
+    }
+    // Into the riser of a step from its tread: the wall's distance and normal.
+    Field steps;
+    steps.addMesh(stairs(), "caststairs");
+    const glm::vec3 into(1.0f, 0.0f, 0.0f);
+    const ShapeCastHit ball = PhysicsSystem::ShapeCast(steps.registry, PhysicsShape::MakeSphere({0.5f, 0.2f, 0.0f}, 0.2f), into, QueryFilter{});
+    CHECK_MSG(ball.hit && std::fabs(ball.distance - 0.3f) < 1e-3f && ball.normal.x < -0.999f, "ball " + std::to_string(ball.distance));
+    const ShapeCastHit box = PhysicsSystem::ShapeCast(steps.registry, PhysicsShape::MakeBox({0.5f, 0.2f, 0.0f}, glm::mat3(1.0f), glm::vec3(0.2f)), into, QueryFilter{});
+    CHECK_MSG(box.hit && std::fabs(box.distance - 0.3f) < 1e-3f && box.normal.x < -0.999f, "box " + std::to_string(box.distance));
+    const ShapeCastHit capsule = PhysicsSystem::ShapeCast(steps.registry, PhysicsShape::MakeCapsule({0.5f, 0.3f, 0.0f}, glm::mat3(1.0f), 0.15f, 0.6f), into, QueryFilter{});
+    CHECK_MSG(capsule.hit && std::fabs(capsule.distance - 0.35f) < 1e-3f && capsule.normal.x < -0.999f, "capsule " + std::to_string(capsule.distance));
+}
+
+// The mover walks a floor of many triangles and up a mesh staircase as it walks on boxes.
+void testACharacterWalksOnAMesh() {
+    const auto walk = [](Field& field, const glm::vec3& from, float speed, int ticks, std::vector<glm::vec3>& path) {
+        const entt::entity walker = field.registry.create();
+        field.registry.emplace<TransformComponent>(walker).position = from;
+        RigidBodyComponent& rigid = field.registry.emplace<RigidBodyComponent>(walker);
+        rigid.isKinematic = true;
+        CapsuleColliderComponent& capsule = field.registry.emplace<CapsuleColliderComponent>(walker);
+        capsule.radius = 0.3f;
+        capsule.height = 1.0f;
+        field.registry.emplace<CharacterControllerComponent>(walker).stepHeight = 0.3f;
+        glm::vec3 velocity(0.0f);
+        for (int i = 0; i < ticks; ++i) {
+            velocity.x = speed;
+            velocity.y -= 9.81f / 60.0f;
+            velocity = CharacterController::Move(field.registry, walker, velocity, 1.0f / 60.0f).velocity;
+            path.push_back(field.registry.get<TransformComponent>(walker).position);
+        }
+        return walker;
+    };
+    Field flat;
+    flat.addMesh(grid(12, 0.5f), "walkfloor");
+    std::vector<glm::vec3> path;
+    const entt::entity walker = walk(flat, {-2.5f, 0.525f, 0.1f}, 2.0f, 120, path);
+    CHECK(flat.registry.get<CharacterControllerComponent>(walker).state.grounded);
+    CHECK_MSG(std::fabs(path.back().x - 1.5f) < 0.02f, "walked to " + std::to_string(path.back().x));
+    float bumps = 0.0f;
+    for (const glm::vec3& at : path) bumps = std::max(bumps, std::fabs(at.y - path.front().y));
+    CHECK_MSG(bumps < 0.005f, "bumped " + std::to_string(bumps));
+
+    Field steps;
+    steps.addMesh(stairs(), "walkstairs");
+    path.clear();
+    const entt::entity climber = walk(steps, {0.4f, 0.525f, 0.0f}, 1.5f, 120, path);
+    CHECK(steps.registry.get<CharacterControllerComponent>(climber).state.grounded);
+    // Three treads up: the fourth starts at x = 3, and it is at 0.75.
+    CHECK_MSG(path.back().x > 3.0f && std::fabs(path.back().y - 1.27f) < 0.05f, "climbed to " + std::to_string(path.back().x) + " " + std::to_string(path.back().y));
+}
+
+// A piercing shot through two walls of one mesh, on their seams: each wall is one hit, and the second wall of the same mesh is a new one.
+void testAPiercingShotMeetsEachWallOfAMeshOnce() {
+    Soup walls;
+    for (const float x : {2.0f, 4.0f}) {
+        const uint32_t base = static_cast<uint32_t>(walls.positions.size());
+        for (const glm::vec3& v : {glm::vec3(x, -1.0f, -1.0f), glm::vec3(x, -1.0f, 1.0f), glm::vec3(x, 1.0f, 1.0f), glm::vec3(x, 1.0f, -1.0f)}) walls.positions.push_back(v);
+        for (const uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) walls.indices.push_back(base + i);
+    }
+    Field field;
+    const entt::entity mesh = field.addMesh(walls, "walls");
+    const entt::entity shot = field.registry.create();
+    field.registry.emplace<TransformComponent>(shot);   // at the origin, so its path crosses both diagonals
+    ProjectileComponent& projectile = field.registry.emplace<ProjectileComponent>(shot);
+    projectile.velocity = glm::vec3(600.0f, 0.0f, 0.0f);
+    projectile.gravityScale = 0.0f;
+    projectile.radius = 0.05f;
+    projectile.pierceCount = 5;
+    std::vector<ProjectileHit> hits;
+    for (int i = 0; i < 2; ++i) {
+        ProjectileSystem::Update(field.registry, 1.0f / 60.0f);
+        for (const ProjectileHit& hit : ProjectileSystem::Hits(field.registry)) hits.push_back(hit);
+    }
+    CHECK_EQ(hits.size(), static_cast<size_t>(2));
+    if (hits.size() == 2) {
+        CHECK(hits[0].other == mesh && hits[1].other == mesh);
+        CHECK(std::fabs(hits[0].point.x - 2.0f) < 0.01f && std::fabs(hits[1].point.x - 4.0f) < 0.01f);
+    }
+}
+
 void runTests() {
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
@@ -1291,6 +1819,16 @@ void runTests() {
     testATriggerMeshReportsAndLetsThrough();
     testAHullOnAMeshFloor();
     testASecondRunIsTheSameBytes();
+    testRaysAgreeWithEveryTriangle();
+    testRaysDoNotSlipBetweenTriangles();
+    testTheApproximateQueriesSeeTheTriangles();
+    testOverlapsAgreeWithEveryTriangle();
+    testNoPointIsInsideAMesh();
+    testQueriesRespectTheFilterAndTheSide();
+    testCastsAgreeWithSteppedSweeps();
+    testCastsSlideOverSeamsAndStopAtSteps();
+    testACharacterWalksOnAMesh();
+    testAPiercingShotMeetsEachWallOfAMeshOnce();
 }
 
 } // namespace

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Queries, casts and projectiles see triangle meshes (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a scene with a `MeshCollider`); `ShapeCastHit::part` and `OverlapHit::part` can name a triangle
+Changed:    Rays (either face, the normal toward the ray), overlaps (the solver's own rules, `part` the triangle), shape casts (seams filtered, a one-sided mesh not met from behind), `IsGrounded`, the character controller and projectiles see a `MeshColliderComponent`; a point is never inside one. `ShapeCastOptions::acceptPart` is asked about a mesh's triangles as about a map's cells. A piercing projectile meets each separate wall of a mesh once (a triangle sharing a corner with a passed one is the same wall). The queries under `approximateShapes` see the triangles, not their box.
+Affects:    Only scenes that have the component. A game that reads `part` as a tile cell must first ask what the target is (a mesh has parts too).
+To do:      Nothing.
+Fallout:    none: no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider`, `test_queries`, `test_shapecast`, `test_raycast`, `test_character`, `test_projectiles`, `test_physics`, `test_platform`, `test_determinism`, `test_replay` on GCC 13.3; no game suite run.
+
 ### Bodies collide with triangle meshes (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a scene with a `MeshCollider`)
 Changed:    The solver collides boxes, spheres, capsules and hulls with the triangles of a `MeshColliderComponent`: front faces only unless `DoubleSided`, seams between triangles filtered, up to four contacts with a normal and a depth of their own each, a trigger mesh reporting and letting through. The mesh is static whatever else is on its entity (no velocity is read from it and it wakes nothing); an entity with any other collider is that and not a mesh.

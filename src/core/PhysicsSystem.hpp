@@ -145,7 +145,7 @@ inline constexpr float kShapeCastSceneRestDepth = -1.0f;
 inline constexpr float kShapeCastRestDepth = 0.012f;
 
 // Which PART of a collider a hit or an overlap was with, for a collider that is made of parts: the cell of a tilemap collider (row * width + column,
-// TileGrid::kNoCell), kNoPart for every collider that is one shape. Added in S35 so that a controller can tell a one-way cell of a map from its
+// TileGrid::kNoCell) or the triangle of a mesh collider (HP11, the index in the welded mesh), kNoPart for every collider that is one shape. Added in S35 so that a controller can tell a one-way cell of a map from its
 // solid ones; every reader that existed ignores it.
 inline constexpr uint32_t kNoPart = 0xFFFFFFFFu;
 
@@ -188,7 +188,7 @@ struct ShapeCastHit {
     // Advance steps the winning sweep took (for the tests and the speed suite's counts).
     uint8_t iterations{0};
 
-    // The part of the target the hit is with (S35): a tilemap's cell, as row * width + column; kNoPart for a target that is one shape.
+    // The part of the target the hit is with: a tilemap's cell, as row * width + column (S35), or a mesh's triangle (HP11); kNoPart for a target that is one shape.
     uint32_t part{kNoPart};
 
     // The surface of the target (HP14, core/SurfaceId.hpp): its PhysicsMaterialComponent's, 0 without one. Set before `accept` and `acceptPart` are asked.
@@ -219,7 +219,8 @@ struct ShapeCastOptions {
     // the slab along the cast with it. The nearest cell of a tile map is therefore first handed to acceptPart (with the user pointer above), the hit as it would be
     // reported (`part` the cell); false leaves that cell out of the map and the map is cast again, so that what lies behind the slab is still an obstacle; the first
     // cell that is accepted is the map's hit, which `accept` is then asked about as ever. At most kMaxRefusedParts cells of one map are refused in one cast (the
-    // cast then reports nothing of that map). Not asked of any other kind of target. The same rules as `accept`: pure, no registry, no query. Not exposed to scripts.
+    // cast then reports nothing of that map). A triangle mesh (HP11) is asked in the same way, triangle by triangle. Not asked of any other kind of target. The same rules as
+    // `accept`: pure, no registry, no query. Not exposed to scripts.
     bool (*acceptPart)(void* user, const ShapeCastHit& candidate){nullptr};
 
     static constexpr int kMaxRefusedParts = 16;
@@ -374,7 +375,7 @@ public:
         float depth{0.0f};
         bool isTrigger{false};
 
-        // The part of the collider the deepest point is on (S35): a tilemap's cell, as row * width + column; kNoPart for a collider that is one shape.
+        // The part of the collider the deepest point is on: a tilemap's cell, as row * width + column (S35), or a mesh's triangle (HP11); kNoPart for one shape.
         uint32_t part{kNoPart};
 
         // The surface of the collider (HP14, core/SurfaceId.hpp): 0 for none.
@@ -399,7 +400,8 @@ public:
     // is an unbounded ray. A collider whose placement is NaN or infinite, or whose size or radius is
     // negative, is never hit; neither is one so far away that its squared distance is not a float
     // (past about 1e19 units). Terrain is the surface of the grid at the largest axis scale, exactly
-    // as before S3, whatever its (uneven) scale does to the world box of its matrix.
+    // as before S3, whatever its (uneven) scale does to the world box of its matrix. A TRIANGLE MESH (HP11) is a surface: a ray hits either face, whatever
+    // `doubleSided` says, the normal toward it, and it cannot slip between two triangles; approximateShapes changes nothing about it.
     static RayHit Raycast(entt::registry& registry, const glm::vec3& origin,
                           const glm::vec3& direction, float maxDistance = 1000.0f,
                           entt::entity ignore = entt::null,
@@ -487,7 +489,7 @@ public:
                                  std::vector<OverlapHit>& out, const QueryFilter& filter);
 
     // The colliders that contain a point (on the surface counts), in gather order, appended.
-    // Terrain contains the points under its surface and within its thickness. A TILE MAP (S35) is the exception to "on the surface counts" along its cells' shared edges: a point
+    // Terrain contains the points under its surface and within its thickness; a triangle mesh (HP11) contains none. A TILE MAP (S35) is the exception to "on the surface counts" along its cells' shared edges: a point
     // exactly on the line between two cells belongs to the cell on its RIGHT and BELOW, so the right face and the underside of a solid cell (and its bottom-right corner) are not in
     // it when the cell beside or below is empty (ARCHITECTURE.md 7q, limit 10).
     static void OverlapPoint(entt::registry& registry, const glm::vec3& point,
@@ -529,12 +531,13 @@ public:
     // left as it is: the exact test the sweep owns could answer it, and would make a cast disagree with OverlapShapeHits and with what the solver pushes apart.
     // The SWEEP itself does not inherit them: capsule against box, capsule
     // against hull and box against capsule use an exact segment-to-solid distance, because the solver's functions report too large a gap for a capsule lying along a
-    // face (ARCHITECTURE.md 7l). TERRAIN is swept in the solver's model: a sphere by its centre, a capsule by its TWO END SPHERES (a capsule lying across a ridge
+    // face (ARCHITECTURE.md 7l). A TRIANGLE MESH (HP11) is swept triangle by triangle under its path, seams filtered as the solver filters them; a one-sided
+    // one is not met from behind, so a cast and the solver agree there too. TERRAIN is swept in the solver's model: a sphere by its centre, a capsule by its TWO END SPHERES (a capsule lying across a ridge
     // touching neither end is not hit), a box by its eight corners as points against the triangles AND the surface's vertices against the box (a box sliding
     // on terrain meets every grid vertex that enters its side); triangles count from their front side only; the slab under the surface (thickness) is NOT swept - a
-    // shape that starts inside it is reported as overlapping, and one below the surface moving up passes through. CONCAVE LEVEL GEOMETRY is not exact until the
-    // triangle-mesh collider (HP11) exists: a ConvexHullColliderComponent is cast as the pieces the solver collides (the convex decomposition, at most eight),
-    // which is the shape the solver stands on and not the mesh it was made from; there is no collider kind that is a concave mesh to refuse.
+    // shape that starts inside it is reported as overlapping, and one below the surface moving up passes through. CONCAVE LEVEL GEOMETRY is a
+    // MeshColliderComponent (HP11): a ConvexHullColliderComponent is cast as the pieces the solver collides (the convex decomposition, at most eight),
+    // which is the shape the solver stands on and not the mesh it was made from.
     // Cost: still a linear walk over every collider with a swept-bounds reject; no persistent broadphase.
     //
     // ShapeCast returns the nearest accepted hit; ShapeCastAll APPENDS every target the shape touches, ONE hit per entity (its

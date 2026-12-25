@@ -4,6 +4,7 @@
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ScriptEngine.hpp"
@@ -30,12 +31,35 @@ struct Refusal {
     const std::vector<ProjectileComponent::Passed>* passed{nullptr};
 };
 
+// A triangle mesh is many surfaces in one collider, as a tile map is: a triangle that shares a corner with a passed one is the same surface (a shot through a seam meets the
+// wall once), and one that does not is another wall of the level and a new hit (HP11).
+bool sameSurface(const entt::registry& registry, entt::entity entity, uint32_t passed, uint32_t hit) {
+    const auto* collider = registry.try_get<MeshColliderComponent>(entity);
+    if (collider == nullptr || registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                                              HeightfieldColliderComponent, TilemapColliderComponent>(entity)) {
+        return false;
+    }
+    // The cache is not state: asking it loads what is not loaded.
+    auto& mutableRegistry = const_cast<entt::registry&>(registry);
+    const TriangleMesh* mesh = MeshColliderCache::For(mutableRegistry).Get(mutableRegistry, entity, *collider);
+    if (mesh == nullptr || passed >= mesh->triangles().size() || hit >= mesh->triangles().size()) return false;
+    for (const uint32_t a : mesh->triangles()[passed].v) {
+        for (const uint32_t b : mesh->triangles()[hit].v) {
+            if (a == b) return true;
+        }
+    }
+    return false;
+}
+
 bool acceptHit(void* user, const ShapeCastHit& hit) {
     const Refusal& refusal = *static_cast<const Refusal*>(user);
     if (TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.self)) return false;
     if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.owner)) return false;
     for (const ProjectileComponent::Passed& past : *refusal.passed) {
-        if (past.entity == hit.entity && (hit.part == kNoPart || hit.part == past.part || hit.startsOverlapping)) return false;
+        if (past.entity == hit.entity &&
+            (hit.part == kNoPart || hit.part == past.part || hit.startsOverlapping || sameSurface(*refusal.registry, hit.entity, past.part, hit.part))) {
+            return false;
+        }
     }
     return true;
 }

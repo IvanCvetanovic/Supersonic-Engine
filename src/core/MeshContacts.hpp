@@ -8,6 +8,7 @@
 
 #include "core/CollisionHull.hpp"
 #include "core/CollisionSAT.hpp"
+#include "core/ShapeSweep.hpp"
 #include "core/TriangleMesh.hpp"
 
 namespace Supersonic {
@@ -76,6 +77,30 @@ struct Contact {
     uint32_t triangle{0};
 };
 
+// The nearest points of a segment and a triangle and how far apart they are: 0 when the segment goes through the face.
+struct SegmentClosest {
+    glm::vec3 onSegment{0.0f};
+    Closest onTriangle;
+    float distance{0.0f};
+};
+SegmentClosest SegmentToTriangle(const glm::vec3& a, const glm::vec3& b, const WorldTriangle& triangle);
+
+// How far apart an oriented box and a triangle are by the separating axes (the triangle's normal, the box's three and the nine edge pairs):
+// the widest of them, negative inside, and its direction, from the box toward the triangle. A lower bound of the true distance.
+void BoxTriangleGap(const CollisionSAT::Obb& box, const WorldTriangle& triangle, glm::vec3& normal, float& gap);
+
+// The nearest triangle a ray meets within `maxDistance` (`ray` a unit vector), either face, the lowest index on a tie. It cannot slip between
+// two triangles that share an edge (Woop, Benthin and Wald's watertight test). `normal` faces the ray.
+bool Ray(const Placed& placed, const glm::vec3& origin, const glm::vec3& ray, float maxDistance, float& distance, glm::vec3& normal, uint32_t& triangle,
+         uint64_t* visits = nullptr, uint64_t* tests = nullptr);
+
+// A sphere, a capsule or a box moved along `motion` against every triangle its path meets (core/ShapeSweep's conservative advancement, one
+// triangle at a time): the first it touches, and which. Seams are filtered as the contacts are: a hit on an edge or a corner that is not one
+// takes the face's normal, is dropped when the motion does not approach that face, and is left to a neighbour that shares the feature and is hit
+// as soon. A one-sided mesh is not met from behind. The `skipCount` triangles of `skip` are not there.
+ShapeSweep::Result Sweep(const Placed& placed, const ShapeSweep::Caster& caster, const glm::vec3& motion, float tolerance, uint32_t& triangle,
+                         const uint32_t* skip = nullptr, int skipCount = 0, uint64_t* visits = nullptr, uint64_t* tests = nullptr);
+
 // At most four points, deepest first. Gaps (negative penetrations) are kept only where no touching contact has the same normal, so a body
 // resting on a floor is still braked before a wall it is about to meet.
 struct Manifold {
@@ -91,6 +116,11 @@ public:
                  uint64_t* tests = nullptr);
     void Hull(const Placed& placed, const CollisionHull::Instance& hull, float margin, uint64_t* visits = nullptr, uint64_t* tests = nullptr);
     Manifold Reduce() const;
+    // Triangles that are not there for what is gathered after (the list is the caller's and must outlive the gathering).
+    void Skip(const uint32_t* triangles, int count) {
+        m_skip = triangles;
+        m_skipCount = count;
+    }
     // Forgets what has been gathered, so one collector serves pair after pair without allocating again.
     void Clear() { m_candidates.clear(); }
 
@@ -107,6 +137,9 @@ private:
 
     std::vector<Candidate> m_candidates;
     std::vector<uint32_t> m_triangles;
+    const uint32_t* m_skip{nullptr};
+    int m_skipCount{0};
+    bool skipped(uint32_t triangle) const;
 };
 
 } // namespace MeshCollision

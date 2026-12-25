@@ -120,7 +120,8 @@ private:
             }
             if (t0 > enter) enter = t0;
             if (t1 < leave) leave = t1;
-            if (enter > leave) return false;
+            // A hair of slack, so that rounding cannot turn away a ray that runs along a face of a box (Ize, Robust BVH Ray Traversal).
+            if (enter > leave * 1.0000004f + 1e-6f) return false;
         }
         return true;
     }
