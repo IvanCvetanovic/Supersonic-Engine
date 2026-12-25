@@ -7,18 +7,22 @@
 #include "core/ContactTracker.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/ExportPreset.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
+#include "core/SurfaceTable.hpp"
 #include "core/TransformSystem.hpp"
 
 #include "core/Json.hpp"
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -456,6 +460,198 @@ static void testTheCheckpointBringsEventSurfacesBack() {
     CHECK_MSG(lengths == (std::vector<std::size_t>{11, 12}), "the floor's event says nothing, the crate's says the floor's");
 }
 
+// ---- the table ----------------------------------------------------------------------------------------------------------------------
+
+const char* const kTableText = R"json({
+  "Version": 1,
+  "Surfaces": [
+    { "Id": 3, "Name": "wood", "FootstepCue": "assets/cues/step_wood.cue", "Penetration": 0.5 },
+    { "Id": 1, "Name": "metal", "ImpactEffect": "assets/prefabs/sparks.prefab", "Decal": "assets/materials/scratch.material",
+      "FootstepCue": "assets/cues/step_metal.cue", "ImpactCue": "assets/cues/hit_metal.cue", "Penetration": 0.25, "Colour": "grey" }
+  ]
+})json";
+
+static void testTheParserReadsATable() {
+    SurfaceTable table;
+    std::string error;
+    CHECK_MSG(SurfaceTable::Parse(kTableText, table, error), error);
+    CHECK(table.Entries().size() == 2);
+    if (table.Entries().size() != 2) return;
+    CHECK_MSG(table.Entries()[0].id == 1 && table.Entries()[1].id == 3, "sorted by id");
+    const SurfaceEntry* metal = table.Find(1);
+    CHECK(metal != nullptr);
+    if (metal != nullptr) {
+        CHECK(metal->name == "metal" && metal->impactEffect == "assets/prefabs/sparks.prefab" && metal->decal == "assets/materials/scratch.material");
+        CHECK(metal->footstepCue == "assets/cues/step_metal.cue" && metal->impactCue == "assets/cues/hit_metal.cue" && metal->penetration == 0.25f);
+    }
+    const SurfaceEntry* wood = table.Named("wood");
+    CHECK(wood != nullptr && wood->id == 3 && wood->penetration == 0.5f && wood->impactEffect.empty() && wood->decal.empty() && wood->impactCue.empty());
+    CHECK(table.Find(2) == nullptr && table.Named("stone") == nullptr);
+
+    // An empty table, and the forms that are optional.
+    SurfaceTable bare;
+    CHECK(SurfaceTable::Parse(R"({ "Surfaces": [] })", bare, error) && bare.Entries().empty());
+    CHECK(SurfaceTable::Parse(R"({ "Surfaces": [ { "Id": 0, "Name": "ground", "Penetration": -2 } ] })", bare, error));
+    CHECK(bare.Find(0) != nullptr && bare.Find(0)->penetration == 0.0f);
+}
+
+static void testTheParserRefusesAWholeFile() {
+    SurfaceTable before;
+    std::string error;
+    CHECK(SurfaceTable::Parse(kTableText, before, error));
+    const char* const bad[] = {
+        "not json",
+        "[]",
+        R"({ "Version": 2, "Surfaces": [] })",
+        R"({ "Version": "1", "Surfaces": [] })",
+        R"({ "Version": 1 })",
+        R"({ "Surfaces": {} })",
+        R"({ "Surfaces": [ 3 ] })",
+        R"({ "Surfaces": [ { "Name": "a" } ] })",
+        R"({ "Surfaces": [ { "Id": -1, "Name": "a" } ] })",
+        R"({ "Surfaces": [ { "Id": 65536, "Name": "a" } ] })",
+        R"({ "Surfaces": [ { "Id": 1.5, "Name": "a" } ] })",
+        R"({ "Surfaces": [ { "Id": "1", "Name": "a" } ] })",
+        R"({ "Surfaces": [ { "Id": 1 } ] })",
+        R"({ "Surfaces": [ { "Id": 1, "Name": "" } ] })",
+        R"({ "Surfaces": [ { "Id": 1, "Name": 4 } ] })",
+        R"({ "Surfaces": [ { "Id": 1, "Name": "a" }, { "Id": 1, "Name": "b" } ] })",
+        R"({ "Surfaces": [ { "Id": 1, "Name": "a" }, { "Id": 2, "Name": "a" } ] })",
+        R"({ "Surfaces": [ { "Id": 1, "Name": "a", "Decal": 7 } ] })",
+        R"({ "Surfaces": [ { "Id": 1, "Name": "a", "Penetration": "much" } ] })",
+    };
+    for (const char* text : bad) {
+        SurfaceTable out = before;
+        std::string why;
+        const bool read = SurfaceTable::Parse(text, out, why);
+        CHECK_MSG(!read && !why.empty(), std::string("accepted: ") + text);
+        CHECK_MSG(out.Entries() == before.Entries(), std::string("the table was changed by: ") + text);
+    }
+}
+
+static void testTheWriterRoundTrips() {
+    SurfaceTable table;
+    std::string error;
+    CHECK(SurfaceTable::Parse(kTableText, table, error));
+    SurfaceEntry odd;
+    odd.id = 65535;
+    odd.name = "tile \"A\"\n\xc3\xa9";
+    odd.penetration = 1.0f / 3.0f;
+    CHECK(table.Set(odd));
+    const std::string written = table.ToJson();
+    SurfaceTable again;
+    CHECK_MSG(SurfaceTable::Parse(written, again, error), error + "\n" + written);
+    CHECK(again.Entries() == table.Entries());
+    CHECK(again.ToJson() == written);
+    SurfaceTable none;
+    CHECK(SurfaceTable::Parse(SurfaceTable{}.ToJson(), none, error) && none.Entries().empty());
+}
+
+static void testGetNeverFailsAndEditing() {
+    SurfaceTable table;
+    CHECK(table.Get(0).name == "default" && table.Get(9).name == "default" && table.Get(9).id == 0 && table.Get(9).penetration == 0.0f);
+
+    const SurfaceEntry* first = table.Add("stone");
+    CHECK(first != nullptr && first->id == 1);
+    const SurfaceEntry* second = table.Add("sand");
+    CHECK(second != nullptr && second->id == 2);
+    CHECK_MSG(table.Add("stone") == nullptr && table.Add("") == nullptr && table.Entries().size() == 2, "no name twice and none empty");
+    CHECK(table.Remove(1) && !table.Remove(1) && table.Entries().size() == 1);
+    const SurfaceEntry* third = table.Add("glass");
+    CHECK_MSG(third != nullptr && third->id == 1, "the lowest free id");
+
+    const auto named = [&table](SurfaceId id) { return table.Find(id) != nullptr ? table.Find(id)->name : std::string(); };
+    SurfaceEntry changed;
+    if (table.Find(2) != nullptr) changed = *table.Find(2);
+    changed.name = "glass";
+    CHECK_MSG(!table.Set(changed) && named(2) == "sand", "a rename onto a name in use is refused");
+    changed.name = "gravel";
+    CHECK(table.Set(changed) && named(2) == "gravel");
+    CHECK_MSG(table.Find(1) != nullptr && table.Set(*table.Find(1)), "setting an entry to itself is not a duplicate");
+
+    // Entry 0 replaces the built-in default.
+    SurfaceEntry zero;
+    zero.name = "ground";
+    CHECK(table.Set(zero));
+    CHECK(table.Get(0).name == "ground" && table.Get(9).name == "ground" && table.Get(2).name == "gravel");
+}
+
+namespace fs = std::filesystem;
+
+// The default table lies where a packaged game is given its files: in one of the trees the export copies unless a preset says otherwise.
+static void testTheDefaultTableIsPackaged() {
+    const auto copied = [](const std::string& path) {
+        for (const char* tree : kDefaultExportTrees) {
+            if (path.rfind(std::string("assets/") + tree + "/", 0) == 0) return true;
+        }
+        return false;
+    };
+    CHECK_MSG(copied(SurfaceLibrary::kDefaultPath), SurfaceLibrary::kDefaultPath);
+    CHECK_MSG(!copied("assets/surfaces/default.surfaces"), "the control: a folder of its own is not one of them");
+}
+
+struct InFolder {
+    fs::path before = fs::current_path();
+    fs::path folder;
+    InFolder() : folder(fs::temp_directory_path() / "ss_hp14_surfaces") {
+        std::error_code ec;
+        fs::remove_all(folder, ec);
+        fs::create_directories(folder);
+        fs::current_path(folder);
+    }
+    ~InFolder() {
+        fs::current_path(before);
+        std::error_code ec;
+        fs::remove_all(folder, ec);
+    }
+};
+
+void writeFile(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path().empty() ? fs::path(".") : path.parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+static void testTheLibraryReadsReloadsAndSaves() {
+    InFolder here;
+    entt::registry registry;
+    SurfaceLibrary& library = SurfaceLibrary::For(registry);
+    CHECK(&SurfaceLibrary::For(registry) == &library);
+    CHECK(library.Path() == SurfaceLibrary::kDefaultPath);
+    CHECK_MSG(library.Table().Entries().empty() && library.Error().empty(), "no default file is no error: " + library.Error());
+    CHECK(SurfaceLibrary::Lookup(registry, 4).name == "default");
+
+    // The default file is read on the next Reload, and again when it changes.
+    writeFile(SurfaceLibrary::kDefaultPath, kTableText);
+    CHECK_MSG(library.Table().Entries().empty(), "not read twice by itself");
+    library.Reload();
+    CHECK(library.Table().Entries().size() == 2 && library.Error().empty());
+    CHECK(SurfaceLibrary::Lookup(registry, 3).name == "wood");
+
+    // A path the game set: a missing file and a bad one are both said, the table stays empty; a good one is read.
+    library.SetPath("game/other.surfaces");
+    CHECK(library.Table().Entries().empty() && !library.Error().empty());
+    writeFile("game/other.surfaces", "{ \"Surfaces\": [ { \"Id\": 1 } ] }");
+    library.Reload();
+    CHECK(library.Table().Entries().empty() && library.Error().find("Name") != std::string::npos);
+    writeFile("game/other.surfaces", R"({ "Surfaces": [ { "Id": 8, "Name": "mud" } ] })");
+    CHECK_MSG(library.Table().Entries().empty(), "remembered");
+    library.Reload();
+    CHECK(library.Table().Find(8) != nullptr && library.Error().empty());
+
+    // Save writes the table in memory, making the folder, and it reads back.
+    library.SetPath("new/folder/written.surfaces");
+    library.Table();   // nothing there yet
+    CHECK(library.Table().Add("brick") != nullptr);
+    std::string error;
+    CHECK_MSG(library.Save(error), error);
+    library.Reload();
+    CHECK(library.Table().Named("brick") != nullptr && library.Error().empty());
+
+    // A path that cannot be a file.
+    library.SetPath("new");
+    CHECK_MSG(!library.Save(error) && !error.empty(), "a folder is not written over");
+}
+
 void runTests() {
     testEveryQueryCarriesTheSurface();
     testTheHooksSeeTheSurface();
@@ -465,6 +661,12 @@ void runTests() {
     testTheApproachingListCarriesThemToo();
     testAProjectileHitCarriesTheSurface();
     testTheCheckpointBringsEventSurfacesBack();
+    testTheParserReadsATable();
+    testTheParserRefusesAWholeFile();
+    testTheWriterRoundTrips();
+    testGetNeverFailsAndEditing();
+    testTheDefaultTableIsPackaged();
+    testTheLibraryReadsReloadsAndSaves();
 }
 
 } // namespace

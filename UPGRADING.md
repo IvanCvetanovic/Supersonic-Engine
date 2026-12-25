@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A surface table and the library that reads it (HP14)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new header); no existing value or file changes
+Changed:    New `core/SurfaceTable.hpp`: `SurfaceEntry`, `SurfaceTable` (parse, write, `Find`, `Get`, `Named`, `Set`, `Add`, `Remove`) and `SurfaceLibrary` in the registry's context, which reads `assets/materials/default.surfaces` (or `SetPath`) on first use and on `Reload`. A missing default file is silent. The engine plays and spawns nothing from the table.
+Affects:    No game: nothing reads it until a game asks. A game with a type of its own called `SurfaceTable`, `SurfaceEntry` or `SurfaceLibrary` inside `namespace Supersonic` now clashes.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_surfaces` on GCC 13.3; no game suite run.
+
 ### A contact, a contact event and a projectile hit say what they touched (HP14)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new struct members); Data (a checkpoint of a world with surfaces is read by this engine only); no existing value changes
 Changed:    `PhysicsSystem::Contact` gains `surfaceA` and `surfaceB` (appended), `ContactTracker::Event` gains `surface` (appended; what `other` is made of, 0 on an Exit) and `ProjectileHit` gains `surface`. A Runtime checkpoint writes an event's surface only when it is not 0, so the checkpoint of a world with no surface is byte for byte what it was; a checkpoint that has one is refused by an older engine.
