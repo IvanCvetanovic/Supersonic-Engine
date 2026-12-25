@@ -1371,6 +1371,7 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HU5: explicit bidi controls | As built: embeddings, overrides and isolates are ignored. Other way: the whole algorithm (X1-X10). | HU5 card |
 | HU5: what a right-to-left HUD mirrors | As built: the whole screen-space canvas; not world labels, not pictures, not a text field's typed text or placeholder (left-aligned in its box); `Align::Left` and `Right` stay physical and `Start`/`End` follow. Other way: a per-element opt-out, mirrored pictures, right-aligned fields with a mirrored caret. | HU5 card, BK.HU5.03 |
 | HU5: scripts that are not shaped | As built: Persian and Urdu letters come with the Arabic forms, Hebrew gets the order only (no niqqud placement), no Indic or Thai, no font added for any. Other way: a shaping library (HarfBuzz), or per-script tables. | HU5 card, BK.HU5.04 |
+| HS5 and HU8: who moves a unit that has both a `PathFollower` with a path and a `NavAgent`? (found when the two lanes were merged) | As built: the follower, a finished or a still one too; the agent's orders are accepted, kept and not touched, the unit is out of the others' crowd and arrival counts, and a waiting order is warned once. Other ways: the last order wins (an agent order removes the follower, `FollowRoute` stops the agent); a finished `Once` follower hands the unit back; the followed unit stays in the crowd as one that cannot move, so that the others go round it. | [HS5](2026-11-27-plan/cards/HS5.md) |
 
 ## 6. What the cloud already ran
 
@@ -3820,7 +3821,7 @@ Card: [HS5.md](2026-11-27-plan/cards/HS5.md). `NavAgentComponent` units move ove
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 2,180 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `7e09be76298f3177`): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 2,202 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `7e09be76298f3177`): another value on MSVC is a finding about floating point to report, never a value to move |
 | [ ] | one laptop | person | BK.HS5.02: a game layer that orders units on a grid with a wall (or `AgentLayer` of `test_navagent` in a scratch program), watched in the editor or a game window; the Nav Agent section in the inspector | Units turn at their rate, brake onto the goal, slide along walls, settle in a disc without jitter and give up rather than push a wall for ever; the section reads well and says what a parent or a Rigid Body does |
 
 #### HS6, local avoidance and the crowd (branch `cloud/bk-crowds`)

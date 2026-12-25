@@ -122,3 +122,7 @@ The list above, plus: yaw only; no flyers or naval units; designed for 20 Hz and
 ### Left
 
 Avoidance (HS6), formations (HS7), the order layer (HS10), a script ABI block, speed by terrain cost, slopes at movement time, ground on the XY plane. BK.HS5.01 and BK.HS5.02 are waiting in the local testing queue.
+
+### Beside a path follower (found at the merge of the backlog lanes)
+
+HS5 and HU8 were built on separate branches, and both write an entity's position: an entity with a `PathFollowerComponent` and a `NavAgentComponent` left its path by one step of the agent's order every tick, was put back and left it again, and nothing said so. The rule now: while the follower has a path (finished or still included, since it writes the position every tick), `NavAgentSystem::Update` leaves the unit alone, keeps its order and state, and warns once while an order waits; it is not in the crowd. The test `testAUnitAPathFollowerMovesIsLeftAlone` failed 8 checks before the change and `test_navagent` then had 2,202 checks, 0 failures, its three pinned traces unmoved. The alternatives are a row in Section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md).
