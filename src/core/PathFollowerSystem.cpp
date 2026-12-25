@@ -181,6 +181,12 @@ void PathFollowerSystem::Update(entt::registry& registry, float gameTick) {
             move.parentWorld = TransformSystem::CurrentWorldMatrix(registry, parent);
             move.local = glm::vec3(glm::inverse(move.parentWorld) * glm::vec4(move.world, 1.0f));
             move.travel = glm::inverse(glm::mat3(move.parentWorld)) * move.travel;
+            // A parent with no way back into its space (a zero scale): there is no local place to write, so it stays where it is, as one with no path does.
+            if (!finite3(move.local)) {
+                pathless.push_back(entity);
+                continue;
+            }
+            if (!finite3(move.travel)) move.travel = glm::vec3(0.0f);
         }
         moves.push_back(move);
     }

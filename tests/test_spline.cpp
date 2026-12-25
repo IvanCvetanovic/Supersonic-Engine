@@ -747,6 +747,25 @@ void testAParentedKinematicFollowerKeepsToItsPath() {
     CHECK_MSG(sameBits(rig.registry.get<RigidBodyComponent>(rig.rider).velocity, {2.0f, 0.0f, 0.0f}), "the velocity is the motion along the path, as a moving platform's is");
 }
 
+void testAFollowerUnderAParentThatCannotBeInvertedStays() {
+    for (const bool kinematic : {false, true}) {
+        Rig rig(2.0f);
+        const entt::entity holder = makeEntity(rig.registry, "Holder");
+        rig.registry.get<TransformComponent>(holder).scale = {1.0f, 0.0f, 1.0f};   // flat: there is no way back into its space
+        rig.registry.emplace<HierarchyComponent>(rig.rider).parent = holder;
+        rig.registry.get<TransformComponent>(rig.rider).position = {1.0f, 2.0f, 3.0f};
+        if (kinematic) {
+            auto& body = rig.registry.emplace<RigidBodyComponent>(rig.rider);
+            body.isKinematic = true;
+            body.velocity = {9.0f, 9.0f, 9.0f};
+        }
+        rig.step();
+        CHECK(sameBits(rig.position(), {1.0f, 2.0f, 3.0f}));
+        CHECK(rig.follower().distance == 0.0f);
+        if (kinematic) CHECK(sameBits(rig.registry.get<RigidBodyComponent>(rig.rider).velocity, {0.0f, 0.0f, 0.0f}));
+    }
+}
+
 void testPingPongTurns() {
     Rig rig(4.0f, PathMode::PingPong);
     std::vector<float> seen;
@@ -1499,6 +1518,7 @@ static void runTests() {
     testHeldAndPausedAndInactiveStandStill();
     testALoopJumpsOnlyOnAnOpenPath();
     testAParentedKinematicFollowerKeepsToItsPath();
+    testAFollowerUnderAParentThatCannotBeInvertedStays();
     testPingPongTurns();
     testThePathIsItsRouteThenItsSplineThenItsParent();
     testTheCurveIsInTheWorld();
