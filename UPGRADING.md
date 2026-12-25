@@ -107,7 +107,7 @@ Level:      Data (additive: a `NavAgent` key in a scene that has one, and a `Nav
 Changed:    New engine component `NavAgentComponent` (`core/NavAgentSystem.hpp`): the authored radius, speed, acceleration, turn rate, arrive radius, stuck time, size class and three flags, and a running state (orders, velocity, heading) that is in the state hash and the runtime checkpoint and not in a scene or a gameplay save. `NavAgentSystem` (a game calls `Update` from a tick; nothing in the engine does) moves them: `MoveTo`, `FollowPath`, `FlowTo` and `Stop`; walls of a `NavGrid`, size classes, the ground of a heightfield, arriving in a crowd and giving up when stuck. New pure functions in `core/Steering.hpp`. The editor's Inspector has a Nav Agent section and an Add Component entry.
 Affects:    No game: nothing has the component. A world without it has the same hash, scene text and checkpoint bytes as before.
 To do:      Nothing.
-Fallout:    none. No pinned value moves.
+Fallout:    none in a game, and no value that was pinned before the card moves. One of the card's own trace pins moved on its branch, before any game had it: the stuck trace of `test_navagent` is 7e09be76298f3177 (it was 6856a55443799e82 as first recorded, when a path unit passed a waypoint it had not reached and cut into the wall of its new route).
 Migrator:   none.
 Switch:     do not add the component.
 Verified:   `test_navagent` (with a replay of a run whose layer orders units, and three pinned traces), `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run, and no person has watched a unit move in the editor.

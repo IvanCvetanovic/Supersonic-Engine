@@ -42,6 +42,7 @@
 #include <filesystem>
 #include <limits>
 #include <bit>
+#include <random>
 #include <sstream>
 #include <span>
 #include <string>
@@ -837,6 +838,78 @@ static void testAUnitDoesNotWalkBackToAWaypointItHasPassed() {
     CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
 }
 
+// A detour waypoint a cell from the unit, and the next one past the wall it goes round: it is not "passed" from the near side.
+static void testAUnitDoesNotSkipAWaypointItCannotYetSeePast() {
+    for (const float goalX : {19.5f, 21.5f, 23.5f}) {
+        Field field(26, 14);
+        field.wall(12, 8);
+        field.wall(12, 9);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {11.5f, 0, 9.5f});
+        const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, unit), {goalX, 0, 9.5f});
+        CHECK(route.found && route.waypoints.size() == 3);
+        CHECK(NavAgentSystem::FollowPath(registry, unit, route.waypoints));
+        CHECK_EQ(field.run(registry, unit, 1), 0);
+        CHECK_MSG(stateOf(registry, unit).cursor == 1u, "the detour is still ahead of it");
+        CHECK_EQ(field.run(registry, unit, 400), 0);
+        CHECK_MSG(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived,
+                  "to " + std::to_string(goalX) + " at x " + std::to_string(positionOf(registry, unit).x));
+        CHECK_EQ(stateOf(registry, unit).repaths, 0u);
+    }
+}
+
+// A big unit's pass radius does not drop a corner while the next leg is still behind the wall.
+static void testABigUnitDoesNotCutItsPathsCorners() {
+    for (const float radius : {0.4f, 1.0f, 2.0f, 3.0f}) {
+        Field field(20, 20);
+        for (uint32_t y = 0; y < 14; ++y) field.wall(8, y);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+        registry.get<NavAgentComponent>(unit).radius = radius;
+        const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, unit), {14.5f, 0, 2.5f});
+        CHECK(NavAgentSystem::FollowPath(registry, unit, route.waypoints));
+        CHECK_EQ(field.run(registry, unit, 400), 0);
+        CHECK_MSG(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived, "radius " + std::to_string(radius));
+        CHECK_EQ(stateOf(registry, unit).repaths, 0u);
+    }
+}
+
+// Random walled fields: every route that exists is walked to its end.
+static void testEveryRouteOnRandomFieldsIsWalked() {
+    for (const float radius : {0.4f, 1.5f}) {
+        std::mt19937 rng(1);
+        int tried = 0;
+        int failed = 0;
+        while (tried < 100) {
+            Field field(24, 24);
+            for (uint32_t i = 0; i < 24u * 24u; ++i) {
+                if (rng() % 100 < 22) field.wall(i % 24, i / 24);
+            }
+            const auto open = [&field, &rng] {
+                for (;;) {
+                    const uint32_t x = rng() % 24;
+                    const uint32_t y = rng() % 24;
+                    if (!field.grid.CostMap().Blocked(x, y)) return glm::vec3(static_cast<float>(x) + 0.5f, 0.0f, static_cast<float>(y) + 0.5f);
+                }
+            };
+            const glm::vec3 from = open();
+            const glm::vec3 to = open();
+            const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, from, to);
+            if (!route.found) continue;
+            ++tried;
+            entt::registry registry;
+            const entt::entity unit = makeUnit(registry, "Unit", from);
+            registry.get<NavAgentComponent>(unit).radius = radius;
+            CHECK(NavAgentSystem::FollowPath(registry, unit, route.waypoints));
+            for (int tick = 0; tick < 1200 && stateOf(registry, unit).status == NavAgentComponent::Status::Moving; ++tick) {
+                NavAgentSystem::Update(registry, field.world, kTick);
+            }
+            if (stateOf(registry, unit).status != NavAgentComponent::Status::Arrived) ++failed;
+        }
+        CHECK_MSG(failed == 0, std::to_string(failed) + " of " + std::to_string(tried) + " routes not walked, radius " + std::to_string(radius));
+    }
+}
+
 static void testAUnitFollowsAFlowField() {
     Field field(12, 10);
     gateWall(field);
@@ -1184,7 +1257,8 @@ static void testTheTracesArePinned() {
                 static_cast<unsigned long long>(crowd), static_cast<unsigned long long>(stuck));
     CHECK_EQ(wall, uint64_t{0x5c749c0a0fc78bbb});
     CHECK_EQ(crowd, uint64_t{0x50d4e3ea23996028});
-    CHECK_EQ(stuck, uint64_t{0x6856a55443799e82});
+    // Moved once, with the review fix to passing a waypoint (UPGRADING, HS5): the first recording cut a corner of its new route into the wall.
+    CHECK_EQ(stuck, uint64_t{0x7e09be76298f3177});
     // The control: a hair more speed changes each.
     CHECK(wallTrace(4.001f) != wall);
     CHECK(crowdTrace(4.001f) != crowd);
@@ -1514,6 +1588,9 @@ void runTests() {
     testAUnitOnTheXYPlane();
     testAUnitFollowsAPathRoundAWall();
     testAUnitDoesNotWalkBackToAWaypointItHasPassed();
+    testAUnitDoesNotSkipAWaypointItCannotYetSeePast();
+    testABigUnitDoesNotCutItsPathsCorners();
+    testEveryRouteOnRandomFieldsIsWalked();
     testAUnitFollowsAFlowField();
     testAUnitWaitsForTheNewFieldBeforeItGivesUp();
     testACrowdArrivesAtOnePoint();

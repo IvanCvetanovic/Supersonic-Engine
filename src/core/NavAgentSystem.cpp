@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <utility>
@@ -32,6 +33,8 @@ constexpr float kOnGoal = 1e-4f;
 constexpr float kGroupSpread = 1.2f;
 // Waypoints passed in one tick at most.
 constexpr int kMostPassed = 2;
+// How near a waypoint counts as on it, in cells: there the unit goes on whatever it sees.
+constexpr float kOnWaypoint = 0.1f;
 // Times a stuck path unit asks for another route before it gives up.
 constexpr uint32_t kMostRepaths = 2;
 
@@ -115,6 +118,53 @@ void moveAgainstWalls(const NavBounds& bounds, const NavCostMap* walls, glm::vec
         position += kept;
         step = kept;
     }
+}
+
+// Whether the straight walk from `from` to `to` enters only open cells of `map` and squeezes between no two walls, the way a unit moves (the
+// cell it starts in is not asked). Off the grid there is nothing to stand in the way.
+bool walkable(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to) {
+    uint32_t ax = 0, ay = 0, bx = 0, by = 0;
+    if (!cellOf(bounds, map, from, ax, ay) || !cellOf(bounds, map, to, bx, by)) return true;
+    // In cells, x to the next column and y to the next row (rows count down on an XY grid).
+    const bool xy = bounds.plane == NavBounds::Plane::XY;
+    const double sign = xy ? -1.0 : 1.0;
+    const double originV = xy ? bounds.origin.y : bounds.origin.z;
+    const double cell = bounds.cellSize;
+    const double x0 = (static_cast<double>(from.x) - bounds.origin.x) / cell;
+    const double y0 = sign * (static_cast<double>(from.y) - originV) / cell;
+    const double dx = (static_cast<double>(to.x) - bounds.origin.x) / cell - x0;
+    const double dy = sign * (static_cast<double>(to.y) - originV) / cell - y0;
+    uint32_t x = ax, y = ay;
+    uint32_t across = bx > ax ? bx - ax : ax - bx;
+    uint32_t down = by > ay ? by - ay : ay - by;
+    const bool right = bx > ax;
+    const bool lower = by > ay;
+    constexpr double kNever = std::numeric_limits<double>::infinity();
+    // How far along the walk (0 to 1) the next column and the next row are entered.
+    double nextX = across > 0 ? (static_cast<double>(right ? x + 1u : x) - x0) / dx : kNever;
+    double nextY = down > 0 ? (static_cast<double>(lower ? y + 1u : y) - y0) / dy : kNever;
+    const double perX = across > 0 ? std::fabs(1.0 / dx) : kNever;
+    const double perY = down > 0 ? std::fabs(1.0 / dy) : kNever;
+    while (across > 0 || down > 0) {
+        const bool stepX = across > 0 && (down == 0 || nextX <= nextY);
+        const bool stepY = down > 0 && (across == 0 || nextY <= nextX);
+        const uint32_t tx = stepX ? (right ? x + 1u : x - 1u) : x;
+        const uint32_t ty = stepY ? (lower ? y + 1u : y - 1u) : y;
+        // Through a corner: neither of the two cells beside it may be a wall.
+        if (stepX && stepY && (map.Blocked(tx, y) || map.Blocked(x, ty))) return false;
+        if (map.Blocked(tx, ty)) return false;
+        x = tx;
+        y = ty;
+        if (stepX) {
+            --across;
+            nextX += perX;
+        }
+        if (stepY) {
+            --down;
+            nextY += perY;
+        }
+    }
+    return true;
 }
 
 // The walls a unit of `sizeClass` sees: the grid's map, eroded for a larger class. Null with no grid.
@@ -289,6 +339,18 @@ Want toward(const NavAgentComponent& agent, const NavAgentWorld& world, const Sh
     return want;
 }
 
+// Whether a unit at `at`, heading for the waypoint `point`, may go on to `next` now: its walk there is clear. It asks the walls of its class,
+// but the grid's own where the class's margin holds the unit or the waypoint (it cannot stand there, so only the real walls matter).
+bool canGoOn(const NavAgentComponent& agent, const NavAgentWorld& world, const glm::vec2& at, const glm::vec2& point, const glm::vec2& next) {
+    const NavCostMap* walls = wallsFor(world, agent.sizeClass);
+    if (walls == nullptr) return true;
+    uint32_t x = 0, y = 0;
+    if ((cellOf(world.bounds, *walls, at, x, y) && walls->Blocked(x, y)) || (cellOf(world.bounds, *walls, point, x, y) && walls->Blocked(x, y))) {
+        walls = &world.grid->CostMap();
+    }
+    return walkable(world.bounds, *walls, at, next);
+}
+
 Want alongPath(const NavAgentComponent& agent, const NavAgentWorld& world, const Shared& shared, const glm::vec2& at,
                NavAgentComponent::State& state, float dt) {
     if (state.path.empty()) {
@@ -296,20 +358,29 @@ Want alongPath(const NavAgentComponent& agent, const NavAgentWorld& world, const
         return {};
     }
     state.cursor = std::min<uint32_t>(state.cursor, static_cast<uint32_t>(state.path.size() - 1));
-    // Past a waypoint: within the pass radius of it, or beyond it (nearer the next) within a cell.
+    // Past a waypoint: within the pass radius of it, or beyond it (nearer the next) within a cell, and only once the next can be walked to from
+    // where the unit is (a detour round a wall is not skipped from the near side), or on the waypoint itself.
     const float pass = std::max(usable(agent.radius), usable(agent.maxSpeed) * dt);
+    const float on = std::max(kOnGoal, kOnWaypoint * world.bounds.cellSize);
+    bool closingOnIt = false;
     for (int i = 0; i < kMostPassed && state.cursor + 1u < state.path.size(); ++i) {
         const glm::vec2 point = planar(world.bounds, state.path[state.cursor]);
         const glm::vec2 next = planar(world.bounds, state.path[state.cursor + 1u]);
         const glm::vec2 from = at - point;
         const float distance = length(from);
         if (!(distance <= pass || (distance < world.bounds.cellSize && from.x * (next.x - point.x) + from.y * (next.y - point.y) > 0.0f))) break;
+        if (!(distance <= on) && !canGoOn(agent, world, at, point, next)) {
+            closingOnIt = true;
+            break;
+        }
         ++state.cursor;
     }
     const glm::vec2 point = planar(world.bounds, state.path[state.cursor]);
     if (state.cursor + 1u == state.path.size()) return toward(agent, world, shared, at, point, state, dt);
     Want want;
-    want.velocity = Steering::Seek(at, point, usable(agent.maxSpeed));
+    // Close to a corner it cannot see round yet, it brakes onto the waypoint rather than overshoot it.
+    want.velocity = closingOnIt ? Steering::Arrive(at, point, usable(agent.maxSpeed), usable(agent.maxAcceleration), dt)
+                                : Steering::Seek(at, point, usable(agent.maxSpeed));
     want.remaining = pathRemaining(world.bounds, state, at);
     return want;
 }

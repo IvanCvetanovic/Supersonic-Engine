@@ -97,7 +97,7 @@ Built on `cloud/bk-crowds` from `ae6bbcd`, 25 December 2026, GCC 13.3, Linux x64
 
 - `Arrive` brakes as an acceleration-limited unit can (`sqrt((a dt / 2)^2 + 2 a d) - a dt / 2`), not the continuous `sqrt(2 a d)`, which overshot by about 0.1 m at 20 Hz.
 - The group disc also requires a line of sight on the grid to the point, so a unit does not arrive on the far side of a wall from its crowd.
-- A path waypoint is passed within `max(radius, maxSpeed * dt)` of it, or beyond it within a cell, at most two a tick.
+- A path waypoint is passed within `max(radius, maxSpeed * dt)` of it, or beyond it within a cell, at most two a tick, and (review fix) only once the next waypoint can be walked to from where the unit is, or within a tenth of a cell of the waypoint; before that it brakes onto it. Without the sight test a detour waypoint a cell away was skipped and the unit drove into the wall it was routed round.
 - A field that does not reach is believed only once it is current; a stale one is waited for.
 - A unit faster than 32 substeps can follow (14.4 cells a tick) goes only that far.
 - A size class is clamped to 64.
