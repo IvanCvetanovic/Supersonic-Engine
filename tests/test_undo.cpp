@@ -1402,8 +1402,13 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         label.align = UITextComponent::Align::Left;
         label.fontSize = 41.0f;
         label.font = "body";   // S13: a named face (core/UIFonts.hpp) is part of what an undo and a Play/Stop must keep
+        label.textKey = "town.name";   // HU4: the key and its arguments are authored state too
+        label.args = {{"level", "3"}};
         registry.emplace<UIButtonComponent>(plate).font = "title";
         registry.emplace<UITextFieldComponent>(plate).font = "mono";
+        registry.get<UIButtonComponent>(plate).textKey = "menu.play";
+        registry.get<UITextFieldComponent>(plate).textKey = "name.prompt";
+        registry.get<UITextFieldComponent>(plate).args = {{"a", "1"}, {"b", "2"}};
         // S14: whether a tap on each is the game's too is authored state, and an undo and a Play/Stop must keep it.
         registry.get<UIButtonComponent>(plate).blocksGame = false;
         registry.get<UITextFieldComponent>(plate).blocksGame = false;
@@ -1456,6 +1461,12 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
                   when + ": and every face it names");
         CHECK_MSG(!registry.get<UIButtonComponent>(find("Plate")).blocksGame && !registry.get<UITextFieldComponent>(find("Plate")).blocksGame && registry.get<UIPanelComponent>(find("Plate")).blocksGame,
                   when + ": and whether a tap on each is the game's too (S14)");
+        const auto& fielded = registry.get<UITextFieldComponent>(find("Plate"));
+        const std::vector<TextArg> labelArgs{{"level", "3"}};
+        const std::vector<TextArg> fieldArgs{{"a", "1"}, {"b", "2"}};
+        const bool keyed = label->textKey == "town.name" && label->args == labelArgs && registry.get<UIButtonComponent>(find("Plate")).textKey == "menu.play" &&
+                           fielded.textKey == "name.prompt" && fielded.args == fieldArgs;
+        CHECK_MSG(keyed, when + ": the text keys and their arguments (HU4)");
         const auto& skinned = registry.get<UIButtonComponent>(find("Plate")).skin;
         CHECK_MSG(skinned.hover == "assets/ui/btn_hover.png" && skinned.border.left == 3.0f && skinned.normal.empty(), when + ": the button's skin (S14)");
         const auto* agreed = registry.try_get<UIToggleComponent>(find("Plate"));

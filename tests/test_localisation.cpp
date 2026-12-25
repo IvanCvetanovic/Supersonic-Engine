@@ -421,6 +421,95 @@ static void testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders() {
     SAME(localisation.Text("hud.score", {{"score", "12"}}), "Score: 12");
 }
 
+// ============================================ Components and the scene format ==========================================================
+
+namespace {
+
+entt::entity named(entt::registry& registry, const std::string& tag) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, TagComponent{tag});
+    EntityIds::Assign(registry, entity);   // as the editor's and the loader's entities have one, so that a second save is the first
+    return entity;
+}
+
+entt::entity byTag(entt::registry& registry, const std::string& tag) {
+    for (const entt::entity entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+std::string shown(const std::vector<TextArg>& args) {
+    std::string out;
+    for (const TextArg& arg : args) out += arg.name + "=" + arg.value + ";";
+    return out;
+}
+
+std::string replaced(std::string text, const std::string& what, const std::string& with) {
+    const std::size_t at = text.find(what);
+    CHECK_MSG(at != std::string::npos, "not in the scene: " + what);
+    if (at != std::string::npos) text.replace(at, what.size(), with);
+    return text;
+}
+
+} // namespace
+
+static void testKeysAndArgumentsGoIntoASceneAndComeBack() {
+    entt::registry authored;
+    EntityIds::Attach(authored);
+    auto& label = authored.emplace<UITextComponent>(named(authored, "Label"));
+    label.text = "literal";
+    label.textKey = "hud.score";
+    label.args = {{"score", "12"}, {"who", "a \"quoted\" \xc3\xa9"}};
+    auto& button = authored.emplace<UIButtonComponent>(named(authored, "Button"));
+    button.textKey = "menu.play";
+    button.args = {{"b", "2"}, {"a", "1"}};
+    auto& field = authored.emplace<UITextFieldComponent>(named(authored, "Field"));
+    field.text = "typed by the player";
+    field.textKey = "name.prompt";
+    authored.emplace<UITextComponent>(named(authored, "Plain"));
+
+    const std::string scene = SceneSerializer::SerializeToString(authored);
+    entt::registry back;
+    EntityIds::Attach(back);
+    CHECK_MSG(SceneSerializer::DeserializeFromString(back, scene).ok, scene);
+    const UITextComponent* readLabel = back.try_get<UITextComponent>(byTag(back, "Label"));
+    const UIButtonComponent* readButton = back.try_get<UIButtonComponent>(byTag(back, "Button"));
+    const UITextFieldComponent* readField = back.try_get<UITextFieldComponent>(byTag(back, "Field"));
+    CHECK(readLabel != nullptr && readButton != nullptr && readField != nullptr);
+    if (readLabel == nullptr || readButton == nullptr || readField == nullptr) return;
+    SAME(readLabel->textKey, "hud.score");
+    SAME(readLabel->text, "literal");
+    SAME(shown(readLabel->args), "score=12;who=a \"quoted\" \xc3\xa9;");
+    SAME(readButton->textKey, "menu.play");
+    SAME(shown(readButton->args), "b=2;a=1;");   // a placeholder's place in the list is its number, so the order is kept
+    SAME(readField->textKey, "name.prompt");
+    SAME(readField->text, "typed by the player");
+    CHECK(readField->args.empty());
+    const UITextComponent* plain = back.try_get<UITextComponent>(byTag(back, "Plain"));
+    CHECK(plain != nullptr && plain->textKey.empty() && plain->args.empty());
+    SAME(SceneSerializer::SerializeToString(back), scene);
+
+    // A list with something else in it: the pairs of strings are read, the rest is passed over.
+    const std::string muddled = replaced(scene, R"([["b", "2"], ["a", "1"]])", R"([["b", "2"], ["a"], 5, ["c", 3], ["a", "1"]])");
+    entt::registry loose;
+    EntityIds::Attach(loose);
+    CHECK(SceneSerializer::DeserializeFromString(loose, muddled).ok);
+    const UIButtonComponent* kept = loose.try_get<UIButtonComponent>(byTag(loose, "Button"));
+    CHECK(kept != nullptr);
+    if (kept != nullptr) SAME(shown(kept->args), "b=2;a=1;");
+}
+
+static void testAComponentWithNoKeySavesWhatItAlwaysDid() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.emplace<UITextComponent>(named(registry, "Label"));
+    registry.emplace<UIButtonComponent>(named(registry, "Button"));
+    registry.emplace<UITextFieldComponent>(named(registry, "Field"));
+    const std::string scene = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(scene.find("\"TextKey\"") == std::string::npos && scene.find("\"Args\"") == std::string::npos, scene);
+}
+
 static void runTests() {
     testTheLanguageSubtagIsWhatStandsBeforeTheFirstSeparator();
     testAPosixNameMakesATag();
@@ -439,6 +528,8 @@ static void runTests() {
     testAFolderOfTables();
     testLocalisationKeepsTheLanguageATableAnswers();
     testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders();
+    testKeysAndArgumentsGoIntoASceneAndComeBack();
+    testAComponentWithNoKeySavesWhatItAlwaysDid();
 }
 
 TEST_MAIN("test_localisation", 280)

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### UI text from string tables: keys, plurals and the system language (HU4)    the commits that carry this entry, 25 December 2026
+Level:      Data (scene and prefab keys `"TextKey"` and `"Args"` on `UIText`, `UIButton` and `UITextField`, written only when set)
+Changed:    `UITextComponent`, `UIButtonComponent` and `UITextFieldComponent` gained `textKey` and `args`, saved with a scene or a prefab only when set. New `core/StringTable.hpp`, `core/Localisation.hpp`, `core/PluralRules.hpp` and `core/Locale.hpp`.
+Affects:    No game today: neither sets a key, and each keeps tables of its own.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed: no table and no key, no change.
+Verified:   the suites each commit names (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run against Penumbra or Magic Portals.
+
 ### Navigation maps: size classes, placement queries, dynamic obstacles and terrain (HS4)    the commits that carry this entry, 25 December 2026
 Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
 Changed:    New `core/NavClearance.hpp`: `NavWallDistances` (the ten-and-fourteen distance of every cell of a `NavCostMap` to the nearest wall, the outside of the map counted as wall) and `NavClearance`, a value the game owns that makes and keeps the map a unit of `radius` cells sees (a unit needs `2 radius + 1` cells across), for a `FlowFieldCache`, whose agent class is that radius. `NavCostMap.hpp` gains `NavFootprint` (a block of cells). Placement queries beside them: `NavCanPlace` (every cell of a footprint open) and `NavClearance::CanPlace` (for a class), and `NavNearestFree` (the open cell first in a fixed spiral of rings). New `core/NavObstacles.hpp`: `NavObstacles`, the buildings standing on one `NavGrid` or `NavCostMap` (`Stamp`/`Unstamp` a footprint, overlapping ones counted, the covered cells' costs restored, the changed cells listed), and `NavSystem::PublishObstacles`/`PublishedObstacles`; the contributor of a name folds obstacles LAST, so a name with none folds exactly what it did. `NavSystem::StampHeightfield`/`StampHeightfields` with `NavTerrainOptions`: walls for ground steeper than a limit or below a water level, on an XZ grid and an upright terrain (tilted, sheared or mirrored is refused), from whole millimetres. A cell wholly on the terrain is judged by the terrain's own triangles under it unless `samplesPerCell` is named; a cell at the terrain's edge, only partly on it, is read in squares.

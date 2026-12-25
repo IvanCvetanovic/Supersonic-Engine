@@ -251,6 +251,31 @@ ListenerSpace readListenerSpace(const Json::Value& value) {
     return ListenerSpace::Spatial3D;
 }
 
+// "TextKey" and "Args" of a UI label, button or field (HU4). Written only when set, so a scene from before them saves byte for byte; `Args` is a list of
+// [name, value] pairs, because the place of a pair is the number a `{1}` placeholder asks for.
+void writeTextKey(std::ostream& out, const std::string& indent, const std::string& key, const std::vector<TextArg>& args) {
+    if (!key.empty()) out << indent << "  \"TextKey\": \"" << Json::Escape(key) << "\",\n";
+    if (args.empty()) return;
+    out << indent << "  \"Args\": [";
+    for (size_t i = 0; i < args.size(); ++i) {
+        out << (i > 0 ? ", " : "") << "[\"" << Json::Escape(args[i].name) << "\", \"" << Json::Escape(args[i].value) << "\"]";
+    }
+    out << "],\n";
+}
+
+// The pairs of strings of an "Args" list; anything else in it is passed over.
+std::vector<TextArg> readArgs(const Json::Value& node) {
+    std::vector<TextArg> out;
+    if (!node.IsArray()) return out;
+    for (const Json::Value& pair : node.AsArray()) {
+        if (!pair.IsArray() || pair.AsArray().size() != 2) continue;
+        const Json::Value& name = pair.AsArray()[0];
+        const Json::Value& value = pair.AsArray()[1];
+        if (name.IsString() && value.IsString()) out.push_back({name.AsString(), value.AsString()});
+    }
+    return out;
+}
+
 glm::vec4 readVec4(const Json::Value& value, const glm::vec4& fallback) {
     const auto& arr = value.AsArray();
     if (arr.size() != 4) return fallback;
@@ -810,6 +835,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << indent << "  \"WorldSpace\": true,\n";
         }
         out << indent << "  \"Shadow\": " << (text->shadow ? "true" : "false") << ",\n";
+        writeTextKey(out, indent, text->textKey, text->args);
         out << indent << "  \"Visible\": " << (text->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -860,6 +886,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]\n";
             out << indent << "  },\n";
         }
+        writeTextKey(out, indent, button->textKey, button->args);
         out << indent << "  \"Visible\": " << (button->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -898,6 +925,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
              << field->placeholderColor.w << "],\n";
         out << indent << "  \"Enabled\": " << (field->enabled ? "true" : "false") << ",\n";
         if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
+        writeTextKey(out, indent, field->textKey, field->args);
         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -1882,6 +1910,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // Absent is screen-space, which is what every scene written before the key existed was loaded as.
         text.worldSpace = t["WorldSpace"].AsBool(false);
         text.shadow = t["Shadow"].AsBool(true);
+        text.textKey = t["TextKey"].AsString("");
+        text.args = readArgs(t["Args"]);
         text.visible = t["Visible"].AsBool(true);
     }
 
@@ -1918,6 +1948,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             }
             button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f));
         }
+        button.textKey = b["TextKey"].AsString("");
+        button.args = readArgs(b["Args"]);
         button.visible = b["Visible"].AsBool(true);
     }
 
@@ -1941,6 +1973,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.placeholderColor = readVec4(f["PlaceholderColor"], field.placeholderColor);
         field.enabled = f["Enabled"].AsBool(true);
         field.blocksGame = f["BlocksGame"].AsBool(true);
+        field.textKey = f["TextKey"].AsString("");
+        field.args = readArgs(f["Args"]);
         field.visible = f["Visible"].AsBool(true);
 
         // The caret follows the text rather than being restored: a scene that

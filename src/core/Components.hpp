@@ -20,6 +20,7 @@
 #include <glm/glm.hpp>
 
 #include "core/SurfaceId.hpp"
+#include "core/TextArg.hpp"
 #include "core/UICanvas.hpp"
 #include "core/DetMath.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -2987,6 +2988,11 @@ struct UITextComponent {
     bool shadow{true};
 
     bool visible{true};
+
+    // Localisation (HU4): when `textKey` is not empty and the registry has a Localisation (core/Localisation.hpp), the label draws that key's string in the current
+    // language, with `args` put into its placeholders, in place of `text`. Empty (the default) or no Localisation: `text`, exactly as before. Presentation only.
+    std::string textKey;
+    std::vector<TextArg> args;
 };
 
 // A rectangle: a backdrop, a bar, a crosshair, a menu panel.
@@ -3241,6 +3247,10 @@ struct UIButtonComponent {
     // restored from a snapshot would fire on the first tick after loading.
     bool clickPending{false};
     bool clickedThisTick{false};
+
+    // As UITextComponent::textKey and args (HU4), for the caption: `label` is what draws when the key is empty.
+    std::string textKey;
+    std::vector<TextArg> args;
 };
 
 // A field: somewhere a player can type their name.
@@ -3308,6 +3318,10 @@ struct UITextFieldComponent {
 
     // Byte offset of the caret into `text`, always on a character boundary.
     int caret{0};
+
+    // As UITextComponent::textKey and args (HU4), for the PLACEHOLDER only: `text` is what the player typed and is never translated.
+    std::string textKey;
+    std::vector<TextArg> args;
 };
 
 // A toggle (S14): a box, a mark and a label that flips when it is clicked. Group 0 is a CHECKBOX (it flips alone); a group above zero is a RADIO group: checking one
