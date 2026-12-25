@@ -91,8 +91,8 @@ float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings);
 //
 // RIGHT TO LEFT MIRRORS THE SCREEN-SPACE HUD about the game rectangle's vertical middle, for both passes from the one layout: anchors, offsets, stack order, a panel's
 // fill, a toggle's box and caption, a horizontal slider's ends and a screen-space shape; a navigation's left and right swap with them. World-space labels and shapes stay
-// where the world puts them, pictures are not flipped, and a text field's contents are drawn as typed. A click is taken where the picture is, so a recording made one way
-// does not replay the other way round, as with another window size.
+// where the world puts them, pictures are not flipped, and a text field's contents are drawn as typed. A click is taken where the picture is and recorded by the widget it
+// hit, so a recording made one way replays the other way round; only a game's own hit test inside a tick sees the difference (under FollowLanguage, the machine's language).
 struct UIDirectionSettings {
     enum class Direction : uint8_t {
         LeftToRight,

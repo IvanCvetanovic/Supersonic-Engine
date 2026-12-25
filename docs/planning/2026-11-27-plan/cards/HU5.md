@@ -52,7 +52,7 @@ S13 gave the UI its fonts (named faces, per-script fallback chains, a glyph atla
 - Persian and Urdu letters come with the presentation forms; Hebrew needs bidi only; no font is added for either.
 - Explicit embeddings and isolates are ignored.
 - Mirroring is per canvas, not per element; pictures are not flipped; typed field text is left as it is.
-- A right-to-left canvas changes where clicks land, so a recording made one way does not replay the other way round, as with another window size.
+- A right-to-left canvas changes where clicks land, and nothing a recording holds: a click is recorded by its widget and slider and toggle values are recorded, so a recording made one way replays the other way round. Only a game's own hit test inside a tick differs.
 
 **Not built**: world-space `BitmapFont` text, bidi or caret movement in text fields, IME, harakat positioning, Indic, Thai, Hebrew niqqud placement, explicit bidi embeddings and isolates, per-element mirroring, mirrored pictures, script ABI calls for direction or overflow, code points above U+FFFF.
 
