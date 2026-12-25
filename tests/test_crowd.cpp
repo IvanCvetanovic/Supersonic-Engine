@@ -866,6 +866,8 @@ static void testSoak() {
 namespace {
 
 constexpr float kStep = 0.05f;
+// Five hundred units, 600 ticks, two armies and a field between them, read on GCC 13.3. It moves only when the avoidance or the movement moves.
+constexpr uint64_t kCrowdPin = 1037022945795545856ull;
 
 // A square of ground with a grid, an optional wall with a gap, and units on it.
 struct Park {
@@ -1068,6 +1070,154 @@ static void testALoneUnitMovesAsBefore() {
     CHECK(with.size() == without.size() && std::memcmp(with.data(), without.data(), with.size() * sizeof(glm::vec3)) == 0);
 }
 
+// ---- the pinned run, at three pool sizes ------------------------------------------------------------------------------------------------
+
+static uint64_t bigBattle(float speedOfOne) {
+    Park park(72, 56, true);
+    for (uint32_t y = 0; y < 56; ++y) {
+        if (y % 14 >= 6) CHECK(park.grid.SetCost(36, y, NavGrid::kBlocked));
+    }
+    for (int i = 0; i < 500; ++i) {
+        const bool left = i % 2 == 0;
+        const int n = i / 2;  // 0 to 249, ten columns of twenty-five
+        const float x = left ? 3.0f + static_cast<float>(n % 10) * 1.1f : 68.0f - static_cast<float>(n % 10) * 1.1f;
+        const float z = 4.0f + static_cast<float>(n / 10) * 2.0f;
+        const entt::entity unit = park.add({x, z});
+        if (i == 3) park.registry.get<NavAgentComponent>(unit).maxSpeed = speedOfOne;
+        if (i % 3 == 0) park.registry.get<NavAgentComponent>(unit).stuckSeconds = 0.0f;  // the others give up in a jam, which is pinned too
+        const glm::vec3 goal(left ? 60.0f : 12.0f, 0.0f, z);
+        if (i % 5 == 0) {
+            CHECK(NavAgentSystem::FlowTo(park.registry, unit, glm::vec3(goal.x, 0.0f, 28.0f)));
+        } else {
+            CHECK(NavAgentSystem::MoveTo(park.registry, unit, goal));
+        }
+    }
+    for (int t = 0; t < 600; ++t) park.tick();
+    return StateHash::Compute(park.registry);
+}
+
+static void testThePinnedRunAtThreePoolSizes() {
+    JobSystem::Shutdown();
+    const uint64_t inlined = bigBattle(4.0f);
+    CHECK_MSG(inlined == kCrowdPin, "the hash is " + std::to_string(inlined));
+    for (const unsigned threads : {1u, 3u}) {
+        JobSystem::Initialize(threads);
+        const uint64_t pooled = bigBattle(4.0f);
+        CHECK_MSG(pooled == inlined, std::to_string(threads) + " workers: " + std::to_string(pooled));
+        JobSystem::Shutdown();
+    }
+    CHECK_MSG(bigBattle(4.001f) != inlined, "the control: one unit a little faster");
+}
+
+// ---- a replay ---------------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// What a game does: orders on the first tick, then the movement system with its crowd and the fields' work, every tick.
+class CrowdLayer : public EngineLayer {
+public:
+    explicit CrowdLayer(float speed) : m_speed(speed) {
+        CHECK(m_grid.Resize(40, 40));
+        for (uint32_t y = 10; y < 30; ++y) m_grid.SetCost(20, y, NavGrid::kBlocked);
+        m_world.grid = &m_grid;
+        m_world.classes = &m_classes;
+        m_world.flows = &m_cache;
+        m_world.crowd = &m_store;
+    }
+    const char* Name() const override { return "crowd"; }
+    void OnFixedUpdate(entt::registry& registry, float fixedDelta) override {
+        if (++m_ticks == 1) {
+            for (int i = 0; i < 150; ++i) {
+                const entt::entity unit = EntityLookup::FindByName(registry, "Unit " + std::to_string(i));
+                if (unit == entt::null) continue;
+                registry.get<NavAgentComponent>(unit).maxSpeed = m_speed;
+                const glm::vec3 at = registry.get<TransformComponent>(unit).position;
+                NavAgentSystem::MoveTo(registry, unit, {40.0f - at.x, 0, at.z});
+            }
+        }
+        NavAgentSystem::Update(registry, m_world, fixedDelta);
+        m_cache.Step(64);
+    }
+
+private:
+    float m_speed;
+    NavGrid m_grid;
+    NavClearance m_classes;
+    FlowFieldCache m_cache;
+    CrowdStore m_store;
+    NavAgentWorld m_world;
+    uint32_t m_ticks{0};
+};
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+} // namespace
+
+static void testARecordedCrowdReplays() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "ss_hs6_replay";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root, ec);
+    const fs::path scene = root / "crowd.scene";
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        for (int i = 0; i < 150; ++i) {
+            const entt::entity e = registry.create();
+            registry.emplace<TagComponent>(e, TagComponent{"Unit " + std::to_string(i)});
+            const float x = i % 2 == 0 ? 2.5f + static_cast<float>(i / 2 % 5) : 37.5f - static_cast<float>(i / 2 % 5);
+            registry.emplace<TransformComponent>(e).position = {x, 0.0f, 3.0f + static_cast<float>(i / 10) * 2.3f};
+            registry.emplace<NavAgentComponent>(e);
+            EntityIds::Assign(registry, e);
+        }
+        CHECK(SceneSerializer::Serialize(registry, scene.string()).ok);
+    }
+    const auto run = [&](const LaunchOptions& options, float speed, std::string& said) {
+        restProcess();
+        std::ostringstream out, err;
+        const int code = RunHeadless(options, nullptr, [speed](SimulationHost& host) { host.PushLayer(std::make_unique<CrowdLayer>(speed)); },
+                                     {&out, &err});
+        said = out.str() + err.str();
+        restProcess();
+        return code;
+    };
+    LaunchOptions record;
+    record.headless = true;
+    record.scenePath = scene.string();
+    record.maxFrames = 300;
+    record.fixedDelta = 1.0f / 30.0f;
+    record.recordPath = (root / "run.replay").string();
+    std::string said;
+    JobSystem::Shutdown();
+    CHECK_MSG(run(record, 4.0f, said) == 0, said);
+    CHECK_MSG(said.find("result=ok") != std::string::npos, said);
+
+    // Recorded with no pool, replayed on one.
+    LaunchOptions replay = record;
+    replay.maxFrames = 0;
+    replay.recordPath.clear();
+    replay.replayPath = record.recordPath;
+    JobSystem::Initialize(3);
+    CHECK_MSG(run(replay, 4.0f, said) == 0, said);
+    CHECK_MSG(said.find("Replay reproduced") != std::string::npos, said);
+    CHECK_MSG(run(replay, 4.5f, said) == 1, "the control: faster units are not the recorded run: " + said);
+    CHECK_MSG(said.find("Replay diverged at tick 60") != std::string::npos, said);
+    JobSystem::Shutdown();
+    fs::remove_all(root, ec);
+}
+
 void runTests() {
     testPairLineByHand();
     testPairLineAgreesWithTheReference();
@@ -1087,6 +1237,8 @@ void runTests() {
     testTwoUnitsOnOneSpotSeparate();
     testACrowdGoesThroughAGap();
     testALoneUnitMovesAsBefore();
+    testThePinnedRunAtThreePoolSizes();
+    testARecordedCrowdReplays();
 }
 
-TEST_MAIN("test_crowd", 10)
+TEST_MAIN("test_crowd", 13200)
