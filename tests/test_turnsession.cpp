@@ -1399,6 +1399,30 @@ void testAJoinerWithOtherTermsIsTurnedAway() {
     CHECK_MSG(session.Valid(), session.Problem());
 }
 
+// ---- the long run -------------------------------------------------------------------------------------------------------------
+
+void fourPeersOverTheWorstLinkStayOneForTenThousandTicks() {
+    MatchSetup setup = setupOf(4, "hostile");
+    setup.config.checkTurns = 10;
+    setup.each = [](int slot, TurnConfig& c) {
+        if (slot == 0) c.seed = 99;
+    };
+    Match match("long", setup);
+    match.bot = movingBot;
+    CHECK(match.runTo(10000, 400000));
+    CHECK_MSG(match.firstDifference({0, 1, 2, 3}, 10000) == ~uint64_t{0}, "first difference at " + std::to_string(match.firstDifference({0, 1, 2, 3}, 10000)));
+    CHECK(match.at(0).seen->hashes.size() >= 10000 / 6);
+    for (int i = 0; i < 4; ++i) {
+        CHECK(match.executed(i, 10000) == match.executed(0, 10000));
+        CHECK(!match.at(i).turns->Desync().found);
+        CHECK_MSG(match.at(i).turns->Counters().checksCompared >= 160, std::to_string(match.at(i).turns->Counters().checksCompared));
+    }
+    CHECK(match.at(0).seen->executed.size() > 1000);
+    CHECK(match.at(0).link->Link().droppedLoss + match.at(0).link->Link().droppedBurst > 100);
+    std::printf("[long] 4 peers, hostile: %llu frames for 10000 ticks, longest wait %llu frames\n", static_cast<unsigned long long>(match.frames),
+                static_cast<unsigned long long>(match.at(0).longestWait));
+}
+
 void runTests() {
     aSilentPlayerIsDroppedForEveryoneAtOneTick(1);
     aSilentPlayerIsDroppedForEveryoneAtOneTick(0);
@@ -1435,6 +1459,7 @@ void runTests() {
     testTheTermsOfASessionAreOneNumberOfEveryOne();
     testASceneFileIsHashedByWhatItHolds();
     testAJoinerWithOtherTermsIsTurnedAway();
+    fourPeersOverTheWorstLinkStayOneForTenThousandTicks();
 }
 
-TEST_MAIN("test_turnsession", 1)
+TEST_MAIN("test_turnsession", 3850)

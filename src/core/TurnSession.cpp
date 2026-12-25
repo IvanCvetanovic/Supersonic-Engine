@@ -283,7 +283,7 @@ private:
     TurnSession& m_session;
 };
 
-TurnSession::TurnSession(Net::Transport& transport, const Net::NetTimeSource& time, TurnConfig config) : m_config(std::move(config)), m_time(&time) {
+TurnSession::TurnSession(Net::Transport& transport, const Net::NetTimeSource& time, TurnConfig config) : m_config(std::move(config)) {
     const TurnConfig& c = m_config;
     if (c.ticksPerTurn < 1 || c.ticksPerTurn > kMaxTicksPerTurn) {
         m_problem = "ticksPerTurn must be 1 to 32";
@@ -372,15 +372,18 @@ void TurnSession::compose(uint64_t tick, const std::vector<std::vector<uint8_t>>
     const uint64_t offset = tick - m_config.link.startTick;
     const uint64_t turn = offset / m_config.ticksPerTurn;
     const std::size_t index = static_cast<std::size_t>(offset % m_config.ticksPerTurn);
-    std::vector<std::vector<std::vector<uint8_t>>>& ticks = m_chunks[turn];
-    ticks.resize(m_config.ticksPerTurn);
-    ticks[index] = payloads;
+    // Ticks are composed in order. The exchange composes one again when the provider would not take it, so a turn is assembled once.
+    if (turn < m_assembled) return;
+    m_composing.resize(m_config.ticksPerTurn);
+    m_composing[index] = payloads;
     // The last tick of the turn: every player has said all of it.
-    if (index + 1 == m_config.ticksPerTurn) assemble(turn);
+    if (index + 1 == m_config.ticksPerTurn) {
+        assemble(turn);
+        m_assembled = turn + 1;
+    }
 }
 
 void TurnSession::assemble(uint64_t turn) {
-    const std::vector<std::vector<std::vector<uint8_t>>>& ticks = m_chunks[turn];
     Turn assembled;
     for (uint8_t slot = 0; slot < m_config.link.playerCount; ++slot) {
         // A dropped player says nothing from the turn its cut is in; that turn carries the Drop, which every peer makes for itself.
@@ -390,7 +393,7 @@ void TurnSession::assemble(uint64_t turn) {
             continue;
         }
         std::vector<std::vector<uint8_t>> chunks;
-        for (const auto& payloads : ticks) chunks.push_back(payloads.empty() ? std::vector<uint8_t>{} : payloads[slot]);
+        for (const auto& payloads : m_composing) chunks.push_back(payloads.empty() ? std::vector<uint8_t>{} : payloads[slot]);
         TurnPacket packet;
         if (!DecodeTurnPacket(slot, chunks, packet)) {
             ++m_counters.packetsMalformed;
@@ -477,7 +480,8 @@ void TurnSession::hashTurn(const entt::registry& registry, uint64_t turn) {
         breakdown.tick = m_config.link.startTick + turn * m_config.ticksPerTurn;
         h.hash = breakdown.total;
         m_breakdowns[turn] = std::move(breakdown);
-        while (m_breakdowns.size() > kKeptChecks) m_breakdowns.erase(m_breakdowns.begin());
+        // As many as can wait for the others' word: a hash is heard `delay` turns and more after it is taken.
+        while (m_breakdowns.size() > m_delay / m_config.checkTurns + kKeptChecks) m_breakdowns.erase(m_breakdowns.begin());
     }
     m_hashesOut.push_back(h);
 }
@@ -492,7 +496,6 @@ std::vector<Command> TurnSession::Due(const entt::registry& registry, uint64_t t
     hashTurn(registry, turn);
     std::vector<Command> commands = std::move(found->second.commands);
     m_turns.erase(m_turns.begin(), std::next(found));
-    m_chunks.erase(m_chunks.begin(), m_chunks.upper_bound(turn));
     for (const Command& command : commands) {
         // The turns between saying and doing are each peer's own schedule; the host says, everyone follows.
         if (command.type == static_cast<uint8_t>(SessionCommand::Delay) && command.player == 0)

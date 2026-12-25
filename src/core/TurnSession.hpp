@@ -242,7 +242,6 @@ private:
 
     TurnConfig m_config;
     std::string m_problem;
-    const Net::NetTimeSource* m_time{nullptr};
     QueuedInputProvider m_queue;
     std::unique_ptr<Net::LockstepSession> m_link;
 
@@ -251,7 +250,8 @@ private:
     uint64_t m_nextCommit{0};                          // the next turn to be said
     std::deque<std::vector<uint8_t>> m_outbox;         // said turns, a chunk a tick, not yet taken by the exchange
     std::deque<Command> m_pending;                     // the local player's commands waiting for a turn
-    std::map<uint64_t, std::vector<std::vector<std::vector<uint8_t>>>> m_chunks;   // [turn][tick in turn][slot], as the ticks are composed
+    std::vector<std::vector<std::vector<uint8_t>>> m_composing;   // [tick in turn][slot] of the turn being composed
+    uint64_t m_assembled{0};                           // every turn below this has been assembled
     std::map<uint64_t, Turn> m_turns;                  // assembled, not yet taken by Due
     std::deque<TurnHash> m_hashesOut;                  // this peer's, waiting for a turn
     std::map<uint64_t, std::map<uint8_t, uint64_t>> m_reports;   // [checked turn][slot], as they arrive
