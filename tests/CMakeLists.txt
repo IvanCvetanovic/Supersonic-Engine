@@ -328,6 +328,8 @@ add_engine_test(test_assert)
 target_sources(test_assert PRIVATE assert_mode_on.cpp assert_mode_off.cpp)
 # Fast projectiles (HP1, core/ProjectileSystem.hpp): the component's codec and hash, the swept mover, pierce and ricochet, the hit list and the pushes.
 add_engine_test(test_projectiles)
+# WORKING_DIRECTORY: its last case loads tests/smoke/projectiles.scene, which resolves against the repository root.
+set_tests_properties(test_projectiles PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_platform)
 # The programs it runs are CMake's own command mode (S30: platform/Process and core/ScriptBuild), so the suite is told where this CMake is.
 target_compile_definitions(test_platform PRIVATE SUPERSONIC_TEST_CMAKE="${CMAKE_COMMAND}")

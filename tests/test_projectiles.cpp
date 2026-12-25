@@ -738,6 +738,44 @@ static void testTheOwnerFollowsARenumberedLoad() {
     CHECK(visited);
 }
 
+// The smoke scene the replay is run over (tests/smoke/projectiles.scene) does what its name says: it is held here so that it cannot come to exercise nothing. Stepped as the tick does it:
+// the solver, the mover, the queued destroys.
+static void testTheSmokeSceneIsBusy() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto loaded = SceneSerializer::Deserialize(registry, "tests/smoke/projectiles.scene");
+    CHECK_MSG(loaded.ok, loaded.message);
+    if (!loaded.ok) return;
+    const auto named = [&registry](const char* name) {
+        for (auto [entity, tag] : registry.view<const TagComponent>().each()) {
+            if (tag.tag == name) return entity;
+        }
+        return entt::entity{entt::null};
+    };
+    const entt::entity ricochet = named("Ricochet"), piercer = named("Piercer"), pusher = named("Pusher"), fuse = named("Fuse"), crate = named("Crate");
+    CHECK(registry.valid(ricochet) && registry.valid(piercer) && registry.valid(pusher) && registry.valid(fuse) && registry.valid(crate));
+    if (!registry.valid(piercer) || !registry.valid(fuse) || !registry.valid(crate) || !registry.valid(ricochet)) return;
+    const float crateX = registry.get<TransformComponent>(crate).position.x;
+    std::size_t bounces = 0;
+    std::size_t pierces = 0;
+    int fuseGoneAt = 0;
+    for (int tick = 1; tick <= 240; ++tick) {
+        PhysicsSystem::Update(registry, kDt);
+        ProjectileSystem::Update(registry, kDt);
+        for (const ProjectileHit& hit : ProjectileSystem::Hits(registry)) {
+            bounces += hit.outcome == ProjectileOutcome::Bounced ? 1u : 0u;
+            pierces += hit.outcome == ProjectileOutcome::Pierced ? 1u : 0u;
+        }
+        ScriptEngine::ApplyPendingCommands(registry);
+        if (fuseGoneAt == 0 && !registry.valid(fuse)) fuseGoneAt = tick;
+    }
+    CHECK_MSG(bounces > 50, "ricochets: " + std::to_string(bounces));
+    CHECK_MSG(pierces == 2, "the piercer goes through both plates: " + std::to_string(pierces));
+    CHECK(!registry.valid(piercer) && !registry.valid(pusher) && fuseGoneAt == 100);
+    CHECK_MSG(registry.get<TransformComponent>(crate).position.x > crateX + 0.05f, "the pusher moved the crate");
+    CHECK_MSG(registry.valid(ricochet), "and the ricochet still has bounces to spend");
+}
+
 // The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; the sweep test_feedback makes). A widget is found by
 // its ImGui id: the window's, then the entity, then the label.
 struct InspectorFrames {
@@ -815,6 +853,7 @@ void runTests() {
     testHitsPushWhatIsDynamic();
     testTheInspectorShowsAProjectile();
     testTheOwnerFollowsARenumberedLoad();
+    testTheSmokeSceneIsBusy();
 }
 
 } // namespace
