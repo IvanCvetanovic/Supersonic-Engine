@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A Runtime save carries the vision store (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: one member of the Runtime block, only when the store exists
+Changed:    `RuntimeState` writes "Vision" (the store's bytes: configuration, layers, walls, watchers and their bits, blockers, what each team saw) and restores it; a block whose member does not read is refused.
+Affects:    Nothing that does not call `VisionSystem::Configure`. A Runtime checkpoint of such a game written by this build does not restore on an older one with the fog it had.
+To do:      Nothing.
+Fallout:    none. A block of a world without a store is written as before.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_checkpoint` (a walking world resumed bit for bit; the Gameplay-mode control differs), `test_vision` (the bytes round-trip; truncated, extended and foreign bytes are refused).
+
 ### A watcher and a blocker are components (HS12)    the commit that carries this entry, 25 December 2026
 Level:      Additive: two scene members, two inspector sections, two Runtime-save storage rules
 Changed:    `VisionComponent` ("Vision": Team, Range, EyeHeight) and `VisionBlockerComponent` ("VisionBlocker": HalfExtent, Height) are read and written by the codec, only when present; the inspector draws and adds them; `RuntimeState` carries them with the scene.

@@ -36,6 +36,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
+#include "core/VisionSystem.hpp"
 
 #include <cctype>
 #include <cmath>
@@ -1422,6 +1423,73 @@ static int crossMachine(const std::string& spec) {
     return agree ? 0 : 2;
 }
 
+// VISION (HS12): watchers walking past blockers and a wall, the store configured and updated by the game's layer, looking again in turns, one of them destroyed after the save. The
+// explored cells and the turns are memory no component holds, so a Gameplay save does not bring them back and the Runtime block must.
+struct VisionWalkLayer final : EngineLayer {
+    const char* Name() const override { return "VisionWalk"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        VisionConfig config;
+        config.bounds.origin = glm::vec3(-20.0f, 0.0f, -20.0f);
+        config.width = 40;
+        config.height = 40;
+        config.period = 5;
+        CHECK(VisionSystem::Configure(registry, config));
+        const std::uint64_t tick = tickOf(registry);
+        for (const entt::entity e : registry.view<VisionComponent>()) {
+            TransformComponent& transform = registry.get<TransformComponent>(e);
+            if (registry.get<VisionComponent>(e).team == 1) transform.position.x = 8.0f - 0.25f * static_cast<float>(tick % 48);
+            else transform.position.z = -12.0f + 0.25f * static_cast<float>(tick % 80);
+        }
+        if (tick == 30) VisionSystem::SetWall(registry, 22, 20, 3.0f);
+        const entt::entity scout = EntityLookup::FindByName(registry, "Scout");
+        if (scout != entt::null && tick == 40) registry.destroy(scout);
+        VisionSystem::Update(registry);
+    }
+};
+
+static Game visionGame() {
+    Game game;
+    game.write = [](const fs::path& world, const fs::path& start) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity scout = named(registry, "Scout", glm::vec3(-8.0f, 0.0f, -12.0f));
+        registry.emplace<VisionComponent>(scout, VisionComponent{0, 7.0f, 1.7f});
+        const entt::entity guard = named(registry, "Guard", glm::vec3(2.0f, 0.0f, -6.0f));
+        registry.emplace<VisionComponent>(guard, VisionComponent{0, 9.0f, 1.7f});
+        for (int i = 0; i < 3; ++i) {
+            const entt::entity raider = named(registry, "Raider", glm::vec3(8.0f, 0.0f, -6.0f + 4.0f * static_cast<float>(i)));
+            registry.emplace<VisionComponent>(raider, VisionComponent{1, 6.0f, 1.7f});
+        }
+        const entt::entity tower = named(registry, "Tower", glm::vec3(0.0f, 0.0f, -2.0f));
+        registry.emplace<VisionBlockerComponent>(tower, VisionBlockerComponent{glm::vec2(0.6f, 3.0f), 4.0f});
+        registry.emplace<VisionComponent>(tower, VisionComponent{0, 5.0f, 5.0f});
+        writeScene(registry, world);
+        writeFloorOnly(start);
+    };
+    game.setUp = [](SimulationHost& host) { host.PushLayer(std::make_unique<VisionWalkLayer>()); };
+    return game;
+}
+
+static void testVisionComesBack() {
+    Game game = visionGame();
+    game.atSave = [](entt::registry& registry) {
+        const VisionState* state = VisionSystem::Find(registry);
+        CHECK(state != nullptr && state->Watchers().size() == 6 && state->Blockers().size() == 1);
+        if (state == nullptr) return;
+        std::size_t stale = 0;
+        for (const VisionState::Watcher& w : state->Watchers()) stale += w.stale || w.digest == 0 ? 1 : 0;
+        std::size_t explored = 0;
+        for (int y = 0; y < 40; ++y)
+            for (int x = 0; x < 40; ++x) explored += state->Grid().Explored(0, x, y) && !state->Grid().Visible(0, x, y) ? 1 : 0;
+        CHECK_MSG(explored > 20, "cells explored and no longer seen at the save: " + std::to_string(explored));
+    };
+    game.atEnd = [](entt::registry& registry) {
+        const VisionState* state = VisionSystem::Find(registry);
+        CHECK(state != nullptr && state->Watchers().size() == 5 && state->Updates() > 60);
+    };
+    checkResumes("vision", game, 23, 70);
+}
+
 static void runTests() {
     // The widest oracle the engine has: what a tick writes and a later tick reads is in the hash too.
     StateHash::RegisterExtendedCoverage();
@@ -1433,6 +1501,7 @@ static void runTests() {
     testAnIndefiniteWorldHoldComesBack();
     testProjectilesInFlightComeBack();
     testAnOwedSceneLoadedComesBack();
+    testVisionComesBack();
     testARestoreIntoTheWorldThatWroteItRewinds();
     testAGamesOwnStateTravelsThroughItsHooks();
     testEveryPartOfTheBlockIsUsed();

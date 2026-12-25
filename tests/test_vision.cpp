@@ -1042,6 +1042,48 @@ static void testTheInspectorShowsVisionAndBlocker() {
     }
 }
 
+static void testTheStoreAsBytes() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config()));
+    const entt::entity a = unit(registry, at(5, 5), 0);
+    unit(registry, at(8, 5), 1);
+    building(registry, at(12, 8), glm::vec2(1.0f, 1.0f), 3.0f);
+    VisionSystem::SetWall(registry, 3, 3, 2.5f);
+    VisionSystem::Update(registry);
+    registry.get<TransformComponent>(a).position = at(20, 12);
+    VisionSystem::Update(registry);
+    const std::string bytes = VisionSystem::Find(registry)->ToBytes();
+    VisionState read;
+    CHECK(read.FromBytes(bytes));
+    CHECK(read.ToBytes() == bytes);
+    CHECK_EQ(read.Updates(), uint64_t{2});
+    CHECK_EQ(read.Watchers().size(), VisionSystem::Find(registry)->Watchers().size());
+    int differing = 0;
+    for (uint32_t team = 0; team < 2; ++team)
+        for (int y = 0; y < 24; ++y)
+            for (int x = 0; x < 32; ++x) {
+                const VisionGrid& was = VisionSystem::Find(registry)->Grid();
+                differing += was.Count(team, x, y) != read.Grid().Count(team, x, y) || was.Explored(team, x, y) != read.Grid().Explored(team, x, y);
+            }
+    CHECK_EQ(differing, 0);
+
+    // What does not read leaves the store as it was.
+    const std::string before = read.ToBytes();
+    CHECK(!read.FromBytes(std::string()));
+    int cut = 0;
+    for (size_t size = 0; size < bytes.size(); size += 7) cut += read.FromBytes(bytes.substr(0, size)) ? 1 : 0;
+    CHECK_EQ(cut, 0);
+    CHECK_MSG(!read.FromBytes(bytes + "x"), "a byte too many");
+    std::string magic = bytes;
+    magic[0] ^= 1;
+    CHECK_MSG(!read.FromBytes(magic), "not a vision store");
+    std::string teams = bytes;
+    teams[29] = char(33);   // the team count, past what a grid holds
+    CHECK_MSG(!read.FromBytes(teams), "33 teams");
+    CHECK(read.ToBytes() == before);
+}
+
 namespace {
 
 void runTests() {
@@ -1065,6 +1107,7 @@ void runTests() {
     testTheHash();
     testAReplacingLoadRemovesTheStore();
     testWhatAnObserverCanSee();
+    testTheStoreAsBytes();
     testTheComponentsAreSaved();
     testTheInspectorShowsVisionAndBlocker();
 }

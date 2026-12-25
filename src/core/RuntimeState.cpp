@@ -431,6 +431,8 @@ struct Block {
     bool sceneLoadedOwed{false};
     bool hasRandom{false};
     std::string random;
+    bool hasVision{false};
+    std::string vision;   // HS12: VisionState::ToBytes
     bool hasAudio{false};
     AudioHandle audioNext{1};
     std::vector<AudioLedger::Entry> audio;
@@ -1147,6 +1149,12 @@ void writeWorld(entt::registry& registry, Out& out) {
     if (random != nullptr) out.text(bytesToHex(random->ToBytes()));
     else out.w.Null();
 
+    // Who sees what (HS12): written only while a game has a vision store, so a block of a world without one reads as before.
+    if (const VisionState* vision = VisionSystem::Find(world); vision != nullptr) {
+        out.w.Key("Vision");
+        out.text(bytesToHex(vision->ToBytes()));
+    }
+
     const AudioLedger* ledger = world.ctx().find<const AudioLedger>();
     out.w.Key("Audio");
     if (ledger != nullptr && (ledger->Active() || ledger->EntryCount() > 0)) {
@@ -1694,6 +1702,12 @@ bool parseWorld(const Json::Value& world, Block& out, std::string& why) {
         out.hasRandom = true;
     }
 
+    if (world["Vision"].GetType() != Json::Type::Null) {
+        VisionState probe;
+        if (!world["Vision"].IsString() || !hexToBytes(world["Vision"].AsString(), out.vision) || !probe.FromBytes(out.vision)) return why = "its vision store does not read", false;
+        out.hasVision = true;
+    }
+
     const Json::Value& audio = world["Audio"];
     if (audio.GetType() != Json::Type::Null) {
         if (!audio.IsObject()) return why = "its Audio is not an object", false;
@@ -2067,6 +2081,9 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
 
     EventQueue::Restore(registry, block.events, block.sceneLoadedOwed);
     if (block.hasRandom) RandomService::Get(registry).FromBytes(block.random);
+    if (block.hasVision) {
+        if (VisionState read; read.FromBytes(block.vision)) registry.ctx().insert_or_assign<VisionState>(std::move(read));
+    }
     if (block.hasAudio) AudioLedger::For(registry).Load(block.audio, block.audioNext, block.groupTargets, block.groupFades);
     registry.ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{block.exceptions});
     if (block.hasScenes) registry.ctx().insert_or_assign<LoadedScenes>(LoadedScenes{block.scenes});
