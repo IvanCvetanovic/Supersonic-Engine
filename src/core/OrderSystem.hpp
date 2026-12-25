@@ -33,7 +33,7 @@ struct OwnerComponent {
 enum class OrderKind : uint8_t {
     Move = 0,
     AttackMove = 1,   // data for a game's combat; walked as a Move
-    Patrol = 2,       // to the point and back to where it started, for ever
+    Patrol = 2,       // to the point and back to where it started, for ever, or until there is no way
     Stop = 3,         // stop, then go on to the next
     Hold = 4,         // stop and stay, for ever
 };

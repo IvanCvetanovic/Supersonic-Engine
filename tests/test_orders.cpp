@@ -690,6 +690,48 @@ void testPatrolGoesAndComesBack() {
     CHECK(countOf(registry, unit) == 1u && !orderOf(registry, unit).patrolStarted && !orderOf(registry, unit).returning);
 }
 
+// A patrol that nothing leads to ends, with flow fields as without them; one whose leg is only held up (a straight walk into a wall with a way
+// round it) turns round as before.
+void testAPatrolToNowhereEnds() {
+    for (const bool flows : {false, true}) {
+        for (const bool later : {false, true}) {
+            Arena arena(40, 40, true, flows);
+            const auto ring = [&arena] {
+                for (uint32_t i = 27; i <= 33; ++i) {
+                    arena.wall(i, 27);
+                    arena.wall(i, 33);
+                    arena.wall(27, i);
+                    arena.wall(33, i);
+                }
+            };
+            if (!later) ring();
+            entt::registry registry;
+            const entt::entity unit = makeUnit(registry, "Unit", {5.5f, 0, 5.5f});
+            arena.tick(registry, {moveTo(0, 1, {idOf(registry, unit)}, 30.5f, 30.5f, 0, CommandType::Patrol)});
+            if (later) {
+                arena.run(registry, 60 * 30);   // round trips
+                ring();
+            }
+            arena.run(registry, 60 * 40);
+            const std::string name = std::string(flows ? "flow field" : "path") + (later ? ", walled in later" : ", walled in");
+            CHECK_MSG(countOf(registry, unit) == 0u, name);
+            CHECK_MSG(arena.total.gaveUp < 10u, name + ": " + std::to_string(arena.total.gaveUp) + " legs given up");
+            CHECK_MSG(arena.total.noRoute == 1u, name + ": " + std::to_string(arena.total.noRoute));
+        }
+    }
+    // Held up, not shut out: the straight walk gives up against the wall, the way round exists, so the patrol goes on.
+    Arena arena(32, 32, true, false);
+    arena.world.route = OrderWorld::Route::Direct;
+    for (uint32_t y = 0; y < 20; ++y) arena.wall(10, y);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {4.5f, 0, 4.5f});
+    arena.tick(registry, {moveTo(0, 1, {idOf(registry, unit)}, 16.5f, 4.5f, 0, CommandType::Patrol)});
+    arena.run(registry, 60 * 30);
+    CHECK_EQ(countOf(registry, unit), 1u);
+    CHECK_EQ(arena.total.noRoute, 0u);
+    CHECK_MSG(arena.total.gaveUp >= 2u, std::to_string(arena.total.gaveUp));
+}
+
 void testAttackMoveIsWalkedAsAMove() {
     Arena arena(32, 32, false);
     entt::registry registry;
@@ -1673,6 +1715,7 @@ void runTests() {
     testACrowdDoesNotJamOnAWaypoint();
     testStopAndHold();
     testPatrolGoesAndComesBack();
+    testAPatrolToNowhereEnds();
     testAttackMoveIsWalkedAsAMove();
     testOrdersAreRoutedTheWayTheWorldSays();
     testTheQueueDoesNotFightTheGame();

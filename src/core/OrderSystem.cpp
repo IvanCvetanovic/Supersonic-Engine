@@ -127,35 +127,54 @@ void applyCommand(entt::registry& registry, const Command& command, const OrderH
     if (any) ++report.applied;
 }
 
-// A route over the grid. A unit standing in a wall routes from the nearest open cell (the agent walks out to it first), and a point in a wall aims for the nearest open cell.
-bool alongRoute(entt::registry& registry, entt::entity unit, glm::vec3 to, const NavAgentWorld& nav) {
-    if (nav.grid == nullptr) return false;
-    const NavCostMap& map = nav.grid->CostMap();
+// A route over `grid`. A unit standing in a wall routes from the nearest open cell (the agent walks out to it first), and a point in a wall aims for
+// the nearest open cell, which `to` is then. Not found when there is no way.
+NavRoute wayTo(const NavGrid& grid, const NavBounds& bounds, glm::vec3 from, glm::vec3& to) {
+    const NavCostMap& map = grid.CostMap();
     const auto openCell = [&](glm::vec3& point, bool keepHeight) {
         NavCell cell{};
-        if (!nav.bounds.CellAt(point, map.Width(), map.Height(), cell.x, cell.y) || !map.Blocked(cell.x, cell.y)) return true;
+        if (!bounds.CellAt(point, map.Width(), map.Height(), cell.x, cell.y) || !map.Blocked(cell.x, cell.y)) return true;
         NavCell free{};
         if (!NavNearestFree(map, cell, free)) return false;
-        const float height = nav.bounds.plane == NavBounds::Plane::XY ? point.z : point.y;
-        point = nav.bounds.CellCenter(free.x, free.y);
-        if (keepHeight) (nav.bounds.plane == NavBounds::Plane::XY ? point.z : point.y) = height;
+        const float height = bounds.plane == NavBounds::Plane::XY ? point.z : point.y;
+        point = bounds.CellCenter(free.x, free.y);
+        if (keepHeight) (bounds.plane == NavBounds::Plane::XY ? point.z : point.y) = height;
         return true;
     };
-    glm::vec3 from = registry.get<TransformComponent>(unit).position;
-    if (!openCell(from, false) || !openCell(to, true)) return false;
-    NavRoute route = NavSystem::FindRoute(*nav.grid, nav.bounds, from, to);
+    if (!openCell(from, false) || !openCell(to, true)) return {};
+    return NavSystem::FindRoute(grid, bounds, from, to);
+}
+
+bool alongRoute(entt::registry& registry, entt::entity unit, glm::vec3 to, const NavAgentWorld& nav) {
+    if (nav.grid == nullptr) return false;
+    NavRoute route = wayTo(*nav.grid, nav.bounds, registry.get<TransformComponent>(unit).position, to);
     if (!route.found) return false;
     route.waypoints.back() = to;   // the very point it was sent to, not the middle of its cell
     return NavAgentSystem::FollowPath(registry, unit, route.waypoints);
 }
 
+OrderWorld::Route routeOf(const OrderWorld& world) {
+    if (world.route != OrderWorld::Route::Auto) return world.route;
+    return world.nav.grid == nullptr ? OrderWorld::Route::Direct : (world.nav.flows != nullptr ? OrderWorld::Route::Flow : OrderWorld::Route::Path);
+}
+
+// Whether nothing leads from where the unit is to `point`: asked of a patrol leg the agent has given up, which is otherwise only turned round. A flow
+// field is over the cells the unit's size class fits; a path is over the grid's own. Without a grid it cannot be told.
+bool shutOut(const entt::registry& registry, entt::entity unit, const glm::ivec3& point, const OrderWorld& world) {
+    if (world.nav.grid == nullptr || world.nav.grid->CostMap().CellCount() == 0) return false;
+    const glm::vec3 from = registry.get<TransformComponent>(unit).position;
+    glm::vec3 to = Commands::Position(point);
+    const uint32_t sizeClass = std::min(registry.get<NavAgentComponent>(unit).sizeClass, kNavAgentMaxSizeClass);
+    if (routeOf(world) != OrderWorld::Route::Flow || sizeClass == 0 || world.nav.classes == nullptr) {
+        return !wayTo(*world.nav.grid, world.nav.bounds, from, to).found;
+    }
+    const NavGrid fits(world.nav.classes->Map(world.nav.grid->CostMap(), sizeClass));
+    return !wayTo(fits, world.nav.bounds, from, to).found;
+}
+
 bool issue(entt::registry& registry, entt::entity unit, const glm::ivec3& point, const OrderWorld& world) {
     const glm::vec3 target = Commands::Position(point);
-    OrderWorld::Route route = world.route;
-    if (route == OrderWorld::Route::Auto) {
-        route = world.nav.grid == nullptr ? OrderWorld::Route::Direct : (world.nav.flows != nullptr ? OrderWorld::Route::Flow : OrderWorld::Route::Path);
-    }
-    switch (route) {
+    switch (routeOf(world)) {
     case OrderWorld::Route::Flow: return NavAgentSystem::FlowTo(registry, unit, target);
     case OrderWorld::Route::Path: return alongRoute(registry, unit, target, world.nav);
     case OrderWorld::Route::Direct:
@@ -227,6 +246,12 @@ void advance(entt::registry& registry, entt::entity unit, const OrderWorld& worl
             }
             if (state.status == Status::Stuck) ++report.gaveUp;
             if (order.kind == OrderKind::Patrol) {
+                // A leg nothing leads to ends the patrol, as a route that cannot be found does; one that was only held up turns round.
+                if (state.status == Status::Stuck && shutOut(registry, unit, queue.returning ? queue.patrolFrom : queue.orders[0].point, world)) {
+                    ++report.noRoute;
+                    popFront(queue);
+                    continue;
+                }
                 queue.returning = !queue.returning;
                 queue.issued = false;
                 continue;
