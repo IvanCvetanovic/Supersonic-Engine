@@ -12,6 +12,7 @@
 #include "core/Components.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/FlowFieldCache.hpp"
+#include "core/NavObstacles.hpp"
 #include "core/StateHash.hpp"
 #include "core/WorldShapes.hpp"
 
@@ -245,6 +246,7 @@ struct PublishedNavGrids {
     std::map<std::string, const NavGrid*> grids;
     std::map<std::string, const NavCostMap*> maps;
     std::map<std::string, const FlowFieldCache*> fields;
+    std::map<std::string, const NavObstacles*> obstacles;
 };
 
 // A name set to a pointer, or withdrawn by null; the directory is made by the first thing published.
@@ -295,6 +297,14 @@ const FlowFieldCache* NavSystem::PublishedFlowFields(const entt::registry& regis
     return publishedUnder(registry, &PublishedNavGrids::fields, name);
 }
 
+void NavSystem::PublishObstacles(entt::registry& registry, const std::string& name, const NavObstacles* obstacles) {
+    publishUnder(registry, &PublishedNavGrids::obstacles, name, obstacles);
+}
+
+const NavObstacles* NavSystem::PublishedObstacles(const entt::registry& registry, const std::string& name) {
+    return publishedUnder(registry, &PublishedNavGrids::obstacles, name);
+}
+
 bool NavSystem::RegisterContributor(const std::string& name) {
     // The grid's own hash is the contribution: every cost, the goals, and whether the field still matches them. The name seeds
     // the contribution (StateHash does that), so two grids published under two names are two pieces of state. What a name has
@@ -307,6 +317,9 @@ bool NavSystem::RegisterContributor(const std::string& name) {
         if (map) out.U64(map->Hash());
         const FlowFieldCache* cache = NavSystem::PublishedFlowFields(registry, name);
         if (cache) out.U64(cache->Hash());
+        // Last, so that a name with none folds exactly what it did before they were added.
+        const NavObstacles* obstacles = NavSystem::PublishedObstacles(registry, name);
+        if (obstacles) out.U64(obstacles->Hash());
     });
 }
 

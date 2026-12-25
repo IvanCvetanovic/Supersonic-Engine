@@ -13,6 +13,9 @@
 #include "core/NavClearance.hpp"
 #include "core/NavCostMap.hpp"
 #include "core/NavGrid.hpp"
+#include "core/NavObstacles.hpp"
+#include "core/NavSystem.hpp"
+#include "core/StateHash.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -460,6 +463,234 @@ void testPlacingForAClassKeepsItsMargin() {
     CHECK_MSG(classIgnored > 500, std::to_string(classIgnored));
 }
 
+// --- dynamic obstacles -----------------------------------------------------
+
+std::vector<uint32_t> indexes(const std::vector<NavCell>& cells, uint32_t width) {
+    std::vector<uint32_t> out;
+    for (const NavCell& cell : cells) out.push_back(cell.y * width + cell.x);
+    return out;
+}
+
+// Two buildings overlapping each other, a wall and some mud.
+void testTwoBuildingsComeAndGoAndTheGroundComesBack() {
+    NavCostMap map = openMap(8, 6);
+    map.SetCost(3, 2, NavCostMap::kBlocked);
+    map.SetCost(4, 2, 7);
+    const std::string original = picture(map);
+    NavObstacles buildings;
+    std::vector<NavCell> changed;
+    const NavFootprint a{ 2, 1, 3, 2 };   // x 2..4, y 1..2: over the wall and the mud
+    const NavFootprint b{ 4, 2, 3, 3 };   // x 4..6, y 2..4: overlapping a at (4, 2)
+
+    CHECK(buildings.Stamp(map, a, &changed));
+    CHECK_MSG(indexes(changed, 8) == (std::vector<uint32_t>{ 10, 11, 12, 18, 20 }),
+              "the cells that changed, in row order: not the wall at 19");
+    CHECK(buildings.Stamp(map, b, &changed));
+    CHECK_MSG(indexes(changed, 8) == (std::vector<uint32_t>{ 21, 22, 28, 29, 30, 36, 37, 38 }), "not the overlap");
+    CHECK_MSG(picture(map) == "\n"
+                              "........\n"
+                              "..###...\n"
+                              "..#####.\n"
+                              "....###.\n"
+                              "....###.\n"
+                              "........\n",
+              picture(map));
+    CHECK(buildings.Count() == 2 && buildings.CountAt(4, 2) == 2 && buildings.CountAt(3, 2) == 1 && buildings.CountAt(0, 0) == 0 &&
+          buildings.CountAt(99, 2) == 0);
+
+    CHECK(buildings.Unstamp(map, a, &changed));
+    CHECK_MSG(indexes(changed, 8) == (std::vector<uint32_t>{ 10, 11, 12, 18 }), "not the wall, not the cell b still covers");
+    CHECK_MSG(map.Blocked(4, 2) && map.Blocked(3, 2) && !map.Blocked(2, 2), "b's corner and the wall stay");
+    CHECK(buildings.Unstamp(map, b, &changed));
+    CHECK_MSG(picture(map) == original && map.CostAt(4, 2) == 7, "the ground is what it was:" + picture(map));
+    CHECK_MSG(buildings.Count() == 0 && buildings.CountAt(4, 2) == 0, "nothing stands");
+}
+
+void testTheSameFootprintTwiceNeedsTwoUnstamps() {
+    NavCostMap map = openMap(5, 5);
+    NavObstacles buildings;
+    const NavFootprint a{ 1, 1, 2, 2 };
+    CHECK(buildings.Stamp(map, a) && buildings.Stamp(map, a));
+    CHECK(buildings.Unstamp(map, a));
+    CHECK_MSG(map.Blocked(1, 1) && buildings.Count() == 1, "one of two is left");
+    CHECK(buildings.Unstamp(map, a));
+    CHECK_MSG(!map.Blocked(1, 1) && !buildings.Unstamp(map, a), "and none is left to take");
+}
+
+void testWhatCannotBeStampedOrUnstampedChangesNothing() {
+    NavCostMap map = openMap(6, 4);
+    NavObstacles buildings;
+    CHECK(buildings.Stamp(map, NavFootprint{ 1, 1, 2, 2 }));
+    const uint64_t version = map.Version();
+    const uint64_t hash = buildings.Hash();
+    std::vector<NavCell> changed{ NavCell{ 9, 9 } };
+    CHECK(!buildings.Stamp(map, NavFootprint{ 0, 0, 0, 2 }, &changed));
+    CHECK_MSG(changed.empty(), "a refusal changes no cell");
+    CHECK(!buildings.Stamp(map, NavFootprint{ 5, 0, 2, 1 }) && !buildings.Stamp(map, NavFootprint{ 0, 3, 1, 2 }));
+    CHECK(!buildings.Stamp(map, NavFootprint{ 0xFFFFFFFFu, 0, 2, 1 }));
+    CHECK_MSG(!buildings.Unstamp(map, NavFootprint{ 1, 1, 2, 3 }), "another size");
+    CHECK_MSG(!buildings.Unstamp(map, NavFootprint{ 2, 1, 2, 2 }), "another place, though it overlaps");
+    CHECK_MSG(!buildings.Unstamp(map, NavFootprint{ 1, 1, 1, 1 }), "a part of it");
+    CHECK(map.Version() == version && buildings.Hash() == hash && buildings.Count() == 1);
+
+    NavCostMap other = openMap(5, 4);
+    CHECK_MSG(!buildings.Stamp(other, NavFootprint{ 0, 0, 1, 1 }) && !buildings.Unstamp(other, NavFootprint{ 1, 1, 2, 2 }),
+              "another map's size while something stands");
+    CHECK(other.Costs() == openMap(5, 4).Costs());
+    CHECK(buildings.Unstamp(map, NavFootprint{ 1, 1, 2, 2 }));
+    CHECK_MSG(buildings.Stamp(other, NavFootprint{ 0, 0, 1, 1 }), "with nothing standing, any map");
+}
+
+void testObstaclesStandOnANavGridAndItsFieldIsStale() {
+    NavGrid grid;
+    CHECK(grid.Resize(12, 8));
+    CHECK(grid.Build({ NavGrid::Cell{ 11, 4 } }));
+    CHECK(grid.FieldIsCurrent());
+    NavObstacles buildings;
+    CHECK(buildings.Stamp(grid, NavFootprint{ 5, 0, 1, 7 }));
+    CHECK_MSG(!grid.FieldIsCurrent() && grid.Blocked(5, 3), "a wall the field did not see");
+    FlowFieldCache cache;
+    cache.Request(grid.CostMap(), { NavCell{ 11, 4 } }, 0);
+    cache.Step(0xFFFFFFFFu);
+    const uint32_t round = cache.Find(grid.CostMap(), { NavCell{ 11, 4 } }).field->DistanceAt(0, 4);
+    CHECK(buildings.Unstamp(grid, NavFootprint{ 5, 0, 1, 7 }));
+    const FlowFieldCache::Result stale = cache.Request(grid.CostMap(), { NavCell{ 11, 4 } }, 1);
+    CHECK_MSG(stale.field && !stale.current, "the cache sees the building go");
+    cache.Step(0xFFFFFFFFu);
+    CHECK_MSG(cache.Find(grid.CostMap(), { NavCell{ 11, 4 } }).field->DistanceAt(0, 4) < round, "the straight way is shorter");
+}
+
+// Seeded stamps and unstamps against a recount of the footprints that stand: the model is the definition.
+struct Standing {
+    std::vector<NavFootprint> list;
+    uint32_t coveredAt(uint32_t x, uint32_t y) const {
+        uint32_t n = 0;
+        for (const NavFootprint& f : list) n += x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height;
+        return n;
+    }
+};
+
+void testObstaclesAgreeWithARecount() {
+    size_t compared = 0;
+    size_t wrong = 0;
+    size_t controlDiffers = 0;   // a model that puts the ground back at every unstamp, covered or not
+    for (const uint64_t seed : { 11ull, 12ull, 13ull, 14ull }) {
+        const NavCostMap base = seeded(Seeded{ 14, 11, seed, 12 });
+        NavCostMap map = base;
+        NavCostMap wrongModel = base;
+        NavObstacles buildings;
+        Standing standing;
+        SplitMix64 rng{ seed * 977 };
+        for (int step = 0; step < 120; ++step) {
+            std::vector<NavCell> changed;
+            const std::vector<NavCostMap::Cost> before = map.Costs();
+            if (!standing.list.empty() && rng.below(2) == 0) {
+                const size_t which = rng.below(static_cast<uint32_t>(standing.list.size()));
+                const NavFootprint gone = standing.list[which];
+                standing.list.erase(standing.list.begin() + static_cast<std::ptrdiff_t>(which));
+                CHECK(buildings.Unstamp(map, gone, &changed));
+                for (uint32_t y = gone.y; y < gone.y + gone.height; ++y) {
+                    for (uint32_t x = gone.x; x < gone.x + gone.width; ++x) wrongModel.SetCost(x, y, base.CostAt(x, y));
+                }
+            } else {
+                const NavFootprint put{ rng.below(14), rng.below(11), 1 + rng.below(4), 1 + rng.below(4) };
+                const bool inside = put.x + put.width <= 14 && put.y + put.height <= 11;
+                CHECK(buildings.Stamp(map, put, &changed) == inside);
+                if (inside) {
+                    standing.list.push_back(put);
+                    for (uint32_t y = put.y; y < put.y + put.height; ++y) {
+                        for (uint32_t x = put.x; x < put.x + put.width; ++x) wrongModel.SetCost(x, y, NavCostMap::kBlocked);
+                    }
+                }
+            }
+            std::vector<uint32_t> expected;
+            for (uint32_t y = 0; y < 11; ++y) {
+                for (uint32_t x = 0; x < 14; ++x) {
+                    const uint32_t n = standing.coveredAt(x, y);
+                    const NavCostMap::Cost want = n > 0 ? NavCostMap::kBlocked : base.CostAt(x, y);
+                    ++compared;
+                    wrong += map.CostAt(x, y) != want || buildings.CountAt(x, y) != n;
+                    if (map.CostAt(x, y) != before[y * 14 + x]) expected.push_back(y * 14 + x);
+                }
+            }
+            wrong += indexes(changed, 14) != expected;
+            wrong += buildings.Count() != standing.list.size();
+            controlDiffers += !sameCosts(map, wrongModel);
+        }
+    }
+    CHECK_MSG(compared > 50000 && wrong == 0, std::to_string(wrong) + " of " + std::to_string(compared));
+    CHECK_MSG(controlDiffers > 20, "restoring under a building still standing is another answer: " + std::to_string(controlDiffers));
+}
+
+// Any order of stamping and of taking away: the same map and the same obstacles.
+void testTheOrderOfStampsDoesNotShow() {
+    const NavCostMap base = seeded(Seeded{ 16, 12, 21, 10 });
+    const std::vector<NavFootprint> shapes{ { 1, 1, 4, 3 }, { 3, 2, 3, 3 }, { 8, 8, 2, 2 }, { 0, 9, 5, 2 }, { 3, 2, 3, 3 } };
+    std::vector<size_t> order{ 0, 1, 2, 3, 4 };
+    NavCostMap first = base;
+    NavObstacles firstBuildings;
+    for (const NavFootprint& s : shapes) CHECK(firstBuildings.Stamp(first, s));
+    SplitMix64 rng{ 5 };
+    for (int trial = 0; trial < 30; ++trial) {
+        for (size_t i = order.size() - 1; i > 0; --i) std::swap(order[i], order[rng.below(static_cast<uint32_t>(i + 1))]);
+        NavCostMap map = base;
+        NavObstacles buildings;
+        for (size_t i : order) CHECK(buildings.Stamp(map, shapes[i]));
+        CHECK(sameCosts(map, first) && buildings.Hash() == firstBuildings.Hash());
+        for (size_t i = order.size() - 1; i > 0; --i) std::swap(order[i], order[rng.below(static_cast<uint32_t>(i + 1))]);
+        for (size_t i : order) CHECK(buildings.Unstamp(map, shapes[i]));
+        CHECK(sameCosts(map, base) && buildings.Hash() == NavObstacles{}.Hash());
+    }
+}
+
+void testTheHashIsOfWhatAnUnstampWillRead() {
+    const auto stamped = [](const std::vector<NavFootprint>& shapes, NavCostMap::Cost under) {
+        NavCostMap map = openMap(10, 10);
+        map.SetCost(2, 2, under);
+        NavObstacles buildings;
+        for (const NavFootprint& s : shapes) buildings.Stamp(map, s);
+        return buildings.Hash();
+    };
+    const uint64_t one = stamped({ { 1, 1, 3, 3 } }, 1);
+    CHECK_MSG(one != 0 && NavObstacles{}.Hash() != 0, "never zero");
+    CHECK_MSG(one != NavObstacles{}.Hash(), "a building shows");
+    CHECK_MSG(one != stamped({ { 1, 1, 3, 3 } }, 4), "the same footprints over other ground: it will be put back differently");
+    CHECK_MSG(one != stamped({ { 1, 1, 3, 3 }, { 1, 1, 3, 3 } }, 1), "twice is not once");
+    // The same cells covered, once each, by other footprints: Unstamp takes different ones.
+    CHECK_MSG(stamped({ { 1, 1, 2, 1 }, { 3, 1, 1, 1 } }, 1) != stamped({ { 1, 1, 1, 1 }, { 2, 1, 2, 1 } }, 1),
+              "which footprints stand is in it");
+
+    NavCostMap map = openMap(10, 10);
+    NavObstacles buildings;
+    buildings.Stamp(map, NavFootprint{ 1, 1, 3, 3 });
+    buildings.Clear();
+    CHECK_MSG(map.Blocked(2, 2) && buildings.Hash() == NavObstacles{}.Hash() && buildings.Count() == 0 && buildings.CountAt(2, 2) == 0,
+              "Clear forgets and does not touch the map");
+}
+
+void testObstaclesPublishWithTheirGrid() {
+    entt::registry registry;
+    const std::string name = "test.navmap.buildings";
+    CHECK(NavSystem::RegisterContributor(name));
+    const uint64_t nothing = StateHash::Compute(registry);
+    NavCostMap map = openMap(10, 10);
+    NavSystem::PublishCostMap(registry, name, &map);
+    const uint64_t mapped = StateHash::Compute(registry);
+    NavObstacles buildings;
+    NavSystem::PublishObstacles(registry, name, &buildings);
+    CHECK(NavSystem::PublishedObstacles(registry, name) == &buildings);
+    const uint64_t published = StateHash::Compute(registry);
+    CHECK_MSG(published != mapped, "obstacles add to the fold");
+    buildings.Stamp(map, NavFootprint{ 1, 1, 2, 2 });
+    const uint64_t built = StateHash::Compute(registry);
+    CHECK_MSG(built != published, "and a building moves it");
+    NavSystem::PublishCostMap(registry, name, nullptr);
+    CHECK_MSG(StateHash::Compute(registry) != built && StateHash::Compute(registry) != nothing, "obstacles alone are state too");
+    NavSystem::PublishObstacles(registry, name, nullptr);
+    CHECK_MSG(StateHash::Compute(registry) == nothing && NavSystem::PublishedObstacles(registry, name) == nullptr,
+              "withdrawn, the world hashes as it did");
+}
+
 // --- pins -------------------------------------------------------------------
 
 void testThePinnedClassMaps() {
@@ -493,6 +724,14 @@ void runTests() {
     testTheSpiralOracleCanTellAnotherOrder();
     testAFootprintFitsOnlyInsideTheMapOnOpenCells();
     testPlacingForAClassKeepsItsMargin();
+    testTwoBuildingsComeAndGoAndTheGroundComesBack();
+    testTheSameFootprintTwiceNeedsTwoUnstamps();
+    testWhatCannotBeStampedOrUnstampedChangesNothing();
+    testObstaclesStandOnANavGridAndItsFieldIsStale();
+    testObstaclesAgreeWithARecount();
+    testTheOrderOfStampsDoesNotShow();
+    testTheHashIsOfWhatAnUnstampWillRead();
+    testObstaclesPublishWithTheirGrid();
     testThePinnedClassMaps();
 }
 

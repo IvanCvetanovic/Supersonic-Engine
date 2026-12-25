@@ -92,6 +92,8 @@ struct NavRoute {
 // and puts it in the oracle through StateHash::RegisterContributor. If a scene
 // ever needs to author one, that is the commit that adds the component, and it
 // will have a caller to shape it.
+class NavObstacles;
+
 class NavSystem {
 public:
     // Marks every cell a collider covers as blocked.
@@ -163,6 +165,10 @@ public:
     static const NavCostMap* PublishedCostMap(const entt::registry& registry, const std::string& name);
     static void PublishFlowFields(entt::registry& registry, const std::string& name, const FlowFieldCache* cache);
     static const FlowFieldCache* PublishedFlowFields(const entt::registry& registry, const std::string& name);
+
+    // The obstacles standing on a grid (HS4), folded in after the cache (NavObstacles::Hash: what an unstamp will read).
+    static void PublishObstacles(entt::registry& registry, const std::string& name, const NavObstacles* obstacles);
+    static const NavObstacles* PublishedObstacles(const entt::registry& registry, const std::string& name);
 
     // ---- Finding and showing a route -----------------------------------------
     //
