@@ -10,6 +10,7 @@
 #include "core/Commands.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/FlowFieldCache.hpp"
 #include "core/NavClearance.hpp"
@@ -23,6 +24,10 @@
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
+#include "core/TickInputProvider.hpp"
+#include "core/net/LinkSimulator.hpp"
+#include "core/net/LockstepSession.hpp"
+#include "core/net/LoopbackTransport.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -30,9 +35,13 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <array>
+#include <functional>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -68,6 +77,12 @@ entt::entity makeUnit(entt::registry& registry, const std::string& name, const g
     if (owner != 0) registry.emplace<OwnerComponent>(e, OwnerComponent{owner, owner});
     EntityIds::Assign(registry, e);
     return e;
+}
+
+std::string hex16(uint64_t value) {
+    char buffer[17];
+    std::snprintf(buffer, sizeof(buffer), "%016llx", static_cast<unsigned long long>(value));
+    return buffer;
 }
 
 fs::path scratch(const std::string& name) {
@@ -986,6 +1001,299 @@ void testASessionKeepsItsRules() {
     CHECK(commands.empty());
 }
 
+// ---- a match, under the real driver --------------------------------------------------------------------------------------------
+
+// What a player's bot wants at a tick: a pure function, so that every run of the match issues the same orders.
+using Ids = std::array<std::vector<EntityIds::Id>, 2>;
+
+std::vector<Command> botCommands(PlayerId player, uint64_t tick, const std::vector<EntityIds::Id>& units, float shift = 0.0f) {
+    const float far = player == 0 ? 20.5f : 3.5f;
+    const uint32_t sequence = static_cast<uint32_t>(tick);
+    const float side = static_cast<float>(player);
+    if (tick == 5) return {moveTo(player, sequence, units, 12.5f + shift, far)};
+    if (tick == 30) return {moveTo(player, sequence, {units[0], units[1]}, 3.5f + side, 12.5f, kCommandQueue)};
+    if (tick == 60) return {moveTo(player, sequence, {units[2]}, 18.5f, 6.5f + side, 0, CommandType::Patrol)};
+    if (tick == 90) return {command(CommandType::Stop, player, sequence, {units[3]})};
+    if (tick == 120) return {moveTo(player, sequence, units, 6.5f, far)};
+    return {};
+}
+
+std::vector<Command> bothBots(uint64_t tick, const Ids& ids, float shift = 0.0f) {
+    std::vector<Command> all = botCommands(0, tick, ids[0], shift);
+    for (Command& c : botCommands(1, tick, ids[1])) all.push_back(std::move(c));
+    return all;
+}
+
+// Four units a player, facing one another across a wall with gaps.
+fs::path writeMatchScene(const fs::path& root, Ids& ids) {
+    entt::registry registry;
+    for (int i = 0; i < 8; ++i) {
+        const PlayerId owner = i < 4 ? 0 : 1;
+        const entt::entity e = makeUnit(registry, "Unit " + std::to_string(i), {2.5f + static_cast<float>(i % 4), 0.0f, owner == 0 ? 2.5f : 20.5f}, owner);
+        ids[owner].push_back(EntityIds::Of(registry, e));
+    }
+    const fs::path scene = root / "match.scene";
+    CHECK(SceneSerializer::Serialize(registry, scene.string()).ok);
+    return scene;
+}
+
+struct Match {
+    std::vector<std::pair<uint64_t, uint64_t>> trail;   // the hash after each tick
+    OrderReport total;
+};
+
+// A game's half: the ground and the flow fields are its own, the commands of a tick come from `source`, a command session records or replaces them, and the agents move.
+class MatchLayer final : public EngineLayer {
+public:
+    using Source = std::function<std::vector<Command>(uint64_t tick)>;
+    MatchLayer(Source source, std::shared_ptr<Match> out, CommandSession* session = nullptr)
+        : m_source(std::move(source)), m_out(std::move(out)), m_session(session), m_arena(24, 24, true, true) {
+        for (uint32_t x = 0; x < 24; ++x)
+            if (x != 4 && x != 17) m_arena.wall(x, 9);
+    }
+    const char* Name() const override { return "match"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const uint64_t tick = Commands::CurrentTick(registry);
+        std::vector<Command> commands = m_source ? m_source(tick) : std::vector<Command>{};
+        if (m_session != nullptr) m_session->Step(registry, tick, commands);
+        m_arena.tick(registry, commands);
+        m_out->total = m_arena.total;
+        m_out->trail.emplace_back(tick, StateHash::Compute(registry));
+    }
+    void OnDetach(entt::registry& registry) override {
+        if (m_session != nullptr) m_session->Finish(registry);
+    }
+
+private:
+    Source m_source;
+    std::shared_ptr<Match> m_out;
+    CommandSession* m_session;
+    Arena m_arena;
+};
+
+std::unique_ptr<SimulationHost> makeHost(const fs::path& scene) {
+    static const GameManifest manifest;
+    return std::make_unique<SimulationHost>(headlessOptions(scene, kTick), &manifest);
+}
+
+// The lone match every other one is held against: one host, both players' commands, each at the tick it was made for.
+Match loneMatch(const fs::path& scene, const Ids& ids, size_t ticks, float shift = 0.0f) {
+    restProcess();
+    auto out = std::make_shared<Match>();
+    {
+        auto host = makeHost(scene);
+        host->PushLayer(std::make_unique<MatchLayer>([&ids, shift](uint64_t tick) { return bothBots(tick, ids, shift); }, out));
+        while (out->trail.size() < ticks) host->RunFrame(host->Step());
+    }
+    restProcess();
+    return *out;
+}
+
+// ---- lockstep
+
+struct Side {
+    CommandBuffer buffer;   // what the session composed, waiting for its tick. (First: the host's layer reads it.)
+    std::shared_ptr<Match> out{std::make_shared<Match>()};
+    uint32_t badPayloads{0};
+    std::unique_ptr<SimulationHost> host;
+    QueuedInputProvider* queue{nullptr};
+    Net::LoopbackTransport* end{nullptr};
+    std::unique_ptr<Net::LinkSimulator> link;
+    std::unique_ptr<Net::LockstepSession> session;   // last: it goes first
+};
+
+struct LockstepMatch {
+    std::array<Match, 2> sides;
+    uint32_t badPayloads{0};
+    uint64_t dropped{0};     // datagrams the link lost
+    bool finished{false};
+};
+
+// The stream of the local player's commands up to where the session wants it, pushed after every pump (core/net/LockstepSession.hpp: a game that pushes only from inside a tick deadlocks).
+void topUp(Side& side, uint8_t slot, const std::vector<EntityIds::Id>& units) {
+    while (side.session->NeedsLocal(side.host->Tick())) {
+        const std::vector<Command> mine = botCommands(slot, side.session->NextLocalTick(), units);
+        std::vector<uint8_t> payload;
+        if (!mine.empty()) CHECK(Commands::Encode(mine, payload, Net::kMaxPayloadBytes));
+        if (!side.session->PushLocal(payload)) break;
+    }
+}
+
+LockstepMatch lockstepMatch(const fs::path& scene, const Ids& ids, size_t ticks, uint64_t damagedTick = ~uint64_t{0}) {
+    restProcess();
+    LockstepMatch result;
+    Net::VirtualTime time;
+    Net::LoopbackNetwork network(time);
+    Net::LinkProfile profile;
+    CHECK(Net::LinkProfile::Named("wifi", profile));
+    std::array<Side, 2> sides;
+    for (unsigned i = 0; i < 2; ++i) {
+        Side& side = sides[i];
+        side.host = makeHost(scene);
+        auto queue = std::make_unique<QueuedInputProvider>();
+        side.queue = queue.get();
+        CHECK(side.host->Session().SetInputProvider(std::move(queue)));
+        side.end = &network.Open();
+        side.link = std::make_unique<Net::LinkSimulator>(*side.end, time, profile, 0xB0B0u + i);
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        Side& side = sides[i];
+        Net::LockstepConfig config;
+        config.localSlot = static_cast<uint8_t>(i);
+        config.inputDelayTicks = 3;
+        config.peers = {sides[0].end->LocalAddress(), sides[1].end->LocalAddress()};
+        const bool damaged = i == 1;
+        // THE COMPOSE FUNCTION of a command game: each player's payload is their commands for the tick, refused whole if it names another player. No device is involved.
+        side.session = std::make_unique<Net::LockstepSession>(*side.link, time, *side.queue, config,
+            [&side, damaged, damagedTick](uint64_t tick, const std::vector<std::vector<uint8_t>>& payloads) {
+                for (size_t slot = 0; slot < payloads.size(); ++slot) {
+                    if (payloads[slot].empty()) continue;
+                    std::vector<Command> commands;
+                    if (!Commands::DecodeFrom(static_cast<PlayerId>(slot), payloads[slot].data(), payloads[slot].size(), commands)) {
+                        ++side.badPayloads;
+                        continue;
+                    }
+                    if (damaged && slot == 0 && tick == damagedTick && !commands.empty()) commands[0].point.x += 640;
+                    for (Command& c : commands) side.buffer.Submit(tick, std::move(c));
+                }
+                return Input::TickInput{};
+            });
+        CHECK_MSG(side.session->Valid(), side.session->Problem());
+        side.host->PushLayer(std::make_unique<MatchLayer>([&side](uint64_t tick) { return side.buffer.Take(tick); }, side.out));
+    }
+    const auto pump = [&](unsigned i) {
+        sides[i].session->Pump(sides[i].host->Tick());
+        topUp(sides[i], static_cast<uint8_t>(i), ids[i]);
+        sides[i].session->Flush();
+    };
+    for (uint64_t ms = 0; ms < 120000 && !result.finished; ++ms) {
+        time.Advance(1000);
+        for (Side& side : sides) side.link->Pump();
+        if (ms % 17 != 0) continue;
+        for (unsigned i = 0; i < 2; ++i) {
+            pump(i);
+            sides[i].host->RunFrame(sides[i].host->Step());
+            pump(i);
+        }
+        result.finished = sides[0].out->trail.size() >= ticks && sides[1].out->trail.size() >= ticks;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        result.sides[i] = *sides[i].out;
+        result.badPayloads += sides[i].badPayloads;
+        const Net::LinkCounters& link = sides[i].link->Link();
+        result.dropped += link.droppedLoss + link.droppedBurst + link.droppedMtu + link.droppedBandwidth;
+    }
+    for (Side& side : sides) side.session.reset();
+    restProcess();
+    return result;
+}
+
+// The tick of the first difference in the first `ticks` entries; ~0 when there is none.
+uint64_t firstDifference(const Match& a, const Match& b, size_t ticks) {
+    for (size_t i = 0; i < ticks; ++i) {
+        if (i >= a.trail.size() || i >= b.trail.size() || a.trail[i] != b.trail[i]) return i;
+    }
+    return ~uint64_t{0};
+}
+
+void testTheMatchInLockstep() {
+    const fs::path root = scratch("lockstep");
+    Ids ids;
+    const fs::path scene = writeMatchScene(root, ids);
+    constexpr size_t kTicks = 240;
+    const Match lone = loneMatch(scene, ids, kTicks);
+    CHECK_EQ(lone.total.applied, 10u);    // five commands a player, all heard
+    CHECK_EQ(lone.total.deadUnits + lone.total.unownedUnits + lone.total.notOrderable + lone.total.illegal + lone.total.noRoute, 0u);
+
+    const LockstepMatch match = lockstepMatch(scene, ids, kTicks);
+    CHECK_MSG(match.finished, "both peers ran " + std::to_string(kTicks) + " ticks");
+    CHECK_EQ(match.badPayloads, 0u);
+    CHECK_MSG(match.dropped > 0, "the link lost something, or it proves nothing");
+    CHECK_EQ(firstDifference(match.sides[0], match.sides[1], kTicks), ~uint64_t{0});
+    CHECK_EQ(firstDifference(match.sides[0], lone, kTicks), ~uint64_t{0});
+    CHECK_EQ(match.sides[0].total.applied, 10u);
+    CHECK_EQ(match.sides[1].total.applied, 10u);
+
+    // The control: one peer composes one command differently and the hashes part at that tick.
+    const LockstepMatch parted = lockstepMatch(scene, ids, kTicks, 30);
+    CHECK(parted.finished);
+    CHECK_EQ(firstDifference(parted.sides[0], parted.sides[1], kTicks), uint64_t{30});
+    fs::remove_all(root);
+}
+
+// ---- a recording, through the driver
+
+void testAMatchRecordsAndReplays() {
+    const fs::path root = scratch("record");
+    Ids ids;
+    const fs::path scene = writeMatchScene(root, ids);
+    const auto run = [&](const LaunchOptions& options, MatchLayer::Source source, const std::shared_ptr<Match>& out, CommandSession* session, std::string& said) {
+        restProcess();
+        std::ostringstream outText;
+        std::ostringstream errText;
+        const int code = RunHeadless(options, nullptr,
+                                     [&](SimulationHost& host) { host.PushLayer(std::make_unique<MatchLayer>(source, out, session)); },
+                                     {&outText, &errText});
+        said = outText.str() + errText.str();
+        restProcess();
+        return code;
+    };
+    const auto bots = [&ids](float shift) { return [&ids, shift](uint64_t tick) { return bothBots(tick, ids, shift); }; };
+
+    LaunchOptions record = headlessOptions(scene, kTick);
+    record.maxFrames = 300;
+    record.recordPath = (root / "run.replay").string();
+    CommandSession recorder;
+    recorder.StartRecording(kTick);
+    auto played = std::make_shared<Match>();
+    std::string said;
+    CHECK_MSG(run(record, bots(0.0f), played, &recorder, said) == 0, said);
+    CHECK_EQ(played->trail.size(), 300u);
+    CHECK_EQ(recorder.Log().ticks, uint64_t{300});
+    CHECK_EQ(recorder.Log().commands.size(), 5u);
+    CHECK_EQ(recorder.Log().checkpoints.size(), 6u);    // 0, 60, 120, 180, 240 and the end
+
+    // THE RAW REPLAY of the run reproduces it: the driver, the order system and the agents are deterministic together.
+    LaunchOptions replay = headlessOptions(scene, kTick);
+    replay.maxFrames = 0;
+    replay.replayPath = record.recordPath;
+    auto again = std::make_shared<Match>();
+    CHECK_MSG(run(replay, bots(0.0f), again, nullptr, said) == 0, said);
+    CHECK_MSG(said.find("Replay reproduced 300 of 300") != std::string::npos, said);
+    CHECK_EQ(firstDifference(*played, *again, 300), ~uint64_t{0});
+    // (the control: another point is another run)
+    CHECK_MSG(run(replay, bots(1.0f), std::make_shared<Match>(), nullptr, said) == 1, said);
+    CHECK_MSG(said.find("Replay diverged at tick 60") != std::string::npos, said);
+
+    // THE COMMAND LOG: the same match from the log alone, with no bot at all.
+    std::string error;
+    CHECK_MSG(recorder.Log().Save((root / "match.commands").string(), error), error);
+    CommandRecording log;
+    CHECK_MSG(CommandRecording::Load((root / "match.commands").string(), log, error), error);
+    CHECK(log == recorder.Log());
+    LaunchOptions plain = headlessOptions(scene, kTick);
+    plain.maxFrames = 300;
+    CommandSession player;
+    player.StartReplay(log);
+    auto fromLog = std::make_shared<Match>();
+    CHECK_MSG(run(plain, {}, fromLog, &player, said) == 0, said);
+    CHECK_MSG(player.Reproduced(), player.Why());
+    CHECK_EQ(firstDifference(*played, *fromLog, 300), ~uint64_t{0});
+    // (the control: one point of the log altered parts it at the next checkpoint)
+    CommandRecording altered = log;
+    if (!altered.commands.empty()) altered.commands[0].commands[0].point.x += 640;
+    CommandSession wrong;
+    wrong.StartReplay(altered);
+    CHECK(run(plain, {}, std::make_shared<Match>(), &wrong, said) == 0);
+    CHECK(wrong.Diverged() && !wrong.Reproduced());
+    CHECK_EQ(wrong.DivergedAt(), uint64_t{60});
+
+    // THE PIN: the same orders, the same ground, the same hash on every machine (GCC 13.3, x86-64, recorded with HS10).
+    const std::string final = recorder.Log().checkpoints.empty() ? std::string() : hex16(recorder.Log().checkpoints.back().hash);
+    CHECK_MSG(final == "899a501ae74debc0", "the final hash is " + final);
+    fs::remove_all(root);
+}
+
 // ---- the components ------------------------------------------------------------------------------------------------------------
 
 void testTheKindsHaveNames() {
@@ -1223,6 +1531,8 @@ void runTests() {
     testALogThatIsNotWrittenByUsIsRefused();
     testARecordedMatchReplays();
     testASessionKeepsItsRules();
+    testTheMatchInLockstep();
+    testAMatchRecordsAndReplays();
 }
 
 TEST_MAIN("test_orders", 1)
