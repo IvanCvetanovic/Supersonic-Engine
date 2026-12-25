@@ -6,12 +6,18 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/SpatialGrid.hpp"
+#include "core/SpatialIndex.hpp"
+#include "core/StateHash.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -935,6 +941,274 @@ void pinned() {
     CHECK(fnv(pinnedRays(moved)) != kRaysPin);
 }
 
+// ---- The registry adapter ----------------------------------------------------------------------------------
+
+struct Unit {
+    float radius{0.0f};
+    uint32_t mask{kQueryAllLayers};
+};
+
+std::optional<SpatialShape> unitShape(const entt::registry& registry, entt::entity entity) {
+    const auto* unit = registry.try_get<Unit>(entity);
+    if (unit == nullptr) return std::nullopt;
+    return SpatialShape{unit->radius, unit->mask};
+}
+
+SpatialGrid::BuildReport rebuild(SpatialIndex& index, const entt::registry& registry) {
+    return index.Rebuild(registry, registry.view<Unit>(), [&](entt::entity e) { return unitShape(registry, e); });
+}
+
+entt::entity unit(entt::registry& registry, const glm::vec3& position, float radius = 0.0f, uint32_t mask = kQueryAllLayers) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = position;
+    registry.emplace<Unit>(e, Unit{radius, mask});
+    EntityIds::AssignIfInUse(registry, e);
+    return e;
+}
+
+SpatialIndex worldIndex(NavBounds::Plane plane = NavBounds::Plane::XZ) {
+    SpatialIndex index;
+    index.Configure(square(32, 2.0f, glm::vec3(-32.0f, plane == NavBounds::Plane::XY ? 32.0f : 0.0f, -32.0f), plane));
+    return index;
+}
+
+std::vector<entt::entity> around(const SpatialIndex& index, const glm::vec3& centre, float radius, const QueryFilter& filter = {}) {
+    std::vector<entt::entity> out;
+    index.OverlapSphere(centre, radius, out, filter);
+    return out;
+}
+
+void stableOrder() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity a = unit(registry, glm::vec3(1.0f, 0.0f, 0.0f));
+    const entt::entity b = unit(registry, glm::vec3(2.0f, 0.0f, 0.0f));
+    const entt::entity c = unit(registry, glm::vec3(3.0f, 0.0f, 0.0f));
+    registry.destroy(b);
+    const entt::entity d = unit(registry, glm::vec3(4.0f, 0.0f, 0.0f));
+    // The control of the test itself: d took b's index, so index order (a, d, c) is not id order (a, c, d).
+    CHECK(entt::to_entity(d) < entt::to_entity(c));
+    CHECK_EQ(SpatialKey(registry, a), uint64_t{1});
+    CHECK_EQ(SpatialKey(registry, d), uint64_t{4});
+
+    SpatialIndex index = worldIndex();
+    CHECK_EQ(rebuild(index, registry).inserted, size_t{3});
+    CHECK(around(index, glm::vec3(0.0f), 10.0f) == (std::vector<entt::entity>{a, c, d}));
+
+    std::vector<entt::entity> out;
+    index.NearestN(glm::vec3(4.0f, 0.0f, 0.0f), 2, kInf, out);
+    CHECK(out == (std::vector<entt::entity>{d, c}));
+    out.clear();
+    index.OverlapBox(glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.5f, 0.0f, 1.0f), out);
+    CHECK(out == (std::vector<entt::entity>{a, c}));
+    // Appends.
+    index.OverlapBox(glm::vec3(4.0f, 0.0f, 0.0f), glm::vec3(0.0f), out);
+    CHECK(out == (std::vector<entt::entity>{a, c, d}));
+
+    // An entity without an id comes after every id, by index.
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = glm::vec3(0.5f, 0.0f, 0.0f);
+    registry.emplace<Unit>(e);
+    CHECK_EQ(SpatialKey(registry, e), (uint64_t{1} << 63) | entt::to_entity(e));
+    CHECK(EntityIds::Before(registry, a, e));
+    rebuild(index, registry);
+    CHECK(around(index, glm::vec3(0.0f), 10.0f) == (std::vector<entt::entity>{a, c, d, e}));
+    // A value past kMax is no id.
+    registry.emplace<IdComponent>(e, IdComponent{EntityIds::kMax + 1u});
+    CHECK_EQ(SpatialKey(registry, e), (uint64_t{1} << 63) | entt::to_entity(e));
+}
+
+// The same world built in two orders answers alike by id, and without ids it does not (the control).
+void creationOrder() {
+    const auto build = [](entt::registry& registry, bool reversed, bool ids) {
+        if (ids) EntityIds::Attach(registry);
+        for (int n = 0; n < 40; ++n) {
+            const int i = reversed ? 39 - n : n;
+            const entt::entity e = registry.create();
+            registry.emplace<TransformComponent>(e).position = glm::vec3(static_cast<float>(i % 5), 0.0f, static_cast<float>(i % 3));
+            registry.emplace<Unit>(e, Unit{0.25f, kQueryAllLayers});
+            if (ids) CHECK(EntityIds::AssignExact(registry, e, static_cast<uint64_t>(i) + 1u));
+        }
+    };
+    const auto answers = [](const entt::registry& registry) {
+        SpatialIndex index = worldIndex();
+        rebuild(index, registry);
+        std::string bytes;
+        std::vector<entt::entity> out;
+        index.OverlapSphere(glm::vec3(2.0f, 0.0f, 1.0f), 1.5f, out);
+        index.NearestN(glm::vec3(2.0f, 0.0f, 1.0f), 9, kInf, out);
+        for (const entt::entity e : out) {
+            const glm::vec3 p = registry.get<TransformComponent>(e).position;
+            bytes += std::to_string(EntityIds::Of(registry, e)) + "@" + std::to_string(p.x) + "," + std::to_string(p.z) + ";";
+        }
+        return bytes;
+    };
+    entt::registry forward;
+    entt::registry backward;
+    build(forward, false, true);
+    build(backward, true, true);
+    CHECK_MSG(answers(forward) == answers(backward), answers(forward) + " vs " + answers(backward));
+    CHECK(answers(forward).size() > 50u);
+
+    entt::registry plainForward;
+    entt::registry plainBackward;
+    build(plainForward, false, false);
+    build(plainBackward, true, false);
+    CHECK(answers(plainForward) != answers(plainBackward));
+}
+
+void leftOut() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity kept = unit(registry, glm::vec3(1.0f, 0.0f, 1.0f));
+    const entt::entity off = unit(registry, glm::vec3(1.0f, 0.0f, 1.0f));
+    const entt::entity parent = unit(registry, glm::vec3(0.0f));
+    const entt::entity child = unit(registry, glm::vec3(1.0f, 0.0f, 1.0f));
+    registry.emplace<HierarchyComponent>(child, HierarchyComponent{parent});
+    const entt::entity bare = registry.create();  // no transform
+    registry.emplace<Unit>(bare);
+    unit(registry, glm::vec3(kNaN, 0.0f, 0.0f));
+    const entt::entity plain = registry.create();  // no Unit: shapeOf says no
+    registry.emplace<TransformComponent>(plain).position = glm::vec3(1.0f, 0.0f, 1.0f);
+
+    SpatialIndex index = worldIndex();
+    SpatialGrid::BuildReport report = rebuild(index, registry);
+    CHECK_EQ(report.inserted, size_t{4});
+    CHECK_EQ(report.refused, size_t{1});
+
+    CHECK(Activation::SetActive(registry, off, false));
+    CHECK(Activation::SetActive(registry, parent, false));
+    CHECK_EQ(rebuild(index, registry).inserted, size_t{1});
+    CHECK(around(index, glm::vec3(1.0f, 0.0f, 1.0f), 5.0f) == std::vector<entt::entity>{kept});
+
+    // A range that names a destroyed entity, a vector here, leaves it out.
+    const std::vector<entt::entity> range{kept, plain, bare, off};
+    registry.destroy(bare);
+    const auto report2 = index.Rebuild(registry, range, [](entt::entity) { return std::optional<SpatialShape>(SpatialShape{}); });
+    CHECK_EQ(report2.inserted, size_t{2});  // kept and plain; off is switched off, bare is gone
+    CHECK(around(index, glm::vec3(1.0f, 0.0f, 1.0f), 5.0f) == (std::vector<entt::entity>{kept, plain}));
+}
+
+// A parented unit is where its parents put it now, without waiting for the frame's transform pass.
+void parented() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity parent = registry.create();
+    registry.emplace<TransformComponent>(parent).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    const entt::entity child = unit(registry, glm::vec3(1.0f, 0.0f, 0.0f));
+    registry.emplace<HierarchyComponent>(child, HierarchyComponent{parent});
+
+    SpatialIndex index = worldIndex();
+    rebuild(index, registry);
+    CHECK(around(index, glm::vec3(11.0f, 0.0f, 0.0f), 0.5f) == std::vector<entt::entity>{child});
+    CHECK(around(index, glm::vec3(1.0f, 0.0f, 0.0f), 0.5f).empty());
+    registry.get<TransformComponent>(parent).position.x = 20.0f;
+    rebuild(index, registry);
+    CHECK(around(index, glm::vec3(21.0f, 0.0f, 0.0f), 0.5f) == std::vector<entt::entity>{child});
+}
+
+void filtersAndRays() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity one = unit(registry, glm::vec3(3.0f, 0.0f, 0.0f), 0.5f, 1u);
+    const entt::entity two = unit(registry, glm::vec3(6.0f, 0.0f, 0.0f), 1.0f, 2u);
+    const entt::entity self = unit(registry, glm::vec3(0.0f), 0.5f);
+
+    SpatialIndex index = worldIndex();
+    rebuild(index, registry);
+
+    QueryFilter filter;
+    filter.ignore = self;
+    CHECK(around(index, glm::vec3(0.0f), 10.0f, filter) == (std::vector<entt::entity>{one, two}));
+    filter.layerMask = 2u;
+    CHECK(around(index, glm::vec3(0.0f), 10.0f, filter) == std::vector<entt::entity>{two});
+    // A stale handle of the same index ignores nobody.
+    const entt::entity stale = entt::entity{entt::to_integral(self) ^ 0x100000u};
+    QueryFilter other;
+    other.ignore = stale;
+    CHECK_EQ(around(index, glm::vec3(0.0f), 10.0f, other).size(), size_t{3});
+
+    std::vector<PhysicsSystem::RayHit> hits;
+    index.RaycastAll(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, {}, hits);
+    CHECK_EQ(hits.size(), size_t{3});
+    if (hits.size() == 3) {
+        CHECK(hits[0].entity == self && hits[1].entity == one && hits[2].entity == two);
+        CHECK(hits[0].startsInside && hits[0].hit && hits[0].distance == 0.0f);
+        CHECK_EQ(hits[0].normal.x, -1.0f);
+        CHECK_EQ(hits[1].distance, 2.5f);
+        CHECK(!hits[1].startsInside && !hits[1].isTrigger);
+        CHECK_EQ(hits[1].point.x, 2.5f);
+        CHECK_EQ(hits[1].normal.x, -1.0f);
+        CHECK_EQ(hits[1].normal.z, 0.0f);
+        CHECK_EQ(hits[2].distance, 5.0f);
+    }
+    // A ray with a vertical part: the distance is planar and the point is on the ray. A hit's normal is from the centre in the plane.
+    hits.clear();
+    QueryFilter outside;
+    outside.hitFromInside = false;
+    index.RaycastAll(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, -0.5f, 0.0f), 100.0f, outside, hits, 1);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) {
+        CHECK(hits[0].entity == one);
+        CHECK_EQ(hits[0].distance, 2.5f);
+        CHECK_EQ(hits[0].point.x, 2.5f);
+        CHECK_NEAR(hits[0].point.y, -0.25f);
+        CHECK_EQ(hits[0].normal.y, 0.0f);
+    }
+    // A point entry met dead on has no centre-to-point direction: the normal faces the ray.
+    registry.get<Unit>(one).radius = 0.0f;
+    rebuild(index, registry);
+    filter.layerMask = kQueryAllLayers;
+    hits.clear();
+    index.RaycastAll(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, filter, hits, 1);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) {
+        CHECK(hits[0].entity == one);
+        CHECK_EQ(hits[0].normal.x, -1.0f);
+    }
+
+    // The 2D lane: an XY grid ignores z, and the normal is in the XY plane.
+    entt::registry flat;
+    EntityIds::Attach(flat);
+    const entt::entity above = unit(flat, glm::vec3(0.0f, 5.0f, 40.0f), 1.0f);
+    SpatialIndex upright = worldIndex(NavBounds::Plane::XY);
+    rebuild(upright, flat);
+    hits.clear();
+    upright.RaycastAll(glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(0.0f, 1.0f, 0.0f), 100.0f, {}, hits);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) {
+        CHECK(hits[0].entity == above);
+        CHECK_EQ(hits[0].distance, 4.0f);
+        CHECK_EQ(hits[0].point.y, 4.0f);
+        CHECK_EQ(hits[0].normal.y, -1.0f);
+    }
+}
+
+// Rebuild and queries read hashed state and write none of it; an entity gone after Rebuild is still in the answers.
+void stateAndSnapshot() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 20; ++i) units.push_back(unit(registry, glm::vec3(static_cast<float>(i), 0.0f, 0.0f), 0.5f));
+    const uint64_t before = StateHash::Compute(registry);
+    SpatialIndex index = worldIndex();
+    rebuild(index, registry);
+    std::vector<entt::entity> out = around(index, glm::vec3(5.0f, 0.0f, 0.0f), 3.0f);
+    index.NearestN(glm::vec3(0.0f), 3, kInf, out);
+    std::vector<PhysicsSystem::RayHit> hits;
+    index.RaycastAll(glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), kInf, {}, hits);
+    CHECK(!out.empty() && !hits.empty());
+    CHECK_EQ(StateHash::Compute(registry), before);
+    registry.get<TransformComponent>(units[3]).position.y += 1.0f;  // the control: the hash does see the world
+    CHECK(StateHash::Compute(registry) != before);
+
+    registry.destroy(units[5]);
+    const std::vector<entt::entity> stale = around(index, glm::vec3(5.0f, 0.0f, 0.0f), 0.1f);
+    CHECK(stale == std::vector<entt::entity>{units[5]});
+    rebuild(index, registry);
+    CHECK(around(index, glm::vec3(5.0f, 0.0f, 0.0f), 0.1f).empty());
+}
+
 void runTests() {
     configureAndBuild();
     overlapSphere();
@@ -947,6 +1221,12 @@ void runTests() {
     permutations();
     counts();
     pinned();
+    stableOrder();
+    creationOrder();
+    leftOut();
+    parented();
+    filtersAndRays();
+    stateAndSnapshot();
 }
 
 } // namespace
