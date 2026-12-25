@@ -5,6 +5,8 @@
 #include "core/ColliderGeometry.hpp"
 #include "core/CompoundCollider.hpp"
 #include "core/Components.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
 
 #include <glm/gtc/constants.hpp>
@@ -58,6 +60,52 @@ glm::mat3 diagonal(float x, float y, float z) {
     m[2][2] = z;
     return m;
 }
+
+constexpr float kStep = 1.0f / 60.0f;
+
+void stepFor(entt::registry& registry, float seconds) {
+    for (int i = 0; i < static_cast<int>(seconds / kStep + 0.5f); ++i) PhysicsSystem::Update(registry, kStep);
+}
+
+void settings(entt::registry& registry, const glm::vec3& gravity) {
+    PhysicsSettings world;
+    world.gravity = gravity;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(world));
+}
+
+entt::entity dynamicCompound(entt::registry& registry, const glm::vec3& at, const CompoundColliderComponent& compound, float mass = 1.0f) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = at;
+    auto& body = registry.emplace<RigidBodyComponent>(e);
+    body.mass = mass;
+    body.allowSleep = false;
+    registry.emplace<CompoundColliderComponent>(e, compound);
+    return e;
+}
+
+entt::entity dynamicBox(entt::registry& registry, const glm::vec3& at, const glm::vec3& size, float mass = 1.0f) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = at;
+    auto& body = registry.emplace<RigidBodyComponent>(e);
+    body.mass = mass;
+    body.allowSleep = false;
+    registry.emplace<BoxColliderComponent>(e).size = size;
+    return e;
+}
+
+entt::entity staticBox(entt::registry& registry, const glm::vec3& at, const glm::vec3& size) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = at;
+    registry.emplace<BoxColliderComponent>(e).size = size;
+    return e;
+}
+
+const TransformComponent& pose(entt::registry& registry, entt::entity e) { return registry.get<TransformComponent>(e); }
+const RigidBodyComponent& bodyOf(entt::registry& registry, entt::entity e) { return registry.get<RigidBodyComponent>(e); }
+
+// The two halves of a 2 x 1 x 1 plank, and the plank as one box.
+CompoundColliderComponent plankHalves() { return compoundOf({boxPart(glm::vec3(-0.5f, 0.0f, 0.0f)), boxPart(glm::vec3(0.5f, 0.0f, 0.0f))}); }
+const glm::vec3 kPlank(2.0f, 1.0f, 1.0f);
 
 } // namespace
 
@@ -205,6 +253,286 @@ static void testTheCodecCarriesEveryPart() {
     for (const entt::entity other : capped.view<CompoundColliderComponent>()) CHECK(capped.get<CompoundColliderComponent>(other).parts.size() == CompoundCollider::kMaxParts);
 }
 
+
+// The plank of two boxes falls, comes to rest where the plank of one box does, and is turned by an off-centre push as fast as the one box is.
+static void testTwoHalvesFallAndSpinAsTheOneBox() {
+    entt::registry registry;
+    staticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+    const entt::entity halves = dynamicCompound(registry, glm::vec3(-5.0f, 3.0f, 0.0f), plankHalves(), 2.0f);
+    const entt::entity whole = dynamicBox(registry, glm::vec3(5.0f, 3.0f, 0.0f), kPlank, 2.0f);
+    stepFor(registry, 3.0f);
+    CHECK_MSG(std::fabs(pose(registry, halves).position.y - pose(registry, whole).position.y) < 0.002f,
+              "the two halves rest at " + std::to_string(pose(registry, halves).position.y) + ", the box at " + std::to_string(pose(registry, whole).position.y));
+    CHECK(std::fabs(pose(registry, halves).position.y - 0.5f) < 0.02f);
+    CHECK(glm::length(bodyOf(registry, halves).velocity) < 0.02f);
+
+    // In no gravity, the same push at one end: the same spin and the same speed.
+    entt::registry space;
+    settings(space, glm::vec3(0.0f));
+    const entt::entity a = dynamicCompound(space, glm::vec3(0.0f), plankHalves(), 2.0f);
+    const entt::entity b = dynamicBox(space, glm::vec3(0.0f, 0.0f, 10.0f), kPlank, 2.0f);
+    const glm::vec3 push(0.0f, 1.0f, 0.0f);
+    CHECK(PhysicsSystem::AddImpulseAtPoint(space, a, push, glm::vec3(0.8f, 0.0f, 0.0f)));
+    CHECK(PhysicsSystem::AddImpulseAtPoint(space, b, push, glm::vec3(0.8f, 0.0f, 10.0f)));
+    CHECK_MSG(near3(bodyOf(space, a).angularVelocity, bodyOf(space, b).angularVelocity),
+              "spin " + std::to_string(bodyOf(space, a).angularVelocity.z) + " against " + std::to_string(bodyOf(space, b).angularVelocity.z));
+    CHECK(near3(bodyOf(space, a).velocity, bodyOf(space, b).velocity));
+    CHECK(std::fabs(bodyOf(space, a).angularVelocity.z) > 0.5f);
+    stepFor(space, 1.0f);
+    CHECK_MSG(near3(pose(space, a).position, pose(space, b).position - glm::vec3(0.0f, 0.0f, 10.0f), 1e-3f), "they drift apart");
+    CHECK(near3(pose(space, a).rotation, pose(space, b).rotation, 1e-3f));
+
+    // THE CONTROL: with one half a trigger (massless) the centre of mass is not the middle and the push turns it otherwise.
+    CompoundColliderComponent lopsided = plankHalves();
+    lopsided.parts[1].isTrigger = true;
+    const entt::entity c = dynamicCompound(space, glm::vec3(0.0f, 0.0f, 20.0f), lopsided, 2.0f);
+    CHECK(PhysicsSystem::AddImpulseAtPoint(space, c, push, glm::vec3(0.8f, 0.0f, 20.0f)));
+    CHECK_MSG(!near3(bodyOf(space, c).angularVelocity, glm::vec3(0.0f, 0.0f, bodyOf(space, b).angularVelocity.z), 0.05f), "the control cannot fail");
+}
+
+// An L of two boxes spinning in no gravity: its centre of mass stays where it is, its origin goes round it.
+static void testADynamicCompoundTurnsAboutItsCentreOfMass() {
+    entt::registry registry;
+    settings(registry, glm::vec3(0.0f));
+    const CompoundColliderComponent ell = compoundOf({boxPart(glm::vec3(0.0f)), boxPart(glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.0f, 3.0f, 1.0f))});
+    const entt::entity e = dynamicCompound(registry, glm::vec3(1.0f, 2.0f, 3.0f), ell);
+    registry.get<RigidBodyComponent>(e).angularVelocity = glm::vec3(0.0f, 0.0f, 2.0f);
+    registry.get<RigidBodyComponent>(e).angularDamping = 0.0f;
+    const glm::vec3 local = CompoundCollider::Mass(ell, glm::mat4(1.0f), 1.0f).localCentre;
+    const auto centre = [&] { return glm::vec3(pose(registry, e).getModelMatrix() * glm::vec4(local, 1.0f)); };
+    const glm::vec3 before = centre();
+    const glm::vec3 origin = pose(registry, e).position;
+    stepFor(registry, 0.7f);
+    CHECK_MSG(near3(centre(), before, 1e-3f), "the centre of mass moved by " + std::to_string(glm::length(centre() - before)));
+    // THE CONTROL: the origin does move, so the centre holding still is not because nothing turned.
+    CHECK_MSG(glm::length(pose(registry, e).position - origin) > 0.5f, "the origin never moved: the control is empty");
+    CHECK(glm::length(bodyOf(registry, e).velocity) < 1e-5f);
+
+    // A kinematic compound is moved by its origin, so its turn is about the origin.
+    registry.get<RigidBodyComponent>(e).isKinematic = true;
+    registry.get<RigidBodyComponent>(e).angularVelocity = glm::vec3(0.0f, 0.0f, 2.0f);
+    const glm::vec3 held = pose(registry, e).position;
+    stepFor(registry, 0.3f);
+    CHECK(near3(pose(registry, e).position, held, 1e-6f));
+}
+
+// Overlapping parts of one entity move nothing.
+static void testPartsOfOneBodyDoNotPushEachOther() {
+    entt::registry registry;
+    settings(registry, glm::vec3(0.0f));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), compoundOf({boxPart(glm::vec3(0.0f)), boxPart(glm::vec3(0.4f, 0.0f, 0.0f)), spherePart(glm::vec3(0.0f, 0.3f, 0.0f))}));
+    std::vector<PhysicsSystem::Contact> contacts;
+    for (int i = 0; i < 30; ++i) PhysicsSystem::Update(registry, kStep, &contacts);
+    CHECK(near3(pose(registry, e).position, glm::vec3(0.0f), 1e-6f));
+    CHECK(glm::length(bodyOf(registry, e).velocity) == 0.0f);
+    CHECK_MSG(contacts.empty(), "a body touched itself");
+
+    // THE CONTROL: the same two boxes as two bodies push apart.
+    entt::registry two;
+    settings(two, glm::vec3(0.0f));
+    const entt::entity a = dynamicBox(two, glm::vec3(0.0f), glm::vec3(1.0f));
+    dynamicBox(two, glm::vec3(0.4f, 0.0f, 0.0f), glm::vec3(1.0f));
+    for (int i = 0; i < 30; ++i) PhysicsSystem::Update(two, kStep);
+    CHECK_MSG(pose(two, a).position.x < -0.1f, "the control pushed nothing");
+}
+
+// A bench: a slab on two feet. It rests on a floor without sinking, bouncing or tipping, and both feet hold it.
+static void testABodyOnTwoFeetRestsStill() {
+    entt::registry registry;
+    staticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const CompoundColliderComponent bench = compoundOf({boxPart(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(4.0f, 0.2f, 1.0f)), boxPart(glm::vec3(-1.5f, 0.0f, 0.0f), glm::vec3(0.4f, 0.8f, 1.0f)),
+                                                        boxPart(glm::vec3(1.5f, 0.0f, 0.0f), glm::vec3(0.4f, 0.8f, 1.0f))});
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f, 0.41f, 0.0f), bench, 5.0f);
+    stepFor(registry, 2.0f);
+    CHECK_MSG(std::fabs(pose(registry, e).position.y - 0.4f) < 0.01f, "the bench is at " + std::to_string(pose(registry, e).position.y));
+    CHECK(std::fabs(pose(registry, e).rotation.z) < 0.005f);
+    CHECK(glm::length(bodyOf(registry, e).velocity) < 0.01f);
+    float low = 1e9f;
+    float high = -1e9f;
+    for (int i = 0; i < 60; ++i) {
+        PhysicsSystem::Update(registry, kStep);
+        low = std::min(low, pose(registry, e).position.y);
+        high = std::max(high, pose(registry, e).position.y);
+    }
+    CHECK_MSG(high - low < 0.002f, "the bench bounces by " + std::to_string(high - low));
+
+    // Sunk into the floor, both feet at once: each foot's push is measured after the one before it, as it is for one box standing on two tiles, not once per foot.
+    entt::registry sunk;
+    settings(sunk, glm::vec3(0.0f));
+    staticBox(sunk, glm::vec3(-5.0f, -0.5f, 0.0f), glm::vec3(8.0f, 1.0f, 8.0f));
+    staticBox(sunk, glm::vec3(4.0f, -0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 8.0f));
+    staticBox(sunk, glm::vec3(6.0f, -0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 8.0f));
+    const entt::entity two = dynamicCompound(sunk, glm::vec3(-5.0f, 0.3f, 0.0f), bench, 5.0f);
+    const entt::entity one = dynamicBox(sunk, glm::vec3(5.0f, 0.3f, 0.0f), glm::vec3(4.0f, 0.8f, 1.0f), 5.0f);
+    PhysicsSystem::Update(sunk, kStep);
+    const float rose = pose(sunk, two).position.y - 0.3f;
+    const float boxRose = pose(sunk, one).position.y - 0.3f;
+    CHECK(boxRose > 0.02f);
+    CHECK_MSG(std::fabs(rose - boxRose) < 0.002f, "two feet were pushed out by " + std::to_string(rose) + ", one box on two tiles by " + std::to_string(boxRose));
+}
+
+// Asleep, then struck on one part: the whole body wakes and answers.
+static void testASleepingCompoundWakesWhole() {
+    entt::registry registry;
+    staticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f, 0.5f, 0.0f), plankHalves(), 2.0f);
+    registry.get<RigidBodyComponent>(e).allowSleep = true;
+    stepFor(registry, 3.0f);
+    CHECK_MSG(bodyOf(registry, e).isSleeping, "the plank never slept");
+    const entt::entity rock = dynamicBox(registry, glm::vec3(0.5f, 2.0f, 0.0f), glm::vec3(0.5f), 2.0f);
+    float spin = 0.0f;
+    bool woke = false;
+    for (int i = 0; i < 90; ++i) {
+        PhysicsSystem::Update(registry, kStep);
+        woke = woke || !bodyOf(registry, e).isSleeping;
+        spin = std::max(spin, glm::length(bodyOf(registry, e).angularVelocity) + glm::length(bodyOf(registry, e).velocity));
+    }
+    CHECK(woke);
+    CHECK(spin > 0.05f);
+    CHECK_MSG(pose(registry, rock).position.y > 0.5f, "the rock went through the sleeping plank's other half");
+
+    // Woken by a pair on one part, the other part has its floor contact in that very step: a falling plate strikes the top of a sleeping tower of two parts on a pillar,
+    // and the tower is not driven down through the pillar. (The plate reaches further left than the pillar, so its pair is solved first, which is what makes it the waking one.)
+    entt::registry tower;
+    staticBox(tower, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(1.2f, 1.0f, 1.2f));
+    const entt::entity stack = dynamicCompound(tower, glm::vec3(0.0f, 0.5f, 0.0f), compoundOf({boxPart(glm::vec3(0.0f)), boxPart(glm::vec3(0.0f, 1.0f, 0.0f))}), 2.0f);
+    tower.get<RigidBodyComponent>(stack).allowSleep = true;
+    stepFor(tower, 3.0f);
+    CHECK_MSG(bodyOf(tower, stack).isSleeping, "the tower never slept");
+    const entt::entity plate = dynamicBox(tower, glm::vec3(0.0f, 2.15f, 0.0f), glm::vec3(4.0f, 0.2f, 1.0f), 4.0f);
+    auto& falling = tower.get<RigidBodyComponent>(plate);
+    falling.useGravity = false;
+    falling.velocity = glm::vec3(0.0f, -6.0f, 0.0f);
+    int steps = 0;
+    while (bodyOf(tower, stack).isSleeping && steps < 30) {
+        PhysicsSystem::Update(tower, kStep);
+        ++steps;
+    }
+    CHECK_MSG(!bodyOf(tower, stack).isSleeping, "the plate never reached the tower");
+    CHECK_MSG(bodyOf(tower, stack).velocity.y > -1.0f, "the tower went into its pillar at " + std::to_string(bodyOf(tower, stack).velocity.y));
+}
+
+// A sleeper struck on its SECOND part answers in the very step the pair wakes it: with no gravity and no floor, only its own mass can move it.
+static void testAPartOfASleeperIsDynamicOnTheStepItWakes() {
+    entt::registry registry;
+    settings(registry, glm::vec3(0.0f));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), plankHalves(), 2.0f);
+    registry.get<RigidBodyComponent>(e).isSleeping = true;
+    // Already pressing into the right-hand half, falling: the waking step is the impact step.
+    const entt::entity rock = dynamicBox(registry, glm::vec3(0.5f, 0.72f, 0.0f), glm::vec3(0.5f), 2.0f);
+    registry.get<RigidBodyComponent>(rock).velocity = glm::vec3(0.0f, -6.0f, 0.0f);
+    PhysicsSystem::Update(registry, kStep);
+    CHECK_MSG(!bodyOf(registry, e).isSleeping, "the rock never reached the plank");
+    CHECK_MSG(bodyOf(registry, e).velocity.y < -0.5f, "the woken plank moves at " + std::to_string(bodyOf(registry, e).velocity.y));
+}
+
+// Contact arms are measured from the centre of mass, not from the part that touches: a plank of two halves on a ledge under one half tips off it as one box does.
+static void testAContactTurnsTheWholeBodyAboutItsCentreOfMass() {
+    entt::registry registry;
+    staticBox(registry, glm::vec3(-0.9f, -0.5f, 0.0f), glm::vec3(1.0f, 1.0f, 4.0f));
+    staticBox(registry, glm::vec3(-0.9f, -0.5f, 10.0f), glm::vec3(1.0f, 1.0f, 4.0f));
+    const entt::entity two = dynamicCompound(registry, glm::vec3(0.0f, 0.5f, 0.0f), plankHalves(), 2.0f);
+    const entt::entity one = dynamicBox(registry, glm::vec3(0.0f, 0.5f, 10.0f), kPlank, 2.0f);
+    stepFor(registry, 0.5f);
+    CHECK_MSG(pose(registry, one).rotation.z < -0.1f, "the box never tipped");
+    CHECK_MSG(std::fabs(pose(registry, two).rotation.z - pose(registry, one).rotation.z) < 0.03f,
+              "two halves tipped to " + std::to_string(pose(registry, two).rotation.z) + ", one box to " + std::to_string(pose(registry, one).rotation.z));
+}
+
+// A compound that may not turn does not turn, however it is struck.
+static void testAFrozenCompoundDoesNotTurn() {
+    entt::registry registry;
+    settings(registry, glm::vec3(0.0f));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), plankHalves(), 2.0f);
+    registry.get<RigidBodyComponent>(e).freezeRotation = true;
+    const entt::entity rock = dynamicBox(registry, glm::vec3(0.8f, 0.72f, 0.0f), glm::vec3(0.5f), 2.0f);
+    registry.get<RigidBodyComponent>(rock).velocity = glm::vec3(0.0f, -6.0f, 0.0f);
+    PhysicsSystem::Update(registry, kStep);
+    CHECK(bodyOf(registry, e).velocity.y < -0.5f);
+    CHECK_EQ(glm::length(bodyOf(registry, e).angularVelocity), 0.0f);
+    CHECK_EQ(glm::length(pose(registry, e).rotation), 0.0f);
+}
+
+// The world ground plane holds the lowest point of the parts, not a box of the default size.
+static void testTheGroundPlaneUnderTheLowestPart() {
+    entt::registry registry;
+    PhysicsSettings world;
+    world.hasGroundPlane = true;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(world));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f, 4.0f, 0.0f), compoundOf({boxPart(glm::vec3(0.0f, -1.5f, 0.0f))}));
+    stepFor(registry, 3.0f);
+    CHECK_MSG(std::fabs(pose(registry, e).position.y - 2.0f) < 0.01f, "rests at " + std::to_string(pose(registry, e).position.y));
+}
+
+// A push through the centre of mass turns nothing; the same push through the origin does.
+static void testImpulsesUseTheCentreOfMass() {
+    entt::registry registry;
+    settings(registry, glm::vec3(0.0f));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), compoundOf({boxPart(glm::vec3(2.0f, 0.0f, 0.0f))}));
+    CHECK(PhysicsSystem::AddImpulseAtPoint(registry, e, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(2.0f, 0.0f, 0.0f)));
+    CHECK(glm::length(bodyOf(registry, e).angularVelocity) < 1e-5f);
+    CHECK(PhysicsSystem::AddImpulseAtPoint(registry, e, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f)));
+    CHECK(glm::length(bodyOf(registry, e).angularVelocity) > 0.1f);
+}
+
+// Hung by a point joint at its origin, a compound whose weight is off to one side swings, and the anchor stays where it was put.
+static void testAJointHoldsACompoundByItsAnchor() {
+    entt::registry registry;
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f, 5.0f, 0.0f), compoundOf({boxPart(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(2.0f, 0.4f, 0.4f))}));
+    auto& joint = registry.emplace<JointComponent>(e);
+    joint.type = JointComponent::Type::Point;
+    joint.connectedAnchor = glm::vec3(0.0f, 5.0f, 0.0f);
+    float lowest = 1e9f;
+    float worst = 0.0f;
+    for (int i = 0; i < 180; ++i) {
+        PhysicsSystem::Update(registry, kStep);
+        const TransformComponent& at = pose(registry, e);
+        lowest = std::min(lowest, (at.getModelMatrix() * glm::vec4(1.0f, 0.0f, 0.0f, 1.0f)).y);
+        worst = std::max(worst, glm::length(at.position - joint.connectedAnchor));
+    }
+    CHECK_MSG(lowest < 4.3f, "the weight never swung down: " + std::to_string(lowest));
+    CHECK_MSG(worst < 0.15f, "the anchor slipped by " + std::to_string(worst));
+}
+
+// A compound of one sphere rolls down a slope as a sphere collider does.
+static void testOneSpherePartRollsAsASphere() {
+    entt::registry registry;
+    const entt::entity slope = staticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+    registry.get<TransformComponent>(slope).rotation = glm::vec3(0.0f, 0.0f, -0.2f);
+    const entt::entity part = dynamicCompound(registry, glm::vec3(0.0f, 0.7f, -3.0f), compoundOf({spherePart(glm::vec3(0.0f))}));
+    const entt::entity sphere = registry.create();
+    registry.emplace<TransformComponent>(sphere).position = glm::vec3(0.0f, 0.7f, 3.0f);
+    registry.emplace<RigidBodyComponent>(sphere).allowSleep = false;
+    registry.emplace<SphereColliderComponent>(sphere);
+    stepFor(registry, 2.0f);
+    const glm::vec3 offset(0.0f, 0.0f, 6.0f);
+    CHECK_MSG(near3(pose(registry, part).position + offset, pose(registry, sphere).position, 0.01f),
+              "the part is " + std::to_string(glm::length(pose(registry, part).position + offset - pose(registry, sphere).position)) + " from the sphere");
+    CHECK_MSG(glm::length(pose(registry, sphere).position - glm::vec3(0.0f, 0.7f, 3.0f)) > 1.0f, "nothing rolled: the control is empty");
+}
+
+// The same world twice is the same bytes, a tumbling compound of three shapes included.
+static void testTwoRunsAreTheSame() {
+    const auto run = [] {
+        entt::registry registry;
+        staticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+        ColliderPart pill;
+        pill.shape = ColliderPart::Shape::Capsule;
+        pill.center = glm::vec3(1.0f, 0.3f, 0.0f);
+        pill.radius = 0.25f;
+        pill.height = 1.0f;
+        const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f, 2.0f, 0.0f), compoundOf({boxPart(glm::vec3(0.0f)), spherePart(glm::vec3(-1.0f, 0.2f, 0.0f), 0.3f), pill}), 3.0f);
+        registry.get<RigidBodyComponent>(e).angularVelocity = glm::vec3(1.0f, 2.0f, 3.0f);
+        stepFor(registry, 3.0f);
+        std::string bits;
+        const TransformComponent& at = pose(registry, e);
+        const RigidBodyComponent& body = bodyOf(registry, e);
+        for (const glm::vec3& v : {at.position, at.rotation, body.velocity, body.angularVelocity}) bits.append(reinterpret_cast<const char*>(&v), sizeof(v));
+        return bits;
+    };
+    CHECK(run() == run());
+}
+
 static void runTests() {
     testTwoHalvesMakeOneBox();
     testSpheresAndTheParallelAxisTerm();
@@ -213,6 +541,19 @@ static void runTests() {
     testASingleColliderWins();
     testOnlyTheFirstThirtyTwoParts();
     testTheCodecCarriesEveryPart();
+    testTwoHalvesFallAndSpinAsTheOneBox();
+    testADynamicCompoundTurnsAboutItsCentreOfMass();
+    testPartsOfOneBodyDoNotPushEachOther();
+    testABodyOnTwoFeetRestsStill();
+    testASleepingCompoundWakesWhole();
+    testAPartOfASleeperIsDynamicOnTheStepItWakes();
+    testAContactTurnsTheWholeBodyAboutItsCentreOfMass();
+    testAFrozenCompoundDoesNotTurn();
+    testTheGroundPlaneUnderTheLowestPart();
+    testImpulsesUseTheCentreOfMass();
+    testAJointHoldsACompoundByItsAnchor();
+    testOneSpherePartRollsAsASphere();
+    testTwoRunsAreTheSame();
 }
 
 TEST_MAIN("test_compound", 30)
