@@ -1391,6 +1391,14 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS16: what the players must match before the start | As built: Scene path, the scene file's content, the script ABI version as the engine version, the game's settings hash, turn length, delay, check interval, drop policy. Assets the scene names are not hashed. Other way: hash every asset, or the engine's commit. | [HS16](2026-11-27-plan/cards/HS16.md) |
 | HS16: joining late and watching | As built: Only by replaying the command log from tick 0 in a lone host. Other way: a snapshot join. | [HS16](2026-11-27-plan/cards/HS16.md) |
 | HS16: a dropped player's last words | As built: The turn the cut falls in carries the Drop instead of that player's commands, so commands of that turn are lost. Other way: keep the whole turns below the cut. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS7: which shapes are the engine's? | As built: line, column, box, wedge (a filled triangle), circle, and a game's own offsets (`Custom`). Other way: a V wedge and a hollow box too, or only `Custom`. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: formations in a save | As built: in the state hash and runtime checkpoints when the game publishes and registers the store; not in gameplay saves or scenes. Other way: carried in gameplay saves. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: a formation order | As built: no built-in command type; a game maps its own through `OrderHandlers`. Other way: a `CommandType` of the engine's. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: break on contact | As built: the game calls `Break` for the whole group (the engine has no combat yet). Other way: a member breaks off alone when it gets a target. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: a member ordered elsewhere | As built: it leaves the group and the rest close up. Other way: it keeps its place and comes back when its order is done. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: stragglers | As built: no leash; the leader goes at 85 percent of the slowest member's top speed, which lets the rest catch up. Other way: the leader slows while members are far behind. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: the facing at the end | As built: the shape keeps the heading of its last leg. Other way: an order carries a final facing. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: the numbers | As built: nearest-first slots up to 24 units, projection order above; slots given out again past 45 degrees of turn; the leader turns at 2.5 rad/s; a member on a path searches again when its slot is 2 cells from the path's end. Other way: your numbers (`FormationSettings`). | [HS7](2026-11-27-plan/cards/HS7.md) |
 
 ## 6. What the cloud already ran
 
@@ -3896,3 +3904,13 @@ Card: [HS16.md](2026-11-27-plan/cards/HS16.md). Nothing in the engine calls the 
 | [ ] | PC | agent | BK.HS16.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_turnsession`, `test_netwire`, `test_netlink`, `test_netsock`, `test_netproof`, `test_orders`, `test_simdriver` | No warning, 0 failures; `test_turnsession` about 3,898 checks (floor 3,850) |
 | [ ] | a laptop, then the other | agent | BK.HS16.02: a Release build on each, `test_turnsession` | 0 failures on both |
 | [ ] | two machines | person | BK.HS16.03: when a game (or a small host program) runs a `TurnSession` over `UdpTransport`: a match between the two laptops on the LAN, then over a phone hotspot, with a pause, a speed change, and one laptop's network cable pulled | Both show the same match; the pulled one is named as awaited, and with a drop time set the other goes on without it; no desync |
+
+#### HS7, formations (branch `cloud/bk-commands`)
+
+Card: [HS7.md](2026-11-27-plan/cards/HS7.md). Nothing in the engine calls the new code, and no program in the tree draws a formation, so how one looks is a game's (or a small host's) to show.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS7.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_formations`, `test_navagent`, `test_crowd`, `test_orders` | No warning, 0 failures; `test_formations` about 3,972 checks (floor 3,900). A failing pin (`kFormationPin`) is a finding to record, not a value to re-pin |
+| [ ] | a laptop, then the other | agent | BK.HS7.02: a Release build on each, `test_formations` | 0 failures on both, the pin included |
+| [ ] | a laptop | person | BK.HS7.03: when a game (or a small host) shows units in formation: each shape on the move, a corner, a gap in a wall, a break and a reform, with and without a crowd | They keep their places and turn with the way they go; no unit jitters at rest or runs ahead and back; a gap makes them file through and form up again |

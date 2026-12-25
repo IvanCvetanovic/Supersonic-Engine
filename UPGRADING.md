@@ -100,7 +100,7 @@ To do:      Nothing. A game that already has its own `Supersonic::FormationShape
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     none needed.
-Verified:   `test_formations` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
+Verified:   `test_formations` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux), with a new pinned fold of a 10,000-tick run, `kFormationPin` 14329845502060357789. Not run on Windows, MSVC, Android or Apple, nor against either game.
 
 ### A lockstep game in turns of commands: `TurnSession` (HS16)    the HS16 commits, 25 December 2026
 Level:      Build and Compile (additive: a new class in `core/TurnSession.hpp`)

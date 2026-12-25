@@ -1339,6 +1339,18 @@ Soaked soak(bool backwards, int slowedAt = -1) {
     return soaked;
 }
 
+// The long run's snapshots folded (FNV-1a), read on GCC 13.3, Linux x64: the value the same run must give on another compiler or CPU. It moves only when
+// formations, the movement or the flow fields move.
+constexpr uint64_t kFormationPin = 14329845502060357789ull;
+
+uint64_t folded(const std::vector<std::string>& states) {
+    uint64_t hash = 14695981039346656037ull;
+    for (const std::string& state : states) {
+        for (const char c : state) hash = (hash ^ static_cast<uint8_t>(c)) * 1099511628211ull;
+    }
+    return hash;
+}
+
 void testALongRunIsTheSameRun() {
     const Soaked once = soak(false);
     const Soaked again = soak(false);
@@ -1354,6 +1366,7 @@ void testALongRunIsTheSameRun() {
         if (i > 0 && once.states[i] != once.states[i - 1]) ++moved;
     }
     CHECK_MSG(moved > 40, std::to_string(moved) + " of 49 snapshots differ from the one before: the run stood still");
+    CHECK_MSG(folded(once.states) == kFormationPin, "the long run is " + std::to_string(folded(once.states)) + ", not the pinned " + std::to_string(kFormationPin));
     const Soaked slowed = soak(false, 5000);
     CHECK_MSG(slowed.states.size() == 50 && slowed.states[24] == once.states[24] && slowed.states[25] != once.states[25], "units a hundredth slower are not seen by the comparison");
 }
