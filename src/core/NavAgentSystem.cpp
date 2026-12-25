@@ -1,14 +1,20 @@
 #include "core/NavAgentSystem.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <map>
+#include <tuple>
 #include <utility>
 
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/FlowFieldCache.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/NavSystem.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/Steering.hpp"
 
 namespace Supersonic {
@@ -20,6 +26,12 @@ constexpr float kSubstepCells = 0.45f;
 constexpr int kMaxSubsteps = 32;
 // The least distance that counts as being on a goal: an arrive radius of 0 is this.
 constexpr float kOnGoal = 1e-4f;
+// How much wider the arrival disc is per square root of the units already arrived at the point, in radii.
+constexpr float kGroupSpread = 1.2f;
+// Waypoints passed in one tick at most.
+constexpr int kMostPassed = 2;
+// Times a stuck path unit asks for another route before it gives up.
+constexpr uint32_t kMostRepaths = 2;
 
 using Status = NavAgentComponent::Status;
 using Goal = NavAgentComponent::Goal;
@@ -212,20 +224,213 @@ struct Step {
     bool turns{false};
 };
 
-// The velocity the unit's orders ask for this tick, and its status.
-glm::vec2 desiredFor(const NavAgentComponent& agent, const NavAgentWorld& world, const glm::vec2& at, NavAgentComponent::State& state, float dt) {
-    if (state.goal == Goal::None || state.status == Status::Arrived || state.status == Status::Stuck) return glm::vec2(0.0f);
-    const float speed = usable(agent.maxSpeed);
-    const glm::vec2 target = planar(world.bounds, state.target);
-    if (length(target - at) <= std::max(usable(agent.arriveRadius), kOnGoal)) {
-        state.status = Status::Arrived;
-        return glm::vec2(0.0f);
-    }
-    state.status = Status::Moving;
-    return Steering::Arrive(at, target, speed, usable(agent.maxAcceleration), dt);
+// What the units of one tick share: the tick, the arrivals at each goal point as the tick began, and the fields asked for (once a goal cell
+// and size class, so that a crowd is one request).
+struct Shared {
+    uint64_t tick{0};
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> arrived;
+    std::map<std::tuple<uint32_t, uint32_t, uint32_t>, FlowFieldCache::Result> fields;
+};
+
+std::pair<uint32_t, uint32_t> pointKey(const glm::vec2& point) { return {std::bit_cast<uint32_t>(point.x), std::bit_cast<uint32_t>(point.y)}; }
+
+// The radius within which a unit sent to `point` has arrived: its own, and wider by the units already there.
+float groupRadius(const NavAgentComponent& agent, const Shared& shared, const glm::vec2& point) {
+    if (!agent.groupArrival) return 0.0f;
+    const auto found = shared.arrived.find(pointKey(point));
+    if (found == shared.arrived.end()) return 0.0f;
+    return kGroupSpread * usable(agent.radius) * std::sqrt(static_cast<float>(found->second));
 }
 
-Step stepUnit(const entt::registry& registry, const NavAgentWorld& world, entt::entity entity, float dt, const std::vector<Terrain>& terrains) {
+// Whether nothing stands between the two places, on the grid's own map. Off the grid there is nothing to stand there.
+bool sees(const NavAgentWorld& world, const glm::vec2& from, const glm::vec2& to) {
+    if (world.grid == nullptr || world.grid->CostMap().CellCount() == 0) return true;
+    const NavCostMap& map = world.grid->CostMap();
+    NavGrid::Cell a{};
+    NavGrid::Cell b{};
+    if (!cellOf(world.bounds, map, from, a.x, a.y) || !cellOf(world.bounds, map, to, b.x, b.y)) return true;
+    return world.grid->LineOfSight(a, b);
+}
+
+// What a unit's orders want this tick: a velocity, the way it has left, and whether it waits for a field (and is not stuck while it does).
+struct Want {
+    glm::vec2 velocity{0.0f};
+    float remaining{0.0f};
+    bool waiting{false};
+};
+
+float pathRemaining(const NavBounds& bounds, const NavAgentComponent::State& state, const glm::vec2& at) {
+    if (state.cursor >= state.path.size()) return 0.0f;
+    glm::vec2 from = planar(bounds, state.path[state.cursor]);
+    float total = length(from - at);
+    for (size_t i = state.cursor + 1; i < state.path.size(); ++i) {
+        const glm::vec2 to = planar(bounds, state.path[i]);
+        total += length(to - from);
+        from = to;
+    }
+    return total;
+}
+
+// Straight at a point that is the last of the way: arrived inside the disc, else braking onto it.
+Want toward(const NavAgentComponent& agent, const NavAgentWorld& world, const Shared& shared, const glm::vec2& at, const glm::vec2& point,
+            NavAgentComponent::State& state, float dt) {
+    Want want;
+    want.remaining = length(point - at);
+    const float arrive = std::max(usable(agent.arriveRadius), kOnGoal);
+    if (want.remaining <= arrive ||
+        (want.remaining <= arrive + groupRadius(agent, shared, planar(world.bounds, state.target)) && sees(world, at, point))) {
+        state.status = Status::Arrived;
+        return want;
+    }
+    want.velocity = Steering::Arrive(at, point, usable(agent.maxSpeed), usable(agent.maxAcceleration), dt);
+    return want;
+}
+
+Want alongPath(const NavAgentComponent& agent, const NavAgentWorld& world, const Shared& shared, const glm::vec2& at,
+               NavAgentComponent::State& state, float dt) {
+    if (state.path.empty()) {
+        state.status = Status::Stuck;
+        return {};
+    }
+    state.cursor = std::min<uint32_t>(state.cursor, static_cast<uint32_t>(state.path.size() - 1));
+    // Past a waypoint: within the pass radius of it, or beyond it (nearer the next) within a cell.
+    const float pass = std::max(usable(agent.radius), usable(agent.maxSpeed) * dt);
+    for (int i = 0; i < kMostPassed && state.cursor + 1u < state.path.size(); ++i) {
+        const glm::vec2 point = planar(world.bounds, state.path[state.cursor]);
+        const glm::vec2 next = planar(world.bounds, state.path[state.cursor + 1u]);
+        const glm::vec2 from = at - point;
+        const float distance = length(from);
+        if (!(distance <= pass || (distance < world.bounds.cellSize && from.x * (next.x - point.x) + from.y * (next.y - point.y) > 0.0f))) break;
+        ++state.cursor;
+    }
+    const glm::vec2 point = planar(world.bounds, state.path[state.cursor]);
+    if (state.cursor + 1u == state.path.size()) return toward(agent, world, shared, at, point, state, dt);
+    Want want;
+    want.velocity = Steering::Seek(at, point, usable(agent.maxSpeed));
+    want.remaining = pathRemaining(world.bounds, state, at);
+    return want;
+}
+
+Want downField(const NavAgentComponent& agent, const NavAgentWorld& world, Shared& shared, const glm::vec2& at, NavAgentComponent::State& state,
+               float dt) {
+    const NavCostMap* map = wallsFor(world, agent.sizeClass);
+    NavGrid::Cell goal{};
+    if (world.flows == nullptr || map == nullptr || !cellOf(world.bounds, *map, planar(world.bounds, state.target), goal.x, goal.y)) {
+        state.status = Status::Stuck;
+        return {};
+    }
+    // The point it walks to in the goal's cell; a goal inside a wall is the nearest open cell of the class's map.
+    glm::vec2 end = planar(world.bounds, state.target);
+    if (map->Blocked(goal.x, goal.y)) {
+        NavCell free{};
+        if (!NavNearestFree(*map, goal, free)) {
+            state.status = Status::Stuck;
+            return {};
+        }
+        goal = free;
+        end = planar(world.bounds, world.bounds.CellCenter(goal.x, goal.y));
+    }
+    NavCell here{};
+    // Off the grid, where nothing stands: straight for the goal.
+    if (!cellOf(world.bounds, *map, at, here.x, here.y)) return toward(agent, world, shared, at, end, state, dt);
+    if (map->Blocked(here.x, here.y)) {
+        NavCell free{};
+        if (!NavNearestFree(*map, here, free)) {
+            state.status = Status::Stuck;
+            return {};
+        }
+        Want out;
+        const glm::vec2 point = planar(world.bounds, world.bounds.CellCenter(free.x, free.y));
+        out.velocity = Steering::Seek(at, point, usable(agent.maxSpeed));
+        out.remaining = length(end - at);
+        return out;
+    }
+    if (here == goal) return toward(agent, world, shared, at, end, state, dt);
+
+    const auto key = std::make_tuple(goal.x, goal.y, agent.sizeClass);
+    auto found = shared.fields.find(key);
+    if (found == shared.fields.end()) {
+        found = shared.fields.emplace(key, world.flows->Request(*map, {goal}, shared.tick, agent.sizeClass)).first;
+    }
+    const FlowFieldCache::Result& result = found->second;
+    Want want;
+    const uint32_t distance = result.field ? result.field->DistanceAt(here.x, here.y) : NavCostMap::kUnreachable;
+    if (distance == NavCostMap::kUnreachable) {
+        // No field yet, or one for an older map that does not reach: wait for the new one. A current one that does not reach never will.
+        if (result.field && result.current) state.status = Status::Stuck;
+        want.waiting = true;
+        return want;
+    }
+    want.remaining = static_cast<float>(distance) * world.bounds.cellSize / static_cast<float>(NavCostMap::kStraightStep);
+    const float arrive = std::max(usable(agent.arriveRadius), kOnGoal);
+    // The way down the field is a way round the walls, so a unit inside the group's disc by it has nothing between it and the crowd.
+    if (want.remaining <= arrive + groupRadius(agent, shared, planar(world.bounds, state.target))) {
+        state.status = Status::Arrived;
+        return want;
+    }
+    const glm::vec2 direction = planar(world.bounds, world.bounds.Direction(result.field->FlowDirection(here.x, here.y)));
+    const float size = length(direction);
+    if (!(size > 0.0f)) {
+        want.waiting = true;
+        return want;
+    }
+    want.velocity = Steering::Arrive(at, at + direction * (want.remaining / size), usable(agent.maxSpeed), usable(agent.maxAcceleration), dt);
+    return want;
+}
+
+Want wantFor(const NavAgentComponent& agent, const NavAgentWorld& world, Shared& shared, const glm::vec2& at, NavAgentComponent::State& state,
+             float dt) {
+    if (state.goal == Goal::None || state.status == Status::Arrived || state.status == Status::Stuck) return {};
+    state.status = Status::Moving;
+    switch (state.goal) {
+    case Goal::Path: return alongPath(agent, world, shared, at, state, dt);
+    case Goal::Flow: return downField(agent, world, shared, at, state, dt);
+    case Goal::Direct:
+    case Goal::None: break;
+    }
+    return toward(agent, world, shared, at, planar(world.bounds, state.target), state, dt);
+}
+
+// A unit that neither moved nor shortened its way in the last window asks for another route (a path unit of class 0) or gives up.
+void watchProgress(const NavAgentComponent& agent, const NavAgentWorld& world, const glm::vec2& at, Want& want, NavAgentComponent::State& state,
+                   float dt) {
+    const float patience = usable(agent.stuckSeconds);
+    if (state.status != Status::Moving || !(patience > 0.0f)) return;
+    if (want.waiting) {
+        state.windowTicks = 0;
+        return;
+    }
+    const uint32_t window = static_cast<uint32_t>(std::max(1l, std::lround(std::min(patience / dt, 1.0e6f))));
+    if (state.windowTicks != 0 && state.windowTicks < window) {
+        ++state.windowTicks;
+        return;
+    }
+    if (state.windowTicks != 0) {
+        const float limit = std::min(0.25f * usable(agent.maxSpeed) * patience, std::max(usable(agent.radius), 0.1f));
+        if (length(at - state.windowStart) <= limit && state.windowRemaining - want.remaining <= limit) {
+            NavRoute route;
+            if (state.goal == Goal::Path && world.grid != nullptr && agent.sizeClass == 0 && state.repaths < kMostRepaths) {
+                route = NavSystem::FindRoute(*world.grid, world.bounds, inWorld(world.bounds, at), state.target);
+            }
+            if (!route.found) {
+                state.status = Status::Stuck;
+                want.velocity = glm::vec2(0.0f);
+                return;
+            }
+            route.waypoints.back() = state.target;
+            state.path = std::move(route.waypoints);
+            state.cursor = 0;
+            ++state.repaths;
+            want.remaining = pathRemaining(world.bounds, state, at);
+        }
+    }
+    state.windowTicks = 1;
+    state.windowStart = at;
+    state.windowRemaining = want.remaining;
+}
+
+Step stepUnit(const entt::registry& registry, const NavAgentWorld& world, Shared& shared, entt::entity entity, float dt,
+              const std::vector<Terrain>& terrains) {
     const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
     const TransformComponent& transform = registry.get<TransformComponent>(entity);
     Step step;
@@ -235,16 +440,18 @@ Step stepUnit(const entt::registry& registry, const NavAgentWorld& world, entt::
     NavAgentComponent::State& state = step.state;
     const glm::vec2 start = planar(world.bounds, transform.position);
 
-    const glm::vec2 desired = desiredFor(agent, world, start, state, dt);
+    Want want = wantFor(agent, world, shared, start, state, dt);
+    watchProgress(agent, world, start, want, state, dt);
+    const glm::vec2 desired = state.status == Status::Moving ? want.velocity : glm::vec2(0.0f);
 
     // The heading turns toward where it wants to go; the speed it asks for is what its heading covers of that.
     float wanted = length(desired);
     if (wanted > 0.0f) {
-        const glm::vec2 toward = desired / wanted;
+        const glm::vec2 direction = desired / wanted;
         if (state.heading == glm::vec2(0.0f)) state.heading = facing(world.bounds, transform.rotation);
         const float rate = usable(agent.maxTurnRate);
-        state.heading = turned(state.heading, toward, rate * dt);
-        if (rate > 0.0f) wanted *= std::max(0.0f, state.heading.x * toward.x + state.heading.y * toward.y);
+        state.heading = turned(state.heading, direction, rate * dt);
+        if (rate > 0.0f) wanted *= std::max(0.0f, state.heading.x * direction.x + state.heading.y * direction.y);
     }
     glm::vec2 change = state.heading * wanted - state.velocity;
     const float acceleration = usable(agent.maxAcceleration);
@@ -297,6 +504,21 @@ bool MoveTo(entt::registry& registry, entt::entity entity, const glm::vec3& poin
     return true;
 }
 
+bool FollowPath(entt::registry& registry, entt::entity entity, std::span<const glm::vec3> waypoints) {
+    NavAgentComponent* agent = agentOf(registry, entity);
+    if (agent == nullptr || waypoints.empty() || !std::all_of(waypoints.begin(), waypoints.end(), [](const glm::vec3& p) { return finite(p); })) return false;
+    order(agent->state, Goal::Path, waypoints.back());
+    agent->state.path.assign(waypoints.begin(), waypoints.end());
+    return true;
+}
+
+bool FlowTo(entt::registry& registry, entt::entity entity, const glm::vec3& point) {
+    NavAgentComponent* agent = agentOf(registry, entity);
+    if (agent == nullptr || !finite(point)) return false;
+    order(agent->state, Goal::Flow, point);
+    return true;
+}
+
 bool Stop(entt::registry& registry, entt::entity entity) {
     NavAgentComponent* agent = agentOf(registry, entity);
     if (agent == nullptr) return false;
@@ -313,9 +535,16 @@ void Update(entt::registry& registry, const NavAgentWorld& world, float dt) {
     if (units.empty()) return;
     const std::vector<Terrain> terrains = gatherTerrains(registry);
 
+    Shared shared;
+    if (const auto* clock = registry.ctx().find<const SimulationClock>()) shared.tick = clock->tick;
+    for (const entt::entity unit : units) {
+        const NavAgentComponent::State& state = registry.get<NavAgentComponent>(unit).state;
+        if (state.status == Status::Arrived) ++shared.arrived[pointKey(planar(world.bounds, state.target))];
+    }
+
     std::vector<Step> steps;
     steps.reserve(units.size());
-    for (const entt::entity unit : units) steps.push_back(stepUnit(registry, world, unit, dt, terrains));
+    for (const entt::entity unit : units) steps.push_back(stepUnit(registry, world, shared, unit, dt, terrains));
 
     for (const Step& step : steps) {
         registry.get<NavAgentComponent>(step.entity).state = step.state;

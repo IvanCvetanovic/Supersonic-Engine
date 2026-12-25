@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -21,6 +22,8 @@
 //
 // Nothing here does anything, and nothing is created, for a registry with no NavAgentComponent.
 namespace Supersonic {
+
+class FlowFieldCache;
 
 // The largest size class (NavClearance, a radius in cells) a unit is given: a larger number is read as this one.
 inline constexpr uint32_t kNavAgentMaxSizeClass = 64;
@@ -58,11 +61,13 @@ struct NavAgentComponent {
 };
 
 // What the game's world is to the units it moves: where the grid is, its walls, the maps of the larger size classes and the flow fields. Values
-// and pointers the game owns. A null grid means no walls; null classes mean every unit is a point to the walls; null flows mean FlowTo is refused.
+// and pointers the game owns. A null grid means no walls; null classes mean every unit is a point to the walls; with null flows (or no grid) a
+// FlowTo unit gives up.
 struct NavAgentWorld {
     NavBounds bounds{};
     const NavGrid* grid{nullptr};
     NavClearance* classes{nullptr};
+    FlowFieldCache* flows{nullptr};   // the game calls its Step after Update, once a tick
 };
 
 namespace NavAgentSystem {
@@ -72,6 +77,11 @@ namespace NavAgentSystem {
 
 // Straight there, braking to a stop on it (a direct seek: walls are slid along, not gone round; give a path or a field to go round them).
 bool MoveTo(entt::registry& registry, entt::entity entity, const glm::vec3& point);
+// Along a list of places, braking to a stop on the last (NavSystem::FindRoute's waypoints are one). False for an empty list too.
+bool FollowPath(entt::registry& registry, entt::entity entity, std::span<const glm::vec3> waypoints);
+// Down a flow field to the point, the field of the whole crowd that is sent there (NavAgentWorld::flows, one request a tick for a goal cell and
+// size class). A goal inside a wall goes to the nearest open cell. The unit waits while its field is being built.
+bool FlowTo(entt::registry& registry, entt::entity entity, const glm::vec3& point);
 // No goal any more: the unit brakes to a stop.
 bool Stop(entt::registry& registry, entt::entity entity);
 

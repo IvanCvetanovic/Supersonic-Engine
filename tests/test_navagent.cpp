@@ -11,9 +11,11 @@
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/FlowFieldCache.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/NavClearance.hpp"
 #include "core/NavGrid.hpp"
+#include "core/NavSystem.hpp"
 #include "core/Input.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/RandomService.hpp"
@@ -714,6 +716,30 @@ static void testAUnitStandsOnTheTerrain() {
     }
 }
 
+static void testTheHighestTerrainUnderAUnitWins() {
+    entt::registry registry;
+    const auto terrainAt = [&registry](float y) {
+        const entt::entity e = registry.create();
+        registry.emplace<TransformComponent>(e).position = {16.0f, y, 16.0f};
+        auto& terrain = registry.emplace<HeightfieldColliderComponent>(e);
+        terrain.width = 32;
+        terrain.depth = 32;
+        terrain.heightScale = 0.5f;
+        return e;
+    };
+    const entt::entity low = terrainAt(0.0f);
+    const entt::entity high = terrainAt(3.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    float out = 0.0f;
+    CHECK(NavAgentSystem::GroundHeight(registry, 16.0f, 16.0f, out));
+    CHECK_MSG(out >= 2.0f, "the upper of two, " + std::to_string(out));
+    Activation::SetActive(registry, high, false);
+    CHECK(NavAgentSystem::GroundHeight(registry, 16.0f, 16.0f, out));
+    CHECK_MSG(out <= 1.0f, "the control: with the upper switched off, the lower, " + std::to_string(out));
+    Activation::SetActive(registry, low, false);
+    CHECK(!NavAgentSystem::GroundHeight(registry, 16.0f, 16.0f, out));
+}
+
 static void testAUnitOnTheXYPlane() {
     entt::registry registry;
     const entt::entity unit = makeUnit(registry, "Unit", {1.0f, 1.0f, 5.0f});
@@ -727,6 +753,251 @@ static void testAUnitOnTheXYPlane() {
     CHECK_NEAR(positionOf(registry, unit).z, 5.0f);
     CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.z, kHalfPi);
     CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.y, 0.0f);
+}
+
+// ---- paths, flow fields, crowds, stuck ------------------------------------------------------------------------------------------------
+
+// Column 5 a wall from row 0 to 8, row 9 open, on a 12 x 10 field.
+void gateWall(Field& field) {
+    for (uint32_t y = 0; y < 9; ++y) field.wall(5, y);
+}
+
+static void testAUnitFollowsAPathRoundAWall() {
+    Field field(12, 10);
+    gateWall(field);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+    const glm::vec3 goal(8.5f, 0, 2.5f);
+    const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, unit), goal);
+    CHECK(route.found && route.waypoints.size() >= 3);
+    CHECK(NavAgentSystem::FollowPath(registry, unit, route.waypoints));
+    CHECK(stateOf(registry, unit).goal == NavAgentComponent::Goal::Path);
+    CHECK(stateOf(registry, unit).target == route.waypoints.back());
+    uint32_t cursor = 0;
+    bool forwards = true;
+    float highest = 0.0f;
+    int inWall = 0;
+    for (int tick = 0; tick < 400; ++tick) {
+        inWall += field.run(registry, unit, 1);
+        forwards = forwards && stateOf(registry, unit).cursor >= cursor;
+        cursor = stateOf(registry, unit).cursor;
+        highest = std::max(highest, positionOf(registry, unit).z);
+    }
+    CHECK_EQ(inWall, 0);
+    CHECK(forwards);
+    CHECK_MSG(highest > 8.5f, "round by the gap at the top");
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+    CHECK(glm::distance(positionOf(registry, unit), goal) <= 0.25f);
+
+    // The control: sent straight there, it ends against the wall.
+    entt::registry straight;
+    const entt::entity blind = makeUnit(straight, "Unit", {2.5f, 0, 2.5f});
+    CHECK(NavAgentSystem::MoveTo(straight, blind, goal));
+    for (int tick = 0; tick < 400; ++tick) field.run(straight, blind, 1);
+    CHECK(positionOf(straight, blind).x < 5.0f);
+
+    CHECK(!NavAgentSystem::FollowPath(registry, unit, {}));
+    const std::vector<glm::vec3> bad{{1, 0, 1}, {kNan, 0, 1}};
+    CHECK(!NavAgentSystem::FollowPath(registry, unit, bad));
+    CHECK(!NavAgentSystem::FlowTo(registry, unit, {kInf, 0, 1}));
+}
+
+static void testAUnitDoesNotWalkBackToAWaypointItHasPassed() {
+    // A route's first waypoint is the middle of the unit's own cell, which it may already be past: it goes on, never back.
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.2f, 0, 0.5f});
+    const std::vector<glm::vec3> path{{0.5f, 0, 0.5f}, {8.5f, 0, 0.5f}};
+    CHECK(NavAgentSystem::FollowPath(registry, unit, path));
+    float lowest = 1.2f;
+    for (int tick = 0; tick < 60; ++tick) {
+        NavAgentSystem::Update(registry, kOpen, kTick);
+        lowest = std::min(lowest, positionOf(registry, unit).x);
+    }
+    CHECK_NEAR(lowest, 1.2f);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+}
+
+static void testAUnitFollowsAFlowField() {
+    Field field(12, 10);
+    gateWall(field);
+    FlowFieldCache cache;
+    field.world.flows = &cache;
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+    CHECK(NavAgentSystem::FlowTo(registry, unit, {8.5f, 0, 2.5f}));
+    CHECK(stateOf(registry, unit).goal == NavAgentComponent::Goal::Flow);
+    // The field is not built: the unit waits, far past the stuck window, and does not give up.
+    for (int tick = 0; tick < 100; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+    CHECK(positionOf(registry, unit) == glm::vec3(2.5f, 0, 2.5f));
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Moving);
+    int inWall = 0;
+    for (int tick = 0; tick < 400; ++tick) {
+        inWall += field.run(registry, unit, 1);
+        cache.Step(10000);
+    }
+    CHECK_EQ(inWall, 0);
+    CHECK_EQ(cache.Size(), size_t(1));
+    CHECK_EQ(cache.Begun(), uint64_t(1));
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+    CHECK(glm::distance(positionOf(registry, unit), glm::vec3(8.5f, 0, 2.5f)) <= 0.25f);
+
+    // A goal inside a wall: the nearest open cell.
+    CHECK(NavAgentSystem::FlowTo(registry, unit, {5.5f, 0, 4.5f}));
+    for (int tick = 0; tick < 400; ++tick) {
+        field.run(registry, unit, 1);
+        cache.Step(10000);
+    }
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+    CHECK(glm::distance(positionOf(registry, unit), glm::vec3(5.5f, 0, 4.5f)) < 1.75f);
+    CHECK(!field.blockedAt(positionOf(registry, unit), field.grid.CostMap()));
+
+    // A goal nothing reaches: a gives up once its field is current; with no cache at all it gives up at once.
+    for (uint32_t x = 8; x < 11; ++x) {
+        field.wall(x, 0);
+        field.wall(x, 2);
+    }
+    field.wall(8, 1);
+    field.wall(10, 1);
+    CHECK(NavAgentSystem::FlowTo(registry, unit, {9.5f, 0, 1.5f}));
+    for (int tick = 0; tick < 5; ++tick) {
+        field.run(registry, unit, 1);
+        cache.Step(10000);
+    }
+    field.run(registry, unit, 1);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
+    field.world.flows = nullptr;
+    CHECK(NavAgentSystem::FlowTo(registry, unit, {8.5f, 0, 5.5f}));
+    field.run(registry, unit, 1);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
+}
+
+static void testAUnitWaitsForTheNewFieldBeforeItGivesUp() {
+    // A field built while the goal was walled off is still the cache's answer after the wall is gone, marked not current: it must not be believed.
+    Field field(9, 3);
+    for (uint32_t y = 0; y < 3; ++y) field.wall(4, y);
+    FlowFieldCache cache;
+    field.world.flows = &cache;
+    (void)cache.Request(field.grid.CostMap(), {{7, 1}}, 0, 0);
+    cache.Step(10000);
+    for (uint32_t y = 0; y < 3; ++y) field.grid.SetCost(4, y, NavGrid::kNormal);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f});
+    CHECK(NavAgentSystem::FlowTo(registry, unit, {7.5f, 0, 1.5f}));
+    field.run(registry, unit, 1);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Moving);
+    CHECK(positionOf(registry, unit) == glm::vec3(1.5f, 0, 1.5f));
+    for (int tick = 0; tick < 100; ++tick) {
+        cache.Step(10000);
+        field.run(registry, unit, 1);
+    }
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+}
+
+// 200 units on a 40 x 40 open field, all sent to one point. Returns the furthest a unit ends from it.
+float crowdAtOnePoint(bool group, int& arrived, int& still) {
+    Field field(40, 40);
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 200; ++i) {
+        const glm::vec3 at(5.5f + static_cast<float>(i % 20) * 1.5f, 0.0f, 3.5f + static_cast<float>(i / 20) * 1.5f);
+        const entt::entity unit = makeUnit(registry, "Unit " + std::to_string(i), at);
+        registry.get<NavAgentComponent>(unit).groupArrival = group;
+        units.push_back(unit);
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {20.0f, 0.0f, 30.0f}));
+    }
+    for (int tick = 0; tick < 500; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+    float furthest = 0.0f;
+    arrived = 0;
+    still = 0;
+    for (const entt::entity unit : units) {
+        if (stateOf(registry, unit).status == NavAgentComponent::Status::Arrived) ++arrived;
+        if (glm::length(stateOf(registry, unit).velocity) < 1e-6f) ++still;
+        furthest = std::max(furthest, glm::distance(positionOf(registry, unit), glm::vec3(20.0f, 0.0f, 30.0f)));
+    }
+    return furthest;
+}
+
+static void testACrowdArrivesAtOnePoint() {
+    int arrived = 0;
+    int still = 0;
+    const float disc = crowdAtOnePoint(true, arrived, still);
+    CHECK_EQ(arrived, 200);
+    CHECK_EQ(still, 200);
+    const float most = 0.25f + 1.2f * 0.4f * std::sqrt(199.0f);
+    CHECK_MSG(disc <= most && disc > 2.0f, "the disc is " + std::to_string(disc) + " across, at most " + std::to_string(most));
+    const float point = crowdAtOnePoint(false, arrived, still);
+    CHECK_EQ(arrived, 200);
+    CHECK_MSG(point <= 0.25f, "the control: with no group rule they all finish at the point, " + std::to_string(point));
+}
+
+static void testAGroupDoesNotArriveThroughAWall() {
+    Field field(12, 6);
+    for (uint32_t y = 0; y < 6; ++y) field.wall(5, y);
+    entt::registry registry;
+    const glm::vec3 goal(6.5f, 0, 2.5f);
+    for (int i = 0; i < 20; ++i) {
+        const entt::entity unit = makeUnit(registry, "Unit " + std::to_string(i), {6.5f + 0.2f * static_cast<float>(i % 5), 0, 2.5f + 0.2f * static_cast<float>(i / 5)});
+        CHECK(NavAgentSystem::MoveTo(registry, unit, goal));
+    }
+    for (int tick = 0; tick < 100; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+    const entt::entity across = makeUnit(registry, "Across", {4.5f, 0, 2.5f});
+    CHECK(NavAgentSystem::MoveTo(registry, across, goal));
+    for (int tick = 0; tick < 100; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+    CHECK(stateOf(registry, across).status == NavAgentComponent::Status::Stuck);
+    CHECK(positionOf(registry, across).x < 5.0f);
+}
+
+static void testAStuckUnitGivesUp() {
+    for (const float patience : {1.5f, 0.0f}) {
+        Field field(5, 5);
+        for (uint32_t y = 0; y < 5; ++y) field.wall(2, y);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {0.5f, 0, 2.5f});
+        registry.get<NavAgentComponent>(unit).stuckSeconds = patience;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {4.5f, 0, 2.5f}));
+        for (int tick = 0; tick < 25; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+        CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Moving);
+        for (int tick = 0; tick < 200; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+        if (patience > 0.0f) {
+            CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
+            CHECK(stateOf(registry, unit).velocity == glm::vec2(0.0f));
+        } else {
+            CHECK_MSG(stateOf(registry, unit).status == NavAgentComponent::Status::Moving, "the control: with no stuck rule it pushes for ever");
+        }
+    }
+}
+
+static void testAStuckPathUnitAsksForAnotherRoute() {
+    for (const bool retries : {true, false}) {
+        Field field(12, 5);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 2.5f});
+        if (!retries) registry.get<NavAgentComponent>(unit).stuckSeconds = 0.0f;
+        const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, unit), {10.5f, 0, 2.5f});
+        CHECK(NavAgentSystem::FollowPath(registry, unit, route.waypoints));
+        // A building dropped across the way, with a gap at the bottom row.
+        for (uint32_t y = 1; y < 5; ++y) field.wall(5, y);
+        CHECK_EQ(field.run(registry, unit, 400), 0);
+        if (retries) {
+            CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+            CHECK_EQ(stateOf(registry, unit).repaths, 1u);
+            CHECK(glm::distance(positionOf(registry, unit), glm::vec3(10.5f, 0, 2.5f)) <= 0.25f);
+        } else {
+            CHECK_MSG(positionOf(registry, unit).x < 5.0f, "the control: no rule, no new route");
+        }
+    }
+    // A unit that cannot move at all asks twice and then gives up.
+    Field field(12, 5);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 2.5f});
+    registry.get<NavAgentComponent>(unit).maxSpeed = 0.0f;
+    const std::vector<glm::vec3> path{{10.5f, 0, 2.5f}};
+    CHECK(NavAgentSystem::FollowPath(registry, unit, path));
+    field.run(registry, unit, 61);
+    CHECK_EQ(stateOf(registry, unit).repaths, 2u);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Moving);
+    field.run(registry, unit, 30);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
 }
 
 void runTests() {
@@ -749,7 +1020,16 @@ void runTests() {
     testAUnitInAWallMayLeaveItAndNoUnitLeavesTheGrid();
     testALargerSizeClassKeepsOffTheWalls();
     testAUnitStandsOnTheTerrain();
+    testTheHighestTerrainUnderAUnitWins();
     testAUnitOnTheXYPlane();
+    testAUnitFollowsAPathRoundAWall();
+    testAUnitDoesNotWalkBackToAWaypointItHasPassed();
+    testAUnitFollowsAFlowField();
+    testAUnitWaitsForTheNewFieldBeforeItGivesUp();
+    testACrowdArrivesAtOnePoint();
+    testAGroupDoesNotArriveThroughAWall();
+    testAStuckUnitGivesUp();
+    testAStuckPathUnitAsksForAnotherRoute();
 }
 
 TEST_MAIN("test_navagent", 1)
