@@ -26,9 +26,12 @@
 
 #include <entt/entt.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -430,11 +433,405 @@ void testOneWorldHasOneBreakdown() {
     for (size_t i = 0; i < a.entities.size(); ++i) CHECK_EQ(a.entities[i].key, static_cast<uint64_t>(i + 1));
 }
 
+// ---- what differs, by name ----------------------------------------------------------------------------
+
+// A number a contributor reads, for "one byte of a contributor's state".
+struct Knob {
+    uint8_t value{1};
+};
+
+void registerKnob() {
+    CHECK(StateHash::RegisterContributor("hs17.knob", [](const entt::registry& registry, StateHash::Mixer& out) {
+        const Knob* knob = registry.ctx().find<const Knob>();
+        const uint8_t value = knob != nullptr ? knob->value : 1;
+        out.Named("knob").Bytes(&value, 1);
+    }));
+}
+
+// One change to the world and the whole of what it must be called: the entity (by its name) or the world's term or contributor, and
+// every field that differs.
+struct Mutation {
+    std::string owner;              // an entity's name, or the term's or contributor's
+    std::vector<std::string> paths; // every differing field, in any order
+    std::function<void(World&)> change;
+};
+
+std::vector<EventQueue::Event>& pendingOf(World& world) {
+    // Pending hands out the queue's own list; this world's registry is not const, so writing through it is defined.
+    return const_cast<std::vector<EventQueue::Event>&>(EventQueue::Pending(world.registry));
+}
+
+std::vector<Mutation> mutations() {
+    std::vector<Mutation> table;
+    const auto add = [&](const std::string& owner, std::vector<std::string> paths, std::function<void(World&)> change) {
+        table.push_back(Mutation{owner, std::move(paths), std::move(change)});
+    };
+    const auto xyz = [&](const std::string& owner, const std::string& path, std::function<glm::vec3&(World&)> get) {
+        for (int axis = 0; axis < 3; ++axis) {
+            add(owner, {path + "." + "xyz"[axis]}, [get, axis](World& world) { get(world)[axis] += 1.0f; });
+        }
+    };
+    const auto xy = [&](const std::string& owner, const std::string& path, std::function<glm::vec2&(World&)> get) {
+        for (int axis = 0; axis < 2; ++axis) {
+            add(owner, {path + "." + "xy"[axis]}, [get, axis](World& world) { get(world)[axis] += 1.0f; });
+        }
+    };
+
+    // Transform and body.
+    xyz("Crate", "Transform.position", [](World& w) -> glm::vec3& { return w.registry.get<TransformComponent>(w.crate).position; });
+    xyz("Crate", "Transform.rotation", [](World& w) -> glm::vec3& { return w.registry.get<TransformComponent>(w.crate).rotation; });
+    xyz("Crate", "Transform.scale", [](World& w) -> glm::vec3& { return w.registry.get<TransformComponent>(w.crate).scale; });
+    const auto body = [](World& w) -> RigidBodyComponent& { return w.registry.get<RigidBodyComponent>(w.crate); };
+    xyz("Crate", "RigidBody.velocity", [body](World& w) -> glm::vec3& { return body(w).velocity; });
+    xyz("Crate", "RigidBody.angularVelocity", [body](World& w) -> glm::vec3& { return body(w).angularVelocity; });
+    add("Crate", {"RigidBody.mass"}, [body](World& w) { body(w).mass += 1.0f; });
+    add("Crate", {"RigidBody.isSleeping"}, [body](World& w) { body(w).isSleeping = true; });
+    add("Crate", {"RigidBody.sleepTimer"}, [body](World& w) { body(w).sleepTimer += 1.0f; });
+    add("Crate", {"RigidBody.gravityScale"}, [body](World& w) { body(w).gravityScale = 0.25f; });
+    add("Crate", {"RigidBody.maxLinearSpeed"}, [body](World& w) { body(w).maxLinearSpeed = 1.0f; });
+    add("Crate", {"RigidBody.maxFallSpeed"}, [body](World& w) { body(w).maxFallSpeed = 1.0f; });
+    add("Crate", {"Groups[0].name"}, [](World& w) { w.registry.get<GroupsComponent>(w.crate).names = {"lopse", "props"}; });
+    add("Crate", {"Groups[0].length", "Groups[0].name"}, [](World& w) { w.registry.get<GroupsComponent>(w.crate).names = {"loosely", "props"}; });
+    add("Crate", {"Groups[1].name"}, [](World& w) { w.registry.get<GroupsComponent>(w.crate).names = {"loose", "propz"}; });
+    add("Crate", {"Groups[1].length", "Groups[1].name"}, [](World& w) { w.registry.get<GroupsComponent>(w.crate).names = {"loose", "propss"}; });
+    add("Crate", {"Groups.count", "Groups[2].length", "Groups[2].name"}, [](World& w) { w.registry.get<GroupsComponent>(w.crate).names.push_back("zz"); });
+
+    // Character controller.
+    const auto character = [](World& w) -> CharacterControllerComponent::State& { return w.registry.get<CharacterControllerComponent>(w.hero).state; };
+    add("Hero", {"CharacterController.grounded"}, [character](World& w) { character(w).grounded = false; });
+    add("Hero", {"CharacterController.onWall"}, [character](World& w) { character(w).onWall = true; });
+    add("Hero", {"CharacterController.onCeiling"}, [character](World& w) { character(w).onCeiling = false; });
+    xyz("Hero", "CharacterController.floorNormal", [character](World& w) -> glm::vec3& { return character(w).floorNormal; });
+    xyz("Hero", "CharacterController.wallNormal", [character](World& w) -> glm::vec3& { return character(w).wallNormal; });
+    xyz("Hero", "CharacterController.floorVelocity", [character](World& w) -> glm::vec3& { return character(w).floorVelocity; });
+    xyz("Hero", "CharacterController.floorLocalPoint", [character](World& w) -> glm::vec3& { return character(w).floorLocalPoint; });
+    xyz("Hero", "CharacterController.floorPosition", [character](World& w) -> glm::vec3& { return character(w).floorPosition; });
+    xyz("Hero", "CharacterController.floorRotation", [character](World& w) -> glm::vec3& { return character(w).floorRotation; });
+    xyz("Hero", "CharacterController.floorScale", [character](World& w) -> glm::vec3& { return character(w).floorScale; });
+    xyz("Hero", "CharacterController.lastPosition", [character](World& w) -> glm::vec3& { return character(w).lastPosition; });
+    add("Hero", {"CharacterController.floor"}, [character](World& w) { character(w).floorEntity = w.crate; });
+    add("Hero", {"CharacterController.ticksSinceGrounded"}, [character](World& w) { character(w).ticksSinceGrounded += 1; });
+
+    // Projectile.
+    const auto bullet = [](World& w) -> ProjectileComponent& { return w.registry.get<ProjectileComponent>(w.bullet); };
+    xyz("Bullet", "Projectile.velocity", [bullet](World& w) -> glm::vec3& { return bullet(w).velocity; });
+    add("Bullet", {"Projectile.ticksAlive"}, [bullet](World& w) { bullet(w).ticksAlive += 1; });
+    add("Bullet", {"Projectile.pierced"}, [bullet](World& w) { bullet(w).pierced += 1; });
+    add("Bullet", {"Projectile.bounced"}, [bullet](World& w) { bullet(w).bounced += 1; });
+    add("Bullet", {"Projectile.stopped"}, [bullet](World& w) { bullet(w).stopped = true; });
+    add("Bullet", {"Projectile.passed[0].entity"}, [bullet](World& w) { bullet(w).passed[0].entity = w.hero; });
+    add("Bullet", {"Projectile.passed[0].part"}, [bullet](World& w) { bullet(w).passed[0].part = 3; });
+    add("Bullet", {"Projectile.passedCount", "Projectile.passed[1].entity", "Projectile.passed[1].part"},
+        [bullet](World& w) { bullet(w).passed.push_back({w.hero, 1u}); });
+
+    // Moving platform.
+    add("Lift", {"MovingPlatform.segment"}, [](World& w) { w.registry.get<MovingPlatformComponent>(w.lift).segment += 1; });
+    add("Lift", {"MovingPlatform.along"}, [](World& w) { w.registry.get<MovingPlatformComponent>(w.lift).along += 1.0f; });
+    add("Lift", {"MovingPlatform.pauseLeft"}, [](World& w) { w.registry.get<MovingPlatformComponent>(w.lift).pauseLeft += 1; });
+
+    // Camera rig.
+    const auto rig = [](World& w) -> CameraFollowComponent& { return w.registry.get<CameraFollowComponent>(w.camera); };
+    add("Camera", {"CameraFollow.flags"}, [rig](World& w) { rig(w).zoomInitialised = true; });
+    xy("Camera", "CameraFollow.position", [rig](World& w) -> glm::vec2& { return rig(w).position; });
+    xy("Camera", "CameraFollow.velocity", [rig](World& w) -> glm::vec2& { return rig(w).velocity; });
+    xy("Camera", "CameraFollow.lookAheadValue", [rig](World& w) -> glm::vec2& { return rig(w).lookAheadValue; });
+    xy("Camera", "CameraFollow.lastTarget", [rig](World& w) -> glm::vec2& { return rig(w).lastTarget; });
+    add("Camera", {"CameraFollow.zoom"}, [rig](World& w) { rig(w).zoom += 1.0f; });
+    add("Camera", {"CameraFollow.zoomVelocity"}, [rig](World& w) { rig(w).zoomVelocity += 1.0f; });
+    add("Camera", {"CameraFollow.trauma"}, [rig](World& w) { rig(w).trauma = 0.5f; });
+    add("Camera", {"CameraFollow.target"}, [rig](World& w) { rig(w).target.id = EntityIds::Of(w.registry, w.crate); });
+    add("Camera", {"CameraFollow.zoomTarget"}, [rig](World& w) { rig(w).zoomTarget += 1.0f; });
+
+    // Script state, the flipbook and the tweens.
+    const auto script = [](World& w) -> ScriptComponent& { return w.registry.get<ScriptComponent>(w.scripted); };
+    add("Timer", {"Script.state[0:cooldown].value"}, [script](World& w) { script(w).state[0].second += 1.0f; });
+    add("Timer", {"Script.state[0:cooldown].name", "Script.state[0:cooldown].value", "Script.state[0:cooldowN].name", "Script.state[0:cooldowN].value"},
+        [script](World& w) { script(w).state[0].first = "cooldowN"; });
+    add("Timer", {"Script.state[1:phase].value"}, [script](World& w) { script(w).state[1].second += 1.0f; });
+    add("Timer", {"Script.state[1:phase].name", "Script.state[1:phase].value", "Script.state[1:fase].name", "Script.state[1:fase].value"},
+        [script](World& w) { script(w).state[1].first = "fase"; });
+    add("Timer", {"Script.elapsed"}, [script](World& w) { script(w).elapsed += 1.0f; });
+    add("Timer", {"Script.clockOrigin"}, [script](World& w) { script(w).clockOrigin += 1.0f; });
+    add("Timer", {"Script.clockStarted"}, [script](World& w) { script(w).clockStarted = false; });
+    add("Timer", {"SpriteAnimation.frame"}, [](World& w) { w.registry.get<SpriteAnimationComponent>(w.scripted).frame += 1; });
+    add("Timer", {"SpriteAnimation.elapsed"}, [](World& w) { w.registry.get<SpriteAnimationComponent>(w.scripted).elapsed += 1.0f; });
+    add("Timer", {"SpriteAnimation.playing"}, [](World& w) { w.registry.get<SpriteAnimationComponent>(w.scripted).playing = false; });
+    const auto tweens = [](World& w) -> TweenComponent& { return w.registry.get<TweenComponent>(w.scripted); };
+    add("Timer", {"Tween.nextId"}, [tweens](World& w) { tweens(w).nextId += 1; });
+    add("Timer", {"Tween[0].id"}, [tweens](World& w) { tweens(w).tweens[0].id += 1; });
+    add("Timer", {"Tween[0].target"}, [tweens](World& w) { tweens(w).tweens[0].target = TweenTarget::Position; });
+    add("Timer", {"Tween[0].loop"}, [tweens](World& w) { tweens(w).tweens[0].loop = TweenLoop::Once; });
+    add("Timer", {"Tween[0].finished"}, [tweens](World& w) { tweens(w).tweens[0].finished = true; });
+    add("Timer", {"Tween[0].easing"}, [tweens](World& w) { tweens(w).tweens[0].easing += 1; });
+    for (int k = 0; k < 4; ++k) {
+        const std::string at = "[" + std::to_string(k) + "]";
+        add("Timer", {"Tween[0].from" + at}, [tweens, k](World& w) { tweens(w).tweens[0].from[k] += 1.0f; });
+        add("Timer", {"Tween[0].to" + at}, [tweens, k](World& w) { tweens(w).tweens[0].to[k] += 1.0f; });
+    }
+    add("Timer", {"Tween[0].duration"}, [tweens](World& w) { tweens(w).tweens[0].duration += 1.0f; });
+    add("Timer", {"Tween[0].elapsed"}, [tweens](World& w) { tweens(w).tweens[0].elapsed += 1.0f; });
+    add("Timer", {"Tween[0].name"}, [tweens](World& w) { tweens(w).tweens[0].name = "alphb"; });
+    add("Timer", {"Tween[0].nameBytes", "Tween[0].name"}, [tweens](World& w) { tweens(w).tweens[0].name = "alphas"; });
+    add("Timer", {"Tween.count"}, [tweens](World& w) { tweens(w).tweens.push_back(tweens(w).tweens[0]); }); // and the second tween's fields, listed below
+
+    // The tile map and the things on the entity with no id.
+    const auto tiles = [](World& w) -> TilemapComponent& { return w.registry.get<TilemapComponent>(w.map); };
+    add("Map", {"Tilemap.cells[0..31]"}, [tiles](World& w) { tiles(w).cells[5] += 1; });
+    add("Map", {"Tilemap.cells[32..49]"}, [tiles](World& w) { tiles(w).cells[37] += 1; });
+    add("Map", {"Tilemap.width", "Tilemap.height"}, [tiles](World& w) {
+        tiles(w).width = 5; // the same fifty cells, laid out the other way
+        tiles(w).height = 10;
+    });
+    add("Map", {"SceneMember.scene"}, [](World& w) { w.registry.get<SceneMember>(w.map).id = 3; });
+    add("Ground", {"Heightmap.contentHash"}, [](World& w) { w.registry.get<HeightfieldColliderComponent>(w.terrain).sourcePath = "tests/fixtures/heightmap/steps8.png"; });
+    add("Ground", {"Heightmap.read", "Heightmap.contentHash"},
+        [](World& w) { w.registry.get<HeightfieldColliderComponent>(w.terrain).sourcePath = "tests/fixtures/heightmap/not_there.png"; });
+
+    // The world's own terms.
+    add("ids", {"ids.next"}, [](World& w) { CHECK(EntityIds::Reserve(w.registry) != EntityIds::kNone); });
+    const auto physics = [](World& w) -> PhysicsSettings& { return w.registry.ctx().get<PhysicsSettings>(); };
+    for (int axis = 0; axis < 3; ++axis) {
+        add("physics", {std::string("physics.gravity.") + "xyz"[axis]}, [physics, axis](World& w) { physics(w).gravity[axis] += 1.0f; });
+    }
+    add("physics", {"physics.hasGroundPlane"}, [physics](World& w) { physics(w).hasGroundPlane = false; });
+    add("physics", {"physics.groundPlaneY"}, [physics](World& w) { physics(w).groundPlaneY += 1.0f; });
+    add("physics", {"physics.switches"}, [physics](World& w) { physics(w).sortedContactExits = true; });
+    const auto solver = [&](const std::string& field, std::function<void(SolverSettings&)> change) {
+        add("physics", {"physics.solver." + field}, [physics, change](World& w) { change(physics(w).solver); });
+    };
+    solver("velocityIterations", [](SolverSettings& s) { s.velocityIterations += 1; });
+    solver("jointIterations", [](SolverSettings& s) { s.jointIterations += 1; });
+    solver("slop", [](SolverSettings& s) { s.slop *= 2.0f; });
+    solver("correction", [](SolverSettings& s) { s.correction *= 0.5f; });
+    solver("restVelocity", [](SolverSettings& s) { s.restVelocity *= 2.0f; });
+    solver("bounceBurial", [](SolverSettings& s) { s.bounceBurial *= 2.0f; });
+    solver("sleepLinearVelocity", [](SolverSettings& s) { s.sleepLinearVelocity *= 2.0f; });
+    solver("sleepAngularVelocity", [](SolverSettings& s) { s.sleepAngularVelocity *= 2.0f; });
+    solver("sleepTime", [](SolverSettings& s) { s.sleepTime *= 2.0f; });
+    solver("sleepWakeDistance", [](SolverSettings& s) { s.sleepWakeDistance *= 2.0f; });
+    solver("defaultFriction", [](SolverSettings& s) { s.defaultFriction *= 0.5f; });
+    solver("defaultRestitution", [](SolverSettings& s) { s.defaultRestitution = 0.5f; });
+    solver("stepHz", [](SolverSettings& s) { s.stepHz *= 2.0f; });
+
+    add("exceptions", {"exceptions.pairTotal", "exceptions.pair[0]"}, [](World& w) {
+        w.registry.ctx().get<CollisionExceptions>().pairs[0] = CollisionExceptions::KeyFor(w.crate, w.lift);
+    });
+    add("hold", {"hold.worldHeld"}, [](World& w) { w.registry.ctx().get<TimeControl>().worldHeld = false; });
+    add("hold", {"hold.holdTicksRemaining"}, [](World& w) { w.registry.ctx().get<TimeControl>().holdTicksRemaining += 1; });
+    add("hold", {"hold.heldTicks"}, [](World& w) { w.registry.ctx().get<SimulationClock>().heldTicks += 1; });
+    add("events", {"events.total", "events[0].value[0]"}, [](World& w) { pendingOf(w)[0].value[0] += 1.0f; });
+    add("events", {"events.total", "events[0].name"}, [](World& w) { pendingOf(w)[0].name = 16; });
+    add("events", {"events.total", "events[1].kind"}, [](World& w) { pendingOf(w)[1].kind += 1; });
+    add("events", {"events.total", "events[0].source"}, [](World& w) { pendingOf(w)[0].source += 100; });
+    add("events", {"events.total", "events[0].target"}, [](World& w) { pendingOf(w)[0].target += 100; });
+    add("events", {"events.total", "events.count", "events[2].name", "events[2].kind", "events[2].source", "events[2].target",
+                   "events[2].value[0]", "events[2].value[1]", "events[2].value[2]", "events[2].value[3]"},
+        [](World& w) {
+            EventQueue::Event third;
+            third.name = 99;
+            pendingOf(w).push_back(third);
+        });
+    const std::string wander = "random.stream[" + std::to_string(RandomService::StreamKey("wander", 3)) + "].state";
+    add("random", {"random", wander, "random.streamSum"}, [](World& w) { RandomService::Get(w.registry).Stream("wander", 3).NextU64(); });
+    add("audio", {"audio", "audio.sound[1].volume", "audio.soundSum"}, [](World& w) { AudioLedger::For(w.registry).Entries()[0].volume = 0.25f; });
+    add("globals", {"globals", "globals.number[score].value", "globals.numberSum"},
+        [](World& w) { w.registry.ctx().get<GlobalState>().SetFloat("score", 31.0f); });
+    add("globals", {"globals", "globals.string[mode].value", "globals.stringSum"},
+        [](World& w) { w.registry.ctx().get<GlobalState>().SetString("mode", "easy"); });
+    add("scenes", {"scenes", "scenes.entities[0]"}, [](World& w) { w.registry.ctx().get<LoadedScenes>().scenes[0].entities = 2; });
+    add("scenes", {"scenes", "scenes.id[0]"}, [](World& w) { w.registry.ctx().get<LoadedScenes>().scenes[0].id = 5; });
+
+    // A contributor's one byte.
+    add("hs17.knob", {"knob"}, [](World& w) { w.registry.ctx().insert_or_assign(Knob{2}); });
+    return table;
+}
+
+// The fields of the second tween a push adds: every one of the first's, under [1].
+std::vector<std::string> secondTweenPaths(const StateHash::EntityState& timer) {
+    std::vector<std::string> paths;
+    for (const StateHash::Field& field : timer.fields) {
+        if (field.path.rfind("Tween[0].", 0) == 0) paths.push_back("Tween[1]." + field.path.substr(9));
+    }
+    return paths;
+}
+
+std::string joined(std::vector<std::string> names) {
+    std::sort(names.begin(), names.end());
+    std::string all;
+    for (const std::string& name : names) all += name + " ";
+    return all;
+}
+
+void testEachChangeIsNamed() {
+    StateHash::ClearContributors();
+    registerContributors();
+    registerKnob();
+    World original;
+    buildWorld(original);
+    const StateHash::StateBreakdown before = StateHash::Breakdown(original.registry);
+    CHECK_MSG(!StateHash::FirstDivergence(before, before), "a breakdown does not differ from itself");
+    CHECK(StateHash::DescribeDivergence(before, before).empty());
+
+    const std::vector<Mutation> table = mutations();
+    int named = 0;
+    for (const Mutation& mutation : table) {
+        World world;
+        buildWorld(world);
+        CHECK_MSG(StateHash::Compute(world.registry) == before.total, "the same world twice");
+        mutation.change(world);
+        const std::string label = mutation.owner + " " + joined(mutation.paths);
+        CHECK_MSG(StateHash::Compute(world.registry) != before.total, label + ": the hash moves");
+
+        const StateHash::StateBreakdown after = StateHash::Breakdown(world.registry);
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, after);
+        std::vector<std::string> expected = mutation.paths;
+        if (mutation.paths == std::vector<std::string>{"Tween.count"}) {
+            const StateHash::EntityState* timer = entityNamed(before, "Timer");
+            CHECK(timer != nullptr);
+            if (timer != nullptr) {
+                const std::vector<std::string> more = secondTweenPaths(*timer);
+                expected.insert(expected.end(), more.begin(), more.end());
+            }
+        }
+        std::vector<std::string> got;
+        for (const StateHash::FieldDifference& difference : found.fields) got.push_back(difference.path);
+        const std::string owner = found.kind == StateHash::Divergence::Kind::Entity ? found.name : found.term;
+        const bool exact = owner == mutation.owner && joined(got) == joined(expected) && found.onlyIn == 0 && found.moreEntities == 0 && found.otherTerms.empty();
+        CHECK_MSG(exact, label + ": named as \"" + owner + "\" " + joined(got) + "and " + std::to_string(found.moreEntities) + " more entities, "
+                             + joined(found.otherTerms) + "other terms");
+        const std::string words = StateHash::DescribeDivergence(before, after);
+        bool inWords = !words.empty() && words.find(mutation.owner) != std::string::npos;
+        for (const std::string& path : mutation.paths) inWords = inWords && words.find(path) != std::string::npos;
+        CHECK_MSG(inWords, label + ": the description says it: " + words);
+        ++named;
+    }
+    CHECK_EQ(named, static_cast<int>(table.size()));
+    StateHash::ClearContributors();
+}
+
+// THE COMPLETENESS of the table above: every field the big world folds is named by some mutation. A field added to the hash without
+// a mutation here is a red test. By path alone: the fold is the same code for every entity.
+std::set<std::string> unnamedFields(const StateHash::StateBreakdown& breakdown, const std::vector<Mutation>& table) {
+    std::set<std::string> covered;
+    for (const Mutation& mutation : table) covered.insert(mutation.paths.begin(), mutation.paths.end());
+    // Constants: a marker is the tag that opens a part, and these values never differ while the field exists.
+    const auto constant = [](const StateHash::Field& field) {
+        return field.type == StateHash::FieldType::Marker || field.path == "Inactive.value" || field.path == "Persist.value" || field.path == "physics.solver"
+               || field.path == "Tween[0].reserved";
+    };
+    std::set<std::string> missing;
+    const auto check = [&](const std::vector<StateHash::Field>& fields) {
+        for (const StateHash::Field& field : fields) {
+            // Lines that are not mixed (one event, one write of a service) explain a term: they are not the fold.
+            if (field.mixed && !constant(field) && covered.count(field.path) == 0) missing.insert(field.path);
+        }
+    };
+    for (const StateHash::EntityState& entity : breakdown.entities) check(entity.fields);
+    for (const StateHash::WorldTerm& term : breakdown.world) check(term.fields);
+    return missing;
+}
+
+void testTheTableCoversEveryField() {
+    StateHash::ClearContributors();
+    World world;
+    buildWorld(world);
+    const StateHash::StateBreakdown breakdown = StateHash::Breakdown(world.registry);
+    CHECK(!breakdown.entities.empty());
+    const std::vector<Mutation> table = mutations();
+    const std::set<std::string> missing = unnamedFields(breakdown, table);
+    std::string list;
+    for (const std::string& name : missing) list += name + ", ";
+    CHECK_MSG(missing.empty(), "no mutation names: " + list);
+
+    // The control: take one mutation out and the check must report its field.
+    std::vector<Mutation> less = table;
+    less.erase(less.begin()); // Transform.position.x of the crate
+    CHECK_MSG(unnamedFields(breakdown, less).count("Transform.position.x") == 1, "a field no mutation names is reported");
+}
+
+// An entity that is there on one side only is named, and so is a component put on one.
+void testWhatIsOnOneSideOnly() {
+    StateHash::ClearContributors();
+    World original;
+    buildWorld(original);
+    const StateHash::StateBreakdown before = StateHash::Breakdown(original.registry);
+
+    {
+        World world;
+        buildWorld(world);
+        const entt::entity extra = world.registry.create();
+        EntityIds::Assign(world.registry, extra);
+        addName(world.registry, extra, "Extra");
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, StateHash::Breakdown(world.registry));
+        CHECK(found.kind == StateHash::Divergence::Kind::Entity);
+        CHECK(found.name == "Extra");
+        CHECK_EQ(found.onlyIn, 2);
+        CHECK_MSG(std::find(found.otherTerms.begin(), found.otherTerms.end(), "ids") != found.otherTerms.end(), "and the next id moved with it");
+    }
+    {
+        World world;
+        buildWorld(world);
+        world.registry.destroy(world.joint); // an entity with no id and no hashed field of its own: only the count and the seed say it was there
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, StateHash::Breakdown(world.registry));
+        CHECK(found.kind == StateHash::Divergence::Kind::Entity);
+        CHECK_EQ(found.onlyIn, 1);
+        CHECK(!found.hasId);
+        CHECK_EQ(found.key, static_cast<uint64_t>(entt::to_entity(original.joint)));
+    }
+    {
+        World world;
+        buildWorld(world);
+        world.registry.emplace<InactiveComponent>(world.crate);
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, StateHash::Breakdown(world.registry));
+        CHECK(found.name == "Crate");
+        std::vector<std::string> got;
+        for (const StateHash::FieldDifference& difference : found.fields) got.push_back(difference.path);
+        CHECK(joined(got) == joined({"Inactive", "Inactive.value"}));
+        CHECK(!found.fields.empty() && found.fields.front().first == "(absent)");
+    }
+    {
+        // Two changes: the first in the canonical order is the headline and the other is counted.
+        World world;
+        buildWorld(world);
+        world.registry.get<TransformComponent>(world.crate).position.x += 1.0f;
+        world.registry.get<MovingPlatformComponent>(world.lift).segment += 1;
+        world.registry.ctx().get<PhysicsSettings>().gravity.y += 1.0f;
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, StateHash::Breakdown(world.registry));
+        CHECK(found.name == "Crate");
+        CHECK_EQ(found.moreEntities, size_t{1});
+        CHECK_EQ(found.otherTerms.size(), size_t{1});
+        const std::string words = StateHash::DescribeDivergence(before, StateHash::Breakdown(world.registry));
+        CHECK_MSG(words.find("1 more entit") != std::string::npos && words.find("physics") != std::string::npos, words);
+    }
+    {
+        // A value reads as what it is.
+        World world;
+        buildWorld(world);
+        world.registry.get<TransformComponent>(world.crate).position.x = 2.5f;
+        world.registry.get<TilemapComponent>(world.map).cells[37] = 9;
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, StateHash::Breakdown(world.registry));
+        CHECK_EQ(found.fields.size(), size_t{1});
+        if (found.fields.size() == 1) {
+            CHECK(found.fields[0].first == "1");
+            CHECK(found.fields[0].second == "2.5");
+        }
+        World tiles;
+        buildWorld(tiles);
+        tiles.registry.get<TilemapComponent>(tiles.map).cells[37] = 9;
+        const StateHash::Divergence cell = StateHash::FirstDivergence(before, StateHash::Breakdown(tiles.registry));
+        CHECK_EQ(cell.fields.size(), size_t{1});
+        if (cell.fields.size() == 1) CHECK_MSG(cell.fields[0].first.find("cell 37") == 0, "the tile is named: " + cell.fields[0].first);
+    }
+}
+
 void runTests() {
     testComputeIsWhatItWasBeforeTheBreakdown();
     testTheBreakdownAddsUpToCompute();
     testRandomWorldsAddUp();
     testOneWorldHasOneBreakdown();
+    testEachChangeIsNamed();
+    testTheTableCoversEveryField();
+    testWhatIsOnOneSideOnly();
 }
 
 } // namespace

@@ -521,8 +521,8 @@ void AudioLedger::FoldInto(StateHash::Mixer& out) const {
     // The groups' gains, which a tick set and which nothing in the ledger reads back: they are state all the same (a replay that
     // set another gain is a different run), and a table, so in slot order.
     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
-        out.Named("groupTarget").F32(m_groupTarget[g]);
-        out.Named("groupFade").F32(m_groupFade[g]);
+        out.Named("groupTarget", g).F32(m_groupTarget[g]);
+        out.Named("groupFade", g).F32(m_groupFade[g]);
     }
 }
 

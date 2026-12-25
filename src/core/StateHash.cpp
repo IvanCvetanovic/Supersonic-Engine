@@ -286,8 +286,9 @@ std::vector<Contributor>& contributors() {
 void Mixer::write(FieldType type, const void* data, size_t bytes) {
     m_hash = mix(m_hash, data, bytes);
     if (m_log != nullptr) {
-        m_log->push_back(Field{m_prefix + (m_name != nullptr ? std::string(m_name) : "#" + std::to_string(m_writes)), type,
-                               bytes != 0 ? std::string(static_cast<const char*>(data), bytes) : std::string(), !m_part});
+        std::string name = m_name != nullptr ? std::string(m_name) : "#" + std::to_string(m_writes);
+        if (m_name != nullptr && m_indexed) name += "[" + std::to_string(m_index) + "]";
+        m_log->push_back(Field{m_prefix + name, type, bytes != 0 ? std::string(static_cast<const char*>(data), bytes) : std::string(), !m_part});
         ++m_writes;
     }
     m_name = nullptr;
@@ -995,9 +996,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     if (const auto* loaded = SceneMembership::Find(registry); loaded != nullptr && !loaded->scenes.empty()) {
         foldMixed(chain, "scenes", kLoadedScenesDomain, [&](Mixer& out) {
             for (size_t i = 0; i < loaded->scenes.size(); ++i) {
-                const std::string at = Watch::kFields ? "[" + std::to_string(i) + "]." : std::string();
-                out.Named(Watch::kFields ? (at + "id").c_str() : nullptr).U64(loaded->scenes[i].id);
-                out.Named(Watch::kFields ? (at + "entities").c_str() : nullptr).U64(loaded->scenes[i].entities);
+                out.Named("id", i).U64(loaded->scenes[i].id);
+                out.Named("entities", i).U64(loaded->scenes[i].entities);
             }
         });
     }

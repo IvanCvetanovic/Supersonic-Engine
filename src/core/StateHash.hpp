@@ -137,6 +137,14 @@ public:
     // mixed. `name` is used by the next write and must outlive it.
     Mixer& Named(const char* name) {
         m_name = name;
+        m_indexed = false;
+        return *this;
+    }
+    // The same for one of a row of like writes: "name[index]".
+    Mixer& Named(const char* name, uint64_t index) {
+        m_name = name;
+        m_index = index;
+        m_indexed = true;
         return *this;
     }
 
@@ -155,6 +163,8 @@ private:
     std::vector<Field>* m_log{nullptr};
     std::string m_prefix;
     const char* m_name{nullptr};
+    uint64_t m_index{0};
+    bool m_indexed{false};
     uint32_t m_writes{0};
     bool m_part{false};
 };
