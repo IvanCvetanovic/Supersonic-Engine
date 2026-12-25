@@ -48,6 +48,8 @@ void Place(StrategyCameraState& state, const StrategyCameraSettings& settings, c
     state.distance = state.distanceGoal = heldDistance(settings, distance);
     state.rotating = false;
     state.dragging = false;
+    state.rotateHeld = false;
+    state.dragHeld = false;
     state.initialised = true;
     holdInBounds(state, settings);
 }

@@ -78,8 +78,10 @@ struct StrategyCameraState {
     double time{0.0};                  // seconds updated, the shake's clock
     float orthoHeight{0.0f};           // an orthographic camera's height, taken over at orthoDistance: it zooms with the distance. 0: the lens's own
     float orthoDistance{0.0f};
-    bool rotating{false};              // a drag that started over the view, held until the button is let go
+    bool rotating{false};              // a turn or a drag that started over the view, held until the button is let go
     bool dragging{false};
+    bool rotateHeld{false};            // the button was down last frame, so that only a press over the view starts one
+    bool dragHeld{false};
 };
 
 // What one frame's controls ask.

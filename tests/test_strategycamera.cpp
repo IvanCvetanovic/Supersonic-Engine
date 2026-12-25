@@ -8,13 +8,18 @@
 
 #include "core/Activation.hpp"
 #include "core/CameraRig3D.hpp"
+#include "core/CameraFollow.hpp"
 #include "core/Components.hpp"
 #include "core/Heightfield.hpp"
+#include "core/Input.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/Raycast.hpp"
+#include "core/StateHash.hpp"
 #include "core/StrategyCamera.hpp"
+#include "core/StrategyCameraSystem.hpp"
 #include "core/TerrainPick.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/ViewportInfo.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -676,6 +681,300 @@ void testGroundAndShake() {
     CHECK(std::fabs(sc::Apply(ortho, zoomed, settings).orthoHeight - 6.0f) < 1e-5f);
 }
 
+
+// ---- the driver, from Input and the registry --------------------------------------------------------------------------------------------------------------------
+
+// Bindings, devices and the capture flags back to the start, so one case's held button is not the next one's.
+void resetInput() {
+    Input::ClearBindings();
+    Input::LoadDefaultBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::SetTextCaptureActive(false);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+}
+
+struct Pointer {
+    glm::vec2 at{500.0f, 350.0f};
+    bool left{false}, right{false}, middle{false};
+    float scroll{0.0f};
+    int key{-1};
+};
+
+void frame(const Pointer& pointer) {
+    RawInputState state{};
+    state.mousePosition = pointer.at;
+    state.mouseButtons[MouseButton::Left] = pointer.left;
+    state.mouseButtons[MouseButton::Right] = pointer.right;
+    state.mouseButtons[MouseButton::Middle] = pointer.middle;
+    state.scroll = pointer.scroll;
+    if (pointer.key >= 0) state.keys[pointer.key] = true;
+    Input::Update(state);
+}
+
+struct Stage {
+    entt::registry registry;
+    entt::entity camera{entt::null};
+    StrategyCameraState state;
+    StrategyCameraSettings settings = plain();
+
+    // A camera above the origin looking down at it, in a view that does not start at the window's corner.
+    Stage() {
+        resetInput();
+        camera = registry.create();
+        auto& lens = registry.emplace<CameraComponent>(camera);
+        lens.isPrimary = true;
+        lens.position = {0.0f, 10.0f, 10.0f};
+        lens.yaw = -90.0f;
+        lens.pitch = -45.0f;
+        lens.aspect = 800.0f / 600.0f;
+        lens.farPlane = 500.0f;
+        CameraRig3D::SetBasis(lens);
+        registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{{100.0f, 50.0f}, {900.0f, 650.0f}}, true});
+    }
+    CameraComponent& lens() { return registry.get<CameraComponent>(camera); }
+    bool drive(const Pointer& pointer, float dt = 0.1f) {
+        frame(pointer);
+        return StrategyCameraSystem::Drive(registry, camera, state, settings, dt);
+    }
+    void over(bool isOver) { registry.ctx().get<ViewportInfo>().pointerOverGame = isOver; }
+};
+
+entt::entity flatGround(entt::registry& registry, uint32_t height) {
+    const Grid grid = makeGrid("flat" + std::to_string(height) + ".r16", 9, 9, [height](uint32_t, uint32_t) { return height; });
+    return addTerrain(registry, grid);
+}
+
+void testTheDriverTakesACameraOver() {
+    Stage stage;
+    const CameraComponent before = stage.lens();
+    CHECK(stage.drive({}, 1.0f / 60.0f));
+    CHECK(stage.state.initialised);
+    CHECK_MSG(gap(stage.lens().position, before.position) < 1e-4f, "the picture does not jump");
+    CHECK(std::fabs(stage.lens().yaw - before.yaw) < 1e-4f && std::fabs(stage.lens().pitch - before.pitch) < 1e-4f);
+    CHECK_MSG(gap(stage.state.focus, {0.0f, 0.0f, 0.0f}) < 1e-4f, "the focus is where the view meets the ground plane");
+
+    Stage raised;
+    flatGround(raised.registry, 3);
+    CHECK(raised.drive({}, 1.0f / 60.0f));
+    CHECK_MSG(gap(raised.state.focus, {0.0f, 3.0f, 3.0f}) < 1e-3f, "CONTROL: with terrain, where the view meets it");
+    CHECK(gap(raised.lens().position, before.position) < 1e-3f);
+
+    Stage nowhere;
+    nowhere.lens().pitch = -30.0f;
+    nowhere.lens().position = {0.0f, -5.0f, 0.0f};   // below the plane, looking down: no ground ahead
+    CHECK(nowhere.drive({}, 1.0f / 60.0f));
+    CHECK(std::fabs(nowhere.state.distance - nowhere.settings.maxDistance) > 1.0f);
+    CHECK(gap(nowhere.lens().position, {0.0f, -5.0f, 0.0f}) < 1e-3f);
+}
+
+void testKeysAndTheWheel() {
+    Stage stage;
+    CHECK(stage.drive({}));
+    const glm::vec3 start = stage.lens().position;
+    Pointer keys;
+    keys.key = Key::D;
+    CHECK(stage.drive(keys, 0.5f));
+    CHECK_MSG(gap(stage.lens().position, start + glm::vec3(5.0f, 0.0f, 0.0f)) < 1e-4f, "D pans right");
+    keys.key = Key::W;
+    CHECK(stage.drive(keys, 0.5f));
+    CHECK(gap(stage.lens().position, start + glm::vec3(5.0f, 0.0f, -5.0f)) < 1e-4f);
+    keys.key = Key::Right;
+    CHECK(stage.drive(keys, 0.25f));
+    CHECK_MSG(std::fabs(stage.state.yaw - -60.0f) < 1e-3f, "the right arrow turns right");
+    keys.key = Key::Up;
+    const float distance = stage.state.distance;
+    CHECK(stage.drive(keys, 0.1f));
+    CHECK_MSG(stage.state.distance < distance, "the up arrow comes closer");
+
+    Pointer wheel;
+    wheel.scroll = 1.0f;
+    const float before = stage.state.distance;
+    stage.over(false);
+    CHECK(stage.drive(wheel));
+    CHECK_MSG(stage.state.distance == before, "CONTROL: a wheel over a panel zooms nothing");
+    stage.over(true);
+    Pointer off = wheel;
+    off.at = {20.0f, 350.0f};
+    CHECK(stage.drive(off));
+    CHECK_MSG(stage.state.distance == before, "CONTROL: nor one over the window outside the view");
+    CHECK(stage.drive(wheel));
+    CHECK(std::fabs(stage.state.distance - before * 0.8f) < 1e-4f);
+}
+
+void testTheEdgeOfTheView() {
+    Stage stage;
+    CHECK(stage.drive({}));
+    const glm::vec3 start = stage.state.focus;
+    Pointer edge;
+    edge.at = {102.0f, 350.0f};   // two pixels inside the view's left edge
+    CHECK(stage.drive(edge));
+    CHECK_MSG(std::fabs(stage.state.focus.x - (start.x - 1.0f)) < 1e-4f, "the left edge of the view pans left");
+
+    const auto moves = [](Stage& with, const Pointer& pointer) {
+        const glm::vec3 from = with.state.focus;
+        CHECK(with.drive(pointer));
+        return with.state.focus != from;
+    };
+    Input::SetWindowFocused(false);
+    CHECK_MSG(!moves(stage, edge), "CONTROL: not while the window is not focused");
+    Input::SetWindowFocused(true);
+    stage.over(false);
+    CHECK_MSG(!moves(stage, edge), "CONTROL: nor over a panel");
+    stage.over(true);
+    Input::SetCursorMode(CursorMode::Locked);
+    CHECK_MSG(!moves(stage, edge), "CONTROL: nor with a locked pointer");
+    Pointer outside;
+    outside.at = {20.0f, 350.0f};
+    Input::SetCursorMode(CursorMode::Normal);
+    CHECK_MSG(!moves(stage, outside), "CONTROL: nor past the view");
+    Input::SetCursorMode(CursorMode::Confined);
+    CHECK_MSG(moves(stage, outside), "a confined pointer past the view is held on its edge");
+}
+
+void testTurningByTheMouse() {
+    Stage stage;
+    CHECK(stage.drive({}));
+    Pointer held;
+    held.right = true;
+    CHECK(stage.drive(held));
+    held.at.x += 50.0f;
+    CHECK(stage.drive(held));
+    CHECK_MSG(std::fabs(stage.state.yaw - -80.0f) < 1e-3f, "right button held over the view: 50 pixels is 10 degrees");
+    stage.over(false);
+    held.at.x += 50.0f;
+    CHECK(stage.drive(held));
+    CHECK_MSG(std::fabs(stage.state.yaw - -70.0f) < 1e-3f, "the turn goes on over a panel until the button is let go");
+
+    held.right = false;
+    CHECK(stage.drive(held));
+    held.right = true;
+    CHECK(stage.drive(held));   // pressed off the view
+    stage.over(true);
+    held.at.x += 50.0f;
+    CHECK(stage.drive(held));
+    CHECK_MSG(std::fabs(stage.state.yaw - -70.0f) < 1e-3f, "CONTROL: a press off the view turns nothing, even dragged onto it");
+}
+
+void testDraggingTheGround() {
+    Stage stage;
+    CHECK(stage.drive({}));
+    Pointer drag;
+    drag.middle = true;
+    drag.at = {400.0f, 300.0f};
+    CHECK(stage.drive(drag));
+    const CameraComponent held = stage.lens();
+    const glm::vec2 size(800.0f, 600.0f), origin(100.0f, 50.0f);
+    const glm::vec3 grabbed = seenAt(held, drag.at - origin, size, stage.state.focus.y);
+    drag.at = {470.0f, 340.0f};
+    CHECK(stage.drive(drag));
+    CHECK_MSG(gap(seenAt(stage.lens(), drag.at - origin, size, stage.state.focus.y), grabbed) < 1e-3f, "the ground grabbed stays under the pointer");
+    CHECK(gap(stage.lens().position, held.position) > 0.5f);
+    // Dragged to the edge of the view, the edge does not scroll as well.
+    const glm::vec3 under = seenAt(stage.lens(), drag.at - origin, size, stage.state.focus.y);
+    drag.at = {102.0f, 340.0f};
+    CHECK(stage.drive(drag));
+    CHECK_MSG(gap(seenAt(stage.lens(), drag.at - origin, size, stage.state.focus.y), under) < 1e-3f, "what is grabbed stays grabbed at the view's edge");
+
+    drag.middle = false;
+    CHECK(stage.drive(drag));
+    const glm::vec3 released = stage.lens().position;
+    drag.at = {200.0f, 100.0f};
+    CHECK(stage.drive(drag));
+    CHECK_MSG(stage.lens().position == released, "CONTROL: a pointer moving with no button held drags nothing");
+
+    stage.over(false);
+    drag.middle = true;
+    CHECK(stage.drive(drag));
+    stage.over(true);
+    drag.at = {470.0f, 340.0f};
+    CHECK(stage.drive(drag));
+    CHECK_MSG(stage.lens().position == released, "CONTROL: a press off the view drags nothing");
+
+    // A game's own drag action.
+    Stage bound;
+    Input::BindActionMouseButton("CameraDrag", MouseButton::Left);
+    CHECK(bound.drive({}));
+    Pointer left;
+    left.left = true;
+    CHECK(bound.drive(left));
+    const glm::vec3 from = bound.lens().position;
+    left.at.x += 60.0f;
+    CHECK(bound.drive(left));
+    CHECK_MSG(bound.lens().position.x < from.x - 0.2f, "the bound button drags too, and the ground follows it right");
+}
+
+void testWhatTheDriverLeavesAlone() {
+    Stage stage;
+    stage.registry.emplace<TransformComponent>(stage.camera).position = {0.0f, 10.0f, 10.0f};
+    flatGround(stage.registry, 0);
+    const uint64_t hash = StateHash::Compute(stage.registry);
+    CHECK(stage.drive({}));
+    Pointer keys;
+    keys.key = Key::D;
+    CHECK(stage.drive(keys, 1.0f));
+    CHECK_MSG(std::fabs(stage.lens().position.x - 10.0f) < 1e-3f, "the camera moved");
+    CHECK_MSG(StateHash::Compute(stage.registry) == hash, "and the state hash did not: it is presentation");
+    stage.registry.get<TransformComponent>(stage.camera).position.x += 1.0f;
+    CHECK_MSG(StateHash::Compute(stage.registry) != hash, "CONTROL: a moved transform moves it");
+
+    const auto refused = [](Stage& with) {
+        const glm::vec3 from = with.lens().position;
+        Pointer pan;
+        pan.key = Key::D;
+        const bool drove = with.drive(pan, 1.0f);
+        return !drove && with.lens().position == from && !with.state.initialised;
+    };
+    Stage interpolated;
+    interpolated.registry.emplace<InterpolatedCameraComponent>(interpolated.camera);
+    CHECK(refused(interpolated));
+    Stage followed;
+    followed.registry.emplace<CameraFollowComponent>(followed.camera);
+    CHECK(refused(followed));
+    Stage rigged;
+    auto& rig = rigged.registry.emplace<CameraRig3DComponent>(rigged.camera);
+    rig.state.live = true;
+    CHECK(refused(rigged));
+    Stage gone;
+    gone.registry.destroy(gone.camera);
+    CHECK(!StrategyCameraSystem::Drive(gone.registry, gone.camera, gone.state, gone.settings, 1.0f));
+    CHECK(!StrategyCameraSystem::Drive(gone.registry, entt::null, gone.state, gone.settings, 1.0f));
+}
+
+void testTheDriverFollowsTheGround() {
+    Stage stage;
+    stage.settings.followGround = true;
+    stage.settings.groundHalfLife = 0.0f;
+    // A step: low under the start, high to the right.
+    const Grid grid = makeGrid("step.r16", 21, 21, [](uint32_t x, uint32_t) { return x >= 12 ? 2u : 0u; });
+    addTerrain(stage.registry, grid);
+    CHECK(stage.drive({}));
+    CHECK(std::fabs(stage.state.focus.y) < 1e-4f);
+    Pointer keys;
+    keys.key = Key::D;
+    CHECK(stage.drive(keys, 0.5f));
+    CHECK(std::fabs(stage.state.focus.x - 5.0f) < 1e-3f);
+    CHECK_MSG(std::fabs(stage.state.focus.y - 2.0f) < 1e-3f, "the focus rose with the ground");
+
+    Stage flat;
+    addTerrain(flat.registry, grid);
+    CHECK(flat.drive({}));
+    CHECK(flat.drive(keys, 0.5f));
+    CHECK_MSG(std::fabs(flat.state.focus.y) < 1e-4f, "CONTROL: not following");
+
+    Stage wide;
+    wide.lens().projection = CameraComponent::Projection::Orthographic;
+    wide.lens().orthoHeight = 16.0f;
+    CHECK(wide.drive({}));
+    CHECK(std::fabs(wide.lens().orthoHeight - 16.0f) < 1e-4f);
+    Pointer wheel;
+    wheel.scroll = 1.0f;
+    CHECK(wide.drive(wheel));
+    CHECK_MSG(std::fabs(wide.lens().orthoHeight - 12.8f) < 1e-3f, "an orthographic camera zooms its height with the distance");
+}
+
 void runTests() {
     testHandWorkedHits();
     testAPickComingInAtTheFarEdge();
@@ -692,8 +991,15 @@ void runTests() {
     testBoundsAndFocus();
     testTheDragKeepsTheGroundUnderThePointer();
     testGroundAndShake();
+    testTheDriverTakesACameraOver();
+    testKeysAndTheWheel();
+    testTheEdgeOfTheView();
+    testTurningByTheMouse();
+    testDraggingTheGround();
+    testWhatTheDriverLeavesAlone();
+    testTheDriverFollowsTheGround();
 }
 
 }   // namespace
 
-TEST_MAIN("test_strategycamera", 1)
+TEST_MAIN("test_strategycamera", 250)

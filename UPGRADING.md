@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A strategy camera driven once a frame (HS19)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class
+Changed:    `StrategyCameraSystem::Drive(registry, camera, state, settings, dt)` (`core/StrategyCameraSystem.hpp`) takes a camera over (the picture does not jump), reads the controls (`MoveX`/`MoveY` pan, edge scroll over the game view, `AltFire` held turns, `LookX` turns, `LookY` and the wheel zoom, the middle button or a bound `CameraDrag` drags the ground), updates the state, follows the ground when asked and writes the `CameraComponent` only. It refuses a follow, rig or interpolated camera.
+Affects:    Nothing that does not call it. Turn the camera's fly controls off (`flyControlsEnabled`) when a game drives it.
+To do:      Nothing.
+Fallout:    none. No pinned value moves. The state hash is not touched.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_strategycamera` (the driver from raw input: takeover, keys, wheel, edge, turn, drag, ground following, refusals, the state hash unchanged), with mutants of it that it catches. Not tried by hand with a mouse (queue, BK.HS19). No game suite run.
+
 ### A strategy camera's arithmetic (HS19)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new header and functions
 Changed:    `core/StrategyCamera.hpp` holds a state, settings and per-frame update for an RTS camera: pan by keys and the screen edge, zoom, turn, tilt, drag the ground, focus on a point or a selection, ground-rectangle bounds, ground following and shake. It reuses the maths of `CameraRig3D` and `CameraFollow`. Pure functions: no registry, no component, nothing saved, hashed or replayed.
