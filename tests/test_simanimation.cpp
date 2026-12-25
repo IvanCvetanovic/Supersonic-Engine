@@ -11,6 +11,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/Application.hpp"
 #include "core/Components.hpp"
+#include "core/HeadlessRun.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/RuntimeState.hpp"
@@ -33,6 +34,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -777,6 +779,131 @@ void testOnlyASimulatedAnimatorIsHashed() {
     CHECK_MSG(base != tickedHash(library, "changed", true), "a changed key");
 }
 
+// ---- a replay, and the two kinds of run -----------------------------------------------------------------------------------------
+
+struct Ran {
+    int code{-1};
+    std::string out;
+    std::string err;
+};
+
+Ran headlessRun(const LaunchOptions& options) {
+    restProcess();
+    std::ostringstream out;
+    std::ostringstream err;
+    Ran ran;
+    ran.code = RunHeadless(options, nullptr, {}, {&out, &err});
+    ran.out = out.str();
+    ran.err = err.str();
+    restProcess();
+    return ran;
+}
+
+// Both walkers, of a rig file of the scratch folder's own.
+fs::path writeWalkersOf(const fs::path& folder, const fs::path& rig, float speed) {
+    entt::registry registry;
+    for (const bool simulated : {true, false}) {
+        const auto entity = registry.create();
+        registry.emplace<TagComponent>(entity, simulated ? "Sim" : "Frame");
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshComponent>(entity).filePath = rig.generic_string();
+        auto& animator = registry.emplace<AnimatorComponent>(entity);
+        animator.clipName = "Bend";
+        animator.speed = speed;
+        animator.simulated = simulated;
+    }
+    const fs::path path = folder / ("walkers_" + std::to_string(static_cast<int>(speed * 100.0f)) + ".scene");
+    std::ofstream(path, std::ios::binary) << SceneSerializer::SerializeSnapshot(registry);
+    return path;
+}
+
+// Turns Bend's middle rotation key, in place, in a copy of the rig's buffer. False when the key is not there.
+bool turnTheMiddleKey(const fs::path& bin, float from, float to) {
+    std::fstream file(bin, std::ios::binary | std::ios::in | std::ios::out);
+    std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    for (size_t at = 0; at + sizeof(float) <= bytes.size(); at += sizeof(float)) {
+        float value = 0.0f;
+        std::memcpy(&value, bytes.data() + at, sizeof value);
+        if (std::abs(value - from) < 1e-6f) {
+            file.clear();
+            file.seekp(static_cast<std::streamoff>(at));
+            file.write(reinterpret_cast<const char*>(&to), sizeof to);
+            return true;
+        }
+    }
+    return false;
+}
+
+void testAReplayReproducesATickedAnimator() {
+    const fs::path folder = scratch("replay");
+    fs::copy_file("assets/models/bender.gltf", folder / "bender.gltf");
+    fs::copy_file("assets/models/bender.bin", folder / "bender.bin");
+    const fs::path scene = writeWalkersOf(folder, folder / "bender.gltf", 1.0f);
+
+    LaunchOptions record = headlessOptions(scene);
+    record.fixedDelta = 1.0f / 60.0f;
+    record.maxFrames = 150;
+    record.recordPath = (folder / "run.replay").string();
+    const Ran recorded = headlessRun(record);
+    CHECK_MSG(recorded.code == 0, recorded.out + recorded.err);
+
+    LaunchOptions replay = record;
+    replay.recordPath.clear();
+    replay.replayPath = (folder / "run.replay").string();
+    const Ran again = headlessRun(replay);
+    CHECK_MSG(again.code == 0 && again.out.find("result=ok") != std::string::npos, again.out + again.err);
+
+    // A control: the same recording against a walker at another speed diverges.
+    LaunchOptions faster = replay;
+    faster.scenePath = writeWalkersOf(folder, folder / "bender.gltf", 1.5f).string();
+    const Ran wrong = headlessRun(faster);
+    CHECK_MSG(wrong.code != 0, "a faster walker replayed the recording: " + wrong.out);
+
+    // And against a rig whose file changed: the digest of its content is in the hash.
+    CHECK(turnTheMiddleKey(folder / "bender.bin", 0.4226182699203491f, 0.43f));
+    const Ran changed = headlessRun(replay);
+    CHECK_MSG(changed.code != 0, "a changed rig replayed the recording: " + changed.out);
+}
+
+// The windowed app runs the same tick and, once a frame, the frame's animation system beside it: a headless run and a run that does that too
+// hash alike at every frame, and the frame path there really ran.
+void testTheFramePathBesideTheTickChangesNoHash() {
+    const fs::path folder = scratch("modes");
+    const fs::path scene = writeWalkersOf(folder, "assets/models/bender.gltf", 1.0f);
+    std::vector<std::uint64_t> bare;
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(scene));
+        for (int i = 0; i < 40; ++i) {
+            host.RunFrames(1);
+            bare.push_back(host.Hash());
+        }
+    }
+    restProcess();
+    std::vector<std::uint64_t> beside;
+    {
+        SimulationHost host(headlessOptions(scene));
+        AnimationLibrary* const* library = host.Registry().ctx().find<AnimationLibrary*>();
+        CHECK(library != nullptr);
+        if (library == nullptr) return;
+        for (int i = 0; i < 40; ++i) {
+            host.RunFrames(1);
+            AnimationSystem::SyncSkeletons(host.Registry(), **library);
+            AnimationSystem::Advance(host.Registry(), **library, host.Step());
+            AnimationSystem::EvaluatePoses(host.Registry(), **library);
+            beside.push_back(host.Hash());
+        }
+        const auto& frameWalker = host.Registry().get<AnimatorComponent>(tagged(host.Registry(), "Frame"));
+        CHECK_MSG(frameWalker.time > 0.5f, "the frame path ran: " + std::to_string(frameWalker.time));
+        const auto* skin = host.Registry().try_get<SkinnedMeshComponent>(tagged(host.Registry(), "Sim"));
+        CHECK(skin != nullptr && !skin->jointMatrices.empty());
+    }
+    restProcess();
+    CHECK(bare == beside);
+    // Not vacuous: the hashes move from frame to frame.
+    CHECK(bare.size() == 40 && bare.front() != bare.back());
+}
+
 void runTests() {
     testLinearRotationIsANormalisedLerp();
     testNlerpTakesTheShortWayRound();
@@ -794,6 +921,8 @@ void runTests() {
     testTheQueryPosesTheAskedJointsAsThePictureDoes();
     testThePictureIsDrawnBetweenTheLastTwoTicks();
     testOnlyASimulatedAnimatorIsHashed();
+    testAReplayReproducesATickedAnimator();
+    testTheFramePathBesideTheTickChangesNoHash();
 }
 
 } // namespace
