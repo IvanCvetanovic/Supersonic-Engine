@@ -75,4 +75,17 @@ struct ProjectileHits {
     uint64_t generation{0};              // the SceneGeneration it was written in
 };
 
+class ProjectileSystem {
+public:
+    // Moves every projectile by one tick of `dt` seconds, in the order EntityIds::Before. Writes this tick's hits and queues the destroys (ScriptEngine::PendingCommands, applied by the tick's
+    // `commands` step).
+    static void Update(entt::registry& registry, float dt);
+
+    // The hits of the last Update, in the order they happened; empty after a scene load, an undo or a Stop, and in a held tick.
+    static const std::vector<ProjectileHit>& Hits(const entt::registry& registry);
+
+    // Empties the list (a held tick runs no Update).
+    static void ClearHits(entt::registry& registry);
+};
+
 } // namespace Supersonic
