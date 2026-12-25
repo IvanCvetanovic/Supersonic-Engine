@@ -178,6 +178,9 @@ const char* LaunchOptions::Usage() {
            "  --fonts <path>  load this table of UI font faces ({\"Fonts\": {name: [files]}}, files\n"
            "                  relative to the table) for this run, over the game manifest's Fonts key and\n"
            "                  assets/fonts/fonts.json (a headless run has nothing to draw and ignores it)\n"
+           "  --language <tag|pseudo>  show the game's string tables in this language (de, pt-BR), or\n"
+           "                  pseudo-localised English, over the system's and the saved choice; a headless\n"
+           "                  run draws nothing and ignores it\n"
            "  --log-level <spec>  take only log lines at this level or above: trace, info, warn or\n"
            "                  error, or Category=level, comma separated (default everything);\n"
            "                  SUPERSONIC_LOG_LEVEL is the same without the flag\n"
@@ -434,6 +437,13 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
         } else if (arg == "--fonts") {
             if (!value(options.fontTable)) return fail("--fonts needs a path");
             if (options.fontTable.empty()) return fail("--fonts needs a path");
+        } else if (arg == "--language") {
+            const auto tagged = [](const std::string& tag) {
+                return !tag.empty() && std::all_of(tag.begin(), tag.end(), [](char c) {
+                           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                       });
+            };
+            if (!value(options.language) || !tagged(options.language)) return fail("--language needs a tag such as de or pt-BR, or pseudo");
         } else if (arg == "--log-level") {
             if (!value(options.logLevel) || options.logLevel.empty()) return fail("--log-level needs a spec, e.g. warn or info,Vulkan=trace");
             Log::LevelSpec spec;

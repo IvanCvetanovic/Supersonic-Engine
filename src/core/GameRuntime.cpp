@@ -71,6 +71,7 @@ GameManifest Parse(const std::string& text) {
 
     manifest.fullscreen = root["Fullscreen"].AsBool(false);
     manifest.fontTable = root["Fonts"].AsString("");
+    manifest.strings = root["Strings"].AsString("");
     manifest.scriptPlugin = root["ScriptPlugin"].AsBool(false);
     // Absent, zero or nonsense is the default; the device clamps a number too large or too small when the renderer is built.
     const double palette = root["SkinPaletteMatrices"].AsNumber(0.0);
@@ -118,6 +119,10 @@ std::string Serialize(const GameManifest& manifest) {
     if (!manifest.fontTable.empty()) {
         out << ",\n  \"Fonts\": \"" << Json::Escape(manifest.fontTable) << "\"";
     }
+    // The same: only a game whose string tables are somewhere other than the convention says so.
+    if (!manifest.strings.empty()) {
+        out << ",\n  \"Strings\": \"" << Json::Escape(manifest.strings) << "\"";
+    }
     // The same: only a game that loads the script plugin says so.
     if (manifest.scriptPlugin) {
         out << ",\n  \"ScriptPlugin\": true";
@@ -160,6 +165,21 @@ std::string ResolveFontTable(const GameManifest& manifest, const std::string& op
     }
     const std::string convention = "assets/fonts/fonts.json";
     if (exists && exists(convention)) return convention;
+    return std::string();
+}
+
+std::string ResolveStringsFolder(const GameManifest& manifest, const std::string& gameFolder, const std::function<bool(const std::string&)>& exists,
+                                 const std::function<bool(const std::string&)>& isEngineTable) {
+    if (!manifest.strings.empty()) {
+        if (!gameFolder.empty()) {
+            const std::string beside = (std::filesystem::path(gameFolder) / manifest.strings).generic_string();
+            if (exists && exists(beside)) return beside;
+        }
+        return manifest.strings;
+    }
+    // A game may keep tables of its own in a format of its own under the same name, so the convention is taken only when the English one is ours.
+    const std::string english = std::string(kConventionalStringsFolder) + "/en.json";
+    if (exists && exists(english) && isEngineTable && isEngineTable(english)) return kConventionalStringsFolder;
     return std::string();
 }
 

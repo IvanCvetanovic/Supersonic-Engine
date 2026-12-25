@@ -1,5 +1,6 @@
 #include "editor/GamePackager.hpp"
 
+#include "core/StringTable.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/ExportPreset.hpp"
 #include "core/GameRuntime.hpp"
@@ -155,15 +156,47 @@ bool planNamed(const fs::path& root, const std::string& named, const char* what,
     return true;
 }
 
+// The project's own game.manifest, at its root, or an empty one. A file that does not say "Game": true is not read, as at run time.
+GameManifest projectManifest(const fs::path& root) {
+    std::ifstream file(resolveIn(root, GameRuntime::kManifestFilename), std::ios::binary);
+    if (!file.is_open()) return GameManifest{};
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    return GameRuntime::Parse(text);
+}
+
+// The string tables a game shows its keys in (HU4): the project's manifest names a folder, or assets/lang holds tables of the engine's. A game with none reports
+// nothing, so that a package of a project without tables is the one it always was. `manifestStrings` is set when the package's manifest has to name the folder.
+Group planStrings(const fs::path& root, std::string& manifestStrings) {
+    const GameManifest manifest = projectManifest(root);
+    const std::string folder = GameRuntime::ResolveStringsFolder(
+        manifest, std::string(),
+        [&root](const std::string& path) {
+            std::error_code ec;
+            return fs::exists(resolveIn(root, fs::path(path)), ec);
+        },
+        [&root](const std::string& path) { return StringTable::IsTableFile(resolveIn(root, fs::path(path)).string()); });
+    if (folder.empty()) return {};
+    const fs::path relative = fs::path(folder).lexically_normal();
+    const std::string at = ExportPathToUtf8(relative);
+    Group group;
+    if (relative.is_absolute() || at.rfind("assets/", 0) != 0) {
+        group.problems.push_back(" (the string table folder '" + folder + "' is not under assets/, so it was not packaged)");
+        return group;
+    }
+    group = planTree(root, relative);
+    if (!group.skipNote.empty()) {
+        group.skipNote.clear();
+        group.problems.push_back(" (the string table folder '" + folder + "' is not there, so it was not packaged)");
+        return group;
+    }
+    if (nameOf(folder) != GameRuntime::kConventionalStringsFolder) manifestStrings = manifestNameOf(folder);
+    return group;
+}
+
 // The joint palette size (HK1) the project's own game.manifest, at its root, asks for, else the default. It is the one manifest key neither an export preset nor
 // the one-click package can say, so a package would otherwise lose it without a word; every other key is what the caller asked for. A file that does not say
 // "Game": true is not read, as at run time.
-std::uint32_t projectPaletteMatrices(const fs::path& root) {
-    std::ifstream file(resolveIn(root, GameRuntime::kManifestFilename), std::ios::binary);
-    if (!file.is_open()) return GameManifest{}.skinPaletteMatrices;
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    return GameRuntime::Parse(text).skinPaletteMatrices;
-}
+std::uint32_t projectPaletteMatrices(const fs::path& root) { return projectManifest(root).skinPaletteMatrices; }
 
 // Whether `path` (which need not exist) is `folder`, or, unless `itself`, lies inside it: comparing what the folders ARE and never their spelling.
 bool isWithin(const fs::path& path, const fs::path& folder, bool itself) {
@@ -462,6 +495,8 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         for (const std::string& face : options.fontFiles) planNamed(root, face, "font file", named);
     }
     groups.push_back(std::move(named));
+    std::string manifestStrings;
+    groups.push_back(planStrings(root, manifestStrings));
 
     // Excludes drop files from the trees and cache/gltf (and from the named files, which live in them), never the program, the libraries or the manifest.
     std::set<std::string> planned;
@@ -498,6 +533,9 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
             if (name.empty() || planned.count(nameOf(name)) != 0) continue;
             return refuse(report, std::string("the ") + what + " " + name + " is not among the files to be packaged", {});
         }
+        if (!manifestStrings.empty() && std::none_of(planned.begin(), planned.end(), [&](const std::string& path) { return path.rfind(manifestStrings + "/", 0) == 0; })) {
+            return refuse(report, "the string table folder " + manifestStrings + " is not among the files to be packaged", {});
+        }
         if (std::none_of(planned.begin(), planned.end(), [](const std::string& path) { return path.rfind("assets/shaders/", 0) == 0; })) {
             return refuse(report, "nothing would be written under assets/shaders/, without which the packaged program does not take the folder for its own",
                           {});
@@ -528,6 +566,7 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         manifest.fullscreen = options.fullscreen;
         manifest.inputMap = manifestInputMap;
         manifest.fontTable = manifestFontTable;
+        manifest.strings = manifestStrings;
         manifest.skinPaletteMatrices = projectPaletteMatrices(root);
         // A packaged game loads the script plugin only when its manifest asks (S30), so the packager asks when it ships one.
         manifest.scriptPlugin = std::any_of(libraries.begin(), libraries.end(), [](const fs::path& library) { return IsScriptPlugin(library); });

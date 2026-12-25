@@ -209,6 +209,10 @@ struct LaunchOptions {
     // assets/fonts/fonts.json (GameRuntime::ResolveFontTable). Empty is not given. A headless run draws nothing, so it has no font to load and ignores it.
     std::string fontTable;
 
+    // --language <tag|pseudo> (HU4): the language this run shows its strings in, over the system's and the player's saved choice; "pseudo" is pseudo-localised
+    // English (core/Localisation.hpp). Empty is not given. A headless run accepts it and draws nothing.
+    std::string language;
+
     // --user-data <dir>: where the player's files (settings, controls, saves) live for this run INSTEAD of the platform's folder, with the game's own folder name still
     // appended (platform/ExecutablePath.hpp, SetUserDataRoot). Made absolute against the working directory at the moment of parsing, which is before anything moves it.
     // For a test or a second profile; the environment variable SUPERSONIC_USER_DATA is the same setting without a flag. Empty is not given. A headless run accepts it.

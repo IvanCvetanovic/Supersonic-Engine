@@ -469,6 +469,66 @@ static void testAPackagedGameShipsAssetIdentities() {
     cleanup();
 }
 
+// The string tables a game shows its keys in must travel with it (HU4), as its fonts do: a package without them shows keys where its labels were. assets/lang is
+// not one of the default trees, so that a project without tables reports nothing new; a folder the project's own game.manifest names is named in the manifest.
+static void testAPackagedGameCarriesItsStrings() {
+    cleanup();
+    struct Back {
+        fs::path was = fs::current_path();
+        ~Back() {
+            std::error_code ec;
+            fs::current_path(was, ec);
+            UIFonts::Reset();
+        }
+    } back;
+
+    const fs::path project = scratchRoot() / "project";
+    std::error_code ec;
+    for (const char* folder : {"lang", "text", "fonts"}) fs::create_directories(project / "assets" / folder, ec);
+    const auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    putNotices(project);
+    fs::current_path(project, ec);
+    CHECK_MSG(!ec, "the scratch project is entered");
+    UIFonts::Reset();
+    const auto package = [&](const std::string& name) { return GamePackager::PackageStandaloneGame((scratchRoot() / name).string(), "assets/scenes/MainScene.scene"); };
+    const auto manifestOf = [&](const std::string& name) { return readFile(scratchRoot() / name / GameRuntime::kManifestFilename); };
+    const auto shipped = [&](const std::string& name, const char* file) { return readFile(scratchRoot() / name / "assets" / file); };
+
+    const std::string english = R"({"language": "en", "strings": {"menu.play": "Play"}})";
+    const std::string german = R"({"language": "de", "strings": {"menu.play": "Spielen"}})";
+
+    // A game's own tables, in a format of its own, at assets/lang: not the engine's, so not carried, as before.
+    write(project / "assets" / "lang" / "en.json", R"({"menu.play": "Play"})");
+    const auto own = package("Own");
+    CHECK_MSG(own.ok, own.message);
+    CHECK_MSG(!fs::exists(scratchRoot() / "Own" / "assets" / "lang"), "a game's own tables are left as they were");
+    CHECK_MSG(manifestOf("Own").find("\"Strings\"") == std::string::npos, manifestOf("Own"));
+
+    // The engine's tables there: carried, and the manifest needs no key for the conventional folder.
+    write(project / "assets" / "lang" / "en.json", english);
+    write(project / "assets" / "lang" / "de.json", german);
+    const auto conventional = package("Conventional");
+    CHECK_MSG(conventional.ok, conventional.message);
+    CHECK_MSG(shipped("Conventional", "lang/en.json") == english && shipped("Conventional", "lang/de.json") == german, "both tables are in the package");
+    CHECK_MSG(manifestOf("Conventional").find("\"Strings\"") == std::string::npos, manifestOf("Conventional"));
+
+    // The project's own manifest names another folder: that one is carried and named.
+    write(project / "assets" / "text" / "en.json", english);
+    write(project / GameRuntime::kManifestFilename, R"({"Game": true, "Strings": "assets/text"})");
+    const auto named = package("Named");
+    CHECK_MSG(named.ok, named.message);
+    CHECK_MSG(shipped("Named", "text/en.json") == english, "the named folder is carried");
+    CHECK_MSG(GameRuntime::Parse(manifestOf("Named")).strings == "assets/text", manifestOf("Named"));
+
+    // A named folder that is not there is not a success: the game would start showing keys.
+    write(project / GameRuntime::kManifestFilename, R"({"Game": true, "Strings": "assets/nowhere"})");
+    const auto missing = package("Missing");
+    CHECK_MSG(!missing.ok && missing.message.find("assets/nowhere") != std::string::npos, "its package fails and names the folder: " + missing.message);
+
+    fs::current_path(back.was, ec);
+    cleanup();
+}
+
 // The UI fonts a game was authored with must travel with it (S13). A packaged game that started without its faces would draw every label in the default font and the
 // folder would look right to anyone who had never seen the original, so the packager copies the table the editor loaded and every face it names, names the table in
 // the manifest when it is not at the conventional path, and refuses to say it succeeded when a face is somewhere it cannot copy from.
@@ -1384,6 +1444,7 @@ static void testTheCleanUpStaysInsideItsOwnFolder() {
 
 static void runTests() {
     testAPackagedGameCarriesItsFonts();
+    testAPackagedGameCarriesItsStrings();
     testAPackagedFolderIsOneTheRuntimeWillAnchorTo();
     testTheManifestNamesTheSceneItWasGiven();
     testAPackagedGameShipsAssetIdentities();
