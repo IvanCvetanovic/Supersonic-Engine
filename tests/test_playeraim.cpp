@@ -5,17 +5,31 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Application.hpp"
 #include "core/Components.hpp"
+#include "core/EcsUtils.hpp"
+#include "core/EntityIds.hpp"
+#include "core/EntityLookup.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/StateHash.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
 
 using namespace Supersonic;
+namespace fs = std::filesystem;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -42,6 +56,83 @@ double angleBetween(const glm::vec3& a, const glm::vec3& b) {
     const double cy = static_cast<double>(a.z) * b.x - static_cast<double>(a.x) * b.z;
     const double cz = static_cast<double>(a.x) * b.y - static_cast<double>(a.y) * b.x;
     return std::atan2(std::sqrt(cx * cx + cy * cy + cz * cz), dot);
+}
+
+// ---- the process and the worlds ------------------------------------------------------------------------------------------------
+
+// A host leaves the process's input and quit latch as it found them; the next one starts from a quiet frame.
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+const char* const kMainScene = "assets/scenes/MainScene.scene";
+
+LaunchOptions headlessOptions(int frames = 100000) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = kMainScene;
+    options.maxFrames = frames;
+    options.fixedDelta = 1.0f / 60.0f;
+    return options;
+}
+
+fs::path scratch(const std::string& name) {
+    const fs::path folder = fs::temp_directory_path() / ("ss_hp10_" + name);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+entt::entity makeEye(entt::registry& registry) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, TagComponent{"Eye"});
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<CameraComponent>(entity);
+    EntityIds::Assign(registry, entity);
+    return entity;
+}
+
+entt::entity byTag(entt::registry& registry, const std::string& name) {
+    for (auto [entity, tag] : registry.view<const TagComponent>().each()) {
+        if (tag.tag == name) return entity;
+    }
+    return entt::null;
+}
+
+PlayerAimComponent unusualAim() {
+    PlayerAimComponent aim;
+    aim.yaw = 1.2345678f;
+    aim.pitch = -0.5432101f;
+    aim.mouseSensitivity = 0.00401f;
+    aim.stickRate = 2.5f;
+    aim.pitchLimit = 1.0f;
+    aim.invertPitch = true;
+    aim.readsInput = false;
+    aim.driveCamera = false;
+    return aim;
+}
+
+RecoilComponent unusualRecoil() {
+    RecoilComponent recoil;
+    recoil.recovery = 7.5f;
+    recoil.resetTicks = 4;
+    recoil.pitch = 0.031f;
+    recoil.yaw = -0.017f;
+    recoil.pitchVelocity = 0.25f;
+    recoil.yawVelocity = -0.125f;
+    recoil.shots = 3;
+    recoil.quietTicks = 2;
+    return recoil;
 }
 
 // Written by tools/aim_ref.py: `python3 tools/aim_ref.py --write tests/test_playeraim.cpp`. Do not edit by hand.
@@ -258,6 +349,140 @@ static void testWrappingAndTheLimit() {
     CHECK_NEAR(PlayerAim::PitchLimit(std::numeric_limits<float>::quiet_NaN()), 1.5533431f);
 }
 
+// ---- the data ---------------------------------------------------------------------------------------------------------------------
+
+static void testTheComponentsRoundTripAScene() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity eye = makeEye(registry);
+    registry.emplace<PlayerAimComponent>(eye, unusualAim());
+    registry.emplace<RecoilComponent>(eye, unusualRecoil());
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+
+    entt::registry back;
+    EntityIds::Attach(back);
+    const SerializationResult loaded = SceneSerializer::DeserializeFromString(back, text);
+    CHECK_MSG(loaded.ok, loaded.message);
+    const entt::entity again = byTag(back, "Eye");
+    CHECK(again != entt::null);
+    const auto* aim = back.try_get<PlayerAimComponent>(again);
+    const auto* recoil = back.try_get<RecoilComponent>(again);
+    CHECK(aim != nullptr && recoil != nullptr);
+    if (aim == nullptr || recoil == nullptr) return;
+    const PlayerAimComponent wanted = unusualAim();
+    CHECK(bits(aim->yaw) == bits(wanted.yaw));
+    CHECK(bits(aim->pitch) == bits(wanted.pitch));
+    CHECK(bits(aim->mouseSensitivity) == bits(wanted.mouseSensitivity));
+    CHECK(bits(aim->stickRate) == bits(wanted.stickRate));
+    CHECK(bits(aim->pitchLimit) == bits(wanted.pitchLimit));
+    CHECK(aim->invertPitch == wanted.invertPitch);
+    CHECK(aim->readsInput == wanted.readsInput);
+    CHECK(aim->driveCamera == wanted.driveCamera);
+    CHECK(bits(recoil->recovery) == bits(7.5f));
+    CHECK(recoil->resetTicks == 4u);
+    // The running state is not scene data.
+    CHECK(recoil->pitch == 0.0f && recoil->yaw == 0.0f && recoil->pitchVelocity == 0.0f && recoil->yawVelocity == 0.0f);
+    CHECK(recoil->shots == 0u && recoil->quietTicks == 0u);
+
+    // CONTROL: a changed authored value is seen in the text.
+    registry.get<PlayerAimComponent>(eye).yaw = 1.25f;
+    CHECK(SceneSerializer::SerializeSnapshot(registry) != text);
+
+    // A camera with neither component is written with neither key.
+    entt::registry plain;
+    EntityIds::Attach(plain);
+    makeEye(plain);
+    const std::string plainText = SceneSerializer::SerializeSnapshot(plain);
+    CHECK(plainText.find("PlayerAim") == std::string::npos);
+    CHECK(plainText.find("\"Recoil\"") == std::string::npos);
+}
+
+static void testTheHashSeesTheAimAndTheRecoil() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity eye = makeEye(registry);
+    const uint64_t without = StateHash::Compute(registry);
+    registry.emplace<PlayerAimComponent>(eye);
+    const uint64_t withAim = StateHash::Compute(registry);
+    CHECK(withAim != without);
+    auto& aim = registry.get<PlayerAimComponent>(eye);
+    aim.yaw += 0.25f;
+    CHECK(StateHash::Compute(registry) != withAim);
+    aim.yaw -= 0.25f;
+    CHECK(StateHash::Compute(registry) == withAim);
+    aim.pitch = 0.25f;
+    CHECK(StateHash::Compute(registry) != withAim);
+    aim.pitch = 0.0f;
+    // What a scene authors and no tick writes is not state (as for the camera rig).
+    aim.mouseSensitivity = 1.0f;
+    aim.invertPitch = true;
+    CHECK(StateHash::Compute(registry) == withAim);
+
+    registry.emplace<RecoilComponent>(eye);
+    const uint64_t withRecoil = StateHash::Compute(registry);
+    CHECK(withRecoil != withAim);
+    auto& recoil = registry.get<RecoilComponent>(eye);
+    const auto moved = [&](auto change) {
+        const RecoilComponent kept = recoil;
+        change(recoil);
+        const uint64_t hash = StateHash::Compute(registry);
+        recoil = kept;
+        return hash != withRecoil && StateHash::Compute(registry) == withRecoil;
+    };
+    CHECK(moved([](RecoilComponent& r) { r.pitch = 0.01f; }));
+    CHECK(moved([](RecoilComponent& r) { r.yaw = 0.01f; }));
+    CHECK(moved([](RecoilComponent& r) { r.pitchVelocity = 0.01f; }));
+    CHECK(moved([](RecoilComponent& r) { r.yawVelocity = 0.01f; }));
+    CHECK(moved([](RecoilComponent& r) { r.shots = 1; }));
+    CHECK(moved([](RecoilComponent& r) { r.quietTicks = 1; }));
+}
+
+static void testARuntimeSlotBringsTheAimAndTheRecoilBack() {
+    const fs::path folder = scratch("slot");
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "aim";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+
+    restProcess();
+    std::string savedBlock;
+    uint64_t savedHash = 0;
+    {
+        SimulationHost host(headlessOptions());
+        host.RunFrames(3);
+        const entt::entity camera = FindPrimaryCamera(host.Registry());
+        CHECK(camera != entt::null);
+        host.Registry().emplace<PlayerAimComponent>(camera, unusualAim());
+        host.Registry().emplace<RecoilComponent>(camera, unusualRecoil());
+        const sg::WriteResult written = sg::Write(folder, "aim", host.Registry(), write);
+        CHECK_MSG(written.ok, written.error);
+        savedHash = host.Hash();
+    }
+    restProcess();
+    {
+        SimulationHost host(headlessOptions());
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "aim", read);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        const entt::entity camera = FindPrimaryCamera(host.Registry());
+        const auto* aim = camera != entt::null ? host.Registry().try_get<PlayerAimComponent>(camera) : nullptr;
+        const auto* recoil = camera != entt::null ? host.Registry().try_get<RecoilComponent>(camera) : nullptr;
+        CHECK(aim != nullptr && recoil != nullptr);
+        if (aim != nullptr && recoil != nullptr) {
+            const RecoilComponent wanted = unusualRecoil();
+            CHECK(bits(aim->yaw) == bits(unusualAim().yaw) && bits(aim->pitch) == bits(unusualAim().pitch));
+            CHECK(bits(recoil->pitch) == bits(wanted.pitch) && bits(recoil->yaw) == bits(wanted.yaw));
+            CHECK(bits(recoil->pitchVelocity) == bits(wanted.pitchVelocity) && bits(recoil->yawVelocity) == bits(wanted.yawVelocity));
+            CHECK(recoil->shots == wanted.shots && recoil->quietTicks == wanted.quietTicks);
+        }
+        CHECK_MSG(host.Hash() == savedHash, "the restored world hashes as the saved one");
+    }
+    restProcess();
+}
+
 static void runTests() {
     testTheForwardTableIsReproducedBitForBit();
     testForwardIsTheCamerasConvention();
@@ -266,6 +491,9 @@ static void runTests() {
     testTheSpringTableIsReproducedBitForBit();
     testTheSpringFollowsTheClosedForm();
     testWrappingAndTheLimit();
+    testTheComponentsRoundTripAScene();
+    testTheHashSeesTheAimAndTheRecoil();
+    testARuntimeSlotBringsTheAimAndTheRecoilBack();
 }
 
 TEST_MAIN("test_playeraim", 60)

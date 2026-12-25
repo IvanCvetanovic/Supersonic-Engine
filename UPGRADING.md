@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A `PlayerAimComponent` and a `RecoilComponent`, and what a scene, the hash and a checkpoint say of them (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Data (new optional keys, one new checkpoint list); Compile (new components); no existing value changes
+Changed:    `core/PlayerAim.hpp` adds `PlayerAimComponent` (yaw and pitch in radians, sensitivity, stick rate, pitch limit, flags) and `RecoilComponent` (a spring's omega, the ticks after which the shot count restarts, and a running offset). A scene writes `"PlayerAim"` and `"Recoil"` (authored fields; the aim's yaw and pitch are what the tick left) only for an entity that has them. The state hash folds yaw and pitch, and the recoil's running state, only for such an entity, so no pinned value moves. A Runtime checkpoint adds a `"Recoils"` list only when a recoil exists, so every other checkpoint keeps its bytes; a checkpoint with one is refused by an older engine. Nothing in the engine steps them yet.
+Affects:    A game with components of its own of these names inside `namespace Supersonic`.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run.
+
 ### First-person aim: the arithmetic (`core/PlayerAim.hpp`, HP10)    the commit that carries this entry, 25 December 2026
 Level:      Build (new source file in the engine library; no CMake option, no change to any existing API)
 Changed:    New `core/PlayerAim.hpp`: `PlayerAim::WrapAngle`, `PitchLimit`, `SpringStep` (one exact step of a critically damped spring), `Forward` (an aim's unit vector, yaw and pitch in radians in the camera's convention) and `SpreadCone` (a uniform direction in a cone from two numbers), all through `DetMath`. Nothing in the engine calls them yet.

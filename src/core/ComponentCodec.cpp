@@ -1,4 +1,5 @@
 #include "core/ComponentCodec.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
 #include <vector>
@@ -1262,6 +1263,27 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // FIRST-PERSON AIM (HP10): the aim is authored and running at once, so `yaw` and `pitch` are what the tick left; the recoil writes only what was authored (its
+    // running offset is carried by a checkpoint, core/RuntimeState.cpp). Nothing for an entity without the component.
+    if (const auto* aim = registry.try_get<PlayerAimComponent>(entity)) {
+        out << indent << "\"PlayerAim\": {\n";
+        out << indent << "  \"Yaw\": " << jsonSafe(aim->yaw, "PlayerAim Yaw") << ",\n";
+        out << indent << "  \"Pitch\": " << jsonSafe(aim->pitch, "PlayerAim Pitch") << ",\n";
+        out << indent << "  \"Sensitivity\": " << jsonSafe(aim->mouseSensitivity, "PlayerAim Sensitivity") << ",\n";
+        out << indent << "  \"StickRate\": " << jsonSafe(aim->stickRate, "PlayerAim StickRate") << ",\n";
+        out << indent << "  \"PitchLimit\": " << jsonSafe(aim->pitchLimit, "PlayerAim PitchLimit") << ",\n";
+        out << indent << "  \"InvertPitch\": " << (aim->invertPitch ? "true" : "false") << ",\n";
+        out << indent << "  \"ReadsInput\": " << (aim->readsInput ? "true" : "false") << ",\n";
+        out << indent << "  \"DriveCamera\": " << (aim->driveCamera ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+    if (const auto* recoil = registry.try_get<RecoilComponent>(entity)) {
+        out << indent << "\"Recoil\": {\n";
+        out << indent << "  \"Recovery\": " << jsonSafe(recoil->recovery, "Recoil Recovery") << ",\n";
+        out << indent << "  \"ResetTicks\": " << recoil->resetTicks << "\n";
+        out << indent << "},\n";
+    }
+
     // The 2D camera rig's authored fields (S16): `CameraFollow` and `Parallax`, in core/CameraRigCodec.cpp. Nothing for an entity that has neither.
     CameraRigCodec::Write(registry, entity, out, indent);
 
@@ -2302,6 +2324,28 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         projectile.restitution = p["Restitution"].AsFloat(fresh.restitution);
         projectile.hitTriggers = p["HitTriggers"].AsBool(fresh.hitTriggers);
         projectile.pushMass = p["PushMass"].AsFloat(fresh.pushMass);
+    }
+
+    // First-person aim and recoil (HP10). A missing key keeps the component's own default.
+    if (node.Has("PlayerAim")) {
+        const auto& a = node["PlayerAim"];
+        auto& aim = registry.emplace_or_replace<PlayerAimComponent>(entity);
+        const PlayerAimComponent fresh{};
+        aim.yaw = a["Yaw"].AsFloat(fresh.yaw);
+        aim.pitch = a["Pitch"].AsFloat(fresh.pitch);
+        aim.mouseSensitivity = a["Sensitivity"].AsFloat(fresh.mouseSensitivity);
+        aim.stickRate = a["StickRate"].AsFloat(fresh.stickRate);
+        aim.pitchLimit = a["PitchLimit"].AsFloat(fresh.pitchLimit);
+        aim.invertPitch = a["InvertPitch"].AsBool(fresh.invertPitch);
+        aim.readsInput = a["ReadsInput"].AsBool(fresh.readsInput);
+        aim.driveCamera = a["DriveCamera"].AsBool(fresh.driveCamera);
+    }
+    if (node.Has("Recoil")) {
+        const auto& r = node["Recoil"];
+        auto& recoil = registry.emplace_or_replace<RecoilComponent>(entity);
+        const RecoilComponent fresh{};
+        recoil.recovery = r["Recovery"].AsFloat(fresh.recovery);
+        recoil.resetTicks = asCount(r["ResetTicks"].AsNumber(static_cast<double>(fresh.resetTicks)));
     }
 
     CameraRigCodec::Read(registry, entity, node);   // the 2D camera rig (S16): `CameraFollow` and `Parallax`
