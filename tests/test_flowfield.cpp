@@ -784,6 +784,15 @@ void testBuildOrderIsTheTickThenTheKey() {
     const uint32_t eastCells = solved(map, kEast).Reached();
     first.Step(eastCells);
     CHECK_MSG(first.Find(map, kEast).field && !first.Find(map, kWest).field, "the older one finished first");
+
+    // A build already started stays first, even past a key asked for in the same tick that sorts before it: only one search is
+    // ever under way.
+    FlowFieldCache started;
+    started.Request(map, kEast, 1);
+    CHECK_EQ(started.Step(3), 3u);
+    started.Request(map, kWest, 1);
+    started.Step(eastCells - 3);
+    CHECK_MSG(started.Find(map, kEast).field && !started.Find(map, kWest).field, "the started one finished first");
 }
 
 void testEvictionDropsTheLeastRecentlyAskedFor() {
@@ -811,17 +820,15 @@ void testEvictionDropsTheLeastRecentlyAskedFor() {
     CHECK_EQ(greedy.Size(), 1u);
     CHECK(greedy.Find(map, kMid).field != nullptr);
 
-    // Ties go to the smaller key: (0,0) sorts before (23,17) and both were asked for at tick 1.
-    FlowFieldCache tied(capacityOf(1));
+    // Ties go to the smaller key: (0,0) sorts before (23,17), both were asked for at tick 1, and only one has to go.
+    FlowFieldCache tied(capacityOf(2));
     tied.Request(map, kEast, 1);
     tied.Request(map, kWest, 1);
     tied.Step(0xFFFFFFFFu);
     tied.Request(map, kMid, 2);
     tied.Step(1);
-    CHECK_EQ(tied.Size(), 1u);
-    CHECK_MSG(tied.Find(map, kMid).field == nullptr && tied.Find(map, kEast).field == nullptr &&
-                  tied.Find(map, kWest).field == nullptr,
-              "both of tick 1 went, the one of tick 2 is building");
+    CHECK_EQ(tied.Size(), 2u);
+    CHECK_MSG(tied.Find(map, kEast).field != nullptr && tied.Find(map, kWest).field == nullptr, "the smaller key went");
 }
 
 void testTheHashSeesProgressAndOnlyProgress() {

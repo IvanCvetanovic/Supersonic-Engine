@@ -71,3 +71,33 @@ The **radix heap** is taken: never much behind the best, no window, so no cost c
 - A map that changes under a half-built field: finish on the old costs or restart? [Finish: progress is monotonic, and HS4's movement step refuses a blocked cell.]
 
 **Not in this row.** HS4's size classes, stamping and placement; incremental field repair; a script ABI block; building independent fields on worker threads; a line-of-sight flag per cell.
+
+## As built (25 December 2026, branch `cloud/bk-strategy`)
+
+- `core/NavCostMap.{hpp,cpp}`, `core/FlowField.{hpp,cpp}` (with `FlowSearch`), `core/FlowFieldCache.{hpp,cpp}`, `core/NavNeighbours.hpp` (the neighbour table the field search, the flow step and `FindPath` share), `NavGrid` on top of them, `NavBounds::Direction`, `NavSystem::PublishCostMap` and `PublishFlowFields`, `tests/test_flowfield.cpp` (the 109th suite; 6,804 checks), `tools/bench/flowfield_bench.cpp`. Nothing in the engine calls the new classes.
+- Commits: `14e2867` the card; `7c85a23` `NavCostMap`, `NavGrid` storing its costs in one (suite registered, counts); `3065bd0` `FlowSearch`, `FlowField`, `NavGrid::Build` on the search; `6b295ff` `FlowDirection`, `NavBounds::Direction`; `84e6773` `FlowFieldCache`; `11a6f42` publishing into the state hash; `775e904` the bench and ARCHITECTURE 12b; and the closing commit (this section, the queue, the tracker, the started-first and tie cases).
+
+**Where it differs from the design above**
+- Eviction happens at the start of `Step`, not when a new key is inserted: inserting evicted a key that was requested later in the same tick, so the result depended on the order of the requests. After `Request` calls and before `Step` the cache can hold more than the cap.
+- `Request` is `(map, goals, tick, agentClass = 0)`, the tick before the class so that the class can default.
+- The cache's `Hash` also folds the latest tick seen, which eviction reads.
+- `NavSystem` has two new publish calls and not overloads of `Publish`, so that `Publish(registry, name, nullptr)` stays unambiguous.
+- `NavGrid::FlowAt` and `FlowField::FlowAt` are one function, `FlowStepAt`.
+
+**Found while building.** A goal drawn onto a wall makes a field of nothing, and a cache case that stepped three cells found nothing to settle: the cache cases open their goal cells. A started build being first in the queue could not be observed until a case asked, in one tick, for a key that sorts before it. A tie between two evictable keys cannot be observed at a cap of one, since both go; the case uses a cap of two.
+
+**Measured** (the cloud box, GCC 13.3 Release, another build running; `flowfield_bench --rounds 5`, medians)
+
+| map | one step | `NavGrid::Build` | 2,000 cells a step | every direction |
+|---|---|---|---|---|
+| 256 open / rough | 2.4 / 4.3 ms | 4.0 / 3.8 ms | 33 / 27 steps, under 1.3 ms each | 3.1 / 2.7 ms |
+| 512 open / rough | 9.8 / 22 ms | 9.8 / 18 ms | 132 / 105 steps, under 0.5 ms each | 7.4 / 12 ms |
+| 1,024 open / rough | 59 / 80 ms | 42 / 73 ms | 525 / 419 steps, under 0.7 ms each | 24 / 59 ms |
+
+The checksum of distances and directions is `bb5d2fd90ac0d468` under GCC 13.3 and Clang 18.1.3. The row's 512 by 512 is met by either a budget or a few ticks' patience; 1,024 by 1,024 wants a budget.
+
+**Not built.** HS4 (size classes, dynamic obstacles, terrain, placement), incremental field repair, a script ABI block, threaded building, a line-of-sight shortcut to the goal, `agentClass` beyond an opaque number.
+
+**Verification (cloud).** Every case was run against a stub or the code before it and seen to fail first. The oracles are held by their controls: a relaxation that cuts corners, one cell of budget more, a gradient without its two rules (which breaks the property in 1,141 of 2,691 reachable cells), and a changed cell. `NavGrid`'s distances, flow steps and hashes are held to values read from the code before the change. 22 planted defects in the new code: every one fails `test_flowfield` (two, a corner rule and a wall seeded as a goal, fail `test_nav` too). GCC 13.3 Release with `SUPERSONIC_WERROR`, every target, and `test_flowfield` under AddressSanitizer and UndefinedBehaviorSanitizer (without its registry case) with no finding; Clang 18.1.3 compiles the new sources, the suite and the bench with `-Werror` and agrees on the checksum; `tools/check.sh docs` passes. `test_nav`, `test_determinism`, `test_replay`, `test_netproof` and `test_activation` pass with no pinned value moved. The full gate runs at integration.
+
+**Local.** BK.HS3.01 (MSVC build and suites) and BK.HS3.02 (the bench on both laptops), [local testing queue](../../2026-12-05-local-testing-queue.md). Owner decisions are in its Section 5.
