@@ -429,6 +429,52 @@ void testANewSceneClearsTheEffects() {
     CHECK_EQ(EffectsWorld::Find(sim)->Live(), size_t{1});
 }
 
+// What the renderer does in a frame: it asks for the world with Find and gathers what is there. A replaced scene must show nothing even when no Advance has run since, which is the
+// editor's edit mode after a Stop, an undo or opening a scene (the simulation does not run there), and the frame a load happens in.
+void testAReplacedSceneShowsNoEffectsBeforeTheNextAdvance() {
+    const std::string prefab = writeEffectPrefab("stopped", 10.0f);
+    const Frustum frustum = perspectiveView();
+    const glm::vec3 camera(0.0f, 0.0f, 5.0f);
+    const auto played = [&](entt::registry& sim) {
+        sim.ctx().emplace<SceneGeneration>().value = 3;
+        EffectsWorld& effects = EffectsWorld::For(sim);
+        const entt::entity root = effects.Play(prefab, {});
+        effects.Registry().emplace<LightComponent>(root).type = static_cast<int>(LightType::Point);
+        BeamComponent style;
+        style.trail = 2.0f;
+        CHECK(effects.Tracer({}, {0.0f, 0.0f, -40.0f}, 100.0f, style) != entt::null);
+        EffectsWorld::Advance(sim, 0.1f);
+    };
+    const auto frame = [&](const entt::registry& sim, size_t& particles, size_t& lights) {
+        const EffectsWorld* world = EffectsWorld::Find(sim);
+        std::vector<RenderSystem::ParticleDraw> draws;
+        std::vector<glm::mat4> models;
+        entt::registry scene;
+        RenderSystem::GatherEffectDraws(scene, frustum, camera, draws, models, world != nullptr ? &world->Registry() : nullptr);
+        particles = draws.size();
+        lights = world != nullptr ? world->Lights(8).size() : 0;
+    };
+
+    entt::registry sim;
+    played(sim);
+    size_t particles = 0;
+    size_t lights = 0;
+    frame(sim, particles, lights);
+    CHECK(particles > 0 && lights == 1);   // the control: the same frame before the scene is replaced does show them
+    ++sim.ctx().get<SceneGeneration>().value;
+    frame(sim, particles, lights);
+    CHECK_EQ(particles, size_t{0});
+    CHECK_EQ(lights, size_t{0});
+
+    // And the renderer's other question, through the pointer that can change the world: it empties it.
+    entt::registry second;
+    played(second);
+    CHECK_EQ(EffectsWorld::Find(second)->Live(), size_t{2});
+    ++second.ctx().get<SceneGeneration>().value;
+    CHECK(EffectsWorld::Find(second) != nullptr && EffectsWorld::Find(second)->Live() == 0);
+    CHECK(liveParticles(EffectsWorld::Find(second)->Registry()) == 0);
+}
+
 void testEveryEffectHasItsOwnSeedAndTheSameRunTheSameOnes() {
     const std::string free = writeEffectPrefab("free", 1.0f);
     const std::string seeded = writeEffectPrefab("seeded", 1.0f, 6, 7);
@@ -1014,6 +1060,7 @@ void runTests() {
     testAnEffectEndsWithItsLifetime();
     testTheOldestEffectIsDroppedPastTheCap();
     testANewSceneClearsTheEffects();
+    testAReplacedSceneShowsNoEffectsBeforeTheNextAdvance();
     testEveryEffectHasItsOwnSeedAndTheSameRunTheSameOnes();
     testAnEffectFollowsItsTarget();
     testATracerEffectTravelsAndEnds();

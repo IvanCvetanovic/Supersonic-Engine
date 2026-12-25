@@ -44,7 +44,8 @@ public:
 
     // The effects world of `simulation`, made on first use and emptied when the scene has been replaced since it was made.
     static EffectsWorld& For(entt::registry& simulation);
-    // The one that is there, or null. Makes nothing.
+    // The one that is there, or null. Makes nothing. Both see a replaced scene at once: the first empties the world as For does, the second answers null for a world made for a scene that has
+    // been replaced, so what asks and draws never shows the old scene's effects.
     static EffectsWorld* Find(entt::registry& simulation);
     static const EffectsWorld* Find(const entt::registry& simulation);
     // One frame of `deltaTime` seconds of the effects world of `simulation`, if there is one: see advance.

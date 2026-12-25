@@ -59,15 +59,22 @@ EffectsWorld& EffectsWorld::For(entt::registry& simulation) {
     return *world;
 }
 
-EffectsWorld* EffectsWorld::Find(entt::registry& simulation) { return simulation.ctx().find<EffectsWorld>(); }
+// A replaced scene (a load, an undo, a Stop) empties the world where it is asked for, not at the next Advance: the editor does not advance outside Play, and a load in a frame comes after
+// the frame's Advance, so a caller that only asked and drew would show the old run's effects.
+EffectsWorld* EffectsWorld::Find(entt::registry& simulation) {
+    EffectsWorld* world = simulation.ctx().find<EffectsWorld>();
+    if (world != nullptr) world->refresh(simulation);
+    return world;
+}
 
-const EffectsWorld* EffectsWorld::Find(const entt::registry& simulation) { return simulation.ctx().find<EffectsWorld>(); }
+// Cannot empty it: a world made for a scene that has since been replaced has nothing to show, so it is as if there were none.
+const EffectsWorld* EffectsWorld::Find(const entt::registry& simulation) {
+    const EffectsWorld* world = simulation.ctx().find<EffectsWorld>();
+    return world != nullptr && world->m_generation == generationOf(simulation) ? world : nullptr;
+}
 
 void EffectsWorld::Advance(entt::registry& simulation, float deltaTime, const AnimationLibrary* library) {
-    EffectsWorld* world = Find(simulation);
-    if (world == nullptr) return;
-    world->refresh(simulation);
-    world->advance(simulation, deltaTime, library);
+    if (EffectsWorld* world = Find(simulation)) world->advance(simulation, deltaTime, library);
 }
 
 void EffectsWorld::Clear() {
