@@ -254,8 +254,11 @@ void SpatialGrid::NearestN(const glm::vec3& centre, size_t k, float maxRadius, c
         }
         radius *= 2.0;
     }
-    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), foundByDistance);
-    if (out.size() - first > k) out.resize(first + k);
+    // Only the k that are kept need ordering: a disc far from a crowd can hold thousands of entries for a handful kept.
+    const auto begin = out.begin() + static_cast<std::ptrdiff_t>(first);
+    const size_t kept = std::min(k, out.size() - first);
+    std::partial_sort(begin, begin + static_cast<std::ptrdiff_t>(kept), out.end(), foundByDistance);
+    out.resize(first + kept);
 }
 
 void SpatialGrid::RaycastAll(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, const Filter& filter,
