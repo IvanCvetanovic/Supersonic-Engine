@@ -70,7 +70,8 @@ glm::mat3 RotationOf(const glm::mat4& matrix);
 std::vector<glm::mat4> RestMatrices(const Skeleton& skeleton);
 
 // A definition from the skeleton's rest pose: one bone per joint whose children are far enough (one child: a capsule along the
-// segment; several: a box round the joint and its children), masses by volume. Empty for a rig with nothing long enough. +, -, *, /
+// segment; several: a box round the joint and its children), masses by volume. A motion root (a parentless joint whose one child branches
+// and is nearer its own children than the root) gets none. Empty for a rig with nothing long enough. +, -, *, /
 // and sqrt alone, so one rig is one definition on every machine.
 RagdollDefinition Generate(const Skeleton& skeleton, const RagdollGenerateOptions& options = {});
 

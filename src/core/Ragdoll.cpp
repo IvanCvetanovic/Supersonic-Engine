@@ -108,6 +108,14 @@ RagdollDefinition Generate(const Skeleton& skeleton, const RagdollGenerateOption
     std::vector<std::size_t> chosen;
     for (std::size_t i = 0; i < count; ++i) {
         for (const std::size_t child : children[i]) reach[i] = std::max(reach[i], glm::length(at[child] - at[i]));
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        // A motion root: a parentless joint whose one child branches and is nearer to its own children than to the root (a root on the floor under
+        // the pelvis). It moves the character and is no bone of the body.
+        if (skeleton.joints[i].parent < 0 && children[i].size() == 1) {
+            const std::size_t only = children[i][0];
+            if (children[only].size() >= 2 && reach[i] > reach[only]) continue;
+        }
         if (reach[i] >= shortest && reach[i] > 0.0f) chosen.push_back(i);
     }
     if (chosen.empty()) return definition;

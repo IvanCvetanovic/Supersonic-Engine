@@ -104,7 +104,7 @@ Verified:   `test_ragdoll` (one body per bone at the rest pose, a humanoid pushe
 
 ### Ragdoll definitions: `core/Ragdoll.hpp` (HP8)    the commit that carries this entry, 25 December 2026
 Level:      Additive (new types and functions; nothing calls them yet)
-Changed:    A new header, `core/Ragdoll.hpp`: a `RagdollDefinition` (bones with a capsule or box, a mass and the joint's limits, parents first), `Ragdoll::Generate` from a skeleton's rest pose, and `Ragdoll::ToJson` and `Ragdoll::Parse` for its `.json` file (`"Version": 1`).
+Changed:    A new header, `core/Ragdoll.hpp`: a `RagdollDefinition` (bones with a capsule or box, a mass and the joint's limits, parents first), `Ragdoll::Generate` from a skeleton's rest pose, and `Ragdoll::ToJson` and `Ragdoll::Parse` for its `.json` file (`"Version": 1`). A motion root (a parentless joint above a branching pelvis that is further from the root than from its own children) gets no bone.
 Affects:    Nothing.
 To do:      Nothing.
 Fallout:    none.

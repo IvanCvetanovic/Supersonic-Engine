@@ -386,6 +386,42 @@ void testTheBonesOfAHumanoid() {
     CHECK(Ragdoll::Generate(Skeleton{}).bones.empty());
 }
 
+// A rig with a motion root on the floor under the pelvis, as some exporters make: that joint moves the character, it is no bone of the body.
+void testAMotionRootGetsNoBody() {
+    const auto rig = [](bool branching) {
+        Skeleton skeleton;
+        const auto add = [&skeleton](const char* name, int parent, const glm::vec3& offset) {
+            Joint joint;
+            joint.name = name;
+            joint.parent = parent;
+            joint.restTranslation = offset;
+            skeleton.joints.push_back(joint);
+        };
+        add("root", -1, {0.0f, 0.0f, 0.0f});
+        add("pelvis", 0, {0.0f, 1.0f, 0.0f});
+        add("spine", 1, {0.0f, 0.2f, 0.0f});
+        add("chest", 2, {0.0f, 0.3f, 0.0f});
+        if (branching) {
+            add("thigh.L", 1, {0.1f, -0.05f, 0.0f});
+            add("shin.L", 4, {0.0f, -0.45f, 0.0f});
+            add("thigh.R", 1, {-0.1f, -0.05f, 0.0f});
+            add("shin.R", 6, {0.0f, -0.45f, 0.0f});
+        }
+        return skeleton;
+    };
+    const auto names = [](const RagdollDefinition& definition) {
+        std::vector<std::string> all;
+        for (const RagdollBone& bone : definition.bones) all.push_back(bone.joint);
+        return all;
+    };
+    const std::vector<std::string> body = names(Ragdoll::Generate(rig(true)));
+    CHECK(!body.empty() && body.front() == "pelvis");
+    CHECK(std::find(body.begin(), body.end(), "root") == body.end());
+    // CONTROL: a chain that does not branch at the second joint keeps its first: it is a limb, not a motion root.
+    const std::vector<std::string> chain = names(Ragdoll::Generate(rig(false)));
+    CHECK(!chain.empty() && chain.front() == "root");
+}
+
 void testARigInCentimetresMakesTheSameDefinition() {
     const RagdollDefinition metres = Ragdoll::Generate(humanoid());
     const RagdollDefinition centimetres = Ragdoll::Generate(humanoid(0.01f));
@@ -908,6 +944,7 @@ static void runTests() {
     testTheCodecCarriesAConeTwist();
     testTheRestMatricesAreThePoseThePictureComposes();
     testTheBonesOfAHumanoid();
+    testAMotionRootGetsNoBody();
     testARigInCentimetresMakesTheSameDefinition();
     testTheDefinitionRoundTripsThroughItsFile();
     testABrokenDefinitionIsRefusedWithAReason();
