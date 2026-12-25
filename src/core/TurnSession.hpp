@@ -140,7 +140,8 @@ struct TurnConfig {
     // Every `checkTurns` turns each peer hashes its state (StateHash::Compute) at the turn's first tick and says it with a later turn; when the hashes of one turn differ, every peer stops at the
     // same turn. 0: no check. The same on every peer (a session's term).
     uint32_t checkTurns{10};
-    // A player the run has waited for and not heard from for this long is dropped by the host, with `dropPolicy` (0: only by RequestDrop, and everyone waits). The time is counted from when the
+    // A player the run has waited for and not heard from for this long is dropped by the host, with `dropPolicy` (0: only by RequestDrop, and everyone waits); and, while the run waits for a
+    // player being dropped, anybody not heard from for that long, as the drop cannot be agreed without them. The time is counted from when the
     // session was made, so make it when every player is ready to run. Read by the host alone.
     uint64_t dropAfterMicros{0};
     DropPolicy dropPolicy{DropPolicy::Remove};

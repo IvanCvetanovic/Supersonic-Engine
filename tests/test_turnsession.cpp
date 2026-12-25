@@ -1301,6 +1301,25 @@ void testNoPlayerIsDroppedUnlessSilentForTheTimeAllowed() {
     }
 }
 
+// A second player who goes quiet while the run already stands on the first: it may have said everything the run waits for, so it is not missing, and
+// yet the first one's drop cannot be agreed without it. It is dropped too, by itself.
+void testASecondPlayerWhoGoesQuietIsDroppedByItself() {
+    for (const int later : {8, 15, 30}) {
+        MatchSetup setup = setupOf(3, "lan");
+        setup.config.dropAfterMicros = 500000;
+        Match match("twoquiet" + std::to_string(later), setup);
+        match.bot = movingBot;
+        CHECK(match.runTo(120));
+        match.at(2).dead = true;
+        for (int i = 0; i < later; ++i) match.frame();
+        match.at(1).dead = true;
+        for (int i = 0; i < 600; ++i) match.frame();
+        const std::string name = std::to_string(later) + " frames apart";
+        CHECK_MSG(match.at(0).turns->Link().DroppedFrom(1).has_value() && match.at(0).turns->Link().DroppedFrom(2).has_value(), name);
+        CHECK_MSG(match.at(0).host->Tick() > 400, name + ": the host is at tick " + std::to_string(match.at(0).host->Tick()) + ", " + match.at(0).turns->StatusLine());
+    }
+}
+
 // ---- what is agreed before the start ------------------------------------------------------------------------------------------
 
 SessionTerms someTerms() {
@@ -1459,6 +1478,7 @@ void runTests() {
     CHECK_MSG(ai.unit != removed.unit, "and the game played the units of a player left to it");
     testTheHostCanDropAPlayerAndTheDroppedOneIsTold();
     testNoPlayerIsDroppedUnlessSilentForTheTimeAllowed();
+    testASecondPlayerWhoGoesQuietIsDroppedByItself();
     testTheTermsOfASessionAreOneNumberOfEveryOne();
     testASceneFileIsHashedByWhatItHolds();
     testAJoinerWithOtherTermsIsTurnedAway();

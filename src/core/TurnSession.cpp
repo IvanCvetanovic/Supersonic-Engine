@@ -563,7 +563,12 @@ void TurnSession::Pump(uint64_t runTick) {
     m_waiting.missingSlots = missingFor(m_waiting.turn);
     // The host gives up on a player the run waits for that has been quiet too long.
     if (m_config.dropAfterMicros == 0 || m_config.link.localSlot != 0) return;
-    const uint32_t gone = m_waiting.missingSlots & m_link->Report().silentSlots;
+    const uint32_t silent = m_link->Report().silentSlots;
+    uint32_t gone = m_waiting.missingSlots & silent;
+    // A drop is agreed by every other player, and what some lack of the dropped one comes from the others: while the run waits for a player being
+    // dropped, anybody silent holds it, missing or not.
+    for (uint8_t slot = 1; slot < m_config.link.playerCount; ++slot)
+        if (m_link->Dropping(slot) && (m_waiting.missingSlots & (uint32_t{1} << slot)) != 0) gone = silent;
     for (uint8_t slot = 1; slot < m_config.link.playerCount; ++slot)
         if ((gone & (uint32_t{1} << slot)) != 0) RequestDrop(slot, m_config.dropPolicy);
 }
