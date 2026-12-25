@@ -80,6 +80,8 @@ struct GameManifest {
     // assets/lang if its en.json is one of the engine's tables, and no table (every element draws its literal) if not. Read from and written to "Strings", which is
     // written only when set. A game whose named folder cannot be loaded stops at startup.
     std::string strings;
+    // Which way the HUD reads (HU5, core/UICanvas.hpp UIDirectionSettings): "ltr", "rtl" or "language". Empty, the default, is left to right. Written only when set.
+    std::string uiDirection;
 
     // How many joint matrices the renderer's palette holds for a frame (core/SkinPalette.hpp): 64 bytes each and two buffers, so the default
     // of 8,192 costs 1 MiB of device memory. Read from and written to "SkinPaletteMatrices", which is written only when it is not the default.
@@ -308,6 +310,9 @@ std::string ResolveFontTable(const GameManifest& manifest, const std::string& op
                              const std::function<bool(const std::string&)>& exists);
 
 inline constexpr const char* kConventionalStringsFolder = "assets/lang";
+
+// --ui-direction, else the manifest's "UIDirection" (HU5); empty when neither says.
+std::string ResolveUIDirection(const GameManifest& manifest, const std::string& option);
 
 // Which folder of string tables a run loads (HU4): the manifest's `Strings` (beside the game in `gameFolder` first), else assets/lang when assets/lang/en.json
 // is there and `isEngineTable` answers yes for it, else none. `exists` answers for a file or a folder. A named folder that is nowhere comes back as written, so

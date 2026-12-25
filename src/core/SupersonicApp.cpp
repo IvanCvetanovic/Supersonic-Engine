@@ -12,6 +12,7 @@
 #include "core/FrameTiming.hpp"
 #include "core/ScriptPluginPath.hpp"
 #include "core/StartupWorld.hpp"
+#include "core/UICanvas.hpp"
 #include "core/UIFonts.hpp"
 #include "core/UIImageFiles.hpp"
 
@@ -260,6 +261,12 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
                 m_registry.ctx().emplace<Localisation>(std::move(strings));
             }
         }
+    }
+
+    // WHICH WAY THE HUD READS (HU5): --ui-direction, else the manifest's "UIDirection". With neither, nothing is published and the HUD reads left to right; a game
+    // may still publish UICanvas::UIDirectionSettings itself.
+    if (const auto way = UICanvas::DirectionNamed(GameRuntime::ResolveUIDirection(m_manifest, m_options.uiDirection))) {
+        m_registry.ctx().emplace<UICanvas::UIDirectionSettings>(UICanvas::UIDirectionSettings{*way, false});
     }
 
     // Workers come up before anything that might dispatch to them: mesh

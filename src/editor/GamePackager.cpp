@@ -193,10 +193,11 @@ Group planStrings(const fs::path& root, std::string& manifestStrings) {
     return group;
 }
 
-// The joint palette size (HK1) the project's own game.manifest, at its root, asks for, else the default. It is the one manifest key neither an export preset nor
-// the one-click package can say, so a package would otherwise lose it without a word; every other key is what the caller asked for. A file that does not say
-// "Game": true is not read, as at run time.
+// The joint palette size (HK1) the project's own game.manifest, at its root, asks for, else the default, and which way its HUD reads (HU5: projectUiDirection).
+// They are the manifest keys neither an export preset nor the one-click package can say, so a package would otherwise lose them without a word; every other key is
+// what the caller asked for. A file that does not say "Game": true is not read, as at run time.
 std::uint32_t projectPaletteMatrices(const fs::path& root) { return projectManifest(root).skinPaletteMatrices; }
+std::string projectUiDirection(const fs::path& root) { return projectManifest(root).uiDirection; }
 
 // Whether `path` (which need not exist) is `folder`, or, unless `itself`, lies inside it: comparing what the folders ARE and never their spelling.
 bool isWithin(const fs::path& path, const fs::path& folder, bool itself) {
@@ -568,6 +569,7 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         manifest.fontTable = manifestFontTable;
         manifest.strings = manifestStrings;
         manifest.skinPaletteMatrices = projectPaletteMatrices(root);
+        manifest.uiDirection = projectUiDirection(root);
         // A packaged game loads the script plugin only when its manifest asks (S30), so the packager asks when it ships one.
         manifest.scriptPlugin = std::any_of(libraries.begin(), libraries.end(), [](const fs::path& library) { return IsScriptPlugin(library); });
         manifestText = GameRuntime::Serialize(manifest);

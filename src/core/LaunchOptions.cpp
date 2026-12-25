@@ -5,6 +5,7 @@
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/ShadowSettings.hpp"
+#include "core/UICanvas.hpp"
 #include "core/Log.hpp"
 
 #include "platform/ExecutablePath.hpp"
@@ -181,6 +182,8 @@ const char* LaunchOptions::Usage() {
            "  --language <tag|pseudo>  show the game's string tables in this language (de, pt-BR), or\n"
            "                  pseudo-localised English, over the system's and the saved choice; a headless\n"
            "                  run draws nothing and ignores it\n"
+           "  --ui-direction <ltr|rtl|language>  which way the HUD reads, over game.manifest's UIDirection;\n"
+           "                  rtl mirrors it, language follows the string tables' language\n"
            "  --check-strings <folder>  check the string tables of that folder against the scenes and\n"
            "                  prefabs under assets/, print what is wrong, then exit 0, 1 or 2 (unreadable)\n"
            "  --log-level <spec>  take only log lines at this level or above: trace, info, warn or\n"
@@ -446,6 +449,8 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
                        });
             };
             if (!value(options.language) || !tagged(options.language)) return fail("--language needs a tag such as de or pt-BR, or pseudo");
+        } else if (arg == "--ui-direction") {
+            if (!value(options.uiDirection) || !UICanvas::DirectionNamed(options.uiDirection)) return fail("--ui-direction needs ltr, rtl or language");
         } else if (arg == "--check-strings") {
             if (!value(options.checkStrings) || options.checkStrings.empty()) return fail("--check-strings needs a folder");
         } else if (arg == "--log-level") {

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -84,6 +86,37 @@ struct UIScaleSettings {
 // are recorded by entity, nothing in the simulation reads one); AT its ends, `match` 0 and 1 (and anything outside 0..1), it is exactly Width and Height, to the bit.
 float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings);
 
+// Which way the screen-space HUD reads (HU5). A game or its layer holds one of these in the registry context, like UIScaleSettings; absent means left to right. Not scene
+// data: never saved with a scene, never hashed or recorded, and PlayMode's Stop puts back what Play found.
+//
+// RIGHT TO LEFT MIRRORS THE SCREEN-SPACE HUD about the game rectangle's vertical middle, for both passes from the one layout: anchors, offsets, stack order, a panel's
+// fill, a toggle's box and caption, a horizontal slider's ends and a screen-space shape; a navigation's left and right swap with them. World-space labels and shapes stay
+// where the world puts them, pictures are not flipped, and a text field's contents are drawn as typed. A click is taken where the picture is, so a recording made one way
+// does not replay the other way round, as with another window size.
+struct UIDirectionSettings {
+    enum class Direction : uint8_t {
+        LeftToRight,
+        RightToLeft,
+        FollowLanguage,   // right to left when the string tables' current language is written that way (Locale::IsRightToLeft)
+    };
+
+    Direction direction{Direction::LeftToRight};
+    bool hyphenJoinsNumbers{false};   // core/UIText.hpp: after Arabic letters a hyphen between two numbers stays with them
+};
+
+// The words the manifest's "UIDirection" and --ui-direction take: "ltr", "rtl" and "language". Anything else is nothing.
+std::optional<UIDirectionSettings::Direction> DirectionNamed(std::string_view word);
+
+// What the settings and the current language amount to: what the layout and both passes act on.
+struct UIFlow {
+    bool rightToLeft{false};
+    bool hyphenJoinsNumbers{false};
+};
+UIFlow FlowOf(const entt::registry& registry);
+
+// `rect` reflected about the vertical middle of `screen`.
+UIRect Mirrored(const UIRect& rect, const UIRect& screen);
+
 // Whether the scene's HUD is there at all (HK15). A game or its layer holds one of these in the registry context, like UIScaleSettings; absent means visible.
 // It is a setting and not scene data: never saved with a scene, never hashed, never recorded, and PlayMode's Stop puts back what Play found.
 //
@@ -136,6 +169,9 @@ using StackedRects = std::unordered_map<entt::entity, UIRect>;
 // `panel.visible` is the panel's answer. If a caller ever wants one flag for
 // both, it should say so by setting both.
 struct StackedLayout {
+    // Right to left (UIDirectionSettings): `rects` are already reflected, and an element the layout places for itself is reflected too.
+    bool mirrored{false};
+
     StackedRects rects;
 
     // Everything inside a hidden container, at any depth - and, since card S5, every entity that is switched off

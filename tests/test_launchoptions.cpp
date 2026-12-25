@@ -1131,6 +1131,19 @@ static void testTheLanguageFlagAndTheStringCheckAreReadAsWritten() {
 
     const std::string usage = LaunchOptions::Usage();
     CHECK_MSG(usage.find("--language <tag|pseudo>") != std::string::npos && usage.find("--check-strings <folder>") != std::string::npos, "the usage names both");
+
+    // --ui-direction <ltr|rtl|language> (HU5): which way this run's HUD reads.
+    CHECK(parse({}).uiDirection.empty());
+    for (const char* word : {"ltr", "rtl", "language"}) {
+        const auto read = parse({"--ui-direction", word});
+        CHECK_MSG(read.ok && read.uiDirection == word, std::string(word) + ": " + read.error);
+    }
+    for (const std::vector<const char*>& bad : {std::vector<const char*>{"--ui-direction"}, std::vector<const char*>{"--ui-direction", "RTL"},
+                                              std::vector<const char*>{"--ui-direction", "auto"}}) {
+        const auto refused = parseVector(bad);
+        CHECK_MSG(!refused.ok && refused.error.find("--ui-direction") != std::string::npos, "refused by name: " + refused.error);
+    }
+    CHECK(std::string(LaunchOptions::Usage()).find("--ui-direction <ltr|rtl|language>") != std::string::npos);
 }
 
 static void testHeadlessIsOffUnlessAskedForAndImpliesAFixedStep() {

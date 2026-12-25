@@ -215,6 +215,8 @@ struct LaunchOptions {
     // --check-strings <folder> (HU4): check the string tables of that folder against the scenes and prefabs under assets/ (core/StringCheck.hpp) and exit 0, 1 or
     // 2, with no window. Empty is not given.
     std::string checkStrings;
+    // --ui-direction <ltr|rtl|language> (HU5): which way this run's HUD reads, over the manifest's "UIDirection".
+    std::string uiDirection;
 
     // --user-data <dir>: where the player's files (settings, controls, saves) live for this run INSTEAD of the platform's folder, with the game's own folder name still
     // appended (platform/ExecutablePath.hpp, SetUserDataRoot). Made absolute against the working directory at the moment of parsing, which is before anything moves it.

@@ -13,6 +13,9 @@ namespace Locale {
 // The language subtag: what stands before the first of `_ - . @`, lowercased. "pt_BR.UTF-8" is "pt", "de-AT" is "de".
 std::string LanguageOf(std::string_view tag);
 
+// Whether `tag` is written right to left (HU5): by its script subtag when it has one (Arab, Hebr, Syrc, Thaa, Nkoo, Adlm, Rohg), else by its language.
+bool IsRightToLeft(std::string_view tag);
+
 // A tag made of a POSIX locale name: the language lowercased, the territory uppercased, joined by '-'. "pt_BR.UTF-8" is "pt-BR", "sr_RS@latin" is "sr-RS".
 // "" for "C", "POSIX", an empty name and a name with no two or three letter language in it.
 std::string TagOf(std::string_view posixName);

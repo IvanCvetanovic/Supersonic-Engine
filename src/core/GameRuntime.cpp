@@ -3,6 +3,7 @@
 #include "core/Log.hpp"
 
 #include "core/Json.hpp"
+#include "core/UICanvas.hpp"
 #include "platform/ExecutablePath.hpp"
 
 #include <filesystem>
@@ -72,6 +73,10 @@ GameManifest Parse(const std::string& text) {
     manifest.fullscreen = root["Fullscreen"].AsBool(false);
     manifest.fontTable = root["Fonts"].AsString("");
     manifest.strings = root["Strings"].AsString("");
+    if (const std::string way = root["UIDirection"].AsString(""); !way.empty()) {
+        if (UICanvas::DirectionNamed(way)) manifest.uiDirection = way;
+        else SUPERSONIC_LOG_ERROR("GameRuntime") << "game.manifest asks for a UIDirection of '" << way << "', which is not ltr, rtl or language; it is not set." << std::endl;
+    }
     manifest.scriptPlugin = root["ScriptPlugin"].AsBool(false);
     // Absent, zero or nonsense is the default; the device clamps a number too large or too small when the renderer is built.
     const double palette = root["SkinPaletteMatrices"].AsNumber(0.0);
@@ -123,6 +128,10 @@ std::string Serialize(const GameManifest& manifest) {
     if (!manifest.strings.empty()) {
         out << ",\n  \"Strings\": \"" << Json::Escape(manifest.strings) << "\"";
     }
+    // The same: only a game that says which way its HUD reads (HU5).
+    if (!manifest.uiDirection.empty()) {
+        out << ",\n  \"UIDirection\": \"" << Json::Escape(manifest.uiDirection) << "\"";
+    }
     // The same: only a game that loads the script plugin says so.
     if (manifest.scriptPlugin) {
         out << ",\n  \"ScriptPlugin\": true";
@@ -167,6 +176,8 @@ std::string ResolveFontTable(const GameManifest& manifest, const std::string& op
     if (exists && exists(convention)) return convention;
     return std::string();
 }
+
+std::string ResolveUIDirection(const GameManifest& manifest, const std::string& option) { return option.empty() ? manifest.uiDirection : option; }
 
 std::string ResolveStringsFolder(const GameManifest& manifest, const std::string& gameFolder, const std::function<bool(const std::string&)>& exists,
                                  const std::function<bool(const std::string&)>& isEngineTable) {

@@ -392,6 +392,31 @@ static void testAManifestNamesAStringsFolderOnlyWhenItHasOneAndTheRunPicksItByTh
               "a named folder that is nowhere comes back as written, so the load that fails names it");
 }
 
+static void testAManifestNamesTheUiDirectionOnlyWhenItHasOneAndTheFlagWins() {
+    // The "UIDirection" key of game.manifest (HU5): written only when set, so every manifest written before it serialises byte for byte as it did.
+    GameManifest plain;
+    plain.isGame = true;
+    plain.title = "Plain";
+    CHECK_MSG(GameRuntime::Serialize(plain).find("UIDirection") == std::string::npos, "a manifest with no direction has no key: " + GameRuntime::Serialize(plain));
+    CHECK(GameRuntime::Parse(GameRuntime::Serialize(plain)).uiDirection.empty());
+    for (const char* word : {"ltr", "rtl", "language"}) {
+        GameManifest shipped = plain;
+        shipped.uiDirection = word;
+        const std::string text = GameRuntime::Serialize(shipped);
+        CHECK_MSG(text.find(std::string("\"UIDirection\": \"") + word + "\"") != std::string::npos, text);
+        CHECK_MSG(GameRuntime::Parse(text).uiDirection == word, "read back as it was: " + text);
+    }
+    CHECK_MSG(GameRuntime::Parse("{\"Game\": true, \"UIDirection\": \"upwards\"}").uiDirection.empty(), "a word it does not know is not set");
+    CHECK(GameRuntime::Parse("{\"Game\": true, \"UIDirection\": true}").uiDirection.empty());
+
+    GameManifest keyed;
+    keyed.uiDirection = "rtl";
+    CHECK(GameRuntime::ResolveUIDirection(plain, "").empty());
+    CHECK(GameRuntime::ResolveUIDirection(keyed, "") == "rtl");
+    CHECK_MSG(GameRuntime::ResolveUIDirection(keyed, "ltr") == "ltr", "the flag wins");
+    CHECK(GameRuntime::ResolveUIDirection(plain, "language") == "language");
+}
+
 static void testAManifestNamesAFontTableOnlyWhenItHasOneAndTheRunPicksItByTheRules() {
     // The "Fonts" key of game.manifest (S13): written only when set, so every manifest written before it serialises byte for byte as it did.
     GameManifest plain;
@@ -4729,6 +4754,7 @@ static void runTests() {
     testHidingAConfinedPointerLeavesItAlone();
     testAManifestNamesAFontTableOnlyWhenItHasOneAndTheRunPicksItByTheRules();
     testAManifestNamesAStringsFolderOnlyWhenItHasOneAndTheRunPicksItByTheRules();
+    testAManifestNamesTheUiDirectionOnlyWhenItHasOneAndTheFlagWins();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();
 

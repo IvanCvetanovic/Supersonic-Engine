@@ -8,6 +8,9 @@
 
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Locale.hpp"
+#include "core/Localisation.hpp"
+#include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TextShaping.hpp"
 #include "core/UICanvas.hpp"
@@ -690,6 +693,241 @@ static void testTheNewKeysAreSavedOnlyWhenSet() {
     for (auto [e, t] : right.view<UITextComponent>().each()) CHECK(t.paragraphAlign == UIText::Align::Right);
 }
 
+// --- right to left: the settings and the mirrored canvas ---------------------------------------------------------------------------------------------------
+
+static void testWhichWayTheHudReads() {
+    using Way = UICanvas::UIDirectionSettings::Direction;
+    for (const char* tag : {"ar", "ar-EG", "he", "he-IL", "fa", "fa-IR", "ur", "yi", "ps", "az-Arab", "pa-Arab-PK"}) CHECK_MSG(Locale::IsRightToLeft(tag), tag);
+    for (const char* tag : {"en", "de", "ja", "ar-Latn", "az", "az-Latn", "", "-", "arn"}) CHECK_MSG(!Locale::IsRightToLeft(tag), tag);
+
+    CHECK(UICanvas::DirectionNamed("ltr") == Way::LeftToRight && UICanvas::DirectionNamed("rtl") == Way::RightToLeft &&
+          UICanvas::DirectionNamed("language") == Way::FollowLanguage);
+    CHECK(!UICanvas::DirectionNamed("") && !UICanvas::DirectionNamed("RTL") && !UICanvas::DirectionNamed("auto"));
+
+    entt::registry registry;
+    CHECK(!UICanvas::FlowOf(registry).rightToLeft && !UICanvas::FlowOf(registry).hyphenJoinsNumbers);
+    registry.ctx().emplace<UICanvas::UIDirectionSettings>(UICanvas::UIDirectionSettings{Way::RightToLeft, true});
+    CHECK(UICanvas::FlowOf(registry).rightToLeft && UICanvas::FlowOf(registry).hyphenJoinsNumbers);
+
+    registry.ctx().insert_or_assign(UICanvas::UIDirectionSettings{Way::FollowLanguage, false});
+    CHECK_MSG(!UICanvas::FlowOf(registry).rightToLeft, "following a language with no tables is left to right");
+    Localisation strings;
+    std::string problem;
+    CHECK(strings.Table().Add(R"({"language":"en","strings":{}})", problem) && strings.Table().Add(R"({"language":"ar","strings":{}})", problem));
+    registry.ctx().emplace<Localisation>(std::move(strings));
+    CHECK(!UICanvas::FlowOf(registry).rightToLeft);
+    CHECK(registry.ctx().get<Localisation>().SetLanguage("ar"));
+    CHECK_MSG(UICanvas::FlowOf(registry).rightToLeft, "an Arabic language mirrors");
+    registry.ctx().insert_or_assign(UICanvas::UIDirectionSettings{Way::LeftToRight, false});
+    CHECK_MSG(!UICanvas::FlowOf(registry).rightToLeft, "the setting, not the language, decides unless it follows it");
+
+    const UIRect mirrored = UICanvas::Mirrored(UIRect{glm::vec2(110.0f, 20.0f), glm::vec2(130.0f, 40.0f)}, UIRect{glm::vec2(100.0f, 0.0f), glm::vec2(300.0f, 100.0f)});
+    CHECK(mirrored.min == glm::vec2(270.0f, 20.0f) && mirrored.max == glm::vec2(290.0f, 40.0f));
+}
+
+namespace {
+
+void rightToLeft(entt::registry& registry, bool on) {
+    registry.ctx().insert_or_assign(UICanvas::UIDirectionSettings{on ? UICanvas::UIDirectionSettings::Direction::RightToLeft
+                                                                     : UICanvas::UIDirectionSettings::Direction::LeftToRight, false});
+}
+
+// A press and a release at one point; whether `button` took it as a click.
+bool clicks(entt::registry& registry, entt::entity button, const glm::vec2& at) {
+    UICanvas::UIPointer pointer;
+    pointer.position = at;
+    pointer.active = true;
+    frame(registry, {}, &pointer);
+    pointer.down = true;
+    frame(registry, {}, &pointer);
+    pointer.down = false;
+    frame(registry, {}, &pointer);
+    return registry.get<UIButtonComponent>(button).clicked;
+}
+
+Bounds drawnBounds(entt::registry& registry, ImU32 colour) {
+    frame(registry);
+    frame(registry);
+    return boundsOf(colour);
+}
+
+std::string shownBounds(const Bounds& b) { return std::to_string(b.minX) + " .. " + std::to_string(b.maxX); }
+
+bool across(const Bounds& b, float from, float to) { return !b.empty && ::test::nearly(b.minX, from, 2.0f) && ::test::nearly(b.maxX, to, 2.0f); }
+
+entt::entity addButton(entt::registry& registry, int colour, const glm::vec2& offset, const glm::vec2& size) {
+    const entt::entity entity = registry.create();
+    auto& button = registry.emplace<UIButtonComponent>(entity);
+    button.anchor = UIAnchor::TopLeft;
+    button.offset = offset;
+    button.size = size;
+    button.label.clear();
+    button.cornerRadius = 0.0f;
+    button.color = button.hoverColor = button.pressColor = toVec4(systemColour(colour));
+    return entity;
+}
+
+} // namespace
+
+static void testAMirroredCanvas() {
+    Fixture f;
+    addLabel(f.registry, 0, "Name", glm::vec2(100.0f, 100.0f));
+    const entt::entity button = addButton(f.registry, 1, glm::vec2(100.0f, 200.0f), glm::vec2(200.0f, 80.0f));
+
+    const entt::entity panelEntity = f.registry.create();
+    auto& panel = f.registry.emplace<UIPanelComponent>(panelEntity);
+    panel.anchor = UIAnchor::TopLeft;
+    panel.offset = glm::vec2(100.0f, 600.0f);
+    panel.size = glm::vec2(400.0f, 40.0f);
+    panel.cornerRadius = 0.0f;
+    panel.drawTrack = false;
+    panel.fill = 0.25f;
+    panel.color = toVec4(systemColour(2));
+
+    const entt::entity stack = f.registry.create();
+    auto& row = f.registry.emplace<UIStackComponent>(stack);
+    row.anchor = UIAnchor::TopLeft;
+    row.offset = glm::vec2(100.0f, 400.0f);
+    row.horizontal = true;
+    row.spacing = 10.0f;
+    entt::entity inRow[2];
+    for (int i = 0; i < 2; ++i) {
+        inRow[i] = addButton(f.registry, 3 + i, glm::vec2(0.0f), glm::vec2(100.0f, 50.0f));
+        f.registry.emplace<HierarchyComponent>(inRow[i]).parent = stack;
+        f.registry.emplace<UIOrderComponent>(inRow[i]).order = i;
+    }
+
+    const entt::entity toggleEntity = f.registry.create();
+    auto& toggle = f.registry.emplace<UIToggleComponent>(toggleEntity);
+    toggle.anchor = UIAnchor::TopLeft;
+    toggle.offset = glm::vec2(100.0f, 700.0f);
+    toggle.size = glm::vec2(300.0f, 48.0f);
+    toggle.label = "Sound";
+    toggle.fontSize = 28.0f;
+    toggle.boxColor = toVec4(systemColour(5));
+    toggle.textColor = toVec4(systemColour(6));
+
+    const entt::entity sliderEntity = f.registry.create();
+    auto& slider = f.registry.emplace<UISliderComponent>(sliderEntity);
+    slider.anchor = UIAnchor::TopLeft;
+    slider.offset = glm::vec2(100.0f, 800.0f);
+    slider.size = glm::vec2(300.0f, 40.0f);
+    slider.minValue = 0.0f;
+    slider.maxValue = 1.0f;
+    slider.step = 0.25f;
+    slider.value = 0.0f;
+    slider.handleColor = slider.handleHoverColor = toVec4(systemColour(7));
+
+    const entt::entity lineEntity = f.registry.create();
+    auto& line = f.registry.emplace<UIShapeComponent>(lineEntity);
+    line.kind = UIShapeComponent::Kind::Line;
+    line.worldSpace = false;
+    line.anchor = UIAnchor::TopLeft;
+    line.offset = glm::vec2(300.0f, 50.0f);
+    line.endpoint = glm::vec3(100.0f, 0.0f, 0.0f);
+    line.thickness = 4.0f;
+    line.color = toVec4(systemColour(8));
+
+    const entt::entity world = addLabel(f.registry, 9, "world", glm::vec2(100.0f, 0.0f));
+    f.registry.get<UITextComponent>(world).worldSpace = true;
+    f.registry.emplace<TransformComponent>(world);
+
+    // CONTROL first: left to right, everything where it was authored.
+    rightToLeft(f.registry, false);
+    CHECK_MSG(across(drawnBounds(f.registry, systemColour(1)), 100.0f, 300.0f), "left to right: the button: " + shownBounds(boundsOf(systemColour(1))));
+    CHECK(across(boundsOf(systemColour(2)), 100.0f, 200.0f) && across(boundsOf(systemColour(3)), 100.0f, 200.0f) && across(boundsOf(systemColour(4)), 210.0f, 310.0f));
+    CHECK(boundsOf(systemColour(6)).minX > boundsOf(systemColour(5)).maxX);
+    CHECK(across(boundsOf(systemColour(7)), 100.0f, 140.0f));
+    CHECK_MSG(across(boundsOf(systemColour(8)), 300.0f, 400.0f), "the line: " + shownBounds(boundsOf(systemColour(8))));
+    const Bounds worldBefore = boundsOf(systemColour(9));
+    CHECK(clicks(f.registry, button, glm::vec2(200.0f, 240.0f)) && !clicks(f.registry, button, glm::vec2(1720.0f, 240.0f)));
+
+    rightToLeft(f.registry, true);
+    const Bounds name = drawnBounds(f.registry, systemColour(0));
+    CHECK_MSG(::test::nearly(name.maxX, 1820.0f, 3.0f), "a top-left label at the top right: " + shownBounds(name));
+    CHECK_MSG(across(boundsOf(systemColour(1)), 1620.0f, 1820.0f), "the button: " + shownBounds(boundsOf(systemColour(1))));
+    CHECK_MSG(across(boundsOf(systemColour(2)), 1720.0f, 1820.0f), "a panel fills from its right: " + shownBounds(boundsOf(systemColour(2))));
+    CHECK_MSG(across(boundsOf(systemColour(3)), 1720.0f, 1820.0f) && across(boundsOf(systemColour(4)), 1610.0f, 1710.0f), "a row reads from the right");
+    CHECK_MSG(across(boundsOf(systemColour(5)), 1772.0f, 1820.0f), "a toggle's box is on the right: " + shownBounds(boundsOf(systemColour(5))));
+    CHECK_MSG(boundsOf(systemColour(6)).maxX < boundsOf(systemColour(5)).minX && boundsOf(systemColour(6)).maxX > 1750.0f,
+              "its caption to the left of the box: " + shownBounds(boundsOf(systemColour(6))));
+    CHECK_MSG(across(boundsOf(systemColour(7)), 1780.0f, 1820.0f), "a slider's minimum is on the right: " + shownBounds(boundsOf(systemColour(7))));
+    CHECK_MSG(across(boundsOf(systemColour(8)), 1520.0f, 1620.0f), "a screen line runs the other way: " + shownBounds(boundsOf(systemColour(8))));
+    const Bounds worldAfter = boundsOf(systemColour(9));
+    CHECK_MSG(!worldAfter.empty && worldAfter.minX == worldBefore.minX, "a world label stays on its point");
+
+    CHECK_MSG(clicks(f.registry, button, glm::vec2(1720.0f, 240.0f)), "a click where the picture is");
+    CHECK_MSG(!clicks(f.registry, button, glm::vec2(200.0f, 240.0f)), "and not where it was authored");
+    CHECK(clicks(f.registry, inRow[0], glm::vec2(1770.0f, 425.0f)) && clicks(f.registry, inRow[1], glm::vec2(1660.0f, 425.0f)));
+
+    // A drag: pressed on the track at its left end the value goes to the maximum, at its right end to the minimum.
+    const auto pressAt = [&](float x) {
+        UICanvas::UIPointer pointer;
+        pointer.position = glm::vec2(x, 820.0f);
+        pointer.active = true;
+        frame(f.registry, {}, &pointer);
+        pointer.down = true;
+        frame(f.registry, {}, &pointer);
+        pointer.down = false;
+        frame(f.registry, {}, &pointer);
+        return f.registry.get<UISliderComponent>(sliderEntity).value;
+    };
+    CHECK_MSG(pressAt(1522.0f) == 1.0f, "left end is the maximum");
+    CHECK_MSG(pressAt(1818.0f) == 0.0f, "right end the minimum");
+}
+
+static void testNavigationReadsFromTheRight() {
+    Fixture f;
+    const entt::entity first = addButton(f.registry, 1, glm::vec2(100.0f, 100.0f), glm::vec2(200.0f, 80.0f));
+    const entt::entity second = addButton(f.registry, 2, glm::vec2(400.0f, 100.0f), glm::vec2(200.0f, 80.0f));
+    const entt::entity sliderEntity = f.registry.create();
+    auto& slider = f.registry.emplace<UISliderComponent>(sliderEntity);
+    slider.anchor = UIAnchor::TopLeft;
+    slider.offset = glm::vec2(100.0f, 300.0f);
+    slider.size = glm::vec2(500.0f, 40.0f);
+    slider.maxValue = 1.0f;
+    slider.step = 0.25f;
+    slider.value = 0.5f;
+    UICanvas::UINavigationSettings settings;
+    settings.enabled = true;
+    f.registry.ctx().emplace<UICanvas::UINavigationSettings>(settings);
+    rightToLeft(f.registry, true);
+
+    const auto press = [&](bool UICanvas::UINavInput::*key) {
+        UICanvas::UINavInput input;
+        input.*key = true;
+        f.registry.ctx().insert_or_assign(input);
+        frame(f.registry);
+        const auto* state = f.registry.ctx().find<UICanvas::UINavigationState>();
+        return state != nullptr ? state->focused : entt::entity{entt::null};
+    };
+    CHECK_MSG(press(&UICanvas::UINavInput::down) == first, "the first in reading order, which is the rightmost on screen");
+    CHECK_MSG(press(&UICanvas::UINavInput::left) == second, "left goes to the one on the left");
+    CHECK_MSG(press(&UICanvas::UINavInput::right) == first, "and right back");
+    CHECK(press(&UICanvas::UINavInput::down) == sliderEntity);
+    press(&UICanvas::UINavInput::right);
+    CHECK_MSG(f.registry.get<UISliderComponent>(sliderEntity).value == 0.25f, "right steps down on a mirrored slider");
+    press(&UICanvas::UINavInput::left);
+    press(&UICanvas::UINavInput::left);
+    CHECK_MSG(f.registry.get<UISliderComponent>(sliderEntity).value == 0.75f, "and left up");
+}
+
+static void testStopPutsTheDirectionBack() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    rightToLeft(registry, true);
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().find<UICanvas::UIDirectionSettings>() == nullptr, "absent stays absent");
+    rightToLeft(registry, true);
+    CHECK(play.Play(registry).ok);
+    rightToLeft(registry, false);
+    CHECK(play.Stop(registry).ok);
+    const auto* kept = registry.ctx().find<UICanvas::UIDirectionSettings>();
+    CHECK_MSG(kept != nullptr && kept->direction == UICanvas::UIDirectionSettings::Direction::RightToLeft, "what Play found comes back");
+}
+
 static void runTests() {
     testALabelThatNeedsNoneOfItDrawsWhatItAlwaysDrew();
     testLinesBreakAtBlanksAndHyphens();
@@ -705,6 +943,10 @@ static void runTests() {
     testACaptionFittedIntoItsButton();
     testCaptionsAndPlaceholdersAreShapedButTypedTextIsNot();
     testTheNewKeysAreSavedOnlyWhenSet();
+    testWhichWayTheHudReads();
+    testAMirroredCanvas();
+    testNavigationReadsFromTheRight();
+    testStopPutsTheDirectionBack();
 }
 
 TEST_MAIN("test_textlayout", 10)

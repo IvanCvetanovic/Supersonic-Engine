@@ -28,7 +28,8 @@ UIRect rectFor(const UICanvas::StackedLayout& stacked, entt::entity entity, UIAn
                const glm::vec2& offset, const glm::vec2& size, const UIRect& gameRect,
                float scale) {
     if (const auto it = stacked.rects.find(entity); it != stacked.rects.end()) return it->second;
-    return UICanvas::Place(anchor, offset * scale, size * scale, gameRect);
+    const UIRect own = UICanvas::Place(anchor, offset * scale, size * scale, gameRect);
+    return stacked.mirrored ? UICanvas::Mirrored(own, gameRect) : own;   // HU5, as UISystem's placedRect
 }
 
 // Which layer an element is on. Absent means zero, exactly as UISystem reads it.
@@ -344,6 +345,12 @@ void updateNavigation(entt::registry& registry, const UIRect& gameRect, float sc
     } else {
         std::vector<UICanvas::UINavCandidate> candidates;
         if (settings->enabled) collectNavigationCandidates(registry, gameRect, scale, stacked, candidates);
+        if (stacked.mirrored) {
+            // HU5: navigation is worked out in the left-to-right layout the mirrored one reflects, with left and right swapped: the focus moves where the eye does,
+            // reading order starts at the right, and a horizontal slider steps down to the right.
+            for (UICanvas::UINavCandidate& candidate : candidates) candidate.rect = UICanvas::Mirrored(candidate.rect, gameRect);
+            std::swap(input.left, input.right);
+        }
         result = UICanvas::UpdateNavigation(previous, *settings, input, candidates);
     }
 
@@ -478,6 +485,8 @@ void Update(entt::registry& registry, const UIRect& gameRect,
                                     slider.size, gameRect, scale);
         UICanvas::UIPointer effective = pointer;
         effective.active = pointer.active && slider.enabled && (topmost.is(at) || (slider.dragging && pointer.down));
+        // HU5: a mirrored horizontal slider has its minimum at the right, so it is handed the pointer reflected about its own middle.
+        if (stacked.mirrored && slider.horizontal) effective.position.x = rect.min.x + rect.max.x - effective.position.x;
 
         const UICanvas::UISliderState previous{ slider.hovered, slider.dragging, slider.value, slider.grabOffset, false, slider.lastPointer };
         const UICanvas::UISliderState state = UICanvas::UpdateSlider(

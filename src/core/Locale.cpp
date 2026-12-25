@@ -51,6 +51,26 @@ const std::string* match(const std::vector<std::string>& supported, const std::s
 
 } // namespace
 
+bool IsRightToLeft(std::string_view tag) {
+    // A script subtag (four letters, after the language) decides by itself: az-Arab is read from the right and ar-Latn is not.
+    for (std::size_t at = tag.find_first_of("_-"); at != std::string_view::npos; at = tag.find_first_of("_-", at + 1)) {
+        const std::string_view rest = tag.substr(at + 1);
+        const std::string_view subtag = rest.substr(0, rest.find_first_of("_-.@"));
+        if (subtag.size() == 4 && all(subtag, isAlpha)) {
+            const std::string script = lowered(subtag);
+            for (const std::string_view rightToLeft : {"arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "rohg"}) {
+                if (script == rightToLeft) return true;
+            }
+            return false;
+        }
+    }
+    const std::string language = LanguageOf(tag);
+    for (const std::string_view rightToLeft : {"ar", "arc", "ckb", "dv", "fa", "he", "iw", "ji", "ps", "sd", "ug", "ur", "yi"}) {
+        if (language == rightToLeft) return true;
+    }
+    return false;
+}
+
 std::string LanguageOf(std::string_view tag) {
     return lowered(tag.substr(0, tag.find_first_of("_-.@")));
 }

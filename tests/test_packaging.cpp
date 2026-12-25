@@ -954,6 +954,18 @@ static void testAPackageCarriesTheProjectsPaletteSize() {
     cleanup();
 }
 
+// The other one (HU5): which way the HUD reads. A package would otherwise lose it, and an Arabic game packaged would read left to right.
+static void testAPackageCarriesTheProjectsUiDirection() {
+    cleanup();
+    const fs::path root = makeProject("direction");
+    put(root / GameRuntime::kManifestFilename, "{\"Game\": true, \"UIDirection\": \"language\"}\n");
+    const PackageReport report = GamePackager::Package(optionsFor(root));
+    CHECK_MSG(report.status == PackageReport::Status::Packaged, describe(report));
+    const std::string written = readFile(root / "out" / GameRuntime::kManifestFilename);
+    CHECK_MSG(GameRuntime::Parse(written).uiDirection == "language", "the export carries the direction: " + written);
+    cleanup();
+}
+
 static void testExcludesDropFilesFromTheTrees() {
     cleanup();
     const fs::path root = makeProject("exclude");
@@ -1463,6 +1475,7 @@ static void runTests() {
     testAnExportWithoutAManifestWritesNone();
     testAnExportWritesTheManifestItWasAskedFor();
     testAPackageCarriesTheProjectsPaletteSize();
+    testAPackageCarriesTheProjectsUiDirection();
     testExcludesDropFilesFromTheTrees();
     testAMissingTreeIsSkippedOrRefused();
     testTheReportListsWhatWasWritten();
