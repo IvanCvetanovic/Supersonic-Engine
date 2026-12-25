@@ -140,7 +140,8 @@ public:
     uint64_t Value() const { return m_hash; }
 
     // NAMES THE NEXT WRITE in a breakdown (card HS17), so that a difference reads "score" and not "#3". No hash moves: a name is never
-    // mixed. `name` is used by the next write and must outlive it.
+    // mixed. `name` is used by the next write and must outlive it. Writes of one name are told apart only by their order (the n-th of
+    // one run against the n-th of the other), so give a row of like writes an index.
     Mixer& Named(const char* name) {
         m_name = name;
         m_indexed = false;

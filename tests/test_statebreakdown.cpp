@@ -830,6 +830,34 @@ void testWhatIsOnOneSideOnly() {
     }
 }
 
+// A contributor may name a row of like writes without an index, so that one path comes several times: the n-th of one run is held
+// against the n-th of the other.
+void testAPathWrittenTwiceIsComparedInOrder() {
+    StateHash::ClearContributors();
+    static std::vector<float> hp;
+    CHECK(StateHash::RegisterContributor("hs17.units", [](const entt::registry&, StateHash::Mixer& out) {
+        for (const float one : hp) out.Named("hp").F32(one);
+    }));
+    entt::registry registry;
+    const auto with = [&](std::vector<float> now) {
+        hp = std::move(now);
+        return StateHash::Breakdown(registry);
+    };
+    const StateHash::StateBreakdown before = with({10.0f, 20.0f, 30.0f});
+    const auto differences = [&](const std::vector<float>& now) {
+        std::string all;
+        for (const StateHash::FieldDifference& difference : StateHash::FirstDivergence(before, with(now)).fields) {
+            all += difference.path + " " + difference.first + " " + difference.second + "; ";
+        }
+        return all;
+    };
+    CHECK_MSG(differences({10.0f, 20.0f, 31.0f}) == "hp 30 31; ", "the last: " + differences({10.0f, 20.0f, 31.0f}));
+    CHECK_MSG(differences({11.0f, 20.0f, 30.0f}) == "hp 10 11; ", "the first: " + differences({11.0f, 20.0f, 30.0f}));
+    CHECK_MSG(differences({10.0f, 20.0f}) == "hp 30 (absent); ", "one fewer: " + differences({10.0f, 20.0f}));
+    CHECK_MSG(differences({10.0f, 20.0f, 30.0f, 40.0f}) == "hp (absent) 40; ", "one more: " + differences({10.0f, 20.0f, 30.0f, 40.0f}));
+    StateHash::ClearContributors();
+}
+
 // ---- the dump ---------------------------------------------------------------------------------------
 
 std::vector<std::string> linesOf(const std::string& text) {
@@ -1416,6 +1444,7 @@ void runTests() {
     testEachChangeIsNamed();
     testTheTableCoversEveryField();
     testWhatIsOnOneSideOnly();
+    testAPathWrittenTwiceIsComparedInOrder();
     testTheDumpRoundTrips();
     testADiffOfTwoDumpsNamesTheField();
     testADamagedDumpIsRefused();

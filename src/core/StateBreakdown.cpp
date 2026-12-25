@@ -118,17 +118,24 @@ std::pair<std::string, std::string> firstCell(const Field& first, const Field& s
 }
 
 // Every field that is in one list and not the other, or is in both with other bytes; in the first list's order, then the second's.
+// A path may come more than once (a contributor's row of like writes with no index): the n-th of one is held against the n-th of the
+// other.
 std::vector<FieldDifference> differingFields(const std::vector<Field>& first, const std::vector<Field>& second) {
-    std::map<std::string_view, const Field*> others;
-    for (const Field& field : second) others.emplace(field.path, &field);
+    // Each path's fields in the second list, in its order, and how many of them the first list has taken.
+    struct Others {
+        std::vector<const Field*> fields;
+        size_t taken{0};
+    };
+    std::map<std::string_view, Others> others;
+    for (const Field& field : second) others[field.path].fields.push_back(&field);
     std::vector<FieldDifference> out;
     for (const Field& field : first) {
         const auto found = others.find(field.path);
-        if (found == others.end()) {
+        if (found == others.end() || found->second.taken == found->second.fields.size()) {
             out.push_back(FieldDifference{field.path, FieldValueText(field), kAbsent});
             continue;
         }
-        const Field& other = *found->second;
+        const Field& other = *found->second.fields[found->second.taken++];
         if (field.bytes != other.bytes || field.type != other.type) {
             if (field.type == FieldType::I32Array && other.type == FieldType::I32Array) {
                 auto [a, b] = firstCell(field, other);
@@ -137,10 +144,15 @@ std::vector<FieldDifference> differingFields(const std::vector<Field>& first, co
                 out.push_back(FieldDifference{field.path, FieldValueText(field), FieldValueText(other)});
             }
         }
-        others.erase(found);
     }
     for (const Field& field : second) {
-        if (others.count(field.path) != 0) out.push_back(FieldDifference{field.path, kAbsent, FieldValueText(field)});
+        // The ones taken are the first of their path.
+        size_t& taken = others.find(field.path)->second.taken;
+        if (taken > 0) {
+            --taken;
+            continue;
+        }
+        out.push_back(FieldDifference{field.path, kAbsent, FieldValueText(field)});
     }
     return out;
 }
