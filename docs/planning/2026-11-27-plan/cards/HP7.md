@@ -65,3 +65,37 @@ Each step's cases are written and seen to fail before its code.
 - The query is `HitboxSystem::RaycastHitboxes`, not on `PhysicsSystem` as the row says, so that physics does not depend on animation.
 
 **Not built**: the row's optional overlap query over zones (explosions); real colliders per zone (melee, ragdolls: HP12, HP8); a script ABI call; HP19's rewind itself; a per-zone surface id; a broad phase over zones (every cast walks every zone); joint overrides (presentation, not applied to a simulated pose).
+
+## As built
+
+Built on `cloud/bk-anim` from `7e0bc4e`, 25 December 2026, GCC 13.3, Linux x64.
+
+**Commits**
+
+| Commit | What |
+|---|---|
+| `f1af8a6` | This card |
+| `e3c0335` | `HitboxSetComponent`, codec object `HitboxSet`, `RuntimeState` row, asset-scan list, suite `test_hitboxes` |
+| `d5341ab` | The zones in the world (`Shapes`, `Gather`) and the ray (`Cast`, `CastAll`, `RaycastHitboxes`, `RaycastHitboxesAll`) |
+| `f127551` | `HitboxHistory`, `Record` in the tick's `commands` block, the smoke scene |
+| `f0e19af` | `ProjectileComponent::hitHitboxes` and `ProjectileHit`'s `hitbox`, `group`, `damage` |
+| `c074b82` | `GenerateFromSkeleton` |
+| `3c9bbe7` | `--debug-draw hitboxes` and View > Debug Draw > Hit zones |
+| `28d6dee` | The Inspector section, Add Component > Hitbox Set, the projectile's box |
+| `8f6e208` | The shot in the smoke scene; two runs, a replay and a checkpoint |
+| `faebb70` and the closing commit | ARCHITECTURE.md 8m, queue rows, tracker, this section |
+
+**What stands.** A list of spheres, capsules and boxes on the joints of the tick's pose, placed by the colliders' own scale rules; an exact ray over them ordered by distance, stable id, zone index; projectiles that ask for them; 64 ticks of history that nothing reads yet; a generator; the debug view and the Inspector. Nothing is an entity or a solver body, a world without a set is as before, and no pinned value moved.
+
+**Where it differs from the design above**
+
+- A zone is left out for a size that is not positive (zero too), not only a negative or non-finite one. A capsule's height only has to be finite, as a collider's does.
+- The history of a registry that once had a set goes on being recorded (empty snapshots) after the last set is removed, so the ticks before are not lost to a rewind.
+- Generation makes nothing for a joint whose name does not lead back to it (unnamed, or a second of a name), since a zone could not name it. The Inspector's button keeps the old list when nothing can be made.
+- `--debug-draw all` now includes the zones, so a `--frames` run with it prints one more row, `Hitbox lines`.
+
+**Seen to fail first, and the controls.** The codec cases (3 failures with the codec absent), the history cases (they did not link), the projectile cases (16 failures) and the Inspector cases were run before their code. The placement and ray cases, the generator cases and the debug-view cases were written in the same step as their code and were NOT seen to fail first; the mutants are what stands for them. Each of these mutants was caught and then taken out: the joint's pose not applied; a tie going to the last zone; no sort by stable id; `ignore` not reaching descendants; a switched-off entity not skipped; the ring one short, not cleared on a rewind, not checked for a stale load, not recorded by the tick; no initial overlap for a shot; the zoned collider not refused; what was passed or owned not checked; ties between zones and colliders going either fixed way; a generator that makes nothing, tilts the wrong way or takes any parent's name; the view not emitting, or drawing 5 cm off; a button that does nothing, a checkbox bound to another field; the set not written to a scene; no storage row. The run cases have their own control, the head moved by 1 cm.
+
+**Checks at the tip.** Release build of every target with `-DSUPERSONIC_WERROR=ON`, no warning. `ctest` under Xvfb: 115 entries, none failed, four Skipped by their own lines (`test_json`, `test_inputmap`, `test_savegame`, `test_hotreload`). `test_hitboxes` 202 checks, `test_projectiles` 259. `tools/check.sh docs`. The headless replay pins of MainScene, TimeStutter, RandomWalk, SignalDemo, AnimationDemo and CameraFollowDemo unmoved, each with its two corrupted-checkpoint controls. `SupersonicHeadless` on `tests/smoke/hitboxes.scene`, 600 frames: `hash=5f4741e061d39586`, and the recording replayed. A picture of the smoke scene with the zones drawn, on lavapipe, looked at once. Not run: the full `tools/check.sh` gate (it runs at integration), the sanitizers, Clang, MSVC, a real GPU.
+
+**Owner decisions** are the list above, in the [queue](../../2026-12-05-local-testing-queue.md)'s section 5. **Left:** BK.HP7.01 to .04 on the owner's machines; the overlap query, real colliders per zone, a script call, a broad phase and HP19's rewind are not built.
