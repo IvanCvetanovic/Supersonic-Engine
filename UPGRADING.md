@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A terrain pick that walks only the heightfields (HS19)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class, new `Heightfield` method
+Changed:    `TerrainPick` (`core/TerrainPick.hpp`) answers where a ray meets the ground without walking every collider: `Raycast`, `GroundPoint` (with a plane fallback) and `HeightUnder`, filtered by a `QueryFilter`. `Heightfield::RaycastExact` is the march it uses: `Raycast` with the first step measured from the starting cell and the triangles tested in doubles.
+Affects:    Nothing that does not call them. `Heightfield::Raycast` and `PhysicsSystem::Raycast` answer as before, bit for bit.
+To do:      Nothing. Known, and left as it is: the queries' march can miss a cell, or answer farther, for a ray that reaches a terrain at its far (+x or +z) edge; `TerrainPick` does not (queue, HS19).
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_strategycamera` (hand-worked hits, a brute force over every triangle, the queries, the far-edge ray). No game suite run.
+
 ### The weapon samples leave bullet holes (HP4)    the commit that carries this entry, 25 December 2026
 Level:      Additive: assets
 Changed:    `assets/materials/weapons/hole_*.material` and `assets/textures/weapons/hole_*.png` (made by `tools/make_weapon_assets.py`, which writes the older files byte for byte as before), and `assets/materials/weapons.surfaces` names a hole and a size for metal, dirt and concrete, so `assets/scenes/WeaponEffects.scene` leaves three holes.

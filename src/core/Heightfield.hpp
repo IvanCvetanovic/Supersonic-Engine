@@ -159,6 +159,13 @@ public:
     bool Raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                  float& outDistance, glm::vec3& outNormal) const;
 
+    // The same march made exact, for a picker (HS19, TerrainPick). Two things differ. Its first step is measured from the cell it starts in: Raycast measures it from where
+    // the entry point rounds to, so a ray that comes in at a FAR edge (+x or +z), or a rounding past a near one, leaves its first cell at once, falls a step behind along
+    // that axis and can miss a cell it crosses. And its triangles are tested in doubles, so a ray through the edge two of them share is not rounded out of both. Raycast
+    // keeps its answer, because the queries and the recordings made with it hold it.
+    bool RaycastExact(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+                      float& outDistance, glm::vec3& outNormal) const;
+
     // ---- Iteration (X1) -----------------------------------------------------
     //
     // The triangles and the vertices a shape swept through the box
@@ -205,6 +212,9 @@ public:
     }
 
 private:
+    bool March(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, bool exact,
+               float& outDistance, glm::vec3& outNormal) const;
+
     // Grid coordinates of a local point: local x plus half the width, so
     // (0, 0) is the corner vertex rather than the centre.
     glm::vec2 ToGrid(float x, float z) const;

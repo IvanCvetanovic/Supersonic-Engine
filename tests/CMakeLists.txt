@@ -839,3 +839,6 @@ add_engine_test(test_weaponfx)
 set_tests_properties(test_weaponfx PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # Decals (HP4, core/Decals.hpp): where one is put, how long it lasts, what the bounded pool drops, what it rides and that none of it moves the simulation. CPU only, no device.
 add_engine_test(test_decals)
+# The strategy camera and the terrain pick (HS19, core/StrategyCamera.hpp, core/TerrainPick.hpp): the pick against hits worked by hand, a brute force over every triangle and the
+# queries; the camera's maths and its per-frame driver. CPU only, no device.
+add_engine_test(test_strategycamera)
