@@ -101,7 +101,7 @@ Each case was run before its code (against stubs or the tree without the change)
 
 - Every target with `-DSUPERSONIC_WERROR=ON`, no error and no warning.
 - `ctest` under `xvfb-run -a` (lavapipe): 114 entries, all passed, four Skipped by their own lines (`test_json`, `test_inputmap`, `test_savegame`, `test_hotreload`).
-- `test_simanimation`: 141 checks, 0 failures.
+- `test_simanimation`: 141 checks, 0 failures (149 since the cases of "After review" below).
 - `tools/verify-replay.sh --headless` on the eight pinned scenes of `tools/check.sh` against their pins, and the windowed one on MainScene: all reproduce. No pinned value moved.
 - `tools/check.sh docs`: green.
 - Not run: the sanitizers, Clang, the simulation corpus, MSVC, a real GPU.
