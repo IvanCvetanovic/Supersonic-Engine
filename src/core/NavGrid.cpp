@@ -4,50 +4,10 @@
 #include <map>
 #include <utility>
 
+#include "core/FlowField.hpp"
+#include "core/NavNeighbours.hpp"
+
 namespace Supersonic {
-
-namespace {
-
-// The eight neighbours, in a fixed order, straight ones first.
-//
-// The ORDER IS PART OF THE ANSWER, not a detail of the loop. Two neighbours
-// can be exactly the same distance away - which on a uniform grid is the rule
-// rather than the exception - and FlowAt breaks that tie by taking the first
-// it meets. A different order is a different, equally correct field, and a
-// field that changed between runs would send a unit down one side of an
-// obstacle here and the other side there.
-//
-// Straight before diagonal, which decides a tie between the two - and it is
-// worth being exact about when that tie happens, because it is rarer than it
-// looks. FlowAt compares the neighbours' own distances, and a straight and a
-// diagonal predecessor of the same cell never hold the same one: reaching a
-// cell of cost c costs ten from the straight neighbour and fourteen from the
-// diagonal, so a diagonal that is equally optimal sits four times c LOWER and
-// wins on its own merits. Both are shortest paths, so either is a correct
-// answer.
-//
-// The order decides an EXACT tie - two neighbours at the same distance, which
-// on a uniform grid is the ordinary case: two goals either side of a cell, two
-// ways round an obstacle of equal length. What matters there is not which one
-// is chosen but that the same one is chosen on every machine.
-struct Neighbour {
-    int32_t dx;
-    int32_t dy;
-    uint32_t step;
-};
-
-constexpr Neighbour kNeighbours[8] = {
-    { 0, -1, NavGrid::kStraightStep },
-    { -1, 0, NavGrid::kStraightStep },
-    { 1, 0, NavGrid::kStraightStep },
-    { 0, 1, NavGrid::kStraightStep },
-    { -1, -1, NavGrid::kDiagonalStep },
-    { 1, -1, NavGrid::kDiagonalStep },
-    { -1, 1, NavGrid::kDiagonalStep },
-    { 1, 1, NavGrid::kDiagonalStep },
-};
-
-} // namespace
 
 bool NavGrid::Resize(uint32_t width, uint32_t height) {
     if (!m_map.Resize(width, height)) return false;
@@ -79,131 +39,15 @@ void NavGrid::Fill(Cost cost) {
 }
 
 uint32_t NavGrid::Build(const std::vector<Cell>& goals) {
-    m_distances.assign(CellCount(), kUnreachable);
     m_goals.clear();
     m_fieldBuilt = true;
 
-    if (CellCount() == 0) return 0;
-
-    // A BUCKET PER DISTANCE, IN AN ORDERED MAP, and the ordering is the whole
-    // reason rather than the speed.
-    //
-    // Distances are drained smallest first and each bucket in the order things
-    // were pushed into it, so the sequence in which cells are expanded is a
-    // function of the grid alone. A std::priority_queue would not be: it says
-    // nothing about the order of equal elements, and on a uniform grid equal
-    // distances are the ORDINARY case rather than the exception - which is the
-    // same defect this engine has already fixed twice, in the blended draw
-    // sort and in the particle sort, both times because one float through
-    // std::sort is not a total order.
-    //
-    // Dial's flat array of buckets is the faster structure and was the first
-    // version of this. It sizes its window on the largest single step, which
-    // is fourteen times the most expensive cell - so a grid with one cell of
-    // cost 65535 in it allocates nine hundred thousand empty vectors, and the
-    // structure's cost depends on a number the caller typed rather than on the
-    // size of the search. A map costs a log per push and cannot be surprised.
-    std::map<uint32_t, std::vector<uint32_t>> frontier;
-    uint32_t reached = 0;
-
-    const auto push = [&frontier](uint32_t index, uint32_t distance) {
-        frontier[distance].push_back(index);
-    };
-
-    for (const Cell& goal : goals) {
-        if (!Contains(goal.x, goal.y)) continue;
-
-        // A WALL IS NOT A DESTINATION. Seeding one would flood a field out of
-        // a cell nothing can stand in, and every unit in the level would walk
-        // confidently into it.
-        if (Blocked(goal.x, goal.y)) continue;
-
-        const size_t index = static_cast<size_t>(goal.y) * Width() + goal.x;
-        if (m_distances[index] == 0) continue;   // named twice
-
-        m_distances[index] = 0;
-        m_goals.push_back(goal);
-        push(static_cast<uint32_t>(index), 0);
-        ++reached;
-    }
-
-    if (m_goals.empty()) return 0;
-
-    while (!frontier.empty()) {
-        const uint32_t distance = frontier.begin()->first;
-
-        // Taken OUT of the map before it is walked. Expanding a cell pushes
-        // into the map, which invalidates nothing here - every push lands at a
-        // strictly greater distance, since the cheapest step is ten - but
-        // holding a reference into a container being written to is a hazard
-        // that does not need to be reasoned about twice.
-        std::vector<uint32_t> bucket = std::move(frontier.begin()->second);
-        frontier.erase(frontier.begin());
-
-        for (const uint32_t index : bucket) {
-            // STALE ENTRY. A cell is pushed every time a shorter route to it
-            // is found, so the same cell can sit in several buckets; the one
-            // that matters is the one whose distance still agrees with the
-            // field. Cheaper than finding and removing the old entry, and it
-            // is the standard way a bucket queue stays a queue.
-            if (m_distances[index] != distance) continue;
-
-            const uint32_t x = static_cast<uint32_t>(index % Width());
-            const uint32_t y = static_cast<uint32_t>(index / Width());
-
-            for (const Neighbour& neighbour : kNeighbours) {
-                const int64_t nx = static_cast<int64_t>(x) + neighbour.dx;
-                const int64_t ny = static_cast<int64_t>(y) + neighbour.dy;
-                if (nx < 0 || ny < 0) continue;
-
-                const auto ux = static_cast<uint32_t>(nx);
-                const auto uy = static_cast<uint32_t>(ny);
-                const Cost cost = CostAt(ux, uy);
-                if (cost == kBlocked) continue;
-
-                // NO CUTTING A CORNER. A diagonal step between two walls
-                // passes through the seam where they meet, which is not a gap
-                // - a unit taking it walks through the join of two buildings.
-                // Refused when EITHER orthogonal neighbour is blocked rather
-                // than only when both are, because a unit has width and the
-                // one that squeezes past a single wall's corner clips it.
-                if (neighbour.dx != 0 && neighbour.dy != 0) {
-                    if (Blocked(static_cast<uint32_t>(static_cast<int64_t>(x) + neighbour.dx), y)) {
-                        continue;
-                    }
-                    if (Blocked(x, static_cast<uint32_t>(static_cast<int64_t>(y) + neighbour.dy))) {
-                        continue;
-                    }
-                }
-
-                // Fourteen times the dearest cell is 917,490, which fits;
-                // the RUNNING TOTAL is what does not. A path may cross a
-                // million cells, so a distance can reach nine hundred billion
-                // - and an unsigned sum that wraps produces a small number,
-                // which then passes the "is this shorter" test below, gets
-                // stored, and gets pushed into a bucket BELOW the one being
-                // drained. The field would be wrong and the queue's ordering
-                // claim would be false, both silently.
-                //
-                // Refused rather than saturated: a cell whose true distance
-                // does not fit is unreachable in every sense a game cares
-                // about, and clamping it to the largest representable value
-                // would make a wall of a place and then route through it.
-                const uint32_t stepCost = neighbour.step * cost;
-                if (distance > kMaxDistance - stepCost) continue;
-                const uint32_t candidate = distance + stepCost;
-
-                const size_t neighbourIndex = static_cast<size_t>(uy) * Width() + ux;
-                if (candidate >= m_distances[neighbourIndex]) continue;
-
-                if (m_distances[neighbourIndex] == kUnreachable) ++reached;
-                m_distances[neighbourIndex] = candidate;
-                push(static_cast<uint32_t>(neighbourIndex), candidate);
-            }
-        }
-    }
-
-    return reached;
+    // The search is FlowSearch's (core/FlowField.hpp), run to the end in one go over the live costs: multi-source, the
+    // same rules and the same refusals, and distances that are a function of the costs and the goals alone.
+    FlowSearch search;
+    search.Begin(m_map.Costs().data(), Width(), Height(), goals, m_distances, &m_goals);
+    search.Step(m_map.Costs().data(), m_distances, 0xFFFFFFFFu);
+    return search.Reached();
 }
 
 uint32_t NavGrid::DistanceAt(uint32_t x, uint32_t y) const {
@@ -212,46 +56,8 @@ uint32_t NavGrid::DistanceAt(uint32_t x, uint32_t y) const {
 }
 
 glm::ivec2 NavGrid::FlowAt(uint32_t x, uint32_t y) const {
-    const uint32_t here = DistanceAt(x, y);
-    if (here == kUnreachable || here == 0) return glm::ivec2(0, 0);
-
-    glm::ivec2 best(0, 0);
-    uint32_t bestDistance = here;
-
-    for (const Neighbour& neighbour : kNeighbours) {
-        const int64_t nx = static_cast<int64_t>(x) + neighbour.dx;
-        const int64_t ny = static_cast<int64_t>(y) + neighbour.dy;
-        if (nx < 0 || ny < 0) continue;
-
-        const auto ux = static_cast<uint32_t>(nx);
-        const auto uy = static_cast<uint32_t>(ny);
-        if (Blocked(ux, uy)) continue;
-
-        // The same corner rule the search used. Without it here the field
-        // would route around a corner and the flow would send a unit through
-        // it - the two would be answering different questions about the same
-        // grid, which is the shape of bug that only shows up as a unit
-        // occasionally walking into a building.
-        if (neighbour.dx != 0 && neighbour.dy != 0) {
-            if (Blocked(static_cast<uint32_t>(static_cast<int64_t>(x) + neighbour.dx), y)) continue;
-            if (Blocked(x, static_cast<uint32_t>(static_cast<int64_t>(y) + neighbour.dy))) continue;
-        }
-
-        const uint32_t there = DistanceAt(ux, uy);
-        if (there == kUnreachable) continue;
-
-        // STRICTLY closer, so a tie leaves the earlier neighbour in place and
-        // the fixed order above decides. Equal-or-closer would let the last
-        // neighbour win every tie, which is the diagonal - and a field of
-        // diagonal steps across open ground is a unit walking a staircase to
-        // a point straight ahead of it.
-        if (there < bestDistance) {
-            bestDistance = there;
-            best = glm::ivec2(neighbour.dx, neighbour.dy);
-        }
-    }
-
-    return best;
+    // Derived from the distances over the costs as they are NOW: a neighbour walled since the search is not stepped onto.
+    return FlowStepAt(m_map.Costs().data(), m_distances.data(), Width(), Height(), x, y);
 }
 
 uint64_t NavGrid::Hash() const {
@@ -343,8 +149,8 @@ NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers
         return kDiagonalStep * shorter + kStraightStep * (longer - shorter);
     };
 
-    // THE OPEN LIST IS AN ORDERED MAP OF FIRST-IN FIRST-OUT BUCKETS, keyed by (f, h) and for the same reason Build's
-    // is a map of buckets: the order cells are expanded in is a function of the grid and the two cells, never of how
+    // THE OPEN LIST IS AN ORDERED MAP OF FIRST-IN FIRST-OUT BUCKETS, keyed by (f, h) and for the same reason the field
+    // search's queue is first-in first-out: the order cells are expanded in is a function of the grid and the two cells, never of how
     // a heap happened to sift. Smallest f first; among equal f the cell nearer the goal (which is what makes a
     // search on open ground walk to the goal and not fan out over every route of the same length); among equal both,
     // the one pushed first. A std::priority_queue says nothing about equal elements, and on a uniform grid they are
@@ -379,7 +185,7 @@ NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers
         if (bucket.head == bucket.entries.size()) open.erase(top);
 
         // STALE ENTRY: the cell was found again by a cheaper route after this one was pushed. The cheaper one is
-        // in the list and is expanded (or was); this one is skipped, exactly as Build skips a bucket entry whose
+        // in the list and is expanded (or was); this one is skipped, exactly as the field search skips an entry whose
         // distance no longer agrees with the field.
         if (entry.g != buffers.m_g[entry.index]) continue;
 
@@ -400,7 +206,7 @@ NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers
         const uint32_t y = static_cast<uint32_t>(entry.index / Width());
         const Cost leaving = CostAt(x, y);
 
-        for (const Neighbour& neighbour : kNeighbours) {
+        for (const NavNeighbour& neighbour : kNavNeighbours) {
             const int64_t nx = static_cast<int64_t>(x) + neighbour.dx;
             const int64_t ny = static_cast<int64_t>(y) + neighbour.dy;
             if (nx < 0 || ny < 0) continue;

@@ -7,10 +7,13 @@
 #include "TestHarness.hpp"
 #include "NavFixtures.hpp"
 
+#include "core/FlowField.hpp"
 #include "core/NavCostMap.hpp"
 #include "core/NavGrid.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -198,6 +201,222 @@ void testNavGridHandsOutItsCostMap() {
     CHECK_MSG(map.Version() == version + 1 && map.CostAt(4, 1) == 2, "writes to the grid are writes to the map");
 }
 
+// --- the field: the oracle --------------------------------------------------
+
+using Goals = std::vector<NavCell>;
+
+// THE DEFINITION, with no queue and no order: a goal is zero, and every open cell is the least, over the neighbours it may step
+// onto, of what leaving it costs (ten or fourteen times its own cost) plus the neighbour's distance; repeated until nothing
+// changes. `cornerRule` false is the control: a search that cut corners.
+std::vector<uint32_t> relaxed(const NavCostMap& map, const Goals& goals, bool cornerRule = true) {
+    const int64_t width = map.Width();
+    const int64_t height = map.Height();
+    std::vector<uint32_t> d(map.CellCount(), NavCostMap::kUnreachable);
+    for (const NavCell& goal : goals) {
+        if (!map.Blocked(goal.x, goal.y)) d[static_cast<size_t>(goal.y * width + goal.x)] = 0;
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int64_t y = 0; y < height; ++y) {
+            for (int64_t x = 0; x < width; ++x) {
+                const uint16_t cost = map.CostAt(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+                if (cost == NavCostMap::kBlocked) continue;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int64_t nx = x + dx;
+                        const int64_t ny = y + dy;
+                        if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                        if (map.Blocked(static_cast<uint32_t>(nx), static_cast<uint32_t>(ny))) continue;
+                        if (cornerRule && dx != 0 && dy != 0 &&
+                            (map.Blocked(static_cast<uint32_t>(nx), static_cast<uint32_t>(y)) ||
+                             map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(ny)))) {
+                            continue;
+                        }
+                        const uint64_t there = d[static_cast<size_t>(ny * width + nx)];
+                        if (there == NavCostMap::kUnreachable) continue;
+                        const uint64_t via = there + static_cast<uint64_t>((dx != 0 && dy != 0) ? 14 : 10) * cost;
+                        if (via <= NavCostMap::kMaxDistance && via < d[static_cast<size_t>(y * width + x)]) {
+                            d[static_cast<size_t>(y * width + x)] = static_cast<uint32_t>(via);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return d;
+}
+
+std::shared_ptr<const NavCostMap> frozen(const NavCostMap& map) { return std::make_shared<const NavCostMap>(map); }
+
+FlowField solved(const NavCostMap& map, const Goals& goals) {
+    FlowField field;
+    field.Begin(frozen(map), goals);
+    field.Step(0xFFFFFFFFu);
+    return field;
+}
+
+std::vector<uint32_t> distancesOf(const FlowField& field) {
+    std::vector<uint32_t> d;
+    d.reserve(static_cast<size_t>(field.Width()) * field.Height());
+    for (uint32_t y = 0; y < field.Height(); ++y) {
+        for (uint32_t x = 0; x < field.Width(); ++x) d.push_back(field.DistanceAt(x, y));
+    }
+    return d;
+}
+
+// Goals drawn from a generator, some of which land on walls or one past the edge, which the search must ignore.
+Goals drawGoals(SplitMix64& rng, uint32_t width, uint32_t height, uint32_t count) {
+    Goals goals;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t x = rng.below(width + 1);
+        const uint32_t y = rng.below(height + 1);
+        goals.push_back(NavCell{x, y});
+    }
+    return goals;
+}
+
+struct Seeded {
+    uint64_t seed;
+    uint32_t width, height, wall, mud, mudMax;   // mudMax 0: mud of the whole range a cost takes
+    uint32_t goals;
+};
+const Seeded kSeeded[] = {
+    {1, 23, 17, 20, 15, 9, 1},  {2, 31, 9, 25, 30, 255, 3},  {3, 16, 16, 35, 20, 5, 2}, {4, 40, 25, 10, 25, 0, 4},
+    {5, 9, 9, 40, 20, 9, 5},    {6, 1, 30, 10, 30, 7, 1},    {7, 29, 1, 5, 50, 0, 2},    {8, 24, 24, 0, 40, 0, 3},
+    {9, 33, 21, 30, 0, 2, 0},   {10, 12, 40, 22, 40, 65535, 2},
+};
+
+NavCostMap seededMap(const Seeded& spec) {
+    const NavGrid grid = spec.mudMax == 0 ? navfix::RandomGridWide(spec.width, spec.height, spec.seed, spec.wall, spec.mud)
+                                          : navfix::RandomGrid(spec.width, spec.height, spec.seed, spec.wall, spec.mud, spec.mudMax);
+    return grid.CostMap();
+}
+
+void testAFieldIsWhatRelaxingEveryEdgeGives() {
+    bool cornerRuleMatters = false;
+    size_t reachable = 0;
+    size_t walls = 0;
+    for (const Seeded& spec : kSeeded) {
+        const NavCostMap map = seededMap(spec);
+        SplitMix64 rng(spec.seed * 31u);
+        const Goals goals = drawGoals(rng, spec.width, spec.height, spec.goals);
+        const std::vector<uint32_t> truth = relaxed(map, goals);
+        const FlowField field = solved(map, goals);
+        CHECK_MSG(field.Complete(), "a whole budget completes it");
+        CHECK_MSG(distancesOf(field) == truth, "seed " + std::to_string(spec.seed) + ": the field is not the relaxation");
+
+        NavGrid grid;
+        grid.Resize(spec.width, spec.height);
+        for (uint32_t y = 0; y < spec.height; ++y) {
+            for (uint32_t x = 0; x < spec.width; ++x) grid.SetCost(x, y, map.CostAt(x, y));
+        }
+        grid.Build(goals);
+        bool same = true;
+        bool flowSame = true;
+        for (uint32_t y = 0; y < spec.height; ++y) {
+            for (uint32_t x = 0; x < spec.width; ++x) {
+                same = same && grid.DistanceAt(x, y) == field.DistanceAt(x, y);
+                flowSame = flowSame && grid.FlowAt(x, y) == field.FlowAt(x, y);
+                reachable += field.DistanceAt(x, y) != NavCostMap::kUnreachable ? 1 : 0;
+                walls += map.Blocked(x, y) ? 1 : 0;
+            }
+        }
+        CHECK_MSG(same && flowSame, "seed " + std::to_string(spec.seed) + ": NavGrid answers the same");
+        cornerRuleMatters = cornerRuleMatters || relaxed(map, goals, false) != truth;
+    }
+    CHECK_MSG(reachable > 1500 && walls > 500, "the grids had open ground and walls in number: " + std::to_string(reachable));
+    CHECK_MSG(cornerRuleMatters, "control: a search that cut corners would not pass this oracle");
+}
+
+// The uint32 edge, with a radix heap's large keys: 655,350 a step, and 6,553 steps fit.
+void testTheFieldRefusesADistanceThatWouldNotFit() {
+    NavCostMap map;
+    CHECK(map.Resize(7000, 1));
+    map.Fill(65535);
+    const FlowField field = solved(map, {NavCell{0, 0}});
+    CHECK_EQ(field.DistanceAt(6553, 0), 6553u * (NavCostMap::kStraightStep * 65535u));
+    CHECK_EQ(field.DistanceAt(6554, 0), NavCostMap::kUnreachable);
+    CHECK_EQ(field.Reached(), 6554u);
+    CHECK_EQ(field.Settled(), 6554u);
+}
+
+// --- budgets ----------------------------------------------------------------
+
+struct Run {
+    std::vector<uint32_t> distances;
+    uint32_t settled{0};
+    uint32_t steps{0};
+    bool complete{false};
+};
+
+Run stepped(const NavCostMap& map, const Goals& goals, uint32_t budget, uint32_t maxSteps = 0xFFFFFFFFu) {
+    FlowField field;
+    field.Begin(frozen(map), goals);
+    Run run;
+    while (!field.Complete() && run.steps < maxSteps) {
+        run.settled += field.Step(budget);
+        ++run.steps;
+    }
+    run.complete = field.Complete();
+    run.distances = distancesOf(field);
+    return run;
+}
+
+void testOneBigStepAndManySmallOnesAreTheSameField() {
+    const NavCostMap map = seededMap({11, 37, 29, 22, 20, 9, 0});
+    const Goals goals{NavCell{0, 0}, NavCell{36, 28}, NavCell{20, 3}};
+    const Run whole = stepped(map, goals, 0xFFFFFFFFu);
+    CHECK_MSG(whole.complete && whole.steps == 1, "one step holds all of it");
+    CHECK_MSG(whole.settled > 700, "a real field: " + std::to_string(whole.settled));
+    CHECK(whole.distances == relaxed(map, goals));
+    for (const uint32_t budget : {1u, 7u, 100u, 701u}) {
+        const Run small = stepped(map, goals, budget);
+        CHECK_MSG(small.complete && small.distances == whole.distances, "budget " + std::to_string(budget) + " changed the field");
+        CHECK_EQ(small.settled, whole.settled);
+        CHECK_EQ(small.steps, (whole.settled + budget - 1) / budget);
+    }
+    // The control: one step short of the end, the field is not complete and nothing of it can be read, the goals included.
+    const uint32_t need = (whole.settled + 6) / 7;
+    const Run early = stepped(map, goals, 7, need - 1);
+    CHECK_MSG(!early.complete && early.distances != whole.distances, "one step short is not the field");
+    bool nothing = true;
+    for (const uint32_t d : early.distances) nothing = nothing && d == NavCostMap::kUnreachable;
+    CHECK_MSG(nothing, "and nothing of a half-built field is visible");
+}
+
+void testAHalfBuiltFieldFlowsNowhere() {
+    const NavCostMap map = seededMap({12, 20, 20, 10, 10, 5, 0});
+    FlowField field;
+    field.Begin(frozen(map), {NavCell{10, 10}});
+    CHECK_EQ(field.Step(0), 0u);
+    field.Step(50);
+    CHECK_MSG(!field.Complete() && field.Settled() == 50, "fifty cells were settled");
+    bool still = true;
+    for (uint32_t y = 0; y < 20; ++y) {
+        for (uint32_t x = 0; x < 20; ++x) still = still && field.FlowAt(x, y) == glm::ivec2(0, 0);
+    }
+    CHECK(still);
+}
+
+void testAFieldOfNothingIsCompleteAndUnreachable() {
+    NavCostMap map;
+    map.Resize(4, 4);
+    map.SetCost(1, 1, NavCostMap::kBlocked);
+    FlowField field;
+    field.Begin(frozen(map), {NavCell{1, 1}, NavCell{9, 9}});
+    CHECK_MSG(!field.Complete(), "not before a step looked");
+    CHECK_EQ(field.Step(100), 0u);
+    CHECK_MSG(field.Complete(), "goals on walls and outside leave nothing to search");
+    CHECK_EQ(field.DistanceAt(0, 0), NavCostMap::kUnreachable);
+
+    FlowField unsized;
+    unsized.Begin(nullptr, {NavCell{0, 0}});
+    unsized.Step(1);
+    CHECK_MSG(unsized.Complete() && unsized.DistanceAt(0, 0) == NavCostMap::kUnreachable, "no map is no ground");
+}
+
 void runTests() {
     testAFreshMapIsOpenGroundAndOutsideIsWall();
     testAResizeThatCannotBeHeldKeepsTheMap();
@@ -207,6 +426,11 @@ void runTests() {
     testTheHashFoldsSizeCostsAndVersion();
     testNavGridAnswersAsItDidBeforeItWasAWrapper();
     testNavGridHandsOutItsCostMap();
+    testAFieldIsWhatRelaxingEveryEdgeGives();
+    testTheFieldRefusesADistanceThatWouldNotFit();
+    testOneBigStepAndManySmallOnesAreTheSameField();
+    testAHalfBuiltFieldFlowsNowhere();
+    testAFieldOfNothingIsCompleteAndUnreachable();
 }
 
 } // namespace

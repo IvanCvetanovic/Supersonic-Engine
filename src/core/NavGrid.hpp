@@ -160,12 +160,11 @@ public:
     // ignored - a wall is not a destination, and silently seeding one would
     // hand back a field that flows into geometry.
     //
-    // DETERMINISTIC, and that is a property of the queue rather than of the
-    // costs. Cells are expanded in bucket order, and inside one bucket in the
-    // order they were pushed, so two runs over the same grid expand the same
-    // cells in the same sequence. A std::priority_queue would not: it says
-    // nothing about equal elements, and equal distances are the RULE on a
-    // uniform grid rather than the exception - the same defect this engine
+    // DETERMINISTIC: the distances are the shortest ones, a function of the
+    // costs and the goals alone, and the flow's ties are broken by a fixed
+    // neighbour order. The search is FlowSearch's (core/FlowField.hpp), whose
+    // queue gives equal distances back in the order they were pushed, never in
+    // whatever order a heap happened to sift them - the same defect this engine
     // already fixed twice, once for blended draws and once for particles.
     uint32_t Build(const std::vector<Cell>& goals);
 
@@ -234,8 +233,8 @@ public:
     // THE HEURISTIC is the octile distance, fourteen per diagonal and ten per
     // straight step, which is admissible and consistent because no step costs
     // less than its own base cost (a cell's cost is at least one). The open
-    // list is the same idea as Build's: an ordered map of buckets, here keyed
-    // by (f, h), each a first-in first-out queue, so equal f goes to the cell
+    // list is an ordered map of buckets keyed by (f, h), each a first-in
+    // first-out queue, so equal f goes to the cell
     // nearer the goal and equal (f, h) to the one pushed first. The route
     // chosen among equal ones is therefore a function of the grid, the two
     // cells and the neighbour table, and the same on every machine. f is

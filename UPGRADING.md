@@ -92,9 +92,9 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### One cost map, many flow fields: `NavCostMap` (HS3)    the commit that carries this entry, 25 December 2026
+### One cost map, many flow fields: `NavCostMap`, `FlowField` (HS3)    the commit that carries this entry, 25 December 2026
 Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
-Changed:    New `core/NavCostMap.hpp`: the costs of a navigation grid without a field over them (`NavCell`, `SetCost`, `Fill`, a change counter and a content digest). `NavGrid` stores its costs in one and hands it out as `CostMap()`; `NavGrid::Cell` is now an alias of `NavCell`, and every value, hash and answer of `NavGrid` is what it was.
+Changed:    New `core/NavCostMap.hpp`: the costs of a navigation grid without a field over them (`NavCell`, `SetCost`, `Fill`, a change counter and a content digest). `NavGrid` stores its costs in one and hands it out as `CostMap()`; `NavGrid::Cell` is now an alias of `NavCell`, and every value, hash and answer of `NavGrid` is what it was. New `core/FlowField.hpp`: a flow field over a frozen copy of a cost map, searched a fixed number of cells at a time (`Step`), answering unreachable everywhere until it is complete. `NavGrid::Build` runs the same search (a radix heap where it had an ordered map of buckets): the distances are identical, and a build on a large grid with varied costs is faster.
 Affects:    No game: neither live game names navigation.
 To do:      Nothing.
 Fallout:    none. No picture, hash, replay or file format moves.
