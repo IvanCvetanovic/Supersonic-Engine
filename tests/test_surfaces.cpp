@@ -12,6 +12,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RuntimeState.hpp"
+#include "core/SoundCue.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/SurfaceTable.hpp"
@@ -862,6 +863,42 @@ static void testADroppedFileFillsItsBox() {
     CHECK(library.Table().Find(8) != nullptr);
 }
 
+// ---- what it composes with ----------------------------------------------------------------------------------------------------------
+
+// S1's layers: a ray asked to see only the lower floor's layer reports that floor's surface, and without the mask it is the upper one's.
+static void testTheSurfaceFollowsTheLayerFilter() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity upper = makeNamed(registry, "Upper", glm::vec3(0.0f, 0.0f, 0.0f));
+    const entt::entity lower = makeNamed(registry, "Lower", glm::vec3(0.0f, -3.0f, 0.0f));
+    registry.emplace<BoxColliderComponent>(upper).layer = 2u;
+    registry.emplace<BoxColliderComponent>(lower).layer = 4u;
+    setSurface(registry, upper, 21);
+    setSurface(registry, lower, 22);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    const auto below = [&registry](const QueryFilter& filter) {
+        const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 20.0f, filter);
+        return hit.hit ? static_cast<int>(hit.surface) : -1;
+    };
+    QueryFilter filter;
+    CHECK_MSG(below(filter) == 21, "the control: unfiltered, the upper floor");
+    filter.layerMask = 4u;
+    CHECK(below(filter) == 22);
+}
+
+// The table's cue paths are the ones S27's cue library takes (and S11 plays): relative to the working directory, as scene paths are.
+static void testTheTableNamesCuesTheLibraryReads() {
+    InFolder here;
+    writeFile("assets/audio/step_metal.cue", R"({ "Version": 1, "Clips": [ "assets/audio/step.wav" ] })");
+    writeFile(SurfaceLibrary::kDefaultPath, R"({ "Surfaces": [ { "Id": 3, "Name": "metal", "FootstepCue": "assets/audio/step_metal.cue", "ImpactCue": "assets/audio/none.cue" } ] })");
+    entt::registry registry;
+    const SurfaceEntry& metal = SurfaceLibrary::Lookup(registry, 3);
+    CHECK(metal.name == "metal");
+    CHECK(SoundCueLibrary::For(registry).Acquire(metal.footstepCue) != nullptr);
+    CHECK_MSG(SoundCueLibrary::For(registry).Acquire(metal.impactCue) == nullptr, "the control: a cue that is not there");
+}
+
 void runTests() {
     testEveryQueryCarriesTheSurface();
     testTheHooksSeeTheSurface();
@@ -881,6 +918,8 @@ void runTests() {
     testTheTableCanBeAddedToSavedAndTrimmedFromTheEditor();
     testTheContentBrowserCarriesTheTableFiles();
     testADroppedFileFillsItsBox();
+    testTheSurfaceFollowsTheLayerFilter();
+    testTheTableNamesCuesTheLibraryReads();
 }
 
 } // namespace

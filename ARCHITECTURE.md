@@ -3237,6 +3237,7 @@ solver's own kinematic contacts already ask.
   are merged: the first decides the phase, normal, point and trigger flag, impulses are
   summed, the closing speed is the largest, and events come out in first-seen order;
   the default Exit order is the unordered set's own, the order recordings were made against.
+  Each event also says the SURFACE of the other entity (0 on an Exit): 7t.
 - A layer finds the tracker in `registry.ctx()` as a `ContactTracker*`, which `SimulationDriver::PublishContext`
   inserts; a script reaches it through the ABI's `contactCount`, `contactAt` and
   (14.5) `contactAtEx`. **Since S1 a layer's `FixedUpdate` reads THIS tick's events**: the contact
@@ -3410,7 +3411,7 @@ spheres, hulls, terrain, then tile maps.
 **Tile maps are seen by every query (S35, 7q).** A ray walks the cells it crosses in order and tests each exactly; an overlap collides the probe with the cells under it by the
 solver's own functions; a point is inside a cell's own shape; a shape cast sweeps the shape against each cell under its swept box with the seam rule on the hit and a graze test, so a cast
 along a floor does not stop at the corner of the next cell. A hit and an overlap say WHICH cell: `ShapeCastHit::part` and `OverlapHit::part` are `row * width + column` (`kNoPart`
-for a collider that is one shape), which the character controller reads to tell a `OneWayTop` cell from a solid one.
+for a collider that is one shape), which the character controller reads to tell a `OneWayTop` cell from a solid one. Every hit and overlap also says the surface of what it found (7t).
 
 **Placement is copied, and held by a differential.** Placing a collider (the
 frame from the world matrix's columns, the scaled extents, a capsule's segment, a
@@ -4178,11 +4179,51 @@ The solver integrates a body before it looks for contacts, so a body that begins
 
 **A tick of one projectile.** Gravity, then drag (`DetMath::pow`, as the solver's damping), then the sweep. At a hit it pierces (while `pierced < pierceCount`), else reflects (while `bounced < bounceCount`, never off something it started inside; at most `kProjectileMaxBouncesPerTick` a tick, so a corner cannot hold the tick), else stops a `kProjectileSkin` short. A target it has pierced is not hit again for the rest of its life, ricochets included; of a tile map only the cell it passed, and any cell it starts inside, are left out, so a wall further along the same map is a new hit (a row of touching cells is one surface by the seam rule, 7q). The owner and everything under it are never hit. Two hits at the same distance are broken by `EntityIds::Before`, then the lower cell, and projectiles move in that order too, so neither depends on the registry's slots. A stopped or expired projectile is destroyed through `ScriptEngine::PendingCommands`, in the tick's `commands` step, so the layers and scripts of the tick still read it.
 
-**Hits.** `ProjectileSystem::Hits(registry)` is this tick's list, `{projectile, other, point, normal, fraction, approachSpeed, part, isTrigger, startsOverlapping, outcome}`, in the order the projectiles move. A held tick empties it, and a list made before the last scene load reads empty. A hit on a dynamic body with `pushMass > 0` pushes it (`AddImpulseAtPoint`, `pushMass` times the approach speed, along minus the normal); a trigger takes nothing.
+**Hits.** `ProjectileSystem::Hits(registry)` is this tick's list, `{projectile, other, point, normal, fraction, approachSpeed, part, isTrigger, startsOverlapping, outcome, surface}`, in the order the projectiles move. A held tick empties it, and a list made before the last scene load reads empty. A hit on a dynamic body with `pushMass > 0` pushes it (`AddImpulseAtPoint`, `pushMass` times the approach speed, along minus the normal); a trigger takes nothing.
 
 **State.** The authored fields are in the scene and prefab (`"Projectile"`, which carries the current velocity); what a flight has made of them (`ticksAlive`, `pierced`, `bounced`, `stopped`, `passed`) is in the state hash and the Runtime checkpoint and not in the scene. A `Gameplay` save of a projectile in flight therefore restarts its counts.
 
-**Not built.** A continuous-collision flag for dynamic bodies (the owner's decision: built if a game asks); a substep count per projectile (the path is one straight sweep a tick, so gravity's drop is integrated once a tick); surface ids in a hit (HP14); script ABI calls and events; a sweep against where a moving target was, as against where the solver left it; a broad phase for the casts, each of which walks every collider (HS2).
+**Not built.** A continuous-collision flag for dynamic bodies (the owner's decision: built if a game asks); a substep count per projectile (the path is one straight sweep a tick, so gravity's drop is integrated once a tick); script ABI calls and events; a sweep against where a moving target was, as against where the solver left it; a broad phase for the casts, each of which walks every collider (HS2).
+
+### 7t. Surfaces: what a collider is made of (HP14)
+
+A surface is a number. `SurfaceId` (`core/SurfaceId.hpp`, `uint16_t`, 0 is "default") is a field of
+`PhysicsMaterialComponent`, written to the scene as `"Surface": N` only when it is not 0, so a scene that
+uses none is byte for byte what it was. It is per collider: a tile map, a heightfield or a hull is one
+surface, not one per cell or triangle. It is not physics: the solver never reads it, the state hash does
+not see it, and no query's answer or order moves with it. Restitution and friction of the same component
+do what they always did, and an entity with a `RigidBodyComponent` keeps its own material for those two
+while its surface still applies.
+
+**Where it is carried.** Everything that says what was touched says the surface too: `RayHit`,
+`OverlapHit`, `ShapeCastHit` (so a filtered query reports the surface of what passed the filter), the two
+contact lists (`Contact::surfaceA` and `surfaceB`), a `ContactTracker::Event` (`surface` is the OTHER
+entity's; 0 on an Exit), and a `ProjectileHit`. `PhysicsSystem::SurfaceOf(registry, entity)` answers it for
+an entity a game has in its hand. A pending contact event in a Runtime checkpoint keeps it, as a twelfth
+item of the event written only when it is not 0.
+
+**What a game does with it.** A surface table says what a number means: a JSON file, by default
+`default.surfaces` in `assets/materials` (a folder an export copies; the engine's own project has no such
+file), or the path a game gives `SurfaceLibrary::For(registry).SetPath`. It is read on first use and on `Reload`; a missing default file is
+silent, a missing named one or one that is not usable is said once and leaves an empty table. The whole
+file is refused for a bad entry, so a table is never half read.
+
+```json
+{
+  "Version": 1,
+  "Surfaces": [
+    { "Id": 1, "Name": "metal", "ImpactEffect": "assets/prefabs/sparks.prefab", "Decal": "assets/materials/scratch.material",
+      "FootstepCue": "assets/audio/step_metal.cue", "ImpactCue": "assets/audio/hit_metal.cue", "Penetration": 0.25 }
+  ]
+}
+```
+
+`SurfaceLibrary::Lookup(registry, id)` never fails (the entry, else entry 0, else a built-in "default" that
+names nothing). The engine plays and spawns NOTHING from the table: the entries are paths and a number, and
+a game's script or layer hands them to `Effects::Play`, the decal or the cue library itself, from a hit's
+`surface`. `Penetration` is data only; the projectile mover does not read it. The table is not in the scene,
+the manifest, the state hash or a replay, and is not watched for changes on disk (`Reload`). The inspector
+edits it (the Surface combo of a Physics Material, and its "Surface table" tree) and Save writes it.
 
 ### 8. Concurrency
 
