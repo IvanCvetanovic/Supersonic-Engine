@@ -773,6 +773,42 @@ static void testTheStoreRules() {
     CHECK(store.Velocity(1) == glm::vec2(0.0f));
 }
 
+// One unit parked far off (a unit left at the other end of the map) does not make everyone's search walk everyone else.
+static void testAFarAwayUnitDoesNotMakeTheSearchDearer() {
+    std::vector<Person> people;
+    for (int y = 0; y < 55; ++y) {
+        for (int x = 0; x < 55; ++x) {
+            Person person;
+            person.position = {static_cast<float>(x) * 1.5f, static_cast<float>(y) * 1.5f};
+            person.preferred = {1.0f, 0.0f};
+            people.push_back(person);
+        }
+    }
+    CrowdStore store;
+    std::vector<std::vector<uint32_t>> near;
+    fill(store, people, inOrder(people.size()));
+    store.Solve(NavBounds{}, 0.05f);
+    const size_t crowded = store.Examined();
+    for (size_t i = 0; i < people.size(); ++i) near.emplace_back(store.Neighbours(i).begin(), store.Neighbours(i).end());
+    CHECK_MSG(crowded < people.size() * 150, std::to_string(crowded));
+    for (const float far : {3000.0f, 1.0e5f, 1.0e30f, -1.0e30f}) {
+        std::vector<Person> with = people;
+        Person parked;
+        parked.position = {far, far};
+        with.push_back(parked);
+        fill(store, with, inOrder(with.size()));
+        store.Solve(NavBounds{}, 0.05f);
+        CHECK_MSG(store.Examined() < crowded + 200, std::to_string(store.Examined()) + " with a unit at " + std::to_string(far) + ", " +
+                                                        std::to_string(crowded) + " without");
+        size_t differ = 0;
+        for (size_t i = 0; i < people.size(); ++i) {
+            differ += std::equal(near[i].begin(), near[i].end(), store.Neighbours(i).begin(), store.Neighbours(i).end()) ? 0 : 1;
+        }
+        CHECK_EQ(differ, size_t{0});
+        CHECK(store.Neighbours(people.size()).empty());
+    }
+}
+
 static void testThePoolSizeDoesNotMatter() {
     Rng rng(7);
     const std::vector<Person> people = crowd(rng, 700, 25.0f);  // eleven groups
@@ -1229,6 +1265,7 @@ void runTests() {
     testTheStoreAgainstTheReference();
     testTheOrderOfAddingDoesNotMatter();
     testTheStoreRules();
+    testAFarAwayUnitDoesNotMakeTheSearchDearer();
     testThePoolSizeDoesNotMatter();
     testSoak();
     testTwoUnitsPassEachOther();

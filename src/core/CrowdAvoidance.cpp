@@ -253,47 +253,76 @@ size_t CrowdStore::Add(uint64_t key, const glm::vec2& position, const glm::vec2&
     return m_keys.size() - 1;
 }
 
+size_t CrowdStore::Examined() const {
+    size_t total = 0;
+    for (const Scratch& scratch : m_scratch) total += scratch.examined;
+    return total;
+}
+
 std::span<const uint32_t> CrowdStore::Neighbours(size_t slot) const {
     if (m_stride == 0) return {};
     return std::span<const uint32_t>(m_neighbourSlots.data() + slot * m_stride, m_neighbourCount[slot]);
 }
 
-// The units filed by where they are, for the neighbour queries: derived from the positions every solve. The grid is world x and z on an
-// XZ plane with (x, y) of the units for them: a plane of its own, whatever plane the caller's game is in.
+// Cells are about half the neighbour distance across, so a search looks at a handful of them.
 void CrowdStore::buildGrid() {
-    m_entries.clear();
-    double minX = 0.0, minY = 0.0, maxX = 0.0, maxY = 0.0;
-    bool any = false;
+    const float distance = std::isfinite(settings.neighbourDistance) ? std::max(0.0f, settings.neighbourDistance) : 0.0f;
+    m_cell = std::max(0.5f, distance * 0.5f);
+    m_filed.clear();
+    m_largestRadius = 0.0;
     for (size_t i = 0; i < m_keys.size(); ++i) {
         if (m_present[i] == 0) continue;
-        const double x = m_positions[i].x;
-        const double y = m_positions[i].y;
-        minX = any ? std::min(minX, x) : x;
-        maxX = any ? std::max(maxX, x) : x;
-        minY = any ? std::min(minY, y) : y;
-        maxY = any ? std::max(maxY, y) : y;
-        any = true;
-        m_entries.push_back(SpatialGrid::Entry{m_keys[i], glm::vec3(m_positions[i].x, 0.0f, m_positions[i].y), m_radii[i], ~0u,
-                                               static_cast<uint32_t>(i)});
+        m_filed.push_back(Filed{cellIndex(m_positions[i].y), cellIndex(m_positions[i].x), static_cast<uint32_t>(i)});
+        m_largestRadius = std::max(m_largestRadius, static_cast<double>(m_radii[i]));
     }
-    const float distance = std::isfinite(settings.neighbourDistance) ? std::max(0.0f, settings.neighbourDistance) : 0.0f;
-    float cell = std::max(0.5f, distance * 0.5f);
-    const double most = static_cast<double>(std::min<size_t>(std::max<size_t>(4096, 4 * m_keys.size()), SpatialGrid::kMaxCells));
-    double width = 1.0, height = 1.0;
-    for (int doubling = 0; doubling < 200; ++doubling) {
-        width = std::floor((maxX - minX) / cell) + 3.0;
-        height = std::floor((maxY - minY) / cell) + 3.0;
-        if (width * height <= most) break;
-        cell *= 2.0f;
+    std::sort(m_filed.begin(), m_filed.end(), [](const Filed& a, const Filed& b) {
+        if (a.row != b.row) return a.row < b.row;
+        if (a.column != b.column) return a.column < b.column;
+        return a.slot < b.slot;
+    });
+}
+
+// A position past anything a game has is filed in an edge cell, where a search that reaches the edge finds it.
+int32_t CrowdStore::cellIndex(double at) const {
+    constexpr double kEdge = 1 << 30;
+    return static_cast<int32_t>(std::clamp(std::floor(at / m_cell), -kEdge, kEdge));
+}
+
+void CrowdStore::gather(size_t i, double radius, Scratch& scratch) const {
+    const double x = m_positions[i].x;
+    const double y = m_positions[i].y;
+    const double reach = radius + m_largestRadius;
+    const double slack = 1.0e-9 * (std::abs(x) + std::abs(y) + reach);
+    const int32_t firstRow = cellIndex(y - reach - slack);
+    const int32_t lastRow = cellIndex(y + reach + slack);
+    const int32_t firstColumn = cellIndex(x - reach - slack);
+    const int32_t lastColumn = cellIndex(x + reach + slack);
+    const auto from = [this](std::vector<Filed>::const_iterator begin, int32_t row, int32_t column) {
+        return std::lower_bound(begin, m_filed.end(), Filed{row, column, 0}, [](const Filed& a, const Filed& b) {
+            return a.row != b.row ? a.row < b.row : a.column < b.column;
+        });
+    };
+    scratch.found.clear();
+    auto it = from(m_filed.begin(), firstRow, firstColumn);
+    while (it != m_filed.end() && it->row <= lastRow) {
+        if (it->column < firstColumn) {
+            it = from(it, it->row, firstColumn);
+            continue;
+        }
+        if (it->column > lastColumn) {
+            it = from(it, it->row + 1, firstColumn);
+            continue;
+        }
+        const uint32_t j = it->slot;
+        ++it;
+        ++scratch.examined;
+        if (j == i) continue;
+        const double du = static_cast<double>(m_positions[j].x) - x;
+        const double dv = static_cast<double>(m_positions[j].y) - y;
+        const double d2 = du * du + dv * dv;
+        const double sum = radius + static_cast<double>(m_radii[j]);
+        if (d2 <= sum * sum) scratch.found.push_back(Near{d2, m_keys[j], j});
     }
-    SpatialGrid::Config config;
-    config.bounds.origin = glm::vec3(static_cast<float>(minX) - cell, 0.0f, static_cast<float>(minY) - cell);
-    config.bounds.cellSize = cell;
-    config.width = static_cast<uint32_t>(std::min(width, most));
-    config.height = static_cast<uint32_t>(std::max(1.0, std::min(height, std::floor(most / std::max(1.0, width)))));
-    // A refusal (positions past anything a game has) leaves no neighbours rather than stale ones.
-    if (!m_grid.Configure(config)) m_entries.clear();
-    m_grid.Build(m_entries);
 }
 
 void CrowdStore::findNeighbours(size_t i, Scratch& scratch) {
@@ -301,13 +330,34 @@ void CrowdStore::findNeighbours(size_t i, Scratch& scratch) {
     m_skipped[i] = 0;
     if (m_present[i] == 0) return;
     const float distance = std::isfinite(settings.neighbourDistance) ? std::max(0.0f, settings.neighbourDistance) : 0.0f;
+    const float reach = distance + m_radii[i];
     uint32_t count = 0;
-    if (m_stride > 0) {
-        SpatialGrid::Filter filter;
-        filter.ignoreHandle = static_cast<uint32_t>(i);
-        scratch.found.clear();
-        m_grid.NearestN(glm::vec3(m_positions[i].x, 0.0f, m_positions[i].y), m_stride, distance + m_radii[i], filter, scratch.found);
-        for (const SpatialGrid::Found& found : scratch.found) m_neighbourSlots[i * m_stride + count++] = found.handle;
+    if (m_stride > 0 && reach > 0.0f) {
+        // A disc that doubles until it holds as many middles as are wanted: what it did not gather is farther than those.
+        const double limit = reach;
+        double radius = std::min(m_cell, limit);
+        for (;;) {
+            const bool last = !(radius < limit);
+            if (last) radius = limit;
+            gather(i, radius, scratch);
+            if (last) break;
+            const double squared = radius * radius;
+            const auto inside = std::partition(scratch.found.begin(), scratch.found.end(),
+                                               [squared](const Near& near) { return near.distanceSquared <= squared; });
+            if (static_cast<size_t>(inside - scratch.found.begin()) >= m_stride) {
+                scratch.found.erase(inside, scratch.found.end());
+                break;
+            }
+            radius *= 2.0;
+        }
+        const size_t kept = std::min<size_t>(m_stride, scratch.found.size());
+        std::partial_sort(scratch.found.begin(), scratch.found.begin() + static_cast<std::ptrdiff_t>(kept), scratch.found.end(),
+                          [](const Near& a, const Near& b) {
+                              if (a.distanceSquared != b.distanceSquared) return a.distanceSquared < b.distanceSquared;
+                              if (a.key != b.key) return a.key < b.key;
+                              return a.slot < b.slot;
+                          });
+        for (size_t n = 0; n < kept; ++n) m_neighbourSlots[i * m_stride + count++] = scratch.found[n].slot;
     }
     m_neighbourCount[i] = count;
     // Idle and among idle ones that do not overlap it: nothing to work out. Read from the snapshot alone.
@@ -370,6 +420,7 @@ void CrowdStore::Solve(const NavBounds& bounds, float dt) {
     buildGrid();
     const auto count = static_cast<uint32_t>(n);
     m_scratch.resize((n + kGroupSize - 1) / kGroupSize);
+    for (Scratch& scratch : m_scratch) scratch.examined = 0;
     // Two passes: who is near whom and who is left alone, for everybody; then the solve, which reads that about its neighbours. Each job
     // writes its own unit's slots and a group's scratch and reads only what the pass before it wrote.
     JobSystem::Dispatch(count, kGroupSize, [this](JobSystem::JobArgs job) {

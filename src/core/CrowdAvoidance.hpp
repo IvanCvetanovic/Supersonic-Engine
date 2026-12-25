@@ -8,7 +8,6 @@
 #include <glm/glm.hpp>
 
 #include "core/NavGrid.hpp"
-#include "core/SpatialGrid.hpp"
 
 // UNITS THAT KEEP OUT OF EACH OTHER'S WAY (card HS6): reciprocal local avoidance, written from "Reciprocal n-body Collision Avoidance" (van den
 // Berg, Guy, Lin, Manocha: ORCA). Each pair of units splits the job of not colliding: for every neighbour a unit is given a half-plane of
@@ -92,14 +91,33 @@ public:
     bool Skipped(size_t slot) const { return m_skipped[slot] != 0; }
     // The slots of the neighbours the last Solve gave it, nearest first.
     std::span<const uint32_t> Neighbours(size_t slot) const;
+    // How many units the last Solve looked at to find them, all units together: the cost of the search, which needs no clock to check.
+    size_t Examined() const;
 
 private:
+    // A unit filed by the cell it is in, the list sorted by (row, column, slot): derived from the positions every solve. Only occupied cells
+    // cost anything, so a unit parked far off costs the others nothing.
+    struct Filed {
+        int32_t row{0};
+        int32_t column{0};
+        uint32_t slot{0};
+    };
+    // A candidate neighbour: the squared distance between the two middles, then the key, then the slot, is the order they are taken in.
+    struct Near {
+        double distanceSquared{0.0};
+        uint64_t key{0};
+        uint32_t slot{0};
+    };
     struct Scratch {
-        std::vector<SpatialGrid::Found> found;
+        std::vector<Near> found;
         std::vector<Orca::Line> lines;
         std::vector<Orca::Line> program;
+        size_t examined{0};
     };
     void buildGrid();
+    int32_t cellIndex(double at) const;
+    // The units whose middles are within `radius` of unit i's middle, each widened by its own radius, into scratch.found.
+    void gather(size_t i, double radius, Scratch& scratch) const;
     void findNeighbours(size_t i, Scratch& scratch);
     void solveOne(size_t i, const NavBounds& bounds, float dt, Scratch& scratch);
 
@@ -116,8 +134,9 @@ private:
     std::vector<uint32_t> m_neighbourCount;
     std::vector<uint32_t> m_neighbourSlots;  // Size() * m_stride
     uint32_t m_stride{0};
-    SpatialGrid m_grid;
-    std::vector<SpatialGrid::Entry> m_entries;
+    std::vector<Filed> m_filed;
+    double m_cell{1.0};
+    double m_largestRadius{0.0};
     std::vector<Scratch> m_scratch;  // one a group
 };
 
