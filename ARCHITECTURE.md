@@ -2646,8 +2646,28 @@ capsule resting past the end of another sits slightly inside it. Both branches o
 that second solve are tested, because one of them is always the one nobody tried.
 
 An entity carrying more than one collider is one shape: box, then capsule, then
-sphere. Each pass skips an entity a previous one claimed, in the solver and in
-the queries alike, or it would be gathered twice and collide with itself.
+sphere, then a hull, a heightfield, a tile map and last a triangle mesh (HP11).
+Each pass skips an entity a previous one claimed, in the solver and in the
+queries alike, or it would be gathered twice and collide with itself.
+
+**Triangle meshes (HP11).** A `MeshColliderComponent` makes a mesh's triangles level
+geometry: rooms, stairs, caves, what a hull cannot say. It names a model or a primitive
+(or neither, and then it is the entity's own mesh); `MeshColliderCache` welds it
+(vertices within 1e-5), records what lies across each edge (ridge, valley, seam,
+nothing) and builds a tree by median splits, so two builds are the same bytes and a
+query returns triangles in ascending order whatever the tree's shape
+(`TriangleMesh`). Spheres, capsules (the whole segment, not the two end spheres),
+boxes and hulls are collided with each triangle their box touches, and a contact on
+an edge or corner that is not a ridge takes the triangle's own normal, so a body
+sliding across a flat floor made of squares does not catch on the lines between them
+(`MeshContacts`). A mesh is **one-sided** by default (a shape whose centre is behind a
+triangle does not touch it; `doubleSided` changes that), is **static** (no rigid body
+moves what it collides, and it wakes nothing), and gathers **last**, so no pair of
+other colliders moves. Up to four points per pair, with one depth and normal each:
+the speculative allowance is per point for a mesh pair only, so a body in a corner
+brakes at each surface by that surface's own gap. Past 262,144 triangles a mesh is
+refused and said so once. `MeshColliderCache::lastStep` counts what the last step
+walked; a level is not tested whole.
 
 ### 7e. Response
 
@@ -3622,10 +3642,10 @@ target. Terrain costs the cells of the swept BOX of the motion, not of its path 
 grid visits most of it; the swept-bounds test of each triangle keeps the sweeps themselves to the few it can reach), and nothing
 else prunes: a cell walk along the path is the obvious next piece of work. The ground plane (`PhysicsSettings::hasGroundPlane`) is not a target, as for every other query. A collider whose
 placement is NaN or infinite, or whose size is negative, is not there. It is not wired into the solver, which has no
-swept collision (§7m). **Concave level geometry is not exact until the triangle-mesh collider (HP11) exists**: a
+swept collision (§7m). **Concave level geometry is a `MeshColliderComponent`** (HP11, 7d), cast triangle by triangle along the path of the
+shape's box, seams filtered as the solver filters them and a one-sided mesh not met from behind; a
 `ConvexHullColliderComponent` is cast as the pieces the solver collides (its convex decomposition, at most eight), which is the
-shape the solver stands on and not the mesh it was made from, and there is no collider kind that is a concave mesh to refuse; when HP11 lands the cast needs
-a path for it (the four-place change below). Not thread-safe, and not re-entrant (below).
+shape the solver stands on and not the mesh it was made from. Not thread-safe, and not re-entrant (below).
 
 **Measured limits (the review pass's independent oracle: double precision, GJK distances, nothing shared with the engine; 3000 random scenes, 58285 targets, and
 terrain fuzzes of 40000 scenes per seed).** None is a defect that was left: each is the stated model, with the size it was measured at.
@@ -3679,7 +3699,8 @@ casts at forty terrains of distinct descriptors, which is what the ASan run hold
 
 **A new collider kind is a four-place change**, and nothing enforces it: the
 solver's gather (`PhysicsSystem.cpp`), `forEachShape`, `overlapAgainstPlaced` (with
-`pointInPlaced` and the ray test) and the shape cast (`castAgainst` in `PhysicsQueries.cpp`, with a sweep in `core/ShapeSweep`). The differential test
+`pointInPlaced` and the ray test) and the shape cast (`castAgainst` in `PhysicsQueries.cpp`, with a sweep in `core/ShapeSweep`, or one of the
+kind's own as a mesh's `MeshCollision::Sweep` is). The differential test
 covers the kinds that exist; the tile map (S35), if it adds one, must do all four
 in the same change.
 
@@ -3781,6 +3802,9 @@ vertices before writing one, and a hull or a heightfield, which are many `AddLin
 their lines (`WorldShapes::ReserveLines`) and are refused whole, and counted, when it is not there. The shapes are for the frame
 they were emitted for: a `DrawFrame` that returns before drawing (the window was resized, the swapchain was out of date, the
 surface was lost) clears them too, where it used to leave them for the next frame to append its own on top of.
+
+A triangle mesh (HP11) is drawn as its triangles' edges, each once (at most 8,192 lines per mesh, every n-th edge past that), and
+"Mesh collider tree leaves" adds the boxes of its tree's leaves.
 
 **The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (they live in `core/ColliderGeometry.hpp`, one copy for the debug view, the editor's Collider tool (7o) and picking; which collider an
 entity collides as when it carries several; which columns of the world matrix are axes; the collider's `center` going through the

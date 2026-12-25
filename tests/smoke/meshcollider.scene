@@ -1,0 +1,331 @@
+{
+  "Version": 3,
+  "Scene": "meshcollider",
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Simulation": {
+    "TickRate": 60
+  },
+  "Environment": {
+    "Hdri": "",
+    "Intensity": 1
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ]
+  },
+  "NextEntityId": 8,
+  "Entities": [
+    {
+      "Id": 1,
+      "Tag": "Main Camera",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [
+          0,
+          3.2,
+          7.5
+        ],
+        "Yaw": -90,
+        "Pitch": -20,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 2,
+      "Tag": "Sun",
+      "Transform": {
+        "Position": [
+          0,
+          5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [
+          0.5,
+          1.0,
+          0.3
+        ],
+        "Color": [
+          1,
+          1,
+          1
+        ],
+        "Intensity": 2.0,
+        "CastsShadow": false
+      }
+    },
+    {
+      "Id": 3,
+      "Tag": "Level",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "",
+        "Path": "tests/smoke/meshcollider_level.obj"
+      },
+      "Material": {
+        "Albedo": [
+          0.55,
+          0.55,
+          0.6
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.9
+      },
+      "MeshCollider": {
+        "Source": "",
+        "Primitive": "",
+        "DoubleSided": false,
+        "IsTrigger": false
+      }
+    },
+    {
+      "Id": 4,
+      "Tag": "Ball",
+      "Transform": {
+        "Position": [
+          -3.4,
+          1.6,
+          -0.6
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Sphere",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.9,
+          0.3,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "SphereCollider": {
+        "Radius": 0.5
+      },
+      "RigidBody": {
+        "Velocity": [
+          1.5,
+          0,
+          0
+        ],
+        "Mass": 1.0,
+        "UseGravity": true,
+        "IsKinematic": false
+      }
+    },
+    {
+      "Id": 5,
+      "Tag": "Crate",
+      "Transform": {
+        "Position": [
+          1.2,
+          0.9,
+          -1.2
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.7,
+          0.5,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 1.0,
+        "UseGravity": true,
+        "IsKinematic": false
+      }
+    },
+    {
+      "Id": 6,
+      "Tag": "Pill",
+      "Transform": {
+        "Position": [
+          2.4,
+          1.3,
+          0.8
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "CapsuleCollider": {
+        "Radius": 0.5,
+        "Height": 2.0
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 1.0,
+        "UseGravity": true,
+        "IsKinematic": false
+      }
+    },
+    {
+      "Id": 7,
+      "Tag": "OnTheSteps",
+      "Transform": {
+        "Position": [
+          -2.7,
+          1.6,
+          1.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.3,
+          0.8,
+          0.3
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 1.0,
+        "UseGravity": true,
+        "IsKinematic": false
+      }
+    }
+  ]
+}

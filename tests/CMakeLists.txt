@@ -27,6 +27,8 @@ endfunction()
 add_engine_test(test_transform)
 # The triangle-mesh static collider (HP11): the welded mesh, its tree, the narrowphase and the queries. CPU only, no device.
 add_engine_test(test_meshcollider)
+# WORKING_DIRECTORY: its last case loads tests/smoke/meshcollider.scene, whose mesh resolves against the repository root.
+set_tests_properties(test_meshcollider PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_launchoptions)
 add_engine_test(test_json)
 # SKIP_RETURN_CODE 77: the reader's and the writer's decimal point are shown under a locale whose decimal point is a comma only where the machine has one, and a machine

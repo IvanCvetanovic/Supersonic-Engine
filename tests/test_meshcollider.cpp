@@ -1884,6 +1884,47 @@ void testTheEditorKnowsAMeshCollider() {
     CHECK(shadowed.size() == 1u && shadowed[0] == ColliderEdit::Kind::Mesh);
 }
 
+// The smoke scene (tests/smoke/meshcollider.scene: a floor of squares, three steps and four walls, one mesh) does what its name says, and two runs of it are
+// the same hash. Loaded from the repository root, as the file names its mesh there.
+void testTheSmokeSceneRestsOnItsLevel() {
+    const auto run = [](uint64_t& hash, bool check) {
+        entt::registry registry;
+        const SerializationResult loaded = SceneSerializer::Deserialize(registry, "tests/smoke/meshcollider.scene");
+        CHECK_MSG(loaded.ok, loaded.message);
+        if (!loaded.ok) return;
+        const auto named = [&registry](const char* name) {
+            for (auto [entity, tag] : registry.view<const TagComponent>().each()) {
+                if (tag.tag == name) return entity;
+            }
+            return entt::entity{entt::null};
+        };
+        const entt::entity ball = named("Ball"), crate = named("Crate"), pill = named("Pill"), steps = named("OnTheSteps");
+        CHECK(registry.valid(ball) && registry.valid(crate) && registry.valid(pill) && registry.valid(steps));
+        if (!registry.valid(ball) || !registry.valid(crate) || !registry.valid(pill) || !registry.valid(steps)) return;
+        float ballLowest = 10.0f;
+        for (int tick = 0; tick < 300; ++tick) {
+            PhysicsSystem::Update(registry, 1.0f / 60.0f);
+            ballLowest = std::min(ballLowest, registry.get<TransformComponent>(ball).position.y);
+        }
+        hash = StateHash::Compute(registry);
+        if (!check) return;
+        const auto at = [&registry](entt::entity e) { return registry.get<TransformComponent>(e).position; };
+        // The ball went off the ledge, down the steps and along the floor, and never into it.
+        CHECK_MSG(at(ball).x > 0.0f, "ball x " + std::to_string(at(ball).x));
+        CHECK_MSG(ballLowest > 0.45f, "ball lowest " + std::to_string(ballLowest));
+        // The crate and the pill came to rest on the floor, the other crate on the steps or below them.
+        CHECK_MSG(std::fabs(at(crate).y - 0.5f) < 0.02f, "crate " + std::to_string(at(crate).y));
+        CHECK_MSG(std::fabs(at(pill).y - 1.0f) < 0.02f, "pill " + std::to_string(at(pill).y));
+        CHECK_MSG(at(steps).y > 0.45f && at(steps).y < 1.7f && std::fabs(at(steps).x) < 4.0f, "crate on the steps " + std::to_string(at(steps).x) + " " + std::to_string(at(steps).y));
+        for (const entt::entity e : {ball, crate, pill, steps}) CHECK(std::fabs(at(e).z) < 2.0f && at(e).y > 0.3f);
+    };
+    uint64_t first = 0;
+    uint64_t second = 1;
+    run(first, true);
+    run(second, false);
+    CHECK(first == second);
+}
+
 void runTests() {
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
@@ -1932,6 +1973,7 @@ void runTests() {
     testTheCountersCountWhatWasWalked();
     testTheDebugViewDrawsTheMesh();
     testTheEditorKnowsAMeshCollider();
+    testTheSmokeSceneRestsOnItsLevel();
 }
 
 } // namespace
