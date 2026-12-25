@@ -1532,7 +1532,9 @@ static void testTheTracesArePinned() {
 // 40 units on a walled field, given new orders of every kind every few ticks. Returns the hash of every hundredth tick.
 struct Soak {
     uint64_t hash{kFnvStart};
-    int inWall{0};
+    std::vector<uint64_t> states;  // StateHash every hundred ticks and at the end
+    int inWall{0};                 // unit ticks inside a wall of the grid
+    int inMargin{0};               // unit ticks inside a blocked cell of the unit's own class
     uint32_t arrivals{0};
     uint32_t stuck{0};
 };
@@ -1595,12 +1597,17 @@ Soak soak(uint32_t ticks, uint32_t changeAt) {
             if (status != last[i] && status == NavAgentComponent::Status::Stuck) ++out.stuck;
             last[i] = status;
             const glm::vec3 p = positionOf(registry, units[i]);
-            const NavCostMap& map = registry.get<NavAgentComponent>(units[i]).sizeClass == 0 ? field.grid.CostMap() : field.classes.Map(field.grid.CostMap(), 1);
-            if (field.blockedAt(p, map) && field.blockedAt(p, field.grid.CostMap())) ++out.inWall;
+            if (field.blockedAt(p, field.grid.CostMap())) ++out.inWall;
+            const uint32_t sizeClass = registry.get<NavAgentComponent>(units[i]).sizeClass;
+            if (sizeClass != 0 && field.blockedAt(p, field.classes.Map(field.grid.CostMap(), static_cast<float>(sizeClass)))) ++out.inMargin;
         }
-        if (tick % 100 == 99) out.hash = traceOf(registry, units, out.hash);
+        if (tick % 100 == 99) {
+            out.hash = traceOf(registry, units, out.hash);
+            out.states.push_back(StateHash::Compute(registry));
+        }
     }
     out.hash = traceOf(registry, units, out.hash);
+    out.states.push_back(StateHash::Compute(registry));
     return out;
 }
 
@@ -1608,8 +1615,11 @@ static void testALongRunIsTheSameTwice() {
     const Soak first = soak(20000, ~0u);
     const Soak again = soak(20000, ~0u);
     CHECK_EQ(first.hash, again.hash);
-    CHECK_MSG(first.hash != soak(20000, 19000).hash, "the control: one order changed late in the run");
+    CHECK(first.states == again.states);
+    const Soak changed = soak(20000, 19000);
+    CHECK_MSG(first.hash != changed.hash && first.states.back() != changed.states.back(), "the control: one order changed late in the run");
     CHECK_EQ(first.inWall, 0);
+    CHECK_EQ(first.inMargin, 0);
     CHECK_MSG(first.arrivals > 100 && first.stuck > 5, "the run is busy: " + std::to_string(first.arrivals) + " arrivals, " + std::to_string(first.stuck) + " gave up");
 }
 
