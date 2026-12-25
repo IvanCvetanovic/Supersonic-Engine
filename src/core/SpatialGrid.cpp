@@ -33,6 +33,13 @@ bool foundByDistance(const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
     return a.handle < b.handle;
 }
 
+bool hitByDistance(const SpatialGrid::Hit& a, const SpatialGrid::Hit& b) {
+    if (a.distance != b.distance) return a.distance < b.distance;
+    if (a.id != b.id) return a.id < b.id;
+    if (a.handle != b.handle) return a.handle < b.handle;
+    return a.startsInside && !b.startsInside;
+}
+
 bool sees(const SpatialGrid::Filter& filter, const SpatialGrid::Entry& entry) {
     if ((filter.layerMask & entry.mask) == 0u) return false;
     return filter.ignore == 0u || entry.id != filter.ignore;
@@ -254,9 +261,136 @@ void SpatialGrid::NearestN(const glm::vec3& centre, size_t k, float maxRadius, c
     if (out.size() - first > k) out.resize(first + k);
 }
 
-void SpatialGrid::RaycastAll(const glm::vec3&, const glm::vec3&, float, const Filter&, std::vector<Hit>&, size_t,
-                             Stats*) const {}
+void SpatialGrid::RaycastAll(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, const Filter& filter,
+                             std::vector<Hit>& out, size_t maxHits, Stats* stats) const {
+    if (!finite(origin) || !finite(direction) || !(maxDistance > 0.0f) || m_entries.empty()) return;
+    const bool xy = m_config.bounds.plane == NavBounds::Plane::XY;
+    double du = static_cast<double>(direction.x);
+    double dv = static_cast<double>(xy ? -direction.y : direction.z);
+    const double length = std::sqrt(du * du + dv * dv);
+    if (!(length > 0.0)) return;
+    du /= length;
+    dv /= length;
 
-void SpatialGrid::CellWalk(const glm::vec3&, const glm::vec3&, std::vector<NavGrid::Cell>&) const {}
+    const Planar o = planar(origin);
+    const double range = static_cast<double>(maxDistance);
+    const double cell = static_cast<double>(m_config.bounds.cellSize);
+    // Nothing is farther than reach, so the sweep stops there however long the ray is.
+    const double reach = reachFrom(o);
+    const double end = std::min(range, reach + slackFor(reach, 0.0));
+    const double grow = m_maxRadius + slackFor(std::fabs(o.u) + std::fabs(o.v), end + m_maxRadius);
+
+    // Column by column: the part of the segment within a radius of the column says which rows can matter there. An entry outside
+    // the grid is filed in an edge cell, so the edge columns and rows reach to infinity.
+    const uint32_t x0 = std::max(column(std::min(o.u, o.u + du * end) - grow), m_firstColumn);
+    const uint32_t x1 = std::min(column(std::max(o.u, o.u + du * end) + grow), m_lastColumn);
+    const size_t first = out.size();
+    for (uint32_t x = x0; x <= x1; ++x) {
+        const double low = x == 0u ? -kInfinity : static_cast<double>(x) * cell - grow;
+        const double high = x == m_config.width - 1u ? kInfinity : static_cast<double>(x + 1u) * cell + grow;
+        double t0 = 0.0;
+        double t1 = end;
+        if (du != 0.0) {
+            const double a = (low - o.u) / du;
+            const double b = (high - o.u) / du;
+            t0 = std::max(t0, std::min(a, b));
+            t1 = std::min(t1, std::max(a, b));
+        } else if (o.u < low || o.u > high) {
+            continue;
+        }
+        if (!(t0 <= t1)) continue;
+        const double va = o.v + dv * t0;
+        const double vb = o.v + dv * t1;
+        const uint32_t y0 = std::max(row(std::min(va, vb) - grow), m_firstRow);
+        const uint32_t y1 = std::min(row(std::max(va, vb) + grow), m_lastRow);
+        for (uint32_t y = y0; y <= y1; ++y) {
+            const size_t index = static_cast<size_t>(y) * m_config.width + x;
+            if (stats != nullptr) ++stats->cellsVisited;
+            for (uint32_t i = m_cellStart[index]; i < m_cellStart[index + 1]; ++i) {
+                if (stats != nullptr) ++stats->candidatesTested;
+                const Entry& entry = m_entries[i];
+                if (!sees(filter, entry)) continue;
+                const Planar at = planar(entry.position);
+                const double mu = o.u - at.u;
+                const double mv = o.v - at.v;
+                const double radius = static_cast<double>(entry.radius);
+                const double outside = mu * mu + mv * mv - radius * radius;
+                if (outside <= 0.0) {
+                    if (filter.hitFromInside) out.push_back(Hit{entry.id, entry.handle, 0.0, true});
+                    continue;
+                }
+                const double towards = mu * du + mv * dv;
+                if (towards >= 0.0) continue;
+                const double discriminant = towards * towards - outside;
+                if (discriminant < 0.0) continue;
+                // The stable form of -towards - sqrt(discriminant): no subtraction of near equal numbers.
+                const double distance = outside / (-towards + std::sqrt(discriminant));
+                if (distance <= range) out.push_back(Hit{entry.id, entry.handle, distance, false});
+            }
+        }
+    }
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), hitByDistance);
+    if (maxHits != 0 && out.size() - first > maxHits) out.resize(first + maxHits);
+}
+
+void SpatialGrid::CellWalk(const glm::vec3& from, const glm::vec3& to, std::vector<NavGrid::Cell>& out) const {
+    out.clear();
+    if (!configured() || !finite(from) || !finite(to)) return;
+    const double cell = static_cast<double>(m_config.bounds.cellSize);
+    const Planar pa = planar(from);
+    const Planar pb = planar(to);
+    // In cells.
+    const Planar a{pa.u / cell, pa.v / cell};
+    const double du = pb.u / cell - a.u;
+    const double dv = pb.v / cell - a.v;
+
+    // Liang-Barsky against the grid's rectangle.
+    double enter = 0.0;
+    double leave = 1.0;
+    const double side[4] = {-du, du, -dv, dv};
+    const double room[4] = {a.u, static_cast<double>(m_config.width) - a.u, a.v, static_cast<double>(m_config.height) - a.v};
+    for (int edge = 0; edge < 4; ++edge) {
+        if (side[edge] == 0.0) {
+            if (room[edge] < 0.0) return;
+            continue;
+        }
+        const double at = room[edge] / side[edge];
+        if (side[edge] < 0.0) enter = std::max(enter, at);
+        else leave = std::min(leave, at);
+    }
+    if (!(enter <= leave)) return;
+
+    uint32_t x = cellIndex(a.u + du * enter, m_config.width);
+    uint32_t y = cellIndex(a.v + dv * enter, m_config.height);
+    const uint32_t endX = cellIndex(a.u + du * leave, m_config.width);
+    const uint32_t endY = cellIndex(a.v + dv * leave, m_config.height);
+    out.push_back(NavGrid::Cell{x, y});
+
+    // Each step moves one cell towards the end cell, so the count of crossings is fixed and rounding can only reorder them.
+    while (x != endX || y != endY) {
+        const uint32_t nextX = x < endX ? x + 1u : x - 1u;
+        const uint32_t nextY = y < endY ? y + 1u : y - 1u;
+        if (x == endX) {
+            y = nextY;
+        } else if (y == endY) {
+            x = nextX;
+        } else {
+            // Where the segment's parameter crosses the next boundary in each axis.
+            const double tx = (static_cast<double>(x < endX ? x + 1u : x) - a.u) / du;
+            const double ty = (static_cast<double>(y < endY ? y + 1u : y) - a.v) / dv;
+            if (tx < ty) {
+                x = nextX;
+            } else if (ty < tx) {
+                y = nextY;
+            } else {
+                out.push_back(NavGrid::Cell{nextX, y});
+                out.push_back(NavGrid::Cell{x, nextY});
+                x = nextX;
+                y = nextY;
+            }
+        }
+        out.push_back(NavGrid::Cell{x, y});
+    }
+}
 
 } // namespace Supersonic

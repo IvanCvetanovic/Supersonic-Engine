@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -281,12 +282,154 @@ void nearestN() {
     CHECK_IDS(nearest(grid, glm::vec3(0.0f), 3));
 }
 
+std::vector<SpatialGrid::Hit> ray(const SpatialGrid& grid, const glm::vec3& origin, const glm::vec3& direction, float range = 100.0f,
+                                  const SpatialGrid::Filter& filter = {}, size_t maxHits = 0) {
+    std::vector<SpatialGrid::Hit> hits;
+    grid.RaycastAll(origin, direction, range, filter, hits, maxHits);
+    return hits;
+}
+
+void raycastAll() {
+    SpatialGrid grid;
+    grid.Configure(square(10));
+    grid.Build({at(1, 5.0f, 0.0f, 1.0f, 1.0f), at(2, 3.0f, 0.0f, 0.0f, 0.5f), at(3, 8.0f, 0.0f, 0.0f, 1.0f), at(4, -2.0f, 0.0f, 0.0f, 0.5f),
+                at(6, 0.0f, 0.0f, 0.25f, 0.5f), at(7, 20.0f, 0.0f, 0.0f, 0.5f)});
+    const glm::vec3 origin(0.0f);
+    const glm::vec3 east(1.0f, 0.0f, 0.0f);
+
+    // Along z = 0: id 6 holds the origin (0), id 2 at 2.5, id 1 is touched by the tangent at exactly 5, id 3 at 7, id 7 outside the
+    // grid at 19.5. Id 4 is behind.
+    std::vector<SpatialGrid::Hit> hits = ray(grid, origin, east);
+    CHECK_IDS(idsOf(hits), 6, 2, 1, 3, 7);
+    CHECK_EQ(hits.size(), size_t{5});
+    if (hits.size() == 5) {
+        CHECK_EQ(hits[0].distance, 0.0);
+        CHECK(hits[0].startsInside);
+        CHECK_EQ(hits[1].distance, 2.5);
+        CHECK(!hits[1].startsInside);
+        CHECK_EQ(hits[2].distance, 5.0);
+        CHECK_EQ(hits[3].distance, 7.0);
+        CHECK_EQ(hits[4].distance, 19.5);
+        CHECK_EQ(hits[1].handle, uint32_t{1002});
+    }
+
+    // A hit at exactly the range counts; a hair short does not. +infinity is unbounded.
+    CHECK_IDS(idsOf(ray(grid, origin, east, 7.0f)), 6, 2, 1, 3);
+    CHECK_IDS(idsOf(ray(grid, origin, east, 6.999f)), 6, 2, 1);
+    CHECK_IDS(idsOf(ray(grid, origin, east, kInf)), 6, 2, 1, 3, 7);
+    CHECK_IDS(idsOf(ray(grid, origin, east, 100.0f, {}, 2)), 6, 2);
+    SpatialGrid::Filter outsideOnly;
+    outsideOnly.hitFromInside = false;
+    CHECK_IDS(idsOf(ray(grid, origin, east, 100.0f, outsideOnly)), 2, 1, 3, 7);
+    SpatialGrid::Filter ignoring;
+    ignoring.ignore = 2;
+    CHECK_IDS(idsOf(ray(grid, origin, east, 100.0f, ignoring)), 6, 1, 3, 7);
+
+    // The direction need not be a unit, and its vertical part is not on the plane: the distance is along the planar ray.
+    CHECK_IDS(idsOf(ray(grid, origin, glm::vec3(2.0f, 0.0f, 0.0f))), 6, 2, 1, 3, 7);
+    hits = ray(grid, origin, glm::vec3(1.0f, 5.0f, 0.0f));
+    CHECK_IDS(idsOf(hits), 6, 2, 1, 3, 7);
+    if (hits.size() == 5) CHECK_EQ(hits[1].distance, 2.5);
+
+    CHECK_IDS(idsOf(ray(grid, origin, glm::vec3(0.0f, 1.0f, 0.0f))));  // no planar direction
+    CHECK_IDS(idsOf(ray(grid, origin, glm::vec3(0.0f))));
+    CHECK_IDS(idsOf(ray(grid, origin, glm::vec3(kNaN, 0.0f, 0.0f))));
+    CHECK_IDS(idsOf(ray(grid, origin, glm::vec3(kInf, 0.0f, 0.0f))));
+    CHECK_IDS(idsOf(ray(grid, glm::vec3(kNaN), east)));
+    CHECK_IDS(idsOf(ray(grid, origin, east, 0.0f)));
+    CHECK_IDS(idsOf(ray(grid, origin, east, -1.0f)));
+    CHECK_IDS(idsOf(ray(grid, origin, east, kNaN)));
+
+    // Westwards from (10, 0, 0): id 3 at 1, id 1 (tangent) 5, id 2 6.5, id 6 about 9.567, id 4 11.5, and not id 7 behind.
+    CHECK_IDS(idsOf(ray(grid, glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f))), 3, 1, 2, 6, 4);
+    // From far outside the grid, back into it.
+    CHECK_IDS(idsOf(ray(grid, glm::vec3(-30.0f, 0.0f, 0.0f), east, 100.0f, {}, 2)), 4, 6);
+
+    // A diagonal across the grid to an entry past its far corner.
+    grid.Build({at(2, 15.0f, 0.0f, 15.0f, 0.5f), at(9, 7.0f, 0.0f, 7.0f, 0.25f)});
+    hits = ray(grid, origin, glm::vec3(1.0f, 0.0f, 1.0f), kInf);
+    CHECK_IDS(idsOf(hits), 9, 2);
+    if (hits.size() == 2) {
+        CHECK_NEAR(static_cast<float>(hits[0].distance), 9.64949f);  // sqrt(98) - 0.25
+        CHECK_NEAR(static_cast<float>(hits[1].distance), 20.71320f);  // sqrt(450) - 0.5
+    }
+
+    // Ties go by id.
+    grid.Build({at(12, 4.0f, 0.0f, 0.0f, 0.5f), at(11, 4.0f, 0.0f, 0.0f, 0.5f)});
+    CHECK_IDS(idsOf(ray(grid, origin, east)), 11, 12);
+
+    // Appends, ordering and cutting only what it appended.
+    std::vector<SpatialGrid::Hit> appended{SpatialGrid::Hit{99u, 0u, 50.0, false}};
+    grid.RaycastAll(origin, east, 100.0f, {}, appended, 1);
+    CHECK_IDS(idsOf(appended), 99, 11);
+
+    grid.Build({});
+    CHECK_IDS(idsOf(ray(grid, origin, east, kInf)));
+}
+
+using Cells = std::vector<std::pair<uint32_t, uint32_t>>;
+
+Cells walk(const SpatialGrid& grid, const glm::vec3& from, const glm::vec3& to) {
+    std::vector<NavGrid::Cell> cells{NavGrid::Cell{77u, 77u}};  // replaced, not appended to
+    grid.CellWalk(from, to, cells);
+    Cells out;
+    for (const NavGrid::Cell& cell : cells) out.emplace_back(cell.x, cell.y);
+    return out;
+}
+
+std::string text(const Cells& cells) {
+    std::string out;
+    for (const auto& cell : cells) out += "(" + std::to_string(cell.first) + "," + std::to_string(cell.second) + ")";
+    return out;
+}
+
+#define CHECK_CELLS(actual, ...) \
+    do { \
+        const Cells _a = (actual); \
+        const Cells _e = Cells{__VA_ARGS__}; \
+        CHECK_MSG(_a == _e, "got " + text(_a) + ", expected " + text(_e)); \
+    } while (false)
+
+void cellWalk() {
+    SpatialGrid grid;
+    grid.Configure(square(10));
+    CHECK_CELLS(walk(grid, glm::vec3(0.5f, 0.0f, 0.5f), glm::vec3(3.5f, 9.0f, 0.5f)), {0, 0}, {1, 0}, {2, 0}, {3, 0});
+    CHECK_CELLS(walk(grid, glm::vec3(3.5f, 0.0f, 0.5f), glm::vec3(0.5f, 0.0f, 0.5f)), {3, 0}, {2, 0}, {1, 0}, {0, 0});
+    // Through the corners exactly: both side cells, the first axis's first, then the diagonal one.
+    CHECK_CELLS(walk(grid, glm::vec3(0.5f, 0.0f, 0.5f), glm::vec3(2.5f, 0.0f, 2.5f)), {0, 0}, {1, 0}, {0, 1}, {1, 1}, {2, 1}, {1, 2}, {2, 2});
+    CHECK_CELLS(walk(grid, glm::vec3(2.5f, 0.0f, 2.5f), glm::vec3(1.5f, 0.0f, 1.5f)), {2, 2}, {1, 2}, {2, 1}, {1, 1});
+    CHECK_CELLS(walk(grid, glm::vec3(0.5f, 0.0f, 0.5f), glm::vec3(2.5f, 0.0f, 1.5f)), {0, 0}, {1, 0}, {1, 1}, {2, 1});
+    // Clipped to the grid, entering and leaving.
+    CHECK_CELLS(walk(grid, glm::vec3(-5.0f, 0.0f, 0.5f), glm::vec3(2.5f, 0.0f, 0.5f)), {0, 0}, {1, 0}, {2, 0});
+    CHECK_CELLS(walk(grid, glm::vec3(8.5f, 0.0f, 0.5f), glm::vec3(15.0f, 0.0f, 0.5f)), {8, 0}, {9, 0});
+    CHECK_EQ(walk(grid, glm::vec3(-1.0f, 0.0f, 4.5f), glm::vec3(11.0f, 0.0f, 4.5f)).size(), size_t{10});
+    CHECK_CELLS(walk(grid, glm::vec3(-5.0f, 0.0f, -5.0f), glm::vec3(-1.0f, 0.0f, 20.0f)));
+    CHECK_CELLS(walk(grid, glm::vec3(20.0f, 0.0f, 2.0f), glm::vec3(30.0f, 0.0f, 3.0f)));
+    CHECK_CELLS(walk(grid, glm::vec3(4.5f, 0.0f, 4.5f), glm::vec3(4.5f, 0.0f, 4.5f)), {4, 4});
+    // Along a grid line: the far side of it (floor).
+    CHECK_CELLS(walk(grid, glm::vec3(0.5f, 0.0f, 3.0f), glm::vec3(2.5f, 0.0f, 3.0f)), {0, 3}, {1, 3}, {2, 3});
+    CHECK_CELLS(walk(grid, glm::vec3(kNaN, 0.0f, 0.0f), glm::vec3(2.5f, 0.0f, 3.0f)));
+    CHECK_CELLS(walk(grid, glm::vec3(0.5f, 0.0f, 0.5f), glm::vec3(0.0f, 0.0f, kInf)));
+
+    // XY: the second cell axis runs down from the origin, as NavBounds' does, and the answers are NavBounds::CellAt's cells.
+    grid.Configure(square(10, 1.0f, glm::vec3(0.0f, 10.0f, 0.0f), NavBounds::Plane::XY));
+    CHECK_CELLS(walk(grid, glm::vec3(0.5f, 9.5f, 0.0f), glm::vec3(0.5f, 7.5f, 0.0f)), {0, 0}, {0, 1}, {0, 2});
+    uint32_t x = 0;
+    uint32_t y = 0;
+    CHECK(grid.Configuration().bounds.CellAt(glm::vec3(0.5f, 7.5f, 0.0f), 10, 10, x, y));
+    CHECK_EQ(y, uint32_t{2});
+
+    CHECK_CELLS(walk(SpatialGrid{}, glm::vec3(0.0f), glm::vec3(1.0f)));
+}
+
 void runTests() {
     configureAndBuild();
     overlapSphere();
     overlapBox();
     xyPlane();
     nearestN();
+    raycastAll();
+    cellWalk();
 }
 
 } // namespace
