@@ -552,7 +552,7 @@ check of the plumbing and not of a device; `tools/verify-no-audio.sh` holds that
 `{"Fonts": {"body": ["fonts/Latin.ttf", "fonts/Japanese.ttf"]}}`, and its file paths are relative to THE TABLE'S OWN FOLDER. A packaged game (`manifest.isGame`) whose table cannot be
 read or whose face file is missing stops at startup naming it; the editor logs it and draws the default. The faces are built into ImGui's atlas at the top of the frame
 (`UIFonts::FlushPending` in `VulkanRenderer::NewImGuiFrame`), after the backend exists. `--headless` accepts the flag and ignores it. The fixtures `tests/fixtures/ui/fonts.json`
-and `ui_text.scene` are the run above: subsets of DejaVu Sans Bold and IPAGothic (`THIRD_PARTY_LICENSES.md`), so Arabic there is drawn unjoined and left to right until the engine shapes it.
+and `ui_text.scene` are the run above: subsets of DejaVu Sans Bold and IPAGothic (`THIRD_PARTY_LICENSES.md`), and its Arabic, written as presentation forms in the order read, is drawn right to left (HU5).
 `tools/verify-ui-fonts.sh --exe build-check/release/SupersonicEngine` runs that scene through the real app seven ways (with the table twice and the same picture, without it and a different one, by the manifest key, a game whose table or face file is missing stopping at startup naming it, the editor logging and going on) with controls that must fail; `tools/check.sh frames` runs it.
 
 ### Exporting a game: `export_presets.json` (X5)

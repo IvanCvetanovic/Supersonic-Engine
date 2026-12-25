@@ -22,6 +22,7 @@
 #include "core/SurfaceId.hpp"
 #include "core/TextArg.hpp"
 #include "core/UICanvas.hpp"
+#include "core/UIText.hpp"
 #include "core/DetMath.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -2983,6 +2984,16 @@ struct UITextComponent {
     // room, which is the thing a fixed box cannot do.
     float wrapWidth{0.0f};
 
+    // What happens when the text does not fit, and which way it reads (HU5, core/UIText.hpp). The defaults draw a label of Latin or unwrapped Japanese as before;
+    // Arabic and Hebrew are joined and read right to left, and Japanese wraps between its characters. `maxWidth` and `maxLines` bound what `overflow` acts on;
+    // `paragraphAlign` places the lines within the block (Start follows the text's direction); `direction` AsIs draws the string as it is stored.
+    UIText::Overflow overflow{UIText::Overflow::Visible};
+    int maxLines{0};
+    float maxWidth{0.0f};
+    float minFontScale{0.5f};
+    UIText::Align paragraphAlign{UIText::Align::Start};
+    UIText::Direction direction{UIText::Direction::Auto};
+
     // A drop shadow behind the glyphs. White text over a bright sky is
     // unreadable without one, and every HUD ends up wanting it.
     bool shadow{true};
@@ -3210,6 +3221,9 @@ struct UIButtonComponent {
 
     // Pictures for the states (S14), in place of the colour fill; empty is the colour fill.
     UIStateSkin skin;
+
+    // A caption wider than the button less 10 units a side (HU5): Visible runs out of it, as before; the others cut, mark or shrink it.
+    UIText::Overflow overflow{UIText::Overflow::Visible};
 
     bool visible{true};
 

@@ -7,6 +7,8 @@
 #include "TestHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/TextShaping.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIFonts.hpp"
@@ -164,7 +166,20 @@ static void testALabelThatNeedsNoneOfItDrawsWhatItAlwaysDrew() {
     field.fontSize = 28.0f;
     field.placeholderColor = toVec4(systemColour(12));
 
+    // One with its shadow: drawn first, a fraction of the size down and right, in black with 160/255 of the label's alpha (a shadow alpha no other element uses here).
+    const entt::entity shadowed = addLabel(registry, 8, "With a shadow", glm::vec2(900.0f, 600.0f));
+    registry.get<UITextComponent>(shadowed).shadow = true;
+    registry.get<UITextComponent>(shadowed).color.a = 0.5f;
+
     const auto reference = [&](ImDrawList* draw) {
+        {
+            ImFont* face = ImGui::GetFont();
+            const ImVec2 measured = face->CalcTextSizeA(32.0f, FLT_MAX, 0.0f, "With a shadow");
+            const UIRect rect = UICanvas::PlaceMeasured(UIAnchor::TopLeft, glm::vec2(900.0f, 600.0f), glm::vec2(measured.x, measured.y), kScreen);
+            const float drop = std::max(1.0f, 32.0f * 0.06f);
+            draw->AddText(face, 32.0f, ImVec2(rect.min.x + drop, rect.min.y + drop), IM_COL32(0, 0, 0, 81), "With a shadow", nullptr, 0.0f);
+            draw->AddText(face, 32.0f, ImVec2(rect.min.x, rect.min.y), IM_COL32(200, 10, 18, 128), "With a shadow", nullptr, 0.0f);
+        }
         for (size_t i = 0; i < plain.size(); ++i) {
             ImFont* face = faceNamed(plain[i].face);
             const ImVec2 measured = face->CalcTextSizeA(32.0f, FLT_MAX, plain[i].wrap, plain[i].text);
@@ -199,6 +214,11 @@ static void testALabelThatNeedsNoneOfItDrawsWhatItAlwaysDrew() {
         CHECK_MSG(!ours.empty() && samePicture(ours, theirs), "element " + std::to_string(index) + " is drawn by the calls it was always drawn by (" +
                   std::to_string(ours.size()) + " vertices against " + std::to_string(theirs.size()) + ")");
     }
+
+    const std::vector<ImDrawVert> shadowOurs = verticesOf(IM_COL32(0, 0, 0, 80));
+    CHECK_MSG(!shadowOurs.empty() && samePicture(shadowOurs, verticesOf(IM_COL32(0, 0, 0, 81))), "the shadow is drawn where it was");
+    CHECK_MSG(samePicture(verticesOf(IM_COL32(10, 200, 18, 128)), verticesOf(IM_COL32(200, 10, 18, 128))) && !verticesOf(IM_COL32(10, 200, 18, 128)).empty(),
+              "and the text over it");
 
     // CONTROL: the comparison can tell a different picture from the same one - one pixel to the side, or another string, is not the same.
     frame(registry, [&](ImDrawList* draw) {
@@ -413,6 +433,263 @@ static void testWhichLabelsNeedTheLayout() {
     CHECK(needs("x y", how));
 }
 
+// --- what the canvas draws, measures and saves ------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A label drawn by the canvas against lines drawn by hand: each `want` line at its x offset, `size` apart, from the label's top left corner.
+struct HandLine {
+    std::string text;
+    float x;
+};
+
+bool drawsAs(entt::registry& registry, int colour, const std::string& face, const glm::vec2& topLeft, const std::vector<HandLine>& want, float size = 32.0f) {
+    const auto probe = [&](ImDrawList* draw) {
+        for (size_t i = 0; i < want.size(); ++i) {
+            draw->AddText(faceNamed(face), size, ImVec2(topLeft.x + want[i].x, topLeft.y + size * static_cast<float>(i)), referenceColour(colour), want[i].text.c_str());
+        }
+    };
+    frame(registry, probe);
+    frame(registry, probe);
+    const std::vector<ImDrawVert> ours = verticesOf(systemColour(colour));
+    return !ours.empty() && samePicture(ours, verticesOf(referenceColour(colour)));
+}
+
+float widthOf(const std::string& face, const std::string& text, float size = 32.0f) { return faceNamed(face)->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str()).x; }
+
+struct Bounds {
+    float minX{1e9f}, maxX{-1e9f}, minY{1e9f}, maxY{-1e9f};
+    bool empty{true};
+};
+
+// Where a colour's pixels can land: each vertex held within the clip rectangle of the command that draws it.
+Bounds boundsOf(ImU32 colour) {
+    Bounds out;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* drawn = data->CmdLists[list];
+        for (const ImDrawCmd& command : drawn->CmdBuffer) {
+            for (unsigned i = 0; i < command.ElemCount; ++i) {
+                const ImDrawVert& v = drawn->VtxBuffer[static_cast<int>(command.VtxOffset + drawn->IdxBuffer[static_cast<int>(command.IdxOffset + i)])];
+                if (v.col != colour) continue;
+                const float x = std::clamp(v.pos.x, command.ClipRect.x, command.ClipRect.z), y = std::clamp(v.pos.y, command.ClipRect.y, command.ClipRect.w);
+                out.minX = std::min(out.minX, x);
+                out.maxX = std::max(out.maxX, x);
+                out.minY = std::min(out.minY, y);
+                out.maxY = std::max(out.maxY, y);
+                out.empty = false;
+            }
+        }
+    }
+    return out;
+}
+
+struct Fixture {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    Fixture() {
+        defineTheFixtureFaces();
+        UIFonts::FlushPending();
+    }
+    ~Fixture() { UIFonts::Reset(); }
+};
+
+} // namespace
+
+static void testAnArabicLabelIsJoinedAndReadFromTheRight() {
+    Fixture f;
+    const std::string logical = utf8(U"\u0628\u0628 12");
+    const std::string visual = utf8(U"12 \uFE90\uFE91");
+    addLabel(f.registry, 0, logical, glm::vec2(100.0f, 100.0f), "arabic");
+    CHECK_MSG(drawsAs(f.registry, 0, "arabic", glm::vec2(100.0f), {{visual, 0.0f}}), "joined, right to left, the number in its own order");
+    CHECK_MSG(!drawsAs(f.registry, 0, "arabic", glm::vec2(100.0f), {{logical, 0.0f}}), "CONTROL: as ImGui draws the stored string it is another picture");
+}
+
+static void testAsIsTextIsDrawnAsStored() {
+    Fixture f;
+    const std::string logical = utf8(U"\u0628\u0628 12");
+    f.registry.get<UITextComponent>(addLabel(f.registry, 0, logical, glm::vec2(100.0f, 100.0f), "arabic")).direction = UIText::Direction::AsIs;
+    CHECK_MSG(drawsAs(f.registry, 0, "arabic", glm::vec2(100.0f), {{logical, 0.0f}}), "AsIs: the calls it always made");
+}
+
+static void testJapaneseWrapsWithKinsoku() {
+    Fixture f;
+    const std::string kana = utf8(U"\u3042\u3042\u3042\u3042\u3002");
+    const float wrap = widthOf("japanese", utf8(U"\u3042\u3042\u3042\u3042")) + 0.5f;
+    addLabel(f.registry, 0, kana, glm::vec2(100.0f, 100.0f), "japanese", wrap);
+    CHECK_MSG(drawsAs(f.registry, 0, "japanese", glm::vec2(100.0f), {{utf8(U"\u3042\u3042\u3042"), 0.0f}, {utf8(U"\u3042\u3002"), 0.0f}}),
+              "the full stop does not start the second line");
+
+    const std::optional<glm::vec2> measured = UISystem::MeasureText(f.registry, kana, "japanese", 32.0f, wrap);
+    CHECK_MSG(measured.has_value() && measured->y == 64.0f && ::test::nearly(measured->x, widthOf("japanese", utf8(U"\u3042\u3042\u3042")), 1e-3f),
+              "MeasureText measures what is drawn");
+}
+
+static void testLineLimitsAndCutsOnTheCanvas() {
+    Fixture f;
+    const entt::entity stack = f.registry.create();
+    auto& column = f.registry.emplace<UIStackComponent>(stack);
+    column.anchor = UIAnchor::TopLeft;
+    column.offset = glm::vec2(100.0f, 100.0f);
+    column.spacing = 10.0f;
+    const auto child = [&](int colour, const std::string& text, int order) {
+        const entt::entity e = addLabel(f.registry, colour, text, glm::vec2(0.0f));
+        f.registry.emplace<HierarchyComponent>(e).parent = stack;
+        f.registry.emplace<UIOrderComponent>(e).order = order;
+        return e;
+    };
+    const entt::entity first = child(0, "one\ntwo\nthree", 0);
+    child(1, "below", 1);
+    frame(f.registry);
+    frame(f.registry);
+    const float unlimited = boundsOf(systemColour(1)).minY;
+    f.registry.get<UITextComponent>(first).maxLines = 1;
+    frame(f.registry);
+    const float limited = boundsOf(systemColour(1)).minY;
+    CHECK_MSG(::test::nearly(unlimited - limited, 64.0f, 1.0f), "one line allowed, the stack gives it one line's height: " + std::to_string(unlimited - limited));
+    CHECK(boundsOf(systemColour(0)).maxY < limited);
+
+    // Ellipsis and clip against a width; visible is the control that runs past it.
+    const std::string lengthy = "a sentence far too long for its little width";
+    const entt::entity cut = addLabel(f.registry, 2, lengthy, glm::vec2(100.0f, 400.0f));
+    f.registry.get<UITextComponent>(cut).maxWidth = 200.0f;
+    frame(f.registry);
+    frame(f.registry);
+    CHECK_MSG(boundsOf(systemColour(2)).maxX > 350.0f, "CONTROL: a width with nothing to do about it cuts nothing");
+    for (const UIText::Overflow overflow : {UIText::Overflow::Ellipsis, UIText::Overflow::Clip, UIText::Overflow::ShrinkToFit}) {
+        f.registry.get<UITextComponent>(cut).overflow = overflow;
+        frame(f.registry);
+        frame(f.registry);
+        const Bounds b = boundsOf(systemColour(2));
+        CHECK_MSG(!b.empty && b.maxX <= 300.0f + 1.0f && b.minX >= 99.0f,
+                  "overflow " + std::to_string(static_cast<int>(overflow)) + " stays within 200 wide: " + std::to_string(b.maxX));
+    }
+}
+
+static void testACaptionFittedIntoItsButton() {
+    Fixture f;
+    const entt::entity e = f.registry.create();
+    auto& button = f.registry.emplace<UIButtonComponent>(e);
+    button.anchor = UIAnchor::TopLeft;
+    button.offset = glm::vec2(500.0f, 100.0f);
+    button.size = glm::vec2(200.0f, 80.0f);
+    button.fontSize = 32.0f;
+    button.label = "A caption much wider than its button";
+    button.textColor = toVec4(systemColour(3));
+    frame(f.registry);
+    frame(f.registry);
+    CHECK_MSG(boundsOf(systemColour(3)).maxX > 700.0f, "CONTROL: a caption with no overflow runs out of its button");
+    button.overflow = UIText::Overflow::Ellipsis;
+    frame(f.registry);
+    frame(f.registry);
+    const Bounds cut = boundsOf(systemColour(3));
+    CHECK_MSG(cut.minX >= 509.0f && cut.maxX <= 691.0f, "cut to the button's width less a margin: " + std::to_string(cut.minX) + " " + std::to_string(cut.maxX));
+    button.label = "Short";
+    frame(f.registry);
+    frame(f.registry);
+    const float centre = (boundsOf(systemColour(3)).minX + boundsOf(systemColour(3)).maxX) * 0.5f;
+    CHECK_MSG(::test::nearly(centre, 600.0f, 3.0f), "and a short one stays centred: " + std::to_string(centre));
+}
+
+static void testCaptionsAndPlaceholdersAreShapedButTypedTextIsNot() {
+    Fixture f;
+    const std::string logical = utf8(U"\u0628\u0628");
+    const std::string visual = utf8(U"\uFE90\uFE91");
+
+    const entt::entity toggleEntity = f.registry.create();
+    auto& toggle = f.registry.emplace<UIToggleComponent>(toggleEntity);
+    toggle.label = logical;
+    toggle.font = "arabic";
+    toggle.anchor = UIAnchor::TopLeft;
+    toggle.offset = glm::vec2(100.0f, 100.0f);
+    toggle.size = glm::vec2(320.0f, 48.0f);
+    toggle.fontSize = 32.0f;
+    toggle.textColor = toVec4(systemColour(4));
+    CHECK_MSG(drawsAs(f.registry, 4, "arabic", glm::vec2(158.0f, 108.0f), {{visual, 0.0f}}), "a toggle's caption");
+
+    const entt::entity fieldEntity = f.registry.create();
+    auto& field = f.registry.emplace<UITextFieldComponent>(fieldEntity);
+    field.placeholder = logical;
+    field.font = "arabic";
+    field.anchor = UIAnchor::TopLeft;
+    field.offset = glm::vec2(100.0f, 300.0f);
+    field.size = glm::vec2(320.0f, 64.0f);
+    field.fontSize = 32.0f;
+    field.placeholderColor = toVec4(systemColour(5));
+    field.textColor = toVec4(systemColour(6));
+    CHECK_MSG(drawsAs(f.registry, 5, "arabic", glm::vec2(110.0f, 316.0f), {{visual, 0.0f}}), "a placeholder");
+    field.text = logical;
+    CHECK_MSG(drawsAs(f.registry, 6, "arabic", glm::vec2(110.0f, 316.0f), {{logical, 0.0f}}), "what was typed stays as stored, for the caret");
+}
+
+namespace {
+
+// A loaded registry saves what it loads again (the ids it was given included).
+bool stable(entt::registry& loaded) {
+    const std::string first = SceneSerializer::SerializeToString(loaded);
+    entt::registry again;
+    EntityIds::Attach(again);
+    return SceneSerializer::DeserializeFromString(again, first).ok && SceneSerializer::SerializeToString(again) == first;
+}
+
+} // namespace
+
+static void testTheNewKeysAreSavedOnlyWhenSet() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.emplace<UITextComponent>(registry.create());
+    registry.emplace<UIButtonComponent>(registry.create());
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    for (const char* key : {"Overflow", "MaxLines", "MaxWidth", "MinFontScale", "ParagraphAlign", "Direction"}) {
+        CHECK_MSG(plain.find(std::string("\"") + key + "\"") == std::string::npos, std::string("a default component writes no ") + key);
+    }
+
+    entt::registry authored;
+    EntityIds::Attach(authored);
+    auto& text = authored.emplace<UITextComponent>(authored.create());
+    text.text = "set";
+    text.overflow = UIText::Overflow::ShrinkToFit;
+    text.maxLines = 3;
+    text.maxWidth = 250.0f;
+    text.minFontScale = 0.75f;
+    text.paragraphAlign = UIText::Align::End;
+    text.direction = UIText::Direction::RightToLeft;
+    auto& button = authored.emplace<UIButtonComponent>(authored.create());
+    button.label = "set";
+    button.overflow = UIText::Overflow::Clip;
+    const std::string scene = SceneSerializer::SerializeToString(authored);
+    entt::registry back;
+    EntityIds::Attach(back);
+    CHECK_MSG(SceneSerializer::DeserializeFromString(back, scene).ok, scene);
+    int labels = 0, buttons = 0;
+    for (auto [e, t] : back.view<UITextComponent>().each()) {
+        ++labels;
+        CHECK(t.overflow == UIText::Overflow::ShrinkToFit && t.maxLines == 3 && t.maxWidth == 250.0f && t.minFontScale == 0.75f &&
+              t.paragraphAlign == UIText::Align::End && t.direction == UIText::Direction::RightToLeft);
+    }
+    for (auto [e, b] : back.view<UIButtonComponent>().each()) {
+        ++buttons;
+        CHECK(b.overflow == UIText::Overflow::Clip);
+    }
+    CHECK(labels == 1 && buttons == 1);
+    CHECK_MSG(stable(back), scene);
+    for (const UIText::Overflow overflow : {UIText::Overflow::Clip, UIText::Overflow::Ellipsis}) {
+        text.overflow = overflow;
+        text.paragraphAlign = overflow == UIText::Overflow::Clip ? UIText::Align::Left : UIText::Align::Center;
+        text.direction = overflow == UIText::Overflow::Clip ? UIText::Direction::LeftToRight : UIText::Direction::AsIs;
+        const std::string other = SceneSerializer::SerializeToString(authored);
+        entt::registry again;
+        EntityIds::Attach(again);
+        CHECK(SceneSerializer::DeserializeFromString(again, other).ok);
+        CHECK_MSG(stable(again), other);
+    }
+    text.paragraphAlign = UIText::Align::Right;
+    entt::registry right;
+    EntityIds::Attach(right);
+    SceneSerializer::DeserializeFromString(right, SceneSerializer::SerializeToString(authored));
+    for (auto [e, t] : right.view<UITextComponent>().each()) CHECK(t.paragraphAlign == UIText::Align::Right);
+}
+
 static void runTests() {
     testALabelThatNeedsNoneOfItDrawsWhatItAlwaysDrew();
     testLinesBreakAtBlanksAndHyphens();
@@ -421,6 +698,13 @@ static void runTests() {
     testShrinkToFit();
     testAlignmentAndDirection();
     testWhichLabelsNeedTheLayout();
+    testAnArabicLabelIsJoinedAndReadFromTheRight();
+    testAsIsTextIsDrawnAsStored();
+    testJapaneseWrapsWithKinsoku();
+    testLineLimitsAndCutsOnTheCanvas();
+    testACaptionFittedIntoItsButton();
+    testCaptionsAndPlaceholdersAreShapedButTypedTextIsNot();
+    testTheNewKeysAreSavedOnlyWhenSet();
 }
 
 TEST_MAIN("test_textlayout", 10)

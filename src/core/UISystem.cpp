@@ -17,6 +17,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -80,6 +81,97 @@ std::map<DrawRank, LayerElements> elementsByRank(entt::registry& registry) {
 // cannot drift apart. `wrapPixels` of 0 or less wraps nothing.
 ImVec2 textExtent(ImFont* face, float sizePixels, float wrapPixels, const char* text) {
     return face->CalcTextSizeA(sizePixels, FLT_MAX, wrapPixels, text);
+}
+
+// --- the labels core/UIText.hpp lays out (HU5) -------------------------------------------------------------------------------------------------------------------
+//
+// Most labels need none of it (UIText::NeedsLayout) and are measured and drawn by the two ImGui calls above and AddText, exactly as before. The rest are laid out from the
+// face's own advances and drawn line by line, and the size the layout reports is what is measured, so the stack, MeasureText and the draw agree for those too.
+
+UIText::Metrics metricsOf(ImFont* face) {
+    UIText::Metrics metrics;
+    metrics.advance = [face](char32_t code, float size) {
+        ImFontBaked* baked = face->GetFontBaked(size);
+        // ImWchar is 16 bits: a code point past it has no glyph, and is measured as the replacement it is drawn as.
+        const ImWchar glyph = code > 0xFFFF ? static_cast<ImWchar>(0xFFFD) : static_cast<ImWchar>(code);
+        return baked->GetCharAdvance(glyph) * (size / baked->Size);   // the scale CalcTextSizeA applies
+    };
+    metrics.hasGlyph = [face](char32_t code) { return code <= 0xFFFF && face->IsGlyphInFont(static_cast<ImWchar>(code)); };
+    return metrics;
+}
+
+struct FittedText {
+    std::optional<UIText::Result> laid;   // empty: ImGui's own measure and draw
+    glm::vec2 size{0.0f};
+    float fontSize{0.0f};
+    float wrap{0.0f};
+};
+
+// `centreLines` centres the lines of a laid-out block (a button's caption); it changes nothing about which labels are laid out.
+FittedText fitText(ImFont* face, const std::string& text, UIText::Style style, bool centreLines = false) {
+    FittedText out;
+    out.fontSize = style.size;
+    out.wrap = style.wrapWidth;
+    if (style.size >= 1.0f && UIText::NeedsLayout(text, style)) {
+        if (centreLines) style.align = UIText::Align::Center;
+        out.laid = UIText::Layout(text, style, metricsOf(face));
+        out.size = glm::vec2(out.laid->width, out.laid->height());
+        out.fontSize = out.laid->size;
+    } else {
+        const ImVec2 measured = textExtent(face, style.size, style.wrapWidth, text.c_str());
+        out.size = glm::vec2(measured.x, measured.y);
+    }
+    return out;
+}
+
+// Draws what fitText measured, with its top left corner at `at`; `drop` above 0 draws a shadow of `shadowColor` that far down and right first.
+void drawFitted(ImDrawList* draw, ImFont* face, const FittedText& fitted, const std::string& text, const glm::vec2& at, ImU32 color, float drop = 0.0f,
+                ImU32 shadowColor = 0) {
+    const auto pass = [&](const glm::vec2& corner, ImU32 ink) {
+        if (!fitted.laid) {
+            // THE SAME WRAP THE MEASUREMENT USED, and the shadow's too. Three places have to agree about where the lines break: a draw that wrapped where the
+            // measurement did not would overflow the box the stack reserved for it, and a shadow that wrapped differently from its own glyphs would read as two
+            // overlapping paragraphs.
+            draw->AddText(face, fitted.fontSize, toVec(corner), ink, text.c_str(), nullptr, fitted.wrap);
+            return;
+        }
+        const UIText::Result& result = *fitted.laid;
+        for (size_t i = 0; i < result.lines.size(); ++i) {
+            const UIText::Line& line = result.lines[i];
+            draw->AddText(face, result.size, ImVec2(corner.x + line.x, corner.y + result.size * static_cast<float>(i)), ink, line.text.c_str());
+        }
+    };
+    const bool clipped = fitted.laid && fitted.laid->clipWidth > 0.0f;
+    if (clipped) {
+        // Only the width is being cut: the room above and below is for the glyphs that reach past a line's height.
+        const float spare = fitted.laid->size * 0.25f;
+        draw->PushClipRect(ImVec2(at.x, at.y - spare), ImVec2(at.x + fitted.laid->clipWidth + drop, at.y + fitted.laid->height() + spare + drop), true);
+    }
+    if (drop > 0.0f) pass(at + glm::vec2(drop), shadowColor);
+    pass(at, color);
+    if (clipped) draw->PopClipRect();
+}
+
+UIText::Style labelStyle(const UITextComponent& text, float scale) {
+    UIText::Style style;
+    style.size = text.fontSize * scale;
+    // Scaled, because a width is authored at the reference height like every other size here. A wrap width in raw pixels would break at a different word on every
+    // display, which is the bug the whole authored-units convention exists to prevent.
+    style.wrapWidth = text.wrapWidth * scale;
+    style.maxWidth = text.maxWidth * scale;
+    style.maxLines = text.maxLines;
+    style.overflow = text.overflow;
+    style.minScale = text.minFontScale;
+    style.align = text.paragraphAlign;
+    style.direction = text.direction;
+    return style;
+}
+
+// A caption, a toggle's caption or a placeholder: one string at a size, read from its first strong letter.
+UIText::Style captionStyle(float size) {
+    UIText::Style style;
+    style.size = size;
+    return style;
 }
 
 // A refused MeasureText says why once per reason and then keeps quiet: a layer that asks every frame must not fill the log.
@@ -444,9 +536,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
             std::string scratch;
-            const ImVec2 measured = textExtent(faceOr(text->font, font), text->fontSize * scale, text->wrapWidth * scale,
-                                               shownText(strings, text->text, text->textKey, text->args, scratch).c_str());
-            out = glm::vec2(measured.x, measured.y) / scale;
+            out = fitText(faceOr(text->font, font), shownText(strings, text->text, text->textKey, text->args, scratch), labelStyle(*text, scale)).size / scale;
             return true;
         }
         if (const auto* panel = registry.try_get<UIPanelComponent>(entity)) {
@@ -660,8 +750,9 @@ std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::
         refuseMeasure("the face '" + faceName + "' is defined and not built");
         return std::nullopt;
     }
-    const ImVec2 extent = textExtent(faceOr(faceName, ImGui::GetFont()), pixelSize, wrapWidthPixels, text.c_str());
-    return glm::vec2(extent.x, extent.y);
+    UIText::Style style = captionStyle(pixelSize);
+    style.wrapWidth = wrapWidthPixels;
+    return fitText(faceOr(faceName, ImGui::GetFont()), text, style).size;
 }
 
 bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2& pointerPosition,
@@ -957,17 +1048,20 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const float size = button.fontSize * scale;
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
-                const ImVec2 measured = textExtent(face, size, 0.0f, caption.c_str());
+                UIText::Style style = captionStyle(size);
+                if (button.overflow != UIText::Overflow::Visible) {
+                    style.overflow = button.overflow;
+                    style.maxWidth = std::max(1.0f, rect.size().x - 20.0f * scale);   // a margin of ten units a side
+                }
+                const FittedText fitted = fitText(face, caption, style, true);
                 // Centred on the button rather than placed by anchor: a label
                 // is part of the button, not an element in its own right.
                 const glm::vec2 centre = (rect.min + rect.max) * 0.5f;
-                const ImVec2 origin(centre.x - measured.x * 0.5f,
-                                    centre.y - measured.y * 0.5f);
 
                 glm::vec4 textColor = button.textColor;
                 if (!button.enabled) textColor.a *= 0.45f;
 
-                draw->AddText(face, size, origin, toColor(textColor), caption.c_str());
+                drawFitted(draw, face, fitted, caption, centre - fitted.size * 0.5f, toColor(textColor));
             }
         }
     }
@@ -1016,9 +1110,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const float size = toggle.fontSize * scale;
         if (!toggle.label.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
-            const ImVec2 measured = textExtent(face, size, 0.0f, toggle.label.c_str());
-            const ImVec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f);
-            draw->AddText(face, size, origin, toColor(withAlpha(toggle.textColor, dim)), toggle.label.c_str());
+            const FittedText fitted = fitText(face, toggle.label, captionStyle(size));
+            const glm::vec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - fitted.size.y * 0.5f);
+            drawFitted(draw, face, fitted, toggle.label, origin, toColor(withAlpha(toggle.textColor, dim)));
         }
     }
 
@@ -1093,16 +1187,17 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         const float padding = 10.0f * scale;
         ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
-        const ImVec2 measured = textExtent(face, size, 0.0f, shown.c_str());
-        const float baseline = (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f;
+        // The placeholder is shaped like any caption; what was typed is drawn as stored, because the caret is counted in the order it was typed (HU5).
+        UIText::Style style = captionStyle(size);
+        if (!empty) style.direction = UIText::Direction::AsIs;
+        const FittedText fitted = fitText(face, shown, style);
+        const float baseline = (rect.min.y + rect.max.y) * 0.5f - fitted.size.y * 0.5f;
         const ImVec2 origin(rect.min.x + padding, baseline);
 
         if (!shown.empty()) {
             draw->PushClipRect(ImVec2(rect.min.x + padding * 0.5f, rect.min.y),
                                ImVec2(rect.max.x - padding * 0.5f, rect.max.y), true);
-            draw->AddText(face, size, origin,
-                          toColor(empty ? field.placeholderColor : field.textColor),
-                          shown.c_str());
+            drawFitted(draw, face, fitted, shown, glm::vec2(origin.x, origin.y), toColor(empty ? field.placeholderColor : field.textColor));
             draw->PopClipRect();
         }
 
@@ -1140,14 +1235,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // Measured before placing: a right-anchored label has to know its own
         // width to put its right edge where it belongs - and a wrapped one has
         // to know its own HEIGHT, which is what the wrap decides.
-        //
-        // Scaled, because the width is authored at the reference height like
-        // every other size here. A wrap width in raw pixels would break at a
-        // different word on every display, which is the bug the whole authored-
-        // units convention exists to prevent.
-        const float wrap = text.wrapWidth * scale;
         ImFont* face = faceOr(text.font, font);
-        const ImVec2 measured = textExtent(face, size, wrap, shown.c_str());
+        const FittedText fitted = fitText(face, shown, labelStyle(text, scale));
+        const glm::vec2 measured = fitted.size;
 
         UIRect rect;
         if (text.worldSpace) {
@@ -1170,35 +1260,22 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                 left = screen.x - measured.x;
             }
             rect.min = glm::vec2(left, screen.y - measured.y * 0.5f) + text.offset * scale;
-            rect.max = rect.min + glm::vec2(measured.x, measured.y);
+            rect.max = rect.min + measured;
         } else {
             if (const auto it = stacked.rects.find(entity); it != stacked.rects.end()) {
                 // The stack decided where; the measurement decided how big.
                 rect.min = it->second.min;
-                rect.max = rect.min + glm::vec2(measured.x, measured.y);
+                rect.max = rect.min + measured;
             } else {
                 rect = UICanvas::PlaceMeasured(text.anchor, text.offset * scale,
-                                               glm::vec2(measured.x, measured.y), gameRect);
+                                               measured, gameRect);
             }
         }
 
-        if (text.shadow) {
-            // Offset by a fraction of the size rather than a fixed pixel, so
-            // the shadow stays proportional at every resolution. White text
-            // over a bright sky is unreadable without it.
-            const float drop = std::max(1.0f, size * 0.06f);
-            draw->AddText(face, size, ImVec2(rect.min.x + drop, rect.min.y + drop),
-                          IM_COL32(0, 0, 0, static_cast<int>(text.color.a * 160.0f)),
-                          shown.c_str(), nullptr, wrap);
-        }
-
-        // THE SAME WRAP THE MEASUREMENT USED, and the shadow's too. Three
-        // places have to agree about where the lines break: a draw that
-        // wrapped where the measurement did not would overflow the box the
-        // stack reserved for it, and a shadow that wrapped differently from
-        // its own glyphs would read as two overlapping paragraphs.
-        draw->AddText(face, size, toVec(rect.min), toColor(text.color), shown.c_str(),
-                      nullptr, wrap);
+        // The shadow is offset by a fraction of the size rather than a fixed pixel, so it stays proportional at every resolution. White text over a bright sky is
+        // unreadable without it.
+        const float drop = text.shadow ? std::max(1.0f, fitted.fontSize * 0.06f) : 0.0f;
+        drawFitted(draw, face, fitted, shown, rect.min, toColor(text.color), drop, IM_COL32(0, 0, 0, static_cast<int>(text.color.a * 160.0f)));
     }
 
     // The focus ring (S14, stage 4): an outline stood off the focused element, on ITS layer and after everything else on it, so a menu's ring is over the menu and under

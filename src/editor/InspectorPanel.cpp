@@ -2931,6 +2931,19 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                       "label the height the wrap decides."
                                     : "Zero is one line, however long. Set a width for a "
                                       "briefing, a tooltip or anything with sentences in it.");
+            // HU5 (core/UIText.hpp): what does not fit, and which way it reads.
+            const char* overflowNames[] = {"Visible", "Clip", "Ellipsis", "Shrink To Fit"};
+            int overflow = static_cast<int>(text.overflow);
+            if (ImGui::Combo("Overflow", &overflow, overflowNames, IM_ARRAYSIZE(overflowNames))) text.overflow = static_cast<UIText::Overflow>(overflow);
+            ImGui::DragFloat("Max Width", &text.maxWidth, 1.0f, 0.0f, 4000.0f);
+            ImGui::DragInt("Max Lines", &text.maxLines, 0.1f, 0, 100);
+            if (text.overflow == UIText::Overflow::ShrinkToFit) ImGui::DragFloat("Smallest Scale", &text.minFontScale, 0.01f, 0.1f, 1.0f);
+            const char* paragraphNames[] = {"Start", "Left", "Center", "Right", "End"};
+            int paragraph = static_cast<int>(text.paragraphAlign);
+            if (ImGui::Combo("Paragraph Align", &paragraph, paragraphNames, IM_ARRAYSIZE(paragraphNames))) text.paragraphAlign = static_cast<UIText::Align>(paragraph);
+            const char* directionNames[] = {"Auto", "Left To Right", "Right To Left", "As Stored"};
+            int direction = static_cast<int>(text.direction);
+            if (ImGui::Combo("Direction", &direction, directionNames, IM_ARRAYSIZE(directionNames))) text.direction = static_cast<UIText::Direction>(direction);
             ImGui::Checkbox("World Space", &text.worldSpace);
             ImGui::TextDisabled("Follows the entity's point in the world (a name plate, a damage "
                                 "number) instead of hanging from a screen edge.");
@@ -3151,6 +3164,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Font Size##button", &button.fontSize, 0.5f, 4.0f, 300.0f);
             drawFontCombo("Font##button", button.font);
             ImGui::DragFloat("Corner Radius##button", &button.cornerRadius, 0.5f, 0.0f, 64.0f);
+            // HU5: a caption wider than the button less ten units a side.
+            const char* captionOverflow[] = {"Visible", "Clip", "Ellipsis", "Shrink To Fit"};
+            int buttonOverflow = static_cast<int>(button.overflow);
+            if (ImGui::Combo("Caption Overflow##button", &buttonOverflow, captionOverflow, IM_ARRAYSIZE(captionOverflow))) button.overflow = static_cast<UIText::Overflow>(buttonOverflow);
 
             ImGui::ColorEdit4("Normal", glm::value_ptr(button.color));
             ImGui::ColorEdit4("Hovered", glm::value_ptr(button.hoverColor));
