@@ -9,15 +9,21 @@
 #include "core/SpatialGrid.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 using namespace Supersonic;
 
 namespace {
+
+// The pinned workload's answers (pinned() below).
+constexpr uint64_t kAnswersPin = 661676469517806785ull;
+constexpr uint64_t kRaysPin = 7513490717351842174ull;
 
 constexpr float kInf = std::numeric_limits<float>::infinity();
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
@@ -422,6 +428,505 @@ void cellWalk() {
     CHECK_CELLS(walk(SpatialGrid{}, glm::vec3(0.0f), glm::vec3(1.0f)));
 }
 
+// ---- The oracle ----------------------------------------------------------------------------------------
+//
+// A brute force written from the definition: no cells, no ranges, no clamping. Every coordinate the scenes use is a multiple of
+// 1/16 of moderate size, so the differences, squares and sums in it are exact and the comparison is bit for bit. A control must be
+// able to fail, so the oracle takes switches that break it on purpose.
+
+struct Rng {
+    uint64_t state;
+    explicit Rng(uint64_t seed) : state(seed * 0x9E3779B97F4A7C15ull + 1u) {}
+    uint32_t next() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return static_cast<uint32_t>(state >> 16);
+    }
+    uint32_t below(uint32_t n) { return next() % n; }
+    // A multiple of 1/16 in [-span, span].
+    float coordinate(int span) { return static_cast<float>(static_cast<int>(below(static_cast<uint32_t>(span) * 32u + 1u)) - span * 16) / 16.0f; }
+};
+
+struct Scene {
+    SpatialGrid::Config config;
+    std::vector<SpatialGrid::Entry> entries;
+};
+
+bool insideGrid(const SpatialGrid::Config& config, const glm::vec3& p) {
+    const double side = static_cast<double>(config.width) * config.bounds.cellSize;
+    const double u = static_cast<double>(p.x) - config.bounds.origin.x;
+    const double v = config.bounds.plane == NavBounds::Plane::XY ? static_cast<double>(config.bounds.origin.y) - p.y
+                                                                 : static_cast<double>(p.z) - config.bounds.origin.z;
+    return u >= 0.0 && u < side && v >= 0.0 && v < side;
+}
+
+struct Broken {
+    bool insideOnly{false};  // forgets the entries outside the grid
+    bool strictTouch{false};  // a touch does not count
+};
+
+double planeV(const SpatialGrid::Config& config, const glm::vec3& p) {
+    return config.bounds.plane == NavBounds::Plane::XY ? static_cast<double>(p.y) : static_cast<double>(p.z);
+}
+
+bool seen(const SpatialGrid::Filter& filter, const SpatialGrid::Entry& entry) {
+    return (filter.layerMask & entry.mask) != 0u && (filter.ignore == 0u || entry.id != filter.ignore);
+}
+
+std::vector<SpatialGrid::Found> bruteSphere(const Scene& scene, const glm::vec3& centre, float radius, const SpatialGrid::Filter& filter,
+                                            const Broken& broken = {}) {
+    std::vector<SpatialGrid::Found> found;
+    if (!(radius > 0.0f)) return found;
+    for (const SpatialGrid::Entry& e : scene.entries) {
+        if (!seen(filter, e) || (broken.insideOnly && !insideGrid(scene.config, e.position))) continue;
+        const double du = static_cast<double>(e.position.x) - centre.x;
+        const double dv = planeV(scene.config, e.position) - planeV(scene.config, centre);
+        const double d2 = du * du + dv * dv;
+        const double sum = static_cast<double>(radius) + e.radius;
+        if (broken.strictTouch ? d2 < sum * sum : d2 <= sum * sum) found.push_back({e.id, e.handle, d2});
+    }
+    std::sort(found.begin(), found.end(), [](const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
+        return std::tie(a.id, a.handle, a.distanceSquared) < std::tie(b.id, b.handle, b.distanceSquared);
+    });
+    return found;
+}
+
+std::vector<SpatialGrid::Found> bruteBox(const Scene& scene, const glm::vec3& centre, const glm::vec3& half,
+                                         const SpatialGrid::Filter& filter, const Broken& broken = {}) {
+    std::vector<SpatialGrid::Found> found;
+    const double halfU = half.x;
+    const double halfV = planeV(scene.config, half);
+    if (!(halfU >= 0.0) || !(halfV >= 0.0)) return found;
+    for (const SpatialGrid::Entry& e : scene.entries) {
+        if (!seen(filter, e) || (broken.insideOnly && !insideGrid(scene.config, e.position))) continue;
+        const double du = static_cast<double>(e.position.x) - centre.x;
+        const double dv = planeV(scene.config, e.position) - planeV(scene.config, centre);
+        const double outU = std::max(std::fabs(du) - halfU, 0.0);
+        const double outV = std::max(std::fabs(dv) - halfV, 0.0);
+        const double reach = static_cast<double>(e.radius) * e.radius;
+        const double d2 = outU * outU + outV * outV;
+        if (broken.strictTouch ? d2 < reach : d2 <= reach) found.push_back({e.id, e.handle, du * du + dv * dv});
+    }
+    std::sort(found.begin(), found.end(), [](const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
+        return std::tie(a.id, a.handle, a.distanceSquared) < std::tie(b.id, b.handle, b.distanceSquared);
+    });
+    return found;
+}
+
+std::vector<SpatialGrid::Found> bruteNearest(const Scene& scene, const glm::vec3& centre, size_t k, float maxRadius,
+                                             const SpatialGrid::Filter& filter) {
+    std::vector<SpatialGrid::Found> found = bruteSphere(scene, centre, maxRadius, filter);
+    std::sort(found.begin(), found.end(), [](const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
+        return std::tie(a.distanceSquared, a.id, a.handle) < std::tie(b.distanceSquared, b.id, b.handle);
+    });
+    if (found.size() > k) found.resize(k);
+    return found;
+}
+
+// The first touch of each disc along the planar ray, from the quadratic. Its arithmetic is not the grid's (which divides the other
+// way round), so a distance agrees to a few ulps and not to the bit: the comparison is on who is met and how far within 1e-9.
+std::vector<SpatialGrid::Hit> bruteRay(const Scene& scene, const glm::vec3& origin, const glm::vec3& direction, float range,
+                                       const SpatialGrid::Filter& filter) {
+    std::vector<SpatialGrid::Hit> hits;
+    double du = direction.x;
+    double dv = planeV(scene.config, direction);
+    const double length = std::sqrt(du * du + dv * dv);
+    if (!(length > 0.0) || !(range > 0.0f)) return hits;
+    du /= length;
+    dv /= length;
+    for (const SpatialGrid::Entry& e : scene.entries) {
+        if (!seen(filter, e)) continue;
+        const double mu = static_cast<double>(origin.x) - e.position.x;
+        const double mv = planeV(scene.config, origin) - planeV(scene.config, e.position);
+        const double outside = mu * mu + mv * mv - static_cast<double>(e.radius) * e.radius;
+        if (outside <= 0.0) {
+            if (filter.hitFromInside) hits.push_back({e.id, e.handle, 0.0, true});
+            continue;
+        }
+        const double towards = mu * du + mv * dv;
+        const double discriminant = towards * towards - outside;
+        if (towards >= 0.0 || discriminant < 0.0) continue;
+        const double t = -towards - std::sqrt(discriminant);
+        if (t <= range) hits.push_back({e.id, e.handle, t, false});
+    }
+    return hits;
+}
+
+bool same(const std::vector<SpatialGrid::Found>& a, const std::vector<SpatialGrid::Found>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].id != b[i].id || a[i].handle != b[i].handle || a[i].distanceSquared != b[i].distanceSquared) return false;
+    return true;
+}
+
+// The grid's hits against the brute force's: the same discs met, each at the same distance, and the grid's own order.
+bool sameHits(const std::vector<SpatialGrid::Hit>& grid, std::vector<SpatialGrid::Hit> brute) {
+    if (grid.size() != brute.size()) return false;
+    for (size_t i = 1; i < grid.size(); ++i)
+        if (std::tie(grid[i].distance, grid[i].id, grid[i].handle) < std::tie(grid[i - 1].distance, grid[i - 1].id, grid[i - 1].handle))
+            return false;
+    std::vector<SpatialGrid::Hit> byWho = grid;
+    const auto who = [](const SpatialGrid::Hit& a, const SpatialGrid::Hit& b) { return std::tie(a.id, a.handle) < std::tie(b.id, b.handle); };
+    std::sort(byWho.begin(), byWho.end(), who);
+    std::sort(brute.begin(), brute.end(), who);
+    for (size_t i = 0; i < brute.size(); ++i) {
+        if (byWho[i].id != brute[i].id || byWho[i].handle != brute[i].handle || byWho[i].startsInside != brute[i].startsInside) return false;
+        if (std::fabs(byWho[i].distance - brute[i].distance) > 1e-9 * (1.0 + brute[i].distance)) return false;
+    }
+    return true;
+}
+
+Scene makeScene(uint32_t index) {
+    Rng rng(index + 11u);
+    Scene scene;
+    const uint32_t sides[] = {1u, 4u, 10u, 32u, 64u};
+    const float cells[] = {0.5f, 1.0f, 2.5f};
+    scene.config = square(sides[rng.below(5)], cells[rng.below(3)], glm::vec3(rng.coordinate(10), rng.coordinate(10), rng.coordinate(10)),
+                          index % 2u == 0u ? NavBounds::Plane::XZ : NavBounds::Plane::XY);
+    const float radii[] = {0.0f, 0.0f, 0.25f, 0.5f, 1.0f, 3.0f, 20.0f};
+    const uint32_t count = rng.below(201);
+    for (uint32_t i = 0; i < count; ++i) {
+        SpatialGrid::Entry e;
+        e.id = 1u + rng.below(150);  // some ids repeat, so the handle decides
+        e.position = glm::vec3(rng.coordinate(40), rng.coordinate(40), rng.coordinate(40));
+        // Big radii are rare, so most cells stay worth skipping.
+        e.radius = radii[rng.below(rng.below(20) == 0u ? 7u : 6u)];
+        e.mask = rng.below(4) == 0u ? rng.below(8) : SpatialGrid::kAllMasks;
+        e.handle = i;
+        scene.entries.push_back(e);
+    }
+    return scene;
+}
+
+SpatialGrid::Filter makeFilter(Rng& rng) {
+    SpatialGrid::Filter filter;
+    if (rng.below(3) == 0u) filter.layerMask = rng.below(8);
+    if (rng.below(3) == 0u) filter.ignore = 1u + rng.below(150);
+    filter.hitFromInside = rng.below(4) != 0u;
+    return filter;
+}
+
+struct OracleTally {
+    size_t queries{0};
+    size_t answers{0};
+    size_t outside{0};  // entries outside their grid
+    size_t insideOnlyDiffers{0};
+    size_t strictDiffers{0};
+    size_t rangeEnds{0};  // ray hits at exactly the range
+    std::string firstMismatch;
+};
+
+void oracle() {
+    OracleTally tally;
+    for (uint32_t s = 0; s < 250; ++s) {
+        const Scene scene = makeScene(s);
+        SpatialGrid grid;
+        CHECK(grid.Configure(scene.config));
+        CHECK_EQ(grid.Build(scene.entries).inserted, scene.entries.size());
+        for (const auto& e : scene.entries)
+            if (!insideGrid(scene.config, e.position)) ++tally.outside;
+
+        Rng rng(5000u + s);
+        for (int q = 0; q < 24; ++q) {
+            glm::vec3 centre(rng.coordinate(45), rng.coordinate(45), rng.coordinate(45));
+            const SpatialGrid::Filter filter = makeFilter(rng);
+            float radius = rng.below(10) == 0u ? kInf : static_cast<float>(1u + rng.below(400)) / 16.0f;
+
+            // Every fourth query is built to touch exactly: to the right of one entry, the disc's edge (or the box's side, or the
+            // ray's range) on the entry's edge. Random coordinates almost never land on a boundary.
+            float touch = 0.0f;
+            if (q % 4 == 0 && !scene.entries.empty()) {
+                const SpatialGrid::Entry& target = scene.entries[rng.below(static_cast<uint32_t>(scene.entries.size()))];
+                touch = static_cast<float>(1u + rng.below(64)) / 8.0f;
+                centre = target.position + glm::vec3(touch + target.radius, 0.0f, 0.0f);
+                radius = touch;
+            }
+            const auto note = [&](const char* what) {
+                if (tally.firstMismatch.empty())
+                    tally.firstMismatch = std::string(what) + " in scene " + std::to_string(s) + ", query " + std::to_string(q);
+            };
+
+            std::vector<SpatialGrid::Found> found;
+            grid.OverlapSphere(centre, radius, filter, found);
+            const auto sphereTruth = bruteSphere(scene, centre, radius, filter);
+            if (!same(found, sphereTruth)) note("OverlapSphere");
+            tally.answers += found.size();
+            if (!same(sphereTruth, bruteSphere(scene, centre, radius, filter, Broken{true, false}))) ++tally.insideOnlyDiffers;
+            if (!same(sphereTruth, bruteSphere(scene, centre, radius, filter, Broken{false, true}))) ++tally.strictDiffers;
+
+            glm::vec3 half(static_cast<float>(rng.below(200)) / 16.0f, static_cast<float>(rng.below(200)) / 16.0f,
+                           static_cast<float>(rng.below(200)) / 16.0f);
+            if (touch > 0.0f) half.x = touch;
+            found.clear();
+            grid.OverlapBox(centre, half, filter, found);
+            if (!same(found, bruteBox(scene, centre, half, filter))) note("OverlapBox");
+
+            const size_t k = 1u + rng.below(12);
+            const float maxRadius = rng.below(3) == 0u ? kInf : static_cast<float>(1u + rng.below(600)) / 16.0f;
+            found.clear();
+            grid.NearestN(centre, k, maxRadius, filter, found);
+            if (!same(found, bruteNearest(scene, centre, k, maxRadius, filter))) note("NearestN");
+
+            glm::vec3 direction(rng.coordinate(4), rng.coordinate(4), rng.coordinate(4));
+            float range = rng.below(5) == 0u ? kInf : static_cast<float>(1u + rng.below(2000)) / 16.0f;
+            // A ray from `centre` straight back onto the touched entry, with the range ending exactly at its edge.
+            if (touch > 0.0f) {
+                direction = glm::vec3(-1.0f, 0.0f, 0.0f);
+                range = touch;
+            }
+            std::vector<SpatialGrid::Hit> hits;
+            grid.RaycastAll(centre, direction, range, filter, hits);
+            if (!sameHits(hits, bruteRay(scene, centre, direction, range, filter))) note("RaycastAll");
+            for (const SpatialGrid::Hit& hit : hits)
+                if (touch > 0.0f && hit.distance == static_cast<double>(range)) ++tally.rangeEnds;
+            // maxHits keeps the nearest of the same answer.
+            std::vector<SpatialGrid::Hit> cut;
+            grid.RaycastAll(centre, direction, range, filter, cut, 3);
+            if (cut.size() != std::min<size_t>(hits.size(), 3) || !std::equal(cut.begin(), cut.end(), hits.begin(), [](const auto& a, const auto& b) {
+                    return a.id == b.id && a.handle == b.handle && a.distance == b.distance;
+                }))
+                note("RaycastAll maxHits");
+            tally.queries += 5;
+        }
+    }
+    CHECK_MSG(tally.firstMismatch.empty(), "the grid disagrees with the brute force: " + tally.firstMismatch);
+    CHECK_EQ(tally.queries, size_t{30000});
+    // The scenes are worth something: many answers, many entries outside their grid, and touches on the boundary.
+    CHECK(tally.answers > 20000u);
+    CHECK(tally.outside > 5000u);
+
+    // Controls: a brute force that forgets entries outside the grid, or one where a touch does not count, disagrees with the truth
+    // somewhere (so the scenes exercise the clamp and the boundary), and the comparison rejects a changed answer.
+    CHECK(tally.insideOnlyDiffers > 100u);
+    CHECK(tally.strictDiffers > 100u);
+    CHECK(tally.rangeEnds > 100u);
+    const std::vector<SpatialGrid::Found> three{{1u, 1u, 1.0}, {2u, 2u, 2.0}, {3u, 3u, 3.0}};
+    std::vector<SpatialGrid::Found> tampered = three;
+    tampered.pop_back();
+    CHECK(!same(three, tampered));
+    tampered = three;
+    std::swap(tampered[0], tampered[1]);
+    CHECK(!same(three, tampered));
+    tampered = three;
+    tampered[1].distanceSquared = 2.5;
+    CHECK(!same(three, tampered));
+    const std::vector<SpatialGrid::Hit> near{{1u, 1u, 1.0, false}, {2u, 2u, 2.0, false}};
+    CHECK(sameHits(near, near));
+    CHECK(!sameHits({near[1], near[0]}, near));  // out of order
+    CHECK(!sameHits(near, {near[0], {2u, 2u, 2.001, false}}));
+    CHECK(!sameHits(near, {near[0]}));
+}
+
+// ---- Insertion order ------------------------------------------------------------------------------------
+
+void append(std::string& bytes, const void* data, size_t size) { bytes.append(static_cast<const char*>(data), size); }
+
+std::string serialise(const std::vector<SpatialGrid::Found>& found) {
+    std::string bytes;
+    for (const auto& f : found) {
+        append(bytes, &f.id, sizeof f.id);
+        append(bytes, &f.handle, sizeof f.handle);
+        append(bytes, &f.distanceSquared, sizeof f.distanceSquared);
+    }
+    return bytes + '|';
+}
+
+std::string serialise(const std::vector<SpatialGrid::Hit>& hits) {
+    std::string bytes;
+    for (const auto& h : hits) {
+        append(bytes, &h.id, sizeof h.id);
+        append(bytes, &h.handle, sizeof h.handle);
+        append(bytes, &h.distance, sizeof h.distance);
+        bytes += h.startsInside ? 'i' : 'o';
+    }
+    return bytes + '|';
+}
+
+std::string workload(const SpatialGrid& grid) {
+    std::string bytes;
+    Rng rng(77u);
+    for (int q = 0; q < 40; ++q) {
+        const glm::vec3 centre(rng.coordinate(40), rng.coordinate(40), rng.coordinate(40));
+        std::vector<SpatialGrid::Found> found;
+        grid.OverlapSphere(centre, 6.0f, {}, found);
+        bytes += serialise(found);
+        found.clear();
+        grid.OverlapBox(centre, glm::vec3(5.0f), {}, found);
+        bytes += serialise(found);
+        found.clear();
+        grid.NearestN(centre, 7, kInf, {}, found);
+        bytes += serialise(found);
+        std::vector<SpatialGrid::Hit> hits;
+        grid.RaycastAll(centre, glm::vec3(rng.coordinate(3), 0.0f, rng.coordinate(3)), kInf, {}, hits);
+        bytes += serialise(hits);
+    }
+    return bytes;
+}
+
+std::string inputOrder(const std::vector<SpatialGrid::Entry>& entries) {
+    std::string bytes;
+    for (const auto& e : entries) {
+        append(bytes, &e.id, sizeof e.id);
+        append(bytes, &e.handle, sizeof e.handle);
+        append(bytes, &e.position, sizeof e.position);
+    }
+    return bytes;
+}
+
+void permutations() {
+    Scene scene;
+    scene.config = square(32, 2.5f, glm::vec3(-40.0f, 0.0f, -40.0f));
+    Rng rng(3u);
+    for (uint32_t i = 0; i < 500; ++i) {
+        SpatialGrid::Entry e = at(1u + i, rng.coordinate(40), rng.coordinate(40), rng.coordinate(40), rng.below(2) == 0u ? 0.0f : 0.5f);
+        // Some entries stand on top of each other, and some pairs are the same (id, handle) in the same place.
+        if (i % 25u == 1u) e.position = scene.entries.back().position;
+        if (i % 50u == 3u) {
+            e = scene.entries.back();
+        }
+        scene.entries.push_back(e);
+    }
+    SpatialGrid grid;
+    CHECK(grid.Configure(scene.config));
+    grid.Build(scene.entries);
+    const std::string expected = workload(grid);
+    CHECK(expected.size() > 1000u);
+
+    size_t orders = 0;
+    std::string previousInput = inputOrder(scene.entries);
+    std::vector<SpatialGrid::Entry> shuffled = scene.entries;
+    Rng order(4u);
+    for (int run = 0; run < 50; ++run) {
+        for (size_t i = shuffled.size() - 1; i > 0; --i) std::swap(shuffled[i], shuffled[order.below(static_cast<uint32_t>(i) + 1u)]);
+        const std::string input = inputOrder(shuffled);
+        if (input != previousInput) ++orders;
+        previousInput = input;
+        SpatialGrid other;
+        CHECK(other.Configure(scene.config));
+        other.Build(shuffled);
+        CHECK_MSG(workload(other) == expected, "order " + std::to_string(run) + " answers differently");
+    }
+    CHECK_EQ(orders, size_t{50});  // the control: each of the 50 is a different order
+}
+
+// ---- Counts ----------------------------------------------------------------------------------------------
+
+void counts() {
+    SpatialGrid grid;
+    CHECK(grid.Configure(square(10)));
+    std::vector<SpatialGrid::Entry> entries;
+    for (uint32_t i = 0; i < 100; ++i) entries.push_back(at(1u + i, static_cast<float>(i % 10u) + 0.5f, 0.0f, static_cast<float>(i / 10u) + 0.5f));
+    grid.Build(entries);
+
+    SpatialGrid::Stats stats;
+    std::vector<SpatialGrid::Found> found;
+    grid.OverlapSphere(glm::vec3(5.5f, 0.0f, 5.5f), 1.0f, {}, found, &stats);
+    CHECK_EQ(found.size(), size_t{5});
+    CHECK_EQ(stats.cellsVisited, uint32_t{9});  // cells 4 to 6 each way
+    CHECK_EQ(stats.candidatesTested, uint32_t{9});
+    // Stats are added to, never reset.
+    grid.OverlapSphere(glm::vec3(5.5f, 0.0f, 5.5f), 1.0f, {}, found, &stats);
+    CHECK_EQ(stats.cellsVisited, uint32_t{18});
+
+    stats = {};
+    std::vector<SpatialGrid::Hit> hits;
+    grid.RaycastAll(glm::vec3(0.0f, 0.0f, 5.5f), glm::vec3(1.0f, 0.0f, 0.0f), kInf, {}, hits, 0, &stats);
+    CHECK_EQ(hits.size(), size_t{10});
+    CHECK_EQ(stats.cellsVisited, uint32_t{10});  // one row
+    CHECK_EQ(stats.candidatesTested, uint32_t{10});
+
+    stats = {};
+    found.clear();
+    grid.NearestN(glm::vec3(5.5f, 0.0f, 5.5f), 1, kInf, {}, found, &stats);
+    CHECK_EQ(stats.cellsVisited, uint32_t{9});  // the first disc, of one cell size, is enough
+
+    // A query of a spread-out scene tests a small part of it: 5,000 entries over 200 by 200 metres in 2 metre cells.
+    CHECK(grid.Configure(square(100, 2.0f, glm::vec3(-100.0f, 0.0f, -100.0f))));
+    Rng rng(9u);
+    std::vector<SpatialGrid::Entry> many;
+    for (uint32_t i = 0; i < 5000; ++i) many.push_back(at(1u + i, rng.coordinate(100), 0.0f, rng.coordinate(100), 0.5f));
+    grid.Build(many);
+    stats = {};
+    found.clear();
+    grid.OverlapSphere(glm::vec3(3.0f, 0.0f, 3.0f), 6.0f, {}, found, &stats);
+    CHECK(!found.empty());
+    CHECK(stats.candidatesTested < 500u);
+    CHECK(stats.cellsVisited <= 64u);  // the disc of 6.5 is 13 metres wide: 8 cells of 2
+    stats = {};
+    hits.clear();
+    grid.RaycastAll(glm::vec3(-100.0f, 0.0f, -100.0f), glm::vec3(1.0f, 0.0f, 1.0f), kInf, {}, hits, 0, &stats);
+    CHECK(!hits.empty());
+    CHECK(stats.candidatesTested < 1500u);
+    stats = {};
+    found.clear();
+    grid.NearestN(glm::vec3(3.0f, 0.0f, 3.0f), 8, kInf, {}, found, &stats);
+    CHECK_EQ(found.size(), size_t{8});
+    CHECK(stats.candidatesTested < 500u);
+}
+
+// ---- A pinned workload ------------------------------------------------------------------------------------
+
+uint64_t fnv(const std::string& bytes) {
+    uint64_t hash = 14695981039346656037ull;
+    for (const char c : bytes) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    return hash;
+}
+
+// The answers of one scene: the same from GCC, Clang and MSVC, because every operation in them is an IEEE basic one. The ray answers
+// are the grid's own (the brute force's differ from them in the last bits); the other three are the brute force's too.
+std::string pinnedAnswers(const Scene& scene, bool brute) {
+    SpatialGrid grid;
+    grid.Configure(scene.config);
+    grid.Build(scene.entries);
+    std::string bytes;
+    Rng rng(123u);
+    for (int q = 0; q < 50; ++q) {
+        const glm::vec3 centre(rng.coordinate(40), rng.coordinate(40), rng.coordinate(40));
+        std::vector<SpatialGrid::Found> found;
+        if (brute) found = bruteSphere(scene, centre, 8.0f, {});
+        else grid.OverlapSphere(centre, 8.0f, {}, found);
+        bytes += serialise(found);
+        found.clear();
+        if (brute) found = bruteBox(scene, centre, glm::vec3(4.0f), {});
+        else grid.OverlapBox(centre, glm::vec3(4.0f), {}, found);
+        bytes += serialise(found);
+        found.clear();
+        if (brute) found = bruteNearest(scene, centre, 6, kInf, {});
+        else grid.NearestN(centre, 6, kInf, {}, found);
+        bytes += serialise(found);
+    }
+    return bytes;
+}
+
+std::string pinnedRays(const Scene& scene) {
+    SpatialGrid grid;
+    grid.Configure(scene.config);
+    grid.Build(scene.entries);
+    std::string bytes;
+    Rng rng(321u);
+    for (int q = 0; q < 50; ++q) {
+        const glm::vec3 origin(rng.coordinate(40), rng.coordinate(40), rng.coordinate(40));
+        std::vector<SpatialGrid::Hit> hits;
+        grid.RaycastAll(origin, glm::vec3(rng.coordinate(7), rng.coordinate(7), rng.coordinate(7)), 200.0f, {}, hits);
+        bytes += serialise(hits);
+    }
+    return bytes;
+}
+
+void pinned() {
+    const Scene scene = makeScene(1000u);
+    CHECK(scene.entries.size() > 50u);
+    CHECK_EQ(fnv(pinnedAnswers(scene, false)), fnv(pinnedAnswers(scene, true)));
+    CHECK_EQ(fnv(pinnedAnswers(scene, false)), kAnswersPin);
+    CHECK_EQ(fnv(pinnedRays(scene)), kRaysPin);
+    // The control: one entry one step aside, and both move.
+    Scene moved = scene;
+    moved.entries.front().position.x += 0.0625f;
+    CHECK(fnv(pinnedAnswers(moved, false)) != kAnswersPin);
+    CHECK(fnv(pinnedRays(moved)) != kRaysPin);
+}
+
 void runTests() {
     configureAndBuild();
     overlapSphere();
@@ -430,6 +935,10 @@ void runTests() {
     nearestN();
     raycastAll();
     cellWalk();
+    oracle();
+    permutations();
+    counts();
+    pinned();
 }
 
 } // namespace
