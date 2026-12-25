@@ -1824,13 +1824,28 @@ void testTheCompositeAgreesWithItsCpuTwin(DeviceFixture& f) {
                     control.maxDelta);
     }
 
+    // Each of the three with a picture that must NOT be it, by more than the tolerance it is held to: a tenth more exposure, and no quantise step at all.
+    const auto differs = [&](const char* name, const Image8& picture, const Image8& oracle, double tolerance) {
+        const ImageDiff diff = DiffImages(oracle, picture, tolerance);
+        CHECK_MSG(!diff.Identical(), std::string("control: ") + name + " differs: " + diff.Describe());
+        std::printf("  post chain control (%s): largest difference %g\n", name, diff.maxDelta);
+    };
+
     BloomPass::Settings display = compositeOnly(Encoding::DisplayEncoded);
     holds("DisplayEncoded levels, exact", postChainOf(f, levels, display), exact, 0.0);
+    display.exposure = 1.1f;
+    differs("DisplayEncoded, exposure 1.1 against the levels", postChainOf(f, levels, display), exact, 0.0);
     display.exposure = 0.5f;
-    holds("DisplayEncoded levels at half exposure", postChainOf(f, levels, display), twinOfChain(levels, glm::vec3(0.0f), display), 1.0);
+    const Image8 halfTwin = twinOfChain(levels, glm::vec3(0.0f), display);
+    holds("DisplayEncoded levels at half exposure", postChainOf(f, levels, display), halfTwin, 1.0);
+    display.exposure = 0.55f;
+    differs("DisplayEncoded, exposure 0.55 against half", postChainOf(f, levels, display), halfTwin, 1.0);
     display.exposure = 1.0f;
+    const Image8 unquantised = postChainOf(f, levels, display);
     display.quantize = RenderSettings::OutputQuantize::Rgb565;
-    holds("DisplayEncoded levels to 5/6/5, exact", postChainOf(f, levels, display), twinOfChain(levels, glm::vec3(0.0f), display), 0.0);
+    const Image8 quantisedTwin = twinOfChain(levels, glm::vec3(0.0f), display);
+    holds("DisplayEncoded levels to 5/6/5, exact", postChainOf(f, levels, display), quantisedTwin, 0.0);
+    differs("DisplayEncoded, unquantised against 5/6/5", unquantised, quantisedTwin, 0.0);
 }
 
 void testTheBloomChainAddsWhatTheTwinSays(DeviceFixture& f) {
@@ -3988,5 +4003,5 @@ int main() {
     });
 
     CheckValidationSilent();
-    return ::test::summary("test_gpupass", 284);
+    return ::test::summary("test_gpupass", 287);
 }
