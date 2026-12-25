@@ -1886,4 +1886,4 @@ void runTests() {
     testTheInspectorShowsAnAgent();
 }
 
-TEST_MAIN("test_navagent", 1450)
+TEST_MAIN("test_navagent", 2150)

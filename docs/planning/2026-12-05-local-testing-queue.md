@@ -3747,7 +3747,7 @@ Card: [HS5.md](2026-11-27-plan/cards/HS5.md). `NavAgentComponent` units move ove
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 1,489 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `7e09be76298f3177`): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 2,180 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `7e09be76298f3177`): another value on MSVC is a finding about floating point to report, never a value to move |
 | [ ] | one laptop | person | BK.HS5.02: a game layer that orders units on a grid with a wall (or `AgentLayer` of `test_navagent` in a scratch program), watched in the editor or a game window; the Nav Agent section in the inspector | Units turn at their rate, brake onto the goal, slide along walls, settle in a disc without jitter and give up rather than push a wall for ever; the section reads well and says what a parent or a Rigid Body does |
 
 #### HS6, local avoidance and the crowd (branch `cloud/bk-crowds`)
