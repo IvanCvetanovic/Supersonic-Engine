@@ -6,6 +6,7 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/Commands.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/FlowFieldCache.hpp"
@@ -13,6 +14,7 @@
 #include "core/NavAgentSystem.hpp"
 #include "core/NavClearance.hpp"
 #include "core/NavGrid.hpp"
+#include "core/OrderSystem.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -710,6 +712,161 @@ void testWalkableIsTheUnitsWalk() {
     CHECK(NavAgentSystem::Walkable(bounds, ground.grid.CostMap(), {1.5f, 1.5f}, {8.5f, 1.5f}));
 }
 
+// ---- breaking, leaving and commands ----------------------------------------------------------------------------------------------------------
+
+// A broken formation steers no one: the game's orders stand, the leader waits, nobody leaves. Reform takes them back where they are now.
+void testABrokenFormationLeavesItsMembersAlone() {
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 4; ++i) units.push_back(makeUnit(registry, static_cast<float>(2 * i), 0.0f));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    CHECK(store.Move(group, {3.0f, 0.0f, 60.0f}));
+    for (int i = 0; i < 120; ++i) step(registry, store, world);
+    CHECK(store.Break(group));
+    const glm::vec2 led = store.Find(group)->leader;
+    // A contact: the game sends each unit somewhere of its own.
+    std::vector<glm::vec3> sent;
+    for (size_t i = 0; i < units.size(); ++i) {
+        sent.push_back({20.0f + 4.0f * static_cast<float>(i), 0.0f, 5.0f});
+        CHECK(NavAgentSystem::MoveTo(registry, units[i], sent[i]));
+    }
+    for (int i = 0; i < 600; ++i) step(registry, store, world);
+    CHECK_MSG(store.Find(group) != nullptr, "a broken group lost its members");
+    if (store.Find(group) == nullptr) return;
+    CHECK(store.Find(group)->status == FormationStatus::Broken);
+    CHECK(store.Find(group)->members.size() == 4);
+    CHECK(store.Find(group)->leader == led);
+    for (size_t i = 0; i < units.size(); ++i) {
+        CHECK(registry.get<NavAgentComponent>(units[i]).state.target == sent[i]);
+        CHECK(glm::length(planeOf(registry, units[i]) - glm::vec2(sent[i].x, sent[i].z)) <= 0.26f);
+    }
+    CHECK(store.Reform(group));
+    CHECK(store.Find(group)->status == FormationStatus::Moving);
+    step(registry, store, world);
+    CHECK_MSG(store.Find(group) != nullptr && store.Find(group)->members.size() == 4, "Reform lost the members");
+    if (store.Find(group) == nullptr) return;
+    glm::vec2 middle(0.0f);
+    for (const entt::entity unit : units) middle += planeOf(registry, unit);
+    middle *= 0.25f;
+    CHECK_MSG(glm::length(store.Find(group)->leader - middle) < 0.2f, text(store.Find(group)->leader) + " against " + text(middle));
+    for (int i = 0; i < 1200; ++i) step(registry, store, world);
+    CHECK(store.Find(group)->status == FormationStatus::Arrived);
+    CHECK(glm::length(store.Find(group)->leader - glm::vec2(3.0f, 60.0f)) < 1e-3f);
+
+    // A new Move takes a broken group back too.
+    CHECK(store.Break(group));
+    CHECK(store.Move(group, {3.0f, 0.0f, 70.0f}));
+    CHECK(store.Find(group)->status == FormationStatus::Moving);
+    for (int i = 0; i < 600; ++i) step(registry, store, world);
+    CHECK(store.Find(group)->status == FormationStatus::Arrived);
+    CHECK(!store.Break(group + 1) && !store.Reform(group + 1) && !store.Stop(group + 1) && !store.Move(group + 1, {0.0f, 0.0f, 0.0f}));
+}
+
+// The formation does not fight the game: a unit another caller orders or stops leaves the group, and the rest close up.
+void testAUnitOrderedElsewhereLeaves() {
+    for (const bool stop : {false, true}) {
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 3; ++i) units.push_back(makeUnit(registry, static_cast<float>(2 * i), 0.0f));
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 2.0f));
+        NavAgentWorld world;
+        CHECK(store.Move(group, {2.0f, 0.0f, 40.0f}));
+        for (int i = 0; i < 60; ++i) step(registry, store, world);
+        if (stop) CHECK(NavAgentSystem::Stop(registry, units[1]));
+        else CHECK(NavAgentSystem::MoveTo(registry, units[1], {-20.0f, 0.0f, 0.0f}));
+        step(registry, store, world);
+        CHECK(store.GroupOf(idOf(registry, units[1])) == 0);
+        CHECK(store.Find(group)->members.size() == 2);
+        for (int i = 0; i < 1500; ++i) step(registry, store, world);
+        const glm::vec2 gone = planeOf(registry, units[1]);
+        if (stop) CHECK(gone.y < 10.0f);
+        else CHECK(glm::length(gone - glm::vec2(-20.0f, 0.0f)) <= 0.26f);
+        CHECK(registry.get<NavAgentComponent>(units[1]).state.goal == (stop ? NavAgentComponent::Goal::None : NavAgentComponent::Goal::Direct));
+        CHECK(store.Find(group)->status == FormationStatus::Arrived);
+        CHECK(glm::length(planeOf(registry, units[0]) - slotPosition(store, registry, group, units[0])) <= 0.26f);
+    }
+}
+
+// Stopping a group leaves it where its leader is.
+void testStopHoldsWhereTheLeaderIs() {
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 3; ++i) units.push_back(makeUnit(registry, static_cast<float>(2 * i), 0.0f));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    CHECK(store.Move(group, {2.0f, 0.0f, 40.0f}));
+    for (int i = 0; i < 120; ++i) step(registry, store, world);
+    CHECK(store.Stop(group));
+    const glm::vec2 led = store.Find(group)->leader;
+    for (int i = 0; i < 600; ++i) step(registry, store, world);
+    CHECK(store.Find(group)->status == FormationStatus::Holding);
+    CHECK(store.Find(group)->leader == led);
+    for (const entt::entity unit : units) {
+        const NavAgentComponent::State& state = registry.get<NavAgentComponent>(unit).state;
+        CHECK_MSG(glm::length(planeOf(registry, unit) - slotPosition(store, registry, group, unit)) <= 0.26f,
+                  text(planeOf(registry, unit)) + " slot " + text(slotPosition(store, registry, group, unit)) + " target " + text(glm::vec2(state.target.x, state.target.z)) +
+                      " status " + std::to_string(static_cast<int>(state.status)) + " goal " + std::to_string(static_cast<int>(state.goal)));
+    }
+}
+
+// A game's own command makes a formation of the units it names, through the order system's handlers (HS10).
+void testAGamesCommandMakesAFormation() {
+    constexpr uint8_t kFormUp = kGameCommandFirst;
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 6; ++i) units.push_back(makeUnit(registry, 2.0f * static_cast<float>(i), 0.0f));
+    std::vector<EntityIds::Id> ids;
+    for (const entt::entity unit : units) ids.push_back(idOf(registry, unit));
+    OrderWorld orders;
+    FormationStore store;
+
+    // What the units were doing before is a queued move the formation command replaces.
+    Command before;
+    before.type = static_cast<uint8_t>(CommandType::Move);
+    before.units = ids;
+    before.point = {-40 * kCommandUnitsPerMetre, 0, -40 * kCommandUnitsPerMetre};
+    CHECK(OrderSystem::Update(registry, {before}, orders).applied == 1);
+
+    std::vector<entt::entity> named;
+    OrderHandlers handlers;
+    CHECK(handlers.Register(kFormUp, [&named](entt::registry&, entt::entity unit, const Command&) {
+        named.push_back(unit);
+        return true;
+    }));
+    Command form;
+    form.type = kFormUp;
+    form.sequence = 1;
+    form.units = ids;
+    form.point = {5 * kCommandUnitsPerMetre, 0, 30 * kCommandUnitsPerMetre};
+    const OrderReport report = OrderSystem::Update(registry, {form}, orders, &handlers);
+    CHECK(report.applied == 1 && named.size() == 6);
+    for (const entt::entity unit : named) CHECK(OrderSystem::Clear(registry, unit));
+    const uint32_t group = store.Form(registry, named, shaped(FormationShape::Box, 2.0f));
+    CHECK(store.Move(group, Commands::Position(form.point)));
+    NavAgentWorld world;
+    for (int i = 0; i < 1200; ++i) {
+        CHECK(OrderSystem::Update(registry, {}, orders).applied == 0);
+        step(registry, store, world);
+    }
+    CHECK(store.Find(group)->members.size() == 6);
+    CHECK(store.Find(group)->status == FormationStatus::Arrived);
+    CHECK(glm::length(store.Find(group)->leader - glm::vec2(5.0f, 30.0f)) < 1e-3f);
+
+    // An ordinary order to one of them takes it out of the formation, which keeps the rest.
+    Command alone;
+    alone.type = static_cast<uint8_t>(CommandType::Move);
+    alone.sequence = 2;
+    alone.units = {ids[0]};
+    alone.point = {-10 * kCommandUnitsPerMetre, 0, 0};
+    OrderSystem::Update(registry, {alone}, orders);
+    step(registry, store, world);
+    CHECK(store.GroupOf(ids[0]) == 0 && store.Find(group)->members.size() == 5);
+}
+
 } // namespace
 
 static void runTests() {
@@ -737,6 +894,10 @@ static void runTests() {
     testAGoalNothingReachesIsStuck();
     testRetargetKeepsTheStuckWindow();
     testWalkableIsTheUnitsWalk();
+    testABrokenFormationLeavesItsMembersAlone();
+    testAUnitOrderedElsewhereLeaves();
+    testStopHoldsWhereTheLeaderIs();
+    testAGamesCommandMakesAFormation();
 }
 
 TEST_MAIN("test_formations", 1)

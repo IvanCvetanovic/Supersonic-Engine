@@ -351,18 +351,24 @@ glm::vec2 moveLeader(Formation& formation, const NavAgentWorld& world, const Pac
     return way.direction * (travel / dt);
 }
 
-// Sends a member to `target`: nothing when it has it already and is on its way or there.
+// Sends a member to `target`: nothing when it has it already and is on its way or there. A member that has come to rest further from it than its
+// arrive radius (it went past a slot that stopped at once, or was pushed) is sent back, unless another member shares the place (they arrive as a crowd
+// round it).
 bool command(entt::registry& registry, entt::entity entity, FormationMember& member, const NavAgentWorld& world, const glm::vec2& slot,
-             const glm::vec2& target, const NavCostMap* walls, const FormationSettings& settings, bool leaderThere) {
+             const glm::vec2& target, bool shared, const NavCostMap* walls, const FormationSettings& settings, bool leaderThere) {
     const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
     const NavAgentComponent::State& state = agent.state;
     const glm::vec3 to = inWorld(world.bounds, target);
-    const bool gaveUp = state.status == NavAgentComponent::Status::Stuck;
-    if (member.issued && state.target == to && (!gaveUp || leaderThere)) return false;
-
     const glm::vec2 from = planar(world.bounds.plane, registry.get<TransformComponent>(entity).position);
+    const bool gaveUp = state.status == NavAgentComponent::Status::Stuck;
+    const bool astray = !shared && state.status == NavAgentComponent::Status::Arrived && state.velocity == glm::vec2(0.0f) &&
+                        lengthOf(from - target) > std::max(agent.arriveRadius, 1.0e-4f) + 1.0e-3f;
+    if (member.issued && state.target == to && (!gaveUp || leaderThere) && !astray) return false;
+
     if (walls == nullptr || NavAgentSystem::Walkable(world.bounds, *walls, from, target)) {
-        NavAgentSystem::Retarget(registry, entity, to);
+        // A unit at rest is Arrived: a new order, not a moved one.
+        if (astray) NavAgentSystem::MoveTo(registry, entity, to);
+        else NavAgentSystem::Retarget(registry, entity, to);
     } else {
         // Round something: a path to the slot, searched again only when the slot has gone some way from its end, or the unit has given up.
         const bool onPath = member.issued && state.goal == NavAgentComponent::Goal::Path && state.status == NavAgentComponent::Status::Moving;
@@ -388,28 +394,52 @@ void follow(entt::registry& registry, Formation& formation, const std::vector<en
     const std::vector<FormationSlot> slots = FormationSlots(formation.shape, static_cast<uint32_t>(formation.members.size()));
     if (slots.size() != formation.members.size()) return;
     const float speed = lengthOf(velocity);
-    bool sent = false;
-    bool settled = true;
+    struct Aim {
+        glm::vec2 slot{0.0f};
+        glm::vec2 target{0.0f};
+        bool open{false};
+    };
+    std::vector<Aim> aims(formation.members.size());
     for (size_t i = 0; i < formation.members.size(); ++i) {
-        FormationMember& member = formation.members[i];
-        const entt::entity entity = entities[i];
-        const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
+        const NavAgentComponent& agent = registry.get<NavAgentComponent>(entities[i]);
         const NavCostMap* walls = wallsFor(world, agent.sizeClass);
-        glm::vec2 slot = FormationSlotPosition(world.bounds.plane, formation.leader, formation.heading, slots[member.slot].offset);
-        if (walls != nullptr && !openPlace(world.bounds, *walls, slot)) continue;
-        glm::vec2 target = slot;
+        Aim& out = aims[i];
+        out.slot = FormationSlotPosition(world.bounds.plane, formation.leader, formation.heading, slots[formation.members[i].slot].offset);
+        out.open = walls == nullptr || openPlace(world.bounds, *walls, out.slot);
+        if (!out.open) continue;
+        out.target = out.slot;
         if (speed > 0.0f) {
             const float acceleration = std::isfinite(agent.maxAcceleration) && agent.maxAcceleration > 0.0f ? agent.maxAcceleration : 0.0f;
             const float lead = (acceleration > 0.0f ? speed * speed / (2.0f * acceleration) : 0.0f) + 0.5f * speed * dt;
-            const glm::vec2 aim = slot + velocity * (lead / speed);
+            const glm::vec2 ahead = out.slot + velocity * (lead / speed);
             NavCell cell{};
-            if (walls == nullptr || (cellOf(world.bounds, *walls, aim, cell) && !walls->Blocked(cell.x, cell.y))) target = aim;
+            if (walls == nullptr || (cellOf(world.bounds, *walls, ahead, cell) && !walls->Blocked(cell.x, cell.y))) out.target = ahead;
         }
+    }
+    bool sent = false;
+    bool settled = true;
+    for (size_t i = 0; i < formation.members.size(); ++i) {
+        if (!aims[i].open) continue;
+        const entt::entity entity = entities[i];
+        const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
+        bool shared = false;
+        for (size_t j = 0; j < aims.size() && !shared; ++j) shared = j != i && aims[j].open && aims[j].target == aims[i].target;
         const NavAgentComponent::Status status = agent.state.status;
-        if (command(registry, entity, member, world, slot, target, walls, settings, formation.leaderThere)) sent = true;
+        if (command(registry, entity, formation.members[i], world, aims[i].slot, aims[i].target, shared, wallsFor(world, agent.sizeClass), settings,
+                    formation.leaderThere)) {
+            sent = true;
+        }
         if (status != NavAgentComponent::Status::Arrived && status != NavAgentComponent::Status::Stuck) settled = false;
     }
     if (formation.status == FormationStatus::Moving && formation.leaderThere && !sent && settled) formation.status = FormationStatus::Arrived;
+}
+
+// Whether somebody else has ordered or stopped the member since the formation last did: the formation lets it go, as it does not fight the game. A
+// broken formation does not ask: its members are the game's until Reform.
+bool orderedElsewhere(const entt::registry& registry, entt::entity entity, const Formation& formation, const FormationMember& member) {
+    if (formation.status == FormationStatus::Broken || !member.issued) return false;
+    const NavAgentComponent::State& state = registry.get<NavAgentComponent>(entity).state;
+    return state.goal != member.issuedGoal || state.target != member.issuedTarget;
 }
 
 // Which member takes which slot. `positions[i]` is member i's place in the plane, members in ascending unit id.
@@ -634,7 +664,7 @@ void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world
         std::vector<FormationMember> members;
         for (const FormationMember& member : formation.members) {
             const entt::entity entity = EntityIds::Find(registry, member.unit);
-            if (entity == entt::null || !canBeMember(registry, entity)) {
+            if (entity == entt::null || !canBeMember(registry, entity) || orderedElsewhere(registry, entity, formation, member)) {
                 formation.reassign = true;
                 continue;
             }
