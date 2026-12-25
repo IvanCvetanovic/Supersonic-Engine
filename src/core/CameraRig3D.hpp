@@ -127,6 +127,10 @@ struct RiggedCameraComponent {
     // The angles are HP10's (a first-person rig writes only where the eye is): the drawn picture takes the newest angles and not a blend of two ticks, so that looking
     // is as immediate as without smoothing.
     bool aimAngles{false};
+    // What the rig last wrote to the camera. While the camera still has it, a scene written from the registry keeps the authored lens above and not the driven one, so that a
+    // saved and loaded camera is not zoomed again by the rig that takes it over.
+    float drivenFov{45.0f};
+    float drivenOrthoHeight{10.0f};
 };
 
 // ---- Pure functions, the same bits on every platform (no libm trigonometry) --------------------------------------------

@@ -386,7 +386,10 @@ void write(entt::registry& registry, entt::entity cameraEntity, entt::entity tar
         camera.pitch = pose.pitch;
         CameraRig3D::SetBasis(camera);
     }
-    registry.get<RiggedCameraComponent>(cameraEntity).aimAngles = aimAngles;
+    RiggedCameraComponent& rigged = registry.get<RiggedCameraComponent>(cameraEntity);
+    rigged.aimAngles = aimAngles;
+    rigged.drivenFov = pose.fov;
+    rigged.drivenOrthoHeight = pose.orthoHeight;
 
     // A root camera's transform says where the camera is, for whatever hangs off it or reads it (as S16's does), unless the target hangs off it: that would move what it looks at.
     if (auto* transform = registry.try_get<TransformComponent>(cameraEntity)) {

@@ -1566,6 +1566,106 @@ void testASaveMidBlendGoesOn() {
     fs::remove_all(folder, ec);
 }
 
+// ---- the authored lens of a driven camera is not rewritten by a save --------------------------------------------------------------
+
+// What a scene written now holds, loaded into a fresh world.
+void reload(const entt::registry& from, entt::registry& into) {
+    const std::string text = SceneSerializer::SerializeSnapshot(const_cast<entt::registry&>(from));
+    EntityIds::Attach(into);
+    const SerializationResult loaded = SceneSerializer::DeserializeFromString(into, text);
+    CHECK_MSG(loaded.ok, loaded.message);
+}
+
+void testAGameplaySaveKeepsTheAuthoredLens() {
+    // An orthographic zoom does not compound over save and load.
+    World w;
+    w.cam().projection = CameraComponent::Projection::Orthographic;
+    w.cam().orthoHeight = 10.0f;
+    const entt::entity rig = w.rig("Rig");
+    w.get(rig).mode = CameraRigMode::Orbit;
+    w.tick();
+    Input::TickInput wheel = axes(0.0f, 0.0f);
+    wheel.scroll = 4.0f;
+    tickWith(w, wheel);
+    CHECK_MSG(std::fabs(w.cam().orthoHeight - 5.0f) < 1e-4f, "CONTROL: zoomed in to half");
+    entt::registry back;
+    reload(w.registry, back);
+    const entt::entity camera = byTag(back, "Camera");
+    CHECK_MSG(back.get<CameraComponent>(camera).orthoHeight == 10.0f, std::to_string(back.get<CameraComponent>(camera).orthoHeight));
+    restProcess();
+    InterpolationSystem::BeginTick(back);
+    CameraRig3DSystem::Update(back, kTick);
+    InterpolationSystem::EndTick(back);
+    CHECK_MSG(back.get<CameraComponent>(camera).orthoHeight == 10.0f, "the first tick after the load does not zoom the zoom");
+
+    // A rig's field of view is not made the camera's own.
+    World v;
+    const entt::entity lens = v.rig("Rig");
+    v.get(lens).fov = 30.0f;
+    v.tick();
+    CHECK(v.cam().fov == 30.0f);
+    entt::registry again;
+    reload(v.registry, again);
+    CHECK_MSG(again.get<CameraComponent>(byTag(again, "Camera")).fov == 55.0f, std::to_string(again.get<CameraComponent>(byTag(again, "Camera")).fov));
+
+    // A lens the game set itself, on a camera no rig writes, is the game's and is saved.
+    World u;
+    const entt::entity gone = u.rig("Rig");
+    u.get(gone).fov = 30.0f;
+    u.tick();
+    Activation::SetActive(u.registry, gone, false);
+    u.tick();
+    u.cam().fov = 70.0f;
+    entt::registry third;
+    reload(u.registry, third);
+    CHECK_MSG(third.get<CameraComponent>(byTag(third, "Camera")).fov == 70.0f, "CONTROL: a value written after the rig is kept");
+}
+
+void testARuntimeSaveKeepsTheLensTheCameraHad() {
+    const fs::path folder = scratch("lens");
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "lens";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(kDemo));
+        entt::registry& registry = host.Registry();
+        registry.get<CameraRig3DComponent>(byTag(registry, "FollowRig")).fov = 30.0f;
+        host.RunFrames(5);
+        // Every rig switched off: nothing writes the camera any more, so what it has is what a restore has to put back.
+        for (const char* tag : {"FollowRig", "RailRig", "OrbitRig"}) Activation::SetActive(registry, byTag(registry, tag), false);
+        host.RunFrames(2);
+        const entt::entity camera = byTag(registry, "Main Camera");
+        CHECK_MSG(registry.get<CameraComponent>(camera).fov == 30.0f, "CONTROL: the camera holds the rig's field of view");
+        registry.remove<InterpolatedCameraComponent>(camera);   // so that only the checkpoint's own record can put it back
+        const sg::WriteResult written = sg::Write(folder, "lens", registry, write);
+        CHECK_MSG(written.ok, written.error);
+    }
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(kDemo));
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "lens", read);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        const entt::entity camera = byTag(host.Registry(), "Main Camera");
+        CHECK_MSG(host.Registry().get<CameraComponent>(camera).fov == 30.0f, std::to_string(host.Registry().get<CameraComponent>(camera).fov));
+        const auto* lens = host.Registry().try_get<RiggedCameraComponent>(camera);
+        CHECK(lens != nullptr && lens->fov != 30.0f);
+        // And a later plain save still writes the camera's own.
+        entt::registry later;
+        reload(host.Registry(), later);
+        CHECK(lens != nullptr && later.get<CameraComponent>(byTag(later, "Main Camera")).fov == lens->fov);
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1603,6 +1703,8 @@ void runTests() {
     testTheDemoSceneRuns();
     testAReplayIsHeldToTheRigs();
     testASaveMidBlendGoesOn();
+    testAGameplaySaveKeepsTheAuthoredLens();
+    testARuntimeSaveKeepsTheLensTheCameraHad();
 }
 
 }   // namespace

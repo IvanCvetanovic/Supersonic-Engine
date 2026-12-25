@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "core/CameraRigCodec.hpp"
+#include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DCodec.hpp"
 #include "core/SplineCodec.hpp"
 #include "core/Components.hpp"
@@ -386,8 +387,12 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << (camera->projection == CameraComponent::Projection::Orthographic
                     ? "true" : "false")
             << ",\n";
-        out << indent << "  \"OrthoHeight\": " << camera->orthoHeight << ",\n";
-        out << indent << "  \"FOV\": " << camera->fov << ",\n";
+        // A camera a 3D rig drives (HU18) is written with its authored lens while it still has what the rig wrote: the driven one is not the camera's own.
+        const auto* rigged = registry.try_get<RiggedCameraComponent>(entity);
+        const float orthoHeight = rigged != nullptr && camera->orthoHeight == rigged->drivenOrthoHeight ? rigged->orthoHeight : camera->orthoHeight;
+        const float fov = rigged != nullptr && camera->fov == rigged->drivenFov ? rigged->fov : camera->fov;
+        out << indent << "  \"OrthoHeight\": " << orthoHeight << ",\n";
+        out << indent << "  \"FOV\": " << fov << ",\n";
         out << indent << "  \"NearPlane\": " << camera->nearPlane << ",\n";
         out << indent << "  \"FarPlane\": " << camera->farPlane << ",\n";
         out << indent << "  \"Position\": "; writeVec3(out, camera->position); out << ",\n";

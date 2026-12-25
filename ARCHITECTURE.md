@@ -1600,7 +1600,7 @@ camera (its shake ends and a pointer it confined is given back); a winner that c
 target and camera subtrees, triggers, layers outside `collisionMask` and a shape the sphere starts inside and is leaving are passed through.
 
 **The camera is the tick's.** A rig writes position, yaw, pitch, the basis and (when it says) the lens, marks the camera `RiggedCameraComponent` and gives it an `InterpolatedCameraComponent`, so the drawn
-picture is between two ticks while a layer reading the camera at the start of a tick reads what the rig wrote. **A rigged camera's basis is built with DetMath and an unrigged one's with libm, unchanged**:
+picture is between two ticks while a layer reading the camera at the start of a tick reads what the rig wrote. A scene written from the registry (a Gameplay save, the editor) keeps the camera's AUTHORED `FOV` and `OrthoHeight` while the camera still has what the rig wrote (`drivenFov`, `drivenOrthoHeight`), so a saved orthographic zoom is not zoomed again; a Runtime checkpoint keeps the authored lens, the driven one and what the camera had. **A rigged camera's basis is built with DetMath and an unrigged one's with libm, unchanged**:
 `InterpolationSystem` asks which, so a game that has no rig aims through the same bits as before (`test_camerarig3d` holds that at an angle where the two differ). The rig's runtime state and the camera's
 lens are in `StateHash` and a Runtime checkpoint, never in a scene. **Shake** (`CameraRig3DSystem::AddTrauma`) is presentation: `CameraPresentation` offsets the drawn camera as it does for S16's, `PickingCamera`
 leaves it out unless `shakeAffectsPicking`.

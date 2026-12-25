@@ -342,6 +342,13 @@ struct Rig {
     float trauma{0.0f};
 };
 
+// A camera a 3D rig drives (HU18): its component, and the lens the camera itself had.
+struct Lens {
+    RiggedCameraComponent component;
+    float fov{45.0f};
+    float orthoHeight{10.0f};
+};
+
 struct Script {
     float elapsed{0.0f};
     float clockOrigin{0.0f};
@@ -375,7 +382,7 @@ struct Block {
     Records<Recoil> recoils;
     Records<Rig> rigs;
     Records<CameraRigState> rigs3d;
-    Records<RiggedCameraComponent> riggedCameras;
+    Records<Lens> riggedCameras;
     Records<Script> scripts;
     Records<Joint> joints;
     Records<InterpolatedTransformComponent> interpolated;
@@ -570,7 +577,12 @@ bool finiteWorld(const entt::registry& registry, std::string& why) {
         }
     }
     for (auto [entity, camera] : registry.view<const RiggedCameraComponent>().each()) {
-        if (!std::isfinite(camera.fov) || !std::isfinite(camera.orthoHeight)) return bad(entity, "the rigged camera");
+        if (!std::isfinite(camera.fov) || !std::isfinite(camera.orthoHeight) || !std::isfinite(camera.drivenFov) || !std::isfinite(camera.drivenOrthoHeight)) {
+            return bad(entity, "the rigged camera");
+        }
+        if (const auto* component = registry.try_get<CameraComponent>(entity); component != nullptr && (!std::isfinite(component->fov) || !std::isfinite(component->orthoHeight))) {
+            return bad(entity, "the rigged camera");
+        }
     }
     for (auto [entity, script] : registry.view<const ScriptComponent>().each()) {
         for (const auto& [name, value] : script.parameters) {
@@ -790,6 +802,12 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.f(camera.fov);
             out.f(camera.orthoHeight);
             out.boolean(camera.aimAngles);
+            out.f(camera.drivenFov);
+            out.f(camera.drivenOrthoHeight);
+            // What the camera itself has now: the scene text writes the authored lens (ComponentCodec), and a released rig no longer writes the driven one.
+            const auto* component = registry.try_get<CameraComponent>(e);
+            out.f(component != nullptr ? component->fov : camera.fov);
+            out.f(component != nullptr ? component->orthoHeight : camera.orthoHeight);
             out.close();
         }
         out.end();
@@ -1308,11 +1326,15 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
            (!block.Has("RiggedCameras") ||
             each("RiggedCameras",
                  [&](In& in, entt::entity e) {
-                     RiggedCameraComponent c;
-                     c.fov = in.f();
-                     c.orthoHeight = in.f();
-                     c.aimAngles = in.boolean();
-                     out.riggedCameras.emplace_back(e, c);
+                     Lens lens;
+                     lens.component.fov = in.f();
+                     lens.component.orthoHeight = in.f();
+                     lens.component.aimAngles = in.boolean();
+                     lens.component.drivenFov = in.f();
+                     lens.component.drivenOrthoHeight = in.f();
+                     lens.fov = in.f();
+                     lens.orthoHeight = in.f();
+                     out.riggedCameras.emplace_back(e, lens);
                  })) &&
            each("Scripts",
                 [&](In& in, entt::entity e) {
@@ -1751,8 +1773,12 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
     for (const auto& [e, s] : block.rigs3d) {
         if (auto* rig = registry.try_get<CameraRig3DComponent>(e)) rig->state = s;
     }
-    for (const auto& [e, c] : block.riggedCameras) {
-        if (registry.all_of<CameraComponent>(e)) registry.emplace_or_replace<RiggedCameraComponent>(e, c);
+    for (const auto& [e, lens] : block.riggedCameras) {
+        if (auto* camera = registry.try_get<CameraComponent>(e)) {
+            registry.emplace_or_replace<RiggedCameraComponent>(e, lens.component);
+            camera->fov = lens.fov;
+            camera->orthoHeight = lens.orthoHeight;
+        }
     }
     // A camera a 3D rig drives (HU18): the codec rebuilt its basis with libm, the rig built it with DetMath. After the aim's, which builds the same from the same angles.
     CameraRig3DSystem::RestoreCameras(registry);
