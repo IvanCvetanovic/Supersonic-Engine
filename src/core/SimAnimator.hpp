@@ -8,6 +8,8 @@
 //     start phase, the finish), with the time a COUNT: `anchor + ticks * tick * speed`, wrapped or clamped, so a value does not drift
 //     with the length of a run;
 //   * its pose is computed with AnimationSystem::SamplePoseDet (no libm), which the picture uses too;
+//   * its joints can be asked for on the tick (JointModelMatrices, JointWorld), posing only those and their parents;
+//   * it is drawn between the last two ticks (RenderAt), as interpolated transforms are;
 //   * a headless host loads its rig and runs it.
 //
 // The rig comes from an AnimationLibrary a host publishes in the registry's context as `AnimationLibrary*` (SupersonicApp and
@@ -17,10 +19,17 @@
 
 #include <entt/entt.hpp>
 
+#include <glm/glm.hpp>
+
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace Supersonic {
+
+struct AnimatorComponent;
 
 // The tick clock of one simulated animator. Made and removed by SimAnimationSystem::Tick (and restored from a Runtime checkpoint);
 // never authored, never in a scene file.
@@ -57,6 +66,27 @@ public:
 
     // A tick the world does not advance (a world hold): nothing moves, and the picture is not drawn between two different ticks.
     static void Hold(entt::registry& registry);
+
+    // The clocks the picture is drawn at: `alpha` of the way from the previous tick to the last one (SimulationClock::alpha). The
+    // animator's own values when the last tick did not move them, when something wrote to them since, and at alpha 1 and above.
+    struct RenderClock {
+        float time{0.0f};
+        float fromTime{0.0f};
+        float remaining{0.0f};
+    };
+    static RenderClock RenderAt(const AnimatorComponent& animator, const SimAnimatorComponent* state, float duration, float fromDuration,
+                                float alpha);
+
+    // The model matrices (the joint's place in the mesh's space) of `count` joints of a simulated animator, as of its last tick,
+    // sampling only them and their parents. Simulation-safe: the same bits on every machine and in a headless run, so a tick may
+    // act on the answer. JointOverrideComponent is presentation and is not applied. Answers `count`, or 0 (writing nothing) when
+    // the entity has no simulated animator or rig, or a joint index is past it.
+    static std::size_t JointModelMatrices(entt::registry& registry, entt::entity entity, const std::uint32_t* joints, std::size_t count,
+                                          glm::mat4* out);
+
+    // The world matrix of the joint of that name (the first of the name, as SocketSystem::FindJoint), from the entity's transform as
+    // the tick has it. Nothing where JointModelMatrices answers 0 or the rig has no such joint.
+    static std::optional<glm::mat4> JointWorld(entt::registry& registry, entt::entity entity, const std::string& joint);
 };
 
 } // namespace Supersonic

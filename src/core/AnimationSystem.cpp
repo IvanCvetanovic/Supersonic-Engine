@@ -3,6 +3,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
 #include "core/SimAnimator.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Log.hpp"
 #include "core/SocketSystem.hpp"
@@ -636,6 +637,10 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
     const bool anyInactive = Activation::Any(registry);
 
+    // Where between the last two ticks the frame is, for the animators on the tick (HP5); 1 (the last tick) without a clock.
+    const SimulationClock* const clock = registry.ctx().find<SimulationClock>();
+    const float alpha = clock != nullptr ? clock->alpha : 1.0f;
+
     // Entries for entities that are gone, or no longer turned, are forgotten (a context lookup when no override was ever met).
     if (OverrideState* state = registry.ctx().find<OverrideState>()) {
         std::erase_if(state->slots, [&](const auto& entry) {
@@ -653,10 +658,10 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         if (!skeleton || skeleton->empty()) continue;
 
         // A simulated animator (HP5) is drawn as the simulation has it: the clip its tick is playing (not one asked for since),
-        // sampled with the deterministic sampler.
+        // sampled with the deterministic sampler, between the last two ticks.
         const bool onTick = animator.simulated;
-        const bool ticked = onTick && registry.all_of<SimAnimatorComponent>(entity);
-        const std::string& shown = ticked ? animator.activeClip : animator.clipName;
+        const SimAnimatorComponent* tickState = onTick ? registry.try_get<SimAnimatorComponent>(entity) : nullptr;
+        const std::string& shown = tickState != nullptr ? animator.activeClip : animator.clipName;
 
         const AnimationClip* clip = library.FindClip(skin.skeletonID, shown);
         if (!clip) {
@@ -680,19 +685,25 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         }
         animator.warnedMissing = false;
 
-        if (onTick) SamplePoseDet(*skeleton, *clip, animator.time, pose);
-        else SamplePose(*skeleton, *clip, animator.time, pose);
+        SimAnimationSystem::RenderClock at{animator.time, animator.blendFromTime, animator.blendRemaining};
+        if (tickState != nullptr) {
+            const AnimationClip* fading = animator.blendFromClip.empty() ? nullptr : library.FindClip(skin.skeletonID, animator.blendFromClip);
+            at = SimAnimationSystem::RenderAt(animator, tickState, clip->duration, fading != nullptr ? fading->duration : 0.0f, alpha);
+        }
 
-        if (animator.blendRemaining > 0.0f && animator.blendTotal > 0.0f) {
+        if (onTick) SamplePoseDet(*skeleton, *clip, at.time, pose);
+        else SamplePose(*skeleton, *clip, at.time, pose);
+
+        if (at.remaining > 0.0f && animator.blendTotal > 0.0f) {
             if (const AnimationClip* previous =
                     library.FindClip(skin.skeletonID, animator.blendFromClip)) {
-                if (onTick) SamplePoseDet(*skeleton, *previous, animator.blendFromTime, previousPose);
-                else SamplePose(*skeleton, *previous, animator.blendFromTime, previousPose);
+                if (onTick) SamplePoseDet(*skeleton, *previous, at.fromTime, previousPose);
+                else SamplePose(*skeleton, *previous, at.fromTime, previousPose);
 
                 // Weight runs 0 to 1 as the remaining time runs down, so the
                 // incoming clip arrives at full strength exactly when the
                 // transition ends.
-                const float weight = 1.0f - (animator.blendRemaining / animator.blendTotal);
+                const float weight = 1.0f - (at.remaining / animator.blendTotal);
                 if (onTick) BlendPosesDet(previousPose, pose, weight, blended);
                 else BlendPoses(previousPose, pose, weight, blended);
                 pose.swap(blended);

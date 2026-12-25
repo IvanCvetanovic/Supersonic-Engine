@@ -19,6 +19,8 @@
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/TransformSystem.hpp"
 #include "core/Skeleton.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -617,6 +619,111 @@ void testARuntimeSlotCarriesTheTickClockMidFade() {
     }
 }
 
+// ---- the query and the picture ------------------------------------------------------------------------------------------------
+
+// Six joints up, each with its own turn over one second, and a second clip to fade into.
+void insertTwisting(AnimationLibrary& library) {
+    std::vector<AnimChannel> channels;
+    for (int joint = 1; joint < 6; ++joint) {
+        channels.push_back(channel(joint, AnimPath::Rotation, AnimInterpolation::Linear, {0.0f, 0.5f, 1.0f},
+                                   {stored(aboutZ(0.0f)), stored(aboutZ(15.0f * static_cast<float>(joint))), stored(aboutZ(0.0f))}));
+    }
+    const AnimationClip other = clipOf("Turn z", 1.0f, {channel(2, AnimPath::Rotation, AnimInterpolation::Linear, {0.0f, 1.0f},
+                                                               {stored(aboutZ(0.0f)), stored(aboutZ(45.0f))})});
+    library.Insert("twisting", chain(6), {clipOf("Turn", 1.0f, channels), other});
+}
+
+std::vector<glm::mat4> drawn(World& world, entt::entity entity) {
+    AnimationSystem::EvaluatePoses(world.registry, *world.library);
+    return world.registry.get<SkinnedMeshComponent>(entity).jointMatrices;
+}
+
+bool sameMatrix(const glm::mat4& a, const glm::mat4& b) { return bitsEqual(&a, &b, sizeof(glm::mat4)); }
+
+void testTheQueryPosesTheAskedJointsAsThePictureDoes() {
+    World world;
+    insertTwisting(*world.library);
+    const auto entity = world.walker("twisting", "Turn", true);
+    world.registry.get<TransformComponent>(entity).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    AnimationSystem::SyncSkeletons(world.registry, *world.library);
+    for (int i = 0; i < 7; ++i) SimAnimationSystem::Tick(world.registry, kDt);
+
+    const Skeleton& skeleton = *world.library->GetSkeleton(world.registry.get<SkinnedMeshComponent>(entity).skeletonID);
+    const std::uint32_t joints[] = {4, 2};
+    for (const bool fading : {false, true}) {
+        if (fading) {
+            world.registry.get<AnimatorComponent>(entity).clipName = "Turn z";
+            for (int i = 0; i < 4; ++i) SimAnimationSystem::Tick(world.registry, kDt);
+            CHECK(world.registry.get<AnimatorComponent>(entity).blendRemaining > 0.0f);
+        }
+        const std::vector<glm::mat4> palette = drawn(world, entity);   // no clock: alpha 1
+        glm::mat4 model[2] = {glm::mat4(0.0f), glm::mat4(0.0f)};
+        CHECK_EQ(SimAnimationSystem::JointModelMatrices(world.registry, entity, joints, 2, model), std::size_t{2});
+        CHECK_MSG(sameMatrix(model[0] * skeleton.joints[4].inverseBind, palette[4]), fading ? "joint 4 mid fade" : "joint 4");
+        CHECK_MSG(sameMatrix(model[1] * skeleton.joints[2].inverseBind, palette[2]), fading ? "joint 2 mid fade" : "joint 2");
+        const std::optional<glm::mat4> world4 = SimAnimationSystem::JointWorld(world.registry, entity, "j4");
+        CHECK(world4.has_value());
+        if (world4) CHECK(sameMatrix(*world4, TransformSystem::CurrentWorldMatrix(world.registry, entity) * model[0]));
+        // And a tick later the answer is another one, so the equalities above can fail.
+        SimAnimationSystem::Tick(world.registry, kDt);
+        glm::mat4 after(0.0f);
+        SimAnimationSystem::JointModelMatrices(world.registry, entity, joints, 1, &after);
+        CHECK(!sameMatrix(after, model[0]));
+    }
+
+    // Refusals write nothing.
+    glm::mat4 untouched(7.0f);
+    const std::uint32_t past[] = {1, 6};
+    glm::mat4 two[2] = {untouched, untouched};
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(world.registry, entity, past, 2, two), std::size_t{0});
+    CHECK(sameMatrix(two[0], untouched) && sameMatrix(two[1], untouched));
+    CHECK(!SimAnimationSystem::JointWorld(world.registry, entity, "nope").has_value());
+    const auto frameClocked = world.walker("twisting", "Turn", false);
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(world.registry, frameClocked, joints, 1, two), std::size_t{0});
+    CHECK(!SimAnimationSystem::JointWorld(world.registry, frameClocked, "j4").has_value());
+
+    // A clip the rig does not have: the bind pose.
+    const auto lost = world.walker("twisting", "Nothing", true);
+    glm::mat4 bind(0.0f);
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(world.registry, lost, joints, 1, &bind), std::size_t{1});
+    CHECK(sameMatrix(bind, glm::inverse(skeleton.joints[4].inverseBind)));
+}
+
+void testThePictureIsDrawnBetweenTheLastTwoTicks() {
+    World world;
+    insertTwisting(*world.library);
+    const auto entity = world.walker("twisting", "Turn", true);
+    AnimationSystem::SyncSkeletons(world.registry, *world.library);
+    SimulationClock& clock = world.registry.ctx().emplace<SimulationClock>();
+    for (int i = 0; i < 9; ++i) SimAnimationSystem::Tick(world.registry, kDt);
+    clock.alpha = 1.0f;
+    const std::vector<glm::mat4> ninth = drawn(world, entity);
+    SimAnimationSystem::Tick(world.registry, kDt);
+    const std::vector<glm::mat4> tenth = drawn(world, entity);
+    CHECK_MSG(largestDifference(ninth, tenth) > 1e-3, "the two ticks differ, so what follows can fail");
+    clock.alpha = 0.0f;
+    CHECK_MSG(largestDifference(drawn(world, entity), ninth) < 1e-6, "alpha 0 is the previous tick");
+    clock.alpha = 0.5f;
+    const std::vector<glm::mat4> half = drawn(world, entity);
+    CHECK(largestDifference(half, ninth) > 1e-4 && largestDifference(half, tenth) > 1e-4);
+    const auto& animator = world.registry.get<AnimatorComponent>(entity);
+    const auto* state = world.registry.try_get<SimAnimatorComponent>(entity);
+    CHECK(state != nullptr);
+    const SimAnimationSystem::RenderClock at = SimAnimationSystem::RenderAt(animator, state, 1.0f, 0.0f, 0.5f);
+    CHECK_MSG(std::abs(at.time - 9.5f * kDt) < 1e-6f, "got " + std::to_string(at.time));
+
+    // A held world is drawn where it is, whatever the alpha.
+    SimAnimationSystem::Hold(world.registry);
+    CHECK(largestDifference(drawn(world, entity), tenth) == 0.0);
+
+    // A scrub since the last tick is drawn as written.
+    SimAnimationSystem::Tick(world.registry, kDt);
+    world.registry.get<AnimatorComponent>(entity).time = 0.75f;
+    const SimAnimationSystem::RenderClock scrubbed = SimAnimationSystem::RenderAt(
+        world.registry.get<AnimatorComponent>(entity), world.registry.try_get<SimAnimatorComponent>(entity), 1.0f, 0.0f, 0.0f);
+    CHECK_EQ(scrubbed.time, 0.75f);
+}
+
 void runTests() {
     testLinearRotationIsANormalisedLerp();
     testNlerpTakesTheShortWayRound();
@@ -631,6 +738,8 @@ void runTests() {
     testTheFramePathLeavesASimulatedAnimatorAloneAndListsItsEvents();
     testAHeadlessHostLoadsTheRigAndTicksIt();
     testARuntimeSlotCarriesTheTickClockMidFade();
+    testTheQueryPosesTheAskedJointsAsThePictureDoes();
+    testThePictureIsDrawnBetweenTheLastTwoTicks();
 }
 
 } // namespace

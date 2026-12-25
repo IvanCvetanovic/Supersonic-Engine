@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A tick can ask where a simulated animator's joint is, and it is drawn between ticks (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new functions of `SimAnimationSystem`: `JointModelMatrices`, `JointWorld`, `RenderAt`); Behaviour only for an animator marked `simulated`
+Changed:    `SimAnimationSystem::JointModelMatrices` and `JointWorld` pose only the asked joints (and their parents) of a simulated animator as of its last tick, with `SamplePoseDet`: the same answer on every machine and headless, so a tick may act on it (`SocketSystem::JointWorld` stays the picture's). `AnimationSystem::EvaluatePoses` draws a simulated animator `SimulationClock::alpha` of the way between the last two ticks, as interpolated transforms are drawn; a paused, held or scrubbed one is drawn where it is.
+Affects:    No game.
+To do:      Nothing.
+Fallout:    none. No picture of a world without a simulated animator moves.
+Migrator:   none.
+Switch:     none (the flag).
+Verified:   `test_simanimation`, `test_skeletal`, `test_blending`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### A simulated animator runs on the tick, is saved, and is loaded headless (HP5)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for an animator marked `simulated`), Compile (new header), Data (a Runtime checkpoint of a world with one has a new list)
 Changed:    New `core/SimAnimator.hpp` (`SimAnimatorComponent`, `SimAnimationSystem::Tick`/`Hold`). An animator marked `"Simulated": true` is moved in the tick's `sprites` step, by the rules of the frame path (a clip change and its cross-fade, the start phase, the finish), with its clock worked out from a count of ticks instead of summed; the frame's `AnimationSystem::Advance` leaves it alone and lists the events its ticks crossed; it is posed with `SamplePoseDet`. Both hosts publish `AnimationLibrary*` in the registry's context (`SimulationHost` had no animation library before), so a headless run loads the rig and runs it. A Runtime checkpoint carries it in an optional list `SimAnimators`, written only when there is one; an older engine reads such a slot and drops the list. `AnimationSystem::BeginTransition` is new (the frame path's rule, shared).
