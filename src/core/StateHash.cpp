@@ -13,6 +13,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/NavAgentSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SimAnimator.hpp"
@@ -119,6 +120,7 @@ constexpr uint64_t kPlayerAimDomain = 0x504c415941494d21ull;    // "PLAYAIM!": a
 constexpr uint64_t kRecoilDomain = 0x5245434f494c2121ull;       // "RECOIL!!": its recoil offset (HP10)
 constexpr uint64_t kMeshColliderDomain = 0x4d455348434f4c4cull; // "MESHCOLL": the triangles a mesh collider is built from (HP11)
 constexpr uint64_t kSimAnimatorDomain = 0x53494d414e494d21ull;   // "SIMANIM!": an animator that runs on the tick (HP5)
+constexpr uint64_t kNavAgentDomain = 0x4e41564147454e54ull;      // "NAVAGENT": a movement agent's running state (HS5)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -489,6 +491,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<MeshColliderComponent> meshColliders{registry};
     const Column<AnimatorComponent> animators{registry};
     const Column<SimAnimatorComponent> simAnimators{registry};
+    const Column<NavAgentComponent> agents{registry};
     const Column<MeshComponent> meshes{registry};
     const Column<IdComponent> identities{registry};
 
@@ -878,6 +881,31 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 if (mesh != nullptr && library != nullptr && *library != nullptr) digest = (*library)->DigestOf((*library)->Acquire(mesh->filePath));
                 chain.u64("SimAnimator.rigDigest", digest);
             }
+        }
+
+        // A MOVEMENT AGENT'S RUNNING STATE (HS5, core/NavAgentSystem.hpp), only for an entity that has the component: its orders, velocity, heading, path cursor and stuck window, which
+        // a tick writes and a later tick reads. What is authored (radius, speeds, flags) is not: its effect shows in the transforms. A scene with none contributes nothing, so no
+        // pinned value moves.
+        if (const auto* agent = agents.of(entity)) {
+            const NavAgentComponent::State& s = agent->state;
+            chain.marker("NavAgent", kNavAgentDomain);
+            chain.vec2("NavAgent.velocity", s.velocity);
+            chain.vec2("NavAgent.heading", s.heading);
+            chain.u8("NavAgent.goal", static_cast<unsigned char>(s.goal));
+            chain.u8("NavAgent.status", static_cast<unsigned char>(s.status));
+            chain.vec3("NavAgent.target", s.target);
+            chain.u64("NavAgent.pathCount", s.path.size());
+            for (size_t i = 0; i < s.path.size(); ++i) {
+                const auto waypoint = [&](const char* axis) { return "NavAgent.path[" + std::to_string(i) + "]." + axis; };
+                chain.f32([&] { return waypoint("x"); }, s.path[i].x);
+                chain.f32([&] { return waypoint("y"); }, s.path[i].y);
+                chain.f32([&] { return waypoint("z"); }, s.path[i].z);
+            }
+            chain.u32("NavAgent.cursor", s.cursor);
+            chain.u32("NavAgent.windowTicks", s.windowTicks);
+            chain.vec2("NavAgent.windowStart", s.windowStart);
+            chain.f32("NavAgent.windowRemaining", s.windowRemaining);
+            chain.u32("NavAgent.repaths", s.repaths);
         }
 
         // Addition, so the order entities are visited in cannot change the

@@ -5,18 +5,33 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Application.hpp"
+#include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
+#include "core/EntityLookup.hpp"
+#include "core/Input.hpp"
+#include "core/NavAgentSystem.hpp"
 #include "core/RandomService.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/StateHash.hpp"
 #include "core/Steering.hpp"
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <string>
 #include <vector>
 
 using namespace Supersonic;
+namespace fs = std::filesystem;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -30,6 +45,69 @@ std::string show(const glm::vec2& v) { return "(" + std::to_string(v.x) + ", " +
 
 const float kNan = std::numeric_limits<float>::quiet_NaN();
 const float kInf = std::numeric_limits<float>::infinity();
+
+// A unit with an id, at a point, as a scene would have it.
+entt::entity makeUnit(entt::registry& registry, const std::string& name, const glm::vec3& at) {
+    EntityIds::Attach(registry);
+    const entt::entity e = registry.create();
+    registry.emplace<TagComponent>(e, TagComponent{name});
+    registry.emplace<TransformComponent>(e).position = at;
+    registry.emplace<NavAgentComponent>(e);
+    EntityIds::Assign(registry, e);
+    return e;
+}
+
+// Fields of the running state, each set to something a fresh unit does not have.
+void fillState(NavAgentComponent::State& s) {
+    s.velocity = {1.5f, -2.25f};
+    s.heading = {0.0f, -1.0f};
+    s.goal = NavAgentComponent::Goal::Path;
+    s.status = NavAgentComponent::Status::Moving;
+    s.target = {3.0f, 0.5f, -4.0f};
+    s.path = {{1.0f, 0.0f, 1.0f}, {2.0f, 0.0f, 3.0f}};
+    s.cursor = 1;
+    s.windowTicks = 7;
+    s.windowStart = {0.25f, -0.75f};
+    s.windowRemaining = 9.5f;
+    s.repaths = 1;
+}
+
+bool sameState(const NavAgentComponent::State& a, const NavAgentComponent::State& b) {
+    return a.velocity == b.velocity && a.heading == b.heading && a.goal == b.goal && a.status == b.status && a.target == b.target && a.path == b.path &&
+           a.cursor == b.cursor && a.windowTicks == b.windowTicks && a.windowStart == b.windowStart && a.windowRemaining == b.windowRemaining &&
+           a.repaths == b.repaths;
+}
+
+// A host leaves the process's input and quit latch as it found them; the next one starts from a quiet frame (tests/test_checkpoint.cpp).
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+LaunchOptions headlessOptions(const fs::path& scene, float step = 1.0f / 60.0f) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = 100000;
+    options.fixedDelta = step;
+    return options;
+}
+
+fs::path scratch(const std::string& name) {
+    const fs::path folder = fs::temp_directory_path() / ("ss_hs5_" + name);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
 
 } // namespace
 
@@ -137,12 +215,177 @@ static void testSeparatePushesAwayByHowDeepTheOverlapIs() {
     CHECK_VEC(Steering::Separate({0, 0}, 0.5f, 1, {}, 4.0f), glm::vec2(0));
 }
 
+// ---- the component: scene, hash, checkpoint -------------------------------------------------------------------------------------
+
+static void testTheSceneKeepsTheAuthoredFieldsAndNotTheRunningState() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.0f, 0.0f, 2.0f});
+    auto& agent = registry.get<NavAgentComponent>(unit);
+    agent.radius = 0.75f;
+    agent.maxSpeed = 2.5f;
+    agent.maxAcceleration = 5.0f;
+    agent.maxTurnRate = 3.0f;
+    agent.arriveRadius = 0.5f;
+    agent.stuckSeconds = 4.0f;
+    agent.sizeClass = 2;
+    agent.faceHeading = false;
+    agent.followGround = false;
+    agent.groupArrival = false;
+    fillState(agent.state);
+    const entt::entity plain = registry.create();
+    registry.emplace<TagComponent>(plain, TagComponent{"Plain"});
+    registry.emplace<TransformComponent>(plain);
+    EntityIds::Assign(registry, plain);
+
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    size_t found = 0;
+    for (size_t at = text.find("\"NavAgent\""); at != std::string::npos; at = text.find("\"NavAgent\"", at + 1)) ++found;
+    CHECK_EQ(found, size_t(1));
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    const entt::entity again = EntityLookup::FindByName(loaded, "Unit");
+    CHECK(again != entt::null);
+    const auto* read = loaded.try_get<NavAgentComponent>(again);
+    CHECK(read != nullptr);
+    if (read != nullptr) {
+        CHECK_NEAR(read->radius, 0.75f);
+        CHECK_NEAR(read->maxSpeed, 2.5f);
+        CHECK_NEAR(read->maxAcceleration, 5.0f);
+        CHECK_NEAR(read->maxTurnRate, 3.0f);
+        CHECK_NEAR(read->arriveRadius, 0.5f);
+        CHECK_NEAR(read->stuckSeconds, 4.0f);
+        CHECK_EQ(read->sizeClass, 2u);
+        CHECK(!read->faceHeading && !read->followGround && !read->groupArrival);
+        CHECK_MSG(sameState(read->state, NavAgentComponent::State{}), "a loaded unit has no orders");
+    }
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(loaded) == text, "the text does not change across a load");
+
+    // A file that asks for a silly size class is given the largest; one with no fields has the defaults.
+    std::string silly = text;
+    const size_t at = silly.find("\"SizeClass\": 2");
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos) silly.replace(at, std::string("\"SizeClass\": 2").size(), "\"SizeClass\": 4000000000");
+    entt::registry big;
+    CHECK(SceneSerializer::DeserializeFromString(big, silly).ok);
+    const entt::entity bigUnit = EntityLookup::FindByName(big, "Unit");
+    const auto* capped = bigUnit != entt::null ? big.try_get<NavAgentComponent>(bigUnit) : nullptr;
+    CHECK(capped != nullptr);
+    if (capped != nullptr) CHECK_EQ(capped->sizeClass, kNavAgentMaxSizeClass);
+    entt::registry bare;
+    CHECK(SceneSerializer::DeserializeFromString(bare, R"({"Version": 3, "Entities": [{"Tag": "Unit", "NavAgent": {}}]})").ok);
+    const entt::entity bareUnit = EntityLookup::FindByName(bare, "Unit");
+    CHECK(bareUnit != entt::null && bare.all_of<NavAgentComponent>(bareUnit));
+    if (bareUnit != entt::null && bare.all_of<NavAgentComponent>(bareUnit)) {
+        const NavAgentComponent fresh{};
+        const auto& a = bare.get<NavAgentComponent>(bareUnit);
+        CHECK(a.radius == fresh.radius && a.maxSpeed == fresh.maxSpeed && a.maxTurnRate == fresh.maxTurnRate && a.sizeClass == 0u && a.faceHeading && a.followGround && a.groupArrival);
+    }
+}
+
+static void testEveryFieldOfTheRunningStateMovesTheHash() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {0.0f, 0.0f, 0.0f});
+    fillState(registry.get<NavAgentComponent>(unit).state);
+    const uint64_t base = StateHash::Compute(registry);
+    const NavAgentComponent::State kept = registry.get<NavAgentComponent>(unit).state;
+
+    const auto changes = [&](const char* what, auto&& edit) {
+        auto& state = registry.get<NavAgentComponent>(unit).state;
+        edit(state);
+        CHECK_MSG(StateHash::Compute(registry) != base, std::string("the hash does not see ") + what);
+        state = kept;
+        CHECK_MSG(StateHash::Compute(registry) == base, std::string("the hash does not come back after ") + what);
+    };
+    changes("velocity x", [](auto& s) { s.velocity.x += 1.0f; });
+    changes("velocity y", [](auto& s) { s.velocity.y += 1.0f; });
+    changes("heading", [](auto& s) { s.heading = {1.0f, 0.0f}; });
+    changes("goal", [](auto& s) { s.goal = NavAgentComponent::Goal::Flow; });
+    changes("status", [](auto& s) { s.status = NavAgentComponent::Status::Stuck; });
+    changes("target", [](auto& s) { s.target.y += 1.0f; });
+    changes("a waypoint", [](auto& s) { s.path[1].z += 1.0f; });
+    changes("the waypoint count", [](auto& s) { s.path.pop_back(); });
+    changes("cursor", [](auto& s) { s.cursor = 0; });
+    changes("window ticks", [](auto& s) { s.windowTicks = 8; });
+    changes("window start", [](auto& s) { s.windowStart.y += 1.0f; });
+    changes("window remaining", [](auto& s) { s.windowRemaining += 1.0f; });
+    changes("repaths", [](auto& s) { s.repaths = 2; });
+
+    // Authored fields are not state: what the tick reads of them shows in the transforms. A world with no unit has nothing of this to fold.
+    registry.get<NavAgentComponent>(unit).maxSpeed = 99.0f;
+    CHECK(StateHash::Compute(registry) == base);
+}
+
+static void testACheckpointBringsTheRunningStateBack() {
+    const fs::path root = scratch("checkpoint");
+    const fs::path world = root / "world.scene";
+    const fs::path start = root / "start.scene";
+    {
+        entt::registry registry;
+        makeUnit(registry, "Unit", {1.0f, 0.0f, 2.0f});
+        CHECK(SceneSerializer::Serialize(registry, world.string()).ok);
+        entt::registry other;
+        makeUnit(other, "Nobody", {0.0f, 0.0f, 0.0f});
+        other.remove<NavAgentComponent>(EntityLookup::FindByName(other, "Nobody"));
+        CHECK(SceneSerializer::Serialize(other, start.string()).ok);
+    }
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "checkpoint";
+    write.slot.savedAt = 1798000000.0;
+    sg::WriteOptions gameplayWrite = write;
+    gameplayWrite.mode = sg::SnapshotMode::Gameplay;
+
+    NavAgentComponent::State saved;
+    fillState(saved);
+    for (const bool runtime : {true, false}) {
+        const fs::path folder = root / (runtime ? "runtime" : "gameplay");
+        restProcess();
+        {
+            SimulationHost host(headlessOptions(world));
+            host.RunFrames(2);
+            auto& registry = host.Registry();
+            const entt::entity unit = EntityLookup::FindByName(registry, "Unit");
+            CHECK(unit != entt::null && registry.all_of<NavAgentComponent>(unit));
+            if (unit != entt::null) registry.get_or_emplace<NavAgentComponent>(unit).state = saved;
+            const sg::WriteResult written = sg::Write(folder, "checkpoint", registry, runtime ? write : gameplayWrite);
+            CHECK_MSG(written.ok, written.error);
+        }
+        restProcess();
+        {
+            SimulationHost host(headlessOptions(start));
+            sg::RestoreOptions restore;
+            restore.mode = runtime ? sg::SnapshotMode::Runtime : sg::SnapshotMode::Gameplay;
+            restore.recover = false;
+            const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "checkpoint", restore);
+            CHECK_MSG(restored.queued, restored.error);
+            host.RunFrames(1);
+            const entt::entity unit = EntityLookup::FindByName(host.Registry(), "Unit");
+            CHECK(unit != entt::null && host.Registry().all_of<NavAgentComponent>(unit));
+            if (unit != entt::null && host.Registry().all_of<NavAgentComponent>(unit)) {
+                const auto& state = host.Registry().get<NavAgentComponent>(unit).state;
+                if (runtime) {
+                    CHECK_MSG(sameState(state, saved), "a runtime checkpoint keeps the whole running state");
+                } else {
+                    CHECK_MSG(sameState(state, NavAgentComponent::State{}), "the control: a gameplay save keeps no orders");
+                }
+            }
+        }
+        restProcess();
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 void runTests() {
     testLimitSeekAndFlee();
     testArriveBrakesAndDoesNotOvershoot();
     testPursueLeadsAMovingTarget();
     testWanderIsARandomWalkOfTheCallersStream();
     testSeparatePushesAwayByHowDeepTheOverlapIs();
+    testTheSceneKeepsTheAuthoredFieldsAndNotTheRunningState();
+    testEveryFieldOfTheRunningStateMovesTheHash();
+    testACheckpointBringsTheRunningStateBack();
 }
 
 TEST_MAIN("test_navagent", 1)

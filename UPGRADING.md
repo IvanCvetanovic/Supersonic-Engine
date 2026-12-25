@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Agents that move: NavAgentComponent, NavAgentSystem and steering (HS5)    the HS5 commits, 25 December 2026
+Level:      Data (additive: a `NavAgent` key in a scene that has one, and a `NavAgents` block in a runtime checkpoint of a world that has one)
+Changed:    New engine component `NavAgentComponent` (`core/NavAgentSystem.hpp`): the authored radius, speed, acceleration, turn rate, arrive radius, stuck time, size class and three flags, and a running state (orders, velocity, heading) that is in the state hash and the runtime checkpoint and not in a scene or a gameplay save. New pure functions in `core/Steering.hpp`.
+Affects:    No game: nothing has the component. A world without it has the same hash, scene text and checkpoint bytes as before.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     do not add the component.
+Verified:   `test_navagent`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run.
+
 ### A navigation grid is stamped from triangle-mesh colliders (HP11 with S24)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a world with a `MeshColliderComponent` and a game that calls `NavSystem::StampColliders`); Compile (a member at the end of `NavStampOptions`)
 Changed:    `StampColliders` read no mesh collider, so a level whose walls are one mesh left the grid open. It now stamps them by default, as it does boxes and spheres: a triangle that faces up and is no steeper than `NavStampOptions::meshSlopeLimitThousandths` (1036, 46 degrees) is ground and never blocks, every other one blocks the cells its footprint crosses, under the same layer mask, height window and trigger and activation rules. A mesh on an entity with another collider is not read, as the solver does not collide it.
