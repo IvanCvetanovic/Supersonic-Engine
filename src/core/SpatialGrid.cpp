@@ -59,7 +59,8 @@ double slackFor(double a, double b) { return 1e-9 * (std::fabs(a) + std::fabs(b)
 
 bool SpatialGrid::Configure(const Config& config) {
     if (config.width == 0 || config.height == 0) return false;
-    if (static_cast<size_t>(config.width) * config.height > kMaxCells) return false;
+    // A 64-bit product: on a 32-bit build a size_t one wraps past the cap (65,536 x 65,536 is zero there).
+    if (static_cast<uint64_t>(config.width) * config.height > kMaxCells) return false;
     if (!finite(config.bounds.origin)) return false;
     if (!(config.bounds.cellSize > 0.0f) || !std::isfinite(config.bounds.cellSize)) return false;
 

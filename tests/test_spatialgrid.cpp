@@ -124,6 +124,8 @@ void configureAndBuild() {
     bad = square(1025);
     bad.height = 1024;  // 1,049,600 cells, past the cap of 1,048,576
     CHECK(!grid.Configure(bad));
+    bad = square(65536);  // 2^32 cells: zero in 32 bits, the size_t of a 32-bit build, so the cap must be judged in 64
+    CHECK_MSG(!grid.Configure(bad), "a product that wraps 32 bits is still too big");
     bad = square(10);
     bad.bounds.origin.z = kNaN;
     CHECK(!grid.Configure(bad));
