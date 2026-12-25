@@ -55,3 +55,39 @@ S13 gave the UI its fonts (named faces, per-script fallback chains, a glyph atla
 - A right-to-left canvas changes where clicks land, so a recording made one way does not replay the other way round, as with another window size.
 
 **Not built**: world-space `BitmapFont` text, bidi or caret movement in text fields, IME, harakat positioning, Indic, Thai, Hebrew niqqud placement, explicit bidi embeddings and isolates, per-element mirroring, mirrored pictures, script ABI calls for direction or overflow, code points above U+FFFF.
+
+## As built
+
+Built on `cloud/bk-ui` after HU4, 25 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`. No script ABI change (14.17 stays).
+
+### Commits
+
+| Commit | What it is |
+|---|---|
+| `e39c81a` | this card |
+| `63f35a0` | the new suite `test_textlayout`: a plain label's picture held against the calls written out, before anything changed |
+| `046d1e0` | `tools/gen_text_tables.py`, `core/TextTables.inc`, `core/TextShaping.hpp` (UTF-8, Arabic joining), the new suite `test_textshaping`, the golden check in `tools/check.sh docs` |
+| `fce0829` | the simplified bidirectional order, compared with FriBidi |
+| `e170588` | `core/UIText.hpp`: wrap, kinsoku, line limit, ellipsis, shrink, alignment |
+| `a2e4c9f` | the components, the codec, the inspector and the canvas (UPGRADING) |
+| `e8dfb23` | `UIDirectionSettings`, the mirrored canvas, `UIDirection` and `--ui-direction` (UPGRADING) |
+| the closing commit | this section, the documentation, the queue rows, the owner decisions, the tracker row |
+
+### Where it differs from the design above
+
+- **Navigation is not reflected element by element.** The candidates are reflected back into the left-to-right layout and the frame's left and right are swapped, which covers focus movement, the first focus, wrapping and a slider's steps with one rule.
+- **The packager carries the project manifest's `UIDirection`**, as it carries the joint palette's size; an export preset has no key of its own for it.
+- **The FriBidi comparison leaves out** code points that are unassigned or newer than the library's tables, a combining mark on a directing character, and a mark on a neutral directly before a bracket (FriBidi loses the pair there; the engine's answer is held by hand cases).
+- **A text field's placeholder** is shaped but, like the typed text, stays at the left of its box in a mirrored canvas.
+
+### Seen to fail first, and controls
+
+The cases were run against stubs (declarations only) and failed before the code: `test_textshaping` 43 checks (the order cases later 22), the layout cases of `test_textlayout` 57, the canvas and codec cases 17, the direction cases 34 with `test_launchoptions` 4, `test_gameruntime` 9 and `test_packaging` 1. The legacy pin is the other way round: it passes on the unchanged `UISystem.cpp`, before and after. Controls inside the suites: a one-pixel shift and a changed digit are seen by the pin; a changed character is seen by each FriBidi comparison; an Arabic label differs from the call that draws the stored string; a wider limit is one line; left to right the mirrored clicks miss. Mutants of the finished code: five in the layout (one survived, cutting a combining mark alone, and got its case), and the row reflection, the navigation swap and the slider's reflected pointer removed together (8 failures).
+
+### Owner decisions
+
+As listed above, and: a label's direction defaults to `Auto` (a string shaped by hand sets `AsIs`); `Left` and `Right` alignment are physical and only `Start` and `End` follow the direction. All are in the backlog table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md).
+
+### Left
+
+The rows BK.HU5.01 to 05 of the local testing queue. Not built: what the design's "Not built" lists, and a mirrored text field with its caret.

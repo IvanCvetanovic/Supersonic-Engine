@@ -949,4 +949,4 @@ static void runTests() {
     testStopPutsTheDirectionBack();
 }
 
-TEST_MAIN("test_textlayout", 10)
+TEST_MAIN("test_textlayout", 180)
