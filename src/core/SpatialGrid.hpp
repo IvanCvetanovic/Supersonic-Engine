@@ -61,6 +61,9 @@ public:
         uint32_t handle{0};
     };
 
+    // No handle: the value that ignores nobody.
+    static constexpr uint32_t kNoHandle = 0xFFFFFFFFu;
+
     // What a query is allowed to see: QueryFilter's layerMask, ignore and hitFromInside.
     struct Filter {
         // An entry is seen when (layerMask & entry.mask) != 0.
@@ -68,6 +71,9 @@ public:
 
         // Entries with this id are never seen. 0 ignores nobody, so an entry with id 0 is never ignored.
         uint64_t ignore{0};
+
+        // Entries with this handle are never seen; kNoHandle ignores nobody.
+        uint32_t ignoreHandle{kNoHandle};
 
         // Rays only: true (the default) reports a disc that holds the origin at distance 0, false skips it.
         bool hitFromInside{true};
@@ -88,6 +94,8 @@ public:
         // Along the planar ray to the first touch of the disc; 0 when the ray starts inside it.
         double distance{0.0};
         bool startsInside{false};
+        // The entry's position as it was built, for a caller that wants a normal.
+        glm::vec3 centre{0.0f};
     };
 
     // What a query did: added to, never reset.

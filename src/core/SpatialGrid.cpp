@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 // Everything here is + - * / sqrt floor on doubles made from float inputs, and every answer is sorted by its own fields before it
 // leaves. SupersonicCore compiles with FP contraction off, so the doubles are the same on every machine.
@@ -37,11 +38,13 @@ bool hitByDistance(const SpatialGrid::Hit& a, const SpatialGrid::Hit& b) {
     if (a.distance != b.distance) return a.distance < b.distance;
     if (a.id != b.id) return a.id < b.id;
     if (a.handle != b.handle) return a.handle < b.handle;
-    return a.startsInside && !b.startsInside;
+    if (a.startsInside != b.startsInside) return a.startsInside;
+    return std::tie(a.centre.x, a.centre.y, a.centre.z) < std::tie(b.centre.x, b.centre.y, b.centre.z);
 }
 
 bool sees(const SpatialGrid::Filter& filter, const SpatialGrid::Entry& entry) {
     if ((filter.layerMask & entry.mask) == 0u) return false;
+    if (filter.ignoreHandle != SpatialGrid::kNoHandle && entry.handle == filter.ignoreHandle) return false;
     return filter.ignore == 0u || entry.id != filter.ignore;
 }
 
@@ -316,7 +319,7 @@ void SpatialGrid::RaycastAll(const glm::vec3& origin, const glm::vec3& direction
                 const double radius = static_cast<double>(entry.radius);
                 const double outside = mu * mu + mv * mv - radius * radius;
                 if (outside <= 0.0) {
-                    if (filter.hitFromInside) out.push_back(Hit{entry.id, entry.handle, 0.0, true});
+                    if (filter.hitFromInside) out.push_back(Hit{entry.id, entry.handle, 0.0, true, entry.position});
                     continue;
                 }
                 const double towards = mu * du + mv * dv;
@@ -325,7 +328,7 @@ void SpatialGrid::RaycastAll(const glm::vec3& origin, const glm::vec3& direction
                 if (discriminant < 0.0) continue;
                 // The stable form of -towards - sqrt(discriminant): no subtraction of near equal numbers.
                 const double distance = outside / (-towards + std::sqrt(discriminant));
-                if (distance <= range) out.push_back(Hit{entry.id, entry.handle, distance, false});
+                if (distance <= range) out.push_back(Hit{entry.id, entry.handle, distance, false, entry.position});
             }
         }
     }

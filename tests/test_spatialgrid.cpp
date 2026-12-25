@@ -167,6 +167,12 @@ void overlapSphere() {
     SpatialGrid::Filter ignoring;
     ignoring.ignore = 5;
     CHECK_IDS(sphere(grid, glm::vec3(2.5f, 0.0f, 2.5f), 1.5f, ignoring), 3, 7);
+    // Ignored by handle too (the handle of id 7 is 1007): the two switches are independent, and no handle ignores nobody.
+    ignoring.ignoreHandle = 1007u;
+    CHECK_IDS(sphere(grid, glm::vec3(2.5f, 0.0f, 2.5f), 1.5f, ignoring), 3);
+    ignoring.ignore = 0;
+    CHECK_IDS(sphere(grid, glm::vec3(2.5f, 0.0f, 2.5f), 1.5f, ignoring), 3, 5);
+    CHECK_EQ(SpatialGrid::Filter{}.ignoreHandle, SpatialGrid::kNoHandle);
 
     // From (0, 0, 2.5), radius 5.5 reaches id 1 outside the grid (3 away), 5 (2.5), 3 (4.5), 7 (3.64) and 9 (4.72), not id 2.
     CHECK_IDS(sphere(grid, glm::vec3(0.0f, 0.0f, 2.5f), 5.5f), 1, 3, 5, 7, 9);
@@ -317,6 +323,8 @@ void raycastAll() {
         CHECK_EQ(hits[3].distance, 7.0);
         CHECK_EQ(hits[4].distance, 19.5);
         CHECK_EQ(hits[1].handle, uint32_t{1002});
+        CHECK_EQ(hits[1].centre.x, 3.0f);
+        CHECK_EQ(hits[1].centre.z, 0.0f);
     }
 
     // A hit at exactly the range counts; a hair short does not. +infinity is unbounded.
