@@ -657,7 +657,10 @@ set_tests_properties(
     test_screenoverlay # reads assets/shaders/screen_overlay.vert, to check its
                        # vertex table is the one ScreenOverlay::CornerOf states,
                        # and bloom_composite.frag, to check its branches are
-                       # numbered as RenderSettings::SceneEncoding is, and
+                       # numbered as RenderSettings::SceneEncoding is,
+                       # bloom_composite, bloom_bright and bloom_blur.frag, to
+                       # check the CPU twin (renderer/CompositeMath.hpp) copies
+                       # their constants, and
                        # third_party/imgui/backends/imgui_impl_vulkan.cpp, to
                        # check the window overlay's pipeline blends as ImGui's
     PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
