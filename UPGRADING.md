@@ -94,13 +94,13 @@ cards landing on the joined engine, newest group first.
 
 ### A ProjectileComponent, and what a scene, the hash and a checkpoint say of it (HP1)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new header) and Data (a new optional scene object); no existing value changes
-Changed:    New `core/ProjectileSystem.hpp` with `ProjectileComponent`, `ProjectileHit`, `ProjectileHits` and `ProjectileSystem`, which moves a projectile by a swept sphere (gravity and drag, pierce, ricochet, stop, lifetime, a hit list in stable-id order, pushes on dynamic bodies, queued destroy). A scene or prefab may carry a `"Projectile"` object (authored fields only). `StateHash` folds a projectile's velocity and running state for an entity that has the component, and a Runtime checkpoint carries the running state in an optional `Projectiles` list. A scene without the component is written, hashed and checkpointed byte for byte as before.
-Affects:    No game: nothing has the component. A game with a type of its own called `ProjectileComponent` or `ProjectileHit` inside `namespace Supersonic` now clashes with the engine's.
+Changed:    New `core/ProjectileSystem.hpp` with `ProjectileComponent`, `ProjectileHit`, `ProjectileHits` and `ProjectileSystem`, which moves a projectile by a swept sphere (gravity and drag, pierce, ricochet, stop, lifetime, a hit list in stable-id order, pushes on dynamic bodies, queued destroy). The tick calls it at the end of its physics step for a registry that has a projectile. A scene or prefab may carry a `"Projectile"` object (authored fields only). `StateHash` folds a projectile's velocity and running state for an entity that has the component, and a Runtime checkpoint carries the running state in an optional `Projectiles` list. A scene without the component is written, hashed and checkpointed byte for byte as before.
+Affects:    No game: nothing has the component, and the tick does nothing for it where no component exists. A game with a type of its own called `ProjectileComponent` or `ProjectileHit` inside `namespace Supersonic` now clashes with the engine's.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     none.
-Verified:   `test_projectiles`, `test_checkpoint`; no game suite run.
+Verified:   `test_projectiles`, `test_checkpoint`, `test_simdriver`; no game suite run.
 
 ### The Ogg decoder fills its CRC table once    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (a data race removed; no output, API or file change)
