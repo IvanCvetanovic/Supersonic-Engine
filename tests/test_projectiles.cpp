@@ -580,6 +580,29 @@ static void testTheOwnerIsNotHit() {
     }
 }
 
+// What hangs under a projectile is part of it (a fin, a light's volume): the sweep starts inside it and would stop the shot on the first tick. THE CONTROL: the same colliders hanging under somebody else are hit.
+static void testAProjectileDoesNotHitWhatHangsUnderIt() {
+    for (const bool mine : {true, false}) {
+        World w;
+        const entt::entity other = makeNamed(w.registry, "Other", glm::vec3(0.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        const entt::entity fin = w.box("Fin", glm::vec3(0.0f), glm::vec3(0.1f));
+        const entt::entity tip = w.box("Tip", glm::vec3(0.0f), glm::vec3(0.1f));
+        w.registry.emplace<HierarchyComponent>(fin).parent = mine ? shot : other;
+        w.registry.emplace<HierarchyComponent>(tip).parent = fin;   // a grandchild
+        const entt::entity wall = thinWall(w, "Wall", 3.0f);
+        TransformSystem::UpdateWorldTransforms(w.registry);
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 1);
+        if (w.hits().empty()) continue;
+        if (mine) {
+            CHECK_MSG(w.hits().front().other == wall && !w.hits().front().startsOverlapping, "neither a child nor a child of a child");
+        } else {
+            CHECK_MSG((w.hits().front().other == fin || w.hits().front().other == tip) && w.hits().front().startsOverlapping, "somebody else's colliders are targets");
+        }
+    }
+}
+
 static void testTriggersAndTheLayerMask() {
     for (const int variant : {0, 1, 2}) {   // no triggers; triggers, no pierce; triggers, one pierce
         World w;
@@ -848,6 +871,7 @@ void runTests() {
     testRicochets();
     testTiesAndOrderGoByStableId();
     testTheOwnerIsNotHit();
+    testAProjectileDoesNotHitWhatHangsUnderIt();
     testTriggersAndTheLayerMask();
     testTileMaps();
     testHitsPushWhatIsDynamic();

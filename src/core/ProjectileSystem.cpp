@@ -21,16 +21,18 @@ constexpr uint32_t kNoPart = 0xFFFFFFFFu;
 
 bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-// What the cast is asked to leave out besides the projectile itself: its owner, anything under the owner, and what it has passed through. A tile map is many walls, so of a map only the cell passed
-// and a cell the sphere is still inside are left out: a different wall of the same map is a new hit.
+// What the cast is asked to leave out besides the projectile itself: anything under it, its owner and anything under the owner, and what it has passed through. A tile map is many walls, so of
+// a map only the cell passed and a cell the sphere is still inside are left out: a different wall of the same map is a new hit.
 struct Refusal {
     const entt::registry* registry{nullptr};
+    entt::entity self{entt::null};
     entt::entity owner{entt::null};
     const std::vector<ProjectileComponent::Passed>* passed{nullptr};
 };
 
 bool acceptHit(void* user, const ShapeCastHit& hit) {
     const Refusal& refusal = *static_cast<const Refusal*>(user);
+    if (TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.self)) return false;
     if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.owner)) return false;
     for (const ProjectileComponent::Passed& past : *refusal.passed) {
         if (past.entity == hit.entity && (hit.part == kNoPart || hit.part == past.part || hit.startsOverlapping)) return false;
@@ -83,7 +85,7 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
     filter.ignore = self;
     filter.includeTriggers = p.hitTriggers;
 
-    Refusal refusal{&registry, p.owner.Resolve(registry), &p.passed};
+    Refusal refusal{&registry, self, p.owner.Resolve(registry), &p.passed};
     ShapeCastOptions options;
     options.initialOverlapDepth = kProjectileOverlapDepth;
     options.accept = &acceptHit;
