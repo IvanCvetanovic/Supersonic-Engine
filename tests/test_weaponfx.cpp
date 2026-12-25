@@ -1008,6 +1008,52 @@ void testTheTickCallsTheGlue() {
     }
 }
 
+// The same scene run headless with and without the weapon's feedback: the flash, the hit, the cue and the hole are all made, and the state hash is the same after every frame. The control:
+// another projectile velocity ends on another hash, so the hash does see the shot.
+void testAHeadlessRunWithEffectsAndDecalsHashesAsWithout() {
+    const std::string flash = writeEffectPrefab("flash", 30.0f);
+    const std::string impact = writeEffectPrefab("impact", 30.0f);
+    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue", writeHoleMaterial());
+    const auto run = [&](const char* name, bool feedback, float speed, size_t& decals, size_t& effects) {
+        {
+            entt::registry sim;
+            EntityIds::Attach(sim);
+            metalWall(sim, {1.0f, 0.0f, 0.0f});
+            const entt::entity shot = bullet(sim, {0.0f, 0.0f, 0.0f}, {speed, 0.0f, 0.0f});   // at 30 m/s it hits on the second tick
+            if (feedback) {
+                auto& f = sim.emplace<WeaponFeedbackComponent>(shot);
+                f.muzzlePrefab = flash;
+                f.surfaceTable = table;
+            }
+            CHECK(SceneSerializer::Serialize(sim, (weaponFolder() / name).generic_string()).ok);
+        }
+        LaunchOptions options;
+        options.headless = true;
+        options.scenePath = (weaponFolder() / name).generic_string();
+        options.maxFrames = 100;
+        options.fixedDelta = kTick;
+        SimulationHost host(options);
+        std::vector<uint64_t> hashes;
+        for (int frame = 0; frame < 6; ++frame) {
+            host.RunFrames(1);
+            hashes.push_back(host.Hash());
+        }
+        decals = decalsOf(host.Registry()).size();
+        const EffectsWorld* world = EffectsWorld::Find(host.Registry());
+        effects = world != nullptr ? world->Live() : 0;
+        return hashes;
+    };
+    size_t decals = 0;
+    size_t effects = 0;
+    const std::vector<uint64_t> with = run("hash_with.scene", true, 30.0f, decals, effects);
+    CHECK_MSG(decals == 1 && effects == 2, std::to_string(decals) + " decals, " + std::to_string(effects) + " effects");   // the flash and the hit
+    const std::vector<uint64_t> without = run("hash_without.scene", false, 30.0f, decals, effects);
+    CHECK(decals == 0 && effects == 0);
+    CHECK(with == without);
+    const std::vector<uint64_t> faster = run("hash_faster.scene", true, 45.0f, decals, effects);
+    CHECK(faster != with);
+}
+
 // ---- the decal of a hit (HP4) ----------------------------------------------------------------------------------------------------
 
 void testAHitLeavesADecalOnWhatItStruck() {
@@ -1230,6 +1276,7 @@ void runTests() {
     testTheGlueMovesNoHashAndTouchesNoSimulationStream();
     testATrailNeverReachesPastWhereItsLegBegan();
     testTheTickCallsTheGlue();
+    testAHeadlessRunWithEffectsAndDecalsHashesAsWithout();
     testAHitLeavesADecalOnWhatItStruck();
     testImpactLeavesADecalForAHitscanGame();
     testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe();
