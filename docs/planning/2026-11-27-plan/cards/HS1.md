@@ -71,7 +71,7 @@ A uniform grid over the positions of units, projectiles and pickups that answers
 
 ## As built (25 December 2026, branch `cloud/bk-strategy`)
 
-- `core/SpatialGrid.{hpp,cpp}` (pure: no registry, no EnTT), `core/SpatialIndex.{hpp,cpp}` (the registry adapter), `tests/test_spatialgrid.cpp` (the 108th suite; 923 checks), `tools/bench/spatial_bench.cpp`. Nothing in the engine calls either class.
+- `core/SpatialGrid.{hpp,cpp}` (pure: no registry, no EnTT), `core/SpatialIndex.{hpp,cpp}` (the registry adapter), `tests/test_spatialgrid.cpp` (the 108th suite; 923 checks as first built, 938 after the review pass), `tools/bench/spatial_bench.cpp`. Nothing in the engine calls either class.
 - Commits: `7b5c449` the card; `2441748` configure, build, `OverlapSphere`, `OverlapBox` (suite registered, counts); `a7a35ee` `NearestN`; `e117e28` `RaycastAll`, `CellWalk`; `bd38045` the oracle, permutations, counts, pins; `303b2f8` ignore by handle and the hit's centre; `e7d8450` `SpatialIndex`; `f8bb4a6` the mutants' findings; `d26e4b6` `partial_sort`; `35e71a1` the bench; `897d6bd` sequenced random draws; and the closing commit (this section, ARCHITECTURE 7s, AGENTS, the queue, the tracker).
 
 **Where it differs from the design above**
@@ -90,3 +90,12 @@ A uniform grid over the positions of units, projectiles and pickups that answers
 **Verification (cloud).** Each case was run against a stub or the code before it and seen to fail first; the oracle and pin cases were written after the code and are held by their controls (a brute force that forgets entries outside the grid, one where a touch does not count, a tampered answer, a moved entry). 23 planted defects in the two classes: every one fails `test_spatialgrid` (two first survivors: the off-centre ray-from-inside case was added, and the dead sort removed). GCC 13.3 Release with `SUPERSONIC_WERROR`, Clang 18.1.3, and GCC with AddressSanitizer and UndefinedBehaviorSanitizer: 923 checks, 0 failures. `tools/check.sh docs` passes. The other suites were not run: nothing they compile changed.
 
 **Local.** BK.HS1.01 (MSVC build and suite) and BK.HS1.02 (the bench on both laptops), [local testing queue](../../2026-12-05-local-testing-queue.md). Owner decisions are in its Section 5.
+
+## Review pass (25 December 2026)
+
+A reviewer reported three defects in the grid. Each was reproduced before it was fixed, and each has a case in `test_spatialgrid` that was seen to fail on the code before it.
+
+- **A corner was found only where the two crossing parameters were equal doubles.** With a cell size or an origin that binary cannot hold (0.1, 0.3, 0.32, 1.6, an origin of -3.3), one side cell of a corner was left out: a line of sight built on `CellWalk` passed wall corners that `NavGrid::LineOfSight` refuses, and the two directions of a walk named different cells. A crossing within the float rounding of the two points of a corner (2 float epsilons of the largest coordinate, in cells) now counts as through it. The new case holds the walks between all middles of 12 by 12 cells, nine placements, to the closed supercover in integers. The price: a segment that misses a corner by less than that rounding takes the side cells too; at coordinates of 1,000 with cells of 1 that is about a four-thousandth of a cell.
+- **The cell cap was judged in `size_t`,** which is zero for 65,536 by 65,536 on a 32-bit build (armeabi-v7a): `Configure` would have accepted it and `Build` written past one cell start. Now a 64-bit product. This box has no 32-bit toolchain: the case was seen to fail with the product narrowed to 32 bits, and no 32-bit build was run.
+- **A ray missed discs it only touches,** radius-0 entries lying exactly on a diagonal ray among them (464 of 1,632 lattice points): the discriminant of a tangent came out below zero. Below zero the perpendicular distance now decides, within its rounding. The rays' pinned hash did not move. The brute force had the same formula, so it now decides who is met in exact integers.
+

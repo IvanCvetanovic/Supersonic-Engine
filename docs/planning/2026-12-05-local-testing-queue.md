@@ -1256,6 +1256,7 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS3: maps above 1,048,576 cells | The cap is unchanged; hierarchical search is not in this row | [HS3](2026-11-27-plan/cards/HS3.md) |
 | HS3: `NavGrid` kept or removed | Kept as the one-field, one-question face of the same pieces (the owner's RTS may use it) | [HS3](2026-11-27-plan/cards/HS3.md) |
 | HS3: a map that changes under a half-built field | It finishes on the costs it began with, so progress is monotonic; restarting would starve a map that changes every tick | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: `FlowDirection` beside walls and mud: glide, or a guarantee that a unit taking its cell's direction cannot be held or walk into a wall | The guarantee: the eight-way step wherever a unit anywhere in the cell could be led into a wall or a loop, so on a map with 20% walls fewer cells glide (54% to 41%; with mud 47% to 27%). A game that resolves walls itself could want the raw gradient, which is not offered | [HS3](2026-11-27-plan/cards/HS3.md) |
 | HS3: the cache's cap | Soft, 16 goal sets: nothing asked for in the latest tick is dropped, so one tick may hold more | [HS3](2026-11-27-plan/cards/HS3.md) |
 | HS3: a cache across a save or a snapshot | Not carried: `Clear()` and ask again, and the fields arrive over the following ticks, which is not what the saved run saw. Carrying it would mean serialising half-built searches | [HS3](2026-11-27-plan/cards/HS3.md) |
 | HS3: threads | None: fields are independent and could be built on workers later without changing what they are | [HS3](2026-11-27-plan/cards/HS3.md) |
@@ -3567,7 +3568,7 @@ Card: [HS1.md](2026-11-27-plan/cards/HS1.md).
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS1.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_spatialgrid` | No warning; 923 checks, 0 failures. A pinned hash that differs on MSVC is a finding to report, not a value to move |
+| [ ] | PC | agent | BK.HS1.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_spatialgrid` | No warning; 938 checks, 0 failures. A pinned hash that differs on MSVC is a finding to report, not a value to move |
 | [ ] | both laptops | agent | BK.HS1.02: a Release tree with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, then `spatial_bench --rounds 15` | Record the four rows per machine, never gated; the row's 5,000-entry rebuild is expected under 0.3 ms. The last line should read `checksum 3c0c54f7cf3c071a` as under GCC 13.3 and Clang 18.1.3; another value on MSVC is a finding to report |
 
 #### HS3, the flow-field service (branch `cloud/bk-strategy`)
