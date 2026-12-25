@@ -430,6 +430,10 @@ static void testWhichLabelsNeedTheLayout() {
     CHECK(!needs(utf8(U"\u65E5\u672C"), style()));                                        // Japanese with nothing to wrap
     CHECK(!needs("Caf\xC3\xA9", style(0.0f, 100.0f)));                                     // a width but nothing to do when it passes
     CHECK(needs(utf8(U"\u65E5\u672C"), style(100.0f)));                                    // Japanese to wrap
+    CHECK(needs(utf8(U"a \uFF01"), style(100.0f)));                                          // a full-width mark is CJK text's
+    // A symbol East Asia counts as wide is not CJK text: a wrapped Latin label with one keeps the calls, and the line breaks, it always had.
+    CHECK(!needs(utf8(U"Level complete,press any key \u2B50"), style(200.0f)) && !needs(utf8(U"Score:1234567.Best:7654321 \u26A1"), style(200.0f)) &&
+          !needs(utf8(U"Done \u2705 \u231A"), style(200.0f)));
     CHECK(needs(utf8(U"\u05D0"), style()) && needs(utf8(U"\u0628"), style()) && needs("a\xE2\x80\x8F", style()));
     CHECK(needs("x", style(0.0f, 0.0f, Overflow::Visible, 1)));                             // a line limit
     CHECK(needs("x", style(0.0f, 100.0f, Overflow::Ellipsis)) && needs("x", style(100.0f, 0.0f, Overflow::Clip)));

@@ -231,6 +231,14 @@ Result Layout(std::string_view utf8, const Style& style, const Metrics& metrics)
     return out;
 }
 
+namespace {
+
+// What makes a wrapped label need the wrapper: kana, kanji and the CJK punctuation and forms. The East Asian Wide symbols and emoji a Latin label may hold (below the
+// CJK blocks, and the pictographs) break anywhere once a label is laid out, and alone do not move one.
+bool isCjk(char32_t code) { return code >= 0x2E80 && !(code >= 0x1F000 && code <= 0x1FAFF) && TextShaping::BreaksAnywhere(code); }
+
+} // namespace
+
 bool NeedsLayout(std::string_view utf8, const Style& style) {
     if (style.maxLines > 0 || style.direction == Direction::RightToLeft) return true;
     if (style.overflow != Overflow::Visible && (style.maxWidth > 0.0f || style.wrapWidth > 0.0f)) return true;
@@ -240,7 +248,7 @@ bool NeedsLayout(std::string_view utf8, const Style& style) {
     if (std::all_of(utf8.begin(), utf8.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) return false;
     const std::u32string text = TextShaping::DecodeUtf8(utf8);
     if (style.direction != Direction::AsIs && TextShaping::HasRightToLeft(text)) return true;
-    return style.wrapWidth > 0.0f && std::any_of(text.begin(), text.end(), TextShaping::BreaksAnywhere);
+    return style.wrapWidth > 0.0f && std::any_of(text.begin(), text.end(), isCjk);
 }
 
 } // namespace Supersonic::UIText
