@@ -117,6 +117,19 @@ Each test was run against the tree without its code or against a mutant, and fai
 
 As listed above, and one found while building: a Gameplay-mode save taken in flight keeps a projectile's velocity and restarts its counts (the running state is not scene data; a Runtime-mode checkpoint carries it). They are in the second table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md).
 
+### After a review of the branch
+
+Five findings on HP1 and HP14, each checked against the code; a case for each was seen to fail first, except the limit.
+
+| Commit | What it is |
+|---|---|
+| `a312902` | a projectile stopped on a child collider of its own and was destroyed on tick 1; the accept hook now refuses its descendants |
+| `458b8fa` | with `hitTriggers` a trigger reflected a ricochet, and a zone the shot started in stopped it: nothing reflects off a trigger now, and one a shot starts inside is reported as pierced, spends no pierce and is gone through. A trigger entered is still a target (owner decision) |
+| `1383995` | a surface moving into a ricochet shot stops it with bounces left: kept and stated (ARCHITECTURE 7s), held by a case with a still-wall control; reflecting it needs the surface's motion (the relative-motion sweep, an owner decision) |
+| `25e9b45` | the three authored counts wrapped past 32 bits (`asU32`); they saturate (`asCount`) |
+
+`test_projectiles` is 259 checks at these commits. The smoke scene's recorded result (600 frames) is unchanged, `hash=b51f6661e8527f35`.
+
 ### Left
 
 MSVC, a second CPU and a person's look: queue rows BK.HP1.01 to 03. Nothing here has run on a real GPU, and nothing here needs one.
