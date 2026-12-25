@@ -381,6 +381,30 @@ static void testShrinkToFit() {
               "smaller to stay within the lines: " + std::to_string(fit.size) + " " + shown(linesOf(fit)));
 }
 
+// A font size from a bad scene must not hang the frame: the sizes tried are halved to, not stepped down one by one (above 2^24 a float cannot even step by one).
+static void testShrinkToFitEndsForAnySize() {
+    size_t asked = 0;
+    UIText::Metrics metrics = fixedMetrics();
+    const auto plain = metrics.advance;
+    metrics.advance = [&](char32_t c, float size) {
+        ++asked;
+        return plain(c, size);
+    };
+    UIText::Style how = style(0.0f, 10.0f, Overflow::ShrinkToFit);
+    how.size = 10000.0f;
+    UIText::Result fit = UIText::Layout("abc", how, metrics);
+    CHECK_MSG(fit.size == 5000.0f && fit.truncated && asked < 500, std::to_string(fit.size) + " after " + std::to_string(asked) + " widths");
+    how.minScale = 0.0f;
+    fit = UIText::Layout("abc", how, metrics);
+    CHECK_MSG(fit.size == 6.0f && !fit.truncated, "the largest whole size that fits, from far above: " + std::to_string(fit.size));
+    how.minScale = 0.5f;
+    for (const float size : {1e8f, 3.0e38f}) {
+        how.size = size;
+        fit = UIText::Layout("abc", how, fixedMetrics());
+        CHECK_MSG(fit.size >= size * 0.5f && fit.size <= size, std::to_string(fit.size));
+    }
+}
+
 static void testAlignmentAndDirection() {
     const auto xs = [](Align align, bool rtlCanvas = false) {
         UIText::Style how = style();
@@ -991,6 +1015,7 @@ static void runTests() {
     testTheLineLimitAndTheEllipsis();
     testTheMarkOfACutReadsWithTheParagraph();
     testShrinkToFit();
+    testShrinkToFitEndsForAnySize();
     testAlignmentAndDirection();
     testWhichLabelsNeedTheLayout();
     testAnArabicLabelIsJoinedAndReadFromTheRight();

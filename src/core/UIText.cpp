@@ -151,19 +151,36 @@ Result Layout(std::string_view utf8, const Style& style, const Metrics& metrics)
     // The size: the style's, or for ShrinkToFit the largest whole step down at which nothing is cut or broken.
     float size = style.size;
     std::vector<Piece> pieces;
-    while (true) {
-        const Measure measure(metrics, size, asIs);
+    // Wraps at `at`, leaving the lines in `pieces`: whether nothing is cut or broken at that size.
+    const auto fitsAt = [&](float at) {
+        const Measure measure(metrics, at, asIs);
         pieces.clear();
         bool brokeAWord = false;
         for (size_t p = 0; p < paragraphs.size(); ++p) wrapParagraph(paragraphs[p], p, wrapAt, measure, pieces, brokeAWord);
-        if (style.overflow != Overflow::ShrinkToFit || size <= smallest) break;
         bool fits = !brokeAWord && (mostLines == 0 || pieces.size() <= mostLines);
         for (const Piece& piece : pieces) {
             if (!fits || limit <= 0.0f) break;
             fits = measure.of(paragraphs[piece.paragraph].text.substr(piece.begin, piece.end - piece.begin)) <= limit;
         }
-        if (fits) break;
-        size = std::max(smallest, std::ceil(size) - 1.0f);
+        return fits;
+    };
+    if (!fitsAt(size) && style.overflow == Overflow::ShrinkToFit && size > smallest) {
+        // Found by halving (a smaller size fits no worse), so that the work and its end do not depend on how large the style's size is: a float above 2^24 cannot
+        // step down by one. The steps are counted for a range too wide for a double to hold every whole number of.
+        double low = std::floor(static_cast<double>(smallest)) + 1.0, high = std::ceil(static_cast<double>(size)) - 1.0;
+        float found = smallest;
+        for (int step = 0; step < 200 && low <= high; ++step) {
+            const double middle = std::floor(low + (high - low) * 0.5);
+            const float at = std::max(smallest, static_cast<float>(middle));
+            if (at < style.size && fitsAt(at)) {
+                found = at;
+                low = middle + 1.0;
+            } else {
+                high = middle - 1.0;
+            }
+        }
+        size = found;
+        fitsAt(size);   // the lines of the size chosen
     }
 
     Result out;
