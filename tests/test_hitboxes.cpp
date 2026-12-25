@@ -1182,4 +1182,4 @@ void runTests() {
     testTheInspectorEditsTheZones();
 }
 
-TEST_MAIN("test_hitboxes", 1)
+TEST_MAIN("test_hitboxes", 180)

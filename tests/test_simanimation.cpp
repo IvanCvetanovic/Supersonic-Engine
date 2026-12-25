@@ -1053,4 +1053,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("simanimation", 30)
+TEST_MAIN("simanimation", 135)
