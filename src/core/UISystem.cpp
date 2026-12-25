@@ -4,6 +4,7 @@
 
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
+#include "core/Localisation.hpp"
 #include "core/Log.hpp"
 #include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
@@ -333,6 +334,14 @@ void resolveClips(entt::registry& registry, const UIRect& gameRect, float scale,
     }
 }
 
+// What an element shows (HU4): its literal, or the string of its key in the registry's Localisation (a game with no string tables has none). `scratch` holds a looked-up
+// string; the literal path builds nothing. Layout, hit areas and drawing all come through here, so that what is drawn is what was measured.
+const std::string& shownText(const Localisation* strings, const std::string& literal, const std::string& key, const std::vector<TextArg>& args, std::string& scratch) {
+    if (strings == nullptr || key.empty()) return literal;
+    scratch = strings->Text(key, args);
+    return scratch;
+}
+
 // Runs every stack and records where each child ended up.
 //
 // Measuring is why this lives here rather than in UICanvas: a label's size is
@@ -400,6 +409,8 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
         return stacked;
     }
 
+    const Localisation* const strings = registry.ctx().find<Localisation>();
+
     // What one element measures, in authored units.
     //
     // A NESTED STACK MEASURES ITS OWN CONTENTS, which is the whole of what was
@@ -432,7 +443,9 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // the answer to the wrap rather than something the author knows
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
-            const ImVec2 measured = textExtent(faceOr(text->font, font), text->fontSize * scale, text->wrapWidth * scale, text->text.c_str());
+            std::string scratch;
+            const ImVec2 measured = textExtent(faceOr(text->font, font), text->fontSize * scale, text->wrapWidth * scale,
+                                               shownText(strings, text->text, text->textKey, text->args, scratch).c_str());
             out = glm::vec2(measured.x, measured.y) / scale;
             return true;
         }
@@ -706,6 +719,8 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     const float scale = UICanvas::ScaleOf(registry, gameRect);
 
     ImFont* font = ImGui::GetFont();
+    const Localisation* const strings = registry.ctx().find<Localisation>();
+    std::string scratch;
 
     // Layout BEFORE input, and input before drawing. A stacked button has to
     // be hit-tested against where the stack put it, and drawn there too - all
@@ -938,11 +953,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                                 button.cornerRadius * scale);
         }
 
-        if (!button.label.empty()) {
+        if (const std::string& caption = shownText(strings, button.label, button.textKey, button.args, scratch); !caption.empty()) {
             const float size = button.fontSize * scale;
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
-                const ImVec2 measured = textExtent(face, size, 0.0f, button.label.c_str());
+                const ImVec2 measured = textExtent(face, size, 0.0f, caption.c_str());
                 // Centred on the button rather than placed by anchor: a label
                 // is part of the button, not an element in its own right.
                 const glm::vec2 centre = (rect.min + rect.max) * 0.5f;
@@ -952,7 +967,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                 glm::vec4 textColor = button.textColor;
                 if (!button.enabled) textColor.a *= 0.45f;
 
-                draw->AddText(face, size, origin, toColor(textColor), button.label.c_str());
+                draw->AddText(face, size, origin, toColor(textColor), caption.c_str());
             }
         }
     }
@@ -1074,7 +1089,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // never once a character has been typed, or a name would read as a
         // suggestion.
         const bool empty = field.text.empty();
-        const std::string& shown = empty ? field.placeholder : field.text;
+        const std::string& shown = empty ? shownText(strings, field.placeholder, field.textKey, field.args, scratch) : field.text;
 
         const float padding = 10.0f * scale;
         ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
@@ -1114,8 +1129,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     for (const entt::entity entity : elements.texts) {
         auto& text = registry.get<UITextComponent>(entity);
         ++visits;
-        if (!text.visible || text.text.empty() || stacked.Hidden(entity) ||
-            stacked.Clipped(entity)) continue;
+        if (!text.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        const std::string& shown = shownText(strings, text.text, text.textKey, text.args, scratch);
+        if (shown.empty()) continue;
         const ClipScope clip(draw, stacked, entity);
 
         const float size = text.fontSize * scale;
@@ -1131,7 +1147,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // units convention exists to prevent.
         const float wrap = text.wrapWidth * scale;
         ImFont* face = faceOr(text.font, font);
-        const ImVec2 measured = textExtent(face, size, wrap, text.text.c_str());
+        const ImVec2 measured = textExtent(face, size, wrap, shown.c_str());
 
         UIRect rect;
         if (text.worldSpace) {
@@ -1173,7 +1189,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const float drop = std::max(1.0f, size * 0.06f);
             draw->AddText(face, size, ImVec2(rect.min.x + drop, rect.min.y + drop),
                           IM_COL32(0, 0, 0, static_cast<int>(text.color.a * 160.0f)),
-                          text.text.c_str(), nullptr, wrap);
+                          shown.c_str(), nullptr, wrap);
         }
 
         // THE SAME WRAP THE MEASUREMENT USED, and the shadow's too. Three
@@ -1181,7 +1197,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // wrapped where the measurement did not would overflow the box the
         // stack reserved for it, and a shadow that wrapped differently from
         // its own glyphs would read as two overlapping paragraphs.
-        draw->AddText(face, size, toVec(rect.min), toColor(text.color), text.text.c_str(),
+        draw->AddText(face, size, toVec(rect.min), toColor(text.color), shown.c_str(),
                       nullptr, wrap);
     }
 

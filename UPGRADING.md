@@ -93,8 +93,8 @@ the pin move and the verification moves them under that hash (rule 5). Entries a
 cards landing on the joined engine, newest group first.
 
 ### UI text from string tables: keys, plurals and the system language (HU4)    the commits that carry this entry, 25 December 2026
-Level:      Data (scene and prefab keys `"TextKey"` and `"Args"` on `UIText`, `UIButton` and `UITextField`, written only when set)
-Changed:    `UITextComponent`, `UIButtonComponent` and `UITextFieldComponent` gained `textKey` and `args`, saved with a scene or a prefab only when set. New `core/StringTable.hpp`, `core/Localisation.hpp`, `core/PluralRules.hpp` and `core/Locale.hpp`.
+Level:      Data (scene and prefab keys `"TextKey"` and `"Args"` on `UIText`, `UIButton` and `UITextField`, written only when set), Behaviour (only for a game that sets a key)
+Changed:    `UITextComponent`, `UIButtonComponent` and `UITextFieldComponent` gained `textKey` and `args`, saved with a scene or a prefab only when set. New `core/StringTable.hpp`, `core/Localisation.hpp`, `core/PluralRules.hpp` and `core/Locale.hpp`. With a `Localisation` in the registry context a key draws its string instead of the literal, and layout and hit areas follow.
 Affects:    No game today: neither sets a key, and each keeps tables of its own.
 To do:      Nothing.
 Fallout:    none.

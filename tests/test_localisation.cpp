@@ -510,6 +510,212 @@ static void testAComponentWithNoKeySavesWhatItAlwaysDid() {
     CHECK_MSG(scene.find("\"TextKey\"") == std::string::npos && scene.find("\"Args\"") == std::string::npos, scene);
 }
 
+// ============================================ What draws it ============================================================================
+
+namespace {
+
+// A context with no graphics backend (test_uitext's): RendererHasTextures is the whole of what a backend has to provide for the draw data to be made on the CPU.
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1920.0f, 1080.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+const UIRect kScreen{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)};
+
+// Where the ink of one colour is in the last frame's draw data.
+struct Ink {
+    float minX{1e9f}, maxX{-1e9f};
+    int vertices{0};
+    float width() const { return vertices > 0 ? maxX - minX : 0.0f; }
+};
+
+Ink inkOf(ImU32 colour) {
+    Ink out;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        for (const ImDrawVert& vertex : data->CmdLists[list]->VtxBuffer) {
+            if (vertex.col != colour) continue;
+            out.minX = std::min(out.minX, vertex.pos.x);
+            out.maxX = std::max(out.maxX, vertex.pos.x);
+            ++out.vertices;
+        }
+    }
+    return out;
+}
+
+constexpr ImU32 kTextColour = IM_COL32(11, 222, 33, 255);
+constexpr ImU32 kButtonColour = IM_COL32(33, 11, 222, 255);
+constexpr ImU32 kFieldColour = IM_COL32(222, 33, 11, 255);
+
+glm::vec4 toVec4(ImU32 color) {
+    return glm::vec4(static_cast<float>((color >> IM_COL32_R_SHIFT) & 0xFF) / 255.0f, static_cast<float>((color >> IM_COL32_G_SHIFT) & 0xFF) / 255.0f,
+                     static_cast<float>((color >> IM_COL32_B_SHIFT) & 0xFF) / 255.0f, static_cast<float>((color >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f);
+}
+
+void draw(entt::registry& registry) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1920.0f, 1080.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(-4000.0f);
+    UISystem::Render(registry, kScreen, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+}
+
+// A label, a caption and an empty field's placeholder, each in its own colour, so that each can be measured.
+struct Screen {
+    entt::registry registry;
+    entt::entity label{entt::null}, button{entt::null}, field{entt::null};
+};
+
+void build(Screen& screen) {
+    screen.label = screen.registry.create();
+    auto& label = screen.registry.emplace<UITextComponent>(screen.label);
+    label.text = "literal";
+    label.color = toVec4(kTextColour);
+    label.shadow = false;
+    screen.button = screen.registry.create();
+    auto& button = screen.registry.emplace<UIButtonComponent>(screen.button);
+    button.label = "literal";
+    button.textColor = toVec4(kButtonColour);
+    button.offset = glm::vec2(0.0f, 200.0f);
+    button.size = glm::vec2(900.0f, 64.0f);
+    screen.field = screen.registry.create();
+    auto& field = screen.registry.emplace<UITextFieldComponent>(screen.field);
+    field.placeholder = "literal";
+    field.placeholderColor = toVec4(kFieldColour);
+    field.textColor = toVec4(kFieldColour);
+    field.offset = glm::vec2(0.0f, 400.0f);
+    field.size = glm::vec2(900.0f, 56.0f);
+}
+
+struct Widths {
+    float label, button, field;
+};
+
+Widths widths(Screen& screen) {
+    draw(screen.registry);
+    return {inkOf(kTextColour).width(), inkOf(kButtonColour).width(), inkOf(kFieldColour).width()};
+}
+
+// The same elements with the literal set to `text`: what drawing that very string measures.
+Widths literalWidths(const std::string& text) {
+    Screen reference;
+    build(reference);
+    reference.registry.get<UITextComponent>(reference.label).text = text;
+    reference.registry.get<UIButtonComponent>(reference.button).label = text;
+    reference.registry.get<UITextFieldComponent>(reference.field).placeholder = text;
+    return widths(reference);
+}
+
+bool alike(const Widths& a, const Widths& b) {
+    return std::abs(a.label - b.label) < 0.01f && std::abs(a.button - b.button) < 0.01f && std::abs(a.field - b.field) < 0.01f;
+}
+
+std::string shownWidths(const Widths& w) { return std::to_string(w.label) + " " + std::to_string(w.button) + " " + std::to_string(w.field); }
+
+const char* const kUiEnglish = R"({"language": "en", "strings": {"menu.play": "Play", "blank": "", "long": "one two three"}})";
+const char* const kUiGerman = R"({"language": "de", "strings": {"menu.play": "Spiel jetzt starten", "long": "eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf"}})";
+
+Localisation& publish(entt::registry& registry) {
+    Localisation& localisation = registry.ctx().emplace<Localisation>();
+    std::string error;
+    CHECK_MSG(localisation.Table().Add(kUiEnglish, error), error);
+    CHECK_MSG(localisation.Table().Add(kUiGerman, error), error);
+    return localisation;
+}
+
+void keyAll(Screen& screen, const std::string& key) {
+    screen.registry.get<UITextComponent>(screen.label).textKey = key;
+    screen.registry.get<UIButtonComponent>(screen.button).textKey = key;
+    screen.registry.get<UITextFieldComponent>(screen.field).textKey = key;
+}
+
+} // namespace
+
+static void testAKeyedElementDrawsTheCurrentLanguagesString() {
+    HeadlessImGui imgui;
+    const Widths literal = literalWidths("literal");
+    CHECK(literal.label > 0.0f && literal.button > 0.0f && literal.field > 0.0f);
+
+    Screen screen;
+    build(screen);
+    keyAll(screen, "menu.play");
+    // The control: with no Localisation in the registry, the literal draws and the key says nothing.
+    CHECK_MSG(alike(widths(screen), literal), "with no table: " + shownWidths(widths(screen)));
+
+    Localisation& localisation = publish(screen.registry);
+    const Widths english = widths(screen);
+    CHECK_MSG(alike(english, literalWidths("Play")), shownWidths(english));
+    CHECK(localisation.SetLanguage("de"));
+    const Widths german = widths(screen);
+    CHECK_MSG(alike(german, literalWidths("Spiel jetzt starten")), shownWidths(german));
+    CHECK(german.label > english.label * 2.0f && german.button > english.button * 2.0f && german.field > english.field * 2.0f);
+    CHECK(localisation.SetLanguage("en"));
+    CHECK(alike(widths(screen), english));
+    localisation.SetPseudo(true);
+    CHECK_MSG(alike(widths(screen), literalWidths(PseudoText("Play"))), "pseudo");
+    localisation.SetPseudo(false);
+
+    // A key no table has is drawn as itself, and a key whose string is empty draws nothing.
+    keyAll(screen, "no.such.key");
+    CHECK(alike(widths(screen), literalWidths("no.such.key")));
+    keyAll(screen, "blank");
+    const Widths nothing = widths(screen);
+    CHECK_MSG(nothing.label == 0.0f && nothing.button == 0.0f && nothing.field == 0.0f, shownWidths(nothing));
+    // What a player has typed is not a placeholder, and is never translated.
+    keyAll(screen, "menu.play");
+    screen.registry.get<UITextFieldComponent>(screen.field).text = "Ada";
+    Screen typed;
+    build(typed);
+    typed.registry.get<UITextFieldComponent>(typed.field).text = "Ada";
+    CHECK(std::abs(widths(screen).field - widths(typed).field) < 0.01f);
+}
+
+static void testAStackMakesRoomForTheLongerString() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const entt::entity column = registry.create();
+    registry.emplace<UIStackComponent>(column).anchor = UIAnchor::TopLeft;
+    const entt::entity paragraph = registry.create();
+    auto& label = registry.emplace<UITextComponent>(paragraph);
+    label.textKey = "long";
+    label.wrapWidth = 260.0f;
+    registry.emplace<UIOrderComponent>(paragraph).order = 0;
+    registry.emplace<HierarchyComponent>(paragraph).parent = column;
+    const entt::entity below = registry.create();
+    registry.emplace<UIButtonComponent>(below);
+    registry.emplace<UIOrderComponent>(below).order = 1;
+    registry.emplace<HierarchyComponent>(below).parent = column;
+
+    Localisation& localisation = publish(registry);
+    const auto belowAt = [&] {
+        ImGui::NewFrame();
+        const UICanvas::StackedLayout stacked = UISystem::LayoutStacks(registry, kScreen, ImGui::GetFont(), 1.0f);
+        ImGui::EndFrame();
+        const auto found = stacked.rects.find(below);
+        CHECK(found != stacked.rects.end());
+        return found != stacked.rects.end() ? found->second.min.y : 0.0f;
+    };
+    const float english = belowAt();
+    CHECK(localisation.SetLanguage("de"));
+    const float german = belowAt();
+    CHECK_MSG(german > english + 30.0f, std::to_string(english) + " then " + std::to_string(german));
+    CHECK(localisation.SetLanguage("en"));
+    CHECK_NEAR(belowAt(), english);
+}
+
 static void runTests() {
     testTheLanguageSubtagIsWhatStandsBeforeTheFirstSeparator();
     testAPosixNameMakesATag();
@@ -530,6 +736,8 @@ static void runTests() {
     testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders();
     testKeysAndArgumentsGoIntoASceneAndComeBack();
     testAComponentWithNoKeySavesWhatItAlwaysDid();
+    testAKeyedElementDrawsTheCurrentLanguagesString();
+    testAStackMakesRoomForTheLongerString();
 }
 
 TEST_MAIN("test_localisation", 280)

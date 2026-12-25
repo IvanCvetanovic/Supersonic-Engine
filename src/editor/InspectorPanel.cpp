@@ -1,4 +1,5 @@
 #include "editor/InspectorPanel.hpp"
+#include "core/Localisation.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
@@ -620,6 +621,38 @@ int ResizeStdString(ImGuiInputTextCallbackData* data) {
 bool InputStdString(const char* label, std::string& value) {
     return ImGui::InputText(label, value.data(), value.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
                             &ResizeStdString, &value);
+}
+
+// HU4: the key of a label, button or field in the game's string tables, the values of its placeholders, and what that shows now.
+void drawTextKey(const entt::registry& registry, const char* id, std::string& key, std::vector<TextArg>& args) {
+    ImGui::PushID(id);
+    InputStdString("Text Key", key);
+    if (!key.empty()) {
+        int remove = -1;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.3f);
+            InputStdString("##name", args[i].name);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+            InputStdString("##value", args[i].value);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) remove = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (remove >= 0) args.erase(args.begin() + remove);
+        if (ImGui::SmallButton("Add argument")) args.push_back({});
+
+        const Localisation* strings = registry.ctx().find<Localisation>();
+        // Find first: Text would log every prefix typed as a missing key.
+        const std::string shown = strings == nullptr ? std::string("No string tables are loaded: the literal is shown.")
+                                  : strings->Table().Find(strings->Language(), key) == nullptr ? std::string("No table has this key: the key is shown.")
+                                  : "Shows: " + strings->Text(key, args);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", shown.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopID();
 }
 
 // The inspector's side of ComponentFields: one ImGui widget per field type. A
@@ -2885,6 +2918,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Text", buffer, sizeof(buffer))) {
                 text.text = buffer;
             }
+            drawTextKey(registry, "textKey", text.textKey, text.args);
 
             drawAnchorCombo("Anchor", text.anchor);
             ImGui::DragFloat2("Offset", glm::value_ptr(text.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3109,6 +3143,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Label", buffer, sizeof(buffer))) {
                 button.label = buffer;
             }
+            drawTextKey(registry, "textKey", button.textKey, button.args);
 
             drawAnchorCombo("Anchor##button", button.anchor);
             ImGui::DragFloat2("Offset##button", glm::value_ptr(button.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3180,6 +3215,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Placeholder", buffer, sizeof(buffer))) {
                 field.placeholder = buffer;
             }
+            drawTextKey(registry, "textKey", field.textKey, field.args);
 
             drawAnchorCombo("Anchor##field", field.anchor);
             ImGui::DragFloat2("Offset##field", glm::value_ptr(field.offset), 1.0f, -4000.0f, 4000.0f);
