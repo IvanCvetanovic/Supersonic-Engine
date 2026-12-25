@@ -10,6 +10,8 @@
 #include <fstream>
 #include <functional>
 #include <sstream>
+
+#include <imgui.h>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,8 @@
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
+#include "editor/AnimationGraphInspector.hpp"
+#include "editor/InspectorPanel.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
 #include "core/RuntimeState.hpp"
@@ -1424,6 +1428,116 @@ void testARuntimeSlotCarriesATickedGraphMidFade() {
     }
 }
 
+// ---- the inspector ---------------------------------------------------------------------------------------------------------------
+
+struct HeadlessUi {
+    HeadlessUi() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessUi() { ImGui::DestroyContext(); }
+    HeadlessUi(const HeadlessUi&) = delete;
+    HeadlessUi& operator=(const HeadlessUi&) = delete;
+};
+
+// The vertices of the third frame of the inspector over `selected`.
+size_t pictureOf(InspectorPanel& panel, entt::registry& registry, entt::entity selected) {
+    size_t vertices = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, selected);
+        ImGui::Render();
+        const ImDrawData* data = ImGui::GetDrawData();
+        vertices = 0;
+        for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) vertices += static_cast<size_t>(data->CmdLists[list]->VtxBuffer.Size);
+    }
+    return vertices;
+}
+
+void testTheInspectorsLinesSayWhatTheGraphSays() {
+    const AnimationGraph graph = built(graphText(R"({ "Name": "Base", "States": [ { "Name": "Idle", "Clip": "A" }, { "Name": "Walk", "Clip": "B" } ],
+        "Transitions": [ { "From": "Idle", "To": "Walk", "When": [ { "Param": "speed", "Op": ">", "Value": 0.1 }, { "Param": "go" } ], "Duration": 0.2 },
+                         { "From": "*", "To": "Idle", "ExitTime": 0.8 } ] },
+      { "Name": "Top", "Mode": "Additive", "Weight": 0.5, "WeightParameter": "speed", "Mask": [ { "Joint": "head" } ], "States": [ { "Name": "Nodding", "Clip": "Nod" } ] })",
+                                                R"({ "Name": "speed", "Type": "Float" }, { "Name": "go", "Type": "Trigger" })"));
+    if (graph.layers.size() != 2) {
+        CHECK_MSG(false, "the graph of this case parses into two layers");
+        return;
+    }
+    const AnimGraphLayer& base = graph.layers[0];
+    CHECK_MSG(AnimationGraphInspector::TransitionLine(graph, base, base.transitions.at(0)) == "Idle -> Walk when speed > 0.1, go (0.2 s)",
+              AnimationGraphInspector::TransitionLine(graph, base, base.transitions.at(0)));
+    CHECK_MSG(AnimationGraphInspector::TransitionLine(graph, base, base.transitions.at(1)) == "Any -> Idle after 0.8",
+              AnimationGraphInspector::TransitionLine(graph, base, base.transitions.at(1)));
+
+    AnimationGraphComponent component;
+    AnimationGraphSystem::SetParameter(component, "speed", 1.5);
+    CHECK_MSG(AnimationGraphInspector::LayerLine(graph, component, 0) == "Base: not run yet", AnimationGraphInspector::LayerLine(graph, component, 0));
+    component.layers.resize(2);
+    component.layers[0].state = "Walk";
+    component.layers[0].from = "Idle";
+    component.layers[0].elapsed = 0.05;
+    component.layers[0].duration = 0.2;
+    component.layers[1].state = "Nodding";
+    CHECK_MSG(AnimationGraphInspector::LayerLine(graph, component, 0) == "Base: Idle -> Walk 25%", AnimationGraphInspector::LayerLine(graph, component, 0));
+    // The weight is what the pose uses: the layer's own times its parameter, held to 0..1.
+    CHECK_MSG(AnimationGraphInspector::LayerLine(graph, component, 1) == "Top (additive, weight 0.5, 1 joint): Nodding",
+              AnimationGraphInspector::LayerLine(graph, component, 1));
+}
+
+void testTheInspectorListsAGraphAndAFrameChangesNothing() {
+    HeadlessUi context;
+    const fs::path folder = scratch("inspector");
+    const fs::path file = folder / "bender.animgraph";
+    std::ofstream(file, std::ios::binary) << benderGraph();
+
+    AnimationLibrary library;
+    entt::registry registry;
+    registry.ctx().insert_or_assign<AnimationLibrary*>(&library);
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Bender");
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshComponent>(entity).filePath = "assets/models/bender.gltf";
+    registry.emplace<SkinnedMeshComponent>(entity).skeletonID = library.Acquire("assets/models/bender.gltf");
+    registry.emplace<AnimatorComponent>(entity);
+    CHECK(library.GetClips(registry.get<SkinnedMeshComponent>(entity).skeletonID) != nullptr);
+
+    InspectorPanel panel;
+    panel.SetAnimationLibrary(&library);
+    const size_t none = pictureOf(panel, registry, entity);
+    auto& driven = registry.emplace<AnimationGraphComponent>(entity);
+    driven.graphPath = (folder / "not_there.animgraph").generic_string();
+    const size_t unreadable = pictureOf(panel, registry, entity);
+    CHECK_MSG(unreadable > none, "a graph section, with its error (" + std::to_string(unreadable) + " against " + std::to_string(none) + ")");
+    driven.graphPath = file.generic_string();
+    const size_t listed = pictureOf(panel, registry, entity);
+    CHECK_MSG(listed > unreadable, "a graph's lists (" + std::to_string(listed) + " against " + std::to_string(unreadable) + ")");
+
+    // A clip the graph names that the rig lacks is said so.
+    std::string wrong = benderGraph();
+    wrong.replace(wrong.find("\"Bend\""), 6, "\"Bendy\"");
+    std::ofstream(folder / "wrong.animgraph", std::ios::binary) << wrong;
+    driven.graphPath = (folder / "wrong.animgraph").generic_string();
+    CHECK(pictureOf(panel, registry, entity) > listed);
+
+    // Frames in which nobody touched anything write nothing: no parameter, no layer, and the path stays.
+    driven.graphPath = file.generic_string();
+    AnimationGraphSystem::SetParameter(driven, "turn", 0.25);
+    const auto parameters = driven.parameters;
+    const std::uint64_t before = StateHash::Compute(registry);
+    pictureOf(panel, registry, entity);
+    pictureOf(panel, registry, entity);
+    CHECK(driven.parameters == parameters && driven.layers.empty() && driven.graphPath == file.generic_string());
+    CHECK_EQ(StateHash::Compute(registry), before);
+}
+
 void runTests() {
     testAFullGraphReads();
     testEveryFaultNamesItsLine();
@@ -1461,6 +1575,8 @@ void runTests() {
     testAHeadlessHostTicksAGraph();
     testAReplayReproducesATickedGraph();
     testARuntimeSlotCarriesATickedGraphMidFade();
+    testTheInspectorsLinesSayWhatTheGraphSays();
+    testTheInspectorListsAGraphAndAFrameChangesNothing();
 }
 
 } // namespace

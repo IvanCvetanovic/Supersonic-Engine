@@ -1,10 +1,12 @@
 #include "editor/InspectorPanel.hpp"
+#include "editor/AnimationGraphInspector.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
 #include "editor/SurfaceInspector.hpp"
 #include "core/Activation.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/HeightmapImage.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
 #include "core/CameraFeel.hpp"
@@ -2769,6 +2771,9 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             }
             ImGui::TextDisabled("Empty plays the file's first clip.");
 
+            if (const auto* graph = registry.try_get<AnimationGraphComponent>(entity); graph != nullptr && !graph->graphPath.empty()) {
+                ImGui::TextDisabled("Its animation graph poses it: Clip, Loop, Blend and Time are not used.");
+            }
             ImGui::Checkbox("Playing", &animator.playing);
             ImGui::SameLine();
             ImGui::Checkbox("Loop", &animator.loop);
@@ -2800,6 +2805,14 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     }
 
     ImGui::Spacing();
+
+    // 8b'. AnimationGraphComponent (HP13): its lists are in editor/AnimationGraphInspector.cpp.
+    if (registry.all_of<AnimationGraphComponent>(entity)) {
+        if (removableHeader<AnimationGraphComponent>("Animation Graph", registry, entity)) {
+            AnimationGraphInspector::Draw(registry, entity, m_animationLibrary);
+        }
+        ImGui::Spacing();
+    }
 
     // 8c. BoneAttachComponent (S18): a socket. The prop rides a named joint of a skinned entity's skeleton, on the PRESENTATION
     // side only (core/SocketSystem.hpp): where the model's hand is drawn, never where the simulation puts it.
@@ -3499,6 +3512,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<AnimatorComponent>(entity) && ImGui::MenuItem("Animator")) {
             registry.emplace<AnimatorComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<AnimationGraphComponent>(entity) && ImGui::MenuItem("Animation Graph")) {
+            registry.emplace<AnimationGraphComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         // One empty level, so that the component is in the scene (and is an undo step) as soon as it is added.

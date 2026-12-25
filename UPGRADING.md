@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The Inspector lists an entity's animation graph (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Additive (the editor only)
+Changed:    An "Animation Graph" section (path, parameters, layers, states and transitions as lists, faults in red), "Animation Graph" in Add Component, and a line in the Animator section when a graph poses it. There is no node editor.
+Affects:    Nothing a run computes or draws.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_animgraph`, `test_skeletal`, `test_heightmap`, `test_feedback`; no game suite run.
+
 ### Script ABI 14.17: a script drives an animation graph (HP13)    the commit that carries this entry, 25 December 2026
 Level:      Additive (one new block after the context's last pointer, `animGraph`); a plugin rebuilt against it is refused by an older engine
 Changed:    `SupersonicScriptAnimationGraph` with `setParameter`, `setTrigger`, `getParameter` and `isInState`. The context grows from 208 to 216 bytes (64-bit). Writes act on a graph on either clock; reads answer only for a simulated animator. A save slot's default `EngineVersion` reads `14.17`.
