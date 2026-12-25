@@ -88,14 +88,18 @@ public:
     // world), so a unit glides instead of walking an eight-way staircase. (0, 0) exactly where FlowAt is.
     //
     // It is the direction of steepest descent of the distances, a 3 by 3 Sobel difference in integers in which a neighbour that
-    // cannot be entered counts as the cell itself, with two rules that keep it from leading anywhere wrong: a component toward a
-    // straight neighbour that cannot be entered is dropped (slide along the wall, not into it), and the answer stands only if the
-    // first cell a walk from the cell's middle enters is open (past no wall's corner) and strictly closer to a goal - else it is
-    // FlowAt's step. So walking it from any reachable cell's middle always moves to a closer cell. Only the normalisation is
-    // floating point: two integers over the square root of the sum of their squares.
+    // cannot be entered counts as the cell itself, with a component toward a straight neighbour that cannot be entered dropped
+    // (slide along the wall, not into it). It stands only if every cell a unit could cross into by it FROM ANYWHERE IN THE CELL
+    // (the side cells ahead and the diagonal one) is open, past no wall's corner, and strictly closer to a goal; else it is
+    // FlowAt's step if that holds, else the step to the closest straight neighbour. So a unit that takes the direction of the
+    // cell it is in, from any place in any reachable cell, in steps shorter than a cell, enters no wall and arrives. The one
+    // cell that has to go diagonally past two cells no closer than itself (mud on both sides) is made up for by its side cells,
+    // whose directions are held to lead below ITS distance, so a unit that clips one is sent on and not back. Only the
+    // normalisation is floating point: two integers over the square root of the sum of their squares.
     //
     // It follows the field's own angle, not a straight line to the goal: with ten-and-fourteen steps a mostly-east goal on open
-    // ground reads as (80, 32) normalised, 21.8 degrees, until the goal is due east or diagonal.
+    // ground reads as (80, 32) normalised, 21.8 degrees, until the goal is due east or diagonal. Beside walls and mud it is more
+    // often one of the eight ways, which is the price of the guarantee above.
     glm::vec2 FlowDirection(uint32_t x, uint32_t y) const;
 
     const std::shared_ptr<const NavCostMap>& Costs() const { return m_costs; }

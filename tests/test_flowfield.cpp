@@ -590,6 +590,130 @@ void testTheDirectionNeverLeadsAwayOrIntoAWall() {
     CHECK_MSG(fellBack < checked, "and it is not simply the eight-way step: " + std::to_string(fellBack));
 }
 
+// A UNIT IS NOT AT A CELL'S MIDDLE after its first step. It takes the direction of the cell it is IN, from anywhere in it, so it can
+// cross into any cell ahead of that direction: the two side cells and the diagonal one. Every one of them must be open, and no chain
+// of them may come round (a cycle is a unit held on an edge for good, each side pushing it back to the other). Exact and exhaustive
+// over the cells, where the walk above hops middle to middle and can see neither. "" when it holds.
+template <typename Direction>
+std::string trapped(const FlowField& field, Direction&& direction) {
+    const int width = static_cast<int>(field.Width());
+    const int height = static_cast<int>(field.Height());
+    const NavCostMap& map = *field.Costs();
+    const auto where = [](int x, int y) { return "(" + std::to_string(x) + ", " + std::to_string(y) + ")"; };
+    enum : uint8_t { kUnseen, kOnPath, kArrives };
+    std::vector<uint8_t> state(static_cast<size_t>(width) * height, kUnseen);
+    std::string why;
+    // Depth first: a cell met again while it is still on the path is a way round.
+    const auto visit = [&](auto&& self, int x, int y) -> bool {
+        const size_t index = static_cast<size_t>(y) * width + x;
+        if (state[index] == kArrives) return true;
+        if (state[index] == kOnPath) {
+            why = "a way round through " + where(x, y);
+            return false;
+        }
+        if (field.DistanceAt(x, y) == 0) {
+            state[index] = kArrives;
+            return true;
+        }
+        const glm::vec2 d = direction(x, y);
+        const int sx = d.x > 0.0f ? 1 : (d.x < 0.0f ? -1 : 0);
+        const int sy = d.y > 0.0f ? 1 : (d.y < 0.0f ? -1 : 0);
+        if (sx == 0 && sy == 0) {
+            why = "stops at " + where(x, y);
+            return false;
+        }
+        state[index] = kOnPath;
+        const std::pair<int, int> ahead[3] = {{sx, 0}, {0, sy}, {sx, sy}};
+        for (const auto& [dx, dy] : ahead) {
+            if (dx == 0 && dy == 0) continue;
+            const int nx = x + dx;
+            const int ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height || map.Blocked(nx, ny)) {
+                why = "from " + where(x, y) + " into the wall at " + where(nx, ny);
+                return false;
+            }
+            if (!self(self, nx, ny)) return false;
+        }
+        state[index] = kArrives;
+        return true;
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (field.DistanceAt(x, y) != NavCostMap::kUnreachable && !visit(visit, x, y)) return why;
+        }
+    }
+    return "";
+}
+
+// Walks in steps of `step` cells from (px, py), taking the direction of the cell it is in. "" when it reaches a goal.
+std::string walked(const FlowField& field, double px, double py, double step) {
+    for (int moves = 0; moves < 200000; ++moves) {
+        const uint32_t x = static_cast<uint32_t>(px);
+        const uint32_t y = static_cast<uint32_t>(py);
+        const std::string at = "(" + std::to_string(px) + ", " + std::to_string(py) + ")";
+        if (px < 0.0 || py < 0.0 || !field.Costs()->Contains(x, y) || field.Costs()->Blocked(x, y)) return "in a wall at " + at;
+        if (field.DistanceAt(x, y) == 0) return "";
+        const glm::vec2 d = field.FlowDirection(x, y);
+        px += d.x * step;
+        py += d.y * step;
+    }
+    return "never arrived, at (" + std::to_string(px) + ", " + std::to_string(py) + ")";
+}
+
+void testAUnitAnywhereInACellArrivesAndTouchesNoWall() {
+    // Two cells that pointed into their common edge, with what lies along it cancelling: a unit at x 2.2 stayed there for good.
+    const FlowField held = solved(navfix::FromPicture({"#1G5", "59#1", "#195", "3981"}).CostMap(), {NavCell{2, 0}});
+    for (const double step : {0.1, 0.001}) {
+        for (const double x : {2.2, 2.5, 2.8}) {
+            const std::string why = walked(held, x, 2.5, step);
+            CHECK_MSG(why.empty(), "from x " + std::to_string(x) + " by " + std::to_string(step) + ": " + why);
+        }
+    }
+    // Both components toward open straight neighbours and the diagonal between them a wall: past the middle of the first cell the walk
+    // had left its own middle, clipped the corner and went into the wall.
+    const FlowField corner = solved(navfix::FromPicture({"....", "#9#.", "....", ".6.."}).CostMap(), {NavCell{0, 0}});
+    for (const double step : {0.05, 0.001}) {
+        const std::string why = walked(corner, 0.5, 3.5, step);
+        CHECK_MSG(why.empty(), "from the middle of (0, 3) by " + std::to_string(step) + ": " + why);
+    }
+
+    // And exhaustively, on fields with walls and mud (mud is what leaves a cell with no closer straight neighbour).
+    std::vector<FlowField> fields;
+    for (const Seeded& spec : kSeeded) {
+        const NavCostMap map = seededMap(spec);
+        SplitMix64 rng(spec.seed * 77u);
+        fields.push_back(solved(map, drawGoals(rng, spec.width, spec.height, spec.goals)));
+    }
+    for (uint64_t seed = 1; seed <= 200; ++seed) {
+        for (const uint32_t wall : {0u, 10u, 25u}) {
+            NavGrid grid = navfix::RandomGrid(20, 20, seed * 1000 + wall, wall, 25, 9);
+            SplitMix64 rng(seed + wall);
+            const uint32_t x = rng.below(20);
+            const uint32_t y = rng.below(20);
+            grid.SetCost(x, y, NavCostMap::kNormal);
+            fields.push_back(solved(grid.CostMap(), {NavCell{x, y}}));
+        }
+        const NavCostMap wide = navfix::RandomGridWide(14, 14, seed, 10, 40).CostMap();
+        fields.push_back(solved(wide, {NavCell{3, 3}, NavCell{11, 9}}));
+    }
+    size_t arrived = 0;
+    size_t rawHeld = 0;
+    std::string first;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        const FlowField& field = fields[i];
+        const std::string why = trapped(field, [&](int x, int y) { return field.FlowDirection(x, y); });
+        if (!why.empty() && first.empty()) first = "field " + std::to_string(i) + ": " + why;
+        arrived += why.empty() ? 1 : 0;
+        rawHeld += trapped(field, [&](int x, int y) {
+                       return field.DistanceAt(x, y) == NavCostMap::kUnreachable ? glm::vec2(0.0f) : rawGradient(field, x, y);
+                   }).empty()
+                       ? 1
+                       : 0;
+    }
+    CHECK_MSG(arrived == fields.size(), std::to_string(fields.size() - arrived) + " of " + std::to_string(fields.size()) + " fail, " + first);
+    CHECK_MSG(rawHeld < fields.size() / 2, "control: the check can fail: " + std::to_string(rawHeld));
+}
+
 void testACellDirectionBecomesAWorldDirectionOnEitherPlane() {
     NavBounds flat;
     flat.plane = NavBounds::Plane::XZ;
@@ -914,6 +1038,7 @@ void runTests() {
     testTheDirectionGlidesAtTheFieldsAngle();
     testTheDirectionIsNothingWhereFlowIsNothing();
     testTheDirectionNeverLeadsAwayOrIntoAWall();
+    testAUnitAnywhereInACellArrivesAndTouchesNoWall();
     testACellDirectionBecomesAWorldDirectionOnEitherPlane();
     testANewRequestIsPendingUntilStepsFinishIt();
     testAKeyIsTheGoalSetAndTheClass();

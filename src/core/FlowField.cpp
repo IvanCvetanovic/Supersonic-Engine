@@ -16,6 +16,62 @@ size_t radixBucket(uint32_t key, uint32_t last) {
     return static_cast<size_t>(32 - std::countl_zero(key ^ last));
 }
 
+int signOf(int64_t v) { return (v > 0) - (v < 0); }
+
+// What FlowDirectionAt asks of the arrays, about any cell and any step from it.
+struct FlowView {
+    const NavCostMap::Cost* costs;
+    const uint32_t* distances;
+    uint32_t width;
+    uint32_t height;
+
+    uint32_t distance(int64_t x, int64_t y) const { return distances[static_cast<size_t>(y) * width + static_cast<size_t>(x)]; }
+
+    bool open(int64_t x, int64_t y) const {
+        if (x < 0 || y < 0 || x >= width || y >= height) return false;
+        return costs[static_cast<size_t>(y) * width + static_cast<size_t>(x)] != NavCostMap::kBlocked;
+    }
+
+    // Whether a unit at (x, y) may step by (dx, dy): open, reached, and for a diagonal not past a wall's corner.
+    bool enterable(int64_t x, int64_t y, int dx, int dy) const {
+        if (!open(x + dx, y + dy)) return false;
+        if (dx != 0 && dy != 0 && (!open(x + dx, y) || !open(x, y + dy))) return false;
+        return distance(x + dx, y + dy) != NavCostMap::kUnreachable;
+    }
+
+    // The straight step to the closest straight neighbour that is closer than (x, y) is, in the fixed order; (0, 0) for none.
+    // A cell with none and a way down has only a diagonal, which takes mud on both sides of it: with equal costs a side cell of
+    // a diagonal is always closer than the cell the diagonal leaves.
+    glm::ivec2 closerStraight(int64_t x, int64_t y) const {
+        glm::ivec2 best(0, 0);
+        uint32_t bestDistance = distance(x, y);
+        for (const NavNeighbour& neighbour : kNavNeighbours) {
+            if (neighbour.dx != 0 && neighbour.dy != 0) continue;
+            if (!enterable(x, y, neighbour.dx, neighbour.dy)) continue;
+            const uint32_t there = distance(x + neighbour.dx, y + neighbour.dy);
+            if (there < bestDistance) {
+                bestDistance = there;
+                best = glm::ivec2(neighbour.dx, neighbour.dy);
+            }
+        }
+        return best;
+    }
+
+    // Whether (x, y) is one of the two cells a unit at the reached cell (cx, cy) passes between on a diagonal step it has to take
+    // because no straight neighbour of it is closer.
+    bool besideTheOnlyWayDownOf(int64_t x, int64_t y, int64_t cx, int64_t cy) const {
+        const uint32_t mine = distance(cx, cy);
+        for (const NavNeighbour& neighbour : kNavNeighbours) {   // almost always the first or second look finds one
+            if (neighbour.dx != 0 && neighbour.dy != 0) continue;
+            const int64_t nx = cx + neighbour.dx;
+            const int64_t ny = cy + neighbour.dy;
+            if (open(nx, ny) && distance(nx, ny) < mine) return false;
+        }
+        const glm::ivec2 step = FlowStepAt(costs, distances, width, height, static_cast<uint32_t>(cx), static_cast<uint32_t>(cy));
+        return (cx + step.x == x && cy == y) || (cx == x && cy + step.y == y);
+    }
+};
+
 } // namespace
 
 void FlowSearch::Begin(const NavCostMap::Cost* costs, uint32_t width, uint32_t height, const std::vector<NavCell>& goals,
@@ -224,27 +280,13 @@ glm::vec2 FlowField::FlowDirection(uint32_t x, uint32_t y) const {
 glm::vec2 FlowDirectionAt(const NavCostMap::Cost* costs, const uint32_t* distances, uint32_t width, uint32_t height, uint32_t x,
                           uint32_t y) {
     if (x >= width || y >= height) return glm::vec2(0.0f);
-    const uint32_t here = distances[static_cast<size_t>(y) * width + x];
+    const FlowView view{ costs, distances, width, height };
+    const uint32_t here = view.distance(x, y);
     if (here == NavCostMap::kUnreachable || here == 0) return glm::vec2(0.0f);
 
-    const auto open = [&](int dx, int dy) {
-        const int64_t cx = static_cast<int64_t>(x) + dx;
-        const int64_t cy = static_cast<int64_t>(y) + dy;
-        if (cx < 0 || cy < 0 || cx >= width || cy >= height) return false;
-        return costs[static_cast<size_t>(cy) * width + static_cast<size_t>(cx)] != NavCostMap::kBlocked;
-    };
-    // Whether a unit at (x, y) may step there: open, reached, and for a diagonal not past a wall's corner.
-    const auto enterable = [&](int dx, int dy) {
-        if (!open(dx, dy)) return false;
-        if (dx != 0 && dy != 0 && (!open(dx, 0) || !open(0, dy))) return false;
-        return distances[static_cast<size_t>(static_cast<int64_t>(y) + dy) * width +
-                         static_cast<size_t>(static_cast<int64_t>(x) + dx)] != NavCostMap::kUnreachable;
-    };
     // A neighbour that cannot be entered counts as this cell, so it pulls neither way.
     const auto value = [&](int dx, int dy) -> int64_t {
-        if (!enterable(dx, dy)) return here;
-        return distances[static_cast<size_t>(static_cast<int64_t>(y) + dy) * width +
-                         static_cast<size_t>(static_cast<int64_t>(x) + dx)];
+        return view.enterable(x, y, dx, dy) ? view.distance(static_cast<int64_t>(x) + dx, static_cast<int64_t>(y) + dy) : here;
     };
 
     // Positive is downhill to the right and to the next row.
@@ -252,20 +294,46 @@ glm::vec2 FlowDirectionAt(const NavCostMap::Cost* costs, const uint32_t* distanc
     int64_t gy = (value(-1, -1) - value(-1, 1)) + 2 * (value(0, -1) - value(0, 1)) + (value(1, -1) - value(1, 1));
 
     // Slide along a wall, not into it.
-    if (gx != 0 && !enterable(gx > 0 ? 1 : -1, 0)) gx = 0;
-    if (gy != 0 && !enterable(0, gy > 0 ? 1 : -1)) gy = 0;
+    if (gx != 0 && !view.enterable(x, y, signOf(gx), 0)) gx = 0;
+    if (gy != 0 && !view.enterable(x, y, 0, signOf(gy))) gy = 0;
 
-    // The first cell a walk from the middle enters is across the side of the longer component, or the corner when they are
-    // equal. It has to be open and closer, or the angle is thrown away for the eight-way step.
-    const int64_t ax = gx < 0 ? -gx : gx;
-    const int64_t ay = gy < 0 ? -gy : gy;
-    const int ex = ax >= ay ? (gx > 0) - (gx < 0) : 0;
-    const int ey = ay >= ax ? (gy > 0) - (gy < 0) : 0;
-    if ((ex == 0 && ey == 0) || !enterable(ex, ey) || value(ex, ey) >= here) {
-        const glm::ivec2 step = FlowStepAt(costs, distances, width, height, x, y);
+    // WHETHER A STEP TOWARD (sx, sy) LEADS DOWN FROM ANYWHERE IN THE CELL, which is what a unit that is not at the middle needs:
+    // it can cross into any cell ahead (the two side ones and the diagonal one), so each must be enterable and closer than this
+    // one. One thing more: a straight neighbour with no closer straight neighbour steps diagonally, past two side cells, and if
+    // this cell is one of them a unit can be here having come from it; then what is ahead must be closer than THAT neighbour, or
+    // the unit could be sent back to it, or past it and round, for ever.
+    const auto safe = [&](int sx, int sy) {
+        uint32_t farthest = 0;
+        const auto ahead = [&](int dx, int dy) {
+            if (!view.enterable(x, y, dx, dy)) return false;
+            const uint32_t there = view.distance(static_cast<int64_t>(x) + dx, static_cast<int64_t>(y) + dy);
+            farthest = std::max(farthest, there);
+            return there < here;
+        };
+        if (sx != 0 && !ahead(sx, 0)) return false;
+        if (sy != 0 && !ahead(0, sy)) return false;
+        if (sx != 0 && sy != 0 && !ahead(sx, sy)) return false;
+        for (const NavNeighbour& neighbour : kNavNeighbours) {
+            if (neighbour.dx != 0 && neighbour.dy != 0) continue;
+            const int64_t cx = static_cast<int64_t>(x) + neighbour.dx;
+            const int64_t cy = static_cast<int64_t>(y) + neighbour.dy;
+            if (!view.open(cx, cy) || view.distance(cx, cy) > farthest) continue;
+            if (view.besideTheOnlyWayDownOf(x, y, cx, cy)) return false;
+        }
+        return true;
+    };
+
+    if ((gx == 0 && gy == 0) || !safe(signOf(gx), signOf(gy))) {
+        // The angle is thrown away: the eight-way step if it is safe, else the closest straight neighbour. A cell with neither has
+        // only a diagonal down, and its two side cells are the ones held to its distance above.
+        glm::ivec2 step = FlowStepAt(costs, distances, width, height, x, y);
+        if (step == glm::ivec2(0, 0)) return glm::vec2(0.0f);
+        if (!safe(step.x, step.y)) {
+            const glm::ivec2 straight = view.closerStraight(x, y);
+            if (straight != glm::ivec2(0, 0)) step = straight;
+        }
         gx = step.x;
         gy = step.y;
-        if (gx == 0 && gy == 0) return glm::vec2(0.0f);
     }
 
     const double fx = static_cast<double>(gx);

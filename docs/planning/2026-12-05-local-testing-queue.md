@@ -3577,4 +3577,4 @@ Card: [HS3.md](2026-11-27-plan/cards/HS3.md).
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS3.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_flowfield`, `test_nav`, `test_determinism`, `test_replay` | No warning; 0 failures in each. `test_flowfield` holds `NavGrid`'s distances, flow steps and hashes to values read under GCC 13.3 before the change: one that differs on MSVC is a finding to report, not a value to move |
-| [ ] | both laptops | agent | BK.HS3.02: a Release tree with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, then `flowfield_bench --rounds 7` | Record the six rows per machine, never gated. The last line should read `checksum bb5d2fd90ac0d468` as under GCC 13.3; another value is a finding to report |
+| [ ] | both laptops | agent | BK.HS3.02: a Release tree with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, then `flowfield_bench --rounds 7` | Record the six rows per machine, never gated. The last line should read `checksum 18d98650b7480247` as under GCC 13.3; another value is a finding to report |

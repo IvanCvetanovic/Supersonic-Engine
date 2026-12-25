@@ -94,7 +94,7 @@ The **radix heap** is taken: never much behind the best, no window, so no cost c
 | 512 open / rough | 9.8 / 22 ms | 9.8 / 18 ms | 132 / 105 steps, under 0.5 ms each | 7.4 / 12 ms |
 | 1,024 open / rough | 59 / 80 ms | 42 / 73 ms | 525 / 419 steps, under 0.7 ms each | 24 / 59 ms |
 
-The checksum of distances and directions is `bb5d2fd90ac0d468` under GCC 13.3 and Clang 18.1.3. The row's 512 by 512 is met by either a budget or a few ticks' patience; 1,024 by 1,024 wants a budget.
+The checksum of distances and directions is `18d98650b7480247` under GCC 13.3 and Clang 18.1.3 (`bb5d2fd90ac0d468` before the review pass changed the directions). The row's 512 by 512 is met by either a budget or a few ticks' patience; 1,024 by 1,024 wants a budget.
 
 **Not built.** HS4 (size classes, dynamic obstacles, terrain, placement), incremental field repair, a script ABI block, threaded building, a line-of-sight shortcut to the goal, `agentClass` beyond an opaque number.
 
