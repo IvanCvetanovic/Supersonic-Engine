@@ -43,6 +43,12 @@ struct Pair {
 // The half-plane this unit must stay in because of the other (the paper's ORCA half-plane).
 Line PairLine(const Pair& pair);
 
+// The half-planes that keep the middle of a unit at `at` out of the blocked cells of `map` (off the grid counts) for `horizon` seconds at any
+// velocity up to `maxSpeed`: at most four cells away, one per blocked cell that no nearer blocked cell stands in front of. Appended to `out`.
+// The size of the unit is not in it (a class map of NavClearance keeps a big unit off a wall). None for a unit that is itself in a wall or
+// off the grid, which is how it gets out.
+void WallLines(const NavCostMap& map, const NavBounds& bounds, const glm::vec2& at, float maxSpeed, float horizon, std::vector<Line>& out);
+
 // The velocity nearest `preferred` that is inside every line and the disc of `maxSpeed`. When there is none, the one that goes the least far
 // into the forbidden side of any line, the first `hardLines` of them never (their half-planes must hold the velocity (0, 0): wall lines do).
 // `scratch` is working space kept by the caller.

@@ -94,7 +94,7 @@ cards landing on the joined engine, newest group first.
 
 ### Local avoidance: core/CrowdAvoidance (HS6)    the HS6 commits, 25 December 2026
 Level:      Build (additive: a new pair of engine files and a new suite)
-Changed:    New `core/CrowdAvoidance.hpp`: the pure functions of reciprocal avoidance (`Orca::PairLine`, `Orca::Solve`), written from the ORCA paper with no third-party code.
+Changed:    New `core/CrowdAvoidance.hpp`: the pure functions of reciprocal avoidance (`Orca::PairLine`, `Orca::Solve`, and `Orca::WallLines` for the blocked cells of a navigation map), written from the ORCA paper with no third-party code.
 Affects:    No game: nothing calls them.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.

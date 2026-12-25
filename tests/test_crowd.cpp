@@ -5,6 +5,7 @@
 #include "TestHarness.hpp"
 
 #include "core/CrowdAvoidance.hpp"
+#include "core/NavCostMap.hpp"
 
 #include <glm/glm.hpp>
 
@@ -428,12 +429,124 @@ static void testSolveAgreesWithTheReference() {
     CHECK_MSG(oneLess > 200, std::to_string(oneLess));
 }
 
+// ---- walls ----------------------------------------------------------------------------------------------------------------------------
+
+struct Room {
+    NavCostMap map;
+    NavBounds bounds;
+    Room(uint32_t width, uint32_t height, float cell, NavBounds::Plane plane = NavBounds::Plane::XZ) {
+        CHECK(map.Resize(width, height));
+        bounds.cellSize = cell;
+        bounds.plane = plane;
+    }
+    void wall(uint32_t x, uint32_t y) { CHECK(map.SetCost(x, y, NavCostMap::kBlocked)); }
+    // Where a planar position is: the column and row, or -1 off the grid. The test's own arithmetic.
+    bool inside(const glm::vec2& at, float margin) const {
+        const float gx = (at.x - bounds.origin.x) / bounds.cellSize;
+        const float gy = (bounds.plane == NavBounds::Plane::XY ? bounds.origin.y - at.y : at.y - bounds.origin.z) / bounds.cellSize;
+        for (int y = -1; y <= static_cast<int>(map.Height()); ++y) {
+            for (int x = -1; x <= static_cast<int>(map.Width()); ++x) {
+                const bool off = x < 0 || y < 0 || x >= static_cast<int>(map.Width()) || y >= static_cast<int>(map.Height());
+                if (!off && !map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) continue;
+                if (gx > x + margin && gx < x + 1 - margin && gy > y + margin && gy < y + 1 - margin) return true;
+            }
+        }
+        return false;
+    }
+};
+
+static std::vector<Orca::Line> wallLines(const Room& room, const glm::vec2& at, float maxSpeed, float horizon) {
+    std::vector<Orca::Line> lines;
+    Orca::WallLines(room.map, room.bounds, at, maxSpeed, horizon, lines);
+    return lines;
+}
+
+static void testWallsByHand() {
+    Room room(8, 8, 1.0f);
+    room.wall(3, 2);
+    // Due west of the wall by 0.5 m: one half-plane, at most 1 m/s toward it over half a second.
+    std::vector<Orca::Line> lines = wallLines(room, {2.5f, 2.5f}, 4.0f, 0.5f);
+    CHECK_EQ(lines.size(), size_t{1});
+    CHECK_MSG(near(lines.at(0).normal, {-1, 0}, 1e-5f), show(lines.at(0).normal));
+    CHECK_NEAR(depth(lines.at(0), {1.0f, 3.0f}), 0.0f);
+    CHECK(depth(lines.at(0), {1.5f, 0.0f}) > 0.0f);
+    // Two walls in a row toward the unit: the far one is behind the near one, one line.
+    room.wall(4, 2);
+    CHECK_EQ(wallLines(room, {2.5f, 2.5f}, 4.0f, 0.5f).size(), size_t{1});
+    // Out of reach: none. Reach is top speed times horizon.
+    CHECK(wallLines(room, {2.5f, 5.5f}, 4.0f, 0.5f).empty());
+    // A corner: the diagonal cell gives a diagonal normal.
+    Room corner(8, 8, 1.0f);
+    corner.wall(3, 3);
+    lines = wallLines(corner, {2.5f, 2.5f}, 4.0f, 0.5f);
+    CHECK_EQ(lines.size(), size_t{1});
+    CHECK_MSG(near(lines.at(0).normal, {-0.70710678f, -0.70710678f}, 1e-4f), show(lines.at(0).normal));
+    // The edge of the grid is a wall.
+    lines = wallLines(corner, {0.5f, 4.5f}, 4.0f, 0.5f);
+    CHECK_EQ(lines.size(), size_t{1});
+    CHECK_MSG(near(lines.at(0).normal, {1, 0}, 1e-5f), show(lines.at(0).normal));
+    // A unit inside a wall, or off the grid, is given nothing (that is how it gets out).
+    CHECK(wallLines(room, {3.5f, 2.5f}, 4.0f, 0.5f).empty());
+    CHECK(wallLines(room, {-1.0f, 2.5f}, 4.0f, 0.5f).empty());
+    // XY: rows go down. Cell (8, 8) is at y in [-9, -8], and the unit above it (row 7) is pushed up.
+    Room xy(16, 16, 1.0f, NavBounds::Plane::XY);
+    xy.wall(8, 8);
+    lines = wallLines(xy, {8.5f, -7.5f}, 4.0f, 0.5f);
+    CHECK_EQ(lines.size(), size_t{1});
+    CHECK_MSG(near(lines.at(0).normal, {0, 1}, 1e-5f), show(lines.at(0).normal));
+    // A unit that stops or has no top speed or horizon needs none.
+    CHECK(wallLines(room, {2.5f, 2.5f}, 0.0f, 0.5f).empty());
+    CHECK(wallLines(room, {2.5f, 2.5f}, 4.0f, 0.0f).empty());
+}
+
+// The velocity the solve returns does not take a unit's middle into a blocked cell (or off the grid) within the horizon.
+static void testWallsKeepAUnitOut() {
+    Rng rng(4);
+    std::vector<Orca::Line> lines, scratch;
+    int cases = 0, entered = 0, without = 0;
+    for (int trial = 0; trial < 400; ++trial) {
+        const float cell = trial % 3 == 0 ? 0.5f : (trial % 3 == 1 ? 1.0f : 2.0f);
+        Room room(10, 9, cell, trial % 2 == 0 ? NavBounds::Plane::XZ : NavBounds::Plane::XY);
+        room.bounds.origin = trial % 4 < 2 ? glm::vec3(0.0f) : glm::vec3(-3.0f, 7.0f, 2.0f);
+        for (int w = 0; w < 25; ++w) room.wall(rng.below(10), rng.below(9));
+        const float horizon = 0.5f;
+        const float maxSpeed = 4.0f * cell / horizon * rng.between(0.2f, 1.0f);  // reach of at most four cells
+        for (int k = 0; k < 40; ++k) {
+            const float gx = rng.between(0.0f, 10.0f);
+            const float gy = rng.between(0.0f, 9.0f);
+            if (room.map.Blocked(static_cast<uint32_t>(gx), static_cast<uint32_t>(gy))) continue;
+            const float ox = room.bounds.origin.x;
+            const bool xyPlane = room.bounds.plane == NavBounds::Plane::XY;
+            const glm::vec2 at(ox + gx * cell, xyPlane ? room.bounds.origin.y - gy * cell : room.bounds.origin.z + gy * cell);
+            lines = wallLines(room, at, maxSpeed, horizon);
+            const glm::vec2 preferred = rng.vec(maxSpeed);
+            const glm::vec2 v = Orca::Solve(lines, lines.size(), maxSpeed, preferred, scratch);
+            const glm::vec2 loose = Orca::Solve({}, 0, maxSpeed, preferred, scratch);
+            ++cases;
+            bool hit = false, hitLoose = false;
+            for (int i = 1; i <= 40; ++i) {
+                const float t = horizon * static_cast<float>(i) / 40.0f;
+                hit = hit || room.inside(at + v * t, 2e-3f);
+                hitLoose = hitLoose || room.inside(at + loose * t, 2e-3f);
+            }
+            entered += hit ? 1 : 0;
+            without += hitLoose ? 1 : 0;
+        }
+    }
+    CHECK_MSG(cases > 8000, std::to_string(cases));
+    CHECK_MSG(entered == 0, std::to_string(entered) + " of " + std::to_string(cases) + " end up in a wall");
+    // The control: without the wall lines many do.
+    CHECK_MSG(without > 500, std::to_string(without));
+}
+
 void runTests() {
     testPairLineByHand();
     testPairLineAgreesWithTheReference();
     testTheTheoremHolds();
     testSolveByHand();
     testSolveAgreesWithTheReference();
+    testWallsByHand();
+    testWallsKeepAUnitOut();
 }
 
 TEST_MAIN("test_crowd", 10)

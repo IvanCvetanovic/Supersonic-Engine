@@ -86,7 +86,58 @@ size_t incremental(std::span<const Line> lines, float maxSpeed, const glm::vec2&
     return lines.size();
 }
 
+constexpr int kWallReachCells = 4;
+
 } // namespace
+
+void WallLines(const NavCostMap& map, const NavBounds& bounds, const glm::vec2& at, float maxSpeed, float horizon, std::vector<Line>& out) {
+    const float cell = bounds.cellSize;
+    if (!(cell > 0.0f) || !(maxSpeed > 0.0f) || !(horizon > 0.0f)) return;
+    // The grid's own frame: x to the next column, y to the next row (rows count down on an XY grid).
+    const bool xy = bounds.plane == NavBounds::Plane::XY;
+    const float sign = xy ? -1.0f : 1.0f;
+    const float gx = at.x - bounds.origin.x;
+    const float gy = sign * (at.y - (xy ? bounds.origin.y : bounds.origin.z));
+    const auto width = static_cast<int>(map.Width());
+    const auto height = static_cast<int>(map.Height());
+    if (!(gx >= 0.0f) || !(gy >= 0.0f) || !(gx / cell < static_cast<float>(width)) || !(gy / cell < static_cast<float>(height))) return;
+    const int ux = static_cast<int>(gx / cell);
+    const int uy = static_cast<int>(gy / cell);
+    const auto blocked = [&](int x, int y) {
+        return x < 0 || y < 0 || x >= width || y >= height || map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+    };
+    if (blocked(ux, uy)) return;
+    const float reach = maxSpeed * horizon;
+    const int cells = static_cast<int>(std::ceil(std::min(reach / cell, static_cast<float>(kWallReachCells))));
+    for (int y = uy - cells; y <= uy + cells; ++y) {
+        for (int x = ux - cells; x <= ux + cells; ++x) {
+            if (!blocked(x, y)) continue;
+            const float left = static_cast<float>(x) * cell;
+            const float top = static_cast<float>(y) * cell;
+            // Which way the unit is from the cell, along each axis: -1, 0 (level with it) or 1.
+            const int tx = gx < left ? -1 : (gx > left + cell ? 1 : 0);
+            const int ty = gy < top ? -1 : (gy > top + cell ? 1 : 0);
+            // A blocked neighbour toward the unit stands in front of this cell: its half-plane keeps the unit out of this one too.
+            if ((tx != 0 && blocked(x + tx, y)) || (ty != 0 && blocked(x, y + ty))) continue;
+            const glm::vec2 d(gx - std::min(std::max(gx, left), left + cell), gy - std::min(std::max(gy, top), top + cell));
+            const float distance = length(d);
+            if (distance > reach) continue;
+            glm::vec2 normal(0.0f);
+            if (distance > kEps) {
+                normal = d / distance;
+            } else {
+                // On the cell's edge: away from it, toward the cell the unit is in.
+                normal = glm::vec2(static_cast<float>((ux > x) - (ux < x)), static_cast<float>((uy > y) - (uy < y)));
+                const float size = length(normal);
+                if (!(size > 0.0f)) continue;
+                normal /= size;
+            }
+            // dot(v, normal) >= -distance / horizon.
+            const glm::vec2 planarNormal(normal.x, sign * normal.y);
+            out.push_back(Line{planarNormal * (-distance / horizon), planarNormal});
+        }
+    }
+}
 
 Line PairLine(const Pair& pair) {
     const glm::vec2 p = pair.relativePosition;
