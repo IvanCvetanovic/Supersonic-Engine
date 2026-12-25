@@ -4222,7 +4222,9 @@ while its surface still applies.
 contact lists (`Contact::surfaceA` and `surfaceB`), a `ContactTracker::Event` (`surface` is the OTHER
 entity's; 0 on an Exit), and a `ProjectileHit`. `PhysicsSystem::SurfaceOf(registry, entity)` answers it for
 an entity a game has in its hand. A pending contact event in a Runtime checkpoint keeps it, as a twelfth
-item of the event written only when it is not 0.
+item of the event written only when it is not 0. The one `RayHit` that does not carry it is
+`SpatialIndex::RaycastAll`'s (7s): it answers about a game's points and radii and not about colliders, so its
+`surface` is 0, and `SurfaceOf` answers for the entity it names.
 
 **What a game does with it.** A surface table says what a number means: a JSON file, by default
 `default.surfaces` in `assets/materials` (a folder an export copies; the engine's own project has no such
