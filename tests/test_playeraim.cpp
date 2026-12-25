@@ -10,11 +10,13 @@
 #include "core/CameraPresentation.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/Activation.hpp"
 #include "core/RandomService.hpp"
 #include "core/Input.hpp"
+#include "core/InputRecording.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/RuntimeState.hpp"
@@ -23,6 +25,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
+#include "core/TickInputProvider.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +33,8 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -942,6 +947,196 @@ static void testTheBobIsSnappedWithA2DRig() {
     CHECK_MSG(offWithout, "control: without the snap the bob is between pixels");
 }
 
+// ---- a shooter's tick, recorded, replayed and checkpointed ----------------------------------------------------------------------
+
+// What a first-person game's layer does on the tick. Everything it keeps is in the registry (a restore replaces the world under it), so it looks the
+// camera up and reads the clock each tick.
+class ShooterLayer final : public EngineLayer {
+public:
+    ShooterLayer(bool feel, std::vector<glm::vec3>* shots) : m_feel(feel), m_shots(shots) {}
+    const char* Name() const override { return "Shooter"; }
+
+    void OnAttach(entt::registry& registry) override {
+        const entt::entity camera = FindPrimaryCamera(registry);
+        CHECK(camera != entt::null);
+        if (camera == entt::null) return;
+        PlayerAimSystem::Attach(registry, camera);
+        static_cast<void>(registry.get_or_emplace<RecoilComponent>(camera));
+        if (m_feel) static_cast<void>(registry.get_or_emplace<CameraFeelComponent>(camera));
+    }
+
+    void OnFixedUpdate(entt::registry& registry, float dt) override {
+        const entt::entity camera = FindPrimaryCamera(registry);
+        if (camera == entt::null) return;
+        if (!m_feel) registry.remove<CameraFeelComponent>(camera);   // a restored scene may have carried one
+        const uint64_t tick = registry.ctx().get<SimulationClock>().tick;
+        if (tick % 10 == 3) {   // a shot
+            PlayerAimSystem::Kick(registry, camera, 0.02f, tick % 20 == 3 ? 0.006f : -0.004f);
+            glm::vec3 direction(0.0f);
+            CHECK(PlayerAimSystem::Spread(registry, camera, 0.05f, direction));
+            if (m_shots != nullptr) m_shots->push_back(direction);
+            CameraFeelSystem::AddTrauma(registry, camera, 0.4f);
+            CameraFeelSystem::AddFovKick(registry, camera, 2.0f);
+        }
+        PlayerAimSystem::Update(registry, dt);
+        CameraFeelSystem::Walk(registry, camera, 3.0f * dt);
+        CameraFeelSystem::Step(registry, dt);
+    }
+
+private:
+    bool m_feel;
+    std::vector<glm::vec3>* m_shots;
+};
+
+// A tick's input made up from the scene's own tick number and written down as a recording writes one, with the checkpoints a recording takes (before the
+// tick runs, every sixtieth). RecordingSession will not take a provider and record too, so the test keeps the file itself.
+class ScriptedMouse final : public TickInputProvider {
+public:
+    explicit ScriptedMouse(InputRecording* out) : m_out(out) {}
+    bool BeginTick(entt::registry& registry, uint64_t runTick) override {
+        const uint64_t tick = registry.ctx().get<SimulationClock>().tick;
+        Input::TickInput input;
+        input.mouseDelta = glm::vec2(static_cast<float>((tick * 7u) % 11u) - 5.0f, static_cast<float>((tick * 3u) % 5u) - 2.0f);
+        input.axes = {{"LookX", tick % 40u < 20u ? 0.5f : -0.25f}, {"LookY", 0.125f}};
+        if (m_out != nullptr) {
+            if (runTick % InputRecording::kDefaultCheckpointInterval == 0) m_out->checkpoints.push_back(ReplayCheckpoint{runTick, StateHash::Compute(registry)});
+            m_out->ticks.push_back(input);
+        }
+        FeedTick(registry, input);
+        return true;
+    }
+    const char* Kind() const override { return "scripted"; }
+
+private:
+    InputRecording* m_out;
+};
+
+constexpr int kShooterFrames = 150;
+
+static void testAReplayReproducesTheShooterWithTheFeelOnOrOff() {
+    const fs::path folder = scratch("replay");
+    const std::string file = (folder / "shooter.replay").string();
+    InputRecording recording;
+    recording.scenePath = kMainScene;
+    recording.fixedDelta = 1.0f / 60.0f;
+
+    // The run that is recorded, with the feel on.
+    std::vector<glm::vec3> liveShots;
+    uint64_t liveHash = 0;
+    float liveYaw = 0.0f;
+    restProcess();
+    {
+        SimulationHost host(headlessOptions());
+        host.PushLayer(std::make_unique<ShooterLayer>(true, &liveShots));
+        CHECK(host.Session().SetInputProvider(std::make_unique<ScriptedMouse>(&recording)));
+        host.RunFrames(kShooterFrames);
+        liveHash = host.Hash();
+        recording.checkpoints.push_back(ReplayCheckpoint{recording.ticks.size(), liveHash});
+        const entt::entity camera = FindPrimaryCamera(host.Registry());
+        CHECK(camera != entt::null);
+        liveYaw = host.Registry().get<PlayerAimComponent>(camera).yaw;
+        // The feel is on: the drawn camera is not the one the game aims through.
+        const CameraComponent source = host.Registry().get<CameraComponent>(camera);
+        CHECK(!sameCamera(CameraPresentation::Make(host.Registry(), camera, source, 640, 360), source));
+    }
+    CHECK(static_cast<int>(recording.ticks.size()) == kShooterFrames);
+    CHECK(liveShots.size() == 15u);
+    CHECK(std::fabs(liveYaw - PlayerAimComponent{}.yaw) > 0.05f);   // the input turned it
+    std::string error;
+    CHECK_MSG(InputRecording::Save(recording, file, error), error);
+
+    // Replayed, with the feel off and with it on: the same run.
+    for (const bool feel : {false, true}) {
+        restProcess();
+        std::vector<glm::vec3> shots;
+        LaunchOptions options = headlessOptions();
+        options.replayPath = file;
+        SimulationHost host(options);
+        host.PushLayer(std::make_unique<ShooterLayer>(feel, &shots));
+        host.RunFrames(kShooterFrames);
+        std::ostringstream out;
+        host.Finish(out);
+        CHECK_MSG(!host.Session().Diverged(), "feel " + std::to_string(feel) + " diverged at " + std::to_string(host.Session().DivergedAtTick()));
+        CHECK_MSG(out.str().find("Replay reproduced 150 of 150") != std::string::npos, out.str());
+        CHECK(host.Hash() == liveHash);
+        CHECK(shots.size() == liveShots.size());
+        bool same = shots.size() == liveShots.size();
+        for (size_t i = 0; same && i < shots.size(); ++i) same = sameBits(shots[i], liveShots[i]);
+        CHECK(same);
+    }
+
+    // CONTROL: one pixel of movement different in one tick is another run.
+    InputRecording nudged = recording;
+    nudged.ticks[40].mouseDelta.x += 1.0f;
+    const std::string other = (folder / "nudged.replay").string();
+    CHECK_MSG(InputRecording::Save(nudged, other, error), error);
+    restProcess();
+    {
+        LaunchOptions options = headlessOptions();
+        options.replayPath = other;
+        SimulationHost host(options);
+        host.PushLayer(std::make_unique<ShooterLayer>(true, nullptr));
+        host.RunFrames(kShooterFrames);
+        CHECK(host.Session().Diverged());
+        CHECK(host.Session().DivergedAtTick() == 60u);
+    }
+    restProcess();
+}
+
+static void testARuntimeSlotResumesTheShooter() {
+    const fs::path folder = scratch("resume");
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "shooter";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+    constexpr int kSaveAt = 37;   // between two shots, the recoil still returning
+    constexpr int kMore = 40;
+
+    std::vector<uint64_t> original;
+    restProcess();
+    {
+        SimulationHost host(headlessOptions());
+        host.PushLayer(std::make_unique<ShooterLayer>(true, nullptr));
+        CHECK(host.Session().SetInputProvider(std::make_unique<ScriptedMouse>(nullptr)));
+        host.RunFrames(kSaveAt);
+        const auto& recoil = host.Registry().get<RecoilComponent>(FindPrimaryCamera(host.Registry()));
+        CHECK(recoil.pitch > 0.0f && recoil.pitchVelocity != 0.0f && recoil.shots > 0u);
+        const sg::WriteResult written = sg::Write(folder, "shooter", host.Registry(), write);
+        CHECK_MSG(written.ok, written.error);
+        original.push_back(host.Hash());
+        for (int i = 0; i < kMore; ++i) {
+            host.RunFrames(1);
+            original.push_back(host.Hash());
+        }
+    }
+    // `nudge` is the control: a restored run whose aim is a hair off must not pass for the original.
+    const auto resumed = [&](float nudge) {
+        std::vector<uint64_t> trail;
+        restProcess();
+        {
+            SimulationHost host(headlessOptions());
+            host.PushLayer(std::make_unique<ShooterLayer>(true, nullptr));
+            CHECK(host.Session().SetInputProvider(std::make_unique<ScriptedMouse>(nullptr)));
+            const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "shooter", read);
+            CHECK_MSG(restored.queued, restored.error);
+            host.RunFrames(1);
+            host.Registry().get<PlayerAimComponent>(FindPrimaryCamera(host.Registry())).yaw += nudge;
+            trail.push_back(host.Hash());
+            for (int i = 0; i < kMore; ++i) {
+                host.RunFrames(1);
+                trail.push_back(host.Hash());
+            }
+        }
+        restProcess();
+        return trail;
+    };
+    CHECK(resumed(0.0f) == original);
+    CHECK(resumed(1.0e-4f) != original);
+}
+
 static void runTests() {
     testTheForwardTableIsReproducedBitForBit();
     testForwardIsTheCamerasConvention();
@@ -965,6 +1160,8 @@ static void runTests() {
     testTheFeelIsInNoHashAndStopsWithItsEntity();
     testTheFeelRoundTripsAScene();
     testTheBobIsSnappedWithA2DRig();
+    testAReplayReproducesTheShooterWithTheFeelOnOrOff();
+    testARuntimeSlotResumesTheShooter();
 }
 
 TEST_MAIN("test_playeraim", 60)
