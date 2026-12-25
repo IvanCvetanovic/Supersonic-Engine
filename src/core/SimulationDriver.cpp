@@ -11,6 +11,7 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/LayerStack.hpp"
 #include "core/MovingPlatformSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -177,6 +178,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             // dt is the game tick (a rider takes the platform's velocity in each of the N steps below, so it is displacement over the TICK that carries it by exactly
             // the move), and the layers and scripts that run after the solver see the platforms already moved, which is the order S2's carry needs.
             MovingPlatformSystem::Update(m_p.registry, gameTick);
+            // AND THE PATH FOLLOWERS (HU8), in the same place for the same reasons: a held tick moves none, and whatever stands on a kinematic one is carried by the move.
+            PathFollowerSystem::Update(m_p.registry, gameTick);
 
             // THIS TICK'S SOLVER PLAN, from the settings as the tick finds them (see the note above on why not once a frame). Inside the
             // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer

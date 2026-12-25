@@ -241,7 +241,79 @@ def block():
     return "\n".join(lines)
 
 
-BLOCKS = {"spline": block}
+# ---- the follower's step -----------------------------------------------------------------------------------------
+
+def advance(mode, distance, backwards, speed, dt, length, closed):
+    """PathFollowerSystem::Advance: (distance, backwards, finished, jumped)."""
+    if not length > 0.0:
+        return 0.0, False, mode == "once", False
+    at = distance
+    step = f32(speed * dt)
+    if at < 0.0:
+        at = 0.0
+    if mode == "once":
+        at = min(at, length)
+        d = f32(at + step)
+        d = 0.0 if d < 0.0 else length if d > length else d
+        return d, False, (speed > 0.0 and d >= length) or (speed < 0.0 and d <= 0.0), False
+    if mode == "loop":
+        if at >= length:
+            at = math.fmod(at, length)
+        raw = f32(at + step)
+        d = math.fmod(raw, length)
+        if d < 0.0:
+            d = f32(d + length)
+        if not d < length:
+            d = 0.0
+        return d, False, False, (not closed) and (raw >= length or raw < 0.0)
+    at = min(at, length)
+    total = f32(length * 2.0)
+    phase = math.fmod(f32((f32(total - at) if backwards else at) + step), total)
+    if phase < 0.0:
+        phase = f32(phase + total)
+    if not phase < total:
+        phase = 0.0
+    back = phase > length
+    return (f32(total - phase) if back else phase), back, False, False
+
+
+# mode, start distance, start backwards, speed, dt, length, closed path
+FOLLOWER_CASES = [
+    ("once", 0.0, False, 4.0, 0.25, 10.0, False),
+    ("once", 10.0, False, -3.0, 0.5, 10.0, False),
+    ("loop", 0.0, False, 7.0, 0.1, 5.0, False),
+    ("loop", 4.875, False, -7.0, 0.1, 5.0, True),
+    ("loop", 12.5, False, 100.0, 0.3, 5.0, False),
+    ("pingpong", 0.0, False, 3.3, 0.1, 5.0, False),
+    ("pingpong", 2.0, True, 25.0, 1.0, 10.0, False),
+    ("pingpong", 1.0, False, -3.0, 0.7, 4.0, False),
+    ("once", 2.0, False, 0.0, 0.5, 8.0, False),
+    ("pingpong", 3.0, False, 2.0, 1.0 / 60.0, 3.25, False),
+]
+MODES = {"once": "Once", "loop": "Loop", "pingpong": "PingPong"}
+FOLLOWER_STEPS = 12
+
+
+def follower_block():
+    lines = ["// BEGIN GOLDEN follower (tools/spline_ref.py)"]
+    lines.append("// {mode, start distance bits, start backwards, speed bits, dt bits, length bits, closed, {distance bits, flags: 1 backwards, 2 finished, 4 jumped}}")
+    lines.append("static const FollowerGolden kFollowerGoldens[] = {")
+    for mode, distance, backwards, speed, dt, length, closed in FOLLOWER_CASES:
+        distance, speed, dt, length = f32(distance), f32(speed), f32(dt), f32(length)
+        rows = []
+        d, b = distance, backwards
+        for _ in range(FOLLOWER_STEPS):
+            d, b, finished, jumped = advance(mode, d, b, speed, dt, length, closed)
+            rows.append("{0x%08xu, %du}" % (bits32(d), (1 if b else 0) | (2 if finished else 0) | (4 if jumped else 0)))
+        lines.append("    {PathMode::%s, 0x%08xu, %s, 0x%08xu, 0x%08xu, 0x%08xu, %s," % (
+            MODES[mode], bits32(distance), "true" if backwards else "false", bits32(speed), bits32(dt), bits32(length), "true" if closed else "false"))
+        lines.append("     {%s}}," % ", ".join(rows))
+    lines.append("};")
+    lines.append("// END GOLDEN follower")
+    return "\n".join(lines)
+
+
+BLOCKS = {"spline": block, "follower": follower_block}
 
 
 def split(text, name):

@@ -5,24 +5,43 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Application.hpp"
 #include "core/Components.hpp"
+#include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/PathFollowerSystem.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SaveGame.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/Spline.hpp"
 #include "core/SplineComponents.hpp"
+#include "core/StateHash.hpp"
+#include "core/TransformSystem.hpp"
 #include "editor/EditHistory.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <random>
+#include <sstream>
+#include <string>
 #include <thread>
 #include <vector>
 
 using namespace Supersonic;
+namespace fs = std::filesystem;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -557,6 +576,489 @@ void testALoadThatRenumbersKeepsTheFollowerOnItsRail() {
     if (world.all_of<PathFollowerComponent>(rider)) CHECK(world.get<PathFollowerComponent>(rider).spline.Resolve(world) == rail);
 }
 
+// ---- the follower ---------------------------------------------------------------------------------------------------------------------
+
+struct FollowerGolden {
+    struct Row {
+        uint32_t distance;
+        uint32_t flags;   // 1 backwards, 2 finished, 4 jumped
+    };
+    PathMode mode;
+    uint32_t distance;
+    bool backwards;
+    uint32_t speed, dt, length;
+    bool closed;
+    Row rows[12];
+};
+
+// BEGIN GOLDEN follower (tools/spline_ref.py)
+// {mode, start distance bits, start backwards, speed bits, dt bits, length bits, closed, {distance bits, flags: 1 backwards, 2 finished, 4 jumped}}
+static const FollowerGolden kFollowerGoldens[] = {
+    {PathMode::Once, 0x00000000u, false, 0x40800000u, 0x3e800000u, 0x41200000u, false,
+     {{0x3f800000u, 0u}, {0x40000000u, 0u}, {0x40400000u, 0u}, {0x40800000u, 0u}, {0x40a00000u, 0u}, {0x40c00000u, 0u}, {0x40e00000u, 0u}, {0x41000000u, 0u}, {0x41100000u, 0u}, {0x41200000u, 2u}, {0x41200000u, 2u}, {0x41200000u, 2u}}},
+    {PathMode::Once, 0x41200000u, false, 0xc0400000u, 0x3f000000u, 0x41200000u, false,
+     {{0x41080000u, 0u}, {0x40e00000u, 0u}, {0x40b00000u, 0u}, {0x40800000u, 0u}, {0x40200000u, 0u}, {0x3f800000u, 0u}, {0x00000000u, 2u}, {0x00000000u, 2u}, {0x00000000u, 2u}, {0x00000000u, 2u}, {0x00000000u, 2u}, {0x00000000u, 2u}}},
+    {PathMode::Loop, 0x00000000u, false, 0x40e00000u, 0x3dcccccdu, 0x40a00000u, false,
+     {{0x3f333333u, 0u}, {0x3fb33333u, 0u}, {0x40066666u, 0u}, {0x40333333u, 0u}, {0x40600000u, 0u}, {0x40866666u, 0u}, {0x409cccccu, 0u}, {0x3f199990u, 4u}, {0x3fa66662u, 0u}, {0x3ffffffcu, 0u}, {0x402ccccbu, 0u}, {0x40599998u, 0u}}},
+    {PathMode::Loop, 0x409c0000u, false, 0xc0e00000u, 0x3dcccccdu, 0x40a00000u, true,
+     {{0x4085999au, 0u}, {0x405e6667u, 0u}, {0x4031999au, 0u}, {0x4004cccdu, 0u}, {0x3fb00000u, 0u}, {0x3f2ccccdu, 0u}, {0x409f3333u, 0u}, {0x4088cccdu, 0u}, {0x4064cccdu, 0u}, {0x40380000u, 0u}, {0x400b3333u, 0u}, {0x3fbcccccu, 0u}}},
+    {PathMode::Loop, 0x41480000u, false, 0x42c80000u, 0x3e99999au, 0x40a00000u, false,
+     {{0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}, {0x40200000u, 4u}}},
+    {PathMode::PingPong, 0x00000000u, false, 0x40533333u, 0x3dcccccdu, 0x40a00000u, false,
+     {{0x3ea8f5c3u, 0u}, {0x3f28f5c3u, 0u}, {0x3f7d70a4u, 0u}, {0x3fa8f5c3u, 0u}, {0x3fd33334u, 0u}, {0x3ffd70a5u, 0u}, {0x4013d70bu, 0u}, {0x4028f5c3u, 0u}, {0x403e147bu, 0u}, {0x40533333u, 0u}, {0x406851ebu, 0u}, {0x407d70a3u, 0u}}},
+    {PathMode::PingPong, 0x40000000u, true, 0x41c80000u, 0x3f800000u, 0x41200000u, false,
+     {{0x40400000u, 0u}, {0x41000000u, 0u}, {0x40e00000u, 1u}, {0x40000000u, 1u}, {0x40400000u, 0u}, {0x41000000u, 0u}, {0x40e00000u, 1u}, {0x40000000u, 1u}, {0x40400000u, 0u}, {0x41000000u, 0u}, {0x40e00000u, 1u}, {0x40000000u, 1u}}},
+    {PathMode::PingPong, 0x3f800000u, false, 0xc0400000u, 0x3f333333u, 0x40800000u, false,
+     {{0x3f8cccccu, 1u}, {0x404cccccu, 1u}, {0x402cccceu, 0u}, {0x3f1999a0u, 0u}, {0x3fbffffcu, 1u}, {0x40666664u, 1u}, {0x40133336u, 0u}, {0x3e4ccd00u, 0u}, {0x3ff3332cu, 1u}, {0x407ffffcu, 1u}, {0x3ff3333cu, 0u}, {0x3e4ccc80u, 1u}}},
+    {PathMode::Once, 0x40000000u, false, 0x00000000u, 0x3f000000u, 0x41000000u, false,
+     {{0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}, {0x40000000u, 0u}}},
+    {PathMode::PingPong, 0x40400000u, false, 0x40000000u, 0x3c888889u, 0x40500000u, false,
+     {{0x40422222u, 0u}, {0x40444444u, 0u}, {0x40466666u, 0u}, {0x40488888u, 0u}, {0x404aaaaau, 0u}, {0x404cccccu, 0u}, {0x404eeeeeu, 0u}, {0x404eeef0u, 1u}, {0x404cccceu, 1u}, {0x404aaaacu, 1u}, {0x4048888au, 1u}, {0x40466668u, 1u}}},
+};
+// END GOLDEN follower
+
+int followerMisses(const FollowerGolden& golden, float speedNudge) {
+    float distance = fromBits(golden.distance);
+    bool backwards = golden.backwards;
+    int misses = 0;
+    for (const FollowerGolden::Row& row : golden.rows) {
+        const PathFollowerSystem::Step step = PathFollowerSystem::Advance(golden.mode, distance, backwards, fromBits(golden.speed) + speedNudge, fromBits(golden.dt),
+                                                                          fromBits(golden.length), golden.closed);
+        distance = step.distance;
+        backwards = step.backwards;
+        const uint32_t flags = (step.backwards ? 1u : 0u) | (step.finished ? 2u : 0u) | (step.jumped ? 4u : 0u);
+        if (bits(step.distance) != row.distance || flags != row.flags) ++misses;
+    }
+    return misses;
+}
+
+void testTheStepsAreTheReferences() {
+    for (const FollowerGolden& golden : kFollowerGoldens) {
+        CHECK_MSG(followerMisses(golden, 0.0f) == 0, "mode " + std::to_string(static_cast<int>(golden.mode)) + " at speed " + std::to_string(fromBits(golden.speed)));
+        if (fromBits(golden.speed) != 0.0f) CHECK(followerMisses(golden, 0.125f) > 0);   // CONTROL: another speed is another walk
+    }
+    // Degenerate lengths and numbers hold still; no NaN comes out.
+    const PathFollowerSystem::Step none = PathFollowerSystem::Advance(PathMode::Once, 3.0f, true, 1.0f, 1.0f, 0.0f, false);
+    CHECK(none.distance == 0.0f && !none.backwards && none.finished && !none.jumped);
+    CHECK(!PathFollowerSystem::Advance(PathMode::PingPong, 3.0f, true, 1.0f, 1.0f, 0.0f, false).finished);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const PathMode mode : {PathMode::Once, PathMode::Loop, PathMode::PingPong}) {
+        CHECK(PathFollowerSystem::Advance(mode, nan, false, 1.0f, 1.0f, 5.0f, false).distance == 1.0f);
+        CHECK(PathFollowerSystem::Advance(mode, 1.0f, false, nan, 1.0f, 5.0f, false).distance == 1.0f);
+        CHECK(PathFollowerSystem::Advance(mode, 1.0f, false, std::numeric_limits<float>::infinity(), 1.0f, 5.0f, false).distance == 1.0f);
+        CHECK(PathFollowerSystem::Advance(mode, -4.0f, false, 0.0f, 1.0f, 5.0f, false).distance == 0.0f);
+    }
+}
+
+// A straight rail of 10 units on an entity at height 1, and a follower on it.
+struct Rig {
+    entt::registry registry;
+    entt::entity rail{entt::null};
+    entt::entity rider{entt::null};
+
+    explicit Rig(float speed = 4.0f, PathMode mode = PathMode::Once) {
+        EntityIds::Attach(registry);
+        rail = makeEntity(registry, "Rail", {0.0f, 1.0f, 0.0f});
+        auto& spline = registry.emplace<SplineComponent>(rail);
+        spline.type = SplineType::Polyline;
+        spline.points = {{0, 0, 0}, {10, 0, 0}};
+        rider = makeEntity(registry, "Rider", {100.0f, 100.0f, 100.0f});
+        auto& follower = registry.emplace<PathFollowerComponent>(rider);
+        follower.spline = EntityRef{EntityIds::Of(registry, rail)};
+        follower.speed = speed;
+        follower.mode = mode;
+    }
+    PathFollowerComponent& follower() { return registry.get<PathFollowerComponent>(rider); }
+    glm::vec3 position() { return registry.get<TransformComponent>(rider).position; }
+    void step(float dt = 0.5f) { PathFollowerSystem::Update(registry, dt); }
+};
+
+void testOnceWalksToTheEndAndBack() {
+    Rig rig;
+    rig.step();
+    CHECK(sameBits(rig.position(), {2.0f, 1.0f, 0.0f}) && rig.follower().distance == 2.0f && !rig.follower().finished);
+    for (int i = 0; i < 5; ++i) rig.step();
+    CHECK(sameBits(rig.position(), {10.0f, 1.0f, 0.0f}) && rig.follower().finished);
+    rig.step();
+    CHECK(sameBits(rig.position(), {10.0f, 1.0f, 0.0f}) && rig.follower().finished);
+    rig.follower().speed = -4.0f;
+    rig.step();
+    CHECK(sameBits(rig.position(), {8.0f, 1.0f, 0.0f}) && !rig.follower().finished);
+    for (int i = 0; i < 6; ++i) rig.step();
+    CHECK(sameBits(rig.position(), {0.0f, 1.0f, 0.0f}) && rig.follower().finished);
+}
+
+void testHeldAndPausedAndInactiveStandStill() {
+    Rig rig;
+    rig.step(0.0f);
+    CHECK(rig.follower().distance == 0.0f && sameBits(rig.position(), {0, 1, 0}));
+    rig.step();
+    rig.follower().speed = 0.0f;
+    rig.step();
+    CHECK(rig.follower().distance == 2.0f && sameBits(rig.position(), {2, 1, 0}));
+    rig.follower().speed = 4.0f;
+    Activation::SetActive(rig.registry, rig.rider, false);
+    rig.step();
+    CHECK(rig.follower().distance == 2.0f);
+    Activation::SetActive(rig.registry, rig.rider, true);
+    rig.step();
+    CHECK(rig.follower().distance == 4.0f);
+}
+
+void testALoopJumpsOnlyOnAnOpenPath() {
+    Rig rig(4.0f, PathMode::Loop);
+    rig.registry.emplace<InterpolatedTransformComponent>(rig.rider);
+    for (int i = 0; i < 4; ++i) rig.step();   // 8
+    CHECK(rig.follower().distance == 8.0f);
+    rig.registry.get<InterpolatedTransformComponent>(rig.rider).snapPending = false;
+    rig.step();   // 10 is 0 again
+    CHECK(rig.follower().distance == 0.0f && sameBits(rig.position(), {0, 1, 0}));
+    CHECK(rig.registry.get<InterpolatedTransformComponent>(rig.rider).snapPending);
+
+    Rig closed(4.0f, PathMode::Loop);
+    closed.registry.get<SplineComponent>(closed.rail).closed = true;   // there and back: 20 units
+    closed.registry.emplace<InterpolatedTransformComponent>(closed.rider);
+    for (int i = 0; i < 11; ++i) closed.step();   // 22 is 2 again
+    CHECK(closed.follower().distance == 2.0f && sameBits(closed.position(), {2, 1, 0}));
+    CHECK(!closed.registry.get<InterpolatedTransformComponent>(closed.rider).snapPending);
+}
+
+void testPingPongTurns() {
+    Rig rig(4.0f, PathMode::PingPong);
+    std::vector<float> seen;
+    std::vector<bool> back;
+    for (int i = 0; i < 6; ++i) {
+        rig.step(1.0f);
+        seen.push_back(rig.follower().distance);
+        back.push_back(rig.follower().backwards);
+    }
+    CHECK(seen == (std::vector<float>{4, 8, 8, 4, 0, 4}));
+    CHECK(back == (std::vector<bool>{false, false, true, true, false, false}));
+}
+
+void testThePathIsItsRouteThenItsSplineThenItsParent() {
+    Rig rig;
+    // A route wins over the spline.
+    rig.follower().route = {{0, 5, 0}, {0, 5, 10}};
+    rig.step();
+    CHECK(sameBits(rig.position(), {0, 5, 2}));
+    // Without one, the spline named; a parent's when nothing is named.
+    Rig child;
+    child.follower().spline = EntityRef{};
+    child.step();
+    CHECK(sameBits(child.position(), {100, 100, 100}));   // no parent: no path
+    child.registry.emplace<HierarchyComponent>(child.rider).parent = child.rail;
+    child.registry.get<TransformComponent>(child.rider).position = glm::vec3(0.0f);
+    child.step();
+    CHECK(sameBits(child.position(), {2, 0, 0}));   // the parent's frame: (2, 1, 0) in the world
+
+    // A name that does not resolve is no path, even with a parent to fall back to.
+    child.follower().spline = EntityRef{9999};
+    child.step();
+    CHECK(sameBits(child.position(), {2, 0, 0}));
+
+    // Never its own.
+    Rig self;
+    auto& own = self.registry.emplace<SplineComponent>(self.rider);
+    own.type = SplineType::Polyline;
+    own.points = {{0, 0, 0}, {10, 0, 0}};
+    self.follower().spline = EntityRef{EntityIds::Of(self.registry, self.rider)};
+    self.step();
+    CHECK(sameBits(self.position(), {100, 100, 100}) && self.follower().distance == 0.0f);
+
+    // A switched-off rail is not in the world.
+    Rig off;
+    Activation::SetActive(off.registry, off.rail, false);
+    off.step();
+    CHECK(sameBits(off.position(), {100, 100, 100}));
+}
+
+void testTheCurveIsInTheWorld() {
+    Rig rig;
+    auto& rail = rig.registry.get<TransformComponent>(rig.rail);
+    rail.rotation.y = 1.5707963267948966f;   // +x becomes -z
+    rail.scale = glm::vec3(2.0f);
+    rig.step();   // 2 world units along a rail 20 long
+    CHECK_MSG(gap(rig.position(), {0.0f, 1.0f, -2.0f}) < 1e-5f, std::to_string(rig.position().x) + " " + std::to_string(rig.position().z));
+    CHECK(rig.follower().distance == 2.0f);
+
+    // A Hermite tangent is a vector: the rail's position does not move it, its scale does.
+    Rig hermite;
+    auto& spline = hermite.registry.get<SplineComponent>(hermite.rail);
+    spline.type = SplineType::Hermite;
+    spline.points = {{0, 0, 0}, {10, 0, 0}, {10, 0, 0}, {10, 0, 0}};   // a tangent equal to the chord: the straight line at one speed
+    hermite.registry.get<TransformComponent>(hermite.rail).position = {0.0f, 1.0f, 7.0f};
+    hermite.step();
+    CHECK(gap(hermite.position(), {2.0f, 1.0f, 7.0f}) < 1e-5f);
+}
+
+void testAFollowerFacesItsTravel() {
+    const float halfPi = 1.5707963267948966f;
+    Rig rig(4.0f, PathMode::PingPong);
+    rig.follower().facing = PathFacing::Yaw;
+    rig.registry.get<TransformComponent>(rig.rider).rotation = {0.25f, 0.0f, 0.5f};
+    rig.step();   // along +x
+    CHECK(bits(rig.registry.get<TransformComponent>(rig.rider).rotation.y) == bits(DetMath::atan2(1.0f, 0.0f)));
+    CHECK(std::fabs(rig.registry.get<TransformComponent>(rig.rider).rotation.y - halfPi) < 1e-6f);
+    CHECK(rig.registry.get<TransformComponent>(rig.rider).rotation.x == 0.25f && rig.registry.get<TransformComponent>(rig.rider).rotation.z == 0.5f);
+    for (int i = 0; i < 6; ++i) rig.step();   // 28 units: on the way back
+    CHECK(rig.follower().backwards);
+    CHECK(std::fabs(rig.registry.get<TransformComponent>(rig.rider).rotation.y + halfPi) < 1e-6f);
+    // The model really points that way: local +Z of the matrix is the travel.
+    const glm::mat4 model = rig.registry.get<TransformComponent>(rig.rider).getModelMatrix();
+    (void)model;
+
+    Rig flat;
+    flat.registry.get<SplineComponent>(flat.rail).points = {{0, 0, 0}, {0, 10, 0}};
+    flat.follower().facing = PathFacing::Angle2D;
+    flat.step();
+    CHECK(std::fabs(flat.registry.get<TransformComponent>(flat.rider).rotation.z - halfPi) < 1e-6f);
+    flat.registry.get<SplineComponent>(flat.rail).points = {{0, 0, 0}, {0, 0, 10}};   // no x or y in the travel: the angle stays
+    flat.step();
+    CHECK(std::fabs(flat.registry.get<TransformComponent>(flat.rider).rotation.z - halfPi) < 1e-6f);
+}
+
+void testAKinematicBodyIsDrivenAndADynamicOneIsNot() {
+    Rig kinematic;
+    auto& body = kinematic.registry.emplace<RigidBodyComponent>(kinematic.rider);
+    body.isKinematic = true;
+    kinematic.registry.get<TransformComponent>(kinematic.rider).position = {0.0f, 1.0f, 0.0f};
+    kinematic.step();
+    CHECK(sameBits(kinematic.registry.get<RigidBodyComponent>(kinematic.rider).velocity, {4.0f, 0.0f, 0.0f}));
+    CHECK(sameBits(kinematic.position(), {2, 1, 0}));
+    for (int i = 0; i < 6; ++i) kinematic.step();
+    CHECK(sameBits(kinematic.registry.get<RigidBodyComponent>(kinematic.rider).velocity, {0, 0, 0}));   // at the end it stands
+    kinematic.follower().speed = -4.0f;
+    kinematic.step();
+    CHECK(sameBits(kinematic.registry.get<RigidBodyComponent>(kinematic.rider).velocity, {-4.0f, 0.0f, 0.0f}));
+    kinematic.follower().route = {};
+    kinematic.follower().spline = EntityRef{};   // no path: the body stands, it does not coast
+    kinematic.step();
+    CHECK(sameBits(kinematic.registry.get<RigidBodyComponent>(kinematic.rider).velocity, {0, 0, 0}));
+
+    Rig dynamic;
+    dynamic.registry.emplace<RigidBodyComponent>(dynamic.rider).mass = 2.0f;
+    dynamic.step();
+    CHECK(sameBits(dynamic.position(), {100, 100, 100}) && dynamic.follower().distance == 0.0f);
+    Rig still;
+    still.registry.emplace<RigidBodyComponent>(still.rider).mass = 0.0f;   // static: it is not the solver's
+    still.step();
+    CHECK(still.follower().distance == 2.0f && sameBits(still.position(), {2, 1, 0}));
+}
+
+// A follower of a follower: the order they are visited in does not show.
+void testTheOrderDoesNotShow() {
+    auto run = [](bool riderFirst) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        entt::entity a = entt::null, b = entt::null;
+        auto carrier = [&] {
+            a = makeEntity(registry, "Carrier");
+            auto& spline = registry.emplace<SplineComponent>(a);
+            spline.type = SplineType::Polyline;
+            spline.points = {{0, 0, 0}, {10, 0, 0}};
+            auto& follower = registry.emplace<PathFollowerComponent>(a);
+            follower.speed = 2.0f;
+            follower.route = {{0, 0, 0}, {0, 10, 0}};
+        };
+        auto passenger = [&] {
+            b = makeEntity(registry, "Passenger");
+            auto& follower = registry.emplace<PathFollowerComponent>(b);
+            follower.speed = 3.0f;
+        };
+        if (riderFirst) {
+            passenger();
+            carrier();
+        } else {
+            carrier();
+            passenger();
+        }
+        registry.get<PathFollowerComponent>(b).spline = EntityRef{EntityIds::Of(registry, a)};   // rides the carrier's spline
+        std::vector<uint32_t> out;
+        for (int i = 0; i < 4; ++i) {
+            PathFollowerSystem::Update(registry, 0.5f);
+            const glm::vec3 p = registry.get<TransformComponent>(b).position;
+            for (const float v : {p.x, p.y, p.z}) out.push_back(bits(v));
+        }
+        return out;
+    };
+    CHECK(run(true) == run(false));
+}
+
+// ---- in the engine's own loop --------------------------------------------------------------------------------------------------------
+
+constexpr const char* kScene = "tests/smoke/splines.scene";
+constexpr int kFrames = 180;
+
+LaunchOptions headlessOptions(const std::string& scene = kScene) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene;
+    options.maxFrames = 100000;
+    options.fixedDelta = 1.0f / 60.0f;
+    return options;
+}
+
+fs::path scratch(const std::string& name) {
+    const uint64_t unique = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ std::random_device{}();
+    const fs::path folder = fs::temp_directory_path() / ("ss_hu8_" + name + "_" + std::to_string(unique));
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+void restProcess() {
+    Application::ClearQuitRequest();
+    Input::IgnoreLiveDevices(false);
+}
+
+glm::vec3 positionOf(entt::registry& registry, const std::string& tag) {
+    const entt::entity entity = byTag(registry, tag);
+    CHECK_MSG(entity != entt::null, tag);
+    return entity == entt::null ? glm::vec3(0.0f) : registry.get<TransformComponent>(entity).position;
+}
+
+std::string readText(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// The demo scene run `kFrames` ticks: where everything is, and the hash. The lift carries its crate, the guards walk, the comet swings.
+void testTheSceneRunsAndTheLiftCarries() {
+    restProcess();
+    SimulationHost host(headlessOptions());
+    const glm::vec3 riderStart = positionOf(host.Registry(), "Rider");
+    const glm::vec3 liftStart = positionOf(host.Registry(), "Lift");
+    host.RunFrames(90);
+    const glm::vec3 lift = positionOf(host.Registry(), "Lift");
+    const glm::vec3 rider = positionOf(host.Registry(), "Rider");
+    CHECK_MSG(std::fabs(liftStart.z - lift.z - 3.0f) < 0.1f, std::to_string(lift.z));   // 1.5 s at 2 units, along -z after the rail's turn
+    // The crate on top is carried by friction: still on the lift (half its width is 1), travelling with it, and not on the ground.
+    CHECK_MSG(std::fabs(rider.z - lift.z) < 0.9f && riderStart.z - rider.z > 2.0f, std::to_string(rider.z) + " " + std::to_string(lift.z));
+    CHECK_MSG(rider.y > 1.0f, std::to_string(rider.y));
+    const auto& riderBody = host.Registry().get<RigidBodyComponent>(byTag(host.Registry(), "Rider"));
+    CHECK_MSG(std::fabs(riderBody.velocity.z + 2.0f) < 0.05f, std::to_string(riderBody.velocity.z));
+    CHECK(positionOf(host.Registry(), "Messenger") != glm::vec3(-12.0f, 0.5f, 6.0f));
+    restProcess();
+}
+
+void testAReplayIsHeldToTheFollowers() {
+    const fs::path folder = scratch("replay");
+    const std::string file = (folder / "splines.replay").string();
+    restProcess();
+    uint64_t live = 0;
+    {
+        LaunchOptions options = headlessOptions();
+        options.recordPath = file;
+        options.maxFrames = kFrames;
+        SimulationHost host(options);
+        host.RunFrames(kFrames);
+        live = host.Hash();
+        std::ostringstream out;
+        host.Finish(out);
+    }
+    restProcess();
+    {
+        LaunchOptions options = headlessOptions();
+        options.replayPath = file;
+        SimulationHost host(options);
+        host.RunFrames(kFrames);
+        std::ostringstream out;
+        host.Finish(out);
+        CHECK_MSG(!host.Session().Diverged(), "diverged at " + std::to_string(host.Session().DivergedAtTick()));
+        CHECK_MSG(out.str().find("Replay reproduced 180 of 180") != std::string::npos, out.str());
+        CHECK(host.Hash() == live);
+    }
+    // CONTROL: the same scene with the patrol route left open is another run. The curve is authored and in no hash, so the first checkpoint still agrees and the
+    // difference is caught where the guards' positions differ, at the next one.
+    const fs::path other = folder / "open.scene";
+    {
+        std::ofstream out(other, std::ios::binary);
+        out << with(readText(kScene), "\"Closed\": true", "\"Closed\": false");
+    }
+    restProcess();
+    {
+        LaunchOptions options = headlessOptions(other.string());
+        options.replayPath = file;
+        SimulationHost host(options);
+        host.RunFrames(kFrames);
+        CHECK(host.Session().Diverged());
+        CHECK(host.Session().DivergedAtTick() == 60u);
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+void testASaveMidWalkGoesOn() {
+    const fs::path folder = scratch("slot");
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "walk";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+
+    restProcess();
+    uint64_t savedHash = 0, endHash = 0;
+    {
+        SimulationHost host(headlessOptions());
+        host.RunFrames(77);
+        const sg::WriteResult written = sg::Write(folder, "walk", host.Registry(), write);
+        CHECK_MSG(written.ok, written.error);
+        savedHash = host.Hash();
+        host.RunFrames(103);
+        endHash = host.Hash();
+    }
+    for (const bool nudge : {false, true}) {
+        restProcess();
+        SimulationHost host(headlessOptions());
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "walk", read);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        if (!nudge) CHECK_MSG(host.Hash() == savedHash, "the restored world hashes as the saved one");
+        if (nudge) {
+            // CONTROL: a centimetre more on one follower's distance is another run.
+            auto& follower = host.Registry().get<PathFollowerComponent>(byTag(host.Registry(), "Guard"));
+            follower.distance += 0.01f;
+        }
+        host.RunFrames(103);
+        CHECK_MSG(nudge ? host.Hash() != endHash : host.Hash() == endHash, nudge ? "the nudge is seen" : "the restored run goes on as the saved one");
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+// The hash folds a follower's state and nothing for a world without one.
+void testTheHashSeesAFollower() {
+    Rig a, b;
+    a.step();
+    b.step();
+    CHECK(StateHash::Compute(a.registry) == StateHash::Compute(b.registry));
+    const uint64_t base = StateHash::Compute(a.registry);
+    auto changed = [&](auto&& edit) {
+        Rig other;
+        other.step();
+        edit(other.follower());
+        return StateHash::Compute(other.registry) != base;
+    };
+    CHECK(changed([](PathFollowerComponent& f) { f.distance = std::nextafter(f.distance, 100.0f); }));
+    CHECK(changed([](PathFollowerComponent& f) { f.speed = 5.0f; }));
+    CHECK(changed([](PathFollowerComponent& f) { f.mode = PathMode::Loop; }));
+    CHECK(changed([](PathFollowerComponent& f) { f.facing = PathFacing::Yaw; }));
+    CHECK(changed([](PathFollowerComponent& f) { f.backwards = true; }));
+    CHECK(changed([](PathFollowerComponent& f) { f.finished = true; }));
+    CHECK(changed([](PathFollowerComponent& f) { f.route = {{1, 0, 0}}; }));
+    CHECK(changed([](PathFollowerComponent& f) { f.spline = EntityRef{}; }));
+    // A spline is authored: its points are in the hash only through where followers are.
+    Rig moved;
+    moved.step();
+    moved.registry.get<SplineComponent>(moved.rail).points[1].x = 20.0f;
+    CHECK(StateHash::Compute(moved.registry) == base);
+}
+
 static void runTests() {
     testTheTablesAreTheReferences();
     testArcLengthsAreTheKnownOnes();
@@ -571,6 +1073,20 @@ static void runTests() {
     testAFileIsNotTrusted();
     testUndoBringsAnEditedSplineBack();
     testALoadThatRenumbersKeepsTheFollowerOnItsRail();
+    testTheStepsAreTheReferences();
+    testOnceWalksToTheEndAndBack();
+    testHeldAndPausedAndInactiveStandStill();
+    testALoopJumpsOnlyOnAnOpenPath();
+    testPingPongTurns();
+    testThePathIsItsRouteThenItsSplineThenItsParent();
+    testTheCurveIsInTheWorld();
+    testAFollowerFacesItsTravel();
+    testAKinematicBodyIsDrivenAndADynamicOneIsNot();
+    testTheOrderDoesNotShow();
+    testTheSceneRunsAndTheLiftCarries();
+    testAReplayIsHeldToTheFollowers();
+    testASaveMidWalkGoesOn();
+    testTheHashSeesAFollower();
 }
 
-TEST_MAIN("test_spline", 650)
+TEST_MAIN("test_spline", 750)

@@ -15,6 +15,7 @@
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SplineComponents.hpp"
 #include "core/StateBreakdown.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TweenComponent.hpp"
@@ -116,6 +117,7 @@ constexpr uint64_t kProjectileDomain = 0x50524f4a45435449ull;   // "PROJECTI": a
 constexpr uint64_t kPlayerAimDomain = 0x504c415941494d21ull;    // "PLAYAIM!": a first-person aim (HP10)
 constexpr uint64_t kRecoilDomain = 0x5245434f494c2121ull;       // "RECOIL!!": its recoil offset (HP10)
 constexpr uint64_t kMeshColliderDomain = 0x4d455348434f4c4cull; // "MESHCOLL": the triangles a mesh collider is built from (HP11)
+constexpr uint64_t kPathFollowerDomain = 0x5041544846574c52ull; // "PATHFWLR": a path follower and how far along it is (HU8)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -481,6 +483,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<GroupsComponent> groupSets{registry};
     const Column<HeightfieldColliderComponent> terrains{registry};
     const Column<MeshColliderComponent> meshColliders{registry};
+    const Column<PathFollowerComponent> followers{registry};
     const Column<IdComponent> identities{registry};
 
     for (auto entity : registry.view<entt::entity>()) {
@@ -827,6 +830,21 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 chain.u8("MeshCollider.built", digest.ok ? 1u : 0u);
                 chain.u64("MeshCollider.contentHash", digest.contentHash);
             }
+        }
+
+        // A PATH FOLLOWER (HU8, core/SplineComponents.hpp), only for an entity that has the component, so a world without one hashes as it always did. What a tick writes (how far
+        // along the path it is, the way back of a ping-pong, whether it is done) and what a script may write between ticks (the speed, the mode, the facing, the spline it names,
+        // its route) are folded; the curve itself is authored and is not, as a moving platform's waypoints are not.
+        if (const auto* follower = followers.of(entity)) {
+            chain.marker("PathFollower", kPathFollowerDomain);
+            chain.u64("PathFollower.spline", follower->spline.id);
+            chain.f32("PathFollower.speed", follower->speed);
+            chain.u8("PathFollower.mode", static_cast<unsigned char>(follower->mode));
+            chain.u8("PathFollower.facing", static_cast<unsigned char>(follower->facing));
+            chain.f32("PathFollower.distance", follower->distance);
+            chain.u8("PathFollower.flags", static_cast<uint8_t>((follower->backwards ? 1u : 0u) | (follower->finished ? 2u : 0u)));
+            chain.u64("PathFollower.routeCount", follower->route.size());
+            for (const glm::vec3& point : follower->route) chain.vec3("PathFollower.route", point);
         }
 
         // Addition, so the order entities are visited in cannot change the

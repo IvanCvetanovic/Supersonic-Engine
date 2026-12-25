@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Path followers move in the tick (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a `PathFollowerComponent`, which no earlier scene has.
+**Changed:** `core/PathFollowerSystem` runs once a tick inside the `physics` step, after the moving platforms. It moves every follower along its path by `speed` times the game tick (hit-stop and time scale slow it; a held tick stops it): a kinematic body by `PhysicsSystem::MoveKinematic`, so riders are carried, a static or bodiless entity by writing its Transform, a dynamic body not at all (one warning). `Loop` on an open path jumps back to the start and snaps the interpolation; `PingPong` turns round; `Once` stops and sets `finished`. The follower's state (distance, direction, finished, speed, mode, facing, spline, route) is folded into the state hash, for an entity that has the component only.
+**Affects:** a game with a component or system of its own that moves entities with a follower: the follower writes the Transform after the platforms and before the solver.
+**To do:** nothing.
+**Fallout:** none for a world without followers: every pinned hash and recording is what it was (MainScene's four checkpoints held).
+**Migrator:** none.
+**Switch:** the component is opt-in.
+**Verified:** `test_spline` (the motion, the hash, replay, a Runtime save), `tools/verify-replay.sh --headless` over MainScene's pin.
+
 ### A scene can hold curves and followers: `Spline` and `PathFollower` (HU8)    the commits that carry this entry, 25 December 2026
 
 **Level:** Data. Two new scene components; a scene without them is written byte for byte as before.
