@@ -1155,6 +1155,117 @@ void testTheRailAdvances() {
     CHECK(none.cam().position == glm::vec3(0, 50, 0));
 }
 
+// ---- push-in -----------------------------------------------------------------------------------------------------------------------
+
+entt::entity box(World& w, const std::string& tag, const glm::vec3& at, const glm::vec3& size, bool trigger = false, uint32_t layer = CollisionLayer::kDefault) {
+    const entt::entity entity = makeEntity(w.registry, tag, at);
+    auto& collider = w.registry.emplace<BoxColliderComponent>(entity);
+    collider.size = size;
+    collider.isTrigger = trigger;
+    collider.layer = layer;
+    return entity;
+}
+
+entt::entity pushRig(World& w, CameraRigMode mode = CameraRigMode::Follow) {
+    const entt::entity rig = w.rig("Rig");
+    CameraRig3DComponent& r = w.get(rig);
+    r.mode = mode;
+    r.collision = true;
+    r.collisionRadius = 0.25f;
+    r.recoverTime = 0.25f;
+    return rig;
+}
+
+void testAWallPullsTheCameraIn() {
+    World w;
+    const entt::entity rig = pushRig(w);
+    const entt::entity wall = box(w, "Wall", {0, 2, 3}, {10, 15, 0.5f});
+    w.tick();
+    // The wall's near face is z 2.75: the sphere stops with its centre a radius short of it.
+    CHECK_MSG(std::fabs(w.cam().position.z - 2.5f) < 0.02f, std::to_string(w.cam().position.z));
+    CHECK(std::fabs(w.cam().position.y - (1.0f + 2.0f * w.cam().position.z / 6.0f)) < 1e-4f);   // along the boom
+    CHECK_MSG(std::fabs(w.cam().pitch - glm::degrees(std::atan2(-2.0f, 6.0f))) < 0.01f, "and still looking at the pivot");
+    w.get(rig).collision = false;
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-5f, "CONTROL: with no collision it is through the wall");
+
+    // It eases back out with a half-life when the wall goes, and comes in at once when it comes back.
+    w.get(rig).collision = true;
+    w.tick();
+    const float in = w.cam().position.z;
+    w.registry.destroy(wall);
+    w.tick();
+    CHECK(w.cam().position.z > in && w.cam().position.z < 3.0f);
+    for (int i = 0; i < 14; ++i) w.tick();   // 15 ticks: one half-life
+    const float boomIn = in / 6.0f;
+    CHECK_MSG(std::fabs(w.cam().position.z - 6.0f * (1.0f - (1.0f - boomIn) * 0.5f)) < 0.02f, std::to_string(w.cam().position.z));
+    for (int i = 0; i < 200; ++i) w.tick();
+    CHECK(gap(w.cam().position, {0, 3, 6}) < 1e-3f);
+    box(w, "Wall again", {0, 2, 3}, {10, 15, 0.5f});
+    w.tick();
+    CHECK(std::fabs(w.cam().position.z - 2.5f) < 0.02f);
+}
+
+void testWhatPushesTheCameraAndWhatDoesNot() {
+    {
+        World w;
+        const entt::entity rig = pushRig(w);
+        box(w, "Trigger", {0, 2, 3}, {10, 15, 0.5f}, true);
+        w.tick();
+        CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-5f, "a trigger does not push");
+        box(w, "Other layer", {0, 2, 2}, {10, 15, 0.5f}, false, 2u);
+        w.get(rig).collisionMask = ~2u;
+        w.tick();
+        CHECK(gap(w.cam().position, {0, 3, 6}) < 1e-5f);
+        w.get(rig).collisionMask = 0xFFFFFFFFu;
+        w.tick();
+        CHECK_MSG(w.cam().position.z < 2.0f, "CONTROL: the layer is there");
+    }
+    {
+        World w;
+        pushRig(w);
+        auto& own = w.registry.emplace<SphereColliderComponent>(w.hero);
+        own.radius = 1.5f;
+        own.center = {0, 1, 1};
+        const entt::entity cape = box(w, "Cape", {0, 2, 2}, {4, 4, 0.5f});
+        w.registry.emplace<HierarchyComponent>(cape).parent = w.hero;
+        w.tick();
+        CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-5f, "neither the target's collider nor anything under it");
+        w.registry.remove<HierarchyComponent>(cape);
+        w.tick();
+        CHECK_MSG(w.cam().position.z < 2.0f, "CONTROL: the same box, not under the target, pushes");
+    }
+    {
+        World w;
+        pushRig(w);
+        const entt::entity behind = box(w, "Behind", {0, 1, -0.4f}, {1, 1, 1});
+        w.tick();
+        CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-4f, "a start the cast is leaving is no obstacle");
+        w.registry.get<TransformComponent>(behind).position.z = 0.4f;
+        w.tick();
+        CHECK_MSG(glm::length(w.cam().position - glm::vec3(0, 1, 0)) < 1e-4f, "CONTROL: one it is going into holds the camera at the pivot");
+    }
+}
+
+void testWhichModesPushIn() {
+    for (const CameraRigMode mode : {CameraRigMode::Orbit, CameraRigMode::Rts}) {
+        World w;
+        const entt::entity rig = pushRig(w, mode);
+        w.get(rig).yaw = -90.0f;
+        w.get(rig).pitch = -25.0f;
+        w.get(rig).lookOffset = {0, 1, 0};
+        box(w, "Wall", {0, 2, 3}, {10, 15, 0.5f});
+        w.tick();
+        CHECK_MSG(std::fabs(w.cam().position.z - 2.5f) < 0.02f, std::to_string(static_cast<int>(mode)) + " " + std::to_string(w.cam().position.z));
+    }
+    World w;
+    const entt::entity rig = pushRig(w, CameraRigMode::FirstPerson);
+    w.get(rig).lookOffset = {0, 1, 0};
+    box(w, "Wall", {0, 1, 0}, {0.1f, 0.1f, 0.1f});
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {0, 1, 0}) < 1e-5f, "first person has no boom");
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1182,6 +1293,9 @@ void runTests() {
     testFirstPersonComposesWithTheAim();
     testTheRailTracksTheTarget();
     testTheRailAdvances();
+    testAWallPullsTheCameraIn();
+    testWhatPushesTheCameraAndWhatDoesNot();
+    testWhichModesPushIn();
 }
 
 }   // namespace

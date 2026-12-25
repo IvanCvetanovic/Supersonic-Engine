@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### 3D camera rigs: the camera is pulled in by the world (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a follow, orbit or RTS rig that wins its camera and has `collision` on.
+**Changed:** such a rig casts a sphere of `collisionRadius` from its pivot to where the camera wants to be and pulls the camera in to the first thing on a `collisionMask` layer, at once; it eases back out with a half-life of `recoverTime`. Triggers are not obstacles, nor are the target, the camera or anything under them, nor a shape the sphere starts inside and is leaving (the floor under an RTS focus). First person and rail have no push-in. One-way platforms are obstacles like any other.
+**Affects:** a game with invisible collision volumes that should not move the camera: put them on a layer left out of `collisionMask`.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** `Collision` false turns it off; `collisionMask` chooses what counts.
+**Verified:** `test_camerarig3d` (a wall, the easing back, triggers, layers, the target's own colliders, the start the cast leaves, the modes that have it, with a control for each).
+
 ### 3D camera rigs: first person composes with the aim, and a rail runs on a spline (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only for a world with a rig in `firstperson` or `rail` mode that wins its camera.

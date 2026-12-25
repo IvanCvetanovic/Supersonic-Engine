@@ -12,6 +12,7 @@
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
 #include "core/PathFollowerSystem.hpp"
+#include "core/PhysicsSystem.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/ViewportInfo.hpp"
@@ -103,6 +104,61 @@ void movePivot(CameraRigState& state, const glm::vec3& goal, float damping, floa
     dampTo(state.pivot, state.pivotVelocity, goal, damping, dt);
 }
 
+// ---- push-in: a sphere cast from the pivot to where the camera wants to be ----------------------------------------------------------
+
+// What the cast goes through, and the direction it goes.
+struct PassThrough {
+    std::vector<entt::entity> entities;   // sorted: the target, the camera and everything under them, and the rig
+    glm::vec3 motion{0.0f};
+};
+
+// A start the cast is leaving (the pivot inside the ground it is over, say) is no obstacle: the narrowphase's normal is the way out.
+bool passed(const PassThrough& pass, const ShapeCastHit& candidate) { return candidate.startsOverlapping && glm::dot(candidate.normal, pass.motion) > 0.0f; }
+
+bool acceptWhole(void* user, const ShapeCastHit& candidate) {
+    const PassThrough& pass = *static_cast<const PassThrough*>(user);
+    return !std::binary_search(pass.entities.begin(), pass.entities.end(), candidate.entity) && !passed(pass, candidate);
+}
+
+bool acceptPartOfMap(void* user, const ShapeCastHit& candidate) { return !passed(*static_cast<const PassThrough*>(user), candidate); }
+
+// Pulls `position` in along the line from `pivot` until the camera's sphere is clear of the world: at once going in, with the rig's half-life going back out.
+void pushIn(const Scene& s, CameraRig3DComponent& rig, const glm::vec3& pivot, glm::vec3& position) {
+    CameraRigState& state = rig.state;
+    const glm::vec3 motion = position - pivot;
+    if (!rig.collision || !(rig.collisionRadius > 0.0f) || !finite(motion)) {
+        state.boom = 1.0f;
+        return;
+    }
+    PassThrough pass;
+    pass.motion = motion;
+    const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
+    if (target != entt::null) TransformSystem::CollectSubtree(s.registry, target, pass.entities);
+    std::vector<entt::entity> under;
+    TransformSystem::CollectSubtree(s.registry, s.cameraEntity, under);
+    pass.entities.insert(pass.entities.end(), under.begin(), under.end());
+    pass.entities.push_back(s.rigEntity);
+    std::sort(pass.entities.begin(), pass.entities.end());
+
+    QueryFilter filter;
+    filter.layerMask = rig.collisionMask;
+    filter.ignore = target;
+    filter.includeTriggers = false;
+    ShapeCastOptions options;
+    options.accept = &acceptWhole;
+    options.acceptPart = &acceptPartOfMap;
+    options.acceptUser = &pass;
+    const ShapeCastHit hit = PhysicsSystem::ShapeCast(s.registry, PhysicsShape::MakeSphere(pivot, rig.collisionRadius), motion, filter, options);
+    const float allowed = hit.hit && finite(hit.fraction) ? std::clamp(hit.fraction, 0.0f, 1.0f) : 1.0f;
+    if (allowed < state.boom) {
+        state.boom = allowed;
+    } else {
+        float unused = 0.0f;
+        state.boom = CameraFollow::SmoothStep(CameraFollowComponent::Model::Lag, state.boom, allowed, unused, rig.recoverTime, s.dt);
+    }
+    position = pivot + motion * state.boom;
+}
+
 // ---- follow ------------------------------------------------------------------------------------------------------------------------
 
 bool followGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
@@ -115,6 +171,7 @@ bool followGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) 
     const glm::vec3 offset = rig.followYaw ? inHeading(rig.offset, headingOf(world)) : rig.offset;
     goal.position = rig.state.pivot + offset;
     CameraRig3D::LookAngles(goal.position, rig.state.pivot, goal.yaw, goal.pitch);
+    pushIn(s, rig, rig.state.pivot, goal.position);   // along the line of sight, so the angles stand
     return true;
 }
 
@@ -188,6 +245,7 @@ bool orbitGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
         zoom(rig, Input::TickScroll() * rig.zoomStep);
     }
     lookFrom(s, rig, rig.state.pivot, goal);
+    pushIn(s, rig, rig.state.pivot, goal.position);
     return true;
 }
 
@@ -235,6 +293,7 @@ bool rtsGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
     if (rig.useBounds) state.pivot = CameraRig3D::ClampFocus(state.pivot, rig.boundsMin, rig.boundsMax);
     if (!finite(state.pivot)) return false;
     lookFrom(s, rig, state.pivot, goal);
+    pushIn(s, rig, state.pivot, goal.position);
     return true;
 }
 
@@ -347,7 +406,10 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     for (const entt::entity other : rigs) {
         if (other != rigEntity && registry.get<CameraRig3DComponent>(other).state.live) takingOver = true;
     }
-    if (takingOver && rig.mode != CameraRigMode::Rts) state.initialised = false;
+    if (takingOver) {
+        if (rig.mode != CameraRigMode::Rts) state.initialised = false;
+        state.boom = 1.0f;   // a camera taken over starts from the whole boom and is pulled in at once if it must
+    }
 
     const CameraComponent before = registry.get<CameraComponent>(cameraEntity);
     const RiggedCameraComponent lens = first ? RiggedCameraComponent{before.fov, before.orthoHeight} : registry.get<RiggedCameraComponent>(cameraEntity);
