@@ -61,8 +61,9 @@ public:
 
     static std::string Format(std::string_view text, const std::vector<TextArg>& args);
 
-    // Whether the text is an object with a "language" string and a "strings" object: what tells the engine's tables from a game's own JSON.
-    // Whether the file at `path` is read and LooksLikeTable says yes; false for one that is not there.
+    // Whether the text is an object with a "language" string and a "strings" object, what tells the engine's tables from a game's own JSON, or cannot be parsed
+    // and names both, which is one of ours with a mistake in it that Add then says.
+    // Whether the file at `path` is read and LooksLikeTable says yes; false for one that is not there, and a warning for one that cannot be parsed and is not ours.
     static bool IsTableFile(const std::string& path);
     static bool LooksLikeTable(std::string_view json);
 

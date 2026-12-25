@@ -385,6 +385,43 @@ static void testAFolderOfTables() {
     CHECK(none.Empty());
 }
 
+// A translator's trailing comma must not turn a game's strings off without a word: a file that cannot be parsed and names both "language" and "strings" is one of the
+// engine's tables with a mistake in it, so it is loaded and the mistake is said. What parses is judged by its shape, so a game's own JSON is still left alone.
+static void testABrokenEnglishTableIsSaidAndNotTakenForNoTables() {
+    const fs::path root = scratch("broken_english");
+    const fs::path english = root / "assets" / "lang" / "en.json";
+    const auto exists = [&](const std::string& path) { return fs::exists(root / path); };
+    const auto isTable = [&](const std::string& path) { return StringTable::IsTableFile((root / path).string()); };
+    const auto resolved = [&] { return GameRuntime::ResolveStringsFolder(GameManifest{}, "", exists, isTable); };
+
+    const std::vector<std::pair<const char*, std::string>> broken{
+        {"a trailing comma", R"({"language": "en", "strings": {"menu.play": "Play",}})"},
+        {"a key given twice", R"({"language": "en", "strings": {"menu.play": "Play", "menu.play": "Start"}})"},
+        {"a byte that is not UTF-8", std::string(R"({"language": "en", "strings": {"menu.play": "Jouer )") + '\xE9' + R"("}})"},
+        {"a file cut short", std::string("\xEF\xBB\xBF") + R"({"language": "en", "strings": {"menu.play": "Pl)"},
+    };
+    for (const auto& [what, text] : broken) {
+        writeFile(english, text);
+        CHECK_MSG(resolved() == "assets/lang", std::string(what) + ": the folder is still the engine's");
+        StringTable table;
+        std::string error;
+        CHECK_MSG(!table.LoadFolder(root / "assets" / "lang", error) && error.find("en.json: ") == 0, std::string(what) + ": " + error);
+    }
+
+    // What parses is judged by what it is, and what cannot be parsed and names no table is left alone, with a warning that says so.
+    for (const char* own : {R"({"menu": {"play": "Play"}})", R"([{"language": "en", "strings": {}}])", R"({"language": "en", "strings": ["Play"]})"}) {
+        writeFile(english, own);
+        CHECK_MSG(resolved().empty(), std::string("a game's own JSON: ") + own);
+    }
+    Log::Clear();
+    writeFile(english, R"({"menu": {"play": "Play",}})");
+    CHECK_MSG(resolved().empty(), "a broken file that names no table");
+    CHECK_EQ(warningsNaming("en.json"), std::size_t{1});
+    Log::Clear();
+    writeFile(english, R"({"menu": {"play": "Play"}})");
+    CHECK_MSG(resolved().empty() && warningsNaming("en.json") == 0, "a game's own file that parses says nothing");
+}
+
 // ============================================ Localisation =============================================================================
 
 static void testLocalisationKeepsTheLanguageATableAnswers() {
@@ -899,6 +936,7 @@ static void runTests() {
     testAMissingKeyIsSaidOncePerKeyAndLanguage();
     testAWrongTableIsRefusedWhole();
     testAFolderOfTables();
+    testABrokenEnglishTableIsSaidAndNotTakenForNoTables();
     testLocalisationKeepsTheLanguageATableAnswers();
     testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders();
     testKeysAndArgumentsGoIntoASceneAndComeBack();

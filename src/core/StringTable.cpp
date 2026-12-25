@@ -26,10 +26,15 @@ bool isTag(const std::string& tag) {
                        [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'; });
 }
 
-// The file as a JSON object, a byte order mark taken off (a translator's editor writes one).
-bool readObject(std::string_view text, Json::Value& out, std::string& error) {
+// A translator's editor writes one.
+std::string_view withoutByteOrderMark(std::string_view text) {
     if (text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
-    const std::string copy(text);
+    return text;
+}
+
+// The file as a JSON object.
+bool readObject(std::string_view text, Json::Value& out, std::string& error) {
+    const std::string copy(withoutByteOrderMark(text));
     if (!Json::IsValidUtf8(copy)) {
         error = "it is not UTF-8";
         return false;
@@ -240,13 +245,23 @@ bool StringTable::IsTableFile(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) return false;
     const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    return LooksLikeTable(text);
+    if (LooksLikeTable(text)) return true;
+    Json::Value root;
+    std::string error;
+    if (!Json::Parse(std::string(withoutByteOrderMark(text)), root, error)) {
+        SUPERSONIC_LOG_WARN("Localisation") << path << " cannot be read as JSON (" << error << "), so it is not taken for a string table." << std::endl;
+    }
+    return false;
 }
 
 bool StringTable::LooksLikeTable(std::string_view json) {
     Json::Value root;
     std::string error;
-    return readObject(json, root, error) && root["language"].IsString() && root["strings"].IsObject();
+    json = withoutByteOrderMark(json);
+    if (Json::Parse(std::string(json), root, error)) return root.IsObject() && root["language"].IsString() && root["strings"].IsObject();
+    // A file that cannot be parsed and names both is one of the engine's tables with a mistake in it (a translator's trailing comma, a file cut short): LoadFolder
+    // says what is wrong with it, where answering no would turn the game's strings off without a word.
+    return json.find("\"language\"") != std::string_view::npos && json.find("\"strings\"") != std::string_view::npos;
 }
 
 } // namespace Supersonic
