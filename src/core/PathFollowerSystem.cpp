@@ -54,6 +54,8 @@ struct Move {
     glm::vec3 world;    // where it goes
     glm::vec3 local;    // the same in the parent's frame
     glm::vec3 travel;   // the direction of travel in the parent's frame; zero to leave the rotation alone
+    bool parented;
+    glm::mat4 parentWorld;   // where the parent IS (composed from its locals), for a parented mover
 };
 
 } // namespace
@@ -166,6 +168,8 @@ void PathFollowerSystem::Update(entt::registry& registry, float gameTick) {
         move.world = path->SampleByDistance(move.step.distance);
         move.local = move.world;
         move.travel = glm::vec3(0.0f);
+        move.parented = false;
+        move.parentWorld = glm::mat4(1.0f);
         if (!finite3(move.world)) continue;
         if (follower.facing != PathFacing::None && follower.speed != 0.0f) {
             const bool reversed = (move.step.backwards) != (follower.speed < 0.0f);
@@ -173,9 +177,10 @@ void PathFollowerSystem::Update(entt::registry& registry, float gameTick) {
         }
         if (const entt::entity parent = parentOf(registry, entity); parent != entt::null) {
             // From where the parent IS at the start of this tick, so that a follower of a follower does not depend on which of the two is visited first.
-            const glm::mat4 parentWorld = TransformSystem::CurrentWorldMatrix(registry, parent);
-            move.local = glm::vec3(glm::inverse(parentWorld) * glm::vec4(move.world, 1.0f));
-            move.travel = glm::inverse(glm::mat3(parentWorld)) * move.travel;
+            move.parented = true;
+            move.parentWorld = TransformSystem::CurrentWorldMatrix(registry, parent);
+            move.local = glm::vec3(glm::inverse(move.parentWorld) * glm::vec4(move.world, 1.0f));
+            move.travel = glm::inverse(glm::mat3(move.parentWorld)) * move.travel;
         }
         moves.push_back(move);
     }
@@ -192,9 +197,16 @@ void PathFollowerSystem::Update(entt::registry& registry, float gameTick) {
         follower.finished = move.step.finished;
 
         auto* rigid = registry.try_get<RigidBodyComponent>(move.entity);
-        if (rigid != nullptr && rigid->isKinematic && !move.step.jumped) {
+        if (rigid != nullptr && rigid->isKinematic && !move.step.jumped && !move.parented) {
             // dt IS THE GAME TICK: see PhysicsSystem::MoveKinematic.
             PhysicsSystem::MoveKinematic(registry, move.entity, move.world, gameTick);
+        } else if (rigid != nullptr && rigid->isKinematic && !move.step.jumped) {
+            // Parented: MoveKinematic would go back into the parent's space by the world cache, which is a frame old, so the follower would leave its path (further the more ticks a frame
+            // has). The local place is written from the parent's own matrix, and the velocity is the motion within the parent, as a moving platform's is.
+            TransformComponent& transform = registry.get<TransformComponent>(move.entity);
+            const glm::vec3 was = glm::vec3(move.parentWorld * glm::vec4(transform.position, 1.0f));
+            rigid->velocity = gameTick > 0.0f ? (move.world - was) / gameTick : glm::vec3(0.0f);
+            transform.position = move.local;
         } else {
             registry.get<TransformComponent>(move.entity).position = move.local;
             if (rigid != nullptr && rigid->isKinematic) rigid->velocity = glm::vec3(0.0f);

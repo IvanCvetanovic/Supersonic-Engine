@@ -4344,7 +4344,7 @@ names, else its parent's; never its own. `PathFollowerSystem::Update` runs once 
 after the moving platforms, so a hit-stop, a pause or a smaller time scale (fewer ticks) slows or stops it with the rest of the world, and a held tick stops it. It is two passes (compute,
 then write) so that the order of the entities does not show. A kinematic body is moved by
 `PhysicsSystem::MoveKinematic`, so a crate on it is carried; a static or bodiless entity has its Transform written
-(in its parent's frame); a dynamic body is left to the solver with one warning. `Loop` that crosses the seam of an
+(in its parent's frame); a dynamic body is left to the solver with one warning. A kinematic body UNDER a parent is written in that frame too, from the parent's own matrix composed from its locals and not the per-frame world cache `MoveKinematic` reads (which is a frame old within a frame's ticks, and would take the follower off its path by as much as the parent moved), with the velocity of its motion within the parent, as a moving platform's is. `Loop` that crosses the seam of an
 open path teleports (and snaps the interpolation); `PingPong` turns round; `Once` stops and says `finished`.
 `facing` turns the entity about Y (`Yaw`: local +Z along the travel) or Z (`Angle2D`: local +X), by `DetMath`.
 

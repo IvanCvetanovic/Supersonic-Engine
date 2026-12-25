@@ -731,6 +731,22 @@ void testALoopJumpsOnlyOnAnOpenPath() {
     CHECK(!closed.registry.get<InterpolatedTransformComponent>(closed.rider).snapPending);
 }
 
+// A kinematic follower under a parent that moves: the parent's per-frame world cache is stale within a frame, and the follower keeps to its path all the same.
+void testAParentedKinematicFollowerKeepsToItsPath() {
+    Rig rig(2.0f);
+    const entt::entity platform = rig.rail;
+    rig.registry.emplace<HierarchyComponent>(rig.rider).parent = platform;
+    rig.registry.get<TransformComponent>(rig.rider).position = {0.0f, 0.0f, 0.0f};
+    auto& body = rig.registry.emplace<RigidBodyComponent>(rig.rider);
+    body.isKinematic = true;
+    // The cache says where the platform was at the start of the frame; it has moved since (a second tick of the same frame).
+    rig.registry.emplace<WorldTransformComponent>(platform).matrix = rig.registry.get<TransformComponent>(platform).getModelMatrix();
+    rig.registry.get<TransformComponent>(platform).position.x = 5.0f;
+    rig.step(1.0f);
+    CHECK_MSG(sameBits(rig.position(), {2.0f, 0.0f, 0.0f}), std::to_string(rig.position().x));
+    CHECK_MSG(sameBits(rig.registry.get<RigidBodyComponent>(rig.rider).velocity, {2.0f, 0.0f, 0.0f}), "the velocity is the motion along the path, as a moving platform's is");
+}
+
 void testPingPongTurns() {
     Rig rig(4.0f, PathMode::PingPong);
     std::vector<float> seen;
@@ -1482,6 +1498,7 @@ static void runTests() {
     testOnceWalksToTheEndAndBack();
     testHeldAndPausedAndInactiveStandStill();
     testALoopJumpsOnlyOnAnOpenPath();
+    testAParentedKinematicFollowerKeepsToItsPath();
     testPingPongTurns();
     testThePathIsItsRouteThenItsSplineThenItsParent();
     testTheCurveIsInTheWorld();
