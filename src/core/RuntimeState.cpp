@@ -31,6 +31,7 @@
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/VisionSystem.hpp"
 #include "core/InverseKinematics.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
@@ -509,6 +510,8 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(AnimationGraphComponent, "AnimationGraph", Carry::Scene, ""),
         SS_STORAGE(SimAnimatorComponent, "SimAnimator", Carry::Block, ""),
         SS_STORAGE(NavAgentComponent, "NavAgent", Carry::Scene, ""),
+        SS_STORAGE(VisionComponent, "Vision", Carry::Scene, ""),
+        SS_STORAGE(VisionBlockerComponent, "VisionBlocker", Carry::Scene, ""),
         SS_STORAGE(BoneAttachComponent, "BoneAttach", Carry::Scene, ""),
         SS_STORAGE(CameraFollowComponent, "CameraFollow", Carry::Scene, ""),
         SS_STORAGE(ParallaxComponent, "Parallax", Carry::Scene, ""),

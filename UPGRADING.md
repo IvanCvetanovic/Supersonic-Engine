@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A watcher and a blocker are components (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: two scene members, two inspector sections, two Runtime-save storage rules
+Changed:    `VisionComponent` ("Vision": Team, Range, EyeHeight) and `VisionBlockerComponent` ("VisionBlocker": HalfExtent, Height) are read and written by the codec, only when present; the inspector draws and adds them; `RuntimeState` carries them with the scene.
+Affects:    Nothing that does not put them in a scene. A game's own component of the same JSON name would now be read as the engine's (neither live game has one).
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (round trip to the same bytes, defaults, an additive load's watchers, the inspector rows), `test_checkpoint`, `test_assetwatcher`, `test_componentfields`, `test_serialize`.
+
 ### Who sees what: a vision store in the simulation (HS12)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new types and functions; a new state-hash term that exists only for a registry with a vision store
 Changed:    `core/VisionSystem.hpp`: `VisionComponent`, `VisionBlockerComponent` and a store a game makes with `VisionSystem::Configure`, updated by its own `VisionSystem::Update` call once a tick: per-team visibility and explored cells, what each team sees of the others, entered and left events, `CanSee` for AI. Nothing in the engine calls it. `StateHash` folds the store ("vision", after the loaded scenes), only while it exists; a replacing scene load removes it.

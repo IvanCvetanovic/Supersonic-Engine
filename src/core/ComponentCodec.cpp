@@ -20,6 +20,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/VisionSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/InverseKinematics.hpp"
@@ -1578,6 +1579,22 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // A watcher and a blocker (HS12, core/VisionSystem.hpp): only when present, so every scene without them is written as before. The store they feed is not scene data.
+    if (const auto* vision = registry.try_get<VisionComponent>(entity)) {
+        out << indent << "\"Vision\": {\n";
+        out << indent << "  \"Team\": " << vision->team << ",\n";
+        out << indent << "  \"Range\": " << jsonSafe(vision->sightRange, "Vision Range") << ",\n";
+        out << indent << "  \"EyeHeight\": " << jsonSafe(vision->eyeHeight, "Vision EyeHeight") << "\n";
+        out << indent << "},\n";
+    }
+    if (const auto* blocker = registry.try_get<VisionBlockerComponent>(entity)) {
+        out << indent << "\"VisionBlocker\": {\n";
+        out << indent << "  \"HalfExtent\": [" << jsonSafe(blocker->halfExtent.x, "VisionBlocker HalfExtent") << ", "
+            << jsonSafe(blocker->halfExtent.y, "VisionBlocker HalfExtent") << "],\n";
+        out << indent << "  \"Height\": " << jsonSafe(blocker->height, "VisionBlocker Height") << "\n";
+        out << indent << "},\n";
+    }
+
     // A game's own components, under one member of their own. Written before
     // HasRenderable so the engine's last member keeps its no-trailing-comma
     // contract untouched.
@@ -2788,6 +2805,22 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         agent.faceHeading = a["FaceHeading"].AsBool(fresh.faceHeading);
         agent.followGround = a["FollowGround"].AsBool(fresh.followGround);
         agent.groupArrival = a["GroupArrival"].AsBool(fresh.groupArrival);
+    }
+
+    if (node.Has("Vision")) {
+        const auto& v = node["Vision"];
+        auto& vision = registry.emplace_or_replace<VisionComponent>(entity);
+        const VisionComponent fresh{};
+        vision.team = asCount(v["Team"].AsNumber(fresh.team));
+        vision.sightRange = v["Range"].AsFloat(fresh.sightRange);
+        vision.eyeHeight = v["EyeHeight"].AsFloat(fresh.eyeHeight);
+    }
+    if (node.Has("VisionBlocker")) {
+        const auto& v = node["VisionBlocker"];
+        auto& blocker = registry.emplace_or_replace<VisionBlockerComponent>(entity);
+        const VisionBlockerComponent fresh{};
+        blocker.halfExtent = readVec2(v["HalfExtent"], fresh.halfExtent);
+        blocker.height = v["Height"].AsFloat(fresh.height);
     }
 
     if (node.Has("Animator")) {

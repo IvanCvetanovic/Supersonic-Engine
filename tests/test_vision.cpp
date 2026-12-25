@@ -13,6 +13,7 @@
 #include "core/StateHash.hpp"
 #include "core/VisionGrid.hpp"
 #include "core/VisionSystem.hpp"
+#include "editor/InspectorPanel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,9 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 using namespace Supersonic;
 
@@ -919,6 +923,125 @@ static void testWhatAnObserverCanSee() {
     CHECK(!VisionSystem::CanSee(registry, observer, entt::null));
 }
 
+static void testTheComponentsAreSaved() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity watcher = unit(registry, at(2, 2), 3, 12.5f, 2.2500002f);
+    registry.emplace<VisionBlockerComponent>(watcher, VisionBlockerComponent{glm::vec2(1.2500001f, 0.5f), 4.0f});
+    const entt::entity plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    EntityIds::Assign(registry, plain);
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, snapshot).ok);
+    CHECK_EQ(loaded.view<VisionComponent>().size(), size_t{1});
+    CHECK_EQ(loaded.view<VisionBlockerComponent>().size(), size_t{1});
+    for (const entt::entity e : loaded.view<VisionComponent>()) {
+        const auto& v = loaded.get<VisionComponent>(e);
+        CHECK(v.team == 3 && v.sightRange == 12.5f && v.eyeHeight == 2.2500002f);
+        CHECK(loaded.all_of<VisionBlockerComponent>(e));
+        const auto& b = loaded.get<VisionBlockerComponent>(e);
+        CHECK(b.halfExtent.x == 1.2500001f && b.halfExtent.y == 0.5f && b.height == 4.0f);
+    }
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(loaded) == snapshot, "written again, the same");
+
+    registry.remove<VisionComponent>(watcher);
+    registry.remove<VisionBlockerComponent>(watcher);
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(registry).find("Vision") == std::string::npos, "control: written only when present");
+
+    // Members left out take the component's own defaults.
+    std::string bare = snapshot;
+    const size_t from = bare.find("\"Vision\":");
+    CHECK(from != std::string::npos);
+    const size_t open = bare.find('{', from);
+    const size_t close = bare.find('}', open);
+    bare.erase(open + 1, close - open - 1);
+    entt::registry defaults;
+    CHECK(SceneSerializer::DeserializeFromString(defaults, bare).ok);
+    for (const entt::entity e : defaults.view<VisionComponent>()) {
+        const auto& v = defaults.get<VisionComponent>(e);
+        CHECK(v.team == 0 && v.sightRange == VisionComponent{}.sightRange && v.eyeHeight == VisionComponent{}.eyeHeight);
+    }
+    CHECK_EQ(defaults.view<VisionComponent>().size(), size_t{1});
+
+    // An additive load's watchers join the store's.
+    entt::registry world;
+    EntityIds::Attach(world);
+    unit(world, at(2, 2), 0);
+    CHECK(VisionSystem::Configure(world, config()));
+    VisionSystem::Update(world);
+    const std::string one = SceneSerializer::SerializeSnapshot(world);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(world, one, 1, "additive").ok);
+    VisionSystem::Update(world);
+    CHECK_EQ(VisionSystem::Find(world)->Watchers().size(), size_t{2});
+}
+
+// The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; the sweep test_feedback makes). A widget is found by
+// its ImGui id: the window's, then the entity, then the label.
+struct InspectorFrames {
+    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    // Points at the widget with this label, sweeping down the panel; false when no row is it.
+    bool pointAt(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            ImGui::GetIO().AddMousePosEvent(30.0f, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    void click() {
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+static void testTheInspectorShowsVisionAndBlocker() {
+    const struct {
+        const char* row;
+        bool vision;
+    } rows[] = {{"Range##vision", true}, {"Height##visionblocker", false}};
+    for (const auto& row : rows) {
+        for (const bool has : {true, false}) {
+            entt::registry registry;
+            EntityIds::Attach(registry);
+            const entt::entity entity = registry.create();
+            registry.emplace<TagComponent>(entity, TagComponent{"Tower"});
+            registry.emplace<TransformComponent>(entity);
+            if (has && row.vision) registry.emplace<VisionComponent>(entity);
+            if (has && !row.vision) registry.emplace<VisionBlockerComponent>(entity);
+            InspectorFrames inspector(registry, entity);
+            for (int i = 0; i < 3; ++i) inspector.frame();
+            CHECK_MSG(inspector.pointAt(row.row) == has, std::string(row.row) + (has ? " draws" : " is absent without the component"));
+        }
+    }
+}
+
 namespace {
 
 void runTests() {
@@ -942,6 +1065,8 @@ void runTests() {
     testTheHash();
     testAReplacingLoadRemovesTheStore();
     testWhatAnObserverCanSee();
+    testTheComponentsAreSaved();
+    testTheInspectorShowsVisionAndBlocker();
 }
 
 } // namespace
