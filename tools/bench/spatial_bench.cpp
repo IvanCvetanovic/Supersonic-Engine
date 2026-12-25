@@ -35,6 +35,14 @@ struct Rng {
     float between(float low, float high) { return low + unit() * (high - low); }
 };
 
+// A point on the ground around (x, z): one draw per statement, because C++ leaves the order of a call's arguments unspecified
+// (GCC and Clang pick opposite ones) and two compilers would build two different fields.
+glm::vec3 drawGround(Rng& rng, float x, float z, float span) {
+    const float dx = rng.between(-span, span);
+    const float dz = rng.between(-span, span);
+    return glm::vec3(x + dx, 0.0f, z + dz);
+}
+
 std::vector<SpatialGrid::Entry> field(uint32_t count, bool clustered) {
     Rng rng(count + (clustered ? 1u : 0u));
     float cx[8];
@@ -51,9 +59,9 @@ std::vector<SpatialGrid::Entry> field(uint32_t count, bool clustered) {
         e.radius = 0.5f;
         if (clustered) {
             const uint32_t c = i % 8u;
-            e.position = glm::vec3(cx[c] + rng.between(-8.0f, 8.0f), 0.0f, cz[c] + rng.between(-8.0f, 8.0f));
+            e.position = drawGround(rng, cx[c], cz[c], 8.0f);
         } else {
-            e.position = glm::vec3(rng.between(-100.0f, 100.0f), 0.0f, rng.between(-100.0f, 100.0f));
+            e.position = drawGround(rng, 0.0f, 0.0f, 100.0f);
         }
     }
     return entries;
@@ -90,7 +98,7 @@ void run(uint32_t count, bool clustered, int rounds, uint64_t& checksum) {
     constexpr int kQueries = 1000;
     Rng rng(7u);
     std::vector<glm::vec3> at;
-    for (int i = 0; i < kQueries; ++i) at.push_back(glm::vec3(rng.between(-100.0f, 100.0f), 0.0f, rng.between(-100.0f, 100.0f)));
+    for (int i = 0; i < kQueries; ++i) at.push_back(drawGround(rng, 0.0f, 0.0f, 100.0f));
 
     const double build = medianMs(rounds, [&] { grid.Build(entries); });
 
