@@ -3,6 +3,7 @@
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
+#include "editor/SurfaceInspector.hpp"
 #include "core/Activation.hpp"
 #include "core/HeightmapImage.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
@@ -1408,17 +1409,19 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
-    // 3b. PhysicsMaterialComponent - the surface of a collider with no rigid body.
+    // 3b. PhysicsMaterialComponent - the surface of a collider with no rigid body, and which surface any collider is (HP14).
     if (registry.all_of<PhysicsMaterialComponent>(entity)) {
         if (removableHeader<PhysicsMaterialComponent>("Physics Material", registry, entity)) {
             auto& surface = registry.get<PhysicsMaterialComponent>(entity);
             ImGui::SliderFloat("Restitution##Surface", &surface.restitution, 0.0f, 0.99f);
             ImGui::SliderFloat("Friction##Surface", &surface.friction, 0.0f, 2.0f);
             if (registry.all_of<RigidBodyComponent>(entity)) {
-                ImGui::TextDisabled("Ignored: this entity's RigidBody carries its own material.");
+                ImGui::TextDisabled("Restitution and friction are ignored: this entity's RigidBody carries its own. The surface still applies.");
             } else {
                 ImGui::TextDisabled("The surface this collider presents to whatever lands on it.");
             }
+            SurfaceInspector::DrawChoice(registry, surface);
+            SurfaceInspector::DrawTable(registry);
         }
     }
 

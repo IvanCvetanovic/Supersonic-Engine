@@ -16,6 +16,9 @@
 #include "core/StateHash.hpp"
 #include "core/SurfaceTable.hpp"
 #include "core/TransformSystem.hpp"
+#include "editor/ContentBrowserPanel.hpp"
+#include "editor/InspectorPanel.hpp"
+#include "editor/SurfaceInspector.hpp"
 
 #include "core/Json.hpp"
 
@@ -23,8 +26,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 using namespace Supersonic;
 
@@ -652,6 +661,207 @@ static void testTheLibraryReadsReloadsAndSaves() {
     CHECK_MSG(!library.Save(error) && !error.empty(), "a folder is not written over");
 }
 
+// ---- the editor ---------------------------------------------------------------------------------------------------------------------
+
+// ImGui frames with a pointer fed by hand (no window, no device; the sweep test_projectiles makes), drawing what `draw` draws.
+struct Frames {
+    explicit Frames(std::function<void()> draw) : draw(std::move(draw)) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 1400.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~Frames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(500.0f, 1300.0f));
+        draw();
+        if (payloadType != nullptr && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
+            ImGui::SetDragDropPayload(payloadType, payload.c_str(), payload.size() + 1);
+            ImGui::EndDragDropSource();
+        }
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    // Points at the item with this id, sweeping the box; false when no row of it is the item.
+    bool pointAt(ImGuiID id, const ImVec2& from, const ImVec2& to) {
+        for (float y = from.y; y < to.y; y += 4.0f) {
+            for (float x = from.x + 6.0f; x < to.x; x += 24.0f) {
+                ImGui::GetIO().AddMousePosEvent(x, y);
+                frame();
+                if (hovered == id) return true;
+            }
+        }
+        return false;
+    }
+    bool pointAtIn(const char* windowName, ImGuiID id) {
+        const ImGuiWindow* window = ImGui::FindWindowByName(windowName);
+        return window != nullptr && pointAt(id, window->Pos, ImVec2(window->Pos.x + window->Size.x, window->Pos.y + window->Size.y));
+    }
+    void click() {
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+    }
+    // Drags `path` as a payload of `type` (what the content browser carries for the file) from away off to the point the pointer is on now, and lets go.
+    void dropHere(const char* type, const std::string& path) {
+        const ImVec2 at = ImGui::GetIO().MousePos;
+        ImGui::GetIO().AddMousePosEvent(1100.0f, 1100.0f);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        payloadType = type;
+        payload = path;
+        frame();
+        frame();
+        ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+        frame();
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+        payloadType = nullptr;
+        frame();
+    }
+    std::function<void()> draw;
+    ImGuiID hovered{0};
+    const char* payloadType{nullptr};
+    std::string payload;
+};
+
+ImGuiID windowId(const char* windowName) {
+    const ImGuiWindow* window = ImGui::FindWindowByName(windowName);
+    return window != nullptr ? window->ID : 0;
+}
+
+static void testTheInspectorOffersTheTableSurfaces() {
+    InFolder here;
+    writeFile(SurfaceLibrary::kDefaultPath, kTableText);
+    for (const bool has : {true, false}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity floor = makeNamed(registry, "Floor", glm::vec3(0.0f));
+        registry.emplace<BoxColliderComponent>(floor);
+        if (has) registry.emplace<PhysicsMaterialComponent>(floor);
+        InspectorPanel panel;
+        Frames frames([&]() { panel.OnImGuiRender(registry, floor); });
+        for (int i = 0; i < 3; ++i) frames.frame();
+        const int key = static_cast<int>(entt::to_integral(floor));
+        const ImGuiID combo = ImHashStr("Surface##surface", 0, ImHashData(&key, sizeof(key), windowId("Inspector")));
+        const bool found = frames.pointAtIn("Inspector", combo);
+        CHECK_MSG(found == has, has ? "the combo draws with the component" : "no combo without it");
+        if (!has || !found) continue;
+
+        frames.click();
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        CHECK(g.OpenPopupStack.Size > 0);
+        if (g.OpenPopupStack.Size == 0) continue;
+        ImGuiWindow* popup = g.OpenPopupStack.back().Window;
+        CHECK(popup != nullptr);
+        if (popup == nullptr) continue;
+        const ImGuiID wood = popup->GetID("wood (3)");
+        const bool there = frames.pointAt(wood, popup->Pos, ImVec2(popup->Pos.x + popup->Size.x, popup->Pos.y + popup->Size.y));
+        CHECK_MSG(there, "the table's entries are in the list");
+        if (!there) continue;
+        frames.click();
+        CHECK_MSG(registry.get<PhysicsMaterialComponent>(floor).surface == 3, "choosing one sets the number");
+    }
+}
+
+static void testTheTableCanBeAddedToSavedAndTrimmedFromTheEditor() {
+    InFolder here;
+    entt::registry registry;
+    Frames frames([&]() {
+        ImGui::Begin("Surfaces");
+        SurfaceInspector::DrawTable(registry);
+        ImGui::End();
+    });
+    for (int i = 0; i < 3; ++i) frames.frame();
+    const ImGuiID tree = ImHashStr("Surface table##surfaces", 0, windowId("Surfaces"));
+    CHECK_MSG(frames.pointAtIn("Surfaces", tree), "the tree");
+    frames.click();
+    CHECK(frames.pointAtIn("Surfaces", ImHashStr("Add##surfaces", 0, tree)));
+    frames.click();
+    SurfaceTable& table = SurfaceLibrary::For(registry).Table();
+    CHECK_MSG(table.Entries().size() == 1 && table.Entries()[0].id == 1, "Add makes one entry");
+    CHECK_MSG(!std::filesystem::exists(SurfaceLibrary::kDefaultPath), "and writes nothing until Save");
+
+    CHECK(frames.pointAtIn("Surfaces", ImHashStr("Save##surfaces", 0, tree)));
+    frames.click();
+    std::ifstream saved(SurfaceLibrary::kDefaultPath, std::ios::binary);
+    CHECK_MSG(static_cast<bool>(saved), "Save writes the file");
+    const std::string text((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+    SurfaceTable read;
+    std::string error;
+    CHECK_MSG(SurfaceTable::Parse(text, read, error) && read.Entries() == table.Entries(), error + text);
+
+    const int entryKey = 1;
+    const ImGuiID entry = ImHashStr("entry", 0, ImHashData(&entryKey, sizeof(entryKey), tree));
+    CHECK_MSG(frames.pointAtIn("Surfaces", entry), "the entry");
+    frames.click();
+    CHECK(frames.pointAtIn("Surfaces", ImHashStr("Remove##surface", 0, entry)));
+    frames.click();
+    CHECK_MSG(table.Entries().empty(), "Remove takes it out");
+}
+
+static void testTheContentBrowserCarriesTheTableFiles() {
+    const auto carries = [](const char* file, const char* type) {
+        const char* got = DragPayloadFor(file);
+        return got != nullptr && std::string(got) == type;
+    };
+    CHECK(carries("assets/cues/step.cue", "SUPERSONIC_CUE") && carries("A.CUE", "SUPERSONIC_CUE"));
+    CHECK(carries("assets/materials/default.surfaces", "SUPERSONIC_SURFACES"));
+    CHECK(carries("sparks.prefab", "SUPERSONIC_PREFAB") && carries("scratch.material", "SUPERSONIC_MATERIAL"));
+    CHECK_MSG(DragPayloadFor("notes.txt") == nullptr, "the control: a file nothing accepts");
+}
+
+static void testADroppedFileFillsItsBox() {
+    InFolder here;
+    writeFile(SurfaceLibrary::kDefaultPath, kTableText);
+    writeFile("game/other.surfaces", R"({ "Surfaces": [ { "Id": 8, "Name": "mud" } ] })");
+    entt::registry registry;
+    Frames frames([&]() {
+        ImGui::Begin("Surfaces");
+        SurfaceInspector::DrawTable(registry);
+        ImGui::End();
+    });
+    for (int i = 0; i < 3; ++i) frames.frame();
+    const ImGuiID tree = ImHashStr("Surface table##surfaces", 0, windowId("Surfaces"));
+    CHECK(frames.pointAtIn("Surfaces", tree));
+    frames.click();
+    const int entryKey = 1;
+    const ImGuiID entry = ImHashStr("entry", 0, ImHashData(&entryKey, sizeof(entryKey), tree));
+    CHECK(frames.pointAtIn("Surfaces", entry));
+    frames.click();
+    SurfaceLibrary& library = SurfaceLibrary::For(registry);
+    const auto metal = [&]() -> const SurfaceEntry& { return library.Table().Get(1); };
+
+    struct Box { const char* label; const char* file; std::string SurfaceEntry::*field; };
+    const Box boxes[] = {{"Impact Effect##surface", "drop/sparks.prefab", &SurfaceEntry::impactEffect},
+                         {"Decal##surface", "drop/mark.material", &SurfaceEntry::decal},
+                         {"Footstep Cue##surface", "drop/step.cue", &SurfaceEntry::footstepCue},
+                         {"Impact Cue##surface", "drop/hit.cue", &SurfaceEntry::impactCue}};
+    for (const Box& box : boxes) {
+        CHECK_MSG(frames.pointAtIn("Surfaces", ImHashStr(box.label, 0, entry)), box.label);
+        const std::string before = metal().*box.field;
+        frames.dropHere("SUPERSONIC_TEXTURE", "drop/picture.png");
+        CHECK_MSG(metal().*box.field == before, std::string("the control: a picture is not a ") + box.label);
+        frames.dropHere(DragPayloadFor(box.file), box.file);
+        CHECK_MSG(metal().*box.field == box.file, std::string(box.label) + " reads " + metal().*box.field);
+    }
+
+    // And the table's own file, dropped on its box: the library reads that one.
+    CHECK(frames.pointAtIn("Surfaces", ImHashStr("File##surfaces", 0, tree)));
+    frames.dropHere(DragPayloadFor("game/other.surfaces"), "game/other.surfaces");
+    CHECK_MSG(library.Path() == "game/other.surfaces", library.Path());
+    CHECK(library.Table().Find(8) != nullptr);
+}
+
 void runTests() {
     testEveryQueryCarriesTheSurface();
     testTheHooksSeeTheSurface();
@@ -667,6 +877,10 @@ void runTests() {
     testGetNeverFailsAndEditing();
     testTheDefaultTableIsPackaged();
     testTheLibraryReadsReloadsAndSaves();
+    testTheInspectorOffersTheTableSurfaces();
+    testTheTableCanBeAddedToSavedAndTrimmedFromTheEditor();
+    testTheContentBrowserCarriesTheTableFiles();
+    testADroppedFileFillsItsBox();
 }
 
 } // namespace

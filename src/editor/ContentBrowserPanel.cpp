@@ -16,8 +16,6 @@
 
 namespace Supersonic {
 
-namespace {
-
 // Drag payload type for a file, by extension, or nullptr for a file nothing
 // accepts. Deriving both this and the icon from the extension keeps a tile that
 // LOOKS draggable and a tile that IS draggable the same set.
@@ -25,7 +23,7 @@ namespace {
 // The payload carries the path as bytes including its terminator, because ImGui
 // copies the payload and hands it back later - a pointer into a std::string
 // that has since been rebuilt would be a dangling read at drop time.
-const char* dragPayloadFor(const std::filesystem::path& path) {
+const char* DragPayloadFor(const std::filesystem::path& path) {
     // Lower-cased, as iconForFile below already does: a tile named Rock.PNG
     // showed the image icon and could not be dragged. And every audio format
     // AudioClip decodes - the tile showed the music icon for .ogg and .mp3
@@ -44,8 +42,13 @@ const char* dragPayloadFor(const std::filesystem::path& path) {
     // A raw little-endian 16-bit heightmap (S25). A grayscale PNG heightmap is a texture to the browser and carries SUPERSONIC_TEXTURE; the heightfield
     // collider's Source row accepts both.
     if (ext == ".r16" || ext == ".raw")                   return "SUPERSONIC_HEIGHTMAP";
+    // HP14: a surface table's footstep and impact cues, and the table itself, are dropped on the Surface table's boxes in the inspector.
+    if (ext == ".cue")                                    return "SUPERSONIC_CUE";
+    if (ext == ".surfaces")                               return "SUPERSONIC_SURFACES";
     return nullptr;
 }
+
+namespace {
 
 // Icon for a file, by extension. A grid of identical [FILE] tags tells the user
 // nothing; a shape per kind is legible at a glance.
@@ -256,7 +259,7 @@ std::string ContentBrowserPanel::OnImGuiRender() {
                     // a .gltf or a .wav could be seen and not used, while the
                     // importer behind it worked and was reachable only from a
                     // hardcoded C++ string.
-                    if (const char* payloadType = dragPayloadFor(path)) {
+                    if (const char* payloadType = DragPayloadFor(path)) {
                         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
                             const std::string payload = path.string();
                             ImGui::SetDragDropPayload(payloadType, payload.c_str(),
