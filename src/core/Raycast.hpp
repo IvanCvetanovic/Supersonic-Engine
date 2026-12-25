@@ -19,7 +19,7 @@ struct Ray {
 // required before the end of its enclosing class") though MSVC accepts it, and the documented floor is GCC and Clang.
 struct PickOptions {
     // Also test entities that have a collider and NO RenderableComponent (an invisible trigger volume): a ray against the oriented
-    // box, the sphere or the capsule the solver collides as. Off by default, so selection by click is what it always was; the editor
+    // box, the sphere or the capsule the solver collides as (each part of a compound). Off by default, so selection by click is what it always was; the editor
     // turns it on while it shows colliders (Debug Draw > Colliders), so that a volume is selectable exactly when it is visible.
     bool includeColliderOnly{false};
 };
@@ -33,7 +33,7 @@ public:
 
     // The nearest entity under the ray, or entt::null. An entity with a RenderableComponent is tested against its mesh bounds, in its
     // local space, and where it has a collider the collider's own local bounds stand in for them (Box, then Capsule, then Sphere,
-    // the solver's order): the collider's size AND its centre offset, which the bounds of a collider tested at the origin ignored.
+    // then a compound's parts, the solver's order): the collider's size AND its centre offset, which the bounds of a collider tested at the origin ignored.
     // An entity that is not visible or is switched off (core/Activation.hpp) is never picked. With options.includeColliderOnly the
     // entities that have a collider and no RenderableComponent compete too, by the distance to where the ray meets the shape.
     static entt::entity PickEntity(entt::registry& registry, const Ray& ray, const PickOptions& options = PickOptions{});
