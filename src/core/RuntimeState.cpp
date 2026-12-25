@@ -30,6 +30,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/SplineComponents.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
@@ -489,6 +490,8 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(SkinnedMeshComponent, "SkinnedMesh", Carry::Presentation, "the pose a skinned mesh is drawn in, made on the frame clock"),
         SS_STORAGE(Light2DShadowsComponent, "Light2DShadows", Carry::Presentation, "a game sets it every frame and nothing saves it"),
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
+        SS_STORAGE(SplineComponent, "Spline", Carry::Scene, ""),
+        SS_STORAGE(PathFollowerComponent, "PathFollower", Carry::Scene, ""),
     };
     return rules;
 }
@@ -560,6 +563,19 @@ bool finiteWorld(const entt::registry& registry, std::string& why) {
 
 // The lists the snapshot writes whole and the reader cuts short: a checkpoint of one would not come back as the world it was taken from.
 bool readerKeepsWorld(const entt::registry& registry, std::string& why) {
+    for (auto [entity, spline] : registry.view<const SplineComponent>().each()) {
+        if (spline.points.size() > kMaxSplinePoints) {
+            why = "the spline of entity " + std::to_string(number(entity)) + " has " + std::to_string(spline.points.size()) + " points and a restore keeps the first " + std::to_string(kMaxSplinePoints);
+            return false;
+        }
+    }
+    for (auto [entity, follower] : registry.view<const PathFollowerComponent>().each()) {
+        if (follower.route.size() > kMaxSplinePoints) {
+            why = "the route of entity " + std::to_string(number(entity)) + " has " + std::to_string(follower.route.size()) + " points and a restore keeps the first " +
+                  std::to_string(kMaxSplinePoints);
+            return false;
+        }
+    }
     for (auto [entity, platform] : registry.view<const MovingPlatformComponent>().each()) {
         if (platform.waypoints.size() > ComponentCodec::kMaxPlatformWaypoints) {
             why = "the moving platform of entity " + std::to_string(number(entity)) + " has " + std::to_string(platform.waypoints.size()) + " waypoints and a restore keeps the first " +

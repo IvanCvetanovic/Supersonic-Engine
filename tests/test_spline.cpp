@@ -5,8 +5,14 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/Spline.hpp"
+#include "core/SplineComponents.hpp"
+#include "editor/EditHistory.hpp"
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cmath>
@@ -383,6 +389,174 @@ void testTwoThreadCountsGiveTheSameBits() {
 
 }   // namespace
 
+// ---- the scene: what is written, read back, undone and renumbered ----------------------------------------------------------------
+
+entt::entity byTag(entt::registry& registry, const std::string& tag) {
+    for (const entt::entity entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+entt::entity makeEntity(entt::registry& registry, const std::string& tag, const glm::vec3& position = glm::vec3(0.0f)) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, tag);
+    registry.emplace<TransformComponent>(entity).position = position;
+    EntityIds::AssignIfInUse(registry, entity);   // as the editor and a load do, so that a reference can name it
+    return entity;
+}
+
+// A rail with every field a rail has and a rider with every field a follower has, none at its default.
+void makeRailAndRider(entt::registry& registry) {
+    EntityIds::Attach(registry);
+    const entt::entity rail = makeEntity(registry, "Rail", {1.0f, 2.0f, 3.0f});
+    auto& spline = registry.emplace<SplineComponent>(rail);
+    spline.type = SplineType::Hermite;
+    spline.closed = true;
+    spline.points = {{0.1f, 1.0f / 3.0f, -2.5f}, {1.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 7.0f / 3.0f}, {0.0f, -2.0f, 0.5f}};
+    const entt::entity rider = makeEntity(registry, "Rider");
+    auto& follower = registry.emplace<PathFollowerComponent>(rider);
+    follower.spline = EntityRef{EntityIds::Of(registry, rail)};
+    follower.speed = -3.25f;
+    follower.mode = PathMode::PingPong;
+    follower.facing = PathFacing::Angle2D;
+    follower.distance = 1.0f / 3.0f;
+    follower.backwards = true;
+    follower.finished = true;
+    follower.route = {{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 1.0f / 7.0f}};
+}
+
+void testTheSceneKeepsSplinesAndFollowers() {
+    entt::registry registry;
+    makeRailAndRider(registry);
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    entt::registry back;
+    EntityIds::Attach(back);
+    const SerializationResult loaded = SceneSerializer::DeserializeFromString(back, text);
+    CHECK_MSG(loaded.ok, loaded.message);
+    const entt::entity rail = byTag(back, "Rail");
+    const entt::entity rider = byTag(back, "Rider");
+    CHECK(rail != entt::null && rider != entt::null);
+    if (rail == entt::null || rider == entt::null) return;
+    const auto* spline = back.try_get<SplineComponent>(rail);
+    const auto* follower = back.try_get<PathFollowerComponent>(rider);
+    CHECK(spline != nullptr && follower != nullptr);
+    if (spline == nullptr || follower == nullptr) return;
+    const SplineComponent& wanted = registry.get<SplineComponent>(byTag(registry, "Rail"));
+    CHECK(spline->type == wanted.type && spline->closed == wanted.closed && spline->points.size() == wanted.points.size());
+    for (size_t i = 0; i < std::min(spline->points.size(), wanted.points.size()); ++i) CHECK(sameBits(spline->points[i], wanted.points[i]));
+    const PathFollowerComponent& sent = registry.get<PathFollowerComponent>(byTag(registry, "Rider"));
+    CHECK(follower->spline.id == sent.spline.id && follower->spline.Resolve(back) == rail);
+    CHECK(bits(follower->speed) == bits(sent.speed) && follower->mode == sent.mode && follower->facing == sent.facing);
+    CHECK(bits(follower->distance) == bits(sent.distance) && follower->backwards && follower->finished);
+    CHECK(follower->route.size() == 2u);
+    for (size_t i = 0; i < std::min(follower->route.size(), sent.route.size()); ++i) CHECK(sameBits(follower->route[i], sent.route[i]));
+
+    // A follower at its defaults writes only what a designer set, and a world without any of this writes none of the words.
+    entt::registry plain;
+    EntityIds::Attach(plain);
+    plain.emplace<PathFollowerComponent>(makeEntity(plain, "Still"));
+    const std::string defaults = SceneSerializer::SerializeSnapshot(plain);
+    CHECK(defaults.find("\"PathFollower\"") != std::string::npos);
+    CHECK(defaults.find("\"Distance\"") == std::string::npos && defaults.find("\"Route\"") == std::string::npos && defaults.find("\"Spline\"") == std::string::npos);
+    entt::registry empty;
+    EntityIds::Attach(empty);
+    makeEntity(empty, "Nothing");
+    const std::string none = SceneSerializer::SerializeSnapshot(empty);
+    CHECK(none.find("PathFollower") == std::string::npos && none.find("\"Spline\"") == std::string::npos);
+}
+
+// Replaces the first `from` in `text`; the test fails if it is not there.
+std::string with(std::string text, const std::string& from, const std::string& to) {
+    const size_t at = text.find(from);
+    CHECK_MSG(at != std::string::npos, "no " + from);
+    if (at != std::string::npos) text.replace(at, from.size(), to);
+    return text;
+}
+
+void testAFileIsNotTrusted() {
+    entt::registry registry;
+    makeRailAndRider(registry);
+    std::string text = SceneSerializer::SerializeSnapshot(registry);
+    text = with(text, "\"hermite\"", "\"banana\"");
+    text = with(text, "\"pingpong\"", "17");
+    text = with(text, "\"angle2d\"", "\"sideways\"");
+    text = with(text, "\"Speed\": -3.25", "\"Speed\": \"fast\"");
+    text = with(text, "\"Distance\": ", "\"Distance\": -4e300, \"Unused\": ");
+    text = with(text, "\"Points\": [", "\"Points\": [[1, 2], [1e300, 0, 0], \"x\", ");
+    entt::registry back;
+    EntityIds::Attach(back);
+    const SerializationResult loaded = SceneSerializer::DeserializeFromString(back, text);
+    CHECK_MSG(loaded.ok, loaded.message);
+    const entt::entity rail = byTag(back, "Rail");
+    const entt::entity rider = byTag(back, "Rider");
+    CHECK(rail != entt::null && rider != entt::null);
+    if (rail == entt::null || rider == entt::null) return;
+    const auto* loadedSpline = back.try_get<SplineComponent>(rail);
+    const auto* loadedFollower = back.try_get<PathFollowerComponent>(rider);
+    CHECK(loadedSpline != nullptr && loadedFollower != nullptr);
+    if (loadedSpline == nullptr || loadedFollower == nullptr) return;
+    const auto& spline = *loadedSpline;
+    CHECK(spline.type == SplineType::CatmullRom);
+    CHECK(spline.points.size() == 7u);
+    CHECK(sameBits(spline.points[0], {0, 0, 0}) && sameBits(spline.points[1], {0, 0, 0}) && sameBits(spline.points[2], {0, 0, 0}));
+    const auto& follower = *loadedFollower;
+    CHECK(follower.speed == 2.0f && follower.mode == PathMode::Once && follower.facing == PathFacing::None && follower.distance == 0.0f);
+
+    // A list longer than the cap is cut off at it.
+    std::string many = "[[0, 0, 0]";
+    for (size_t i = 0; i < kMaxSplinePoints + 7; ++i) many += ", [1, 0, 0]";
+    const std::string huge = with(SceneSerializer::SerializeSnapshot(registry), "\"Points\": [", "\"Points\": " + many + "], \"Ignored\": [");
+    entt::registry capped;
+    EntityIds::Attach(capped);
+    const SerializationResult read = SceneSerializer::DeserializeFromString(capped, huge);
+    CHECK_MSG(read.ok, read.message);
+    const entt::entity cappedRail = byTag(capped, "Rail");
+    const auto* cappedSpline = cappedRail == entt::null ? nullptr : capped.try_get<SplineComponent>(cappedRail);
+    CHECK(cappedSpline != nullptr && cappedSpline->points.size() == kMaxSplinePoints);
+}
+
+void testUndoBringsAnEditedSplineBack() {
+    entt::registry registry;
+    makeRailAndRider(registry);
+    EditHistory history;
+    history.Reset(registry);
+    const std::vector<glm::vec3> before = registry.get<SplineComponent>(byTag(registry, "Rail")).points;
+    registry.get<SplineComponent>(byTag(registry, "Rail")).points[2] = {9.0f, 9.0f, 9.0f};
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    entt::entity rail = byTag(registry, "Rail");
+    CHECK(rail != entt::null && registry.all_of<SplineComponent>(rail));
+    if (rail == entt::null || !registry.all_of<SplineComponent>(rail)) return;
+    CHECK(sameBits(registry.get<SplineComponent>(rail).points[2], before[2]));
+    CHECK(history.Redo(registry));
+    rail = byTag(registry, "Rail");
+    CHECK(rail != entt::null && registry.all_of<SplineComponent>(rail));
+    if (rail == entt::null || !registry.all_of<SplineComponent>(rail)) return;
+    CHECK(sameBits(registry.get<SplineComponent>(rail).points[2], {9.0f, 9.0f, 9.0f}));
+}
+
+void testALoadThatRenumbersKeepsTheFollowerOnItsRail() {
+    entt::registry source;
+    makeRailAndRider(source);
+    const std::string text = SceneSerializer::SerializeSnapshot(source);
+    const EntityIds::Id original = EntityIds::Of(source, byTag(source, "Rail"));
+
+    entt::registry world;
+    EntityIds::Attach(world);
+    const entt::entity occupant = makeEntity(world, "Occupant");
+    CHECK(EntityIds::Of(world, occupant) == original);   // the number the file's rail wants is taken
+    const SerializationResult loaded = SceneSerializer::DeserializeAdditiveFromString(world, text, 1, "rails");
+    CHECK_MSG(loaded.ok, loaded.message);
+    const entt::entity rail = byTag(world, "Rail");
+    const entt::entity rider = byTag(world, "Rider");
+    CHECK(rail != entt::null && rider != entt::null);
+    if (rail == entt::null || rider == entt::null) return;
+    CHECK(EntityIds::Of(world, rail) != original);
+    CHECK(world.all_of<PathFollowerComponent>(rider));
+    if (world.all_of<PathFollowerComponent>(rider)) CHECK(world.get<PathFollowerComponent>(rider).spline.Resolve(world) == rail);
+}
+
 static void runTests() {
     testTheTablesAreTheReferences();
     testArcLengthsAreTheKnownOnes();
@@ -393,6 +567,10 @@ static void runTests() {
     testDegenerateInputs();
     testTheLayouts();
     testTwoThreadCountsGiveTheSameBits();
+    testTheSceneKeepsSplinesAndFollowers();
+    testAFileIsNotTrusted();
+    testUndoBringsAnEditedSplineBack();
+    testALoadThatRenumbersKeepsTheFollowerOnItsRail();
 }
 
-TEST_MAIN("test_spline", 600)
+TEST_MAIN("test_spline", 650)

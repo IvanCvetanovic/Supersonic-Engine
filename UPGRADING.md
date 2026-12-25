@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A scene can hold curves and followers: `Spline` and `PathFollower` (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Data. Two new scene components; a scene without them is written byte for byte as before.
+**Changed:** `core/SplineComponents.hpp` adds `SplineComponent` (type, closed, local points) and `PathFollowerComponent` (the spline it follows, speed, mode once/loop/pingpong, facing none/yaw/angle2d, how far along it is, and an optional world route). The scene writes `"Spline": {"Type", "Closed", "Points"}` and `"PathFollower": {"Spline" (only when set), "Speed", "Mode", "Facing", "Distance"/"Backwards"/"Finished"/"Route" (only when not default)}`; `Distance` is an authored start offset as much as a saved state. A number that is not finite or a word this build does not know reads as that field's default, and a list is truncated at 4096 points. A Runtime save refuses a list longer than that. A follower's `Spline` is an `EntityRef`: an additive load that renumbers the rail keeps the follower on it.
+**Affects:** a tool that reads scene files and fails on an unknown member. The new pools `Spline` and `PathFollower` have RuntimeState rows (carried by the scene).
+**To do:** nothing.
+**Fallout:** none for a scene without them.
+**Migrator:** none. An older build ignores the two members.
+**Switch:** the components are opt-in.
+**Verified:** `test_spline` (round trip to the bit, hostile files, undo, renumbering load), `test_checkpoint`, `test_assetwatcher`.
+
 ### Curves as values: core/Spline.hpp (HU8)    the commits that carry this entry, 25 December 2026
 
 **Level:** Compile. A new header and a new library type; nothing existing changes.

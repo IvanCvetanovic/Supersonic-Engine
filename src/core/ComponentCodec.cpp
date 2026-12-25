@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "core/CameraRigCodec.hpp"
+#include "core/SplineCodec.hpp"
 #include "core/Components.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -1315,6 +1316,9 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
     // The 2D camera rig's authored fields (S16): `CameraFollow` and `Parallax`, in core/CameraRigCodec.cpp. Nothing for an entity that has neither.
     CameraRigCodec::Write(registry, entity, out, indent);
 
+    // Curves and path followers (HU8): `Spline` and `PathFollower`, in core/SplineCodec.cpp. Nothing for an entity that has neither.
+    SplineCodec::Write(registry, entity, out, indent);
+
     if (const auto* animator = registry.try_get<AnimatorComponent>(entity)) {
         // SkinnedMeshComponent is deliberately NOT persisted: it is entirely
         // derived from the mesh path and rebuilt every frame, so persisting
@@ -2403,6 +2407,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
     }
 
     CameraRigCodec::Read(registry, entity, node);   // the 2D camera rig (S16): `CameraFollow` and `Parallax`
+    SplineCodec::Read(registry, entity, node);      // curves and path followers (HU8): `Spline` and `PathFollower`
 
     if (node.Has("Animator")) {
         const auto& a = node["Animator"];

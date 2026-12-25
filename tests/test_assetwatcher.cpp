@@ -1325,6 +1325,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/ProjectileSystem.hpp",  // HP1: no path either
         "src/core/PlayerAim.hpp",         // HP10: no path either
         "src/core/CameraFeel.hpp",        // HP10: no path either
+        "src/core/SplineComponents.hpp",  // HU8: no path either
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
