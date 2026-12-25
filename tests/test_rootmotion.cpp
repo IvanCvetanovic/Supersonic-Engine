@@ -757,6 +757,15 @@ void testAStoppedKinematicBodyStops() {
             ++which;
         }
     }
+    {   // A cross-fade into the idle clip leaves nothing behind when it ends.
+        World world;
+        const entt::entity a = platformOf(world);
+        walking(world, a);
+        world.registry.get<AnimatorComponent>(a).blendDuration = 0.25f;
+        world.registry.get<AnimatorComponent>(a).clipName = "Idle";
+        world.run(30);
+        CHECK_MSG(glm::length(velocity(world, a)) < 1.0e-5f, std::to_string(velocity(world, a).z));
+    }
     {   // A game's own velocity, written after the body stopped or over the walking one as it stops, stays.
         World world;
         const entt::entity a = platformOf(world);
