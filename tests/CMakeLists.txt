@@ -783,3 +783,7 @@ set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 add_engine_test(test_spline)
 # WORKING_DIRECTORY: its replay cases load tests/smoke/splines.scene.
 set_tests_properties(test_spline PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# 3D camera rigs (HU18): the maths, the scene, the tick, the blends, the push-in and the picture. CPU only.
+add_engine_test(test_camerarig3d)
+# WORKING_DIRECTORY: its replay cases load tests/smoke/camerarig3d.scene.
+set_tests_properties(test_camerarig3d PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

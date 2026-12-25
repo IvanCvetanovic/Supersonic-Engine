@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A scene can hold a 3D camera rig: `CameraRig3D` (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Data. One new scene component; a scene without it is written byte for byte as before.
+**Changed:** `core/CameraRig3D.hpp` adds `CameraRig3DComponent` (a virtual camera: mode follow/orbit/rts/firstperson/rail, priority, the camera and target it names, blend ticks and ease, and the fields of its mode). The scene writes `"CameraRig3D": {"Mode": ..}` and only the fields that are not at their defaults; a value that is not finite or a word this build does not know reads as that field's default. The `camera`, `target` and `rail` references are renumbered by an additive load. The rig's run-time state is folded into the state hash and kept by a Runtime save, for an entity that has a rig only.
+**Affects:** a tool that reads scene files and fails on an unknown member. The new pools `CameraRig3D` and `RiggedCamera` have RuntimeState rows.
+**To do:** nothing.
+**Fallout:** none for a scene without rigs: no pinned hash moves.
+**Migrator:** none. An older build ignores the member.
+**Switch:** the component is opt-in.
+**Verified:** `test_camerarig3d` (round trip, hostile values, references, hash), `test_checkpoint`, `test_assetwatcher`.
+
 ### The editor edits splines: the Path tool (HU8)    the commits that carry this entry, 25 December 2026
 
 **Level:** Compile (the editor only). `ViewportTool` gains `Path`, and `ViewportToolRules::AfterKeys` takes a sixth argument for its key, defaulted to false.
