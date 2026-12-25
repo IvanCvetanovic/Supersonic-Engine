@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -71,6 +73,19 @@ void take(std::string_view in, size_t& at, uint32_t face, Cubemap& map) {
             at += face * sizeof(glm::vec3);
         }
     }
+}
+
+// A process killed while it wrote leaves its temp behind, and UserFile::WriteAtomic removes only the stale temps of the file it is writing, which for a cache is a key
+// that may never be written again, each up to a whole cube set. Every write therefore sweeps the stale temps of EVERY cache file in the folder, by UserFile's own
+// rules (a day old by the clock, in either direction).
+void sweepStaleTemps(const std::filesystem::path& folder) {
+    std::set<std::filesystem::path> targets;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::filesystem::path name = it->path().filename();
+        if (name.stem().extension() == ".ibl" && name.extension().u8string().starts_with(u8".tmp-")) targets.insert(folder / name.stem());
+    }
+    for (const std::filesystem::path& target : targets) UserFile::SweepStaleTemps(target, UserFile::WriteOptions{}.staleAfterSeconds);
 }
 
 // Removes the oldest files past kMaxFiles, by write time, never `keep` (the one just written, whatever the clock says of it).
@@ -175,6 +190,7 @@ bool Store(const std::filesystem::path& folder, const EnvironmentBake::Baked& ba
         SUPERSONIC_LOG_WARN("EnvironmentCache") << "The baked environment of " << baked.path << " was not cached: " << written.error << std::endl;
         return false;
     }
+    sweepStaleTemps(folder);
     dropOldest(folder, file);
     return true;
 }

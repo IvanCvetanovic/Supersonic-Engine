@@ -894,6 +894,30 @@ void testTheFolderKeepsAtMostSixteenFiles() {
     CHECK_MSG(fs::exists(folder / "notes.txt"), "a file that is not a cache file is not the cache's to drop");
 }
 
+// A process killed while it wrote leaves "<key>.ibl.tmp-<token>" behind, up to a whole cube set, outside the sixteen. The atomic writer removes only the stale temps of
+// the file it is writing, and a cache key may never be written again, so every write sweeps the stale temps of every cache file in the folder, and of no other file.
+void testAWriteSweepsTheStaleTempsOfEveryCacheFile() {
+    const fs::path folder = scratchRoot() / "ibl_temps";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const auto plant = [&](const char* name, int hours) {
+        { std::ofstream file(folder / name, std::ios::binary); file << "half of a file"; }
+        fs::last_write_time(folder / name, fs::file_time_type::clock::now() - std::chrono::hours(hours), ec);
+    };
+    plant("00000000000000aa.ibl.tmp-0123456789ab", 24 * 7);
+    plant("00000000000000bb.ibl.tmp-fresh123", 0);
+    plant("notes.txt.tmp-0123456789ab", 24 * 7);
+
+    EnvironmentBake::Baked baked = bakedFor(writeUnevenRadiance("temps.hdr", 32, 16, 2), 1.0f);
+    baked.cacheKey = 1;
+    CHECK(EnvironmentCache::Store(folder, baked));
+    CHECK_MSG(!fs::exists(folder / "00000000000000aa.ibl.tmp-0123456789ab"), "a week-old temp of another key is swept by any write");
+    CHECK_MSG(fs::exists(folder / "00000000000000bb.ibl.tmp-fresh123"), "a fresh one, which may still be being written, is kept");
+    CHECK_MSG(fs::exists(folder / "notes.txt.tmp-0123456789ab"), "and a temp of a file that is not the cache's is not the cache's to remove");
+    CHECK(fs::exists(folder / EnvironmentCache::FileName(1)));
+}
+
 void testAFolderThatCannotBeWrittenIsAWarningAndAMiss() {
     std::error_code ec;
     fs::create_directories(scratchRoot(), ec);
@@ -963,6 +987,7 @@ void runTests() {
     testACacheFileIsAWholeBakeOrAMiss();
     testTheCacheFolderKeepsTheBakesAndGivesThemBack();
     testTheFolderKeepsAtMostSixteenFiles();
+    testAWriteSweepsTheStaleTempsOfEveryCacheFile();
     testAFolderThatCannotBeWrittenIsAWarningAndAMiss();
 
     std::error_code ec;
@@ -971,4 +996,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_environmentmap", 184)
+TEST_MAIN("test_environmentmap", 189)
