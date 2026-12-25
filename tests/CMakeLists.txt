@@ -735,6 +735,11 @@ set_tests_properties(test_fixturescenes PROPERTIES WORKING_DIRECTORY "${SUPERSON
 # do not run beside each other.
 set_tests_properties(test_gltf test_assetprefetch test_device test_packaging PROPERTIES RESOURCE_LOCK gltf_cache)
 
+# The folder the test binaries are in is shared too: test_packaging writes probe libraries there (a `GameScripts` of another platform's extension among them, to see it shipped), and test_simdriver lists the
+# names beginning with `GameScripts` there before and after a headless host loads the plugin. Under `ctest -j` a probe made between the two listings failed test_simdriver ("the folder holds exactly what it
+# did"), so the two do not run beside each other. APPEND, so that test_packaging keeps its lock above.
+set_property(TEST test_packaging test_simdriver APPEND PROPERTY RESOURCE_LOCK test_binary_folder)
+
 # A host test of the Android report's wording, which is Java. Not an add_engine_test: it has no .cpp, links nothing and
 # compiles nothing in this build. ReportText.java has no android import, so tests/java/run_java_test.cmake compiles it
 # and tests/java/ReportTextTest.java with a JDK's javac and runs them with java.
