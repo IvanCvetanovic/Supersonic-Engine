@@ -15,6 +15,7 @@
 #include "core/HeightfieldCache.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/RecordingSession.hpp"
@@ -248,6 +249,28 @@ void buildWorld(World& world) {
     registry.ctx().insert_or_assign(std::move(loaded));
 }
 
+// The terms that joined the fold after the pins below were read: a first-person aim and its recoil (HP10) and a mesh collider (HP11).
+// Kept out of buildWorld so that those pins stand; every other test of the breakdown builds the world with them.
+void addLaterTerms(World& world) {
+    entt::registry& registry = world.registry;
+    auto& aim = registry.emplace<PlayerAimComponent>(world.camera);
+    aim.yaw = 0.75f;
+    aim.pitch = -0.25f;
+    auto& recoil = registry.emplace<RecoilComponent>(world.camera);
+    recoil.pitch = 0.125f;
+    recoil.yaw = -0.0625f;
+    recoil.pitchVelocity = 1.5f;
+    recoil.yawVelocity = -0.5f;
+    recoil.shots = 3;
+    recoil.quietTicks = 2;
+    registry.emplace<MeshColliderComponent>(world.lift).sourcePrimitive = "Cube";
+}
+
+void buildFullWorld(World& world) {
+    buildWorld(world);
+    addLaterTerms(world);
+}
+
 // Two contributors as a game would write them, one of each kind of write.
 void registerContributors() {
     CHECK(StateHash::RegisterContributor("hs17.match", [](const entt::registry&, StateHash::Mixer& out) {
@@ -271,6 +294,8 @@ constexpr uint64_t kPinOne = 0x7594532f991642b2ull;
 constexpr uint64_t kPinWorld = 0xc9f74afb940a828eull;
 constexpr uint64_t kPinWorldContributors = 0x05c9495862ea5490ull;
 constexpr uint64_t kPinWorldExtended = 0xdd25cadcebcb4872ull;
+// The world with addLaterTerms. Read from StateHash.cpp as HP10 and HP11 wrote it, before their terms were moved into this fold.
+constexpr uint64_t kPinWorldLaterTerms = 0x97c657dbae0717f5ull;
 
 void testComputeIsWhatItWasBeforeTheBreakdown() {
     StateHash::ClearContributors();
@@ -291,6 +316,11 @@ void testComputeIsWhatItWasBeforeTheBreakdown() {
     CHECK(StateHash::RegisterExtendedCoverage());
     CHECK_EQ(StateHash::Compute(world.registry), kPinWorldExtended);
     StateHash::ClearContributors();
+    {
+        World later;
+        buildFullWorld(later);
+        CHECK_EQ(StateHash::Compute(later.registry), kPinWorldLaterTerms);
+    }
 
     // The control: one bit of one field of the world moves the number.
     world.registry.get<TransformComponent>(world.crate).position.y = std::nextafter(2.0f, 3.0f);
@@ -332,7 +362,7 @@ void testTheBreakdownAddsUpToCompute() {
     checkAddsUp(entt::registry{}, "an empty registry");
 
     World world;
-    buildWorld(world);
+    buildFullWorld(world);
     checkAddsUp(world.registry, "the world that reaches every term");
     registerContributors();
     CHECK(StateHash::RegisterExtendedCoverage());
@@ -352,6 +382,10 @@ void testTheBreakdownAddsUpToCompute() {
     const StateHash::EntityState* map = entityNamed(breakdown, "Map");
     CHECK(map != nullptr && !map->hasId && map->key == static_cast<uint64_t>(entt::to_entity(world.map)));
     CHECK(map != nullptr && fieldAt(map->fields, "Tilemap.cells[32..49]") != nullptr);
+    const StateHash::EntityState* camera = entityNamed(breakdown, "Camera");
+    CHECK(camera != nullptr && fieldAt(camera->fields, "PlayerAim.yaw") != nullptr && fieldAt(camera->fields, "Recoil.quietTicks") != nullptr);
+    const StateHash::EntityState* lift = entityNamed(breakdown, "Lift");
+    CHECK(lift != nullptr && fieldAt(lift->fields, "MeshCollider.contentHash") != nullptr);
     StateHash::ClearContributors();
 
     // The controls: a breakdown that is not the whole state does not add up.
@@ -405,6 +439,13 @@ void testRandomWorldsAddUp() {
             }
             if (has & 64u) registry.emplace<SpriteAnimationComponent>(entity).frame = random.Below(9);
             if (has & 128u) registry.emplace<CharacterControllerComponent>(entity).state.floorEntity = entities.front();
+        }
+        RandomStream& later = source.Stream("hs17.worlds.later", seed); // HP10 and HP11: a stream of its own, so the draws above are unmoved
+        for (const entt::entity entity : entities) {
+            const uint32_t has = later.Below(8);
+            if (has & 1u) registry.emplace<PlayerAimComponent>(entity).yaw = static_cast<float>(later.Below(100)) / 32.0f;
+            if (has & 2u) registry.emplace<RecoilComponent>(entity).shots = later.Below(9);
+            if (has & 4u) registry.emplace<MeshColliderComponent>(entity).sourcePrimitive = later.Below(2) == 0 ? "Cube" : "Plane";
         }
         if (random.Below(2) == 0) registry.destroy(entities[random.Below(count)]);
         if (random.Below(2) == 0) registry.ctx().emplace<PhysicsSettings>().stableContactOrder = random.Below(2) == 0;
@@ -593,6 +634,21 @@ std::vector<Mutation> mutations() {
     add("Ground", {"Heightmap.read", "Heightmap.contentHash"},
         [](World& w) { w.registry.get<HeightfieldColliderComponent>(w.terrain).sourcePath = "tests/fixtures/heightmap/not_there.png"; });
 
+    // A first-person aim, its recoil (HP10) and a mesh collider (HP11).
+    const auto aim = [](World& w) -> PlayerAimComponent& { return w.registry.get<PlayerAimComponent>(w.camera); };
+    add("Camera", {"PlayerAim.yaw"}, [aim](World& w) { aim(w).yaw += 1.0f; });
+    add("Camera", {"PlayerAim.pitch"}, [aim](World& w) { aim(w).pitch += 1.0f; });
+    const auto recoil = [](World& w) -> RecoilComponent& { return w.registry.get<RecoilComponent>(w.camera); };
+    add("Camera", {"Recoil.pitch"}, [recoil](World& w) { recoil(w).pitch += 1.0f; });
+    add("Camera", {"Recoil.yaw"}, [recoil](World& w) { recoil(w).yaw += 1.0f; });
+    add("Camera", {"Recoil.pitchVelocity"}, [recoil](World& w) { recoil(w).pitchVelocity += 1.0f; });
+    add("Camera", {"Recoil.yawVelocity"}, [recoil](World& w) { recoil(w).yawVelocity += 1.0f; });
+    add("Camera", {"Recoil.shots"}, [recoil](World& w) { recoil(w).shots += 1; });
+    add("Camera", {"Recoil.quietTicks"}, [recoil](World& w) { recoil(w).quietTicks += 1; });
+    const auto mesh = [](World& w) -> MeshColliderComponent& { return w.registry.get<MeshColliderComponent>(w.lift); };
+    add("Lift", {"MeshCollider.contentHash"}, [mesh](World& w) { mesh(w).sourcePrimitive = "Sphere"; });
+    add("Lift", {"MeshCollider.built", "MeshCollider.contentHash"}, [mesh](World& w) { mesh(w).sourcePrimitive = "Nothing"; });
+
     // The world's own terms.
     add("ids", {"ids.next"}, [](World& w) { CHECK(EntityIds::Reserve(w.registry) != EntityIds::kNone); });
     const auto physics = [](World& w) -> PhysicsSettings& { return w.registry.ctx().get<PhysicsSettings>(); };
@@ -673,7 +729,7 @@ void testEachChangeIsNamed() {
     registerContributors();
     registerKnob();
     World original;
-    buildWorld(original);
+    buildFullWorld(original);
     const StateHash::StateBreakdown before = StateHash::Breakdown(original.registry);
     CHECK_MSG(!StateHash::FirstDivergence(before, before), "a breakdown does not differ from itself");
     CHECK(StateHash::DescribeDivergence(before, before).empty());
@@ -682,7 +738,7 @@ void testEachChangeIsNamed() {
     int named = 0;
     for (const Mutation& mutation : table) {
         World world;
-        buildWorld(world);
+        buildFullWorld(world);
         CHECK_MSG(StateHash::Compute(world.registry) == before.total, "the same world twice");
         mutation.change(world);
         const std::string label = mutation.owner + " " + joined(mutation.paths);
@@ -740,7 +796,7 @@ std::set<std::string> unnamedFields(const StateHash::StateBreakdown& breakdown, 
 void testTheTableCoversEveryField() {
     StateHash::ClearContributors();
     World world;
-    buildWorld(world);
+    buildFullWorld(world);
     const StateHash::StateBreakdown breakdown = StateHash::Breakdown(world.registry);
     CHECK(!breakdown.entities.empty());
     const std::vector<Mutation> table = mutations();
@@ -894,7 +950,7 @@ void testTheDumpRoundTrips() {
     registerContributors();
     CHECK(StateHash::RegisterContributor("hs17 text with spaces", [](const entt::registry&, StateHash::Mixer& out) { out.Text("two words\nand a line %"); }));
     World world;
-    buildWorld(world);
+    buildFullWorld(world);
     // Names a line-based file could trip on.
     world.registry.get<TagComponent>(world.crate).tag = "a b\n% - \"q\" \x01";
     world.registry.get<TagComponent>(world.lift).tag = "-";

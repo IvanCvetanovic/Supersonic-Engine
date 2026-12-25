@@ -132,6 +132,11 @@ public:
     // TRIGGERS ARE SKIPPED, whatever the shape. A trigger volume exists to be
     // walked into. So is an inactive entity (core/Activation.hpp).
     //
+    // A TRIANGLE-MESH COLLIDER (MeshColliderComponent, HP11) STAMPS NOTHING, with
+    // any options: its triangles are not read here or by StampHeightfields, so a
+    // level whose walls are one mesh leaves the grid open and a game blocks those
+    // cells itself (boxes, NavObstacles or SetCost).
+    //
     // Additive: it blocks cells and never clears one, so several calls compose
     // and the caller decides when to start again with Fill. Returns how many
     // cells it blocked that were not already blocked.
@@ -159,7 +164,8 @@ public:
 
     // StampHeightfield for every terrain the solver would collide: a heightfield collider with a world transform, no box, capsule
     // or sphere collider on the same entity, not a trigger, not switched off and on the layer mask. UpdateWorldTransforms first,
-    // as for StampColliders. The grids are read through HeightfieldCache::Read, so nothing is kept that was not there.
+    // as for StampColliders. The grids are read through HeightfieldCache::Read, so nothing is kept that was not there. A mesh
+    // collider on the same entity changes nothing (the solver collides the heightfield); one on its own is not a terrain.
     static uint32_t StampHeightfields(entt::registry& registry, const NavBounds& bounds, NavGrid& grid,
                                       const NavTerrainOptions& options = {});
 

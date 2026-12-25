@@ -470,6 +470,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<RigidBodyComponent> bodies{registry};
     const Column<CharacterControllerComponent> controllers{registry};
     const Column<ProjectileComponent> projectiles{registry};
+    const Column<PlayerAimComponent> aims{registry};
+    const Column<RecoilComponent> recoils{registry};
     const Column<MovingPlatformComponent> platforms{registry};
     const Column<CameraFollowComponent> rigs{registry};
     const Column<ScriptComponent> scripts{registry};
@@ -478,6 +480,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<TilemapComponent> tilemaps{registry};
     const Column<GroupsComponent> groupSets{registry};
     const Column<HeightfieldColliderComponent> terrains{registry};
+    const Column<MeshColliderComponent> meshColliders{registry};
     const Column<IdComponent> identities{registry};
 
     for (auto entity : registry.view<entt::entity>()) {
@@ -596,19 +599,19 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // A FIRST-PERSON AIM AND ITS RECOIL (HP10, core/PlayerAim.hpp), only for an entity that has the component: the tick writes yaw and pitch and the recoil offset with its
         // velocity and shot counts, and the next tick and the next shot read them, so they are state by the rule at the top of StateHash.hpp. The sensitivity, the rates and the
         // recovery are authored; the camera they are mirrored into, and the camera feel (core/CameraFeel.hpp), are not in any hash. A scene with none contributes nothing.
-        if (const auto* aim = registry.try_get<const PlayerAimComponent>(entity)) {
-            hash = mix(hash, &kPlayerAimDomain, sizeof(kPlayerAimDomain));
-            hash = mixFloat(hash, aim->yaw);
-            hash = mixFloat(hash, aim->pitch);
+        if (const auto* aim = aims.of(entity)) {
+            chain.marker("PlayerAim", kPlayerAimDomain);
+            chain.f32("PlayerAim.yaw", aim->yaw);
+            chain.f32("PlayerAim.pitch", aim->pitch);
         }
-        if (const auto* recoil = registry.try_get<const RecoilComponent>(entity)) {
-            hash = mix(hash, &kRecoilDomain, sizeof(kRecoilDomain));
-            hash = mixFloat(hash, recoil->pitch);
-            hash = mixFloat(hash, recoil->yaw);
-            hash = mixFloat(hash, recoil->pitchVelocity);
-            hash = mixFloat(hash, recoil->yawVelocity);
-            hash = mix(hash, &recoil->shots, sizeof(recoil->shots));
-            hash = mix(hash, &recoil->quietTicks, sizeof(recoil->quietTicks));
+        if (const auto* recoil = recoils.of(entity)) {
+            chain.marker("Recoil", kRecoilDomain);
+            chain.f32("Recoil.pitch", recoil->pitch);
+            chain.f32("Recoil.yaw", recoil->yaw);
+            chain.f32("Recoil.pitchVelocity", recoil->pitchVelocity);
+            chain.f32("Recoil.yawVelocity", recoil->yawVelocity);
+            chain.u32("Recoil.shots", recoil->shots);
+            chain.u32("Recoil.quietTicks", recoil->quietTicks);
         }
 
         // WHERE A MOVING PLATFORM IS ON ITS PATH (S35), only for an entity that has the component: a tick writes the segment, the distance along it and the wait that is
@@ -818,12 +821,11 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // recorded against one model and a replay that finds another, or none, diverges at the first checkpoint. Folded only for an entity that has the component, which no world had
         // before it existed. The authored flags and layers stay unhashed, as every collider's do; the digest loads through the registry's cache, so cold and warm hash alike.
         if (anyMeshCollider) {
-            if (const auto* meshCollider = registry.try_get<const MeshColliderComponent>(entity)) {
+            if (const auto* meshCollider = meshColliders.of(entity)) {
                 const MeshColliderCache::Digest digest = MeshColliderCache::DigestOf(registry, entity, *meshCollider);
-                hash = mix(hash, &kMeshColliderDomain, sizeof(kMeshColliderDomain));
-                const unsigned char status = digest.ok ? 1u : 0u;
-                hash = mix(hash, &status, 1);
-                hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));
+                chain.marker("MeshCollider", kMeshColliderDomain);
+                chain.u8("MeshCollider.built", digest.ok ? 1u : 0u);
+                chain.u64("MeshCollider.contentHash", digest.contentHash);
             }
         }
 
