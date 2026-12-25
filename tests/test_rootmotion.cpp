@@ -777,6 +777,51 @@ void testACharacterRootMotionDoesNotDriveIsTheGames() {
     CHECK(world.position(h.body).y < 6.0f);
 }
 
+// A kinematic body under a parent goes by the motion alone, before any transform pass has run and however many ticks there are between
+// two of them: what moves the parent is not moved into the child a second time.
+void testAParentedKinematicBodyIsMovedByItsMotionAlone() {
+    // root -> platform (the kinematic body) -> model (the animator): the model's parent is the body by default.
+    const auto build = [](World& world, const glm::vec3& rootRotation, const glm::vec3& rootScale) {
+        const entt::entity root = place(world, glm::vec3(10.0f, 0.0f, 0.0f), rootRotation, rootScale);
+        const entt::entity platform = place(world, glm::vec3(0.0f));
+        world.registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+        world.registry.emplace<HierarchyComponent>(platform).parent = root;
+        const entt::entity model = actor(world, glm::vec3(0.0f), "Walk");
+        world.registry.emplace<HierarchyComponent>(model).parent = platform;
+        return std::make_pair(root, platform);
+    };
+    {
+        World world;
+        const auto [root, platform] = build(world, glm::vec3(0.0f), glm::vec3(1.0f));
+        world.tick();
+        const glm::vec3 at = glm::vec3(TransformSystem::CurrentWorldMatrix(world.registry, platform)[3]);
+        CHECK_MSG(close(at, glm::vec3(10.0f, 0.0f, 2.0f * kTick), 1.0e-5f), std::to_string(at.x));
+        CHECK(close(world.registry.get<RigidBodyComponent>(platform).velocity, glm::vec3(0.0f, 0.0f, 2.0f), 1.0e-3f));
+    }
+    // A turned and doubled parent that moves, with a transform pass every one, two and four ticks: the child's own position is the same.
+    glm::vec3 first(0.0f);
+    bool have = false;
+    for (const int every : {1, 2, 4}) {
+        World world;
+        const auto [root, platform] = build(world, glm::vec3(0.0f, static_cast<float>(kPi / 2.0), 0.0f), glm::vec3(2.0f));
+        TransformSystem::UpdateWorldTransforms(world.registry);
+        for (int tick = 1; tick <= 120; ++tick) {
+            world.registry.get<TransformComponent>(root).position.x += 1.0f / 60.0f;
+            world.tick();
+            if (tick % every == 0) TransformSystem::UpdateWorldTransforms(world.registry);
+        }
+        // Two seconds of 2 m/s along the model's +Z, under the doubled parent: 4 m of its own +Z either way.
+        const glm::vec3 local = world.position(platform);
+        CHECK_MSG(close(local, glm::vec3(0.0f, 0.0f, 4.0f), 2.0e-3f),
+                  std::to_string(every) + ": " + std::to_string(local.x) + " " + std::to_string(local.z));
+        if (!have) {
+            first = local;
+            have = true;
+        }
+        CHECK(local == first);
+    }
+}
+
 // ---- persistence, the hash and a headless run -------------------------------------------------------------------------------------
 
 namespace fs = std::filesystem;
@@ -1056,6 +1101,7 @@ void runTests() {
     testAKinematicBodyCarriesItsVelocityAndADynamicOneIsNotMoved();
     testAStoppedKinematicBodyStops();
     testACharacterRootMotionDoesNotDriveIsTheGames();
+    testAParentedKinematicBodyIsMovedByItsMotionAlone();
     testAComponentIsSavedWithItsScene();
     testTheHashHoldsTheComponentOnlyWhereThereIsOne();
     testARuntimeCheckpointCarriesTheFall();

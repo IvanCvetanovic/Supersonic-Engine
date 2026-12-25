@@ -337,23 +337,31 @@ bool moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& 
     if (delta == glm::vec3(0.0f) && turn == 0.0f) return false;
     auto* transform = registry.try_get<TransformComponent>(body);
     if (transform == nullptr) return false;
+    const auto* hierarchy = registry.try_get<HierarchyComponent>(body);
+    const bool parented = hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent);
+    // The world's displacement in the parent's frame, by the parent's own matrix: the matrix the last transform pass left is a tick or a
+    // frame old, or not there yet, and PhysicsSystem::MoveKinematic reads that one.
+    const auto inParent = [&registry, hierarchy, parented](const glm::vec3& world) {
+        if (!parented) return world;
+        return glm::inverse(glm::mat3(TransformSystem::CurrentWorldMatrix(registry, hierarchy->parent))) * world;
+    };
     bool written = false;
-    if (const auto* rigid = registry.try_get<RigidBodyComponent>(body)) {
+    if (auto* rigid = registry.try_get<RigidBodyComponent>(body)) {
         if (!rigid->isKinematic) {
             warnOnce(component, "Root motion does not move a dynamic body; make it kinematic or give it a character controller.");
             return false;
         }
         // Moved as MoveKinematic moves one, so that what stands on it is carried.
-        const glm::vec3 at = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, body)[3]);
-        written = PhysicsSystem::MoveKinematic(registry, body, at + delta, tickSeconds);
-    } else {
-        glm::vec3 local = delta;
-        const auto* hierarchy = registry.try_get<HierarchyComponent>(body);
-        if (hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) {
-            const glm::mat3 parent(TransformSystem::CurrentWorldMatrix(registry, hierarchy->parent));
-            local = glm::inverse(parent) * delta;
+        if (parented) {
+            transform->position += inParent(delta);
+            rigid->velocity = delta / tickSeconds;
+            written = true;
+        } else {
+            const glm::vec3 at = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, body)[3]);
+            written = PhysicsSystem::MoveKinematic(registry, body, at + delta, tickSeconds);
         }
-        transform->position += local;
+    } else {
+        transform->position += inParent(delta);
     }
     registry.get<TransformComponent>(body).rotation.y += turn;
     return written ? remember() : false;
