@@ -5,19 +5,36 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Application.hpp"
 #include "core/Commands.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/EntityLookup.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/OrderSystem.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/StateHash.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <vector>
 
 using namespace Supersonic;
+namespace fs = std::filesystem;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -33,6 +50,72 @@ Command command(CommandType type, PlayerId player, uint32_t sequence, std::vecto
     c.point = point;
     c.flags = flags;
     return c;
+}
+
+// A unit with an id, at a point, as a scene would have it.
+entt::entity makeUnit(entt::registry& registry, const std::string& name, const glm::vec3& at, PlayerId owner = 0) {
+    EntityIds::Attach(registry);
+    const entt::entity e = registry.create();
+    registry.emplace<TagComponent>(e, TagComponent{name});
+    registry.emplace<TransformComponent>(e).position = at;
+    registry.emplace<NavAgentComponent>(e);
+    if (owner != 0) registry.emplace<OwnerComponent>(e, OwnerComponent{owner, owner});
+    EntityIds::Assign(registry, e);
+    return e;
+}
+
+fs::path scratch(const std::string& name) {
+    const fs::path folder = fs::temp_directory_path() / ("ss_hs10_" + name);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+LaunchOptions headlessOptions(const fs::path& scene, float step = 1.0f / 60.0f) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = 100000;
+    options.fixedDelta = step;
+    return options;
+}
+
+// Every field of a queue set to something a fresh one does not have.
+OrderQueueComponent aFullQueue() {
+    OrderQueueComponent q;
+    q.orders[0] = {OrderKind::Patrol, {640, 0, -1280}};
+    q.orders[1] = {OrderKind::Move, {1, -2, 3}};
+    q.orders[2] = {OrderKind::AttackMove, {kCommandPointLimit, -kCommandPointLimit, 7}};
+    q.orders[3] = {OrderKind::Stop, {0, 0, 0}};
+    q.orders[4] = {OrderKind::Hold, {5, 5, 5}};
+    q.count = 5;
+    q.patrolFrom = {-64, 0, 128};
+    q.patrolStarted = true;
+    q.returning = true;
+    q.issued = true;
+    q.issuedTarget = {1.5f, 0.25f, -2.0f};
+    return q;
+}
+
+std::string readWhole(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream out;
+    out << in.rdbuf();
+    return out.str();
 }
 
 // ---- the record ----------------------------------------------------------------------------------------------------------------
@@ -254,6 +337,213 @@ void testTheCurrentTickIsTheOneRunning() {
     CHECK(Commands::CurrentTick(registry) == 999);
 }
 
+// ---- the components ------------------------------------------------------------------------------------------------------------
+
+void testTheKindsHaveNames() {
+    for (uint8_t k = 0; k < kOrderKindCount; ++k) {
+        const OrderKind kind = static_cast<OrderKind>(k);
+        OrderKind back = OrderKind::Stop;
+        CHECK_MSG(OrderKindFromName(OrderKindName(kind), back) && back == kind, "kind " + std::to_string(k));
+    }
+    CHECK(std::string(OrderKindName(OrderKind::AttackMove)) == "attackMove");
+    OrderKind out = OrderKind::Hold;
+    CHECK(!OrderKindFromName("follow", out));
+    CHECK(!OrderKindFromName("", out));
+    CHECK(out == OrderKind::Hold);
+}
+
+void testTheSceneKeepsTheOrdersAndNotWhatWasHanded() {
+    const fs::path root = scratch("codec");
+    const fs::path file = root / "world.scene";
+    {
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {1.0f, 0.0f, 2.0f}, 3);
+        registry.get<OwnerComponent>(unit).team = 9;
+        registry.emplace<OrderQueueComponent>(unit, aFullQueue());
+        makeUnit(registry, "Idle", {0.0f, 0.0f, 0.0f});
+        CHECK(SceneSerializer::Serialize(registry, file.string()).ok);
+    }
+    const std::string text = readWhole(file);
+    CHECK_MSG(text.find("\"Owner\"") != std::string::npos && text.find("\"OrderQueue\"") != std::string::npos, text);
+    CHECK(text.find("\"attackMove\"") != std::string::npos);
+    entt::registry back;
+    CHECK(SceneSerializer::Deserialize(back, file.string()).ok);
+    const entt::entity unit = EntityLookup::FindByName(back, "Unit");
+    CHECK((unit != entt::null && back.all_of<OwnerComponent, OrderQueueComponent>(unit)));
+    if (unit != entt::null && back.all_of<OwnerComponent, OrderQueueComponent>(unit)) {
+        CHECK((back.get<OwnerComponent>(unit) == OwnerComponent{3, 9}));
+        OrderQueueComponent want = aFullQueue();
+        want.issued = false;    // what was handed to the agent is not scene data: a loaded scene hands it again
+        want.issuedTarget = glm::vec3(0.0f);
+        CHECK(back.get<OrderQueueComponent>(unit) == want);
+    }
+    const entt::entity idle = EntityLookup::FindByName(back, "Idle");
+    CHECK((idle != entt::null && !back.any_of<OwnerComponent, OrderQueueComponent>(idle)));
+    // A patrol that has not begun and a queue that is empty write what they are.
+    {
+        entt::registry registry;
+        const entt::entity e = makeUnit(registry, "Unit", {0, 0, 0});
+        registry.emplace<OrderQueueComponent>(e);
+        CHECK(SceneSerializer::Serialize(registry, file.string()).ok);
+        entt::registry again;
+        CHECK(SceneSerializer::Deserialize(again, file.string()).ok);
+        const entt::entity found = EntityLookup::FindByName(again, "Unit");
+        CHECK(found != entt::null && again.all_of<OrderQueueComponent>(found));
+        if (found != entt::null && again.all_of<OrderQueueComponent>(found)) CHECK(again.get<OrderQueueComponent>(found) == OrderQueueComponent{});
+    }
+    // No component, no key.
+    {
+        entt::registry registry;
+        makeUnit(registry, "Unit", {0, 0, 0});
+        CHECK(SceneSerializer::Serialize(registry, file.string()).ok);
+        const std::string plain = readWhole(file);
+        CHECK(plain.find("\"Owner\"") == std::string::npos && plain.find("\"OrderQueue\"") == std::string::npos);
+    }
+    fs::remove_all(root);
+}
+
+void testAHostileSceneIsHeld() {
+    const fs::path root = scratch("hostile");
+    const fs::path file = root / "world.scene";
+    {
+        entt::registry registry;
+        const entt::entity e = makeUnit(registry, "Unit", {0, 0, 0});
+        registry.emplace<OrderQueueComponent>(e);
+        registry.emplace<OwnerComponent>(e);
+        CHECK(SceneSerializer::Serialize(registry, file.string()).ok);
+    }
+    std::string text = readWhole(file);
+    const auto replaced = [&text](const std::string& from, const std::string& to) {
+        const size_t at = text.find(from);
+        CHECK_MSG(at != std::string::npos, "the file has no " + from);
+        if (at != std::string::npos) text.replace(at, from.size(), to);
+    };
+    replaced("\"Player\": 0", "\"Player\": 700");
+    replaced("\"Team\": 0", "\"Team\": -4");
+    std::string orders = "[\"warp\", 1, 2, 3], [\"move\", 5e18, -5e18, 4], 17, [\"move\", 1], ";
+    for (int i = 0; i < 12; ++i) orders += "[\"move\", " + std::to_string(i) + ", 0, 0], ";
+    orders += "[\"hold\", 9, 9, 9]";
+    replaced("\"Orders\": []", "\"Orders\": [" + orders + "]");
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+    entt::registry back;
+    CHECK(SceneSerializer::Deserialize(back, file.string()).ok);
+    const entt::entity unit = EntityLookup::FindByName(back, "Unit");
+    CHECK((unit != entt::null && back.all_of<OwnerComponent, OrderQueueComponent>(unit)));
+    if (unit != entt::null && back.all_of<OwnerComponent, OrderQueueComponent>(unit)) {
+        CHECK((back.get<OwnerComponent>(unit) == OwnerComponent{255, 0}));
+        const OrderQueueComponent& q = back.get<OrderQueueComponent>(unit);
+        CHECK(q.count == OrderQueueComponent::kCapacity);
+        CHECK(q.orders[0].kind == OrderKind::Move);
+        CHECK((q.orders[0].point == glm::ivec3(kCommandPointLimit, -kCommandPointLimit, 4)));
+        for (uint32_t i = 1; i < OrderQueueComponent::kCapacity; ++i) CHECK((q.orders[i] == Order{OrderKind::Move, {static_cast<int32_t>(i - 1), 0, 0}}));
+    }
+    fs::remove_all(root);
+}
+
+void testEveryFieldMovesTheHash() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {0.0f, 0.0f, 0.0f});
+    const uint64_t without = StateHash::Compute(registry);
+    registry.emplace<OwnerComponent>(unit, OwnerComponent{1, 2});
+    const uint64_t owned = StateHash::Compute(registry);
+    CHECK(owned != without);
+    registry.emplace<OrderQueueComponent>(unit, aFullQueue());
+    const uint64_t base = StateHash::Compute(registry);
+    CHECK(base != owned);
+    const OrderQueueComponent kept = registry.get<OrderQueueComponent>(unit);
+    const auto changes = [&](const char* what, auto&& edit) {
+        auto& q = registry.get<OrderQueueComponent>(unit);
+        edit(q);
+        CHECK_MSG(StateHash::Compute(registry) != base, std::string("the hash does not see ") + what);
+        q = kept;
+        CHECK_MSG(StateHash::Compute(registry) == base, std::string("the hash does not come back after ") + what);
+    };
+    changes("a kind", [](auto& q) { q.orders[1].kind = OrderKind::AttackMove; });
+    changes("a point x", [](auto& q) { q.orders[1].point.x += 1; });
+    changes("a point y", [](auto& q) { q.orders[1].point.y += 1; });
+    changes("a point z", [](auto& q) { q.orders[1].point.z += 1; });
+    changes("the count", [](auto& q) { q.count = 4; });
+    changes("the patrol's start x", [](auto& q) { q.patrolFrom.x += 1; });
+    changes("the patrol's start z", [](auto& q) { q.patrolFrom.z += 1; });
+    changes("patrol started", [](auto& q) { q.patrolStarted = false; });
+    changes("returning", [](auto& q) { q.returning = false; });
+    changes("issued", [](auto& q) { q.issued = false; });
+    changes("the handed target", [](auto& q) { q.issuedTarget.y += 1.0f; });
+    // An order past the count is not an order: the hash does not see it.
+    registry.get<OrderQueueComponent>(unit).orders[6].point.x = 99;
+    CHECK(StateHash::Compute(registry) == base);
+    registry.get<OrderQueueComponent>(unit) = kept;
+    registry.get<OwnerComponent>(unit).player = 4;
+    CHECK(StateHash::Compute(registry) != base);
+    registry.get<OwnerComponent>(unit).player = 1;
+    registry.get<OwnerComponent>(unit).team = 4;
+    CHECK(StateHash::Compute(registry) != base);
+    registry.remove<OwnerComponent, OrderQueueComponent>(unit);
+    CHECK(StateHash::Compute(registry) == without);
+}
+
+void testACheckpointBringsTheHandedTargetBack() {
+    const fs::path root = scratch("checkpoint");
+    const fs::path world = root / "world.scene";
+    const fs::path start = root / "start.scene";
+    {
+        entt::registry registry;
+        makeUnit(registry, "Unit", {1.0f, 0.0f, 2.0f});
+        CHECK(SceneSerializer::Serialize(registry, world.string()).ok);
+        entt::registry other;
+        makeUnit(other, "Nobody", {0.0f, 0.0f, 0.0f});
+        other.remove<NavAgentComponent>(EntityLookup::FindByName(other, "Nobody"));
+        CHECK(SceneSerializer::Serialize(other, start.string()).ok);
+    }
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "checkpoint";
+    write.slot.savedAt = 1798000000.0;
+    sg::WriteOptions gameplayWrite = write;
+    gameplayWrite.mode = sg::SnapshotMode::Gameplay;
+    for (const bool runtime : {true, false}) {
+        const fs::path folder = root / (runtime ? "runtime" : "gameplay");
+        restProcess();
+        {
+            SimulationHost host(headlessOptions(world));
+            host.RunFrames(2);
+            auto& registry = host.Registry();
+            const entt::entity unit = EntityLookup::FindByName(registry, "Unit");
+            CHECK(unit != entt::null);
+            if (unit != entt::null) {
+                registry.emplace_or_replace<OrderQueueComponent>(unit, aFullQueue());
+                registry.emplace_or_replace<OwnerComponent>(unit, OwnerComponent{3, 9});
+            }
+            const sg::WriteResult written = sg::Write(folder, "checkpoint", registry, runtime ? write : gameplayWrite);
+            CHECK_MSG(written.ok, written.error);
+        }
+        restProcess();
+        {
+            SimulationHost host(headlessOptions(start));
+            sg::RestoreOptions restore;
+            restore.mode = runtime ? sg::SnapshotMode::Runtime : sg::SnapshotMode::Gameplay;
+            restore.recover = false;
+            const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "checkpoint", restore);
+            CHECK_MSG(restored.queued, restored.error);
+            host.RunFrames(1);
+            const entt::entity unit = EntityLookup::FindByName(host.Registry(), "Unit");
+            CHECK((unit != entt::null && host.Registry().all_of<OrderQueueComponent, OwnerComponent>(unit)));
+            if (unit != entt::null && host.Registry().all_of<OrderQueueComponent, OwnerComponent>(unit)) {
+                OrderQueueComponent want = aFullQueue();
+                if (!runtime) {
+                    want.issued = false;
+                    want.issuedTarget = glm::vec3(0.0f);
+                }
+                CHECK_MSG(host.Registry().get<OrderQueueComponent>(unit) == want, runtime ? "runtime" : "gameplay");
+                CHECK((host.Registry().get<OwnerComponent>(unit) == OwnerComponent{3, 9}));
+            }
+        }
+        restProcess();
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 } // namespace
 
 void runTests() {
@@ -264,6 +554,11 @@ void runTests() {
     testAPayloadIsOnlyItsSendersCommands();
     testTheBufferHandsOutATicksCommandsOnce();
     testTheCurrentTickIsTheOneRunning();
+    testTheKindsHaveNames();
+    testTheSceneKeepsTheOrdersAndNotWhatWasHanded();
+    testAHostileSceneIsHeld();
+    testEveryFieldMovesTheHash();
+    testACheckpointBringsTheHandedTargetBack();
 }
 
 TEST_MAIN("test_orders", 1)

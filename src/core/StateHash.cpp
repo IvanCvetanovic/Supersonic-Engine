@@ -15,6 +15,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/OrderSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SimAnimator.hpp"
@@ -126,6 +127,8 @@ constexpr uint64_t kPathFollowerDomain = 0x5041544846574c52ull; // "PATHFWLR": a
 constexpr uint64_t kCameraRig3DDomain = 0x43414d5249473344ull;  // "CAMRIG3D": a 3D camera rig's state (HU18)
 constexpr uint64_t kRiggedCameraDomain = 0x5249474745444341ull; // "RIGGEDCA": a camera a rig has driven (HU18)
 constexpr uint64_t kNavAgentDomain = 0x4e41564147454e54ull;      // "NAVAGENT": a movement agent's running state (HS5)
+constexpr uint64_t kOwnerDomain = 0x4f574e4552212121ull;         // "OWNER!!!": whose unit it is (HS10)
+constexpr uint64_t kOrderQueueDomain = 0x4f52444552515545ull;    // "ORDERQUE": a unit's queue of orders (HS10)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -497,6 +500,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<AnimatorComponent> animators{registry};
     const Column<SimAnimatorComponent> simAnimators{registry};
     const Column<NavAgentComponent> agents{registry};
+    const Column<OwnerComponent> owners{registry};
+    const Column<OrderQueueComponent> orderQueues{registry};
     const Column<MeshComponent> meshes{registry};
     const Column<PathFollowerComponent> followers{registry};
     const Column<CameraRig3DComponent> cameraRigs{registry};
@@ -967,6 +972,34 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             chain.vec2("NavAgent.windowStart", s.windowStart);
             chain.f32("NavAgent.windowRemaining", s.windowRemaining);
             chain.u32("NavAgent.repaths", s.repaths);
+        }
+
+        // WHOSE UNIT IT IS AND WHAT IT WAS TOLD TO DO (HS10, core/OrderSystem.hpp), only for an entity that has the component. The orders past the count are not orders, and the
+        // handed target is state: the queue compares it with the agent's to know whether the order is still being carried out.
+        if (const auto* owner = owners.of(entity)) {
+            chain.marker("Owner", kOwnerDomain);
+            chain.u8("Owner.player", owner->player);
+            chain.u8("Owner.team", owner->team);
+        }
+        if (const auto* queue = orderQueues.of(entity)) {
+            chain.marker("OrderQueue", kOrderQueueDomain);
+            const uint32_t count = std::min(queue->count, OrderQueueComponent::kCapacity);
+            chain.u32("OrderQueue.count", count);
+            for (uint32_t i = 0; i < count; ++i) {
+                const Order& order = queue->orders[i];
+                const auto field = [&](const char* name) { return "OrderQueue.orders[" + std::to_string(i) + "]." + name; };
+                chain.u8([&] { return field("kind"); }, static_cast<unsigned char>(order.kind));
+                chain.i32([&] { return field("x"); }, order.point.x);
+                chain.i32([&] { return field("y"); }, order.point.y);
+                chain.i32([&] { return field("z"); }, order.point.z);
+            }
+            chain.u8("OrderQueue.patrolStarted", queue->patrolStarted ? 1 : 0);
+            chain.u8("OrderQueue.returning", queue->returning ? 1 : 0);
+            chain.i32("OrderQueue.patrolFrom.x", queue->patrolFrom.x);
+            chain.i32("OrderQueue.patrolFrom.y", queue->patrolFrom.y);
+            chain.i32("OrderQueue.patrolFrom.z", queue->patrolFrom.z);
+            chain.u8("OrderQueue.issued", queue->issued ? 1 : 0);
+            chain.vec3("OrderQueue.issuedTarget", queue->issuedTarget);
         }
 
         // Addition, so the order entities are visited in cannot change the

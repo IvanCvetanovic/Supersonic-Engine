@@ -93,14 +93,14 @@ the pin move and the verification moves them under that hash (rule 5). Entries a
 cards landing on the joined engine, newest group first.
 
 ### Commands and orders for a strategy game, with a command log (HS10)    the HS10 commits, 25 December 2026
-Level:      Build and Compile (additive: new engine files and a suite; see below for what each commit adds)
-Changed:    New `core/Commands.hpp`: a `Command` record (type, player, sequence, target and unit stable ids, a point in whole 1/64 units) quantised at the edge, its canonical order (player, sequence, content), a one-encoding wire format for a lockstep payload and a `CommandBuffer` by tick. Nothing calls it unless a game does.
-Affects:    No game: nothing calls it.
-To do:      Nothing.
-Fallout:    none. No pinned value, golden or recording moves.
+Level:      Build and Compile (additive: new engine files and a suite), Data (new optional scene and prefab keys, written only for an entity that has the component: `"Owner"` and `"OrderQueue"`; a new optional `OrderQueues` block in a runtime checkpoint, written only when there is a queue)
+Changed:    New `core/Commands.hpp`: a `Command` record (type, player, sequence, target and unit stable ids, a point in whole 1/64 units) quantised at the edge, its canonical order (player, sequence, content), a one-encoding wire format for a lockstep payload and a `CommandBuffer` by tick. New `OwnerComponent {player, team}` and `OrderQueueComponent` (up to 8 orders), in `core/OrderSystem.hpp`, in scenes, gameplay saves (the orders), runtime checkpoints (also what was last handed to the unit's agent) and the state hash. Nothing calls any of it unless a game does.
+Affects:    No game: neither has the components or calls the functions.
+To do:      Nothing. A game that already has its own types named `Supersonic::Command`, `OwnerComponent` or `OrderQueueComponent` would have to rename them; neither live game does.
+Fallout:    none. No pinned value, golden or recording moves: the hash gains terms only for an entity with one of the new components.
 Migrator:   none.
 Switch:     none needed.
-Verified:   `test_orders` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
+Verified:   `test_orders`, `test_assetwatcher`, `test_checkpoint`, `test_statebreakdown`, `test_navagent` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
 
 ### A unit that a path follower moves is no longer moved by NavAgentSystem as well    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only an entity with both a `PathFollowerComponent` that has a path and a `NavAgentComponent`; no scene in the repository has one)

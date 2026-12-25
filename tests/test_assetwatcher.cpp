@@ -1330,6 +1330,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/SplineComponents.hpp",  // HU8: no path either
         "src/core/CameraRig3D.hpp",       // HU18: no path either
         "src/core/NavAgentSystem.hpp",    // HS5: a movement agent's numbers and orders, no path
+        "src/core/OrderSystem.hpp",    // HS10: the owner and the order queue
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});

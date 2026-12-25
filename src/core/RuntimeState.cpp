@@ -27,6 +27,7 @@
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/OrderSystem.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/RandomService.hpp"
@@ -378,6 +379,12 @@ struct Joint {
     bool collideConnected{false};
 };
 
+// An order queue's running state (HS10).
+struct Handed {
+    bool issued{false};
+    glm::vec3 target{0.0f};
+};
+
 template <typename T>
 using Records = std::vector<std::pair<entt::entity, T>>;
 
@@ -396,6 +403,7 @@ struct Block {
     Records<Recoil> recoils;
     Records<SimAnimator> simAnimators;
     Records<NavAgentComponent::State> agents;
+    Records<Handed> orderQueues;
     Records<Rig> rigs;
     Records<CameraRigState> rigs3d;
     Records<Lens> riggedCameras;
@@ -494,6 +502,8 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(AnimatorComponent, "Animator", Carry::Scene, ""),
         SS_STORAGE(SimAnimatorComponent, "SimAnimator", Carry::Block, ""),
         SS_STORAGE(NavAgentComponent, "NavAgent", Carry::Scene, ""),
+        SS_STORAGE(OwnerComponent, "Owner", Carry::Scene, ""),
+        SS_STORAGE(OrderQueueComponent, "OrderQueue", Carry::Scene, ""),
         SS_STORAGE(BoneAttachComponent, "BoneAttach", Carry::Scene, ""),
         SS_STORAGE(CameraFollowComponent, "CameraFollow", Carry::Scene, ""),
         SS_STORAGE(ParallaxComponent, "Parallax", Carry::Scene, ""),
@@ -815,6 +825,20 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.integer(s.repaths);
             out.integer(static_cast<long long>(s.path.size()));
             for (const glm::vec3& point : s.path) out.v3(point);
+            out.close();
+        }
+        out.end();
+    }
+
+    // What an order queue last handed to its unit's agent (HS10): the orders themselves are scene data. Written only when there is a queue, and read as optional.
+    if (const auto view = registry.view<const OrderQueueComponent>(); view.size() != 0) {
+        out.begin("OrderQueues");
+        for (auto [e, queue] : view.each()) {
+            out.where = "an order queue";
+            out.open();
+            out.entity(e);
+            out.boolean(queue.issued);
+            out.v3(queue.issuedTarget);
             out.close();
         }
         out.end();
@@ -1402,6 +1426,14 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      for (std::uint32_t i = 0; i < points && in.ok(); ++i) s.path.push_back(in.v3());
                      out.agents.emplace_back(e, std::move(s));
                  })) &&
+           (!block.Has("OrderQueues") ||
+            each("OrderQueues",
+                 [&](In& in, entt::entity e) {
+                     Handed h;
+                     h.issued = in.boolean();
+                     h.target = in.v3();
+                     out.orderQueues.emplace_back(e, h);
+                 })) &&
            each("Rigs",
                 [&](In& in, entt::entity e) {
                     Rig r;
@@ -1880,6 +1912,12 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
     for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);
     for (const auto& [e, state] : block.agents) {
         if (auto* agent = registry.try_get<NavAgentComponent>(e)) agent->state = state;
+    }
+    for (const auto& [e, handed] : block.orderQueues) {
+        if (auto* queue = registry.try_get<OrderQueueComponent>(e)) {
+            queue->issued = handed.issued;
+            queue->issuedTarget = handed.target;
+        }
     }
     for (const auto& [e, s] : block.simAnimators) {
         registry.emplace_or_replace<SimAnimatorComponent>(e, s.clock);
