@@ -790,3 +790,9 @@ set_tests_properties(test_localisation PROPERTIES WORKING_DIRECTORY "${SUPERSONI
 add_engine_test(test_textlayout)
 # WORKING_DIRECTORY: its fixture faces (tests/fixtures/ui) resolve against the repository root.
 set_tests_properties(test_textlayout PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# The characters between a label's string and its glyphs (HU5): UTF-8, Arabic joining, the bidirectional order. It loads libfribidi with dlopen, where a machine has
+# it, as an oracle and never links it; without it those cases are NOT CHECKED and the suite is Skipped (SKIP_RETURN_CODE 77).
+add_engine_test(test_textshaping)
+target_link_libraries(test_textshaping PRIVATE ${CMAKE_DL_LIBS})
+set_tests_properties(test_textshaping PROPERTIES SKIP_RETURN_CODE 77)

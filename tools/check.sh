@@ -483,6 +483,16 @@ EXTERNAL
             fail=1
         fi
         golden_checked=1
+        # The character tables of the UI's text shaping (HU5): tools/gen_text_tables.py writes them from unicodedata 15.1.0, so only that version can check them and
+        # any other says NOT CHECKED (77), which is neither a failure nor an agreement.
+        local tables_code=0
+        "$py" -I tools/gen_text_tables.py --check src/core/TextTables.inc tests/TextAssigned.inc || tables_code=$?
+        if [ "$tables_code" -eq 77 ]; then
+            golden_checked=0
+        elif [ "$tables_code" -ne 0 ]; then
+            fail_msg src/core/TextTables.inc "the character tables differ from tools/gen_text_tables.py (regenerate with: python3 tools/gen_text_tables.py --write src/core/TextTables.inc tests/TextAssigned.inc)"
+            fail=1
+        fi
     else
         echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py, tools/easing_ref.py, tools/cue_ref.py, tools/terrain_ref.py, tools/aim_ref.py or tools/make_heightmap.py."
     fi
