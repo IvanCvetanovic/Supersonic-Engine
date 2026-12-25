@@ -67,7 +67,8 @@ struct Track {
     bool turn{true};                    // the root's yaw is part of the motion
     glm::vec3 start{0.0f};              // the root's model-space position at the clip's start
     glm::mat3 startBasis{1.0f};         // its orientation there, the columns of length one
-    std::vector<float> yaw;             // unwrapped yaw at even samples over the clip; empty when the turn is not part of the motion
+    std::vector<float> yaw;             // unwrapped yaw at even samples over the clip, held while the root is tipped more than 60
+                                        // degrees from where it started; empty when the turn is not part of the motion
     std::vector<std::uint8_t> needed;   // the root and its parents, the joints a sample has to pose
     Motion lap{};                       // M at the clip's end
     bool valid{false};                  // false: no motion (no such joint, or a clip with no length)

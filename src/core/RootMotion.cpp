@@ -75,6 +75,15 @@ Root rootAt(const Skeleton& skeleton, const AnimationClip& clip, const Track& tr
 
 float rawYaw(const Track& track, const glm::mat3& basis) { return yawOf(basis * glm::transpose(track.startBasis)); }
 
+// A heading means something while the root stands within 60 degrees of how it started. Past that (a roll, a somersault, about an axis a
+// little off level) the swing-twist turns all the way round in a tenth of a second, so the heading is held where it was.
+constexpr float kUprightEnough = 0.5f;
+
+bool upright(const Track& track, const glm::mat3& basis) {
+    const glm::mat3 turned = basis * glm::transpose(track.startBasis);
+    return turned[1][1] >= kUprightEnough;
+}
+
 } // namespace
 
 glm::vec3 Turned(float yaw, const glm::vec3& v) {
@@ -123,7 +132,10 @@ Track Bake(const Skeleton& skeleton, const AnimationClip& clip, std::uint32_t jo
         for (int i = 0; i < count; ++i) {
             // The last sample is the clip's end itself, which the division could miss by a bit.
             const float time = i + 1 == count ? clip.duration : clip.duration * static_cast<float>(i) / static_cast<float>(count - 1);
-            previous = i == 0 ? 0.0f : nearestTurn(rawYaw(track, rootAt(skeleton, clip, track, time).basis), previous);
+            if (i > 0) {
+                const glm::mat3 basis = rootAt(skeleton, clip, track, time).basis;
+                if (upright(track, basis)) previous = nearestTurn(rawYaw(track, basis), previous);
+            }
             track.yaw[static_cast<std::size_t>(i)] = previous;
         }
     }
@@ -140,7 +152,7 @@ Motion At(const Skeleton& skeleton, const AnimationClip& clip, const Track& trac
     if (track.turn && !track.yaw.empty()) {
         const float along = within / track.duration * static_cast<float>(track.yaw.size() - 1);
         const std::size_t sample = std::min(track.yaw.size() - 1, static_cast<std::size_t>(std::max(0.0f, along)));
-        motion.yaw = nearestTurn(rawYaw(track, root.basis), track.yaw[sample]);
+        motion.yaw = upright(track, root.basis) ? nearestTurn(rawYaw(track, root.basis), track.yaw[sample]) : track.yaw[sample];
     }
     // Where the start of the root has gone once turned about the origin, and what is left to get it to where the root is now.
     glm::vec3 target = root.position;

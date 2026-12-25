@@ -350,6 +350,49 @@ void testARootThatDoesNotMoveGivesNothing() {
     CHECK(glm::length(rm::Between(skeleton, empty, rm::Bake(skeleton, empty, 0, false, true), 0.0, 1.0, true).offset) == 0.0f);
 }
 
+// A roll or a somersault about an axis a little off level is no turn: a swing-twist yaw of one runs all the way round, most of it in a
+// tenth of a second, and the body with it. While the root is tipped more than 60 degrees from where it started the heading is held.
+void testARollIsNotATurn() {
+    const Skeleton skeleton = walker();
+    for (const double offLevel : {0.0, 3.0, 8.0, -3.0}) {
+        const glm::vec3 axis = glm::normalize(glm::vec3(std::cos(offLevel * kPi / 180.0), std::sin(offLevel * kPi / 180.0), 0.0));
+        std::vector<float> times;
+        std::vector<glm::vec4> turns;
+        for (int i = 0; i <= 8; ++i) {
+            times.push_back(static_cast<float>(i) / 8.0f);
+            turns.push_back(stored(aboutAxis(45.0 * i, axis)));
+        }
+        const AnimationClip roll = clipOf("Roll", 1.0f, {channel(0, AnimPath::Rotation, times, turns)});
+        const rm::Track track = rm::Bake(skeleton, roll, 0, false, true);
+        double worst = 0.0;
+        for (int i = 0; i <= 200; ++i) {
+            const float t = static_cast<float>(i) / 200.0f;
+            const rm::Motion motion = rm::At(skeleton, roll, track, t);
+            worst = std::max(worst, static_cast<double>(std::fabs(motion.yaw)));
+            // The pose in place with the motion put back is the clip.
+            std::vector<JointPose> pose;
+            AnimationSystem::SamplePoseDet(skeleton, roll, t, pose);
+            const glm::mat4 clip = rootGlobal(skeleton, pose);
+            rm::Strip(skeleton, track, motion, pose);
+            CHECK(largestDifference(matrixOf(motion) * rootGlobal(skeleton, pose), clip) < 1.0e-3);
+        }
+        CHECK_MSG(worst < 30.0 * kPi / 180.0, std::to_string(offLevel) + ": " + std::to_string(worst));
+        // A lap ends as it started: nothing turned.
+        CHECK_MSG(std::fabs(track.lap.yaw) < 1.0e-3f, std::to_string(track.lap.yaw));
+        const rm::Motion three = walked(skeleton, roll, track, 1.0 / 60.0, 180);
+        CHECK(std::fabs(three.yaw) < 1.0e-2f);
+    }
+    // CONTROL: a flat turn of the same clip is a whole turn.
+    std::vector<float> times;
+    std::vector<glm::vec4> turns;
+    for (int i = 0; i <= 8; ++i) {
+        times.push_back(static_cast<float>(i) / 8.0f);
+        turns.push_back(stored(aboutAxis(45.0 * i, glm::vec3(0.0f, 1.0f, 0.0f))));
+    }
+    const AnimationClip spin = clipOf("Spin", 1.0f, {channel(0, AnimPath::Rotation, times, turns)});
+    CHECK(std::fabs(rm::Bake(skeleton, spin, 0, false, true).lap.yaw - static_cast<float>(2.0 * kPi)) < 1.0e-3f);
+}
+
 // ---- the system -------------------------------------------------------------------------------------------------------------------
 
 constexpr float kTick = 1.0f / 60.0f;
@@ -1138,6 +1181,7 @@ void runTests() {
     testTheBodyAndThePoseInPlaceAreTheClip();
     testHeightIsLeftInThePoseUnlessAsked();
     testARootThatDoesNotMoveGivesNothing();
+    testARollIsNotATurn();
     testABodyWithNoControllerFollowsItsClip();
     testTheRootGoesWhereTheClipDidUnderAnyBody();
     testACharacterWalksItsClipAndWallsStopIt();
