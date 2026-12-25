@@ -400,12 +400,22 @@ animation library, audio engine, hull cache, then the prefab cache), implemented
 over the real owners by `SupersonicApp` and over fakes by a test. A `.meta` path is
 told only to the texture and the HUD image store of the picture beside it.
 
-An edited HDRI is the one reload that is a visible stall by nature: the renderer's
-environment slots (`EnvironmentSlots`, header only, no Vulkan) remember the path and
-intensity each was built from, `VulkanRenderer::InvalidateEnvironment` marks the
-slots built from the file, and the next frame that draws convolves it again
-(seconds of CPU on the frame thread, logged with its milliseconds) while the old
-cubes go on lighting the scene.
+An HDRI or a probe's file is made into two cubemaps by a convolution that takes
+seconds (`EnvironmentBake`, `EnvironmentMap`, no Vulkan). The renderer's environment
+slots (`EnvironmentSlots`, header only, no Vulkan) remember the path and intensity
+each was built from, `VulkanRenderer::InvalidateEnvironment` marks the slots built
+from an edited file, and the next frame that draws asks for it again while the old
+cubes go on lighting the scene. How the asked file is built is the renderer's mode.
+`Synchronous`, the default and every reproducible run's: that frame does the work
+(logged with its milliseconds). `Background`, which the app chooses for a run a person
+watches (`LaunchOptions::loadsEnvironmentsInBackground`): one job at a time does it,
+the rows of both convolutions spread over the pool and the same bytes as serial, and
+the frame that finds it done uploads it before its command buffer begins. A slot's
+pending request is named by a ticket, so a result nobody wants any more (another file,
+another intensity, an edit, a probe switched off) is dropped and its job told to stop;
+a probe is placed only with cubes of its own file; an adopted result is written to a
+disk cache under the user data folder (`EnvironmentCache`, keyed by the source's bytes
+and everything that changes the answer), which a later load reads instead.
 
 None of this is in the tick: the watcher, the sweep and every reload run outside
 `SimulationDriver::Simulate` and none is read by the state hash (what can move a

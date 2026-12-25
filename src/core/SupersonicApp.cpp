@@ -455,6 +455,15 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         if (m_manifest.assetWatching) WatchTakenDecodes(prefetch, m_assetWatcher, !m_manifest.isGame, m_manifest.assetWatchOverlays);
     }
 
+    // A run a person watches loads an HDRI or a reflection probe in a job and swaps it in when it is done, lit as without it meanwhile; every other run draws
+    // it from its first frame (LaunchOptions::loadsEnvironmentsInBackground). What a job bakes is kept in the player's data folder, so the next start reads it.
+    if (m_options.loadsEnvironmentsInBackground()) {
+        std::string why;
+        const std::filesystem::path cache = UserDataFile(m_manifest.isGame ? m_manifest.title : "Supersonic Engine", "cache/ibl", &why);
+        if (cache.empty()) SUPERSONIC_LOG_WARN("SupersonicApp") << "Baked environments are not kept: " << why << std::endl;
+        m_renderer->SetEnvironmentLoading(VulkanRenderer::EnvironmentLoading::Background, cache);
+    }
+
     // The editor's offscreen target registers a texture with the ImGui Vulkan
     // backend, so it must be created after the renderer has initialised it.
     //
@@ -466,11 +475,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // applies to a capture as well.
     float startScale = 1.0f;
     const bool fixedScale = m_manifest.dynamicResolution.minScale >= m_manifest.dynamicResolution.maxScale;
-    const bool reproducibleRun = m_options.fixedDelta > 0.0f || m_options.maxFrames != 0 ||
-                                 !m_options.screenshotPath.empty() || !m_options.screenshotUiPath.empty() ||
-                                 m_options.screenshotEvery != 0 || !m_options.recordPath.empty() ||
-                                 !m_options.replayPath.empty();
-    if (m_manifest.dynamicResolution.enabled && (fixedScale || !reproducibleRun)) {
+    if (m_manifest.dynamicResolution.enabled && (fixedScale || !m_options.reproducible())) {
         DynamicResolutionConfig resolution = m_manifest.dynamicResolution;
         const double windowPixels = static_cast<double>(m_swapchain->GetExtent().width) * m_swapchain->GetExtent().height;
         if (resolution.startMaxPixels > 0 && windowPixels > resolution.startMaxPixels) {

@@ -361,6 +361,18 @@ struct LaunchOptions {
     // as close to the base commit's as they can be.) A SimulationHost never constructs a SupersonicApp and so never asks.
     bool wantsPrefetch() const { return !hidden && !headless && replayPath.empty(); }
 
+    // Whether the run's pictures or its recording are compared with another run's, so that nothing in it may follow the machine's speed: a fixed step, a
+    // frame count, a capture, a recording or a replay. (--hidden is not one of them by itself.) What asks this: the start of the dynamic resolution controller
+    // and the loading of environments.
+    bool reproducible() const {
+        return fixedDelta > 0.0f || maxFrames != 0 || !screenshotPath.empty() || !screenshotUiPath.empty() || screenshotEvery != 0 || !recordPath.empty() ||
+               !replayPath.empty();
+    }
+
+    // Whether the app loads an HDRI or a reflection probe in a job (S21 A2): only for a run a person watches. A reproducible run draws the environment
+    // from the frame that first asks, as it always did, and so does a --hidden capture; neither reads the disk cache of baked environments.
+    bool loadsEnvironmentsInBackground() const { return !reproducible() && wantsPrefetch(); }
+
     static LaunchOptions Parse(int argc, const char* const* argv);
     static const char* Usage();
 };
