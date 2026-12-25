@@ -532,6 +532,39 @@ void testAReplacedOrderIsTheNewOne() {
     CHECK_EQ(arena.total.completed, 1u);
 }
 
+// A new order replaces the old one even when no way to it is found: the unit stops, it does not go on with what the player took back.
+void testAReplacedOrderWithNoWayStopsTheUnit() {
+    for (const uint8_t flags : {uint8_t{0}, kCommandQueue}) {
+        Arena arena(40, 40, true, false);
+        for (uint32_t x = 10; x < 15; ++x) {
+            arena.wall(x, 30);
+            arena.wall(x, 34);
+        }
+        for (uint32_t y = 30; y < 35; ++y) {
+            arena.wall(10, y);
+            arena.wall(14, y);
+        }
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 5.5f});
+        const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+        arena.tick(registry, {moveTo(0, 1, one, 35.5f, 5.5f)});
+        arena.run(registry, 60);
+        arena.tick(registry, {moveTo(0, 2, one, 12.5f, 32.5f, flags)});   // into the sealed pocket
+        const glm::vec3 there = positionOf(registry, unit);
+        arena.run(registry, 1200);
+        if (flags == 0) {
+            CHECK_EQ(arena.total.noRoute, 1u);
+            CHECK_EQ(countOf(registry, unit), 0u);
+            CHECK_MSG(planarDistance(positionOf(registry, unit), there) < 0.5f, "it went on to " + std::to_string(positionOf(registry, unit).x));
+            CHECK(registry.get<NavAgentComponent>(unit).state.goal == NavAgentComponent::Goal::None);
+        } else {
+            // A queued order only takes the next turn: the one before it is carried out first.
+            CHECK_EQ(arena.total.noRoute, 1u);
+            CHECK(planarDistance(positionOf(registry, unit), {35.5f, 0, 5.5f}) < 0.5f);
+        }
+    }
+}
+
 void testStopAndHold() {
     Arena arena(32, 32, false);
     entt::registry registry;
@@ -1594,6 +1627,7 @@ void runTests() {
     testAnInvalidCommandIsDroppedAndCounted();
     testAQueueWalksItsPointsInOrder();
     testAReplacedOrderIsTheNewOne();
+    testAReplacedOrderWithNoWayStopsTheUnit();
     testStopAndHold();
     testPatrolGoesAndComesBack();
     testAttackMoveIsWalkedAsAMove();

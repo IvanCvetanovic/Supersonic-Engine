@@ -109,6 +109,9 @@ void applyCommand(entt::registry& registry, const Command& command, const OrderH
         OrderQueueComponent& queue = registry.get_or_emplace<OrderQueueComponent>(unit);
         if ((command.flags & kCommandQueue) == 0) {
             clearQueue(queue);
+            // What it was doing is over, even if no way to what it is told now is found. A new target handed over below starts from rest or from the
+            // way it is going just the same.
+            NavAgentSystem::Stop(registry, unit);
         } else if (queue.count >= OrderQueueComponent::kCapacity) {
             ++report.queueFull;
             continue;
