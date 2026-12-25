@@ -12,6 +12,7 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -102,6 +103,7 @@ void putTheWorldsPoseBackAlongTheChain(entt::registry& registry, entt::entity en
 void ForEachReference(entt::registry& registry, entt::entity entity, const std::function<void(EntityRef&)>& visit) {
     if (auto* follow = registry.try_get<CameraFollowComponent>(entity)) visit(follow->target);
     if (auto* attach = registry.try_get<BoneAttachComponent>(entity)) visit(attach->skinned);
+    if (auto* projectile = registry.try_get<ProjectileComponent>(entity)) visit(projectile->owner);
 
     ReferenceVisitor visitor(visit);
     for (const ComponentFields::Described& described : ComponentFields::All()) {

@@ -11,6 +11,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SceneSwitch.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
@@ -708,6 +709,35 @@ static void testHitsPushWhatIsDynamic() {
     }
 }
 
+// A scene loaded beside the world, whose ids the world already holds, is renumbered: the owner follows, as every other reference of the file does.
+static void testTheOwnerFollowsARenumberedLoad() {
+    std::string text;
+    {
+        World file;
+        const entt::entity shooter = file.box("Shooter", glm::vec3(0.0f), glm::vec3(1.0f));
+        const entt::entity shot = file.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        file.projectile(shot).owner.id = EntityIds::Of(file.registry, shooter);
+        text = SceneSerializer::SerializeSnapshot(file.registry);
+    }
+    World w;
+    const entt::entity held = w.box("Held", glm::vec3(0.0f, 50.0f, 0.0f), glm::vec3(1.0f));   // holds the number the file gives its shooter
+    const auto loaded = SceneSerializer::DeserializeAdditiveFromString(w.registry, text, 1, "owner.scene");
+    CHECK_MSG(loaded.ok, loaded.message);
+    entt::entity shooter{entt::null};
+    entt::entity shot{entt::null};
+    for (auto [entity, tag] : w.registry.view<const TagComponent>().each()) {
+        if (tag.tag == "Shooter") shooter = entity;
+        if (tag.tag == "Shot") shot = entity;
+    }
+    CHECK(shooter != entt::null && shot != entt::null);
+    if (shooter == entt::null || shot == entt::null) return;
+    CHECK_MSG(EntityIds::Of(w.registry, shooter) != EntityIds::Of(w.registry, held), "the case means nothing unless the shooter was renumbered");
+    CHECK_MSG(w.registry.get<ProjectileComponent>(shot).owner.Resolve(w.registry) == shooter, "the owner is the shooter that came with it, not what holds its old number");
+    bool visited = false;
+    SceneSwitch::ForEachReference(w.registry, shot, [&visited, &w, shot](EntityRef& reference) { visited = visited || &reference == &w.registry.get<ProjectileComponent>(shot).owner; });
+    CHECK(visited);
+}
+
 // The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; the sweep test_feedback makes). A widget is found by
 // its ImGui id: the window's, then the entity, then the label.
 struct InspectorFrames {
@@ -784,6 +814,7 @@ void runTests() {
     testTileMaps();
     testHitsPushWhatIsDynamic();
     testTheInspectorShowsAProjectile();
+    testTheOwnerFollowsARenumberedLoad();
 }
 
 } // namespace
