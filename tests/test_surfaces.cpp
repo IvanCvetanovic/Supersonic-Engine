@@ -4,13 +4,18 @@
 #include "TestHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/ContactTracker.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/ProjectileSystem.hpp"
+#include "core/RuntimeState.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
+
+#include "core/Json.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -285,11 +290,181 @@ static void testASurfaceChangesNoStep() {
     CHECK_MSG(slide(false, 0.9f) != bare, "the control: the hash does see the floor's friction");
 }
 
+// ---- contacts, events, projectiles and the checkpoint -------------------------------------------------------------------------------
+
+// A floor (2) and a crate (7) over it, a box that touches nothing, and the tracker the tick feeds. `drop` is how high the crate starts above the floor.
+struct Drop {
+    entt::registry registry;
+    entt::entity floor{entt::null}, crate{entt::null};
+    ContactTracker tracker;
+    std::vector<PhysicsSystem::Contact> contacts, approaching;
+
+    explicit Drop(SurfaceId onFloor, SurfaceId onCrate, float drop = 0.05f, float speed = 0.0f) {
+        EntityIds::Attach(registry);
+        floor = makeNamed(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f));
+        registry.emplace<BoxColliderComponent>(floor).size = glm::vec3(8.0f, 1.0f, 8.0f);
+        crate = makeNamed(registry, "Crate", glm::vec3(0.0f, 0.5f + drop, 0.0f));
+        registry.emplace<BoxColliderComponent>(crate).size = glm::vec3(1.0f);
+        registry.emplace<RigidBodyComponent>(crate).velocity = glm::vec3(0.0f, -speed, 0.0f);
+        if (onFloor != 0) setSurface(registry, floor, onFloor);
+        if (onCrate != 0) setSurface(registry, crate, onCrate);
+    }
+
+    void tick() {
+        PhysicsSystem::Update(registry, kDt, &contacts, &approaching);
+        tracker.Update(contacts, approaching);
+    }
+
+    const ContactTracker::Event* event(entt::entity self) const {
+        const std::vector<ContactTracker::Event>* events = tracker.For(self);
+        return events != nullptr && !events->empty() ? &events->front() : nullptr;
+    }
+};
+
+// Both halves of every contact in a list name the surface of their own entity.
+bool sidesMatch(const std::vector<PhysicsSystem::Contact>& contacts, const entt::registry& registry) {
+    for (const PhysicsSystem::Contact& contact : contacts) {
+        if (contact.surfaceA != PhysicsSystem::SurfaceOf(registry, contact.a) || contact.surfaceB != PhysicsSystem::SurfaceOf(registry, contact.b)) return false;
+    }
+    return true;
+}
+
+static void testContactsCarryBothSurfaces() {
+    for (const auto& [floorSurface, crateSurface] : {std::pair<SurfaceId, SurfaceId>{2, 7}, {7, 2}, {0, 7}}) {
+        Drop w(floorSurface, crateSurface);
+        std::size_t seenContacts = 0;
+        for (int i = 0; i < 30; ++i) {
+            w.tick();
+            seenContacts += w.contacts.size();
+            CHECK(sidesMatch(w.contacts, w.registry) && sidesMatch(w.approaching, w.registry));
+        }
+        CHECK_MSG(seenContacts > 0, "the crate landed");
+        const ContactTracker::Event* mine = w.event(w.crate);
+        const ContactTracker::Event* theirs = w.event(w.floor);
+        CHECK(mine != nullptr && theirs != nullptr);
+        if (mine == nullptr || theirs == nullptr) continue;
+        CHECK_MSG(mine->surface == floorSurface && theirs->surface == crateSurface,
+                  "an event carries the OTHER's surface: " + std::to_string(mine->surface) + " " + std::to_string(theirs->surface));
+        CHECK(mine->phase == ContactTracker::Phase::Stay);
+
+        // A held tick says Stay and keeps it.
+        w.tracker.HoldTick();
+        mine = w.event(w.crate);
+        CHECK(mine != nullptr && mine->surface == floorSurface && mine->phase == ContactTracker::Phase::Stay);
+
+        // Apart: the Exit has no surface, as it has no point.
+        w.registry.get<TransformComponent>(w.crate).position.y = 6.0f;
+        w.registry.get<RigidBodyComponent>(w.crate).velocity = glm::vec3(0.0f);
+        w.tick();
+        mine = w.event(w.crate);
+        CHECK(mine != nullptr && mine->phase == ContactTracker::Phase::Exit && mine->surface == kDefaultSurface);
+    }
+}
+
+// A crate shot down at the floor is on the speculative list a tick before it touches, and the list names what it is coming at.
+static void testTheApproachingListCarriesThemToo() {
+    Drop w(2, 7, 0.5f, 40.0f);
+    bool sawApproach = false;
+    for (int i = 0; i < 4 && !sawApproach; ++i) {
+        w.tick();
+        sawApproach = !w.approaching.empty();
+        if (sawApproach) {
+            CHECK(sidesMatch(w.approaching, w.registry));
+            const PhysicsSystem::Contact& near = w.approaching.front();
+            CHECK_MSG((near.surfaceA == 2 && near.surfaceB == 7) || (near.surfaceA == 7 && near.surfaceB == 2), "both are named");
+        }
+    }
+    CHECK_MSG(sawApproach, "nothing was on the approaching list");
+}
+
+static void testAProjectileHitCarriesTheSurface() {
+    for (const SurfaceId wall : {SurfaceId{11}, SurfaceId{13}, SurfaceId{0}}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity plate = makeNamed(registry, "Plate", glm::vec3(2.0f, 0.0f, 0.0f));
+        registry.emplace<BoxColliderComponent>(plate).size = glm::vec3(0.1f, 2.0f, 2.0f);
+        if (wall != 0) setSurface(registry, plate, wall);
+        const entt::entity shot = makeNamed(registry, "Shot", glm::vec3(0.0f));
+        auto& projectile = registry.emplace<ProjectileComponent>(shot);
+        projectile.velocity = glm::vec3(400.0f, 0.0f, 0.0f);
+        projectile.gravityScale = 0.0f;
+        ProjectileSystem::Update(registry, kDt);
+        const std::vector<ProjectileHit>& hits = ProjectileSystem::Hits(registry);
+        CHECK(hits.size() == 1);
+        if (!hits.empty()) CHECK_MSG(hits.front().surface == wall, std::to_string(hits.front().surface) + " for " + std::to_string(wall));
+    }
+}
+
+// What a checkpoint writes for a tracker that has these events, and what a read of it says.
+struct Saved {
+    std::vector<std::size_t> lengths;   // of each event's list in the block
+    std::vector<int> surfaces;          // of each event read back
+    bool read{false};
+};
+
+Saved saveAndRead(SurfaceId onFloor, SurfaceId onCrate) {
+    Drop w(onFloor, onCrate);
+    for (int i = 0; i < 30; ++i) w.tick();
+    RuntimeState::DriverHooks hooks;
+    hooks.capture = [&w]() {
+        RuntimeState::DriverState state;
+        state.contacts = w.tracker.Save();
+        return state;
+    };
+    hooks.restoring = []() { return false; };
+    w.registry.ctx().emplace<RuntimeState::DriverHooks>(std::move(hooks));
+    Saved out;
+    std::string why;
+    const std::string text = RuntimeState::Capture(w.registry, why);
+    CHECK_MSG(!text.empty() && why.empty(), why);
+    Json::Value block;
+    Json::Value snapshot;
+    std::string error;
+    if (text.empty() || !Json::Parse(text, block, error) || !Json::Parse(SceneSerializer::SerializeSnapshot(w.registry), snapshot, error)) return out;
+    for (const Json::Value& record : block["Driver"]["Contacts"].AsArray()) {
+        for (const Json::Value& event : record.AsArray()[1].AsArray()) out.lengths.push_back(event.AsArray().size());
+    }
+    const auto parsed = RuntimeState::Parse(block, snapshot, why);
+    CHECK_MSG(parsed != nullptr, why);
+    if (parsed == nullptr) return out;
+    for (const ContactTracker::SavedState::Entry& entry : RuntimeState::Driver(*parsed).contacts.events) {
+        for (const ContactTracker::Event& event : entry.events) out.surfaces.push_back(event.surface);
+    }
+    out.read = true;
+    return out;
+}
+
+static void testTheCheckpointBringsEventSurfacesBack() {
+    // A world with no surface writes the eleven items an event always had.
+    const Saved plain = saveAndRead(0, 0);
+    CHECK(plain.read && plain.lengths.size() == 2 && plain.surfaces.size() == 2);
+    for (const std::size_t length : plain.lengths) CHECK_MSG(length == 11, std::to_string(length));
+    for (const int surface : plain.surfaces) CHECK(surface == 0);
+
+    // With surfaces, each event's twelfth item is the other's, and it comes back.
+    const Saved named = saveAndRead(2, 7);
+    CHECK(named.read && named.lengths.size() == 2 && named.surfaces.size() == 2);
+    for (const std::size_t length : named.lengths) CHECK_MSG(length == 12, std::to_string(length));
+    std::vector<int> surfaces = named.surfaces;
+    std::sort(surfaces.begin(), surfaces.end());
+    CHECK_MSG(surfaces == (std::vector<int>{2, 7}), "both came back");
+
+    // One side only: one list of each length.
+    const Saved half = saveAndRead(2, 0);
+    std::vector<std::size_t> lengths = half.lengths;
+    std::sort(lengths.begin(), lengths.end());
+    CHECK_MSG(lengths == (std::vector<std::size_t>{11, 12}), "the floor's event says nothing, the crate's says the floor's");
+}
+
 void runTests() {
     testEveryQueryCarriesTheSurface();
     testTheHooksSeeTheSurface();
     testTheSurfaceIsWrittenOnlyWhenItIsNotTheDefault();
     testASurfaceChangesNoStep();
+    testContactsCarryBothSurfaces();
+    testTheApproachingListCarriesThemToo();
+    testAProjectileHitCarriesTheSurface();
+    testTheCheckpointBringsEventSurfacesBack();
 }
 
 } // namespace

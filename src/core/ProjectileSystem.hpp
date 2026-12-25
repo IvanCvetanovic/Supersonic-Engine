@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ComponentFields.hpp"
+#include "core/SurfaceId.hpp"
 
 #include <entt/entt.hpp>
 
@@ -67,6 +68,7 @@ struct ProjectileHit {
     bool isTrigger{false};
     bool startsOverlapping{false};
     ProjectileOutcome outcome{ProjectileOutcome::Stopped};
+    SurfaceId surface{kDefaultSurface}; // what `other` is made of (HP14, core/SurfaceId.hpp)
 };
 
 // The list of this tick's hits, in the registry context. Read it through ProjectileSystem::Hits.

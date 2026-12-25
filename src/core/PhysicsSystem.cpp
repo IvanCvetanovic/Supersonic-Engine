@@ -2179,6 +2179,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             contact.isTrigger = isTrigger;
             contact.point = point;
             contact.approachSpeed = closingSpeed(a, b, point, normal);
+            contact.surfaceA = SurfaceOf(registry, a.entity);
+            contact.surfaceB = SurfaceOf(registry, b.entity);
             reported = outContacts->size();
             outContacts->push_back(contact);
         }
@@ -2195,6 +2197,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             contact.isTrigger = isTrigger;
             contact.point = point;
             contact.approachSpeed = closingSpeed(a, b, point, normal);
+            contact.surfaceA = SurfaceOf(registry, a.entity);
+            contact.surfaceB = SurfaceOf(registry, b.entity);
             outApproaching->push_back(contact);
         }
 

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A contact, a contact event and a projectile hit say what they touched (HP14)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new struct members); Data (a checkpoint of a world with surfaces is read by this engine only); no existing value changes
+Changed:    `PhysicsSystem::Contact` gains `surfaceA` and `surfaceB` (appended), `ContactTracker::Event` gains `surface` (appended; what `other` is made of, 0 on an Exit) and `ProjectileHit` gains `surface`. A Runtime checkpoint writes an event's surface only when it is not 0, so the checkpoint of a world with no surface is byte for byte what it was; a checkpoint that has one is refused by an older engine.
+Affects:    A game that builds a `Contact`, `ContactTracker::Event` or `ProjectileHit` positionally with ALL of its members (none known).
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_surfaces`, `test_checkpoint`, `test_contacts`, `test_physics`, `test_simdriver` on GCC 13.3; no game suite run.
+
 ### A surface id on a collider, and what a query says of it (HP14)    the commit that carries this entry, 25 December 2026
 Level:      Data (a new optional key) and Compile (new header, new struct members); no existing value changes
 Changed:    New `core/SurfaceId.hpp` (`SurfaceId`, a `uint16_t`; `kDefaultSurface` is 0). `PhysicsMaterialComponent` gains `surface` as its LAST member; it is read for any collider, rigid body or not (friction and restitution stay ignored under a rigid body) and is not in the state hash. `RayHit`, `OverlapHit` and `ShapeCastHit` gain `surface` as their last member, `PhysicsSystem::SurfaceOf(registry, entity)` is new, and a scene writes `"Surface": <id>` inside `"PhysicsMaterial"` only when it is not 0. A scene without it is written and read as before, and no simulation value moves.

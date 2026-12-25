@@ -68,6 +68,9 @@ public:
         glm::vec3 point{0.0f};
         float impulse{0.0f};
         float approachSpeed{0.0f};
+
+        // Appended in HP14: what `other` is made of (core/SurfaceId.hpp), 0 for none and 0 on an Exit, like the point. A held tick keeps the Stay's.
+        SurfaceId surface{kDefaultSurface};
     };
 
     // How many consecutive ticks a pair may be in neither list and not touching before its approach memory is forgotten (S1), AT LEAST: the window is a time (below), and

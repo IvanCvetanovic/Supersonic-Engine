@@ -261,6 +261,10 @@ public:
         // saw, not a physical impact speed: a pair the solver brakes in the step before it touches (a restitution-0 pair, a slow approach) reads
         // the braked speed on the step it first overlaps, which is why Update's `outApproaching` list and ContactTracker's memory exist.
         float approachSpeed{0.0f};
+
+        // What the two colliders are made of (HP14, core/SurfaceId.hpp): `surfaceA` is a's, `surfaceB` b's, 0 for none. Appended, so positional initialisers still compile.
+        SurfaceId surfaceA{kDefaultSurface};
+        SurfaceId surfaceB{kDefaultSurface};
     };
 
     // Advances one fixed step. outContacts, when given, is cleared and filled

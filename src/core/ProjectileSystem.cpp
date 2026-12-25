@@ -118,6 +118,7 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
         record.fraction = when;
         record.approachSpeed = into;
         record.part = hit.part;
+        record.surface = hit.surface;
         record.isTrigger = hit.isTrigger;
         record.startsOverlapping = hit.startsOverlapping;
 
