@@ -23,6 +23,8 @@
 // Nothing here does anything, and nothing is created, for a registry with no NavAgentComponent.
 namespace Supersonic {
 
+class CrowdStore;
+
 class FlowFieldCache;
 
 // The largest size class (NavClearance, a radius in cells) a unit is given: a larger number is read as this one.
@@ -60,14 +62,20 @@ struct NavAgentComponent {
     State state{};
 };
 
-// What the game's world is to the units it moves: where the grid is, its walls, the maps of the larger size classes and the flow fields. Values
-// and pointers the game owns. A null grid means no walls; null classes mean every unit is a point to the walls; with null flows (or no grid) a
-// FlowTo unit gives up.
+// What the game's world is to the units it moves: where the grid is, its walls, the maps of the larger size classes, the flow fields and the crowd.
+// Values and pointers the game owns. A null grid means no walls; null classes mean every unit is a point to the walls; with null flows (or no grid)
+// a FlowTo unit gives up; with a null crowd units walk through each other.
+//
+// WITH A CROWD (card HS6, core/CrowdAvoidance.hpp) each unit's wanted velocity is changed before its acceleration and turn limits so that it keeps
+// out of the others' way: every unit this system moves is in the store, at its radius and top speed, against the walls of its size class. A unit that
+// wants no velocity (idle, arrived, stuck or waiting) and is given one makes way without turning. The store holds nothing between ticks that is not
+// taken from the components; its settings are the game's.
 struct NavAgentWorld {
     NavBounds bounds{};
     const NavGrid* grid{nullptr};
     NavClearance* classes{nullptr};
     FlowFieldCache* flows{nullptr};   // the game calls its Step after Update, once a tick
+    CrowdStore* crowd{nullptr};
 };
 
 namespace NavAgentSystem {

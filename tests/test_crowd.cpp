@@ -4,9 +4,25 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Application.hpp"
+#include "core/Components.hpp"
 #include "core/CrowdAvoidance.hpp"
+#include "core/EngineLayer.hpp"
+#include "core/EntityIds.hpp"
+#include "core/EntityLookup.hpp"
+#include "core/FlowFieldCache.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
 #include "core/JobSystem.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/NavClearance.hpp"
 #include "core/NavCostMap.hpp"
+#include "core/NavGrid.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/StateHash.hpp"
+
+#include <entt/entt.hpp>
 
 #include <glm/glm.hpp>
 
@@ -14,7 +30,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <limits>
+#include <sstream>
 #include <numeric>
 #include <optional>
 #include <string>
@@ -843,6 +861,213 @@ static void testSoak() {
     CHECK_MSG(soak(100000, 1e-3f, &out2, &fast2) != first, "a changed input is seen");
 }
 
+// ---- the movement system with a crowd --------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr float kStep = 0.05f;
+
+// A square of ground with a grid, an optional wall with a gap, and units on it.
+struct Park {
+    NavGrid grid;
+    NavClearance classes;
+    FlowFieldCache flows;
+    CrowdStore store;
+    NavAgentWorld world;
+    entt::registry registry;
+    std::vector<entt::entity> units;
+
+    Park(uint32_t width, uint32_t height, bool crowd) {
+        CHECK(grid.Resize(width, height));
+        world.grid = &grid;
+        world.classes = &classes;
+        world.flows = &flows;
+        if (crowd) world.crowd = &store;
+        EntityIds::Attach(registry);
+    }
+    entt::entity add(const glm::vec2& at) {
+        const entt::entity e = registry.create();
+        registry.emplace<TransformComponent>(e).position = {at.x, 0.0f, at.y};
+        registry.emplace<NavAgentComponent>(e);
+        EntityIds::Assign(registry, e);
+        units.push_back(e);
+        return e;
+    }
+    void tick() {
+        NavAgentSystem::Update(registry, world, kStep);
+        flows.Step(400);
+    }
+    glm::vec2 at(entt::entity e) const {
+        const glm::vec3 p = registry.get<TransformComponent>(e).position;
+        return {p.x, p.z};
+    }
+    const NavAgentComponent::State& state(entt::entity e) const { return registry.get<NavAgentComponent>(e).state; }
+    // The overlap of every pair, summed.
+    float overlap() const {
+        float sum = 0.0f;
+        for (size_t i = 0; i < units.size(); ++i) {
+            for (size_t j = i + 1; j < units.size(); ++j) {
+                const float d = len(at(units[i]) - at(units[j]));
+                sum += std::max(0.0f, registry.get<NavAgentComponent>(units[i]).radius + registry.get<NavAgentComponent>(units[j]).radius - d);
+            }
+        }
+        return sum;
+    }
+    float closest() const {
+        float best = 1e9f;
+        for (size_t i = 0; i < units.size(); ++i) {
+            for (size_t j = i + 1; j < units.size(); ++j) best = std::min(best, len(at(units[i]) - at(units[j])));
+        }
+        return best;
+    }
+};
+
+struct Swap {
+    float closest{1e9f};
+    int arrived{0};
+};
+
+// Two units that change places across an open field.
+Swap swap(bool crowd, float sideBias) {
+    Park park(24, 24, crowd);
+    park.store.settings.sideBias = sideBias;
+    // Near enough to see each other before they are up to speed, and with no turn limit (turning from the +Z a unit starts facing would break the
+    // symmetry the side bias is there for).
+    const entt::entity a = park.add({10.0f, 12.0f});
+    const entt::entity b = park.add({14.0f, 12.0f});
+    for (const entt::entity unit : park.units) park.registry.get<NavAgentComponent>(unit).maxTurnRate = 0.0f;
+    CHECK(NavAgentSystem::MoveTo(park.registry, a, {14.0f, 0, 12.0f}));
+    CHECK(NavAgentSystem::MoveTo(park.registry, b, {10.0f, 0, 12.0f}));
+    Swap out;
+    for (int t = 0; t < 400; ++t) {
+        park.tick();
+        out.closest = std::min(out.closest, park.closest());
+    }
+    for (const entt::entity unit : park.units) out.arrived += park.state(unit).status == NavAgentComponent::Status::Arrived ? 1 : 0;
+    return out;
+}
+
+} // namespace
+
+static void testTwoUnitsPassEachOther() {
+    const Swap with = swap(true, 0.01f);
+    CHECK_MSG(with.closest > 0.72f, std::to_string(with.closest));
+    CHECK_EQ(with.arrived, 2);
+    // Without a crowd they walk through each other.
+    CHECK_MSG(swap(false, 0.01f).closest < 0.2f, "the control");
+    // And with no side bias two that face each other only brake.
+    CHECK_MSG(swap(true, 0.0f).arrived == 0, "the control for the side bias");
+}
+
+static void testACrowdSentToOnePointDoesNotStack() {
+    const auto run = [](bool crowd) {
+        Park park(30, 30, crowd);
+        for (int i = 0; i < 60; ++i) {
+            const entt::entity unit = park.add({3.0f + static_cast<float>(i % 10) * 2.4f, 3.0f + static_cast<float>(i / 10) * 2.4f});
+            CHECK(NavAgentSystem::MoveTo(park.registry, unit, {15.0f, 0, 15.0f}));
+        }
+        for (int t = 0; t < 600; ++t) park.tick();
+        int arrived = 0;
+        for (const entt::entity unit : park.units) arrived += park.state(unit).status == NavAgentComponent::Status::Arrived ? 1 : 0;
+        return std::pair<float, int>(park.overlap(), arrived);
+    };
+    const auto with = run(true);
+    const auto without = run(false);
+    CHECK_MSG(with.first * 5.0f < without.first, std::to_string(with.first) + " against " + std::to_string(without.first));
+    CHECK_MSG(with.second > 30, std::to_string(with.second) + " of 60 arrived");
+}
+
+static void testAnIdleUnitMakesWayWithoutTurning() {
+    for (const bool crowd : {true, false}) {
+        // A mover already at speed, too near to stop or to go round alone: the idle one has to take half of it.
+        Park park(24, 24, crowd);
+        const entt::entity mover = park.add({10.4f, 12.1f});
+        const entt::entity idler = park.add({12.0f, 12.0f});
+        park.registry.get<TransformComponent>(idler).rotation.y = 0.5f;
+        CHECK(NavAgentSystem::MoveTo(park.registry, mover, {18.0f, 0, 12.1f}));
+        park.registry.get<NavAgentComponent>(mover).state.velocity = {4.0f, 0.0f};
+        park.registry.get<NavAgentComponent>(mover).state.heading = {1.0f, 0.0f};
+        float closest = 1e9f;
+        for (int t = 0; t < 400; ++t) {
+            park.tick();
+            closest = std::min(closest, park.closest());
+        }
+        const bool moved = len(park.at(idler) - glm::vec2(12.0f, 12.0f)) > 0.1f;
+        CHECK_EQ(park.registry.get<TransformComponent>(idler).rotation.y, 0.5f);
+        CHECK(park.state(idler).heading == glm::vec2(0.0f));
+        CHECK(park.state(mover).status == NavAgentComponent::Status::Arrived);
+        if (crowd) {
+            CHECK_MSG(moved && closest > 0.72f, std::to_string(closest));
+        } else {
+            CHECK_MSG(!moved && closest < 0.3f, "the control: " + std::to_string(closest));
+        }
+    }
+}
+
+static void testTwoUnitsOnOneSpotSeparate() {
+    for (const bool crowd : {true, false}) {
+        Park park(24, 24, crowd);
+        park.add({12.0f, 12.0f});
+        park.add({12.0f, 12.0f});
+        for (int t = 0; t < 60; ++t) park.tick();
+        if (crowd) CHECK_MSG(park.closest() > 0.75f, std::to_string(park.closest()));
+        else CHECK_MSG(park.closest() == 0.0f, "the control");
+        for (const entt::entity unit : park.units) CHECK(park.state(unit).velocity == glm::vec2(0.0f) || park.closest() > 0.7f);
+    }
+}
+
+static void testACrowdGoesThroughAGap() {
+    for (const bool crowd : {true, false}) {
+        Park park(20, 11, crowd);
+        // A queue at the gap can hold a unit still for longer than HS5's patience: that rule is off below, so it is the avoidance that is read.
+        for (uint32_t y = 0; y < 11; ++y) {
+            if (y != 5) CHECK(park.grid.SetCost(9, y, NavGrid::kBlocked));
+        }
+        for (int i = 0; i < 12; ++i) {
+            const entt::entity unit = park.add({1.5f + static_cast<float>(i % 3), 3.5f + static_cast<float>(i / 3)});
+            park.registry.get<NavAgentComponent>(unit).stuckSeconds = 0.0f;
+            CHECK(NavAgentSystem::FlowTo(park.registry, unit, {16.5f, 0, 5.5f}));
+        }
+        int inWall = 0;
+        float worst = 0.0f;
+        for (int t = 0; t < 900; ++t) {
+            park.tick();
+            for (const entt::entity unit : park.units) {
+                uint32_t x = 0, y = 0;
+                const glm::vec3 p = park.registry.get<TransformComponent>(unit).position;
+                const NavCostMap& map = park.grid.CostMap();
+                if (!park.world.bounds.CellAt(p, map.Width(), map.Height(), x, y) || map.Blocked(x, y)) ++inWall;
+            }
+            worst = std::max(worst, park.overlap());
+        }
+        int through = 0;
+        for (const entt::entity unit : park.units) through += park.at(unit).x > 10.0f ? 1 : 0;
+        CHECK_EQ(inWall, 0);
+        CHECK_MSG(through == 12, std::to_string(through) + " of 12 through, crowd " + std::to_string(crowd));
+        if (crowd) CHECK_MSG(worst < 2.0f, std::to_string(worst));
+        else CHECK_MSG(worst > 4.0f, "the control: " + std::to_string(worst));
+    }
+}
+
+// A unit with nobody and nothing near moves as it did before there was a crowd, to the bit.
+static void testALoneUnitMovesAsBefore() {
+    const auto run = [](bool crowd) {
+        Park park(64, 64, crowd);
+        const entt::entity unit = park.add({30.3f, 30.7f});
+        std::vector<glm::vec3> out;
+        CHECK(NavAgentSystem::MoveTo(park.registry, unit, {40.1f, 0, 25.9f}));
+        for (int t = 0; t < 200; ++t) {
+            if (t == 30) NavAgentSystem::MoveTo(park.registry, unit, {20.7f, 0, 35.3f});
+            park.tick();
+            out.push_back(park.registry.get<TransformComponent>(unit).position);
+        }
+        return out;
+    };
+    const std::vector<glm::vec3> with = run(true);
+    const std::vector<glm::vec3> without = run(false);
+    CHECK(with.size() == without.size() && std::memcmp(with.data(), without.data(), with.size() * sizeof(glm::vec3)) == 0);
+}
+
 void runTests() {
     testPairLineByHand();
     testPairLineAgreesWithTheReference();
@@ -856,6 +1081,12 @@ void runTests() {
     testTheStoreRules();
     testThePoolSizeDoesNotMatter();
     testSoak();
+    testTwoUnitsPassEachOther();
+    testACrowdSentToOnePointDoesNotStack();
+    testAnIdleUnitMakesWayWithoutTurning();
+    testTwoUnitsOnOneSpotSeparate();
+    testACrowdGoesThroughAGap();
+    testALoneUnitMovesAsBefore();
 }
 
 TEST_MAIN("test_crowd", 10)

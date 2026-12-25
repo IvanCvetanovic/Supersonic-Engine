@@ -9,12 +9,14 @@
 
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/CrowdAvoidance.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/FlowFieldCache.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/NavSystem.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SpatialIndex.hpp"
 #include "core/Steering.hpp"
 
 namespace Supersonic {
@@ -220,6 +222,7 @@ struct Step {
     entt::entity entity{entt::null};
     NavAgentComponent::State state;
     glm::vec3 position{0.0f};
+    glm::vec2 desired{0.0f};  // the velocity it wants, before anyone else is taken into account
     float yaw{0.0f};
     bool turns{false};
 };
@@ -429,31 +432,40 @@ void watchProgress(const NavAgentComponent& agent, const NavAgentWorld& world, c
     state.windowRemaining = want.remaining;
 }
 
-Step stepUnit(const entt::registry& registry, const NavAgentWorld& world, Shared& shared, entt::entity entity, float dt,
-              const std::vector<Terrain>& terrains) {
+// The start of a unit's tick: its orders turned into a wanted velocity, and the stuck rule. Reads the tick's start and nothing this tick wrote.
+Step planUnit(const entt::registry& registry, const NavAgentWorld& world, Shared& shared, entt::entity entity, float dt) {
     const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
-    const TransformComponent& transform = registry.get<TransformComponent>(entity);
     Step step;
     step.entity = entity;
     step.state = agent.state;
-    step.position = transform.position;
+    step.position = registry.get<TransformComponent>(entity).position;
+    const glm::vec2 start = planar(world.bounds, step.position);
+
+    Want want = wantFor(agent, world, shared, start, step.state, dt);
+    watchProgress(agent, world, start, want, step.state, dt);
+    step.desired = step.state.status == Status::Moving ? want.velocity : glm::vec2(0.0f);
+    return step;
+}
+
+// The rest of it: the velocity asked for (the wanted one, or what the crowd made of it) through the turn and acceleration limits, then the walls
+// and the ground. `makingWay` is a unit that wanted nothing and was asked to move by the crowd: it goes without turning.
+void moveUnit(const entt::registry& registry, const NavAgentWorld& world, Step& step, const glm::vec2& target, bool makingWay, float dt,
+              const std::vector<Terrain>& terrains) {
+    const NavAgentComponent& agent = registry.get<NavAgentComponent>(step.entity);
+    const TransformComponent& transform = registry.get<TransformComponent>(step.entity);
     NavAgentComponent::State& state = step.state;
     const glm::vec2 start = planar(world.bounds, transform.position);
 
-    Want want = wantFor(agent, world, shared, start, state, dt);
-    watchProgress(agent, world, start, want, state, dt);
-    const glm::vec2 desired = state.status == Status::Moving ? want.velocity : glm::vec2(0.0f);
-
     // The heading turns toward where it wants to go; the speed it asks for is what its heading covers of that.
-    float wanted = length(desired);
+    float wanted = makingWay ? 0.0f : length(target);
     if (wanted > 0.0f) {
-        const glm::vec2 direction = desired / wanted;
+        const glm::vec2 direction = target / wanted;
         if (state.heading == glm::vec2(0.0f)) state.heading = facing(world.bounds, transform.rotation);
         const float rate = usable(agent.maxTurnRate);
         state.heading = turned(state.heading, direction, rate * dt);
         if (rate > 0.0f) wanted *= std::max(0.0f, state.heading.x * direction.x + state.heading.y * direction.y);
     }
-    glm::vec2 change = state.heading * wanted - state.velocity;
+    glm::vec2 change = (makingWay ? target : state.heading * wanted) - state.velocity;
     const float acceleration = usable(agent.maxAcceleration);
     if (acceleration > 0.0f) change = Steering::Limit(change, acceleration * dt);
     state.velocity += change;
@@ -468,12 +480,24 @@ Step stepUnit(const entt::registry& registry, const NavAgentWorld& world, Shared
             if (groundAt(terrains, step.position.x, step.position.z, height)) step.position.y = height;
         }
     }
-    step.turns = agent.faceHeading && (moving || wanted > 0.0f) && state.heading != glm::vec2(0.0f);
+    step.turns = !makingWay && agent.faceHeading && (moving || wanted > 0.0f) && state.heading != glm::vec2(0.0f);
     if (step.turns) {
         step.yaw = world.bounds.plane == NavBounds::Plane::XY ? DetMath::atan2(state.heading.y, state.heading.x)
                                                               : DetMath::atan2(state.heading.x, state.heading.y);
     }
-    return step;
+}
+
+// Every unit's wanted velocity handed to the crowd at once, and solved: the velocities of the store's slots are the units' in order.
+void avoid(const entt::registry& registry, const NavAgentWorld& world, const std::vector<Step>& steps, float dt) {
+    CrowdStore& crowd = *world.crowd;
+    crowd.Clear();
+    for (const Step& step : steps) {
+        const NavAgentComponent& agent = registry.get<NavAgentComponent>(step.entity);
+        // The maps of the larger classes are built here, before the parallel part: NavClearance is not thread-safe.
+        crowd.Add(SpatialKey(registry, step.entity), planar(world.bounds, step.position), agent.state.velocity, step.desired, usable(agent.radius),
+                  usable(agent.maxSpeed), wallsFor(world, agent.sizeClass));
+    }
+    crowd.Solve(world.bounds, dt);
 }
 
 // A new order: the goal and what it remembers of the last one start over. Velocity and heading are the unit's.
@@ -544,7 +568,14 @@ void Update(entt::registry& registry, const NavAgentWorld& world, float dt) {
 
     std::vector<Step> steps;
     steps.reserve(units.size());
-    for (const entt::entity unit : units) steps.push_back(stepUnit(registry, world, shared, unit, dt, terrains));
+    for (const entt::entity unit : units) steps.push_back(planUnit(registry, world, shared, unit, dt));
+    if (world.crowd != nullptr) avoid(registry, world, steps, dt);
+    for (size_t i = 0; i < steps.size(); ++i) {
+        const glm::vec2 target = world.crowd != nullptr ? world.crowd->Velocity(i) : steps[i].desired;
+        // A unit that wanted nothing and is given something is making way.
+        const bool makingWay = world.crowd != nullptr && steps[i].desired == glm::vec2(0.0f) && target != glm::vec2(0.0f);
+        moveUnit(registry, world, steps[i], target, makingWay, dt, terrains);
+    }
 
     for (const Step& step : steps) {
         registry.get<NavAgentComponent>(step.entity).state = step.state;
