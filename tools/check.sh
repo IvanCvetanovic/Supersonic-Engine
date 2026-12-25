@@ -307,7 +307,9 @@ check_docs() {
     # second registrar was worse than not checking - it once counted 48 while ctest
     # ran 61 - so a new wrapper has to be counted here the day it is added.
     local actual
-    actual=$(grep -cE '^add_engine_test\([a-z0-9_]+\)$' tests/CMakeLists.txt)
+    # CRs are taken out first: a checkout with core.autocrlf=true (the owner's Windows machines) holds this file as CRLF, where the
+    # end anchor matched no line, the count was 0 and the step stopped with no message.
+    actual=$(tr -d '\r' < tests/CMakeLists.txt | grep -cE '^add_engine_test\([a-z0-9_]+\)$' || true)
     echo "tests/CMakeLists.txt registers ${actual} suites."
     test "${actual}" -gt 0
 
@@ -360,7 +362,7 @@ check_docs() {
     # The Testing table is the list AGENTS.md sends a reader to. Seven suites went
     # unlisted in it while the count above stayed right, so check the rows too.
     local registered suite
-    registered=$(grep -oE '^add_engine_test\([a-z0-9_]+\)$' tests/CMakeLists.txt \
+    registered=$(tr -d '\r' < tests/CMakeLists.txt | grep -oE '^add_engine_test\([a-z0-9_]+\)$' \
                  | sed -E 's/add_engine_test\((.*)\)/\1/')
     for suite in $registered; do
         if ! grep -q "^| \`${suite}\` |" README.md; then

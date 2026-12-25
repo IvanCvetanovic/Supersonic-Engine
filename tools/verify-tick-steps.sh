@@ -92,6 +92,7 @@ check() {
             }
             return out
         }
+        { sub(/\r$/, "") }   # a CRLF checkout (core.autocrlf=true) reads as the same lines
         /^void SimulationDriver::Simulate\(/ { inside = 1; next }
         inside && /^}/ { inside = 0 }
         !inside { next }
@@ -116,7 +117,7 @@ check() {
     # The rows: "| `name` | ... | `anchor` and `anchor` |". The name is the first cell, the anchors are every backticked string of the LAST cell. Only SECTION 8f is read (from its
     # heading to the next heading): another table of the document whose first cell is a backticked word is not this one.
     local section rows
-    section="$(awk '/^### 8f\./ { on = 1; print; next } on && /^##/ { exit } on { print }' "$arch")"
+    section="$(awk '{ sub(/\r$/, "") } /^### 8f\./ { on = 1; print; next } on && /^##/ { exit } on { print }' "$arch")"
     if [ -z "$section" ]; then
         echo "FAIL no section '### 8f.' in $arch (the tick's step table is read from it and from nowhere else)"
         return 1
