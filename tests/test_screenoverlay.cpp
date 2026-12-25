@@ -317,6 +317,17 @@ void testTheCompositeTwinWritesTheBytesTheShaderWrites() {
     CHECK_MSG(bytes(glm::vec3(0.5f)) == glm::ivec3(186), "and 0.5 is 186, the encode over no curve");
     CHECK_MSG(bytes(glm::vec3(3.0f)) == glm::ivec3(255), "and above white it is clipped");
 
+    // Exposure multiplies the radiance, the bloom added to it included, before the curve or the clamp: the cases above are all at 1.0, where leaving it out
+    // of the twin would not show.
+    for (const auto encoding : {RenderSettings::SceneEncoding::LinearHdr, RenderSettings::SceneEncoding::LinearNoToneMap}) {
+        const bool tone = encoding == RenderSettings::SceneEncoding::LinearHdr;
+        const glm::vec4 value(0.5f, 2.0f, static_cast<float>(encoding), 0.0f);   // bloom at half strength, exposure 2
+        // (0.25 + 0.5 x 0.5) x 2 is 1.0: Reinhard's half, encoded, or white.
+        const glm::vec3 color = CompositeMath::Composite(glm::vec3(0.25f), glm::vec3(0.5f), value);
+        CHECK_MSG(CompositeMath::ToUnorm8(color.x) == (tone ? 186 : 255), std::string(tone ? "LinearHdr" : "LinearNoToneMap") + " at exposure 2 reads " +
+                                                                              std::to_string(CompositeMath::ToUnorm8(color.x)));
+    }
+
     // DisplayEncoded: the numbers are already the picture's.
     settings.encoding = RenderSettings::SceneEncoding::DisplayEncoded;
     int wrong = 0;
@@ -645,4 +656,4 @@ static void runTests() {
     testTheWindowPipelineBlendsAsImGuiDoes();
 }
 
-TEST_MAIN("test_screenoverlay", 133)
+TEST_MAIN("test_screenoverlay", 135)

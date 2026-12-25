@@ -1813,9 +1813,12 @@ void testTheCompositeAgreesWithItsCpuTwin(DeviceFixture& f) {
         const bool tone = encoding == Encoding::LinearHdr;
         const BloomPass::Settings settings = compositeOnly(encoding);
         holds(tone ? "LinearHdr ramp" : "LinearNoToneMap ramp", postChainOf(f, radiance, settings), twinOfChain(radiance, glm::vec3(0.0f), settings), 1.0);
-        // The control: the same ramp composited with a tenth more exposure must NOT be the twin's at 1.0, by more than the tolerance it was held to.
-        const ImageDiff control = DiffImages(twinOfChain(radiance, glm::vec3(0.0f), settings),
-                                             postChainOf(f, radiance, compositeOnly(encoding, 1.1f)), 1.0);
+        // The same ramp with a tenth more exposure is the twin's at 1.1: the twin scales by the exposure as the shader does.
+        const BloomPass::Settings raised = compositeOnly(encoding, 1.1f);
+        const Image8 exposed = postChainOf(f, radiance, raised);
+        holds(tone ? "LinearHdr ramp at exposure 1.1" : "LinearNoToneMap ramp at exposure 1.1", exposed, twinOfChain(radiance, glm::vec3(0.0f), raised), 1.0);
+        // The control: and it must NOT be the twin's at 1.0, by more than the tolerance it was held to.
+        const ImageDiff control = DiffImages(twinOfChain(radiance, glm::vec3(0.0f), settings), exposed, 1.0);
         CHECK_MSG(!control.Identical(), std::string("control: an exposure of 1.1 against the twin at 1.0 differs: ") + control.Describe());
         std::printf("  post chain control (%s, exposure 1.1 against 1.0): largest difference %g\n", tone ? "LinearHdr" : "LinearNoToneMap",
                     control.maxDelta);
@@ -3985,5 +3988,5 @@ int main() {
     });
 
     CheckValidationSilent();
-    return ::test::summary("test_gpupass", 282);
+    return ::test::summary("test_gpupass", 284);
 }
