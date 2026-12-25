@@ -157,6 +157,9 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
     // The contact tracker and the scene manager, for the layers and the script ABI.
     m_driver.PublishContext();
 
+    // The rigs for the animators that run on the tick (HP5), as the app publishes them. Read when one is first met.
+    m_registry.ctx().insert_or_assign<AnimationLibrary*>(&m_animationLibrary);
+
     // Stable entity ids, BEFORE the load (StartupWorld.hpp: the order decides how the load numbers entities and how the hash seeds them).
     EntityIds::Attach(m_registry);
 
@@ -262,6 +265,7 @@ SimulationHost::~SimulationHost() {
     m_registry.clear();
     m_registry.ctx().erase<ContactTracker*>();
     m_registry.ctx().erase<SceneManager*>();
+    m_registry.ctx().erase<AnimationLibrary*>();
 }
 
 // LayerStack::Clear with the registry (OnDetach, in reverse push order), once. The flag is set BEFORE the call, so a layer that threw is not asked a second time by the destructor

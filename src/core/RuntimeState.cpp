@@ -22,6 +22,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneMembership.hpp"
@@ -309,6 +310,17 @@ struct Projectile {
     std::vector<ProjectileComponent::Passed> passed;
 };
 
+// A simulated animator (HP5): its tick count, and the clip and cross-fade state no scene file holds.
+struct SimAnimator {
+    SimAnimatorComponent clock;
+    std::string activeClip;
+    std::string blendFromClip;
+    float blendFromTime{0.0f};
+    float blendRemaining{0.0f};
+    float blendTotal{0.0f};
+    bool finished{false};
+};
+
 struct Platform {
     std::uint32_t segment{0};
     float along{0.0f};
@@ -358,6 +370,7 @@ struct Block {
     Records<CharacterControllerComponent::State> controllers;
     Records<Platform> platforms;
     Records<Projectile> projectiles;
+    Records<SimAnimator> simAnimators;
     Records<Rig> rigs;
     Records<Script> scripts;
     Records<Joint> joints;
@@ -447,6 +460,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),
         SS_STORAGE(AnimatorComponent, "Animator", Carry::Scene, ""),
+        SS_STORAGE(SimAnimatorComponent, "SimAnimator", Carry::Block, ""),
         SS_STORAGE(BoneAttachComponent, "BoneAttach", Carry::Scene, ""),
         SS_STORAGE(CameraFollowComponent, "CameraFollow", Carry::Scene, ""),
         SS_STORAGE(ParallaxComponent, "Parallax", Carry::Scene, ""),
@@ -650,6 +664,37 @@ void writeComponents(const entt::registry& registry, Out& out) {
                 out.entity(past.entity);
                 out.integer(past.part);
             }
+            out.close();
+        }
+        out.end();
+    }
+
+    // Written only when there is a simulated animator (HP5), as the projectiles are, and read as optional.
+    if (const auto view = registry.view<const SimAnimatorComponent>(); view.size() != 0) {
+        out.begin("SimAnimators");
+        for (auto [e, clock] : view.each()) {
+            static const AnimatorComponent kNone;
+            const AnimatorComponent* found = registry.try_get<AnimatorComponent>(e);
+            const AnimatorComponent& animator = found != nullptr ? *found : kNone;
+            out.where = "a simulated animator";
+            out.open();
+            out.entity(e);
+            out.text(animator.activeClip);
+            out.text(animator.blendFromClip);
+            out.f(animator.blendFromTime);
+            out.f(animator.blendRemaining);
+            out.f(animator.blendTotal);
+            out.boolean(animator.finished);
+            out.u64(clock.ticks);
+            out.f(clock.anchorTime);
+            out.f(clock.anchorFromTime);
+            out.f(clock.anchorRemaining);
+            out.f(clock.anchorSpeed);
+            out.f(clock.anchorDelta);
+            out.boolean(clock.anchorLoop);
+            out.f(clock.lastTime);
+            out.f(clock.lastFromTime);
+            out.f(clock.lastRemaining);
             out.close();
         }
         out.end();
@@ -1131,6 +1176,28 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      }
                      out.projectiles.emplace_back(e, std::move(p));
                  })) &&
+           (!block.Has("SimAnimators") ||
+            each("SimAnimators",
+                 [&](In& in, entt::entity e) {
+                     SimAnimator s;
+                     s.activeClip = in.text();
+                     s.blendFromClip = in.text();
+                     s.blendFromTime = in.f();
+                     s.blendRemaining = in.f();
+                     s.blendTotal = in.f();
+                     s.finished = in.boolean();
+                     s.clock.ticks = in.u64();
+                     s.clock.anchorTime = in.f();
+                     s.clock.anchorFromTime = in.f();
+                     s.clock.anchorRemaining = in.f();
+                     s.clock.anchorSpeed = in.f();
+                     s.clock.anchorDelta = in.f();
+                     s.clock.anchorLoop = in.boolean();
+                     s.clock.lastTime = in.f();
+                     s.clock.lastFromTime = in.f();
+                     s.clock.lastRemaining = in.f();
+                     out.simAnimators.emplace_back(e, std::move(s));
+                 })) &&
            each("Rigs",
                 [&](In& in, entt::entity e) {
                     Rig r;
@@ -1552,6 +1619,17 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             projectile->bounced = p.bounced;
             projectile->stopped = p.stopped;
             projectile->passed = p.passed;
+        }
+    }
+    for (const auto& [e, s] : block.simAnimators) {
+        registry.emplace_or_replace<SimAnimatorComponent>(e, s.clock);
+        if (auto* animator = registry.try_get<AnimatorComponent>(e)) {
+            animator->activeClip = s.activeClip;
+            animator->blendFromClip = s.blendFromClip;
+            animator->blendFromTime = s.blendFromTime;
+            animator->blendRemaining = s.blendRemaining;
+            animator->blendTotal = s.blendTotal;
+            animator->finished = s.finished;
         }
     }
     for (const auto& [e, r] : block.rigs) {

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A simulated animator runs on the tick, is saved, and is loaded headless (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for an animator marked `simulated`), Compile (new header), Data (a Runtime checkpoint of a world with one has a new list)
+Changed:    New `core/SimAnimator.hpp` (`SimAnimatorComponent`, `SimAnimationSystem::Tick`/`Hold`). An animator marked `"Simulated": true` is moved in the tick's `sprites` step, by the rules of the frame path (a clip change and its cross-fade, the start phase, the finish), with its clock worked out from a count of ticks instead of summed; the frame's `AnimationSystem::Advance` leaves it alone and lists the events its ticks crossed; it is posed with `SamplePoseDet`. Both hosts publish `AnimationLibrary*` in the registry's context (`SimulationHost` had no animation library before), so a headless run loads the rig and runs it. A Runtime checkpoint carries it in an optional list `SimAnimators`, written only when there is one; an older engine reads such a slot and drops the list. `AnimationSystem::BeginTransition` is new (the frame path's rule, shared).
+Affects:    No game: neither live game names skeletal animation as far as the survey says, and nothing sets the flag. A game with a type of its own called `SimAnimatorComponent`, `SimAnimationSystem` or `SimAnimationEvents` inside `namespace Supersonic` now clashes.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a world without a simulated animator runs, hashes and saves as it did.
+Migrator:   none.
+Switch:     leave the flag off.
+Verified:   `test_simanimation`, `test_simdriver`, `test_checkpoint`, `test_skeletal`, `test_blending`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### An animator can be marked to run on the tick: `AnimatorComponent::simulated` (HP5)    the commit that carries this entry, 25 December 2026
 Level:      Data (a new optional scene key), Compile (a new member of `AnimatorComponent`)
 Changed:    `AnimatorComponent` gains `simulated` (default false), the scene key `"Simulated": true` of the Animator object (written only when set), and a checkbox in the Inspector. What it changes is in the HP5 entries above.

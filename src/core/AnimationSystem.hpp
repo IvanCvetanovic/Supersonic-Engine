@@ -11,6 +11,7 @@
 namespace Supersonic {
 
 class Frustum;
+struct AnimatorComponent;
 
 // Skeletal animation: clock, pose evaluation and palette packing.
 //
@@ -36,8 +37,14 @@ public:
     // an undo cannot lose the rig.
     static void SyncSkeletons(entt::registry& registry, AnimationLibrary& library);
 
+    // Starts a cross-fade when the clip asked for differs from the one playing (and records it as playing): the one rule for the
+    // frame path's Advance and the tick's (HP5).
+    static void BeginTransition(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID);
+
     // Advances the clock only. Separate from EvaluatePoses because the editor
-    // must be able to scrub a pose without gameplay running.
+    // must be able to scrub a pose without gameplay running. An animator marked
+    // `simulated` is the tick's (SimAnimationSystem) and is left alone here; the
+    // events its ticks crossed are listed with this frame's (HP5).
     static void Advance(entt::registry& registry, const AnimationLibrary& library, float deltaTime);
 
     // Samples each animator's clip and composes the joint matrices. Also widens

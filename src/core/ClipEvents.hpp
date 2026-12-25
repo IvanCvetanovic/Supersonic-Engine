@@ -73,5 +73,12 @@ struct CrossResult {
 CrossResult Crossed(const std::vector<AnimationEventKey>& events, float duration, bool loop, float from, float delta,
                     std::vector<uint32_t>& keys);
 
+// The same over an UNWRAPPED clock given by its two ends, in double (HP5): the keys crossed going from `from` to `to`, forwards when
+// `to` is later and backwards when it is earlier, with the same intervals as above, a looping clip's laps counted from the clock's
+// zero and a once-only clip's ends clamped to [0, duration]. Consecutive calls whose ends meet tile the clock exactly, so a key is
+// reported once however the run is cut. Crossed is this with from and from + delta (in float).
+CrossResult CrossedBetween(const std::vector<AnimationEventKey>& events, float duration, bool loop, double from, double to,
+                           std::vector<uint32_t>& keys);
+
 } // namespace ClipEvents
 } // namespace Supersonic

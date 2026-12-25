@@ -19,6 +19,7 @@
 #include "core/RecordingSession.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
@@ -249,9 +250,12 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             SUPERSONIC_PROFILE(Sprites);
             SpriteAnimationSystem::Update(m_p.registry, gameTick);
             TweenSystem::Update(m_p.registry, gameTick);
+            // HP5: the animators marked `simulated`, on the tick.
+            SimAnimationSystem::Tick(m_p.registry, gameTick);
             AnimationFeedback::DispatchSprite(m_p.registry, clock.tick);
         } else {
             SpriteEvents::Clear(m_p.registry);
+            SimAnimationSystem::Hold(m_p.registry);
         }
 
         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());

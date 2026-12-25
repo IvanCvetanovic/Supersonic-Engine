@@ -2,6 +2,7 @@
 #include "core/AnimationEvents.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Log.hpp"
 #include "core/SocketSystem.hpp"
@@ -403,8 +404,10 @@ float switchStartTime(const AnimatorComponent& animator, const AnimationClip* in
     return advanceClock(0.0f, phase * incoming->duration, incoming->duration, animator.loop);
 }
 
+} // namespace
+
 // Starts a cross-fade when the requested clip differs from the one playing.
-void BeginTransitionIfClipChanged(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID) {
+void AnimationSystem::BeginTransition(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID) {
     if (animator.clipName == animator.activeClip) return;
 
     const std::string outgoing = animator.activeClip;
@@ -444,6 +447,8 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator, const AnimationLi
     animator.blendRemaining = animator.blendDuration;
     animator.time = start;
 }
+
+namespace {
 
 // What a pass keeps between frames for the joint overrides (HK2), in the registry's context, made by the first pass that meets one: where each
 // entry's name was found last (for one rig at one generation), and the names a rig does not have, each said once.
@@ -523,6 +528,17 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
     AnimationEvents* events = registry.ctx().find<AnimationEvents>();
     if (events != nullptr) events->skeletal.clear();
 
+    // What the simulated animators' ticks crossed since the last frame (HP5): listed once, even by a frame that moves no time.
+    if (SimAnimationEvents* ticked = registry.ctx().find<SimAnimationEvents>()) {
+        for (AnimationEvent& event : ticked->pending) {
+            // One whose entity went since (a death, a level change) is nobody's to hear.
+            if (registry.valid(event.entity)) pushSkeletal(registry, events, std::move(event));
+        }
+        if (ticked->dropped != 0 && events != nullptr) events->dropped += ticked->dropped;
+        ticked->pending.clear();
+        ticked->dropped = 0;
+    }
+
     if (deltaTime == 0.0f) return;
 
     // Animators whose clock moved, for SimCounts when somebody asked (a flow).
@@ -537,12 +553,14 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
         // A switched-off model's clock does not run: it resumes where it was.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         auto& animator = registry.get<AnimatorComponent>(entity);
+        // A simulated animator's clock is the tick's (HP5).
+        if (animator.simulated) continue;
         const auto& skin = registry.get<SkinnedMeshComponent>(entity);
 
         // Noticed here rather than pushed by whoever assigns the clip, so a
         // change transitions the same way whether it came from the inspector,
         // a script or a scene load.
-        BeginTransitionIfClipChanged(animator, library, skin.skeletonID);
+        BeginTransition(animator, library, skin.skeletonID);
 
         if (!animator.playing) continue;
 
@@ -634,10 +652,16 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         const Skeleton* skeleton = library.GetSkeleton(skin.skeletonID);
         if (!skeleton || skeleton->empty()) continue;
 
-        const AnimationClip* clip = library.FindClip(skin.skeletonID, animator.clipName);
+        // A simulated animator (HP5) is drawn as the simulation has it: the clip its tick is playing (not one asked for since),
+        // sampled with the deterministic sampler.
+        const bool onTick = animator.simulated;
+        const bool ticked = onTick && registry.all_of<SimAnimatorComponent>(entity);
+        const std::string& shown = ticked ? animator.activeClip : animator.clipName;
+
+        const AnimationClip* clip = library.FindClip(skin.skeletonID, shown);
         if (!clip) {
-            if (!animator.warnedMissing && !animator.clipName.empty()) {
-                SUPERSONIC_LOG_WARN("AnimationSystem") << "No clip named '" << animator.clipName
+            if (!animator.warnedMissing && !shown.empty()) {
+                SUPERSONIC_LOG_WARN("AnimationSystem") << "No clip named '" << shown
                           << "'; the mesh stays in bind pose." << std::endl;
                 animator.warnedMissing = true;
             }
@@ -645,9 +669,9 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             if (const auto* turned = registry.try_get<JointOverrideComponent>(entity); turned && turned->count > 0) {
                 OverrideState* state = registry.ctx().find<OverrideState>();
                 if (state == nullptr) state = &registry.ctx().emplace<OverrideState>();
-                if (state->clipless.insert(std::to_string(skin.skeletonID) + "/" + animator.clipName).second) {
+                if (state->clipless.insert(std::to_string(skin.skeletonID) + "/" + shown).second) {
                     SUPERSONIC_LOG_WARN("AnimationSystem") << "A joint override turns nothing: it has no clip to lie over (no clip named '"
-                              << animator.clipName << "')." << std::endl;
+                              << shown << "')." << std::endl;
                 }
             }
             // Bind pose, which is what the identity palette produces.
@@ -656,18 +680,21 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         }
         animator.warnedMissing = false;
 
-        SamplePose(*skeleton, *clip, animator.time, pose);
+        if (onTick) SamplePoseDet(*skeleton, *clip, animator.time, pose);
+        else SamplePose(*skeleton, *clip, animator.time, pose);
 
         if (animator.blendRemaining > 0.0f && animator.blendTotal > 0.0f) {
             if (const AnimationClip* previous =
                     library.FindClip(skin.skeletonID, animator.blendFromClip)) {
-                SamplePose(*skeleton, *previous, animator.blendFromTime, previousPose);
+                if (onTick) SamplePoseDet(*skeleton, *previous, animator.blendFromTime, previousPose);
+                else SamplePose(*skeleton, *previous, animator.blendFromTime, previousPose);
 
                 // Weight runs 0 to 1 as the remaining time runs down, so the
                 // incoming clip arrives at full strength exactly when the
                 // transition ends.
                 const float weight = 1.0f - (animator.blendRemaining / animator.blendTotal);
-                BlendPoses(previousPose, pose, weight, blended);
+                if (onTick) BlendPosesDet(previousPose, pose, weight, blended);
+                else BlendPoses(previousPose, pose, weight, blended);
                 pose.swap(blended);
             }
         }

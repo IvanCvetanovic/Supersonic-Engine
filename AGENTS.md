@@ -573,12 +573,12 @@ line (`ok`, `folder`, `files`, `bytes`, `skipped`, `notes`), the reason for a fa
 ```
 
 `--headless` runs the simulation through a `SimulationHost` (`core/SimulationHost.hpp`) instead of a `SupersonicApp`: the same tick, the same frame phases
-(`SimulationDriver::RunFrame`), the same startup, with no window, swapchain, renderer, editor, audio, job system, animation or particles. It implies
+(`SimulationDriver::RunFrame`), the same startup, with no window, swapchain, renderer, editor, audio, job system, frame-clock animation or particles (an animator marked `"Simulated": true` does run, on the tick, HP5). It implies
 `--fixed-step` 1/60 unless a step is given, needs `--frames <n>` or `--replay <file>` (nobody is there to close a window), `--record` needs `--frames`, and
 `--window WxH` is accepted and is the virtual view a layer's `ViewportInfo` reports. It is refused, naming both flags, beside `--hidden`, `--fullscreen`,
 `--windowed`, `--screenshot`, `--screenshot-ui`, `--screenshot-every`, `--vulkan-1-0`, `--compact-scene`, `--shadow-maps`, `--shadow-casters`, `--gpu-timers`, `--debug-labels`,
 `--debug-draw`, `--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused by the parser (`SupersonicEngine`'s `main` runs the import on a line that parses and exits, so `--headless --import-assets` with no `--frames` or `--replay` is the usage error, exit 2; `SupersonicHeadless` refuses it with exit 2, since it runs a scene). It prints no `[Profiler]`, `[Counts]`,
-`[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its animators and particles do not run, so its exact counts would
+`[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its frame-clock animators and particles do not run, so its exact counts would
 not hold).
 
 What it prints and returns, which a script can rely on: the replay session's own lines first (`Replay reproduced N of M recorded tick(s) ...`, `Replay diverged at
