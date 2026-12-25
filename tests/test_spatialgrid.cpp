@@ -390,6 +390,43 @@ void raycastAll() {
     CHECK_IDS(idsOf(ray(grid, origin, east, kInf)));
 }
 
+// A point (radius 0) exactly on the ray is met. Its discriminant is zero, which in doubles comes out a hair below as often as
+// above, since a diagonal direction cannot be a unit exactly. From two origins, on both planes.
+void raysMeetPointsOnThem() {
+    for (const NavBounds::Plane plane : {NavBounds::Plane::XZ, NavBounds::Plane::XY}) {
+        const bool xy = plane == NavBounds::Plane::XY;
+        const auto on = [xy](float u, float v) { return xy ? glm::vec3(u, -v, 0.0f) : glm::vec3(u, 0.0f, v); };
+        SpatialGrid grid;
+        grid.Configure(square(64, 1.0f, glm::vec3(0.0f), plane));
+        size_t met = 0, total = 0, offMet = 0, farOff = 0;
+        for (const float from : {0.0f, 3.25f}) {
+            for (int dx = 1; dx <= 8; ++dx) {
+                for (int dz = -8; dz <= 8; ++dz) {
+                    for (int k = 1; k <= 6; ++k) {
+                        const float u = from + static_cast<float>(dx * k);
+                        const float v = from + static_cast<float>(dz * k);
+                        SpatialGrid::Entry entry = at(1, 0.0f, 0.0f, 0.0f, 0.0f);
+                        entry.position = on(u, v);
+                        grid.Build({entry});
+                        const std::vector<SpatialGrid::Hit> hits =
+                            ray(grid, on(from, from), on(static_cast<float>(dx), static_cast<float>(dz)), kInf);
+                        const double expected = std::sqrt(static_cast<double>(dx * dx + dz * dz)) * k;
+                        met += hits.size() == 1 && std::fabs(hits[0].distance - expected) < 1e-6 && !hits[0].startsInside ? 1 : 0;
+                        ++total;
+                        // A sixteenth of a unit off the line is not on it.
+                        entry.position = on(u, v + 0.0625f);
+                        grid.Build({entry});
+                        offMet += ray(grid, on(from, from), on(static_cast<float>(dx), static_cast<float>(dz)), kInf).size();
+                        ++farOff;
+                    }
+                }
+            }
+        }
+        CHECK_MSG(met == total, std::to_string(total - met) + " of " + std::to_string(total) + " points on a ray not met");
+        CHECK_MSG(offMet == 0 && farOff == total, std::to_string(offMet) + " points beside a ray met");
+    }
+}
+
 using Cells = std::vector<std::pair<uint32_t, uint32_t>>;
 
 Cells walk(const SpatialGrid& grid, const glm::vec3& from, const glm::vec3& to) {
@@ -635,8 +672,10 @@ std::vector<SpatialGrid::Found> bruteNearest(const Scene& scene, const glm::vec3
     return found;
 }
 
-// The first touch of each disc along the planar ray, from the quadratic. Its arithmetic is not the grid's (which divides the other
-// way round), so a distance agrees to a few ulps and not to the bit: the comparison is on who is met and how far within 1e-9.
+// The first touch of each disc along the planar ray. WHO IS MET is decided in exact integers (every coordinate, radius and direction
+// of these scenes is a multiple of 1/16): the line passes within the radius, |across|^2 <= r^2 |direction|^2, and the centre is ahead.
+// How far is the quadratic, whose arithmetic is not the grid's (which divides the other way round), so a distance agrees to a few
+// ulps and not to the bit: the comparison is on who is met and how far within 1e-9.
 std::vector<SpatialGrid::Hit> bruteRay(const Scene& scene, const glm::vec3& origin, const glm::vec3& direction, float range,
                                        const SpatialGrid::Filter& filter) {
     std::vector<SpatialGrid::Hit> hits;
@@ -655,10 +694,13 @@ std::vector<SpatialGrid::Hit> bruteRay(const Scene& scene, const glm::vec3& orig
             if (filter.hitFromInside) hits.push_back({e.id, e.handle, 0.0, true});
             continue;
         }
+        const auto sixteenths = [](double value) { return static_cast<int64_t>(std::llround(value * 16.0)); };
+        const int64_t mx = sixteenths(mu), my = sixteenths(mv), r = sixteenths(e.radius);
+        const int64_t dx = sixteenths(direction.x), dy = sixteenths(planeV(scene.config, direction));
+        const int64_t across = mx * dy - my * dx;
+        if (mx * dx + my * dy >= 0 || across * across > r * r * (dx * dx + dy * dy)) continue;
         const double towards = mu * du + mv * dv;
-        const double discriminant = towards * towards - outside;
-        if (towards >= 0.0 || discriminant < 0.0) continue;
-        const double t = -towards - std::sqrt(discriminant);
+        const double t = -towards - std::sqrt(std::max(towards * towards - outside, 0.0));
         if (t <= range) hits.push_back({e.id, e.handle, t, false});
     }
     return hits;
@@ -1332,6 +1374,7 @@ void runTests() {
     xyPlane();
     nearestN();
     raycastAll();
+    raysMeetPointsOnThem();
     cellWalk();
     cellWalkBetweenMiddles();
     oracle();

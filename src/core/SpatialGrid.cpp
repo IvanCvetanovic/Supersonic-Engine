@@ -322,8 +322,16 @@ void SpatialGrid::RaycastAll(const glm::vec3& origin, const glm::vec3& direction
                 }
                 const double towards = mu * du + mv * dv;
                 if (towards >= 0.0) continue;
-                const double discriminant = towards * towards - outside;
-                if (discriminant < 0.0) continue;
+                double discriminant = towards * towards - outside;
+                if (discriminant < 0.0) {
+                    // Zero for a disc the ray only touches (a point on it), and rounding puts that below as often as above, since a
+                    // diagonal direction is not exactly a unit. The distance from the line subtracts no two near equal squares, so
+                    // it decides: within a rounding of the radius is a touch.
+                    const double across = mu * dv - mv * du;
+                    const double rounding = 8.0 * std::numeric_limits<double>::epsilon() * (std::fabs(mu) + std::fabs(mv));
+                    if (std::fabs(across) > radius + rounding) continue;
+                    discriminant = 0.0;
+                }
                 // The stable form of -towards - sqrt(discriminant): no subtraction of near equal numbers.
                 const double distance = outside / (-towards + std::sqrt(discriminant));
                 if (distance <= range) out.push_back(Hit{entry.id, entry.handle, distance, false, entry.position});
