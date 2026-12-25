@@ -1,0 +1,25 @@
+{
+  "Version": 1,
+  "Parameters": [
+    { "Name": "turn", "Type": "Float", "Default": 0.5 }
+  ],
+  "Layers": [
+    {
+      "Name": "Base",
+      "States": [
+        { "Name": "Bending", "Clip": "Bend" },
+        { "Name": "Twisting", "Clip": "Twist" }
+      ],
+      "Transitions": [
+        { "From": "Bending", "To": "Twisting", "ExitTime": 1.0, "Duration": 0.4 },
+        { "From": "Twisting", "To": "Bending", "ExitTime": 1.0, "Duration": 0.4 }
+      ]
+    },
+    {
+      "Name": "Top",
+      "Mask": [ { "Joint": "Upper" } ],
+      "WeightParameter": "turn",
+      "States": [ { "Name": "Turned", "Clip": "Twist" } ]
+    }
+  ]
+}

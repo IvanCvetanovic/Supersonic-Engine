@@ -17,6 +17,8 @@
 #include "core/SocketSystem.hpp"
 #include "core/SplineComponents.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/InverseKinematics.hpp"
+#include "core/RootMotion.hpp"
 
 namespace Supersonic::SceneSwitch {
 
@@ -111,6 +113,10 @@ void ForEachReference(entt::registry& registry, entt::entity entity, const std::
         visit(rig->camera);
         visit(rig->target);
         visit(rig->rail);
+    }
+    if (auto* motion = registry.try_get<RootMotionComponent>(entity)) visit(motion->body);
+    if (auto* ik = registry.try_get<IKComponent>(entity)) {
+        for (IKChain& chain : ik->chains) visit(chain.target);
     }
 
     ReferenceVisitor visitor(visit);

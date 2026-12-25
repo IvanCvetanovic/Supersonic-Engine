@@ -1,7 +1,10 @@
 #include "core/Activation.hpp"
 #include "core/AnimationEvents.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
+#include "core/InverseKinematics.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/EventQueue.hpp"
@@ -520,6 +523,107 @@ void pushSkeletal(entt::registry& registry, AnimationEvents*& events, AnimationE
     events->skeletal.push_back(std::move(event));
 }
 
+// The graph of an entity that has one, or null: a component with no path leaves its animator as it was.
+AnimationGraphComponent* drivenByGraph(entt::registry& registry, entt::entity entity) {
+    AnimationGraphComponent* driven = registry.try_get<AnimationGraphComponent>(entity);
+    return driven != nullptr && !driven->graphPath.empty() ? driven : nullptr;
+}
+
+// The pose of a graph (HP13) where its layers stand: between the last two ticks for one on the tick. False when the graph cannot be read, and the
+// mesh stays in bind pose.
+bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, AnimationGraphComponent& driven, std::uint32_t skeletonID,
+                 const Skeleton& skeleton, bool onTick, float alpha, std::vector<JointPose>& pose) {
+    AnimationGraphLibrary& graphs = AnimationGraphLibrary::For(registry);
+    const AnimationGraph* graph = graphs.Acquire(driven.graphPath);
+    if (graph == nullptr) {
+        if (!driven.warnedMissing) {
+            SUPERSONIC_LOG_WARN("AnimationSystem") << "The animation graph '" << driven.graphPath << "' cannot be read; the mesh stays in bind pose."
+                                                   << std::endl;
+            driven.warnedMissing = true;
+        }
+        return false;
+    }
+    driven.warnedMissing = false;
+    static const std::vector<AnimationClip> kNone;
+    const std::vector<AnimationClip>* found = library.GetClips(skeletonID);
+    const std::vector<AnimationClip>& clips = found != nullptr ? *found : kNone;
+    if (const std::uint64_t digest = graphs.DigestOf(driven.graphPath); digest != driven.checkedClips) {
+        for (const std::string& name : AnimationGraphSystem::MissingClips(*graph, clips)) {
+            SUPERSONIC_LOG_WARN("AnimationSystem") << "The graph '" << driven.graphPath << "' names a clip this rig has none of: '" << name << "'."
+                                                   << std::endl;
+        }
+        driven.checkedClips = digest;
+    }
+    AnimationGraphSystem::Pose(*graph, skeleton, clips, driven, onTick ? AnimationGraphSystem::Between(driven, alpha) : driven.layers, pose);
+    return true;
+}
+
+// What follows sampling, for a clip's pose and a graph's: the overrides, the palette and the bounds that hold the posed mesh.
+void finishPose(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, const Skeleton& skeleton, SkinnedMeshComponent& skin,
+                std::vector<JointPose>& pose, std::vector<glm::mat4>& locals, SimCounts* sim) {
+    // A layer's joint rotations (HK2), over the clip and its cross-fade and before anything reads the pose: the palette, the sockets
+    // and the bounds below follow. An entity with none takes the path it always did (one try_get).
+    if (const auto* turned = registry.try_get<JointOverrideComponent>(entity)) {
+        applyOverrides(registry, entity, *turned, skeleton, skin.skeletonID, library.GenerationOf(skin.skeletonID), pose);
+    }
+
+    // Inverse kinematics (HP6), over the clip and the overrides: a hand on a rail, feet on a step. The picture's alone.
+    if (registry.any_of<IKComponent, FootIKComponent>(entity)) InverseKinematics::Apply(registry, entity, skeleton, pose, &library);
+
+    AnimationSystem::PoseToLocals(pose, locals);
+    AnimationSystem::ComposePose(skeleton, locals, skin.jointMatrices);
+    if (sim) ++sim->posesEvaluated;
+
+    // Widen the render bounds to the posed extent.
+    //
+    // Culling reads RenderableComponent's local bounds, which SyncResources
+    // refreshes from the STATIC mesh - the bind pose. An arm raised above
+    // that box makes the whole character disappear the moment the bind-pose
+    // AABB leaves the frustum, which is the exact failure the frustum tests
+    // exist to prevent, arriving through a different door.
+    if (auto* renderable = registry.try_get<RenderableComponent>(entity)) {
+        // Captured once, and every union goes against the captured value
+        // rather than the widened one - so calling this twice in a frame, or
+        // in any order relative to SyncResources, gives the same answer
+        // instead of inflating a little more each time.
+        if (!skin.bindBoundsCaptured) {
+            skin.bindBoundsMin = renderable->localBoundsMin;
+            skin.bindBoundsMax = renderable->localBoundsMax;
+            skin.bindBoundsCaptured = true;
+        }
+
+        const glm::vec3 bindMin = skin.bindBoundsMin;
+        const glm::vec3 bindMax = skin.bindBoundsMax;
+
+        glm::vec3 posedMin(std::numeric_limits<float>::max());
+        glm::vec3 posedMax(std::numeric_limits<float>::lowest());
+
+        for (const glm::mat4& matrix : skin.jointMatrices) {
+            // Conservative: the bind box carried by each joint. Looser than
+            // a true posed hull, and loose is the safe direction - an
+            // over-large bound costs a draw call, an under-large one loses
+            // the character.
+            const glm::vec3 centre = (bindMin + bindMax) * 0.5f;
+            const glm::vec3 extent = (bindMax - bindMin) * 0.5f;
+
+            const glm::vec3 worldCentre = glm::vec3(matrix * glm::vec4(centre, 1.0f));
+            const glm::mat3 basis(matrix);
+            const glm::vec3 worldExtent(
+                std::abs(basis[0].x) * extent.x + std::abs(basis[1].x) * extent.y + std::abs(basis[2].x) * extent.z,
+                std::abs(basis[0].y) * extent.x + std::abs(basis[1].y) * extent.y + std::abs(basis[2].y) * extent.z,
+                std::abs(basis[0].z) * extent.x + std::abs(basis[1].z) * extent.y + std::abs(basis[2].z) * extent.z);
+
+            posedMin = glm::min(posedMin, worldCentre - worldExtent);
+            posedMax = glm::max(posedMax, worldCentre + worldExtent);
+        }
+
+        if (posedMax.x >= posedMin.x) {
+            renderable->localBoundsMin = glm::min(bindMin, posedMin);
+            renderable->localBoundsMax = glm::max(bindMax, posedMax);
+        }
+    }
+}
+
 } // namespace
 
 void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& library,
@@ -549,6 +653,7 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
 
     // The keys one animator's clock crossed, reused across animators.
     std::vector<uint32_t> crossings;
+    std::vector<AnimationGraphEvent> graphEvents;
 
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         // A switched-off model's clock does not run: it resumes where it was.
@@ -557,6 +662,20 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
         // A simulated animator's clock is the tick's (HP5).
         if (animator.simulated) continue;
         const auto& skin = registry.get<SkinnedMeshComponent>(entity);
+
+        // A graph (HP13) runs in place of the clip, and the animator's own clip and cross-fade are not touched.
+        if (AnimationGraphComponent* driven = drivenByGraph(registry, entity)) {
+            animator.finished = false;
+            const std::vector<AnimationClip>* clips = library.GetClips(skin.skeletonID);
+            if (!animator.playing || clips == nullptr) continue;
+            const AnimationGraph* graph = AnimationGraphLibrary::For(registry).Acquire(driven->graphPath);
+            if (graph == nullptr) continue;
+            graphEvents.clear();
+            AnimationGraphSystem::Step(*graph, *clips, *driven, animator.speed, deltaTime, &graphEvents);
+            if (sim) ++sim->animatorsAdvanced;
+            for (const AnimationGraphEvent& event : graphEvents) pushSkeletal(registry, events, AnimationGraphSystem::ToAnimationEvent(entity, event));
+            continue;
+        }
 
         // Noticed here rather than pushed by whoever assigns the clip, so a
         // change transitions the same way whether it came from the inspector,
@@ -657,6 +776,15 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         const Skeleton* skeleton = library.GetSkeleton(skin.skeletonID);
         if (!skeleton || skeleton->empty()) continue;
 
+        if (AnimationGraphComponent* driven = drivenByGraph(registry, entity)) {
+            if (poseByGraph(registry, library, *driven, skin.skeletonID, *skeleton, animator.simulated, alpha, pose)) {
+                finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
+            } else {
+                skin.jointMatrices.assign(skeleton->joints.size(), glm::mat4(1.0f));
+            }
+            continue;
+        }
+
         // A simulated animator (HP5) is drawn as the simulation has it: the clip its tick is playing (not one asked for since),
         // sampled with the deterministic sampler, between the last two ticks.
         const bool onTick = animator.simulated;
@@ -693,12 +821,15 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
         if (onTick) SamplePoseDet(*skeleton, *clip, at.time, pose);
         else SamplePose(*skeleton, *clip, at.time, pose);
+        // A clip whose root moves its body (HP6) is drawn in place: the body has been moved by it.
+        if (onTick) RootMotionSystem::PoseInPlace(registry, library, entity, skin.skeletonID, *clip, at.time, pose);
 
         if (at.remaining > 0.0f && animator.blendTotal > 0.0f) {
             if (const AnimationClip* previous =
                     library.FindClip(skin.skeletonID, animator.blendFromClip)) {
                 if (onTick) SamplePoseDet(*skeleton, *previous, at.fromTime, previousPose);
                 else SamplePose(*skeleton, *previous, at.fromTime, previousPose);
+                if (onTick) RootMotionSystem::PoseInPlace(registry, library, entity, skin.skeletonID, *previous, at.fromTime, previousPose);
 
                 // Weight runs 0 to 1 as the remaining time runs down, so the
                 // incoming clip arrives at full strength exactly when the
@@ -710,64 +841,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             }
         }
 
-        // A layer's joint rotations (HK2), over the clip and its cross-fade and before anything reads the pose: the palette, the sockets
-        // and the bounds below follow. An entity with none takes the path it always did (one try_get).
-        if (const auto* turned = registry.try_get<JointOverrideComponent>(entity)) {
-            applyOverrides(registry, entity, *turned, *skeleton, skin.skeletonID, library.GenerationOf(skin.skeletonID), pose);
-        }
-
-        PoseToLocals(pose, locals);
-        ComposePose(*skeleton, locals, skin.jointMatrices);
-        if (sim) ++sim->posesEvaluated;
-
-        // Widen the render bounds to the posed extent.
-        //
-        // Culling reads RenderableComponent's local bounds, which SyncResources
-        // refreshes from the STATIC mesh - the bind pose. An arm raised above
-        // that box makes the whole character disappear the moment the bind-pose
-        // AABB leaves the frustum, which is the exact failure the frustum tests
-        // exist to prevent, arriving through a different door.
-        if (auto* renderable = registry.try_get<RenderableComponent>(entity)) {
-            // Captured once, and every union goes against the captured value
-            // rather than the widened one - so calling this twice in a frame, or
-            // in any order relative to SyncResources, gives the same answer
-            // instead of inflating a little more each time.
-            if (!skin.bindBoundsCaptured) {
-                skin.bindBoundsMin = renderable->localBoundsMin;
-                skin.bindBoundsMax = renderable->localBoundsMax;
-                skin.bindBoundsCaptured = true;
-            }
-
-            const glm::vec3 bindMin = skin.bindBoundsMin;
-            const glm::vec3 bindMax = skin.bindBoundsMax;
-
-            glm::vec3 posedMin(std::numeric_limits<float>::max());
-            glm::vec3 posedMax(std::numeric_limits<float>::lowest());
-
-            for (const glm::mat4& matrix : skin.jointMatrices) {
-                // Conservative: the bind box carried by each joint. Looser than
-                // a true posed hull, and loose is the safe direction - an
-                // over-large bound costs a draw call, an under-large one loses
-                // the character.
-                const glm::vec3 centre = (bindMin + bindMax) * 0.5f;
-                const glm::vec3 extent = (bindMax - bindMin) * 0.5f;
-
-                const glm::vec3 worldCentre = glm::vec3(matrix * glm::vec4(centre, 1.0f));
-                const glm::mat3 basis(matrix);
-                const glm::vec3 worldExtent(
-                    std::abs(basis[0].x) * extent.x + std::abs(basis[1].x) * extent.y + std::abs(basis[2].x) * extent.z,
-                    std::abs(basis[0].y) * extent.x + std::abs(basis[1].y) * extent.y + std::abs(basis[2].y) * extent.z,
-                    std::abs(basis[0].z) * extent.x + std::abs(basis[1].z) * extent.y + std::abs(basis[2].z) * extent.z);
-
-                posedMin = glm::min(posedMin, worldCentre - worldExtent);
-                posedMax = glm::max(posedMax, worldCentre + worldExtent);
-            }
-
-            if (posedMax.x >= posedMin.x) {
-                renderable->localBoundsMin = glm::min(bindMin, posedMin);
-                renderable->localBoundsMax = glm::max(bindMax, posedMax);
-            }
-        }
+        finishPose(registry, library, entity, *skeleton, skin, pose, locals, sim);
     }
 }
 

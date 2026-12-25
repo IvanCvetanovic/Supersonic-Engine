@@ -1,4 +1,7 @@
 #include "core/ComponentCodec.hpp"
+
+#include "core/AnimationGraphSystem.hpp"
+#include "core/JsonWriter.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/FiniteNumbers.hpp"
@@ -19,6 +22,8 @@
 #include "core/NavAgentSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/InverseKinematics.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/AssetDatabase.hpp"
@@ -1234,6 +1239,69 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    if (const auto* ik = registry.try_get<IKComponent>(entity)) {
+        // Render-side inverse kinematics (HP6, core/InverseKinematics.hpp). Written only when present, one chain a line, and only what was
+        // changed from a chain's defaults. `Target` is a stable id and left out for a point.
+        const IKChain defaults;
+        out << indent << "\"IK\": [";
+        for (size_t i = 0; i < ik->chains.size() && i < kMaxIKChains; ++i) {
+            const IKChain& chain = ik->chains[i];
+            out << (i > 0 ? ",\n" : "\n") << indent << "  {\"Type\": " << static_cast<int>(chain.type) << ", \"Joint\": \""
+                << Json::Escape(chain.joint) << "\"";
+            if (!chain.tip.empty()) out << ", \"Tip\": \"" << Json::Escape(chain.tip) << "\"";
+            if (chain.target.id != EntityIds::kNone) out << ", \"Target\": " << chain.target.id;
+            if (chain.point != defaults.point) { out << ", \"Point\": "; writeVec3(out, chain.point, "IKChain.point"); }
+            if (chain.pole != defaults.pole) { out << ", \"Pole\": "; writeVec3(out, chain.pole, "IKChain.pole"); }
+            if (chain.axis != defaults.axis) { out << ", \"Axis\": "; writeVec3(out, chain.axis, "IKChain.axis"); }
+            if (chain.weight != defaults.weight) out << ", \"Weight\": " << jsonSafe(chain.weight, "IKChain.weight");
+            if (chain.maxAngleDegrees != defaults.maxAngleDegrees) {
+                out << ", \"MaxAngle\": " << jsonSafe(chain.maxAngleDegrees, "IKChain.maxAngleDegrees");
+            }
+            out << "}";
+        }
+        out << "],\n";
+    }
+
+    if (const auto* feet = registry.try_get<FootIKComponent>(entity)) {
+        const FootIKComponent defaults;
+        const char* separator = "";
+        const auto field = [&](const char* key) -> std::ostream& {
+            out << separator << "\"" << key << "\": ";
+            separator = ", ";
+            return out;
+        };
+        out << indent << "\"FootIK\": {";
+        if (!feet->hips.empty()) field("Hips") << "\"" << Json::Escape(feet->hips) << "\"";
+        if (!feet->feet.empty()) {
+            field("Feet") << "[";
+            for (size_t i = 0; i < feet->feet.size() && i < kMaxIKFeet; ++i) out << (i > 0 ? ", " : "") << "\"" << Json::Escape(feet->feet[i]) << "\"";
+            out << "]";
+        }
+        if (feet->ground != defaults.ground) field("Ground") << jsonSafe(feet->ground, "FootIKComponent.ground");
+        if (feet->maxStep != defaults.maxStep) field("MaxStep") << jsonSafe(feet->maxStep, "FootIKComponent.maxStep");
+        if (feet->maxDrop != defaults.maxDrop) field("MaxDrop") << jsonSafe(feet->maxDrop, "FootIKComponent.maxDrop");
+        if (feet->layerMask != defaults.layerMask) field("Layers") << feet->layerMask;
+        if (feet->weight != defaults.weight) field("Weight") << jsonSafe(feet->weight, "FootIKComponent.weight");
+        if (feet->pole != defaults.pole) { field("Pole"); writeVec3(out, feet->pole, "FootIKComponent.pole"); }
+        out << "},\n";
+    }
+
+    if (const auto* motion = registry.try_get<RootMotionComponent>(entity)) {
+        // An animated body moved by its clip's root (HP6, core/RootMotion.hpp). Written only when present, and only what was changed from the
+        // defaults. `Body` is a stable id and left out for "the hierarchy parent, else this entity"; the vertical speed is running state.
+        const RootMotionComponent defaults;
+        std::vector<std::string> fields;
+        if (!motion->joint.empty()) fields.push_back("\"Joint\": \"" + Json::Escape(motion->joint) + "\"");
+        if (motion->body.id != EntityIds::kNone) fields.push_back("\"Body\": " + std::to_string(motion->body.id));
+        if (motion->turn != defaults.turn) fields.push_back(std::string("\"Turn\": ") + (motion->turn ? "true" : "false"));
+        if (motion->vertical != defaults.vertical) fields.push_back(std::string("\"Vertical\": ") + (motion->vertical ? "true" : "false"));
+        if (motion->apply != defaults.apply) fields.push_back(std::string("\"Apply\": ") + (motion->apply ? "true" : "false"));
+        if (motion->useGravity != defaults.useGravity) fields.push_back(std::string("\"UseGravity\": ") + (motion->useGravity ? "true" : "false"));
+        out << indent << "\"RootMotion\": {";
+        for (size_t i = 0; i < fields.size(); ++i) out << (i > 0 ? ", " : "") << fields[i];
+        out << "},\n";
+    }
+
     if (const auto* tilemap = registry.try_get<TilemapComponent>(entity)) {
         // The cells are written ONE MAP ROW PER LINE, so the scene file shows
         // the map the way the screen does and a diff of one changed tile is
@@ -1424,6 +1492,21 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (animator->simulated) out << indent << "  \"Simulated\": true,\n";
         out << indent << "  \"Playing\": " << (animator->playing ? "true" : "false") << "\n";
         out << indent << "},\n";
+    }
+
+    // HP13: what was authored of an animation graph, the graph and the parameters that differ from its defaults. Where the layers are is running state.
+    if (const auto* driven = registry.try_get<AnimationGraphComponent>(entity)) {
+        out << indent << "\"AnimationGraph\": { \"Asset\": \"" << Json::Escape(driven->graphPath) << "\"";
+        if (!driven->parameters.empty()) {
+            out << ", \"Parameters\": { ";
+            bool first = true;
+            for (const auto& [name, value] : driven->parameters) {
+                out << (first ? "" : ", ") << "\"" << Json::Escape(name) << "\": " << Json::NumberText(value);
+                first = false;
+            }
+            out << " }";
+        }
+        out << " },\n";
     }
 
     if (const auto* renderable = registry.try_get<RenderableComponent>(entity)) {
@@ -2355,6 +2438,69 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         }
     }
 
+    if (node.Has("IK")) {
+        // A value that is not an array is no component; a chain that is not an object is skipped, and no more than kMaxIKChains are read.
+        const auto& list = node["IK"];
+        if (!list.IsArray()) {
+            registry.remove<IKComponent>(entity);
+        } else {
+            auto& ik = registry.emplace_or_replace<IKComponent>(entity);
+            for (const auto& c : list.AsArray()) {
+                if (!c.IsObject() || ik.chains.size() >= kMaxIKChains) continue;
+                IKChain chain;
+                const std::uint32_t type = asU32(c["Type"].AsNumber(0.0));
+                chain.type = type <= static_cast<std::uint32_t>(IKType::Aim) ? static_cast<IKType>(type) : IKType::TwoBone;
+                chain.joint = c["Joint"].AsString();
+                chain.tip = c["Tip"].AsString();
+                chain.target.id = c["Target"].IsNumber() ? asId(c["Target"].AsNumber(0.0)) : EntityIds::kNone;
+                chain.point = readVec3(c["Point"], chain.point);
+                chain.pole = readVec3(c["Pole"], chain.pole);
+                chain.axis = readVec3(c["Axis"], chain.axis);
+                chain.weight = c["Weight"].AsFloat(chain.weight);
+                chain.maxAngleDegrees = c["MaxAngle"].AsFloat(chain.maxAngleDegrees);
+                ik.chains.push_back(std::move(chain));
+            }
+        }
+    }
+
+    if (node.Has("FootIK")) {
+        const auto& f = node["FootIK"];
+        if (!f.IsObject()) {
+            registry.remove<FootIKComponent>(entity);
+        } else {
+            auto& feet = registry.emplace_or_replace<FootIKComponent>(entity);
+            feet.hips = f["Hips"].AsString();
+            if (f["Feet"].IsArray()) {
+                for (const auto& name : f["Feet"].AsArray()) {
+                    if (feet.feet.size() < kMaxIKFeet) feet.feet.push_back(name.AsString());
+                }
+            }
+            feet.ground = f["Ground"].AsFloat(feet.ground);
+            feet.maxStep = f["MaxStep"].AsFloat(feet.maxStep);
+            feet.maxDrop = f["MaxDrop"].AsFloat(feet.maxDrop);
+            if (f["Layers"].IsNumber()) feet.layerMask = asU32(f["Layers"].AsNumber(0.0));
+            feet.weight = f["Weight"].AsFloat(feet.weight);
+            feet.pole = readVec3(f["Pole"], feet.pole);
+        }
+    }
+
+    if (node.Has("RootMotion")) {
+        // As BoneAttach: a value that is not an object is no component, and within one each field falls back to its default.
+        const auto& m = node["RootMotion"];
+        if (!m.IsObject()) {
+            registry.remove<RootMotionComponent>(entity);
+        } else {
+            auto& motion = registry.emplace_or_replace<RootMotionComponent>(entity);
+            const RootMotionComponent defaults;
+            motion.joint = m["Joint"].AsString();
+            motion.body.id = m["Body"].IsNumber() ? asId(m["Body"].AsNumber(0.0)) : EntityIds::kNone;
+            motion.turn = m["Turn"].AsBool(defaults.turn);
+            motion.vertical = m["Vertical"].AsBool(defaults.vertical);
+            motion.apply = m["Apply"].AsBool(defaults.apply);
+            motion.useGravity = m["UseGravity"].AsBool(defaults.useGravity);
+        }
+    }
+
     if (node.Has("Tilemap")) {
         auto& tilemap = registry.emplace_or_replace<TilemapComponent>(entity);
         const auto& t = node["Tilemap"];
@@ -2587,6 +2733,21 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         animator.keepPhase = a["KeepPhase"].AsBool(false);
         animator.simulated = a["Simulated"].AsBool(false);
         animator.playing = a["Playing"].AsBool(true);
+    }
+
+    if (node.Has("AnimationGraph")) {
+        const auto& g = node["AnimationGraph"];
+        auto& driven = registry.emplace_or_replace<AnimationGraphComponent>(entity);
+        driven.graphPath = g["Asset"].AsString("");
+        if (g["Parameters"].IsObject()) {
+            for (const auto& [name, value] : g["Parameters"].AsObject()) {
+                // A Bool is written true or false, as a .animgraph writes a Bool's default, or as 1 or 0.
+                if (value.IsBool()) AnimationGraphSystem::SetParameter(driven, name, value.AsBool() ? 1.0 : 0.0);
+                else if (value.IsNumber()) AnimationGraphSystem::SetParameter(driven, name, value.AsNumber(0.0));
+                else SUPERSONIC_LOG_WARN("ComponentCodec") << "The animation graph parameter \"" << name
+                                                           << "\" is neither a number nor true or false; the graph's default holds." << std::endl;
+            }
+        }
     }
 
     if (node["HasRenderable"].AsBool(false)) {

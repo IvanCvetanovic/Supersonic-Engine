@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <clocale>
+#include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -23,7 +24,8 @@ class Value;
 using Object = std::map<std::string, Value>;
 using Array = std::vector<Value>;
 
-enum class Type { Null, Bool, Number, String, Array, Object };
+// One byte, so that the offset below sits beside it without making a Value bigger.
+enum class Type : std::uint8_t { Null, Bool, Number, String, Array, Object };
 
 class Value {
 public:
@@ -35,6 +37,9 @@ public:
     explicit Value(Object o) : m_type(Type::Object), m_object(std::move(o)) {}
 
     Type GetType() const { return m_type; }
+    // The byte of the parsed text this value begins at, for a reader that says which line a fault is on (LineOfOffset); 0 for a value
+    // built in code.
+    std::uint32_t Offset() const { return m_offset; }
     bool IsObject() const { return m_type == Type::Object; }
     bool IsArray() const { return m_type == Type::Array; }
     bool IsNumber() const { return m_type == Type::Number; }
@@ -156,6 +161,7 @@ private:
 
     Type m_type{Type::Null};
     bool m_bool{false};
+    std::uint32_t m_offset{0};
     double m_number{0.0};
     std::string m_string;
     Array m_array;
@@ -262,6 +268,9 @@ public:
     }
 
     const std::string& Error() const { return m_error; }
+    // Error() without its " at offset N", and that N: for a reader that says a line instead.
+    const std::string& ErrorWhy() const { return m_why; }
+    size_t ErrorOffset() const { return m_errorOffset; }
 
 private:
     void skipWhitespace() {
@@ -271,12 +280,21 @@ private:
     bool fail(const std::string& why) {
         if (m_error.empty()) {
             m_error = why + " at offset " + std::to_string(m_pos);
+            m_why = why;
+            m_errorOffset = m_pos;
         }
         return false;
     }
 
     bool parseValue(Value& out) {
         skipWhitespace();
+        const size_t start = m_pos;
+        if (!parseValueHere(out)) return false;
+        out.m_offset = static_cast<std::uint32_t>(std::min<size_t>(start, 0xFFFFFFFFu));
+        return true;
+    }
+
+    bool parseValueHere(Value& out) {
         if (m_pos >= m_text.size()) return fail("unexpected end of input");
 
         // Every nested value goes through here, so this is the one place the
@@ -486,7 +504,15 @@ private:
     size_t m_pos{0};
     int m_depth{0};
     std::string m_error;
+    std::string m_why;
+    size_t m_errorOffset{0};
 };
+
+// The line (from 1) of the byte at `offset`, counting '\n's.
+inline int LineOfOffset(const std::string& text, size_t offset) {
+    const size_t end = std::min(offset, text.size());
+    return 1 + static_cast<int>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(end), '\n'));
+}
 
 inline bool Parse(const std::string& text, Value& out, std::string& error) {
     Parser parser(text);

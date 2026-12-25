@@ -8,6 +8,7 @@
 #include "core/Activation.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
+#include "core/InverseKinematics.hpp"
 #include "core/Log.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -71,11 +72,12 @@ entt::entity targetOf(const entt::registry& registry, entt::entity entity, const
 // onto it as Apply composes it; an attachment that cannot be placed is an ordinary child. `path` holds the sockets being placed, so a cycle of
 // them (or a chain past the bound) sets `cycle` and answers nothing.
 std::optional<glm::mat4> socketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity, bool anyInactive,
-                                       std::vector<entt::entity>& path, bool& cycle);
+                                       std::vector<entt::entity>& path, bool& cycle, const SocketSystem::LivePose* live);
 
 // The matrix the socket of `prop` places it at, or nothing when it cannot be placed.
 std::optional<glm::mat4> placedSocket(const entt::registry& registry, const AnimationLibrary& library, entt::entity prop,
-                                      const BoneAttachComponent& attach, bool anyInactive, std::vector<entt::entity>& path, bool& cycle) {
+                                      const BoneAttachComponent& attach, bool anyInactive, std::vector<entt::entity>& path, bool& cycle,
+                                      const SocketSystem::LivePose* live) {
     if (std::find(path.begin(), path.end(), prop) != path.end() || path.size() >= kMaxChain) {
         cycle = true;
         return std::nullopt;
@@ -84,10 +86,11 @@ std::optional<glm::mat4> placedSocket(const entt::registry& registry, const Anim
     const entt::entity target = targetOf(registry, prop, attach);
     if (target == entt::null || !registry.valid(target)) return std::nullopt;
     if (anyInactive && !Activation::IsActive(registry, target)) return std::nullopt;
+    const bool beingPosed = live != nullptr && live->entity == target && live->skeleton != nullptr && live->pose != nullptr;
     const auto* skin = registry.try_get<SkinnedMeshComponent>(target);
     if (skin == nullptr) return std::nullopt;
-    const Skeleton* skeleton = library.GetSkeleton(skin->skeletonID);
-    if (skeleton == nullptr || skin->jointMatrices.size() != skeleton->joints.size()) return std::nullopt;
+    const Skeleton* skeleton = beingPosed ? live->skeleton : library.GetSkeleton(skin->skeletonID);
+    if (skeleton == nullptr || (!beingPosed && skin->jointMatrices.size() != skeleton->joints.size())) return std::nullopt;
     // The prop needs only a transform: one a tick made this frame has no world matrix yet, and its place is the joint's, not its own. The
     // entity it follows has a pose, so it has been through the transform pass.
     if (!registry.all_of<TransformComponent>(prop) || !registry.all_of<WorldTransformComponent>(target)) return std::nullopt;
@@ -95,23 +98,24 @@ std::optional<glm::mat4> placedSocket(const entt::registry& registry, const Anim
     if (joint < 0) return std::nullopt;
 
     path.push_back(prop);
-    const std::optional<glm::mat4> ridden = socketedWorld(registry, library, target, anyInactive, path, cycle);
+    const std::optional<glm::mat4> ridden = socketedWorld(registry, library, target, anyInactive, path, cycle, live);
     path.pop_back();
     if (cycle) return std::nullopt;
     const glm::mat4 base = ridden ? *ridden : registry.get<WorldTransformComponent>(target).matrix;
-    const glm::mat4 placed = base * AnimationSystem::JointModelMatrix(*skeleton, skin->jointMatrices, static_cast<size_t>(joint)) *
-                             SocketSystem::OffsetMatrix(attach);
+    const glm::mat4 jointModel = beingPosed ? InverseKinematics::ModelOf(*skeleton, *live->pose, joint)
+                                            : AnimationSystem::JointModelMatrix(*skeleton, skin->jointMatrices, static_cast<size_t>(joint));
+    const glm::mat4 placed = base * jointModel * SocketSystem::OffsetMatrix(attach);
     if (!finite(placed)) return std::nullopt;
     return placed;
 }
 
 std::optional<glm::mat4> socketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity, bool anyInactive,
-                                       std::vector<entt::entity>& path, bool& cycle) {
+                                       std::vector<entt::entity>& path, bool& cycle, const SocketSystem::LivePose* live) {
     std::vector<entt::entity> below;   // what hangs between `entity` (included) and the socket, nearest the socket last
     entt::entity current = entity;
     for (size_t depth = 0; depth <= kMaxChain && current != entt::null && registry.valid(current); ++depth) {
         if (const auto* attach = registry.try_get<BoneAttachComponent>(current)) {
-            std::optional<glm::mat4> placed = placedSocket(registry, library, current, *attach, anyInactive, path, cycle);
+            std::optional<glm::mat4> placed = placedSocket(registry, library, current, *attach, anyInactive, path, cycle, live);
             if (cycle) return std::nullopt;
             if (placed) {
                 glm::mat4 world = *placed;
@@ -158,7 +162,7 @@ std::optional<glm::mat4> jointWorldOf(const entt::registry& registry, const Anim
                                       const QueriedRig& rig, size_t joint, const glm::mat4& offset) {
     std::vector<entt::entity> path;
     bool cycle = false;
-    const std::optional<glm::mat4> ridden = socketedWorld(registry, library, entity, Activation::Any(registry), path, cycle);
+    const std::optional<glm::mat4> ridden = socketedWorld(registry, library, entity, Activation::Any(registry), path, cycle, nullptr);
     const glm::mat4 base = ridden ? *ridden : TransformSystem::GetWorldMatrix(registry, entity);
     const glm::mat4 world = base * AnimationSystem::JointModelMatrix(*rig.skeleton, rig.skin->jointMatrices, joint) * offset;
     if (!finite(world)) return std::nullopt;
@@ -398,13 +402,14 @@ std::optional<glm::mat4> SocketSystem::JointWorld(entt::registry& registry, cons
     return jointWorldOf(registry, library, entity, rig, static_cast<size_t>(joint), offset);
 }
 
-std::optional<glm::mat4> SocketSystem::SocketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity) {
+std::optional<glm::mat4> SocketSystem::SocketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
+                                                     const LivePose* live) {
     if (entity == entt::null || !registry.valid(entity)) return std::nullopt;
     const auto* attachments = registry.storage<BoneAttachComponent>();
     if (attachments == nullptr || attachments->empty()) return std::nullopt;   // the common world: one look and done
     std::vector<entt::entity> path;
     bool cycle = false;
-    return socketedWorld(registry, library, entity, Activation::Any(registry), path, cycle);
+    return socketedWorld(registry, library, entity, Activation::Any(registry), path, cycle, live);
 }
 
 void SocketSystem::Restore(entt::registry& registry) {

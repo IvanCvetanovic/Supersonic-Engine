@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "core/AnimationGraphSystem.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
@@ -27,6 +28,8 @@
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/InverseKinematics.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/RandomService.hpp"
@@ -383,6 +386,12 @@ using Records = std::vector<std::pair<entt::entity, T>>;
 
 } // namespace
 
+// A root motion's running numbers (HP6).
+struct RootMotionRun {
+    float fall{0.0f};
+    glm::vec3 givenVelocity{0.0f};
+};
+
 struct Block {
     std::vector<entt::entity> packed;
     std::uint32_t alive{0};
@@ -396,6 +405,7 @@ struct Block {
     Records<Recoil> recoils;
     Records<SimAnimator> simAnimators;
     Records<NavAgentComponent::State> agents;
+    Records<std::vector<AnimationGraphLayerState>> animationGraphs;
     Records<Rig> rigs;
     Records<CameraRigState> rigs3d;
     Records<Lens> riggedCameras;
@@ -405,6 +415,7 @@ struct Block {
     Records<InterpolatedCameraComponent> cameras;
     Records<TweenComponent> tweens;
     Records<SceneId> members;
+    Records<RootMotionRun> rootMotions;
 
     std::uint64_t tick{0};
     std::uint64_t heldTicks{0};
@@ -492,6 +503,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),
         SS_STORAGE(AnimatorComponent, "Animator", Carry::Scene, ""),
+        SS_STORAGE(AnimationGraphComponent, "AnimationGraph", Carry::Scene, ""),
         SS_STORAGE(SimAnimatorComponent, "SimAnimator", Carry::Block, ""),
         SS_STORAGE(NavAgentComponent, "NavAgent", Carry::Scene, ""),
         SS_STORAGE(BoneAttachComponent, "BoneAttach", Carry::Scene, ""),
@@ -524,6 +536,9 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(PathFollowerComponent, "PathFollower", Carry::Scene, ""),
         SS_STORAGE(CameraRig3DComponent, "CameraRig3D", Carry::Scene, ""),
         SS_STORAGE(RiggedCameraComponent, "RiggedCamera", Carry::Block, ""),
+        SS_STORAGE(RootMotionComponent, "RootMotion", Carry::Scene, ""),
+        SS_STORAGE(IKComponent, "IK", Carry::Scene, ""),
+        SS_STORAGE(FootIKComponent, "FootIK", Carry::Scene, ""),
     };
     return rules;
 }
@@ -761,6 +776,20 @@ void writeComponents(const entt::registry& registry, Out& out) {
         out.end();
     }
 
+    // Written only when there is a root motion (HP6): the fall's speed, which a scene file does not hold.
+    if (const auto view = registry.view<const RootMotionComponent>(); view.size() != 0) {
+        out.begin("RootMotions");
+        for (auto [e, motion] : view.each()) {
+            out.where = "a root motion";
+            out.open();
+            out.entity(e);
+            out.f(motion.verticalSpeed);
+            out.v3(motion.givenVelocity);
+            out.close();
+        }
+        out.end();
+    }
+
     // Written only when there is a simulated animator (HP5), as the projectiles are, and read as optional.
     if (const auto view = registry.view<const SimAnimatorComponent>(); view.size() != 0) {
         out.begin("SimAnimators");
@@ -915,6 +944,37 @@ void writeComponents(const entt::registry& registry, Out& out) {
         out.w.EndArray();
     }
     out.end();
+
+    // HP13: where the layers of the graphs on the tick are (the graph and its parameters are the scene codec's).
+    {
+        std::vector<entt::entity> driven;
+        for (auto [e, graph, animator] : registry.view<const AnimationGraphComponent, const AnimatorComponent>().each()) {
+            if (animator.simulated && !graph.layers.empty()) driven.push_back(e);
+        }
+        if (!driven.empty()) {
+            out.begin("AnimationGraphs");
+            for (const entt::entity e : driven) {
+                out.where = "an animation graph";
+                out.w.BeginArray();
+                out.entity(e);
+                out.w.BeginArray();
+                for (const AnimationGraphLayerState& layer : registry.get<AnimationGraphComponent>(e).layers) {
+                    out.open();
+                    out.text(layer.state);
+                    out.text(layer.from);
+                    out.d(layer.phase);
+                    out.d(layer.fromPhase);
+                    out.d(layer.elapsed);
+                    out.d(layer.duration);
+                    out.d(layer.entered);
+                    out.close();
+                }
+                out.w.EndArray();
+                out.w.EndArray();
+            }
+            out.end();
+        }
+    }
 
     out.begin("Joints");
     for (auto [e, joint] : registry.view<const JointComponent>().each()) {
@@ -1362,6 +1422,13 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      r.quietTicks = in.u32();
                      out.recoils.emplace_back(e, r);
                  })) &&
+           (!block.Has("RootMotions") || each("RootMotions",
+                                              [&](In& in, entt::entity e) {
+                                                  RootMotionRun run;
+                                                  run.fall = in.f();
+                                                  run.givenVelocity = in.v3();
+                                                  out.rootMotions.emplace_back(e, run);
+                                              })) &&
            (!block.Has("SimAnimators") ||
             each("SimAnimators",
                  [&](In& in, entt::entity e) {
@@ -1478,6 +1545,27 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                     }
                     out.scripts.emplace_back(e, std::move(s));
                 }) &&
+           (!block.Has("AnimationGraphs") ||
+            each("AnimationGraphs",
+                 [&](In& in, entt::entity e) {
+                     std::vector<AnimationGraphLayerState> layers;
+                     if (const Json::Array* list = in.list()) {
+                         for (const Json::Value& item : *list) {
+                             In fields{item.IsArray() ? &item.AsArray() : nullptr, 0, in.why, "a layer of an animation graph"};
+                             AnimationGraphLayerState layer;
+                             layer.state = fields.text();
+                             layer.from = fields.text();
+                             layer.phase = fields.d();
+                             layer.fromPhase = fields.d();
+                             layer.elapsed = fields.d();
+                             layer.duration = fields.d();
+                             layer.entered = fields.d();
+                             fields.done();
+                             layers.push_back(std::move(layer));
+                         }
+                     }
+                     out.animationGraphs.emplace_back(e, std::move(layers));
+                 })) &&
            each("Joints",
                 [&](In& in, entt::entity e) {
                     Joint j;
@@ -1876,10 +1964,22 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             recoil->quietTicks = r.quietTicks;
         }
     }
+    for (const auto& [e, run] : block.rootMotions) {
+        if (auto* motion = registry.try_get<RootMotionComponent>(e)) {
+            motion->verticalSpeed = run.fall;
+            motion->givenVelocity = run.givenVelocity;
+        }
+    }
     // After the recoil, which is part of where an aimed camera looks (PlayerAimSystem::RestoreCamera).
     for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);
     for (const auto& [e, state] : block.agents) {
         if (auto* agent = registry.try_get<NavAgentComponent>(e)) agent->state = state;
+    }
+    for (const auto& [e, layers] : block.animationGraphs) {
+        if (auto* graph = registry.try_get<AnimationGraphComponent>(e)) {
+            graph->layers = layers;
+            graph->previous = layers;
+        }
     }
     for (const auto& [e, s] : block.simAnimators) {
         registry.emplace_or_replace<SimAnimatorComponent>(e, s.clock);

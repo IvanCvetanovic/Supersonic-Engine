@@ -821,3 +821,15 @@ set_tests_properties(test_textlayout PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_
 add_engine_test(test_textshaping)
 target_link_libraries(test_textshaping PRIVATE ${CMAKE_DL_LIBS})
 set_tests_properties(test_textshaping PROPERTIES SKIP_RETURN_CODE 77)
+
+# HP13: animation graphs. The asset and its errors, blend weights, masked and additive layers, the state machine, frame and tick graphs.
+add_engine_test(test_animgraph)
+# Its tick cases load assets/models/bender.gltf.
+set_tests_properties(test_animgraph PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# HP6: root motion (the tick) and inverse kinematics (the picture).
+add_engine_test(test_rootmotion)
+# Its headless case loads assets/models/bender.gltf.
+set_tests_properties(test_rootmotion PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+add_engine_test(test_ik)
+set_tests_properties(test_ik PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

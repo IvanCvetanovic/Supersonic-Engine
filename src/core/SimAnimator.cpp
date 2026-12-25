@@ -1,11 +1,13 @@
 #include "core/SimAnimator.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimCounts.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -105,6 +107,30 @@ void noteEvents(entt::registry& registry, entt::entity entity, const AnimationCl
     }
 }
 
+// The graph of an entity whose animator a graph drives (HP13), or null.
+AnimationGraphComponent* drivenByGraph(entt::registry& registry, entt::entity entity) {
+    AnimationGraphComponent* driven = registry.try_get<AnimationGraphComponent>(entity);
+    return driven != nullptr && !driven->graphPath.empty() ? driven : nullptr;
+}
+
+// One tick of a graph: its state machine, and its events kept for the frame as a clip's are.
+void tickGraph(entt::registry& registry, AnimationLibrary& library, entt::entity entity, AnimatorComponent& animator, const std::string& rig,
+               AnimationGraphComponent& driven, float tickSeconds, SimCounts* counts, std::vector<AnimationGraphEvent>& events) {
+    animator.finished = false;
+    if (!animator.playing) return;
+    const std::uint32_t skeleton = library.Acquire(rig);
+    const std::vector<AnimationClip>* clips = library.GetClips(skeleton);
+    const AnimationGraph* graph = AnimationGraphLibrary::For(registry).Acquire(driven.graphPath);
+    if (clips == nullptr || graph == nullptr) return;
+    events.clear();
+    AnimationGraphSystem::Step(*graph, *clips, driven, static_cast<double>(animator.speed), static_cast<double>(tickSeconds), &events);
+    if (counts != nullptr) ++counts->animatorsAdvanced;
+    if (events.empty()) return;
+    SimAnimationEvents* list = registry.ctx().find<SimAnimationEvents>();
+    if (list == nullptr) list = &registry.ctx().emplace<SimAnimationEvents>();
+    for (const AnimationGraphEvent& event : events) note(*list, AnimationGraphSystem::ToAnimationEvent(entity, event));
+}
+
 void anchor(SimAnimatorComponent& state, const AnimatorComponent& animator, float tickSeconds) {
     state.ticks = 0;
     state.anchorTime = animator.time;
@@ -118,6 +144,11 @@ void anchor(SimAnimatorComponent& state, const AnimatorComponent& animator, floa
 } // namespace
 
 void SimAnimationSystem::Hold(entt::registry& registry) {
+    if (const auto* graphs = std::as_const(registry).storage<AnimationGraphComponent>(); graphs != nullptr && !graphs->empty()) {
+        for (auto [entity, driven, animator] : registry.view<AnimationGraphComponent, AnimatorComponent>().each()) {
+            if (animator.simulated) driven.previous = driven.layers;
+        }
+    }
     const auto* states = std::as_const(registry).storage<SimAnimatorComponent>();
     if (states == nullptr || states->empty()) return;
     for (auto [entity, state] : registry.view<SimAnimatorComponent>().each()) state.stepSeconds = 0.0f;
@@ -135,9 +166,18 @@ void SimAnimationSystem::Tick(entt::registry& registry, float tickSeconds) {
     const bool anyInactive = Activation::Any(registry);
     SimCounts* const counts = registry.ctx().find<SimCounts>();
     std::vector<std::uint32_t> crossings;
+    std::vector<AnimationGraphEvent> graphEvents;
 
     for (auto [entity, animator, mesh] : registry.view<AnimatorComponent, MeshComponent>().each()) {
         if (!animator.simulated) continue;
+        if (AnimationGraphComponent* driven = drivenByGraph(registry, entity)) {
+            // A graph (HP13) in place of the clip: no clock of the clip's is kept, and until it moves there is nothing to draw between.
+            registry.remove<SimAnimatorComponent>(entity);
+            driven->previous = driven->layers;
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            tickGraph(registry, *library, entity, animator, mesh.filePath, *driven, tickSeconds, counts, graphEvents);
+            continue;
+        }
         SimAnimatorComponent* state = registry.try_get<SimAnimatorComponent>(entity);
         // Until this tick moves its clocks there is nothing to draw between.
         if (state != nullptr) state->stepSeconds = 0.0f;
@@ -205,6 +245,26 @@ void SimAnimationSystem::Tick(entt::registry& registry, float tickSeconds) {
     }
 }
 
+SimAnimationSystem::TickSpan SimAnimationSystem::LastSpan(const SimAnimatorComponent& state, float duration, float outgoingDuration,
+                                                        bool loop) {
+    TickSpan span;
+    if (state.ticks == 0) return span;
+    // The very sums Tick makes, so that what root motion moves over is what the clock moved over.
+    const double dt = static_cast<double>(state.anchorDelta);
+    const double speed = static_cast<double>(state.anchorSpeed);
+    const double before = static_cast<double>(state.ticks - 1) * dt * speed;
+    const double after = static_cast<double>(state.ticks) * dt * speed;
+    if (duration > 0.0f) {
+        span.from = heldAt(static_cast<double>(state.anchorTime) + before, duration, loop);
+        span.to = heldAt(static_cast<double>(state.anchorTime) + after, duration, loop);
+    }
+    if (outgoingDuration > 0.0f) {
+        span.outgoingFrom = heldAt(static_cast<double>(state.anchorFromTime) + before, outgoingDuration, loop);
+        span.outgoingTo = heldAt(static_cast<double>(state.anchorFromTime) + after, outgoingDuration, loop);
+    }
+    return span;
+}
+
 SimAnimationSystem::RenderClock SimAnimationSystem::RenderAt(const AnimatorComponent& animator, const SimAnimatorComponent* state,
                                                             float duration, float fromDuration, float alpha) {
     RenderClock now{animator.time, animator.blendFromTime, animator.blendRemaining};
@@ -250,15 +310,27 @@ std::size_t SimAnimationSystem::JointModelMatrices(entt::registry& registry, ent
 
     // The clip the last tick played; one not ticked yet is at its own clock.
     const bool ticked = registry.all_of<SimAnimatorComponent>(entity);
-    const AnimationClip* clip = library->FindClip(id, ticked ? animator->activeClip : animator->clipName);
+    AnimationGraphComponent* driven = drivenByGraph(registry, entity);
+    const AnimationClip* clip = driven != nullptr ? nullptr : library->FindClip(id, ticked ? animator->activeClip : animator->clipName);
     std::vector<JointPose> pose;
-    if (clip != nullptr) {
+    bool posed = clip != nullptr;
+    if (driven != nullptr) {
+        // A graph's pose where its layers are (HP13); one that cannot be read leaves the bind pose, as the picture does.
+        const AnimationGraph* graph = AnimationGraphLibrary::For(registry).Acquire(driven->graphPath);
+        const std::vector<AnimationClip>* clips = library->GetClips(id);
+        if (graph != nullptr && clips != nullptr) {
+            AnimationGraphSystem::Pose(*graph, *skeleton, *clips, *driven, driven->layers, pose, &needed);
+            posed = true;
+        }
+    } else if (clip != nullptr) {
         AnimationSystem::SamplePoseDet(*skeleton, *clip, animator->time, pose, &needed);
+        RootMotionSystem::PoseInPlace(registry, *library, entity, id, *clip, animator->time, pose);
         if (animator->blendRemaining > 0.0f && animator->blendTotal > 0.0f) {
             if (const AnimationClip* previous = library->FindClip(id, animator->blendFromClip)) {
                 std::vector<JointPose> from;
                 std::vector<JointPose> blended;
                 AnimationSystem::SamplePoseDet(*skeleton, *previous, animator->blendFromTime, from, &needed);
+                RootMotionSystem::PoseInPlace(registry, *library, entity, id, *previous, animator->blendFromTime, from);
                 AnimationSystem::BlendPosesDet(from, pose, 1.0f - (animator->blendRemaining / animator->blendTotal), blended);
                 pose.swap(blended);
             }
@@ -270,7 +342,7 @@ std::size_t SimAnimationSystem::JointModelMatrices(entt::registry& registry, ent
     for (std::size_t i = 0; i < jointCount; ++i) {
         if (needed[i] == 0) continue;
         const Joint& joint = skeleton->joints[i];
-        if (clip == nullptr) {
+        if (!posed) {
             globals[i] = glm::inverse(joint.inverseBind);   // the bind pose, as an identity palette shows it
             continue;
         }

@@ -49,6 +49,7 @@ public:
         SupersonicScriptCamera camera;   // 14.14
         SupersonicScriptEffects effects;   // 14.15
         SupersonicScriptGlobals globals;   // 14.16
+        SupersonicScriptAnimationGraph animGraph;   // 14.18
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity

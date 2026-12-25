@@ -45,6 +45,8 @@ public:
     virtual bool InvalidateHeightmap(const std::string& path) { (void)path; return false; }
     // The mesh collider cache (HP11): the triangles built from a model file, built again by the next step that asks.
     virtual bool InvalidateMeshCollider(const std::string& path) { (void)path; return false; }
+    // The animation graph library (HP13): a graph is parsed again, and one that no longer parses keeps what it had.
+    virtual bool ReloadAnimationGraph(const std::string& path) { (void)path; return false; }
     // The prefab serializer's parse cache, whole.
     virtual void ClearPrefabCache() {}
 };

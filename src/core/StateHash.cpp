@@ -9,6 +9,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/MeshColliderCache.hpp"
 #include "core/PersistOnLoad.hpp"
@@ -17,6 +18,7 @@
 #include "core/NavAgentSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SplineComponents.hpp"
@@ -25,6 +27,7 @@
 #include "core/TweenComponent.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -126,6 +129,8 @@ constexpr uint64_t kPathFollowerDomain = 0x5041544846574c52ull; // "PATHFWLR": a
 constexpr uint64_t kCameraRig3DDomain = 0x43414d5249473344ull;  // "CAMRIG3D": a 3D camera rig's state (HU18)
 constexpr uint64_t kRiggedCameraDomain = 0x5249474745444341ull; // "RIGGEDCA": a camera a rig has driven (HU18)
 constexpr uint64_t kNavAgentDomain = 0x4e41564147454e54ull;      // "NAVAGENT": a movement agent's running state (HS5)
+constexpr uint64_t kAnimationGraphDomain = 0x414e494d47524146ull; // "ANIMGRAF": the animation graph of an animator on the tick (HP13)
+constexpr uint64_t kRootMotionDomain = 0x524f4f544d4f544eull;     // "ROOTMOTN": a body moved by its clip's root motion (HP6)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -476,6 +481,12 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     // HP5: and the same, for a world with no animator at all.
     const auto* animatorStorage = registry.storage<AnimatorComponent>();
     const bool anyAnimator = animatorStorage != nullptr && !animatorStorage->empty();
+    // HP13: and for a world with no animation graph.
+    const auto* graphStorage = registry.storage<AnimationGraphComponent>();
+    const bool anyGraph = graphStorage != nullptr && !graphStorage->empty();
+    // HP6: and for a world that moves nothing by a clip's root.
+    const auto* rootMotionStorage = registry.storage<RootMotionComponent>();
+    const bool anyRootMotion = rootMotionStorage != nullptr && !rootMotionStorage->empty();
 
     // Each component's storage, looked up ONCE: try_get on the registry looks it up by type on every call, which this walk would do a dozen
     // times for every entity.
@@ -497,6 +508,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<AnimatorComponent> animators{registry};
     const Column<SimAnimatorComponent> simAnimators{registry};
     const Column<NavAgentComponent> agents{registry};
+    const Column<AnimationGraphComponent> graphs{registry};
+    const Column<RootMotionComponent> rootMotions{registry};
     const Column<MeshComponent> meshes{registry};
     const Column<PathFollowerComponent> followers{registry};
     const Column<CameraRig3DComponent> cameraRigs{registry};
@@ -967,6 +980,57 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             chain.vec2("NavAgent.windowStart", s.windowStart);
             chain.f32("NavAgent.windowRemaining", s.windowRemaining);
             chain.u32("NavAgent.repaths", s.repaths);
+        }
+
+        // ITS ANIMATION GRAPH (AnimationGraphComponent, core/AnimationGraphSystem.hpp, HP13), folded only for an animator on the tick that has
+        // one: the graph by its content, the parameters that were set, and where each layer is. The states between two ticks are the
+        // picture's and are not folded; on the frame clock a graph is presentation.
+        if (anyGraph) {
+            const auto* driven = graphs.of(entity);
+            const auto* animator = driven != nullptr && anyAnimator ? animators.of(entity) : nullptr;
+            if (animator != nullptr && animator->simulated) {
+                chain.marker("AnimationGraph", kAnimationGraphDomain);
+                const auto text = [&](const char* field, const std::string& value) {
+                    chain.u64([&] { return std::string(field) + "Bytes"; }, value.size());
+                    chain.put(field, FieldType::Text, value.data(), value.size());
+                };
+                const auto number = [&](const char* field, double value) { chain.u64(field, std::bit_cast<uint64_t>(value)); };
+                chain.u64("AnimationGraph.digest", AnimationGraphLibrary::ContentDigest(registry, driven->graphPath));
+                chain.u64("AnimationGraph.parameters", driven->parameters.size());
+                for (const auto& [name, value] : driven->parameters) {
+                    text("AnimationGraph.parameter", name);
+                    number("AnimationGraph.value", value);
+                }
+                chain.u64("AnimationGraph.layers", driven->layers.size());
+                for (const AnimationGraphLayerState& layer : driven->layers) {
+                    text("AnimationGraph.state", layer.state);
+                    text("AnimationGraph.from", layer.from);
+                    number("AnimationGraph.phase", layer.phase);
+                    number("AnimationGraph.fromPhase", layer.fromPhase);
+                    number("AnimationGraph.elapsed", layer.elapsed);
+                    number("AnimationGraph.duration", layer.duration);
+                    // Folded only when a fade entered its state part way through, so that the others hash as before.
+                    if (layer.entered != 0.0) number("AnimationGraph.entered", layer.entered);
+                }
+            }
+        }
+
+        // A BODY MOVED BY ITS CLIP'S ROOT (RootMotionComponent, core/RootMotion.hpp, HP6): what the next tick reads, the settings and the fall.
+        // The motion a tick made is not: it is derived from the animator and the rig, which are folded above.
+        if (anyRootMotion) {
+            if (const auto* motion = rootMotions.of(entity)) {
+                chain.marker("RootMotion", kRootMotionDomain);
+                chain.u64([] { return std::string("RootMotion.jointBytes"); }, motion->joint.size());
+                chain.put("RootMotion.joint", FieldType::Text, motion->joint.data(), motion->joint.size());
+                chain.u64("RootMotion.body", motion->body.id);
+                chain.u8("RootMotion.turn", motion->turn ? 1u : 0u);
+                chain.u8("RootMotion.vertical", motion->vertical ? 1u : 0u);
+                chain.u8("RootMotion.apply", motion->apply ? 1u : 0u);
+                chain.u8("RootMotion.useGravity", motion->useGravity ? 1u : 0u);
+                chain.f32("RootMotion.verticalSpeed", motion->verticalSpeed);
+                // The velocity it has yet to take back, folded only when there is one, so that a body it never carried hashes as before.
+                if (motion->givenVelocity != glm::vec3(0.0f)) chain.vec3("RootMotion.givenVelocity", motion->givenVelocity);
+            }
         }
 
         // Addition, so the order entities are visited in cannot change the

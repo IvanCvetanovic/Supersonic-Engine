@@ -92,6 +92,96 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Inverse kinematics on the drawn pose: `IKComponent` and `FootIKComponent` (HP6)    the commit that carries this entry, 25 December 2026
+Level:      Additive (opt-in; the picture only)
+Changed:    Two components, `IK` and `FootIK` in a scene file (core/InverseKinematics.hpp). `IK` is up to 8 chains: a two-bone limb whose end reaches an entity or a world point (with an optional pole), or one joint that looks or aims at it, clamped. `FootIK` casts a ray down from each foot, lowers the hips by the lowest and solves each leg, so feet stand on steps and slopes (the character's own colliders and surfaces steeper than 60 degrees are passed over). A knee bends as the pose has it, and forwards for a leg a hair past straight; `Pole` says otherwise. They run in the frame path's pose evaluation, after the joint overrides; the tick's joint queries, a headless host and the state hash never see them. Sockets follow the drawn pose, and a chain's target (and an entity with chains) that rides a socket is read where the picture has it: a socket on the character being solved from the pose as it is being solved, one on another character from its last drawn pose. The Inspector has sections for `RootMotion`, `IK` and `FootIK` and Add Component entries for them.
+Affects:    Nothing without the components.
+To do:      Nothing. To use them, add the components to an animated entity.
+Fallout:    none.
+Migrator:   none.
+Switch:     do not add the components.
+Verified:   `test_ik`, `test_skeletal`, `test_simanimation`, `test_animgraph`, `test_sceneload`, `test_checkpoint`, `test_assetwatcher`; no game suite run.
+
+### A simulated animator can move its body by the clip's root: `RootMotionComponent` (HP6)    the commit that carries this entry, 25 December 2026
+Level:      Additive (opt-in; nothing changes without the component)
+Changed:    A new component, `RootMotion` in a scene file (core/RootMotion.hpp). On an entity with a simulated animator playing a clip, the tick takes what the clip's root joint (`Joint`, or the first joint with no parent) does on the ground (and in height with `Vertical`, and in heading about the world's up unless `Turn` is false; the heading is held while the root is tipped more than 60 degrees, so a roll is no turn), moves the body by it (`Body`, else the hierarchy parent, else the entity) and draws the pose in place. A character controller body is moved by `CharacterController::Move` with built-in gravity (`UseGravity`), so walls, slopes and ledges hold; a kinematic body by `MoveKinematic` (under a parent, through the parent's own matrix); a body with neither by its transform; a dynamic body is left alone with a warning. `Apply` false only answers the motion (`motion`, `turned`). The fall's speed is in the state hash, a Runtime checkpoint and a scene load keeps the pair together. A kinematic body's velocity, which carries what stands on it, is taken back when root motion moves the body no further, unless somebody else has written one since. A graph-driven animator and one on the frame clock are left alone (one warning): a character body of theirs gets no gravity and no move from root motion.
+Affects:    Nothing without the component: no hash, file, picture or checkpoint moves. A game that adds it gets `"RootMotions"` in a Runtime save.
+To do:      Nothing. To use it, add the component to the animated entity; the game still writes `verticalSpeed` to jump.
+Fallout:    none.
+Migrator:   none.
+Switch:     do not add the component.
+Verified:   `test_rootmotion`, `test_simanimation`, `test_animgraph`, `test_character`, `test_checkpoint`, `test_assetwatcher`, `test_simdriver`, `test_hitboxes`; no game suite run.
+
+### The Inspector lists an entity's animation graph (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Additive (the editor only)
+Changed:    An "Animation Graph" section (path, parameters, layers, states and transitions as lists, faults in red), "Animation Graph" in Add Component, and a line in the Animator section when a graph poses it. There is no node editor.
+Affects:    Nothing a run computes or draws.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_animgraph`, `test_skeletal`, `test_heightmap`, `test_feedback`; no game suite run.
+
+### Script ABI 14.18: a script drives an animation graph (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Additive (one new block after the context's last pointer, `animGraph`); a plugin rebuilt against it is refused by an older engine
+Changed:    `SupersonicScriptAnimationGraph` with `setParameter`, `setTrigger`, `getParameter` and `isInState`. The context grows from 208 to 216 bytes (64-bit); HU4's 14.17 slots are on the ui block and did not move it. Writes act on a graph on either clock; reads answer only for a simulated animator. A save slot's default `EngineVersion` reads `14.18`.
+Affects:    No plugin built against 14.17 or earlier. A game that compares a slot's `EngineVersion` text (it is information only).
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     a plugin that calls the block.
+Verified:   `test_scriptabi`, `test_scripts`; no game suite run.
+
+### Animation graphs run on the tick for a simulated animator (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a `simulated` animator with an `AnimationGraphComponent`); state hash and Runtime checkpoint (new terms, only for those)
+Changed:    Such a graph is stepped in the tick's `sprites` step, drawn between the last two ticks, posed for `SimAnimationSystem::JointModelMatrices` (hitboxes) with the deterministic sampler, and folded into the state hash (graph content, parameters, layer states). A Runtime checkpoint carries the layer states in an optional `AnimationGraphs` list; a Gameplay slot starts the graph over. No `SimAnimatorComponent` is kept for it.
+Affects:    Nothing that has no graph: its hash, checkpoint and picture are what they were.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     `AnimatorComponent::simulated` with the component.
+Verified:   `test_animgraph` (replay with two controls, a Runtime slot mid-fade with a Gameplay control), `test_simanimation`, `test_checkpoint`, `test_determinism`, `test_savegame`, `test_replay`, `test_statebreakdown`, `test_hitboxes`; no game suite run.
+
+### An animator can be driven by an animation graph on the frame clock (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for an entity with the new component); File format (a new scene member, "AnimationGraph")
+Changed:    An entity with an `AnimatorComponent` and an `AnimationGraphComponent` with a path is posed by the graph: its state machine, blend spaces and layers, in place of the animator's clip (an `ExitTime` the state went past while it was fading in is taken when the fade ends; a blend mixes rotations on the heaviest sample's side; a `Bool` parameter in a scene may be `true` or `false`; `speed` and `playing` still apply; `clipName`, `time` and the clip cross-fade are not touched). The frame's skeletal event list carries the keys and finishes of each layer's heaviest clip and a new `AnimationEvent::GraphState` (name = the state, `frame` = the layer). Scenes, prefabs and editor snapshots write `"AnimationGraph": { "Asset": ..., "Parameters": {...} }` for such an entity. A graph that cannot be read leaves bind pose and one warning.
+Affects:    A game that switches over `AnimationEvent::kind` without a `default` (a new value, only listed for a graph); nothing else: an animator without the component draws as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     add the component.
+Verified:   `test_animgraph`, `test_checkpoint`, `test_skeletal`, `test_blending`, `test_simanimation`, `test_assetwatcher`; no game suite run.
+
+### Animation graphs: the pose, and a graph's path is a watched file (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Compile (source-compatible API additions; `AssetKind::AnimationGraph` at the end of the enum)
+Changed:    `AnimationGraphSystem::Pose` mixes a graph's blend spaces and layers into a pose (`BlendWeights1D`/`2D` are its weights), `Step` runs its state machine and `Between` gives the states between two steps; `AnimationGraphComponent` is defined (nothing drives or saves it yet). Its `graphPath` is a row of `AssetRefs::Table`, so a graph file is watched, renamed with the asset and packaged, and `AssetReload::Targets::ReloadAnimationGraph` reads it again when it changes.
+Affects:    A game with its own `switch` over `AssetKind` without a `default` (a new enumerator); none is known to.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_animgraph`, `test_assetwatcher`; no game suite run.
+
+### Animation graphs: the `.animgraph` asset (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Compile (source-compatible API additions); Build (a new suite)
+Changed:    A new JSON asset, an animation graph (`core/AnimationGraph.hpp`): parameters, layers of states and conditional transitions, 1D and 2D blend spaces and joint masks, read with faults named by line. `AnimationGraphLibrary` keeps one per path in the registry's context. Nothing reads a graph yet but its suite.
+Affects:    No game.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_animgraph`; no game suite run.
+
+### A JSON value knows where it was read from (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Compile (source-compatible API additions; `Json::Type` is now `: std::uint8_t`)
+Changed:    `Json::Value::Offset()`, the byte of the parsed text a value begins at (0 for one built in code), `Json::LineOfOffset`, and `Parser::ErrorWhy()` / `ErrorOffset()`, the parse error without its " at offset N" and that N. `Json::Type` is one byte, so a `Value` is no bigger.
+Affects:    No game: only code that forward-declares `Supersonic::Json::Type` would have to say `: std::uint8_t`, and none is known to.
+To do:      Nothing.
+Fallout:    none. No file format, message or pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_json` (572 checks) and `test_animgraph`; no game suite run.
+
 ### The HUD can read right to left: mirrored canvas, `--ui-direction` and the manifest's `UIDirection` (HU5)    the commits that carry this entry, 25 December 2026
 Level:      Data (a new optional `game.manifest` key `"UIDirection"`: `"ltr"`, `"rtl"` or `"language"`, written only when set), Compile (additive: `UICanvas::UIDirectionSettings`, `FlowOf`, `Mirrored`, `StackedLayout::mirrored`, `GameManifest::uiDirection`, `LaunchOptions::uiDirection`, `Locale::IsRightToLeft`)
 Changed:    A game may publish `UICanvas::UIDirectionSettings` in the registry context, or name the direction in its manifest or with `--ui-direction` (the flag wins; a packaged game keeps the project manifest's key). `RightToLeft`, or `FollowLanguage` with an Arabic, Hebrew, Persian or Urdu language, mirrors the screen-space HUD about the game rectangle's vertical middle for drawing and for clicks alike: anchors, offsets, stacks, panel fill, toggle box and caption, horizontal slider ends, screen-space shapes, and the meaning of left and right in focus navigation. World-space labels and shapes, pictures and typed field text are not mirrored. `PlayMode::Stop` puts the setting back as it found it.

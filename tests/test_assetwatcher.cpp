@@ -15,6 +15,7 @@
 
 #include "TestHarness.hpp"
 #include "core/AssetDatabase.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/AssetRefs.hpp"
 #include "core/AssetReload.hpp"
 #include "core/AssetRepointer.hpp"
@@ -1291,6 +1292,7 @@ entt::entity fillEveryField(entt::registry& registry) {
     slider.fillImage = "p/UISliderComponent.fillImage";
     slider.handleImage = "p/UISliderComponent.handleImage";
     registry.ctx().emplace<EnvironmentSettings>().hdriPath = "p/EnvironmentSettings.hdriPath";
+    registry.emplace<AnimationGraphComponent>(e).graphPath = "p/AnimationGraphComponent.graphPath";
     SoundCueLibrary::For(registry).Insert("p/AudioSourceComponent.cue", R"({"Version": 1, "Clips": ["p/clip_a.wav", "p/clip_b.wav"]})");
     return e;
 }
@@ -1330,6 +1332,9 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/SplineComponents.hpp",  // HU8: no path either
         "src/core/CameraRig3D.hpp",       // HU18: no path either
         "src/core/NavAgentSystem.hpp",    // HS5: a movement agent's numbers and orders, no path
+        "src/core/AnimationGraphSystem.hpp",  // HP13: a graph's path
+        "src/core/RootMotion.hpp",            // HP6: a joint name and an entity, no path
+        "src/core/InverseKinematics.hpp",     // HP6: joint names and entities, no path
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
@@ -1398,7 +1403,7 @@ static void testTheTableAndTheHeadersAgree() {
 
     // What the exemptions say is exempt, so the list does not grow without a reason.
     for (const AssetRefs::AssetRefExemption& exemption : AssetRefs::Exemptions()) CHECK_MSG(std::string(exemption.reason).size() > 10, std::string(exemption.declaredField) + " has a reason");
-    CHECK_EQ(AssetRefs::Table().size(), size_t{35});
+    CHECK_EQ(AssetRefs::Table().size(), size_t{36});
     CHECK_EQ(AssetRefs::Exemptions().size(), size_t{5});
 }
 
@@ -1611,18 +1616,18 @@ static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
     }
     size_t total = 0;
     for (const auto& [key, n] : counts) total += n;
-    CHECK_MSG(total == visits && visits == 36, "no visit beyond the table's rows: " + std::to_string(total));
+    CHECK_MSG(total == visits && visits == 37, "no visit beyond the table's rows: " + std::to_string(total));
 
     // The default asks for neither the overlay (a Bulk tier) nor the cue's clips (another asset's contents).
     counts.clear();
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; });
-    CHECK_MSG(counts.size() == 33 && !counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the default leaves out the Bulk tier and the derived rows");
+    CHECK_MSG(counts.size() == 34 && !counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the default leaves out the Bulk tier and the derived rows");
     counts.clear();
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; }, {.bulk = true});
-    CHECK_MSG(counts.size() == 34 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "bulk adds the overlay and only it");
+    CHECK_MSG(counts.size() == 35 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "bulk adds the overlay and only it");
     counts.clear();
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { ++counts[std::string(ref.row.component) + "." + ref.row.field]; }, {.derived = true});
-    CHECK_MSG(counts.size() == 34 && !counts.count("MaterialComponent.overlayTexturePath") && counts.count("AudioSourceComponent.cue->clips"), "derived adds the clips and only them");
+    CHECK_MSG(counts.size() == 35 && !counts.count("MaterialComponent.overlayTexturePath") && counts.count("AudioSourceComponent.cue->clips"), "derived adds the clips and only them");
 
     // The rewriting visit: every row but the derived one, the overlay included, and it writes the FIELD (a reference, not a copy).
     counts.clear();
@@ -1631,7 +1636,7 @@ static void testEveryRowIsReachedOnceAndTheMutableVisitSkipsTheDerivedOne() {
         CHECK(!edit.row.derived);
         edit.path += "!";
     });
-    CHECK_MSG(counts.size() == 34 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the mutable visit reaches every row but the derived one");
+    CHECK_MSG(counts.size() == 35 && counts.count("MaterialComponent.overlayTexturePath") && !counts.count("AudioSourceComponent.cue->clips"), "the mutable visit reaches every row but the derived one");
     bool everyFieldWritten = true;
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { everyFieldWritten = everyFieldWritten && ref.path == expectedPath(ref.row) + "!"; }, {.bulk = true});
     CHECK_MSG(everyFieldWritten, "the mutable visit wrote each field it was handed");
@@ -1668,7 +1673,7 @@ static void testCollectNamesEveryFileWithItsKindAndColourSpace() {
     entt::registry registry;
     const entt::entity entity = fillEveryField(registry);
     const std::vector<CollectedAssetRef> all = AssetRefs::Collect(registry, {.bulk = true, .derived = true});
-    CHECK_EQ(all.size(), size_t{36});
+    CHECK_EQ(all.size(), size_t{37});
     const auto find = [&](const std::string& path) -> const CollectedAssetRef* {
         for (const CollectedAssetRef& ref : all) if (ref.path == path) return &ref;
         return nullptr;
@@ -1705,7 +1710,7 @@ static void testCollectNamesEveryFileWithItsKindAndColourSpace() {
     const CollectedAssetRef* mesh = find("p/MeshComponent.filePath");
     const CollectedAssetRef* env = find("p/EnvironmentSettings.hdriPath");
     CHECK_MSG(mesh && mesh->entity == entity && env && env->entity == entt::null, "a component's path names its entity, the context's none");
-    CHECK_EQ(AssetRefs::Collect(registry).size(), size_t{33});
+    CHECK_EQ(AssetRefs::Collect(registry).size(), size_t{34});
     CHECK(std::string(AssetKindName(AssetKind::Environment)) == "Environment" && std::string(AssetKindName(AssetKind::UIImage)) == "UIImage");
 }
 
@@ -1716,9 +1721,9 @@ static void testRepointReachesTheProbeTheGlossAndTheSkin() {
     // Every path of the scene moves, one move each. The repointer used to have its own list, with no probe HDRI in it.
     std::vector<AssetDatabase::Move> moves;
     AssetRefs::ForEach(registry, [&](const AssetRef& ref) { moves.push_back({"guid", ref.path, "q/" + ref.path.substr(2)}); }, {.bulk = true});
-    CHECK_EQ(moves.size(), size_t{34});
+    CHECK_EQ(moves.size(), size_t{35});
     const RepointResult result = RepointAssets(registry, nullptr, moves);
-    CHECK_EQ(result.componentFields, size_t{33});
+    CHECK_EQ(result.componentFields, size_t{34});
     CHECK_EQ(result.environmentFields, size_t{1});
     CHECK_EQ(result.materialFields, size_t{0});
 
@@ -1755,12 +1760,12 @@ static void testTheOverlayIsWatchedOnlyWhenAsked() {
         CHECK_MSG(paths.count("p/MaterialComponent.glossTexturePath") && paths.count("p/ReflectionProbeComponent.hdriPath") && paths.count("p/EnvironmentSettings.hdriPath"), "the gloss map and both HDRIs are watched");
         CHECK_MSG(paths.count("p/clip_a.wav") && paths.count("p/clip_b.wav") && paths.count("p/AudioSourceComponent.cue"), "a cue and its clips are watched");
         CHECK_MSG(!paths.count("p/MaterialComponent.overlayTexturePath"), "the overlay is not, by default");
-        CHECK_EQ(named, size_t{35});
-        CHECK_EQ(watched.size(), size_t{35});
+        CHECK_EQ(named, size_t{36});
+        CHECK_EQ(watched.size(), size_t{36});
     }
     {
         Rig rig;
-        CHECK_EQ(AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true}), size_t{36});
+        CHECK_EQ(AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true}), size_t{37});
         const std::vector<std::string> watched = rig.watcher.WatchedPaths();
         CHECK_MSG(std::find(watched.begin(), watched.end(), "p/MaterialComponent.overlayTexturePath") != watched.end(), "with the opt-in it is");
     }
@@ -1783,12 +1788,12 @@ static void testTheMetaIsWatchedInTheEditorOnly() {
                       !paths.count("p/EnvironmentSettings.hdriPath.meta") && !paths.count("p/clip_a.wav.meta"),
                   "a mesh, a sound, a material and an HDRI have none that is read");
         CHECK_MSG(!paths.count("p/MaterialComponent.overlayTexturePath.meta"), "and the overlay's is not, without the overlay");
-        CHECK_EQ(watched.size(), size_t{35 + 22});
+        CHECK_EQ(watched.size(), size_t{36 + 22});
     }
     {
         Rig rig;
         AssetRefs::WatchAll(registry, rig.watcher, {.bulk = true, .meta = true});
-        CHECK_EQ(rig.watcher.WatchedCount(), size_t{36 + 23});
+        CHECK_EQ(rig.watcher.WatchedCount(), size_t{37 + 23});
     }
     {
         Rig rig;
@@ -1803,7 +1808,7 @@ static void testTheMetaIsWatchedInTheEditorOnly() {
 
 namespace {
 
-// Ten owners in the engine (S25 added the heightmap cache, HP11 the mesh collider cache), and one fake that records which of them a path reached and in what order. Each owner answers true only for a path that is in
+// Eleven owners in the engine (S25 added the heightmap cache, HP11 the mesh collider cache, HP13 the graph library), and one fake that records which of them a path reached and in what order. Each owner answers true only for a path that is in
 // its own set, as a registry answers for what it holds, so what a call's answer does to the outcome is held too.
 class RecordingTargets : public AssetReload::Targets {
 public:
@@ -1821,6 +1826,7 @@ public:
     bool InvalidateHull(const std::string& path) override { return ask("hull", path); }
     bool InvalidateHeightmap(const std::string& path) override { return ask("heightmap", path); }
     bool InvalidateMeshCollider(const std::string& path) override { return ask("meshcollider", path); }
+    bool ReloadAnimationGraph(const std::string& path) override { return ask("animgraph", path); }
     void ClearPrefabCache() override { calls.push_back("prefabs"); }
 
     bool called(const std::string& call) const { return std::find(calls.begin(), calls.end(), call) != calls.end(); }
@@ -1845,7 +1851,7 @@ static void testAFileKindReachesTheRegistryThatOwnsIt() {
             "editor:assets/models/crate.gltf",       "texture:assets/models/crate.gltf", "mesh:file:assets/models/crate.gltf",
             "uiimage:assets/models/crate.gltf",      "environment:assets/models/crate.gltf", "material:assets/models/crate.gltf",
             "animation:assets/models/crate.gltf",    "audio:assets/models/crate.gltf",   "hull:assets/models/crate.gltf",
-            "heightmap:assets/models/crate.gltf", "meshcollider:assets/models/crate.gltf", "prefabs"};
+            "heightmap:assets/models/crate.gltf", "meshcollider:assets/models/crate.gltf", "animgraph:assets/models/crate.gltf", "prefabs"};
         CHECK_MSG(targets.calls == expected, "every owner is told, in the order the engine always told them, and the prefab cache last");
         CHECK_MSG(!outcome.reloaded, "nobody held it: nothing reloaded, so no 'changed on disk' line");
     }
@@ -1863,13 +1869,14 @@ static void testAFileKindReachesTheRegistryThatOwnsIt() {
         {"hull", "assets/models/b.obj", "assets/models/b.obj"},
         {"heightmap", "assets/terrain/a.png", "assets/terrain/a.png"},
         {"meshcollider", "assets/models/c.obj", "assets/models/c.obj"},
+        {"animgraph", "assets/animation/a.animgraph", "assets/animation/a.animgraph"},
     };
     for (const Kind& kind : kinds) {
         RecordingTargets targets;
         targets.held[kind.owner].insert(kind.key);
         const AssetReload::Outcome outcome = AssetReload::Dispatch(kind.path, targets);
         CHECK_MSG(outcome.reloaded, std::string("a path only the ") + kind.owner + " holds still reloads");
-        CHECK_MSG(targets.calls.size() == size_t{12}, std::string("and the owners after the ") + kind.owner + " are still told: an || would have stopped");
+        CHECK_MSG(targets.calls.size() == size_t{13}, std::string("and the owners after the ") + kind.owner + " are still told: an || would have stopped");
         CHECK_MSG(targets.called(std::string(kind.owner) + ":" + kind.key), std::string("the ") + kind.owner + " is asked with its own key");
     }
 
@@ -1881,7 +1888,7 @@ static void testAFileKindReachesTheRegistryThatOwnsIt() {
         targets.held["hull"].insert("assets/models/a.gltf");
         const AssetReload::Outcome outcome = AssetReload::Dispatch("assets/models/a.gltf", targets);
         CHECK(outcome.reloaded);
-        CHECK_MSG(targets.calls.size() == size_t{12} && targets.called("hull:assets/models/a.gltf") && targets.called("prefabs"),
+        CHECK_MSG(targets.calls.size() == size_t{13} && targets.called("hull:assets/models/a.gltf") && targets.called("prefabs"),
                   "a .gltf held by three owners is still sent to all of them and to the prefab cache");
     }
 
@@ -1923,7 +1930,7 @@ static void testAMetaFileReloadsOnlyItsTexture() {
     // The path that is only SHAPED like a sidecar goes through the whole list.
     RecordingTargets lookalike;
     AssetReload::Dispatch("assets/a.meta.png", lookalike);
-    CHECK_MSG(lookalike.calls.size() == size_t{12}, "a.meta.png is a picture");
+    CHECK_MSG(lookalike.calls.size() == size_t{13}, "a.meta.png is a picture");
 }
 
 static void testTheOpenSceneRule() {

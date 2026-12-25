@@ -37,6 +37,7 @@ struct AnimationEvent {
         SpriteFinished = 1,   // a non-looping flipbook stopped on its last cell this tick
         SkeletalKey = 2,      // an authored key of a clip was crossed
         SkeletalFinished = 3, // a non-looping clip reached its end
+        GraphState = 4,       // a layer of an animation graph entered a state (HP13): `name` is the state, `frame` the layer
     };
     entt::entity entity{entt::null};
     uint8_t kind{SpriteFrame};

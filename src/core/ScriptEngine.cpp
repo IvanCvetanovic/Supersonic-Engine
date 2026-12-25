@@ -29,6 +29,7 @@
 #include "core/DetMath.hpp"
 #include "core/ScriptCameraBlock.hpp"
 #include "core/ScriptEffectsBlock.hpp"
+#include "core/ScriptAnimationGraphBlock.hpp"
 #include "core/ScriptGlobalsBlock.hpp"
 #include "core/ScriptRegistry.hpp"
 
@@ -1847,6 +1848,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         ScriptCameraBlock::Make(registry),   // 14.14
         ScriptEffectsBlock::Make(registry),   // 14.15
         ScriptGlobalsBlock::Make(registry),   // 14.16
+        ScriptAnimationGraphBlock::Make(registry),   // 14.18
     };
 }
 
@@ -2044,6 +2046,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.camera = &blocks.camera;
         ctx.effects = &blocks.effects;
         ctx.globals = &blocks.globals;
+        ctx.animGraph = &blocks.animGraph;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {

@@ -54,6 +54,8 @@
 
 namespace Supersonic {
 
+struct JointPose;
+
 struct BoneAttachComponent {
     // The skinned entity whose joint this follows, by stable id (core/EntityIds.hpp). EMPTY (0) means the entity's hierarchy
     // parent, which is the form to use in a prefab: an id names an entity within one load of one scene.
@@ -118,7 +120,16 @@ public:
     // would write for it if the pose did not move. Nothing for an entity that rides none, or whose socket cannot be placed: the transform
     // pass's answer holds, as it does while the rig has no pose yet (the first frame after a load). The particle system asks, so an emitter
     // at a muzzle spawns at the muzzle, one made this frame included.
-    static std::optional<glm::mat4> SocketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity);
+    //
+    // `live`, when given, is one entity's pose as it is being worked on, before its palette is composed: a socket on that entity reads it
+    // instead of the palette of the frame before (inverse kinematics reaching for a prop the character being solved carries).
+    struct LivePose {
+        entt::entity entity{entt::null};
+        const Skeleton* skeleton{nullptr};
+        const std::vector<JointPose>* pose{nullptr};
+    };
+    static std::optional<glm::mat4> SocketedWorld(const entt::registry& registry, const AnimationLibrary& library, entt::entity entity,
+                                                  const LivePose* live = nullptr);
 
     // Puts back every world matrix the last Apply replaced, bit for bit. Call at the top of the next frame, before anything
     // reads a world matrix. Harmless when there is nothing to put back.
