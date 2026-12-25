@@ -86,3 +86,46 @@ See the As built section; each is in the local testing queue, Section 5.
 A final facing at the goal; a leash that slows the leader for stragglers; hollow boxes and V-shaped wedges as engine shapes (Custom does both); a
 built-in formation command; combat (who breaks, and when, is the game's); per-unit slots by role (ranged behind); formations of formations; scene or
 gameplay-save persistence; a script ABI block.
+
+## As built
+
+Branch `cloud/bk-commands`, on HS16's tip `b0e02bb`. No script ABI block was taken (14.18 stays free).
+
+| Commit | Step |
+|---|---|
+| `714b090` | this card |
+| `b19a6da` | `core/Formations`: the shapes and their slot tables; the new suite `test_formations` |
+| `16e7e83` | groups, members by stable id, slot assignment, the leader's place |
+| `448d00c` | the leader's movement, the members' following, blocked slots, `NavAgentSystem::Retarget` and `Walkable` |
+| `479e556` | `Break`, `Reform`, `Stop`, a unit ordered elsewhere leaving, a game's command through `OrderHandlers` |
+| `c40a92b` | `Encode`/`Decode`, the hash and checkpoint contributors, the long run |
+| `0dec02c` | two formations passing with a crowd; the suite's check floor |
+| `b440d33` | ARCHITECTURE 12h; members that share a place found without a quadratic scan |
+| `ea37520` and the closing commit | the pinned long run, README, the local testing queue, the tracker, this section |
+
+**What stands.** The design above, with two additions found by the tests. A member that has come to rest further from its slot than its arrive radius
+is sent back (a slot that stops at once, on `Stop` or at a goal, left members 0.4 m past it), unless another member is aimed at the same place, where
+they stand as a crowd. And the long run carries a pinned fold (`kFormationPin`), so that another compiler or CPU has something to be held to.
+
+**Seen to fail first.** The tables, the groups, the movement, the breaking and leaving, and the bytes were each written test first against a stub and
+seen red (the movement 254 failures, the leaving 11, the bytes 21). The crowd test and the long run passed when first written; their proof is their
+controls: without the crowd a unit of each group comes within 0.007 m of the other (0.800 m with it), and units a hundredth slower from tick 5000 are
+seen at the next snapshot.
+
+**Planted defects**, 27, each caught by `test_formations` and reverted, among them: a tie by the higher id, no pairing by rank, a circle without its half
+sector, slots given out every tick, the heading turned at once, a member never released, a broken group releasing its members, the path left out of the
+bytes, duplicate slots accepted, and the shared-place rule removed. Three of them first passed (the path, the duplicate slots, the shared place) and
+the tests were made to see them.
+
+**Owner decisions** (the local testing queue, Section 5): which shapes are the engine's; formations in a save; a built-in formation order; break on
+contact per group or per unit; a member ordered elsewhere; stragglers; the facing at the end; the numbers.
+
+**Limits.** A leader without flow fields walks a path over the grid's own map (as the engine's agent paths do), so a large size class may be led
+through a gap it cannot use. Where the leader goes down a flow field, a restored checkpoint resumes bit for bit only when the game rebuilds its fields
+first (as for `FlowTo`). `FormationSettings` are not state.
+
+**Checks at the tip** (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux): every target builds; `test_formations` 3,972 checks (floor 3,900);
+`test_navagent`, `test_crowd`, `test_orders`, `test_turnsession`, `test_checkpoint`, `test_simdriver` and the other suites the change touches pass;
+`bash tools/check.sh docs` passes. No pinned value, golden or recording moved; the one new pin is the long run's. The full gate runs at integration.
+
+**Left.** MSVC, Windows, a second machine and a look at it on screen (BK.HS7.01 to BK.HS7.03).
