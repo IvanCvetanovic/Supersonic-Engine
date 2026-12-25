@@ -5,6 +5,7 @@
 #include "TestHarness.hpp"
 
 #include "core/CrowdAvoidance.hpp"
+#include "core/JobSystem.hpp"
 #include "core/NavCostMap.hpp"
 
 #include <glm/glm.hpp>
@@ -12,7 +13,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <vector>
@@ -464,12 +467,17 @@ static std::vector<Orca::Line> wallLines(const Room& room, const glm::vec2& at, 
 static void testWallsByHand() {
     Room room(8, 8, 1.0f);
     room.wall(3, 2);
-    // Due west of the wall by 0.5 m: one half-plane, at most 1 m/s toward it over half a second.
+    // Due west of the wall by 0.5 m: one half-plane, at most 0.98 m/s toward it over half a second (a skin of a hundredth of a cell).
     std::vector<Orca::Line> lines = wallLines(room, {2.5f, 2.5f}, 4.0f, 0.5f);
     CHECK_EQ(lines.size(), size_t{1});
     CHECK_MSG(near(lines.at(0).normal, {-1, 0}, 1e-5f), show(lines.at(0).normal));
-    CHECK_NEAR(depth(lines.at(0), {1.0f, 3.0f}), 0.0f);
-    CHECK(depth(lines.at(0), {1.5f, 0.0f}) > 0.0f);
+    CHECK_NEAR(depth(lines.at(0), {0.98f, 3.0f}), 0.0f);
+    CHECK(depth(lines.at(0), {1.0f, 0.0f}) > 0.0f);
+    // Touching it, a unit may not come closer, and is not asked to leave.
+    lines = wallLines(room, {2.999f, 2.5f}, 4.0f, 0.5f);
+    CHECK_EQ(lines.size(), size_t{1});
+    CHECK_NEAR(depth(lines.at(0), {0.0f, 1.0f}), 0.0f);
+    CHECK(depth(lines.at(0), {0.01f, 0.0f}) > 0.0f);
     // Two walls in a row toward the unit: the far one is behind the near one, one line.
     room.wall(4, 2);
     CHECK_EQ(wallLines(room, {2.5f, 2.5f}, 4.0f, 0.5f).size(), size_t{1});
@@ -539,6 +547,302 @@ static void testWallsKeepAUnitOut() {
     CHECK_MSG(without > 500, std::to_string(without));
 }
 
+// ---- the store ------------------------------------------------------------------------------------------------------------------------
+
+struct Person {
+    uint64_t key{0};
+    glm::vec2 position{0.0f};
+    glm::vec2 velocity{0.0f};
+    glm::vec2 preferred{0.0f};
+    float radius{0.4f};
+    float maxSpeed{4.0f};
+};
+
+// A crowd of random people in a square of `span` metres each way, a third of them idle.
+static std::vector<Person> crowd(Rng& rng, size_t count, float span) {
+    std::vector<Person> people(count);
+    for (size_t i = 0; i < count; ++i) {
+        Person& p = people[i];
+        p.key = 1000 + i * 7 + rng.below(7);
+        p.position = rng.vec(span);
+        p.radius = rng.between(0.2f, 0.7f);
+        p.maxSpeed = rng.below(20) == 0 ? 0.0f : rng.between(1.0f, 4.0f);
+        if (rng.below(3) != 0) {
+            p.velocity = rng.vec(1.0f);
+            p.preferred = rng.vec(2.0f);
+        }
+    }
+    return people;
+}
+
+static void fill(CrowdStore& store, const std::vector<Person>& people, const std::vector<size_t>& order) {
+    store.Clear();
+    for (const size_t i : order) {
+        const Person& p = people[i];
+        store.Add(p.key, p.position, p.velocity, p.preferred, p.radius, p.maxSpeed);
+    }
+}
+
+static std::vector<size_t> inOrder(size_t count) {
+    std::vector<size_t> order(count);
+    std::iota(order.begin(), order.end(), size_t{0});
+    return order;
+}
+
+// Everybody within reach of i, nearest first by (squared distance, key), cut at k: no grid.
+static std::vector<size_t> bruteNeighbours(const std::vector<Person>& people, size_t i, const CrowdSettings& settings, size_t k) {
+    std::vector<std::pair<double, uint64_t>> found;
+    for (size_t j = 0; j < people.size(); ++j) {
+        if (j == i) continue;
+        const double dx = static_cast<double>(people[j].position.x) - people[i].position.x;
+        const double dy = static_cast<double>(people[j].position.y) - people[i].position.y;
+        const double d2 = dx * dx + dy * dy;
+        const double reach = static_cast<double>(settings.neighbourDistance + people[i].radius) + people[j].radius;
+        if (d2 <= reach * reach) found.push_back({d2, j});
+    }
+    std::sort(found.begin(), found.end(), [&people](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first < b.first : people[a.second].key < people[b.second].key;
+    });
+    std::vector<size_t> out;
+    for (size_t n = 0; n < found.size() && n < k; ++n) out.push_back(static_cast<size_t>(found[n].second));
+    return out;
+}
+
+// The whole solve, by hand, from the definition: the slow reference.
+static std::vector<glm::vec2> byHand(const std::vector<Person>& people, const CrowdSettings& s, float dt, size_t k) {
+    const auto idle = [](const Person& p) { return p.velocity == glm::vec2(0.0f) && p.preferred == glm::vec2(0.0f); };
+    std::vector<std::vector<size_t>> near(people.size());
+    std::vector<bool> skip(people.size());
+    for (size_t i = 0; i < people.size(); ++i) {
+        near[i] = bruteNeighbours(people, i, s, k);
+        bool still = idle(people[i]);
+        for (const size_t j : near[i]) {
+            still = still && idle(people[j]) && len(people[j].position - people[i].position) >= people[i].radius + people[j].radius;
+        }
+        skip[i] = still;
+    }
+    std::vector<glm::vec2> out(people.size(), glm::vec2(0.0f));
+    std::vector<Orca::Line> lines, scratch;
+    for (size_t i = 0; i < people.size(); ++i) {
+        if (skip[i]) continue;
+        const Person& p = people[i];
+        lines.clear();
+        for (const size_t j : near[i]) {
+            const Person& q = people[j];
+            Orca::Pair pair;
+            pair.relativePosition = q.position - p.position;
+            pair.relativeVelocity = p.velocity - q.velocity;
+            pair.velocity = p.velocity;
+            pair.combinedRadius = p.radius + q.radius;
+            pair.horizon = s.timeHorizon;
+            pair.dt = dt;
+            pair.share = (q.maxSpeed == 0.0f || skip[j]) ? 1.0f : 0.5f;
+            pair.selfKey = p.key;
+            pair.otherKey = q.key;
+            lines.push_back(Orca::PairLine(pair));
+        }
+        glm::vec2 wanted = p.preferred;
+        bool blocked = false;
+        for (const Orca::Line& line : lines) blocked = blocked || depth(line, wanted) > 0.0f;
+        if (blocked) wanted += glm::vec2(wanted.y, -wanted.x) * s.sideBias;
+        out[i] = Orca::Solve(lines, 0, p.maxSpeed, wanted, scratch);
+    }
+    return out;
+}
+
+static bool sameBits(const glm::vec2& a, const glm::vec2& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
+
+static void testTheStoreAgainstTheReference() {
+    Rng rng(5);
+    CrowdStore store;
+    size_t units = 0, wrongNeighbours = 0, wrongVelocity = 0, oneFewer = 0, different = 0, skipped = 0, moved = 0;
+    for (int trial = 0; trial < 24; ++trial) {
+        const size_t count = trial < 4 ? 2 + trial : 200 + static_cast<size_t>(trial) * 6;
+        std::vector<Person> people = crowd(rng, count, trial % 3 == 0 ? 6.0f : 40.0f);
+        if (trial % 2 == 0) {
+            for (size_t i = 0; i < count; i += 2) people[i].preferred = people[i].velocity = glm::vec2(0.0f);
+        }
+        fill(store, people, inOrder(count));
+        store.Solve(NavBounds{}, 0.05f);
+        const std::vector<glm::vec2> expect = byHand(people, store.settings, 0.05f, store.settings.maxNeighbours);
+        const std::vector<glm::vec2> fewer = byHand(people, store.settings, 0.05f, store.settings.maxNeighbours - 1);
+        for (size_t i = 0; i < count; ++i) {
+            const std::vector<size_t> near = bruteNeighbours(people, i, store.settings, store.settings.maxNeighbours);
+            const std::span<const uint32_t> got = store.Neighbours(i);
+            const bool same = got.size() == near.size() && std::equal(near.begin(), near.end(), got.begin());
+            wrongNeighbours += same ? 0 : 1;
+            wrongVelocity += sameBits(store.Velocity(i), expect[i]) ? 0 : 1;
+            oneFewer += bruteNeighbours(people, i, store.settings, store.settings.maxNeighbours - 1).size() != got.size() ? 1 : 0;
+            different += sameBits(store.Velocity(i), fewer[i]) ? 0 : 1;
+            skipped += store.Skipped(i) ? 1 : 0;
+            moved += store.Velocity(i) != glm::vec2(0.0f) ? 1 : 0;
+            ++units;
+        }
+    }
+    CHECK_MSG(wrongNeighbours == 0, std::to_string(wrongNeighbours) + " of " + std::to_string(units));
+    CHECK_MSG(wrongVelocity == 0, std::to_string(wrongVelocity) + " of " + std::to_string(units));
+    // The controls: a reference with one neighbour fewer is told apart, and the cases are not trivial.
+    CHECK_MSG(oneFewer > units / 4, std::to_string(oneFewer));
+    CHECK_MSG(different > 20, std::to_string(different));
+    CHECK_MSG(skipped > 100 && moved > units / 2, std::to_string(skipped) + " skipped, " + std::to_string(moved) + " moved");
+}
+
+static void testTheOrderOfAddingDoesNotMatter() {
+    Rng rng(6);
+    const std::vector<Person> people = crowd(rng, 300, 12.0f);
+    CrowdStore store;
+    fill(store, people, inOrder(people.size()));
+    store.Solve(NavBounds{}, 0.05f);
+    std::vector<glm::vec2> first;
+    for (size_t i = 0; i < people.size(); ++i) first.push_back(store.Velocity(i));
+    std::vector<size_t> order = inOrder(people.size());
+    for (size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[rng.below(static_cast<uint32_t>(i))]);
+    fill(store, people, order);
+    store.Solve(NavBounds{}, 0.05f);
+    size_t differ = 0;
+    for (size_t slot = 0; slot < order.size(); ++slot) differ += sameBits(store.Velocity(slot), first[order[slot]]) ? 0 : 1;
+    CHECK_EQ(differ, size_t{0});
+}
+
+static void testTheStoreRules() {
+    CrowdStore store;
+    CHECK_EQ(store.Size(), size_t{0});
+    store.Solve(NavBounds{}, 0.05f);  // nobody
+    // Two idle units far apart are skipped; one idle beside an approaching one is not.
+    store.Add(1, {0, 0}, {0, 0}, {0, 0}, 0.4f, 4.0f);
+    store.Add(2, {1, 0}, {0, 0}, {0, 0}, 0.4f, 4.0f);
+    store.Add(3, {30, 0}, {0, 0}, {0, 0}, 0.4f, 4.0f);
+    store.Add(4, {33, 0}, {-3, 0}, {-3, 0}, 0.4f, 4.0f);
+    store.Solve(NavBounds{}, 0.05f);
+    CHECK(store.Skipped(0) && store.Skipped(1));
+    CHECK(!store.Skipped(2) && !store.Skipped(3));
+    CHECK(store.Velocity(0) == glm::vec2(0.0f));
+    CHECK(store.Velocity(2).x < 0.0f);  // the idle one makes way
+    // Two idle units that overlap are solved and separate.
+    store.Clear();
+    store.Add(1, {0, 0}, {0, 0}, {0, 0}, 0.4f, 4.0f);
+    store.Add(2, {0.3f, 0}, {0, 0}, {0, 0}, 0.4f, 4.0f);
+    store.Solve(NavBounds{}, 0.05f);
+    CHECK(!store.Skipped(0) && !store.Skipped(1));
+    CHECK(store.Velocity(0).x < 0.0f && store.Velocity(1).x > 0.0f);
+    // Zero neighbours asked for: the wanted velocity, to the bit (walls only).
+    store.settings.maxNeighbours = 0;
+    store.Clear();
+    store.Add(1, {0, 0}, {1, 0}, {1.25f, -0.5f}, 0.4f, 4.0f);
+    store.Add(2, {1, 0}, {-1, 0}, {-1, 0}, 0.4f, 4.0f);
+    store.Solve(NavBounds{}, 0.05f);
+    CHECK(store.Neighbours(0).empty());
+    CHECK(store.Velocity(0) == glm::vec2(1.25f, -0.5f));
+    // More than the cap asked for: the cap.
+    store.settings.maxNeighbours = 1000;
+    store.Clear();
+    for (uint64_t i = 0; i < 100; ++i) store.Add(i + 1, {static_cast<float>(i) * 0.01f, 0}, {0, 0}, {1, 0}, 0.1f, 4.0f);
+    store.Solve(NavBounds{}, 0.05f);
+    CHECK_EQ(store.Neighbours(0).size(), size_t{CrowdStore::kMaxNeighbours});
+    // Numbers that are not finite: the unit takes no part, and nothing that leaves is not finite.
+    store.settings = CrowdSettings{};
+    store.Clear();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    store.Add(1, {nan, 0}, {1, 0}, {1, 0}, 0.4f, 4.0f);
+    store.Add(2, {0, 0}, {nan, 0}, {1, nan}, nan, 4.0f);
+    store.Add(3, {0.5f, 0}, {0, 0}, {-1, 0}, -1.0f, -2.0f);
+    store.Solve(NavBounds{}, 0.05f);
+    CHECK(store.Neighbours(0).empty() && store.Velocity(0) == glm::vec2(0.0f));
+    CHECK(store.Velocity(2) == glm::vec2(0.0f));
+    CHECK(std::isfinite(store.Velocity(1).x) && std::isfinite(store.Velocity(1).y));
+    // A tick that is not positive moves nobody.
+    store.Solve(NavBounds{}, 0.0f);
+    CHECK(store.Velocity(1) == glm::vec2(0.0f));
+}
+
+static void testThePoolSizeDoesNotMatter() {
+    Rng rng(7);
+    const std::vector<Person> people = crowd(rng, 700, 25.0f);  // eleven groups
+    Room room(60, 60, 1.0f);
+    room.bounds.origin = {-30.0f, 0.0f, -30.0f};
+    for (int w = 0; w < 300; ++w) room.wall(rng.below(60), rng.below(60));
+    const auto run = [&people, &room](float speedOfOne) {
+        CrowdStore store;
+        store.Clear();
+        for (size_t i = 0; i < people.size(); ++i) {
+            const Person& p = people[i];
+            store.Add(p.key, p.position, p.velocity, p.preferred, p.radius, i == 3 ? speedOfOne : p.maxSpeed, &room.map);
+        }
+        store.Solve(room.bounds, 0.05f);
+        std::vector<glm::vec2> out;
+        for (size_t i = 0; i < people.size(); ++i) out.push_back(store.Velocity(i));
+        return out;
+    };
+    const auto equal = [](const std::vector<glm::vec2>& a, const std::vector<glm::vec2>& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(glm::vec2)) == 0;
+    };
+    JobSystem::Shutdown();
+    const std::vector<glm::vec2> inlined = run(4.0f);
+    for (const unsigned threads : {1u, 3u}) {
+        JobSystem::Initialize(threads);
+        for (int i = 0; i < 5; ++i) CHECK_MSG(equal(run(4.0f), inlined), std::to_string(threads) + " workers");
+        CHECK_MSG(!equal(run(0.5f), inlined), "the comparison sees a changed unit");
+        JobSystem::Shutdown();
+    }
+}
+
+// Sixteen units in a walled field for a long time, going to new places.
+static uint64_t soak(int ticks, float nudge, int* outOfBounds, int* tooFast) {
+    Rng rng(8);
+    Room room(14, 14, 1.0f);
+    for (int w = 0; w < 24; ++w) room.wall(2 + rng.below(10), 2 + rng.below(10));
+    CrowdStore store;
+    struct Walker {
+        glm::vec2 position{0.0f}, velocity{0.0f}, goal{0.0f};
+    };
+    const auto openPlace = [&rng, &room] {
+        for (;;) {
+            const float x = rng.between(0.0f, 14.0f);
+            const float y = rng.between(0.0f, 14.0f);
+            if (!room.map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) return glm::vec2(x, y);
+        }
+    };
+    std::vector<Walker> walkers(16);
+    for (Walker& w : walkers) w.position = openPlace();
+    uint64_t hash = 1469598103934665603ull;
+    const float dt = 0.05f;
+    for (int tick = 0; tick < ticks; ++tick) {
+        store.Clear();
+        for (size_t i = 0; i < walkers.size(); ++i) {
+            Walker& w = walkers[i];
+            if (tick % 200 == static_cast<int>(i) * 7 % 200) w.goal = openPlace();
+            const glm::vec2 way = w.goal - w.position;
+            const float d = len(way);
+            glm::vec2 preferred = d > 0.3f ? way * (3.0f / d) : glm::vec2(0.0f);
+            if (i == 5 && tick == 3) preferred.x += nudge;
+            store.Add(i + 1, w.position, w.velocity, preferred, 0.3f, 3.0f, &room.map);
+        }
+        store.Solve(room.bounds, dt);
+        for (size_t i = 0; i < walkers.size(); ++i) {
+            Walker& w = walkers[i];
+            w.velocity = store.Velocity(i);
+            if (!(len(w.velocity) <= 3.0f * (1.0f + 1e-3f))) ++*tooFast;
+            w.position += w.velocity * dt;
+            if (room.inside(w.position, 1e-3f)) ++*outOfBounds;
+            uint32_t bits[2];
+            std::memcpy(bits, &w.position, sizeof(bits));
+            hash = (hash ^ bits[0]) * 1099511628211ull;
+            hash = (hash ^ bits[1]) * 1099511628211ull;
+        }
+    }
+    return hash;
+}
+
+static void testSoak() {
+    int out = 0, fast = 0;
+    const uint64_t first = soak(100000, 0.0f, &out, &fast);
+    CHECK_EQ(out, 0);
+    CHECK_EQ(fast, 0);
+    int out2 = 0, fast2 = 0;
+    CHECK_EQ(soak(100000, 0.0f, &out2, &fast2), first);
+    CHECK_MSG(soak(100000, 1e-3f, &out2, &fast2) != first, "a changed input is seen");
+}
+
 void runTests() {
     testPairLineByHand();
     testPairLineAgreesWithTheReference();
@@ -547,6 +851,11 @@ void runTests() {
     testSolveAgreesWithTheReference();
     testWallsByHand();
     testWallsKeepAUnitOut();
+    testTheStoreAgainstTheReference();
+    testTheOrderOfAddingDoesNotMatter();
+    testTheStoreRules();
+    testThePoolSizeDoesNotMatter();
+    testSoak();
 }
 
 TEST_MAIN("test_crowd", 10)

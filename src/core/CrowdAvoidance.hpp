@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include "core/NavGrid.hpp"
+#include "core/SpatialGrid.hpp"
 
 // UNITS THAT KEEP OUT OF EACH OTHER'S WAY (card HS6): reciprocal local avoidance, written from "Reciprocal n-body Collision Avoidance" (van den
 // Berg, Guy, Lin, Manocha: ORCA). Each pair of units splits the job of not colliding: for every neighbour a unit is given a half-plane of
@@ -55,4 +56,69 @@ void WallLines(const NavCostMap& map, const NavBounds& bounds, const glm::vec2& 
 glm::vec2 Solve(std::span<const Line> lines, size_t hardLines, float maxSpeed, const glm::vec2& preferred, std::vector<Line>& scratch);
 
 } // namespace Orca
+
+struct CrowdSettings {
+    uint32_t maxNeighbours{10};     // the nearest ones a unit avoids (at most kMaxNeighbours; 0: walls only)
+    float neighbourDistance{5.0f};  // metres between the edges of two units past which they are not neighbours
+    float timeHorizon{1.5f};        // seconds: a collision farther off than this is not acted on yet
+    float wallHorizon{0.5f};        // seconds: a unit's middle does not enter a blocked cell within this
+    float sideBias{0.01f};          // of the wanted velocity, turned to one side when somebody is in the way, so two units facing each other pass
+};
+
+// THE CROWD STORE: the units' numbers side by side (a structure of arrays), and the velocity each should take, written into an array of its
+// own from a snapshot, so a unit's answer depends on nothing solved this time. That is what lets Solve split the work over JobSystem and give
+// the same bits with no pool, one worker or many: every unit writes only its own slot, the groups are a fixed size and the neighbours are
+// ordered by (distance, key).
+class CrowdStore {
+public:
+    static constexpr uint32_t kGroupSize = 64;      // units a job takes; never derived from the pool's size
+    static constexpr uint32_t kMaxNeighbours = 64;
+
+    CrowdSettings settings;
+
+    void Clear();
+    // In any order: an answer does not depend on it. `key` must be unique (a stable id). `walls` is the map this unit must stay out of the
+    // blocked cells of, or null. A number that is not finite or is negative where it cannot be is taken as zero; a position that is not
+    // finite takes no part. Returns the slot.
+    size_t Add(uint64_t key, const glm::vec2& position, const glm::vec2& velocity, const glm::vec2& preferred, float radius, float maxSpeed,
+               const NavCostMap* walls = nullptr);
+    size_t Size() const { return m_keys.size(); }
+
+    // Works out a velocity for every unit (zero for all when dt is not positive). `bounds` places the walls' cells.
+    void Solve(const NavBounds& bounds, float dt);
+
+    glm::vec2 Velocity(size_t slot) const { return m_results[slot]; }
+    // The last Solve did not solve it: idle, with every neighbour idle and none overlapping it. Its velocity is zero and it gives way to nobody.
+    bool Skipped(size_t slot) const { return m_skipped[slot] != 0; }
+    // The slots of the neighbours the last Solve gave it, nearest first.
+    std::span<const uint32_t> Neighbours(size_t slot) const;
+
+private:
+    struct Scratch {
+        std::vector<SpatialGrid::Found> found;
+        std::vector<Orca::Line> lines;
+        std::vector<Orca::Line> program;
+    };
+    void buildGrid();
+    void findNeighbours(size_t i, Scratch& scratch);
+    void solveOne(size_t i, const NavBounds& bounds, float dt, Scratch& scratch);
+
+    std::vector<uint64_t> m_keys;
+    std::vector<glm::vec2> m_positions;
+    std::vector<glm::vec2> m_velocities;
+    std::vector<glm::vec2> m_preferred;
+    std::vector<glm::vec2> m_results;
+    std::vector<float> m_radii;
+    std::vector<float> m_speeds;
+    std::vector<const NavCostMap*> m_walls;
+    std::vector<uint8_t> m_present;  // a finite position
+    std::vector<uint8_t> m_skipped;
+    std::vector<uint32_t> m_neighbourCount;
+    std::vector<uint32_t> m_neighbourSlots;  // Size() * m_stride
+    uint32_t m_stride{0};
+    SpatialGrid m_grid;
+    std::vector<SpatialGrid::Entry> m_entries;
+    std::vector<Scratch> m_scratch;  // one a group
+};
+
 } // namespace Supersonic
