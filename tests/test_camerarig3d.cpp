@@ -664,6 +664,21 @@ void testAShakeEnds() {
     v.tick();
     CHECK_MSG(v.get(off).state.live && gap(v.cam().position, at) < 1e-5f, "and takes over again from where the camera is");
 
+    // A higher rig that cannot pose blocks the live one; its shake still ends, and a new one ends too.
+    World b;
+    const entt::entity old = b.rig("Old");
+    b.tick();
+    CHECK(CameraRig3DSystem::AddTrauma(b.registry, b.camera, 1.0f));
+    const entt::entity broken = b.rig("Broken", 5);
+    b.get(broken).target = EntityRef{999999};
+    b.tick();
+    CHECK_MSG(b.get(old).state.live && !b.get(broken).state.live, "CONTROL: the blocked takeover");
+    for (int i = 0; i < 90; ++i) b.tick();
+    CHECK_MSG(b.get(old).state.trauma == 0.0f, std::to_string(b.get(old).state.trauma));
+    CHECK(CameraRig3DSystem::AddTrauma(b.registry, b.camera, 0.5f));
+    for (int i = 0; i < 90; ++i) b.tick();
+    CHECK(b.get(old).state.trauma == 0.0f && b.get(broken).state.trauma == 0.0f);
+
     // A strategy rig that had asked for the pointer to stay in the window gives it back as it lets go.
     Input::SetCursorMode(CursorMode::Normal);
     World c;

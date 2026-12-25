@@ -479,9 +479,13 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     goal.fov = rig.fov > 0.0f ? rig.fov : lens.fov;
     goal.orthoHeight = lens.orthoHeight;
     const Scene scene{registry, rigEntity, cameraEntity, before, lens, dt};
-    // A rig that cannot make a pose (its target is gone, or not a number) neither takes the camera nor moves it. One that already has the camera still shakes less with time.
+    // A rig that cannot make a pose (its target is gone, or not a number) neither takes the camera nor moves it. The one that has the camera (this one, or the one it is kept
+    // from taking over from) still shakes less with time.
     if (!modeGoal(scene, rig, goal) || !finite(goal)) {
-        if (state.live) state.trauma = CameraFollow::DecayTrauma(state.trauma, rig.traumaDecay, dt);
+        for (const entt::entity other : rigs) {
+            CameraRig3DComponent& holder = registry.get<CameraRig3DComponent>(other);
+            if (holder.state.live) holder.state.trauma = CameraFollow::DecayTrauma(holder.state.trauma, holder.traumaDecay, dt);
+        }
         return;
     }
 
