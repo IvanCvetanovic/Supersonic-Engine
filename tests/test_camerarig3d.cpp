@@ -707,6 +707,29 @@ void testACutSnaps() {
     CHECK(!CameraRig3DSystem::Cut(w.registry, w.hero));
 }
 
+// A cut goes with the camera: a rig that takes over in the same tick neither blends nor damps.
+void testACutSurvivesAChangeOfRig() {
+    World w;
+    const entt::entity a = w.rig("A");
+    w.get(a).damping = 0.5f;
+    w.get(a).blendTicks = 30;
+    const entt::entity elsewhere = makeEntity(w.registry, "Elsewhere", {100, 0, 0});
+    const entt::entity b = w.rig("B", -1);
+    w.get(b).target = ref(w.registry, elsewhere);
+    w.get(b).blendTicks = 30;
+    w.tick();
+    w.get(b).priority = 10;
+    CHECK(CameraRig3DSystem::Cut(w.registry, w.camera));
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {100, 3, 6}) < 1e-4f, std::to_string(w.cam().position.x));
+    const auto* interpolated = w.registry.try_get<InterpolatedCameraComponent>(w.camera);
+    CHECK(interpolated != nullptr && sameBits(interpolated->previous.position, interpolated->current.position));
+    // CONTROL: without a cut the same takeover blends, and a cut does not stay behind to take the next one.
+    w.get(b).priority = -1;
+    w.tick();
+    CHECK_MSG(w.cam().position.x > 90.0f, std::to_string(w.cam().position.x));
+}
+
 // ---- the unrigged camera keeps its bits ----------------------------------------------------------------------------------------------
 
 void checkSameCamera(const CameraComponent& a, const CameraComponent& b) {
@@ -1895,6 +1918,60 @@ void testACheckpointKeepsTheWayABlendTurns() {
     fs::remove_all(folder, ec);
 }
 
+// A cut asked for and not made yet is in a checkpoint: the restored run cuts too.
+void testACheckpointKeepsACutThatIsWaiting() {
+    const fs::path folder = scratch("cut");
+    const fs::path file = folder / "cut.scene";
+    {
+        World w;
+        w.rig("First");
+        const entt::entity elsewhere = makeEntity(w.registry, "Elsewhere", {100, 0, 0});
+        const entt::entity next = w.rig("Next", -1);
+        w.get(next).target = ref(w.registry, elsewhere);
+        w.get(next).blendTicks = 30;
+        const SerializationResult written = SceneSerializer::Serialize(w.registry, file.string());
+        CHECK_MSG(written.ok, written.message);
+    }
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "cut";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+
+    restProcess();
+    glm::vec3 after(0.0f);
+    uint64_t afterHash = 0;
+    {
+        SimulationHost host(headlessOptions(file.string()));
+        entt::registry& registry = host.Registry();
+        host.RunFrames(2);
+        const entt::entity camera = byTag(registry, "Camera");
+        registry.get<CameraRig3DComponent>(byTag(registry, "Next")).priority = 10;
+        CHECK(CameraRig3DSystem::Cut(registry, camera));
+        const sg::WriteResult written = sg::Write(folder, "cut", registry, write);
+        CHECK_MSG(written.ok, written.error);
+        host.RunFrames(1);
+        after = registry.get<CameraComponent>(camera).position;
+        afterHash = host.Hash();
+        CHECK_MSG(gap(after, {100, 3, 6}) < 1e-4f, std::to_string(after.x));
+    }
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(file.string()));
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "cut", read);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(2);   // the first applies the slot
+        CHECK_MSG(sameBits(host.Registry().get<CameraComponent>(byTag(host.Registry(), "Camera")).position, after),
+                  std::to_string(host.Registry().get<CameraComponent>(byTag(host.Registry(), "Camera")).position.x));
+        CHECK(host.Hash() == afterHash);
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1912,6 +1989,7 @@ void runTests() {
     testTraumaGoesWithTheCamera();
     testAShakeEnds();
     testACutSnaps();
+    testACutSurvivesAChangeOfRig();
     testAnUnriggedCameraKeepsItsBits();
     testTheDriverStepsTheRig();
     testOrbit();
@@ -1940,6 +2018,7 @@ void runTests() {
     testARuntimeSaveKeepsTheLensTheCameraHad();
     testABlendKeepsTurningTheSameWay();
     testACheckpointKeepsTheWayABlendTurns();
+    testACheckpointKeepsACutThatIsWaiting();
 }
 
 }   // namespace

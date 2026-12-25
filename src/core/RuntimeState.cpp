@@ -805,6 +805,7 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.boolean(camera.aimAngles);
             out.f(camera.drivenFov);
             out.f(camera.drivenOrthoHeight);
+            out.boolean(camera.cutNext);
             // What the camera itself has now: the scene text writes the authored lens (ComponentCodec), and a released rig no longer writes the driven one.
             const auto* component = registry.try_get<CameraComponent>(e);
             out.f(component != nullptr ? component->fov : camera.fov);
@@ -1334,6 +1335,7 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      lens.component.aimAngles = in.boolean();
                      lens.component.drivenFov = in.f();
                      lens.component.drivenOrthoHeight = in.f();
+                     lens.component.cutNext = in.boolean();
                      lens.fov = in.f();
                      lens.orthoHeight = in.f();
                      out.riggedCameras.emplace_back(e, lens);

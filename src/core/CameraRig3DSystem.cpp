@@ -490,6 +490,7 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     }
 
     if (first) registry.emplace<RiggedCameraComponent>(cameraEntity, lens);
+    const bool cutAsked = lens.cutNext;
     bool cut = false;
     if (takingOver) {
         // An RTS rig may ask for the pointer to stay in the window; the rig that takes over from it gives it back.
@@ -513,7 +514,7 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
             old.live = false;
         }
         state.blendTick = 0;
-        state.blendTicks = first ? 0u : rig.blendTicks;
+        state.blendTicks = first || cutAsked ? 0u : rig.blendTicks;
         state.blendFrom = poseOf(before);
         state.live = true;
         cut = state.blendTicks == 0;
@@ -533,6 +534,11 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
         pose.pitch = before.pitch;
     }
     if (!finite(pose)) return;
+    if (cutAsked) {
+        state.blendTick = state.blendTicks;
+        cut = true;
+        registry.get<RiggedCameraComponent>(cameraEntity).cutNext = false;
+    }
     state.pose = pose;
     write(registry, cameraEntity, targetOf(registry, rigEntity, rig, cameraEntity), pose, aimAngles, cut);
 }
@@ -579,7 +585,8 @@ entt::entity winnerOf(const entt::registry& registry, const std::vector<entt::en
 }
 
 // A camera whose rigs are all switched off has none: the one that was driving it lets go, so that its shake ends and it gives the pointer back.
-void release(entt::registry& registry, const std::vector<entt::entity>& rigs) {
+void release(entt::registry& registry, entt::entity camera, const std::vector<entt::entity>& rigs) {
+    if (auto* rigged = registry.try_get<RiggedCameraComponent>(camera)) rigged->cutNext = false;
     for (const entt::entity entity : rigs) {
         CameraRig3DComponent& rig = registry.get<CameraRig3DComponent>(entity);
         if (!rig.state.live) continue;
@@ -629,7 +636,7 @@ void CameraRig3DSystem::Update(entt::registry& registry, float dt) {
         if (winner != entt::null) {
             stepRig(registry, winner, group.camera, group.rigs, dt);
         } else {
-            release(registry, group.rigs);
+            release(registry, group.camera, group.rigs);
         }
     }
 }
@@ -650,6 +657,7 @@ bool CameraRig3DSystem::Cut(entt::registry& registry, entt::entity camera) {
     if (component.mode != CameraRigMode::Rts) state.initialised = false;
     state.blendTick = state.blendTicks;
     state.boom = 1.0f;
+    if (auto* rigged = registry.try_get<RiggedCameraComponent>(camera)) rigged->cutNext = true;
     if (auto* interpolated = registry.try_get<InterpolatedCameraComponent>(camera)) interpolated->captured = false;
     return true;
 }

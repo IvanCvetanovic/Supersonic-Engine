@@ -132,6 +132,8 @@ struct RiggedCameraComponent {
     // saved and loaded camera is not zoomed again by the rig that takes it over.
     float drivenFov{45.0f};
     float drivenOrthoHeight{10.0f};
+    // A cut asked for (CameraRig3DSystem::Cut) and not made yet: it goes with the camera, to whatever rig next poses it.
+    bool cutNext{false};
 };
 
 // ---- Pure functions, the same bits on every platform (no libm trigonometry) --------------------------------------------

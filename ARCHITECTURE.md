@@ -1593,7 +1593,7 @@ that point with `LookX` / `LookY`, the mouse while `AltFire` is held, and the wh
 target, or at `railSpeed`, looking at the target.
 
 **Takeovers.** A rig that takes a camera over, from another rig or back after being switched off, blends from where the camera is over `blendTicks` ticks along an easing curve; the first rig ever to take a
-camera cuts. The yaw of a blend turns the way the goal started and goes on that way, so that a goal that moves past the point opposite the start does not flip the blend to the short way. The blend is counted in ticks, so it is the same at every frame rate. A cut also resets the interpolation, so the picture does not sweep. A rig switched off with no other to take over lets go of the
+camera cuts. The yaw of a blend turns the way the goal started and goes on that way, so that a goal that moves past the point opposite the start does not flip the blend to the short way. The blend is counted in ticks, so it is the same at every frame rate. A cut also resets the interpolation, so the picture does not sweep, and it goes with the camera: one asked for while the winner is about to change is made by the rig that takes over (`cutNext`, hashed and checkpointed until it is made). A rig switched off with no other to take over lets go of the
 camera (its shake ends and a pointer it confined is given back); a winner that cannot pose, its target gone, holds the camera where it is (the rig that already had it keeps it, and its shake still wears off).
 
 **Push-in** (follow, orbit, RTS, `collision`): a sphere cast (`PhysicsSystem::ShapeCast`, S3/X1) from the pivot to the wanted place pulls the camera in at once and eases it back out with a half-life. The
