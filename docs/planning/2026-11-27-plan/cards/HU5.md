@@ -90,4 +90,4 @@ As listed above, and: a label's direction defaults to `Auto` (a string shaped by
 
 ### Left
 
-The rows BK.HU5.01 to 05 of the local testing queue. Not built: what the design's "Not built" lists, and a mirrored text field with its caret.
+The rows BK.HU5.01 to 05 of the local testing queue. Not built: what the design's "Not built" lists, and a mirrored text field with its caret. The row asks for the two games' shaping tests to be carried across and run against the engine: their sources are not available here, so the engine's cases are its own and FriBidi is the outside oracle; the hyphen option is built from the row's one-line description of the Magic Portals rule.
