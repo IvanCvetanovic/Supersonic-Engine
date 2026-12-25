@@ -25,6 +25,8 @@ function(add_engine_test name)
 endfunction()
 
 add_engine_test(test_transform)
+# The triangle-mesh static collider (HP11): the welded mesh, its tree, the narrowphase and the queries. CPU only, no device.
+add_engine_test(test_meshcollider)
 add_engine_test(test_launchoptions)
 add_engine_test(test_json)
 # SKIP_RETURN_CODE 77: the reader's and the writer's decimal point are shown under a locale whose decimal point is a comma only where the machine has one, and a machine
