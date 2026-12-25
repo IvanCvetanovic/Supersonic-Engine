@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <random>
 #include <string>
@@ -76,6 +77,9 @@ struct FriBidi {
     using JoiningTypes = void (*)(const uint32_t*, int, uint8_t*);
     using JoinArabic = void (*)(const uint32_t*, int, const signed char*, uint8_t*);
     using Shape = void (*)(uint32_t, const signed char*, int, uint8_t*, uint32_t*);
+    using BracketTypes = void (*)(const uint32_t*, int, const uint32_t*, uint32_t*);
+    using Embedding = signed char (*)(const uint32_t*, const uint32_t*, int, uint32_t*, signed char*);
+    using Reorder = signed char (*)(uint32_t, const uint32_t*, int, int, uint32_t, signed char*, uint32_t*, int*);
 
     void* handle{nullptr};
     BidiTypes bidiTypes{nullptr};
@@ -84,6 +88,9 @@ struct FriBidi {
     JoiningTypes joiningTypes{nullptr};
     JoinArabic joinArabic{nullptr};
     Shape shape{nullptr};
+    BracketTypes bracketTypes{nullptr};
+    Embedding embedding{nullptr};
+    Reorder reorder{nullptr};
 
     bool load() {
         handle = dlopen("libfribidi.so.0", RTLD_NOW);
@@ -94,7 +101,10 @@ struct FriBidi {
         joiningTypes = reinterpret_cast<JoiningTypes>(dlsym(handle, "fribidi_get_joining_types"));
         joinArabic = reinterpret_cast<JoinArabic>(dlsym(handle, "fribidi_join_arabic"));
         shape = reinterpret_cast<Shape>(dlsym(handle, "fribidi_shape"));
-        return bidiTypes && mirrorChar && bracket && joiningTypes && joinArabic && shape;
+        bracketTypes = reinterpret_cast<BracketTypes>(dlsym(handle, "fribidi_get_bracket_types"));
+        embedding = reinterpret_cast<Embedding>(dlsym(handle, "fribidi_get_par_embedding_levels_ex"));
+        reorder = reinterpret_cast<Reorder>(dlsym(handle, "fribidi_reorder_line"));
+        return bidiTypes && mirrorChar && bracket && joiningTypes && joinArabic && shape && bracketTypes && embedding && reorder;
     }
 
     uint32_t typeOf(char32_t c) const {
@@ -125,6 +135,32 @@ struct FriBidi {
         for (const uint32_t c : codes) {
             if (c != 0xFEFF) out.push_back(c);
         }
+        return out;
+    }
+
+    // FriBidi's levels (before L1) and its visual line (mirrored, marks after their letters), for a paragraph direction of 0x40 (from the text), 0x110 (left to right)
+    // or 0x111 (right to left). The paragraph's level comes back in `base`.
+    struct Ordered {
+        std::vector<uint8_t> levels;
+        std::u32string visual;
+        uint8_t base{0};
+    };
+    Ordered ordered(const std::u32string& text, uint32_t direction) const {
+        const int n = static_cast<int>(text.size());
+        std::vector<uint32_t> codes(text.begin(), text.end());
+        std::vector<uint32_t> types(text.size()), brackets(text.size());
+        std::vector<signed char> levels(text.size(), 0);
+        std::vector<uint8_t> properties(text.size(), 0);
+        bidiTypes(codes.data(), n, types.data());
+        bracketTypes(codes.data(), n, types.data(), brackets.data());
+        uint32_t resolved = direction;
+        embedding(types.data(), brackets.data(), n, &resolved, levels.data());
+        Ordered out;
+        out.base = resolved == 0x111 ? 1 : 0;
+        out.levels.assign(levels.begin(), levels.end());
+        shape(0x1u, levels.data(), n, properties.data(), codes.data());   // FRIBIDI_FLAG_SHAPE_MIRRORING
+        reorder(0x2u, types.data(), n, 0, resolved, levels.data(), codes.data(), nullptr);   // FRIBIDI_FLAG_REORDER_NSM
+        out.visual.assign(codes.begin(), codes.end());
         return out;
     }
 };
@@ -246,6 +282,64 @@ static void testAFaceWithoutAFormKeepsTheLetter() {
     CHECK_MSG(ShapeArabic(U"\u0628\u0628\u0644\u0627", [](char32_t) { return true; }) != U"\u0628\u0628\u0644\u0627", "and with every glyph it is shaped");
 }
 
+// --- the order -------------------------------------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+std::u32string visualOf(const std::u32string& text, Direction direction = Direction::Auto, bool hyphen = false) {
+    VisualOptions options;
+    options.direction = direction;
+    options.hyphenJoinsNumbers = hyphen;
+    return Visual(text, options);
+}
+
+void checkVisual(const std::u32string& in, const std::u32string& want, const char* what, Direction direction = Direction::Auto, bool hyphen = false) {
+    const std::u32string got = visualOf(in, direction, hyphen);
+    CHECK_MSG(got == want, std::string(what) + ": " + hex(in) + "gives " + hex(got) + "and not " + hex(want));
+}
+
+} // namespace
+
+static void testRightToLeftRunsReadFromTheRight() {
+    checkVisual(U"abc def", U"abc def", "Latin stays");
+    checkVisual(U"\u05D0\u05D1\u05D2", U"\u05D2\u05D1\u05D0", "Hebrew turns round");
+    checkVisual(U"\u05D0 abc \u05D1", U"\u05D1 abc \u05D0", "Latin inside it stays the right way");
+    checkVisual(U"abc \u05D0\u05D1 def", U"abc \u05D1\u05D0 def", "and Hebrew inside Latin turns alone");
+    checkVisual(U"\u0628 123", U"123 \uFE8F", "numbers after Arabic keep their own order");
+    checkVisual(U"\u05D0(\u05D1)", U"(\u05D1)\u05D0", "brackets face the way they are read");
+    checkVisual(U"abc (\u05D0)", U"abc (\u05D0)", "a bracket pair of a left-to-right paragraph keeps facing right");
+    checkVisual(U"\u05D0\u0300\u05D1", U"\u05D1\u05D0\u0300", "a mark stays after its letter");
+    checkVisual(U"abc!", U"!abc", "a paragraph forced right to left puts the mark at the left", Direction::RightToLeft);
+    checkVisual(U"abc \u05D0 ", U"abc \u05D0 ", "a trailing space stays at the paragraph's end");
+    checkVisual(U"\u0644\u0627 abc", U"abc \uFEFB", "joined, then reordered");
+    checkVisual(U"abc\n\u05D0\u05D1\ndef", U"abc\n\u05D1\u05D0\ndef", "each paragraph on its own");
+    checkVisual(U"\u05D0\u0300\u0300", U"\u05D0\u0300\u0300", "two marks stay after their letter in their order");
+    checkVisual(U"\u0300\u064E", U"\u0300\u064E", "marks with no letter keep their order too", Direction::RightToLeft);
+    CHECK_MSG((ResolveLevels(U"\u05D0]\u064E(1)", Direction::LeftToRight).level == std::vector<uint8_t>{1, 1, 1, 1, 2, 1}),
+              "a stray closing bracket, with a mark on it, does not part a pair: both brackets after it take the direction of what is before and inside");
+    CHECK_MSG((ResolveLevels(U"\u05D0(1!\u064E)", Direction::LeftToRight).level == std::vector<uint8_t>{1, 1, 2, 1, 1, 1}),
+              "a mark before a closing bracket leaves it a bracket");
+    checkVisual(U"\u202Bab\u202C\u200E", U"ab", "the characters that direct are not drawn, and embeddings are ignored");
+    checkVisual(U"\u0628\u200C\u0628", U"\uFE8F\uFE8F", "nor is a ZWNJ, once it has parted them");
+
+    CHECK_MSG(ResolveLevels(U"123", Direction::Auto, Direction::RightToLeft).base == 1, "with nothing strong the fallback decides");
+    CHECK_MSG(ResolveLevels(U"a123", Direction::Auto, Direction::RightToLeft).base == 0, "and with a letter it does not");
+    CHECK_MSG(ResolveLevels(U"\u05D0 a", Direction::Auto).base == 1 && ResolveLevels(U"a \u05D0", Direction::Auto).base == 0, "the first strong letter decides");
+
+    CHECK_MSG(!HasRightToLeft(U"abc 123 \u65E5") && !HasRightToLeft(U""), "Latin and Japanese have nothing to reorder");
+    CHECK_MSG(HasRightToLeft(U"a\u05D0") && HasRightToLeft(U"\u0628") && HasRightToLeft(U"\u0661") && HasRightToLeft(U"\uFE91") && HasRightToLeft(U"a\u200F"),
+              "Hebrew, Arabic, an Arabic-Indic digit, a presentation form and a right-to-left mark do");
+}
+
+static void testTheHyphenBetweenNumbers() {
+    // Arabic letters make the numbers after them Arabic numbers, and the algorithm then reads "1-2" the other way round.
+    checkVisual(U"\u0628 1-2", U"2-1 \uFE8F", "the algorithm's own order");
+    checkVisual(U"\u0628 1-2", U"1-2 \uFE8F", "the option keeps a level number", Direction::Auto, true);
+    checkVisual(U"\u0628 1\u20102", U"1\u20102 \uFE8F", "with a true hyphen too", Direction::Auto, true);
+    checkVisual(U"\u05D0 1-2", U"1-2 \u05D0", "after Hebrew the numbers are European and it was already kept");
+    checkVisual(U"\u0628 1 - 2", U"2 - 1 \uFE8F", "the option keeps only a hyphen between the two numbers, not one with spaces", Direction::Auto, true);
+}
+
 // --- against FriBidi -------------------------------------------------------------------------------------------------------------------------------------------
 
 static void testTheTablesAgreeWithFriBidi() {
@@ -359,14 +453,111 @@ static void testShapingAgreesWithFriBidiOnRandomText() {
 #endif
 }
 
+// What the engine does not draw and FriBidi keeps in its visual string.
+std::u32string withoutDirecting(const std::u32string& text) {
+    std::u32string out;
+    for (const char32_t c : text) {
+        const bool directing = c == 0x061C || (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF;
+        if (!directing) out.push_back(c);
+    }
+    return out;
+}
+
+// A mark written after a character that is not drawn: FriBidi moves the mark as if that character were its letter, the engine as if it were not there.
+bool hasMarkOnADirectingCharacter(const std::u32string& text) {
+    for (size_t i = 1; i < text.size(); ++i) {
+        if (BidiClassOf(text[i]) == BidiClass::NSM && withoutDirecting(std::u32string{text[i - 1]}).empty()) return true;
+    }
+    return false;
+}
+
+// A mark on a neutral character with a bracket right after it. FriBidi 1.0.13 then loses the bracket (the pair's two brackets come out at different levels, which N0
+// never does), so such strings are not compared; the engine's own expectation is written out by hand above.
+bool hasBracketAfterAMarkOnANeutral(const std::u32string& text) {
+    bool markOnNeutral = false;
+    BidiClass base = BidiClass::L;
+    for (const char32_t c : text) {
+        const BidiClass cls = BidiClassOf(c);
+        if (cls == BidiClass::NSM) {
+            markOnNeutral = markOnNeutral || base == BidiClass::ON;
+            continue;
+        }
+        if (markOnNeutral && (ClosingBracketOf(c) != 0 || OpeningBracketOf(c) != 0)) return true;
+        markOnNeutral = false;
+        base = cls;
+    }
+    return false;
+}
+
+static void testTheOrderAgreesWithFriBidiOnRandomText() {
+#if !defined(_WIN32)
+    const FriBidi* library = fribidi();
+    if (library == nullptr) {
+        ::test::notChecked("libfribidi is not here: the order was not compared with it");
+        return;
+    }
+    // No explicit embeddings or isolates: the engine ignores them on purpose.
+    const std::vector<char32_t> alphabet = {'a', 'b', 'Z', 0x05D0, 0x05D1, 0x0627, 0x0628, '1', '2', 0x0660, 0x06F1, '+', '-', 0x2010, '$', ',', '.', ':', '/', '!', ' ', ' ', ' ',
+                                            '(', ')', '[', ']', '<', '>', 0x00AB, 0x00BB, 0x3008, 0x3009, 0x2329, 0x232A, 0x0300, 0x064E, 0x200E, 0x200F, 0x061C, 0x0009};
+    std::mt19937 rng(0x0B1D1u);
+    int compared = 0, levelsDiffer = 0, baseDiffer = 0, visualDiffer = 0, backwardsDiffer = 0;
+    std::string first, firstLevel;
+    for (int i = 0; i < 30000; ++i) {
+        const std::u32string text = randomString(rng, alphabet, 12);
+        if (hasMarkOnADirectingCharacter(text) || hasBracketAfterAMarkOnANeutral(text)) continue;
+        const uint32_t direction = i % 3 == 0 ? 0x110u : (i % 3 == 1 ? 0x111u : 0x40u);
+        const Direction ours = direction == 0x110u ? Direction::LeftToRight : (direction == 0x111u ? Direction::RightToLeft : Direction::Auto);
+        if (ours == Direction::Auto) {
+            // FriBidi's fallback for a text with nothing strong is its own; only strong texts are compared from the text.
+            bool strong = false;
+            for (const char32_t c : text) {
+                const BidiClass cls = BidiClassOf(c);
+                strong = strong || cls == BidiClass::L || cls == BidiClass::R || cls == BidiClass::AL;
+            }
+            if (!strong) continue;
+        }
+        ++compared;
+        const FriBidi::Ordered theirs = library->ordered(text, direction);
+        const Levels levels = ResolveLevels(text, ours);
+        if (levels.base != theirs.base) ++baseDiffer;
+        for (size_t k = 0; k < text.size(); ++k) {
+            if (BidiClassOf(text[k]) == BidiClass::BN) continue;
+            if (levels.level[k] != theirs.levels[k]) {
+                ++levelsDiffer;
+                if (firstLevel.empty()) firstLevel = hex(text) + "at " + std::to_string(k) + " level " + std::to_string(levels.level[k]) + " not " + std::to_string(theirs.levels[k]) +
+                                                    " in a paragraph of level " + std::to_string(levels.base);
+                break;
+            }
+        }
+        const std::u32string visual = ReorderLine(text, levels.level.data(), levels.base);
+        if (visual != withoutDirecting(theirs.visual)) {
+            ++visualDiffer;
+            if (first.empty()) first = hex(text) + "drawn " + hex(visual) + "and FriBidi " + hex(withoutDirecting(theirs.visual));
+        }
+        const std::u32string backwards(visual.rbegin(), visual.rend());
+        if (backwards != withoutDirecting(theirs.visual)) ++backwardsDiffer;
+    }
+    CHECK_MSG(compared > 20000, "most of the random strings are comparable: " + std::to_string(compared));
+    CHECK_MSG(baseDiffer == 0, std::to_string(baseDiffer) + " paragraphs have another level");
+    CHECK_MSG(levelsDiffer == 0, std::to_string(levelsDiffer) + " strings have other levels, first " + firstLevel);
+    CHECK_MSG(visualDiffer == 0, std::to_string(visualDiffer) + " strings are drawn in another order, first " + first);
+    CHECK_MSG(backwardsDiffer > 5000, "CONTROL: a line drawn backwards is seen as different (" + std::to_string(backwardsDiffer) + " strings)");
+#else
+    ::test::notChecked("no dlopen on this platform: the order was not compared with libfribidi");
+#endif
+}
+
 static void runTests() {
     testUtf8ReadsAndWritesAndMarksWhatIsNotUtf8();
+    testRightToLeftRunsReadFromTheRight();
+    testTheHyphenBetweenNumbers();
     testTheJoiningTypes();
     testLettersTakeTheirFormsByTheirNeighbours();
     testLamAndAlefAreOneLetter();
     testAFaceWithoutAFormKeepsTheLetter();
     testTheTablesAgreeWithFriBidi();
     testShapingAgreesWithFriBidiOnRandomText();
+    testTheOrderAgreesWithFriBidiOnRandomText();
 }
 
-TEST_MAIN("test_textshaping", 30)
+TEST_MAIN("test_textshaping", 70)
