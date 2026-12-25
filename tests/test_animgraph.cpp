@@ -1538,6 +1538,35 @@ void testTheInspectorListsAGraphAndAFrameChangesNothing() {
     CHECK_EQ(StateHash::Compute(registry), before);
 }
 
+// The scene a person looks at (tests/smoke/animgraph.scene): two benders, the left one on the tick, whose graph goes round by itself.
+void testTheSmokeSceneGoesRoundItsGraph() {
+    std::uint64_t first = 0;
+    for (int run = 0; run < 2; ++run) {
+        restProcess();
+        std::uint64_t hash = 0;
+        {
+            SimulationHost host(headlessOptions("tests/smoke/animgraph.scene"));
+            std::vector<std::string> states;
+            for (int i = 0; i < 300; ++i) {
+                host.RunFrames(1);
+                const entt::entity sim = tagged(host.Registry(), "Simulated graph bender");
+                if (sim == entt::null) break;
+                const auto& driven = host.Registry().get<AnimationGraphComponent>(sim);
+                const std::string now = L(driven).state;
+                if (states.empty() || states.back() != now) states.push_back(now);
+            }
+            CHECK_MSG(states.size() >= 3 && states[0] == "Bending" && states[1] == "Twisting" && states[2] == "Bending",
+                      std::to_string(states.size()) + " states");
+            const entt::entity frame = tagged(host.Registry(), "Frame graph bender");
+            CHECK(frame != entt::null && !host.Registry().get<AnimationGraphComponent>(frame).graphPath.empty());
+            hash = host.Hash();
+        }
+        restProcess();
+        if (run == 0) first = hash;
+        else CHECK_EQ(hash, first);
+    }
+}
+
 void runTests() {
     testAFullGraphReads();
     testEveryFaultNamesItsLine();
@@ -1577,8 +1606,9 @@ void runTests() {
     testARuntimeSlotCarriesATickedGraphMidFade();
     testTheInspectorsLinesSayWhatTheGraphSays();
     testTheInspectorListsAGraphAndAFrameChangesNothing();
+    testTheSmokeSceneGoesRoundItsGraph();
 }
 
 } // namespace
 
-TEST_MAIN("animgraph", 40)
+TEST_MAIN("animgraph", 430)
