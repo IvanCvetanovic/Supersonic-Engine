@@ -14,10 +14,13 @@
 #include "core/Input.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/PathFollowerSystem.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SceneSwitch.hpp"
 #include "core/SimulationHost.hpp"
+#include "core/SplineComponents.hpp"
 #include "core/SplineComponents.hpp"
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
@@ -401,7 +404,10 @@ void testTheHashSeesARig() {
     const uint64_t rigged = StateHash::Compute(registry);
     CHECK(rigged != before);
     registry.get<RiggedCameraComponent>(camera).fov = 51.0f;
-    CHECK(StateHash::Compute(registry) != rigged);
+    const uint64_t wider = StateHash::Compute(registry);
+    CHECK(wider != rigged);
+    registry.get<RiggedCameraComponent>(camera).aimAngles = true;
+    CHECK(StateHash::Compute(registry) != wider);
 }
 
 
@@ -1009,6 +1015,146 @@ void testRtsConfinesThePointer() {
     Input::SetCursorMode(CursorMode::Normal);
 }
 
+// ---- first person: composes with HP10 ----------------------------------------------------------------------------------------------
+
+void testFirstPersonRidesTheTarget() {
+    World w;
+    const entt::entity rig = w.rig("Eye");
+    CameraRig3DComponent& r = w.get(rig);
+    r.mode = CameraRigMode::FirstPerson;
+    r.lookOffset = {0, 1.5f, 0};
+    r.pitch = -5.0f;
+    w.heroTransform().position = {1, 2, 3};
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {1, 3.5f, 3}) < 1e-5f, "the eye is lookOffset above the target");
+    CHECK(std::fabs(w.cam().yaw + 90.0f) < 1e-4f && w.cam().pitch == -5.0f);
+    CHECK(sameBits(w.cam().front, cr::Forward(w.cam().yaw, w.cam().pitch)));
+    // A turned target turns the eye, and the offset is in its frame: right of a hero facing -X is -Z.
+    w.heroTransform().rotation = {0.0f, glm::radians(90.0f), 0.0f};
+    w.get(rig).lookOffset = {0.5f, 1.5f, 0.0f};
+    w.tick();
+    CHECK(gap(w.cam().position, {1, 3.5f, 2.5f}) < 1e-4f);
+    CHECK_MSG(std::fabs(std::fabs(w.cam().yaw) - 180.0f) < 1e-3f, std::to_string(w.cam().yaw));
+    CHECK(w.cam().front.x < -0.9f);
+}
+
+void testFirstPersonComposesWithTheAim() {
+    World w;
+    PlayerAimComponent& aim = PlayerAimSystem::Attach(w.registry, w.camera);
+    PlayerAimSystem::Look(aim, 0.6f, 0.2f);
+    PlayerAimSystem::MirrorCamera(w.registry, w.camera);
+    const entt::entity rig = w.rig("Eye");
+    w.get(rig).mode = CameraRigMode::FirstPerson;
+    w.get(rig).lookOffset = {0, 1.5f, 0};
+    w.heroTransform().position = {1, 0, 0};
+    const CameraComponent aimed = w.cam();
+    w.tick();
+    CHECK(gap(w.cam().position, {1, 1.5f, 0}) < 1e-5f);
+    CHECK_MSG(bits(w.cam().yaw) == bits(aimed.yaw) && bits(w.cam().pitch) == bits(aimed.pitch) && sameBits(w.cam().front, aimed.front) && sameBits(w.cam().right, aimed.right) && sameBits(w.cam().up, aimed.up),
+              "the angles and the vectors are the aim's, to the bit: the rig writes where the eye is and nothing else");
+    const auto* rigged = w.registry.try_get<RiggedCameraComponent>(w.camera);
+    CHECK(rigged != nullptr && rigged->aimAngles);
+
+    // The drawn picture: the position is between the ticks, the look is the newest (HP10's: no smoothing latency of its own).
+    // The aim turns inside the tick, where a layer updates it.
+    InterpolationSystem::BeginTick(w.registry);
+    PlayerAimSystem::Look(w.registry.get<PlayerAimComponent>(w.camera), 0.4f, 0.0f);
+    PlayerAimSystem::MirrorCamera(w.registry, w.camera);
+    const float newest = w.cam().yaw;
+    w.heroTransform().position = {3, 0, 0};
+    CameraRig3DSystem::Update(w.registry, kTick);
+    InterpolationSystem::EndTick(w.registry);
+    InterpolationSystem::Apply(w.registry, 0.5f);
+    CHECK_MSG(std::fabs(w.cam().position.x - 2.0f) < 1e-4f, std::to_string(w.cam().position.x));
+    CHECK_MSG(w.cam().yaw == newest, "the look is not interpolated");
+
+    // CONTROL: a camera that no aim drives takes the target's way, and is interpolated in it.
+    w.registry.get<PlayerAimComponent>(w.camera).driveCamera = false;
+    w.tick();
+    CHECK(std::fabs(w.cam().yaw + 90.0f) < 1e-4f);
+    const auto* after = w.registry.try_get<RiggedCameraComponent>(w.camera);
+    CHECK(after != nullptr && !after->aimAngles);
+    w.heroTransform().rotation = {0.0f, glm::radians(90.0f), 0.0f};
+    w.tick(0.5f);
+    CHECK_MSG(std::fabs(w.cam().yaw - (-135.0f)) < 1e-2f || std::fabs(w.cam().yaw - (-225.0f)) < 1e-2f, std::to_string(w.cam().yaw));
+}
+
+// ---- the rail ------------------------------------------------------------------------------------------------------------------------
+
+struct RailWorld : World {
+    entt::entity rail{entt::null};
+    entt::entity rig3d{entt::null};
+    explicit RailWorld(bool closed = false) {
+        rail = makeEntity(registry, "Rail");
+        auto& spline = registry.emplace<SplineComponent>(rail);
+        spline.type = SplineType::Polyline;
+        spline.closed = closed;
+        spline.points = {{0, 5, 0}, {10, 5, 0}, {10, 5, 10}};
+        rig3d = this->rig("Rail camera");
+        CameraRig3DComponent& r = get(rig3d);
+        r.mode = CameraRigMode::Rail;
+        r.rail = ref(registry, rail);
+        r.lookOffset = {0, 0, 0};
+        r.damping = 0.0f;
+    }
+};
+
+void testTheRailTracksTheTarget() {
+    RailWorld w;
+    w.heroTransform().position = {4, 0, -3};
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {4, 5, 0}) < 1e-4f, "the point of the rail nearest the target");
+    CHECK(std::fabs(w.cam().yaw + 90.0f) < 1e-3f);   // looking along -Z, down at the target
+    w.heroTransform().position = {13, 0, 7};
+    w.tick();
+    CHECK(gap(w.cam().position, {10, 5, 7}) < 1e-4f);
+    CHECK(sameBits(w.cam().front, cr::Forward(w.cam().yaw, w.cam().pitch)));
+    const glm::vec3 to = glm::normalize(glm::vec3(13, 0, 7) - w.cam().position);
+    CHECK_MSG(glm::length(to - w.cam().front) < 1e-4f, "it looks at the target");
+
+    // Damping eases it along the rail.
+    w.get(w.rig3d).damping = 0.3f;
+    w.heroTransform().position = {0, 0, 0};
+    w.tick();
+    CHECK(glm::length(w.cam().position - glm::vec3(0, 5, 0)) > 1.0f);
+    for (int i = 0; i < 900; ++i) w.tick();
+    CHECK(gap(w.cam().position, {0, 5, 0}) < 1e-2f);
+}
+
+void testTheRailAdvances() {
+    RailWorld w;
+    w.get(w.rig3d).railTracksTarget = false;
+    w.get(w.rig3d).railSpeed = 6.0f;   // 0.1 a tick
+    w.get(w.rig3d).target.id = 999;    // no target: it looks along the way
+    w.tick();
+    CHECK(gap(w.cam().position, {0.1f, 5, 0}) < 1e-4f);
+    for (int i = 0; i < 9; ++i) w.tick();
+    CHECK(gap(w.cam().position, {1, 5, 0}) < 1e-4f);
+    CHECK_MSG(glm::length(w.cam().front - glm::vec3(1, 0, 0)) < 1e-4f, "along the tangent");
+    for (int i = 0; i < 400; ++i) w.tick();
+    CHECK_MSG(gap(w.cam().position, {10, 5, 10}) < 1e-4f, "an open rail stops at its end");
+
+    RailWorld closed(true);
+    closed.get(closed.rig3d).railTracksTarget = false;
+    closed.get(closed.rig3d).railSpeed = 6.0f;
+    closed.get(closed.rig3d).target.id = 999;
+    const float length = PathFollowerSystem::SplineInWorld(closed.registry, closed.rail).Length();
+    const int round = static_cast<int>(std::lround(length / 0.1f));
+    for (int i = 0; i < round + 5; ++i) closed.tick();
+    CHECK_MSG(glm::length(closed.cam().position - glm::vec3(0, 5, 0)) < 1.0f, "a closed rail goes round again");
+    CHECK(glm::length(closed.cam().position - glm::vec3(0, 5, 0)) > 0.1f);
+
+    // CONTROL: no rail, no spline or an empty one: the rig takes nothing and moves nothing.
+    RailWorld empty;
+    empty.registry.get<SplineComponent>(empty.rail).points.clear();
+    empty.tick();
+    CHECK(empty.cam().position == glm::vec3(0, 50, 0) && !empty.get(empty.rig3d).state.live);
+    RailWorld none;
+    none.get(none.rig3d).rail.id = 0;
+    none.tick();
+    CHECK(none.cam().position == glm::vec3(0, 50, 0));
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1032,6 +1178,10 @@ void runTests() {
     testRtsPansZoomsAndRotates();
     testRtsBoundsFocusAndPointer();
     testRtsConfinesThePointer();
+    testFirstPersonRidesTheTarget();
+    testFirstPersonComposesWithTheAim();
+    testTheRailTracksTheTarget();
+    testTheRailAdvances();
 }
 
 }   // namespace

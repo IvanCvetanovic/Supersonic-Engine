@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### 3D camera rigs: first person composes with the aim, and a rail runs on a spline (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a rig in `firstperson` or `rail` mode that wins its camera.
+**Changed:** a first-person rig puts the camera at its target plus `lookOffset` turned with the target's heading (the `offset` field is not used by it), with no damping. When the camera has a `PlayerAimComponent` that drives it, the rig writes the position and nothing of the look: the aim stays in charge of yaw, pitch and the vectors, and the drawn picture takes the newest angles rather than a blend of two ticks. Otherwise it looks the target's way at `pitch`. A rail rig rides an HU8 `Spline`: at the point nearest its target (`railTracksTarget`) or advancing `railSpeed` units a second (a closed curve wraps, an open one stops), looking at the target or along the curve. A rig with no rail takes no camera. `RiggedCameraComponent` gains `aimAngles`, in the hash and a checkpoint.
+**Affects:** a game that moves a first-person camera itself: the rig writes after it and wins the tick.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** the component is opt-in.
+**Verified:** `test_camerarig3d` (the eye, the aim's angles to the bit, the picture, the tracking and advancing rail, and controls with no aim and no rail), `test_playeraim`, `test_spline`.
+
 ### 3D camera rigs: orbit and RTS modes read the tick's input (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only for a world with a rig in `orbit` or `rts` mode that wins its camera.

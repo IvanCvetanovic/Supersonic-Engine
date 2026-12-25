@@ -124,6 +124,9 @@ struct CameraRig3DComponent {
 struct RiggedCameraComponent {
     float fov{45.0f};
     float orthoHeight{10.0f};
+    // The angles are HP10's (a first-person rig writes only where the eye is): the drawn picture takes the newest angles and not a blend of two ticks, so that looking
+    // is as immediate as without smoothing.
+    bool aimAngles{false};
 };
 
 // ---- Pure functions, the same bits on every platform (no libm trigonometry) --------------------------------------------

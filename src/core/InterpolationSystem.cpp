@@ -400,6 +400,11 @@ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
         drawn.pitch = from.pitch + (to.pitch - from.pitch) * t;
         drawn.fov = from.fov + (to.fov - from.fov) * t;
         drawn.orthoHeight = from.orthoHeight + (to.orthoHeight - from.orthoHeight) * t;
+        // A first-person rig leaves the angles to HP10 (RiggedCameraComponent::aimAngles): the newest are drawn.
+        if (const auto* rigged = registry.try_get<RiggedCameraComponent>(entity); rigged != nullptr && rigged->aimAngles) {
+            drawn.yaw = to.yaw;
+            drawn.pitch = to.pitch;
+        }
         applyPose(registry, entity, registry.get<CameraComponent>(entity), drawn);
     }
 }

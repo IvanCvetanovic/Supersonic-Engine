@@ -789,6 +789,7 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.entity(e);
             out.f(camera.fov);
             out.f(camera.orthoHeight);
+            out.boolean(camera.aimAngles);
             out.close();
         }
         out.end();
@@ -1310,6 +1311,7 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      RiggedCameraComponent c;
                      c.fov = in.f();
                      c.orthoHeight = in.f();
+                     c.aimAngles = in.boolean();
                      out.riggedCameras.emplace_back(e, c);
                  })) &&
            each("Scripts",

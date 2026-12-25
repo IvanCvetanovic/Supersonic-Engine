@@ -885,6 +885,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             chain.marker("RiggedCamera", kRiggedCameraDomain);
             chain.f32("RiggedCamera.fov", rigged->fov);
             chain.f32("RiggedCamera.orthoHeight", rigged->orthoHeight);
+            chain.u64("RiggedCamera.aimAngles", rigged->aimAngles ? 1u : 0u);
         }
 
         // Addition, so the order entities are visited in cannot change the

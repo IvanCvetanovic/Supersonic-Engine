@@ -11,6 +11,8 @@
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
+#include "core/PathFollowerSystem.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/ViewportInfo.hpp"
 
@@ -236,6 +238,71 @@ bool rtsGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
     return true;
 }
 
+// ---- first person: the eye on the target, the angles HP10's when it drives them ------------------------------------------------------
+
+// Whether HP10 decides where `camera` looks.
+bool aimDrives(const entt::registry& registry, entt::entity camera) {
+    const auto* aim = registry.try_get<PlayerAimComponent>(camera);
+    return aim != nullptr && aim->driveCamera;
+}
+
+bool firstPersonGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
+    const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
+    glm::mat4 world(1.0f);
+    if (target == entt::null || !worldOf(s.registry, target, world)) return false;
+    const float heading = headingOf(world);
+    goal.position = glm::vec3(world[3]) + inHeading(rig.lookOffset, heading);
+    // An aim that drives this camera has already written where it looks this tick, and `goal` starts from the camera's own angles.
+    if (!aimDrives(s.registry, s.cameraEntity)) {
+        goal.yaw = CameraRig3D::ShortestDegrees(0.0f, glm::degrees(heading));
+        goal.pitch = std::clamp(finite(rig.pitch) ? rig.pitch : 0.0f, -kPitchCeiling, kPitchCeiling);
+    }
+    return true;
+}
+
+// ---- rail: an HU8 curve --------------------------------------------------------------------------------------------------------------
+
+bool railGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
+    const entt::entity rail = rig.rail.Resolve(s.registry);
+    if (rail == entt::null) return false;
+    const SplinePath path = PathFollowerSystem::SplineInWorld(s.registry, rail);
+    if (path.Empty()) return false;
+    CameraRigState& state = rig.state;
+    const bool fresh = !state.initialised;
+
+    // What it looks at, eased: a rail camera looks at its target, or along the way with none.
+    const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
+    glm::mat4 world(1.0f);
+    const bool seen = target != entt::null && worldOf(s.registry, target, world);
+    if (seen) {
+        const glm::vec3 pivotGoal = glm::vec3(world[3]) + rig.lookOffset;
+        if (!finite(pivotGoal)) return false;
+        movePivot(state, pivotGoal, rig.damping, s.dt);
+    } else {
+        state.initialised = true;
+    }
+    if (fresh) state.railDistance = 0.0f;
+
+    const float length = path.Length();
+    if (seen && rig.railTracksTarget) {
+        state.railDistance = path.ClosestPoint(state.pivot).distance;
+    } else {
+        state.railDistance += rig.railSpeed * s.dt;
+        if (!(length > 0.0f) || !finite(state.railDistance)) {
+            state.railDistance = 0.0f;
+        } else if (path.Closed()) {
+            state.railDistance = std::fmod(state.railDistance, length);
+            if (state.railDistance < 0.0f) state.railDistance += length;
+        } else {
+            state.railDistance = std::clamp(state.railDistance, 0.0f, length);
+        }
+    }
+    goal.position = path.SampleByDistance(state.railDistance);
+    const glm::vec3 at = seen ? state.pivot : goal.position + path.TangentByDistance(state.railDistance);
+    CameraRig3D::LookAngles(goal.position, at, goal.yaw, goal.pitch);
+    return true;
+}
+
 // ---- the step ------------------------------------------------------------------------------------------------------------------------
 
 bool modeGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
@@ -243,21 +310,24 @@ bool modeGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
     case CameraRigMode::Follow: return followGoal(s, rig, goal);
     case CameraRigMode::Orbit: return orbitGoal(s, rig, goal);
     case CameraRigMode::Rts: return rtsGoal(s, rig, goal);
-    case CameraRigMode::FirstPerson:
-    case CameraRigMode::Rail: break;
+    case CameraRigMode::FirstPerson: return firstPersonGoal(s, rig, goal);
+    case CameraRigMode::Rail: return railGoal(s, rig, goal);
     }
     return false;
 }
 
 // Writes the pose the tick decided: the camera, a root camera's transform and, for the drawn picture, the interpolation.
-void write(entt::registry& registry, entt::entity cameraEntity, entt::entity target, const CameraRigPose& pose, bool cut) {
+void write(entt::registry& registry, entt::entity cameraEntity, entt::entity target, const CameraRigPose& pose, bool aimAngles, bool cut) {
     CameraComponent& camera = registry.get<CameraComponent>(cameraEntity);
     camera.position = pose.position;
-    camera.yaw = pose.yaw;
-    camera.pitch = pose.pitch;
     camera.fov = pose.fov;
     camera.orthoHeight = pose.orthoHeight;
-    CameraRig3D::SetBasis(camera);
+    if (!aimAngles) {
+        camera.yaw = pose.yaw;
+        camera.pitch = pose.pitch;
+        CameraRig3D::SetBasis(camera);
+    }
+    registry.get<RiggedCameraComponent>(cameraEntity).aimAngles = aimAngles;
 
     // A root camera's transform says where the camera is, for whatever hangs off it or reads it (as S16's does), unless the target hangs off it: that would move what it looks at.
     if (auto* transform = registry.try_get<TransformComponent>(cameraEntity)) {
@@ -320,14 +390,19 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     }
     state.trauma = CameraFollow::DecayTrauma(state.trauma, rig.traumaDecay, dt);
 
+    const bool aimAngles = rig.mode == CameraRigMode::FirstPerson && aimDrives(registry, cameraEntity);
     CameraRigPose pose = goal;
     if (state.blendTick < state.blendTicks) {
         ++state.blendTick;
         pose = CameraRig3D::Blend(state.blendFrom, goal, CameraRig3D::BlendWeight(state.blendTick, state.blendTicks, rig.blendEase));
     }
+    if (aimAngles) {
+        pose.yaw = before.yaw;
+        pose.pitch = before.pitch;
+    }
     if (!finite(pose)) return;
     state.pose = pose;
-    write(registry, cameraEntity, targetOf(registry, rigEntity, rig, cameraEntity), pose, cut);
+    write(registry, cameraEntity, targetOf(registry, rigEntity, rig, cameraEntity), pose, aimAngles, cut);
 }
 
 // The rigs of every camera that has one, both in stable id order.
@@ -442,7 +517,10 @@ bool CameraRig3DSystem::Focus(entt::registry& registry, entt::entity rig, const 
 }
 
 void CameraRig3DSystem::RestoreCameras(entt::registry& registry) {
-    for (const entt::entity entity : registry.view<RiggedCameraComponent, CameraComponent>()) CameraRig3D::SetBasis(registry.get<CameraComponent>(entity));
+    for (const entt::entity entity : registry.view<RiggedCameraComponent, CameraComponent>()) {
+        // Where the aim decides the look, its own restore has built the vectors the way it builds them (PlayerAimSystem::RestoreCamera).
+        if (!registry.get<RiggedCameraComponent>(entity).aimAngles) CameraRig3D::SetBasis(registry.get<CameraComponent>(entity));
+    }
 }
 
 } // namespace Supersonic
