@@ -622,6 +622,49 @@ void testTraumaGoesWithTheCamera() {
     CHECK(!CameraRig3DSystem::AddTrauma(w.registry, w.hero, 0.5f));
 }
 
+// A rig that has stopped driving must not shake the picture for ever: with no target to pose from its trauma still fades, and switched off with nothing to take over it
+// lets go of the camera.
+void testAShakeEnds() {
+    World w;
+    const entt::entity rig = w.rig("Rig");
+    w.tick();
+    CHECK(CameraRig3DSystem::AddTrauma(w.registry, w.camera, 1.0f));
+    w.registry.destroy(w.hero);
+    const glm::vec3 kept = w.cam().position;
+    w.tick();
+    CHECK(std::fabs(w.get(rig).state.trauma - (1.0f - 1.5f * kTick)) < 1e-6f);
+    for (int i = 0; i < 90; ++i) w.tick();
+    CHECK(w.get(rig).state.trauma == 0.0f);
+    CHECK_MSG(sameBits(w.cam().position, kept) && w.get(rig).state.live, "CONTROL: the camera stays where it was, still the rig's");
+
+    World v;
+    const entt::entity off = v.rig("Rig");
+    v.tick();
+    CHECK(CameraRig3DSystem::AddTrauma(v.registry, v.camera, 1.0f));
+    const glm::vec3 at = v.cam().position;
+    Activation::SetActive(v.registry, off, false);
+    v.tick();
+    CHECK_MSG(!v.get(off).state.live && v.get(off).state.trauma == 0.0f, "a switched-off rig with no successor lets go");
+    CHECK(CameraRig3DSystem::LiveRig(v.registry, v.camera) == entt::null);
+    CHECK(sameBits(v.cam().position, at));
+    Activation::SetActive(v.registry, off, true);
+    v.tick();
+    CHECK_MSG(v.get(off).state.live && gap(v.cam().position, at) < 1e-5f, "and takes over again from where the camera is");
+
+    // A strategy rig that had asked for the pointer to stay in the window gives it back as it lets go.
+    Input::SetCursorMode(CursorMode::Normal);
+    World c;
+    const entt::entity strategy = c.rig("Rig");
+    c.get(strategy).mode = CameraRigMode::Rts;
+    c.get(strategy).confinePointer = true;
+    c.tick();
+    CHECK(Input::RequestedCursorMode() == CursorMode::Confined);
+    Activation::SetActive(c.registry, strategy, false);
+    c.tick();
+    CHECK(Input::RequestedCursorMode() == CursorMode::Normal);
+    Input::SetCursorMode(CursorMode::Normal);
+}
+
 void testACutSnaps() {
     World w;
     const entt::entity rig = w.rig("Rig");
@@ -1538,6 +1581,7 @@ void runTests() {
     testTheWinnerAndTheBlend();
     testTiesInactiveAndDestroyedRigs();
     testTraumaGoesWithTheCamera();
+    testAShakeEnds();
     testACutSnaps();
     testAnUnriggedCameraKeepsItsBits();
     testTheDriverStepsTheRig();

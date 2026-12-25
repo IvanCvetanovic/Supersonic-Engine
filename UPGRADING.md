@@ -106,7 +106,7 @@ cards landing on the joined engine, newest group first.
 ### 3D camera rigs shake the picture (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only when `CameraRig3DSystem::AddTrauma` has given a rig trauma.
-**Changed:** `CameraPresentation` offsets the drawn camera of a camera a 3D rig is driving by `CameraFollow::ShakeOffset` of the rig's trauma, seed, `shakeMaxOffset` and `shakeFrequency`, exactly as S16's 2D rig does; the camera component, the tick and the hash are not touched. A pointer ray (`PickingCamera`) leaves it out unless the rig's `shakeAffectsPicking`. The 2D rig's shake is computed by the same shared step.
+**Changed:** `CameraPresentation` offsets the drawn camera of a camera a 3D rig is driving by `CameraFollow::ShakeOffset` of the rig's trauma, seed, `shakeMaxOffset` and `shakeFrequency`, exactly as S16's 2D rig does; the camera component, the tick and the hash are not touched. A pointer ray (`PickingCamera`) leaves it out unless the rig's `shakeAffectsPicking`. The 2D rig's shake is computed by the same shared step. The trauma fades even while the rig cannot pose (its target gone), and a rig switched off with no other to take over lets go of its camera, its trauma and the pointer confinement it asked for.
 **Affects:** nothing that does not add trauma to a 3D rig.
 **To do:** nothing.
 **Fallout:** none.

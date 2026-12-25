@@ -418,8 +418,11 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     goal.fov = rig.fov > 0.0f ? rig.fov : lens.fov;
     goal.orthoHeight = lens.orthoHeight;
     const Scene scene{registry, rigEntity, cameraEntity, before, lens, dt};
-    // A rig that cannot make a pose (its target is gone, or not a number) neither takes the camera nor moves it.
-    if (!modeGoal(scene, rig, goal) || !finite(goal)) return;
+    // A rig that cannot make a pose (its target is gone, or not a number) neither takes the camera nor moves it. One that already has the camera still shakes less with time.
+    if (!modeGoal(scene, rig, goal) || !finite(goal)) {
+        if (state.live) state.trauma = CameraFollow::DecayTrauma(state.trauma, rig.traumaDecay, dt);
+        return;
+    }
 
     if (first) registry.emplace<RiggedCameraComponent>(cameraEntity, lens);
     bool cut = false;
@@ -508,6 +511,17 @@ entt::entity winnerOf(const entt::registry& registry, const std::vector<entt::en
     return winner;
 }
 
+// A camera whose rigs are all switched off has none: the one that was driving it lets go, so that its shake ends and it gives the pointer back.
+void release(entt::registry& registry, const std::vector<entt::entity>& rigs) {
+    for (const entt::entity entity : rigs) {
+        CameraRig3DComponent& rig = registry.get<CameraRig3DComponent>(entity);
+        if (!rig.state.live) continue;
+        if (rig.mode == CameraRigMode::Rts && rig.confinePointer) Input::SetCursorMode(CursorMode::Normal);
+        rig.state.live = false;
+        rig.state.trauma = 0.0f;
+    }
+}
+
 // The rig to hand a request for `camera` to: the one driving it, else the one that would.
 entt::entity rigFor(entt::registry& registry, entt::entity camera) {
     if (const entt::entity live = CameraRig3DSystem::LiveRig(registry, camera); live != entt::null) return live;
@@ -545,7 +559,11 @@ void CameraRig3DSystem::Update(entt::registry& registry, float dt) {
     for (const Group& group : groups(registry)) {
         if (anyInactive && !Activation::IsActive(registry, group.camera)) continue;
         const entt::entity winner = winnerOf(registry, group.rigs);
-        if (winner != entt::null) stepRig(registry, winner, group.camera, group.rigs, dt);
+        if (winner != entt::null) {
+            stepRig(registry, winner, group.camera, group.rigs, dt);
+        } else {
+            release(registry, group.rigs);
+        }
     }
 }
 
