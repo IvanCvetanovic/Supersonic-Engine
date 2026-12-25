@@ -17,6 +17,8 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
+#include "core/RecordingSession.hpp"
+#include "core/SceneLoadInfo.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateBreakdown.hpp"
@@ -30,9 +32,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1142,6 +1147,203 @@ void testTheRingDumps() {
     StateHash::ClearContributors();
 }
 
+// ---- the replay's hook and the dump it writes ---------------------------------------------------------
+
+constexpr uint64_t kRunTicks = 75;
+
+// What the two runs of a session do: a row of entities that moves, with one difference in one run at one tick.
+void buildSessionWorld(entt::registry& registry) {
+    buildRow(registry, 10);
+    SimulationClock clock;
+    clock.fixedDelta = 1.0f / 60.0f;
+    registry.ctx().insert_or_assign(clock);
+}
+
+// A run of kRunTicks ticks through a session: Step at the top of each, then the tick's work. False when the session refused to start.
+bool runSession(RecordingSession& session, entt::registry& registry, const RecordingSession::Paths& paths, uint64_t at, std::string* printed = nullptr) {
+    buildSessionWorld(registry);
+    if (!session.SetUp(registry, paths, "hs17.scene")) return false;
+    for (uint64_t tick = 0; tick < kRunTicks; ++tick) {
+        if (!session.Step(registry, tick)) break;
+        stepRow(registry, tick, at, 0);
+        registry.ctx().get<SimulationClock>().tick = tick + 1;
+        registry.ctx().get<SimulationClock>().runTick = tick + 1;
+    }
+    std::ostringstream out;
+    const bool finished = session.Finish(registry, paths.recordPath, out);
+    if (printed != nullptr) *printed = out.str();
+    return finished;
+}
+
+std::filesystem::path scratch(const char* name) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_statebreakdown";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path file = folder / name;
+    std::filesystem::remove(file);
+    return file;
+}
+
+std::string readWhole(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+void testAReplayThatDivergesCallsTheHook() {
+    StateHash::ClearContributors();
+    const std::string recording = scratch("run.replay").string();
+    {
+        entt::registry registry;
+        RecordingSession session;
+        CHECK(runSession(session, registry, {"", recording}, 1000));
+    }
+    // The control: the same run again reproduces, calls nothing and, with a dump asked for, writes nothing.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        int called = 0;
+        session.SetDivergenceHook([&](const entt::registry&, const RecordingSession::Divergence&) { ++called; });
+        const std::filesystem::path dump = scratch("quiet.dump");
+        session.SetStateDump(dump.string(), std::nullopt);
+        CHECK(runSession(session, registry, {recording, ""}, 1000));
+        CHECK(!session.Diverged());
+        CHECK_EQ(called, 0);
+        CHECK(!std::filesystem::exists(dump));
+    }
+    // A run that goes its own way at tick 30 is found at the checkpoint of tick 60, once.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        int called = 0;
+        RecordingSession::Divergence seen;
+        StateHash::StateBreakdown taken;
+        session.SetDivergenceHook([&](const entt::registry& world, const RecordingSession::Divergence& divergence) {
+            ++called;
+            seen = divergence;
+            taken = StateHash::Breakdown(world);
+        });
+        CHECK(runSession(session, registry, {recording, ""}, 30));
+        CHECK(session.Diverged());
+        CHECK_EQ(called, 1); // the final checkpoint disagrees too, and says nothing more
+        CHECK_EQ(seen.tick, uint64_t{60});
+        CHECK_EQ(seen.expected, session.ExpectedHash());
+        CHECK_EQ(seen.actual, session.ActualHash());
+        CHECK(seen.why.empty() && seen.expected != seen.actual);
+        CHECK_MSG(taken.total == seen.actual, "the breakdown taken in the hook is of the state that diverged");
+    }
+    // Only the last checkpoint disagrees: the compare Finish makes calls it as well.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        uint64_t at = 0;
+        session.SetDivergenceHook([&](const entt::registry&, const RecordingSession::Divergence& divergence) { at = divergence.tick; });
+        CHECK(runSession(session, registry, {recording, ""}, 70));
+        CHECK_EQ(at, kRunTicks);
+    }
+    // A scene load the recording does not list is a divergence in words.
+    {
+        entt::registry registry;
+        buildSessionWorld(registry);
+        RecordingSession session;
+        int called = 0;
+        RecordingSession::Divergence seen;
+        session.SetDivergenceHook([&](const entt::registry&, const RecordingSession::Divergence& divergence) {
+            ++called;
+            seen = divergence;
+        });
+        CHECK(session.SetUp(registry, {recording, ""}, "hs17.scene"));
+        SceneLoadInfo load;
+        load.to = "another.scene";
+        registry.ctx().insert_or_assign(load);
+        session.NoteSceneLoaded(registry);
+        session.NoteSceneLoaded(registry);
+        CHECK_EQ(called, 1);
+        CHECK(!seen.why.empty() && seen.expected == 0 && seen.actual == 0);
+    }
+}
+
+void testTwoRunsDumpTheirSides() {
+    StateHash::ClearContributors();
+    const std::string recording = scratch("sides.replay").string();
+    const std::filesystem::path recorded = scratch("recorded.dump");
+    const std::filesystem::path replayed = scratch("replayed.dump");
+    // The machine that records writes its state at the tick the other one will name.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        session.SetStateDump(recorded.string(), 60);
+        CHECK(runSession(session, registry, {"", recording}, 1000));
+    }
+    // The machine that replays writes its own at the divergence.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        session.SetStateDump(replayed.string(), std::nullopt);
+        CHECK(runSession(session, registry, {recording, ""}, 30));
+        CHECK(session.Diverged());
+    }
+    const std::string a = readWhole(recorded);
+    const std::string b = readWhole(replayed);
+    CHECK_MSG(a.rfind("# ", 0) == 0 && b.rfind("# ", 0) == 0, "a first line says what the file is");
+    CHECK_MSG(b.find("diverged at tick 60") != std::string::npos, b.substr(0, 120));
+
+    std::string error;
+    const std::optional<StateHash::StateBreakdown> first = StateHash::ParseDump(a, &error);
+    CHECK_MSG(first.has_value(), error);
+    const std::optional<StateHash::StateBreakdown> second = StateHash::ParseDump(b, &error);
+    CHECK_MSG(second.has_value(), error);
+    if (first && second) {
+        CHECK_EQ(first->tick, uint64_t{60});
+        CHECK_EQ(second->tick, uint64_t{60});
+        const StateHash::Divergence found = StateHash::FirstDivergence(*first, *second);
+        CHECK(found.kind == StateHash::Divergence::Kind::Entity && found.hasId && found.key == 6);
+        CHECK(found.fields.size() == 1 && found.fields[0].path == "Transform.position.z");
+    }
+    // And the rings name the first tick, which no checkpoint could: 31, not 60.
+    const std::optional<StateHash::HashRing> ringA = StateHash::ParseRing(a, &error);
+    CHECK_MSG(ringA.has_value(), error);
+    const std::optional<StateHash::HashRing> ringB = StateHash::ParseRing(b, &error);
+    CHECK_MSG(ringB.has_value(), error);
+    if (ringA && ringB) {
+        CHECK_EQ(ringA->Ticks().size(), size_t{61});
+        const std::optional<StateHash::RingDivergence> found = StateHash::FirstDivergence(*ringA, *ringB);
+        CHECK(found.has_value() && found->tick == 31 && found->chunks == std::vector<std::string>{"id:0..63"});
+    }
+}
+
+void testTheDumpAtATick() {
+    StateHash::ClearContributors();
+    // The last tick of a run, which Step never reaches, is written by Finish; a plain run dumps too.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        const std::filesystem::path file = scratch("last.dump");
+        session.SetStateDump(file.string(), kRunTicks);
+        CHECK(runSession(session, registry, {"", ""}, 1000));
+        const std::optional<StateHash::StateBreakdown> parsed = StateHash::ParseDump(readWhole(file));
+        CHECK(parsed.has_value() && parsed->tick == kRunTicks && parsed->total == StateHash::Compute(registry));
+    }
+    // A tick the run never reaches writes nothing.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        const std::filesystem::path file = scratch("never.dump");
+        session.SetStateDump(file.string(), kRunTicks + 1);
+        CHECK(runSession(session, registry, {"", ""}, 1000));
+        CHECK(!std::filesystem::exists(file));
+    }
+    // A path that cannot be written is logged and the run goes on.
+    {
+        entt::registry registry;
+        RecordingSession session;
+        session.SetStateDump((scratch("no_such_folder") / "under" / "x.dump").string(), 3);
+        std::string printed;
+        CHECK(runSession(session, registry, {"", ""}, 1000, &printed));
+        CHECK(printed.empty());
+    }
+}
+
 void runTests() {
     testComputeIsWhatItWasBeforeTheBreakdown();
     testTheBreakdownAddsUpToCompute();
@@ -1157,6 +1359,9 @@ void runTests() {
     testTheRingFindsTheFirstDifferingTick();
     testTheRingIsBounded();
     testTheRingDumps();
+    testAReplayThatDivergesCallsTheHook();
+    testTwoRunsDumpTheirSides();
+    testTheDumpAtATick();
 }
 
 } // namespace

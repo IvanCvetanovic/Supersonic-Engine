@@ -821,6 +821,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     UISystem::PrefetchImages(m_registry);   // S13: the first scene's pictures are read now and not on the first frame that draws them
 
     // False only for a replay file that did not load, which the session has logged and which leaves the run a plain one.
+    m_recordingSession.SetStateDump(m_options.stateDumpPath, m_options.stateDumpTick);
     m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);
 }
 

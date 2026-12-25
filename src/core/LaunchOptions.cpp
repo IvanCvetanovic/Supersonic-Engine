@@ -10,6 +10,7 @@
 #include "platform/ExecutablePath.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -134,6 +135,11 @@ const char* LaunchOptions::Usage() {
            "  --replay <path>   run a recorded session's input back and check it\n"
            "                    against the hashes it stored; exits non-zero on\n"
            "                    the first tick that disagrees\n"
+           "  --state-dump <path>  write what the state hash is made of, entity by entity and field by\n"
+           "                    field, with the hashes of the recent ticks: at a replay's first\n"
+           "                    divergence, or (with --state-dump-tick) at one tick of any run. Two\n"
+           "                    machines' files compare line by line\n"
+           "  --state-dump-tick <n>  write it when the run stands at tick n\n"
            "  --window <WxH>  open at this size instead of the manifest's, e.g.\n"
            "                  --window 1920x1080. This is the render resolution\n"
            "                  for a game: the offscreen target follows the window\n"
@@ -496,6 +502,18 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
         } else if (arg == "--replay") {
             if (!value(options.replayPath)) return fail("--replay needs a path");
             if (options.replayPath.empty()) return fail("--replay needs a path");
+        } else if (arg == "--state-dump") {
+            if (!value(options.stateDumpPath)) return fail("--state-dump needs a path");
+            if (options.stateDumpPath.empty()) return fail("--state-dump needs a path");
+        } else if (arg == "--state-dump-tick") {
+            std::string next;
+            if (!value(next)) return fail("--state-dump-tick needs a tick number");
+            uint64_t tick = 0;
+            const auto [end, error] = std::from_chars(next.data(), next.data() + next.size(), tick);
+            if (next.empty() || error != std::errc{} || end != next.data() + next.size()) {
+                return fail("--state-dump-tick wants a tick number, got '" + next + "'");
+            }
+            options.stateDumpTick = tick;
         } else {
             return fail("unrecognised option '" + arg + "'");
         }
@@ -511,6 +529,14 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
     if (!options.recordPath.empty() && !options.replayPath.empty()) {
         return fail("--record and --replay cannot both be given: a run cannot "
                     "record the input it is being fed");
+    }
+
+    // Refused where the file asked for would never be written (card HS17).
+    if (options.stateDumpTick && options.stateDumpPath.empty()) {
+        return fail("--state-dump-tick needs --state-dump <path>: there is no file to write that tick into");
+    }
+    if (!options.stateDumpPath.empty() && !options.stateDumpTick && options.replayPath.empty()) {
+        return fail("--state-dump needs --replay (it is written at the first divergence) or --state-dump-tick <n> (at that tick)");
     }
 
     // Refused for the reason above: whichever one won, the other was typed by

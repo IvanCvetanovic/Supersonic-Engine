@@ -5155,6 +5155,23 @@ beside `ReplayDiverged`), where it used to end as "Replay reproduced X of N" wit
 A replay without `--frames` is a person's to resume and is never failed.
 `tools/verify-replay-stall.sh` runs it for real through `tests/replay_stall_host.cpp`.
 
+**When a replay disagrees (HS17).** A checkpoint says that two runs differ by tick N, in two 64-bit numbers. `StateHash::Breakdown`
+(`core/StateBreakdown.hpp`) says where. It is the same walk as `Compute` with a watcher that is told of every byte after it has been
+mixed, so it lists each entity's hash and fields (`Transform.position.x`), each of the world's terms and each contributor, and
+`Recompose` adds them back to `Compute`'s number: a field that is hashed and not listed cannot exist. Two flags write it to a text file,
+and nothing changes without them:
+
+1. On the machine that disagrees: `--replay run.replay --state-dump there.dump`. The file is written at the first divergence. It holds a
+   ring of the last 600 ticks' hashes (one line per tick and per 64 entities) and the breakdown of the state at that checkpoint.
+2. On the machine that does not, with the tick the first file's headline names: `--replay run.replay --state-dump here.dump
+   --state-dump-tick <n>`. A replay reproduces the run, so this is the other side of the same tick.
+3. `diff here.dump there.dump`. The first ring line that differs names the first bad tick, which may be up to 59 ticks before the
+   checkpoint; dump both sides again with `--state-dump-tick` at that tick, and every line that differs names its entity and field.
+
+In code the same is `RecordingSession::SetDivergenceHook`, `StateHash::FirstDivergence` and `HashRing`. A dump sees exactly what the
+hash sees: what `Compute` leaves out, a dump leaves out. A contributor's writes are numbered (`#3`) unless it names them with
+`StateHash::Mixer::Named`.
+
 ### 8f. The tick's twenty steps, the frame's phases, and three behaviours that depend on the cadence
 
 HU17 moved the tick out of `SupersonicApp::Run` into `SimulationDriver::Simulate` (`src/core/SimulationDriver.cpp`), statement for statement and in the order it had.

@@ -247,6 +247,12 @@ struct LaunchOptions {
     // is a test that passes without checking anything.
     std::string replayPath;
 
+    // --state-dump <path> and --state-dump-tick <n> (card HS17): write what the state hash is made of, entity by entity and field by field
+    // (core/StateBreakdown.hpp), with the hashes of the recent ticks. With a tick, when the run stands at it, in any run; without one, at a
+    // replay's first divergence, so the file is refused without --replay or a tick (nothing would write it). Changes no other output.
+    std::string stateDumpPath;
+    std::optional<uint64_t> stateDumpTick;
+
     // Mint an identity for every asset that has none, write the sidecars, and
     // exit without opening a window.
     //

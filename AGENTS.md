@@ -631,6 +631,17 @@ CLAIMED, taken once on the first recorded tick, not the root a game derived from
 `tools/verify-seed-probe.sh` runs the two lines of the app that carry it (see
 "Checking the determinism claim before a push").
 
+```bash
+# A replay that disagrees: what the state is made of, entity by entity and field by field, at its first divergence; then the same
+# tick from the machine that agrees, and a diff of the two (ARCHITECTURE.md 8e, "When a replay disagrees").
+./build/SupersonicHeadless --scene assets/scenes/MainScene.scene --replay run.replay --state-dump there.dump
+./build/SupersonicHeadless --scene assets/scenes/MainScene.scene --replay run.replay --state-dump here.dump --state-dump-tick 120
+```
+
+`--state-dump <path>` (HS17) is refused without `--replay` or `--state-dump-tick <n>`, which would leave nothing to write it;
+`--state-dump-tick` writes it when the run stands at that tick, in any run (record, replay or a plain `--frames` run that plays),
+and is refused without a path. Both work headless and windowed, and without them no output changes.
+
 > **This is about the DEMO SCENE, not about the engine.** Since the pointer
 > joined a recorded tick, a session played with a mouse — Wolf Brigade's taps,
 > drags and orders included — records and replays. The suite that carries that

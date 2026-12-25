@@ -220,6 +220,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
 
     // The recording session, last: it pins the tick length and the run seed from a replay file before any layer attaches, and reads the world just made. False is
     // a replay file that did not load, which the app logs and goes on from as a plain run, and a run nobody watches must not.
+    m_session.SetStateDump(m_options.stateDumpPath, m_options.stateDumpTick);
     if (!m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene)) {
         throw HeadlessRefusal("the replay file did not load: " + m_options.replayPath + " (the log above says why)");
     }

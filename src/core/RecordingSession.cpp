@@ -1,5 +1,6 @@
 #include "core/RecordingSession.hpp"
 
+#include "core/AtomicFile.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
@@ -132,12 +133,55 @@ std::string ran(const ReplaySceneLoad& load) {
 
 // The first divergence only, as the checkpoint compare keeps; the reason is in words because there is no pair of hashes to show (a load that is not in
 // the file changes the world at THAT tick, and the first checkpoint that would have said so can be sixty ticks away).
-void RecordingSession::divergeOnSceneLoad(uint64_t tick, const std::string& why) {
+void RecordingSession::divergeOnSceneLoad(const entt::registry& registry, uint64_t tick, const std::string& why) {
     if (m_replayDiverged) return;
     m_replayDiverged = true;
     m_replayDivergedAtTick = tick;
     m_replayDivergedWhy = why;
     SUPERSONIC_LOG_ERROR("Replay") << "diverged at tick " << tick << ": " << why << "." << std::endl;
+    reportDivergence(registry);
+}
+
+void RecordingSession::SetStateDump(std::string path, std::optional<uint64_t> tick) {
+    m_dumpPath = std::move(path);
+    m_dumpTick = tick;
+    m_dumped = false;
+    m_dumpRing.reset();
+    if (!m_dumpPath.empty()) m_dumpRing.emplace();
+}
+
+void RecordingSession::noteStateAt(const entt::registry& registry, uint64_t tick) {
+    if (!m_dumpRing) return;
+    m_dumpRing->Record(registry, tick);
+    if (m_dumpTick && *m_dumpTick == tick && !m_dumped) writeStateDump(registry, tick, "the state at tick " + std::to_string(tick));
+}
+
+void RecordingSession::reportDivergence(const entt::registry& registry) {
+    if (m_dumpRing && !m_dumpTick) {
+        // The state is the one the run stands in now, which for a checkpoint is the diverging tick's.
+        const std::string what = m_replayDivergedWhy.empty() ? "expected " + std::to_string(m_replayExpectedHash) + ", got " + std::to_string(m_replayActualHash)
+                                                              : m_replayDivergedWhy;
+        writeStateDump(registry, runTickOf(registry), "replay diverged at tick " + std::to_string(m_replayDivergedAtTick) + ": " + what);
+    }
+    if (m_divergenceHook) m_divergenceHook(registry, Divergence{m_replayDivergedAtTick, m_replayExpectedHash, m_replayActualHash, m_replayDivergedWhy});
+}
+
+void RecordingSession::writeStateDump(const entt::registry& registry, uint64_t tick, const std::string& headline) {
+    StateHash::StateBreakdown breakdown = StateHash::Breakdown(registry);
+    breakdown.tick = tick;
+    // Bytes as they are on every platform, so that two machines' files differ only where their runs do.
+    AtomicFile file(m_dumpPath, true);
+    bool written = file.IsOpen();
+    if (written) {
+        file.Stream() << "# " << headline << "\n" << StateHash::Dump(*m_dumpRing) << StateHash::Dump(breakdown);
+        written = file.Commit();
+    }
+    m_dumped = true;
+    if (written) {
+        SUPERSONIC_LOG_INFO("StateDump") << "Wrote the state of tick " << tick << " to " << m_dumpPath << "." << std::endl;
+    } else {
+        SUPERSONIC_LOG_ERROR("StateDump") << "Could not write the state dump to " << m_dumpPath << "." << std::endl;
+    }
 }
 
 // A scene load was just applied (S19): written down by a recording, compared by a replay.
@@ -152,7 +196,7 @@ void RecordingSession::NoteSceneLoaded(const entt::registry& registry) {
     // What a load is called in a recording: the scene file it opened, or, for a save slot restored through the scene manager (card S20, round 2), the label of the slot
     // ("saves/autosave.sav", relative to the user-data folder: never a machine's path, never the slot's bytes). A restore is a Replace, so the line is `load <tick> replace <label>`
     // and the checkpoint on or after it holds what the slot gave; a replay that has another slot of that name diverges at the first checkpoint it reaches.
-    noteLoadLine(tick, ReplaySceneLoad{tick, info->mode, info->isNew, info->isNew ? std::string{} : (info->isRestore ? info->slot : info->to)});
+    noteLoadLine(registry, tick, ReplaySceneLoad{tick, info->mode, info->isNew, info->isNew ? std::string{} : (info->isRestore ? info->slot : info->to)});
 }
 
 // An additive load or an unload was just applied (card X4): the same line of the same list as a load, read from the registry's LoadedScenes, which the operation left.
@@ -165,10 +209,10 @@ void RecordingSession::NoteSceneOperation(const entt::registry& registry) {
     line.op = loaded->last.kind == SceneOperation::Kind::Additive ? ReplaySceneLoad::Op::Additive : ReplaySceneLoad::Op::Unload;
     line.sceneId = loaded->last.id;
     if (line.op == ReplaySceneLoad::Op::Additive) line.path = loaded->last.path;
-    noteLoadLine(tick, line);
+    noteLoadLine(registry, tick, line);
 }
 
-void RecordingSession::noteLoadLine(uint64_t tick, const ReplaySceneLoad& load) {
+void RecordingSession::noteLoadLine(const entt::registry& registry, uint64_t tick, const ReplaySceneLoad& load) {
     if (m_recording) {
         m_recording->sceneLoads.push_back(load);
         return;
@@ -177,24 +221,24 @@ void RecordingSession::noteLoadLine(uint64_t tick, const ReplaySceneLoad& load) 
 
     const std::vector<ReplaySceneLoad>& listed = m_replay->sceneLoads;
     if (m_nextSceneLoad >= listed.size()) {
-        divergeOnSceneLoad(tick, ran(load) + " and the recording lists no more loads");
+        divergeOnSceneLoad(registry, tick, ran(load) + " and the recording lists no more loads");
         return;
     }
     const ReplaySceneLoad& want = listed[m_nextSceneLoad];
     if (want.tick < tick) {
         // Listed earlier than it came: the run did not make the load the file lists at its tick (Step names it when it reaches that tick; this is the same
         // finding for a caller that never stepped through it).
-        divergeOnSceneLoad(want.tick, "the recording lists " + describe(want) + " at tick " + std::to_string(want.tick) +
+        divergeOnSceneLoad(registry, want.tick, "the recording lists " + describe(want) + " at tick " + std::to_string(want.tick) +
                                           " and the run made none there (it " + (load.op == ReplaySceneLoad::Op::Unload ? "made " : "loaded ") + describe(load) + " at tick " + std::to_string(tick) + ")");
         return;
     }
     if (want.tick > tick) {
-        divergeOnSceneLoad(tick, ran(load) + " at tick " + std::to_string(tick) + " and the recording lists " + describe(want) +
+        divergeOnSceneLoad(registry, tick, ran(load) + " at tick " + std::to_string(tick) + " and the recording lists " + describe(want) +
                                      " at tick " + std::to_string(want.tick));
         return;
     }
     if (want.op != load.op || want.sceneId != load.sceneId || want.isNew != load.isNew || want.mode != load.mode) {
-        divergeOnSceneLoad(tick, ran(load) + " and the recording lists " + describe(want));
+        divergeOnSceneLoad(registry, tick, ran(load) + " and the recording lists " + describe(want));
         return;
     }
     if (want.path != load.path) {
@@ -224,6 +268,9 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
     // diverge for four thousand ticks and reporting the symptom.
     const bool atCheckpoint = (tick % InputRecording::kDefaultCheckpointInterval) == 0;
 
+    // Before the checkpoint, so that a dump made at a divergence holds the tick it was found at.
+    if (!ReplayExhausted(tick)) noteStateAt(registry, tick);
+
     if (m_replay) {
         if (ReplayExhausted(tick)) return false;
 
@@ -232,7 +279,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
         // words and not as a pair of hashes.
         if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick <= tick) {
             const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
-            divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
+            divergeOnSceneLoad(registry, due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
         }
 
         if (atCheckpoint) {
@@ -249,6 +296,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
                     SUPERSONIC_LOG_ERROR("Replay")
                         << "diverged at tick " << tick << ": expected " << expected->hash
                         << ", got " << actual << "." << std::endl;
+                    reportDivergence(registry);
                 }
             }
         }
@@ -296,6 +344,12 @@ const char* RecordingSession::InputKind() const {
 // still be truncated if the process died, which is the case the end marker
 // already refuses to read.
 bool RecordingSession::Finish(entt::registry& registry, const std::string& recordPath, std::ostream& out) {
+    // The tick the run stopped at, which Step never reaches: the last one a dump can be asked for.
+    noteStateAt(registry, runTickOf(registry));
+    if (m_dumpRing && m_dumpTick && !m_dumped) {
+        SUPERSONIC_LOG_WARN("StateDump") << "The run ended at tick " << runTickOf(registry) << " and the state of tick " << *m_dumpTick << " was not written." << std::endl;
+    }
+
     if (m_recording) {
         // A final checkpoint at whatever tick the run stopped on, so the end of
         // the session is checked even when it does not land on the interval.
@@ -341,7 +395,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
         // run did not get there).
         if (!m_replayDiverged && m_nextSceneLoad < m_replay->sceneLoads.size() && m_replay->sceneLoads[m_nextSceneLoad].tick <= finalTick) {
             const ReplaySceneLoad& due = m_replay->sceneLoads[m_nextSceneLoad];
-            divergeOnSceneLoad(due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
+            divergeOnSceneLoad(registry, due.tick, "the recording lists " + describe(due) + " at tick " + std::to_string(due.tick) + " and the run made none by then");
         }
 
         if (!m_replayDiverged) {
@@ -355,6 +409,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
                     SUPERSONIC_LOG_ERROR("Replay")
                         << "diverged at tick " << finalTick << ": expected " << expected->hash
                         << ", got " << actual << "." << std::endl;
+                    reportDivergence(registry);
                 }
             }
         }
