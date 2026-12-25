@@ -43,6 +43,7 @@
 
 #include "core/Components.hpp"
 #include "core/Beam.hpp"
+#include "core/Decals.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
@@ -58,6 +59,7 @@
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "core/LightSelection.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/SurfaceClock.hpp"
 #include "renderer/CompositeMath.hpp"
 #include "renderer/DebugLabels.hpp"
@@ -3033,6 +3035,189 @@ void testAnEffectsLightLightsTheScene(FrameHarness& h) {
     fs::remove(prefab, ec);
 }
 
+// Decals (HP4) are blended quads where their placement says, over the surface they lie on and under what is nearer, faded as they age, carried by what
+// they are on, biased so that a tie with the surface is theirs, and counted. Each picture has its control: without the decal the pixel is the wall's.
+void testDecalsAreDrawnOnTheirSurfaces(FrameHarness& h) {
+    const glm::vec3 wallColor(0.2f, 0.6f, 0.2f);
+    const glm::vec3 decalColor(0.9f, 0.1f, 0.2f);
+    const glm::vec3 blockerColor(0.1f, 0.2f, 0.9f);
+
+    const auto quadAtDepth = [&](float z, const MaterialComponent& material) {
+        const entt::entity entity = addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(0.5f), material);
+        h.Registry().get<TransformComponent>(entity).position.z = z;
+    };
+
+    struct Shot {
+        Image8 picture;
+        uint32_t decals{0};
+        uint32_t draws{0};
+    };
+    const auto render = [&](const std::function<void(entt::entity, DecalPool&)>& decorate, bool blocker = false) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+        const entt::entity wall = addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), flatColor(wallColor));
+        if (blocker) quadAtDepth(1.0f, flatColor(blockerColor));
+        h.Registry().ctx().insert_or_assign<SimulationClock>(SimulationClock{});
+        decorate(wall, DecalPool::For(h.Registry()));
+        h.Render(sceneCamera());
+        const RenderSystem::Stats stats = h.Renderer().GetRenderStats();
+        return Shot{h.Composited(), stats.decalsDrawn, stats.drawCalls};
+    };
+    const auto square = [&](float x, const glm::vec4& color, float size = 0.5f) {
+        DecalSpawn spawn;
+        spawn.point = glm::vec3(x, 0.0f, 0.0f);
+        spawn.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+        spawn.size = size;
+        spawn.color = color;
+        spawn.unlit = true;
+        return spawn;
+    };
+    const auto reads = [](const Image8& picture, uint32_t x, uint32_t y, const glm::vec3& color) {
+        for (uint32_t c = 0; c < 3; ++c) {
+            const int expected = static_cast<int>(std::lround(std::min(color[static_cast<glm::length_t>(c)], 1.0f) * 255.0f));
+            if (std::abs(static_cast<int>(picture.At(x, y, c)) - expected) > 1) return false;
+        }
+        return true;
+    };
+    const glm::vec4 opaqueRed(decalColor, 1.0f);
+    const glm::vec4 halfRed(decalColor, 0.5f);
+    const glm::vec3 mixed = decalColor * 0.5f + wallColor * 0.5f;
+
+    // The control, then the decal: the centre of the wall is the decal's, a pixel of the wall beside it is the wall's.
+    const Shot bare = render([](entt::entity, DecalPool&) {});
+    CHECK_MSG(reads(bare.picture, 32, 32, wallColor) && bare.decals == 0, "without a decal the wall is bare: " + describePixel(bare.picture, 32, 32));
+    const Shot on = render([&](entt::entity, DecalPool& pool) { pool.Spawn(h.Registry(), square(0.0f, opaqueRed)); });
+    CHECK_MSG(reads(on.picture, 32, 32, decalColor), "the decal is drawn on the wall: " + describePixel(on.picture, 32, 32));
+    CHECK_MSG(reads(on.picture, 22, 32, wallColor) && reads(on.picture, 32, 22, wallColor), "and only where it lies: " + describePixel(on.picture, 22, 32));
+    CHECK_MSG(on.decals == 1 && on.draws == bare.draws + 1, "one decal counted, one more draw call: " + std::to_string(on.decals) + ", " + std::to_string(on.draws));
+    CHECK_MSG(h.Renderer().GetBiasedPipelineCount() >= 1, "it is drawn by a biased variant");
+
+    // Over a wall that shares its depth, and even a little behind it: the depth bias gives it the tie. The gap is found, as in the ground-bias case, as
+    // the first at which an unbiased blended quad behind the wall is hidden.
+    float gap = 1e-7f;
+    const auto behind = [&](float depth) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), flatColor(wallColor));
+        MaterialComponent material = flatColor(decalColor);
+        material.transparent = true;
+        quadAtDepth(-depth, material);
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+    while (gap < 0.05f && !reads(behind(gap), 32, 32, wallColor)) gap *= 2.0f;
+    CHECK_MSG(gap < 0.05f, "a gap at which the unbiased quad is hidden was found");
+    const Shot tied = render([&](entt::entity, DecalPool& pool) {
+        pool.settings.offset = -gap;
+        pool.Spawn(h.Registry(), square(0.0f, opaqueRed));
+    });
+    CHECK_MSG(reads(tied.picture, 32, 32, decalColor), "a decal that gap behind the wall is still over it: " + describePixel(tied.picture, 32, 32));
+    const Shot sunk = render([&](entt::entity, DecalPool& pool) {
+        pool.settings.offset = -0.5f;
+        pool.Spawn(h.Registry(), square(0.0f, opaqueRed));
+    });
+    CHECK_MSG(reads(sunk.picture, 32, 32, wallColor), "and half a unit behind it is hidden: the depth test is on: " + describePixel(sunk.picture, 32, 32));
+
+    // Nearer geometry hides it.
+    const Shot hidden = render([&](entt::entity, DecalPool& pool) { pool.Spawn(h.Registry(), square(0.0f, opaqueRed)); }, true);
+    CHECK_MSG(reads(hidden.picture, 32, 32, blockerColor), "a nearer quad covers it: " + describePixel(hidden.picture, 32, 32));
+
+    // Alpha, additive, and age: a decal at the middle of its fade is half there.
+    const Shot half = render([&](entt::entity, DecalPool& pool) { pool.Spawn(h.Registry(), square(0.0f, halfRed)); });
+    CHECK_MSG(reads(half.picture, 32, 32, mixed), "half transparent, it is mixed with the wall: " + describePixel(half.picture, 32, 32));
+    const Shot added = render([&](entt::entity, DecalPool& pool) {
+        DecalSpawn spawn = square(0.0f, halfRed);
+        spawn.blend = MaterialComponent::BlendMode::Additive;
+        pool.Spawn(h.Registry(), spawn);
+    });
+    CHECK_MSG(reads(added.picture, 32, 32, decalColor * 0.5f + wallColor), "additive, it is added: " + describePixel(added.picture, 32, 32));
+    const Shot fading = render([&](entt::entity, DecalPool& pool) {
+        DecalSpawn spawn = square(0.0f, opaqueRed);
+        spawn.lifetimeTicks = 100;
+        spawn.fadeTicks = 20;
+        pool.Spawn(h.Registry(), spawn);
+        h.Registry().ctx().get<SimulationClock>().tick = 90;
+    });
+    CHECK_MSG(reads(fading.picture, 32, 32, mixed), "halfway through its fade it is half there: " + describePixel(fading.picture, 32, 32));
+    const Shot gone = render([&](entt::entity, DecalPool& pool) {
+        DecalSpawn spawn = square(0.0f, opaqueRed);
+        spawn.lifetimeTicks = 100;
+        pool.Spawn(h.Registry(), spawn);
+        h.Registry().ctx().get<SimulationClock>().tick = 100;
+    });
+    CHECK_MSG(reads(gone.picture, 32, 32, wallColor) && gone.decals == 0, "over, it is gone: " + describePixel(gone.picture, 32, 32));
+
+    // Carried by what it is on: the wall moves half a unit and the decal goes with it.
+    const Shot moved = render([&](entt::entity wall, DecalPool& pool) {
+        TransformSystem::UpdateWorldTransforms(h.Registry());
+        DecalSpawn spawn = square(0.0f, opaqueRed);
+        spawn.on = wall;
+        pool.Spawn(h.Registry(), spawn);
+        h.Registry().get<TransformComponent>(wall).position.x = 0.5f;
+    });
+    CHECK_MSG(reads(moved.picture, 40, 32, decalColor) && reads(moved.picture, 28, 32, wallColor),
+              "the decal moved with the wall: " + describePixel(moved.picture, 40, 32) + " and " + describePixel(moved.picture, 28, 32));
+
+    // Off the screen it is culled; newest is on top.
+    const Shot away = render([&](entt::entity, DecalPool& pool) { pool.Spawn(h.Registry(), square(50.0f, opaqueRed)); });
+    CHECK_MSG(away.decals == 0 && away.draws == bare.draws, "a decal outside the view is not drawn");
+    const Shot stacked = render([&](entt::entity, DecalPool& pool) {
+        pool.Spawn(h.Registry(), square(0.0f, glm::vec4(blockerColor, 1.0f)));
+        pool.Spawn(h.Registry(), square(0.0f, opaqueRed));
+    });
+    CHECK_MSG(stacked.decals == 2 && reads(stacked.picture, 32, 32, decalColor), "the newer decal is on top: " + describePixel(stacked.picture, 32, 32));
+    const Shot reversed = render([&](entt::entity, DecalPool& pool) {
+        pool.Spawn(h.Registry(), square(0.0f, opaqueRed));
+        pool.Spawn(h.Registry(), square(0.0f, glm::vec4(blockerColor, 1.0f)));
+    });
+    CHECK_MSG(reads(reversed.picture, 32, 32, blockerColor), "and the other way round the other: " + describePixel(reversed.picture, 32, 32));
+
+    // Under other blended surfaces: a pane of glass in front of the wall, in the scene's layer 0 or in the decals' own -1, is drawn over the decal; a
+    // pool set above it draws the decal over the glass.
+    const glm::vec3 glassMix = blockerColor * 0.5f + decalColor * 0.5f;
+    const auto glazed = [&](std::int32_t glassLayer, std::int32_t poolLayer) {
+        return render([&](entt::entity, DecalPool& pool) {
+            pool.settings.sortLayer = poolLayer;
+            pool.Spawn(h.Registry(), square(0.0f, opaqueRed));
+            MaterialComponent glass = flatColor(blockerColor);
+            glass.transparent = true;
+            glass.albedoColor.a = 0.5f;
+            const entt::entity pane = addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(0.5f), glass);
+            h.Registry().get<TransformComponent>(pane).position.z = 0.5f;
+            h.Registry().get<RenderableComponent>(pane).sortLayer = glassLayer;
+        });
+    };
+    CHECK_MSG(reads(glazed(0, -1).picture, 32, 32, glassMix), "a pane in layer 0 is over the decal: " + describePixel(glazed(0, -1).picture, 32, 32));
+    CHECK_MSG(reads(glazed(-1, -1).picture, 32, 32, glassMix), "so is a pane in the decals' layer: " + describePixel(glazed(-1, -1).picture, 32, 32));
+    CHECK_MSG(reads(glazed(0, 1).picture, 32, 32, decalColor), "a pool above layer 0 draws over it: " + describePixel(glazed(0, 1).picture, 32, 32));
+
+    // A material's texture: a picture with a transparent left half, resolved by the sync as a surface's is.
+    const fs::path picture = writeTexels("decal2", 2, 2, {0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 255});
+    const fs::path materialPath = scratchFile("decalpicture", ".material");
+    std::ofstream(materialPath, std::ios::binary) << "{\"Version\": 2, \"Material\": \"hole\", \"AlbedoTexture\": \"" << picture.generic_string() << "\"}\n";
+    const Shot textured = render([&](entt::entity, DecalPool& pool) {
+        DecalSpawn spawn = square(0.0f, glm::vec4(1.0f), 1.0f);
+        spawn.material = materialPath.generic_string();
+        pool.Spawn(h.Registry(), spawn);
+    });
+    CHECK_MSG(reads(textured.picture, 26, 32, wallColor) && reads(textured.picture, 37, 32, glm::vec3(0.0f, 0.0f, 1.0f)),
+              "the material's picture, its clear half showing the wall: " + describePixel(textured.picture, 26, 32) + " and " + describePixel(textured.picture, 37, 32));
+    std::error_code ec;
+    fs::remove(picture, ec);
+    fs::remove(materialPath, ec);
+
+    // Lit, a decal is shaded like any surface: with no light in the scene it does not show its own colour.
+    const Shot lit = render([&](entt::entity, DecalPool& pool) {
+        DecalSpawn spawn = square(0.0f, glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
+        spawn.unlit = false;
+        pool.Spawn(h.Registry(), spawn);
+    });
+    CHECK_MSG(lit.decals == 1 && !reads(lit.picture, 32, 32, wallColor) && !reads(lit.picture, 32, 32, glm::vec3(1.0f)),
+              "lit, it is drawn and shaded: " + describePixel(lit.picture, 32, 32));
+    h.ResetScene();
+    h.Registry().ctx().erase<SimulationClock>();
+}
+
 // The largest difference between two pictures over the pixels [x0, x1) x [y0, y1).
 int largestDifferenceIn(const Image8& a, const Image8& b, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
     int largest = 0;
@@ -4106,6 +4291,7 @@ int main() {
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
             guarded("beam", [&] { testABeamIsAQuadFromItsTailToItsHead(h); });
             guarded("effect light", [&] { testAnEffectsLightLightsTheScene(h); });
+            guarded("decals", [&] { testDecalsAreDrawnOnTheirSurfaces(h); });
             guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });

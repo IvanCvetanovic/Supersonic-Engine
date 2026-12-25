@@ -8,6 +8,7 @@
 #include "core/Components.hpp"
 #include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
+#include "core/RenderSystem.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
@@ -384,6 +385,30 @@ void testADecalShowsItsMaterial() {
     CHECK(pool.Live() == 2 && pool.Looks().size() == 1);
 }
 
+// --- what the renderer is handed ---------------------------------------------------------------------------------------------------------
+
+void testADecalsPushRecordCarriesItsColourAndItsMaterial() {
+    DecalDraw draw;
+    draw.model = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f));
+    draw.color = glm::vec4(0.5f, 0.25f, 1.0f, 0.75f);
+    DecalLook look;
+    look.asset.roughness = 0.3f;
+    look.asset.metallic = 0.6f;
+    look.asset.ao = 0.9f;
+    look.asset.occlusionStrength = 0.4f;
+    const PushConstantData push = RenderSystem::DecalRecord(draw, look, 5);
+    CHECK(push.model == draw.model && push.albedoColor == draw.color && push.probeIndex == 5);
+    CHECK(push.material == glm::vec4(0.3f, 0.6f, 0.9f, 0.0f));
+    CHECK(test::nearly(push.emissive.x, 0.0f) && test::nearly(push.emissive.w, 0.4f));
+    CHECK(push.flags == 0 && push.skinPaletteBase == -1);
+    draw.unlit = true;
+    draw.blend = MaterialComponent::BlendMode::Premultiplied;
+    const PushConstantData flat = RenderSystem::DecalRecord(draw, look, 0);
+    CHECK(flat.flags == (PushConstantData::kUnlit | PushConstantData::kPremultiplied));
+    draw.blend = MaterialComponent::BlendMode::Additive;
+    CHECK(RenderSystem::DecalRecord(draw, look, 0).flags == PushConstantData::kUnlit);
+}
+
 // --- the simulation is not touched -------------------------------------------------------------------------------------------------------
 
 void testDecalsAreOutsideTheStateHash() {
@@ -421,7 +446,8 @@ static void runTests() {
     testNoDecalOnASkinOrAGoneEntity();
     testAReplacedSceneEmptiesThePoolAndKeepsItsSettings();
     testADecalShowsItsMaterial();
+    testADecalsPushRecordCarriesItsColourAndItsMaterial();
     testDecalsAreOutsideTheStateHash();
 }
 
-TEST_MAIN("test_decals", 188)
+TEST_MAIN("test_decals", 196)

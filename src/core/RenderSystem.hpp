@@ -17,6 +17,8 @@
 namespace Supersonic {
 
 class AnimationLibrary;
+struct DecalDraw;
+struct DecalLook;
 
 class RenderSystem {
 public:
@@ -150,6 +152,9 @@ public:
         // HK15: how many elements the HUD's draw loops examined this frame (UISystem::Render's UIDrawCounts, copied here by the app; the renderer never writes it,
         // it is what [Counts] prints beside what the frame drew). Zero with no HUD, so the row is left out.
         uint32_t uiElementVisits{0};
+
+        // HP4: decal quads drawn in the blended pass (core/Decals.hpp). Zero with none, so a scene without decals prints no row. LAST, as above.
+        uint32_t decalsDrawn{0};
     };
 
     // How many of a frame's gathered particles the instance buffer has room for
@@ -522,8 +527,11 @@ public:
         // either (see BlendRun). Last for the positional constructors.
         bool biased{false};
 
-        // The renderable's surfaceShaderID (HK9), as OpaqueDraw carries it. LAST.
+        // The renderable's surfaceShaderID (HK9), as OpaqueDraw carries it.
         uint32_t surfaceShader{0};
+
+        // HP4: the index of this draw's record in the decal records when it is a decal (which has no entity), else -1. LAST.
+        int32_t decal{-1};
     };
 
     // Orders blended draws by sorting layer (ascending, and FIRST: it overrules
@@ -546,6 +554,14 @@ public:
     // MeshRegistry (a draw record holds the mesh's buffers), so the suite that runs it is test_device, on whatever device the machine has.
     static void GatherDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, const glm::vec3& viewPosition,
                             Stats& stats, std::vector<OpaqueDraw>& opaque, std::vector<TransparentDraw>& transparent);
+
+    // THE DECALS (HP4, core/Decals.hpp). `DecalRecord` is one decal's push record, with no device. `AppendDecalDraws` adds a blended, depth-biased
+    // draw to `transparent` for every live decal whose quad meets the frustum (its record at `records[decal]`, which is cleared first), counts them
+    // in `stats`, prunes what is over and sorts the list again. With no decals `transparent` is untouched. Among decals the order is spawn order:
+    // each carries a depth that sorts it first in its layer, newest last, so on top.
+    static PushConstantData DecalRecord(const DecalDraw& draw, const DecalLook& look, int32_t probeIndex);
+    static void AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, Stats& stats,
+                                 std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records);
 
     // A run of consecutive blended draws, in the SORTED order, sharing a blend.
     //

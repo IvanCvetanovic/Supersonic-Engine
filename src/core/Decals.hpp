@@ -62,6 +62,8 @@ struct DecalLook {
     std::uint32_t albedoTextureID{0};
     std::uint32_t normalTextureID{0};
     std::uint32_t ormTextureID{0};
+    std::uint32_t overlayTextureID{0};
+    std::uint32_t glossTextureID{0};
     std::uint64_t textureGeneration{0};
     bool decodedColour{true};
     bool resolved{false};
@@ -102,6 +104,9 @@ public:
 
     std::size_t Live() const { return m_decals.size(); }
     std::uint64_t Spawned() const { return m_spawned; }
+
+    // The unit Quad's mesh, resolved by RenderSystem::SyncResources; not data.
+    std::uint32_t quadMeshID{0xFFFFFFFFu};
     std::uint64_t Evicted() const { return m_evicted; }   // pushed out by the capacity
     std::vector<DecalLook>& Looks() { return m_looks; }
     const std::vector<DecalLook>& Looks() const { return m_looks; }

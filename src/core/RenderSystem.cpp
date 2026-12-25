@@ -8,6 +8,7 @@
 #include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/Decals.hpp"
 #include "core/SoilBlend.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 
@@ -839,6 +840,26 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     };
     resolveEffects(registry, anyInactive);
     if (EffectsWorld* effects = EffectsWorld::Find(registry)) resolveEffects(effects->Registry(), Activation::Any(effects->Registry()));
+
+    // Decals (HP4): their materials' maps, decoded as a surface's are, and the unit quad they are drawn as.
+    if (DecalPool* decals = DecalPool::Find(registry); decals != nullptr && decals->Live() > 0) {
+        decals->quadMeshID = meshes.Acquire("Quad", "");
+        for (DecalLook& look : decals->Looks()) {
+            if (look.resolved && look.textureGeneration == textureGeneration && look.decodedColour == decodeColour) continue;
+            const MaterialAsset& asset = look.asset;
+            look.albedoTextureID = asset.albedoTexturePath.empty() ? textures.GetWhiteTexture()
+                                                                   : textures.Acquire(asset.albedoTexturePath, decodeColour, textures.GetCheckerTexture());
+            look.normalTextureID = asset.normalTexturePath.empty() ? textures.GetFlatNormalTexture()
+                                                                   : textures.Acquire(asset.normalTexturePath, false, textures.GetFlatNormalTexture());
+            look.ormTextureID = asset.ormTexturePath.empty() ? textures.GetNeutralOrmTexture()
+                                                             : textures.Acquire(asset.ormTexturePath, false, textures.GetNeutralOrmTexture());
+            look.overlayTextureID = textures.GetBlackTexture();
+            look.glossTextureID = textures.GetWhiteTexture();
+            look.textureGeneration = textureGeneration;
+            look.decodedColour = decodeColour;
+            look.resolved = true;
+        }
+    }
 
     const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
     const bool soilSampled = sampling ? sampling->sampled : PushConstantData::kSoilBlendSampled;
@@ -1772,6 +1793,65 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
     SortTransparentDraws(transparent);
 }
 
+PushConstantData RenderSystem::DecalRecord(const DecalDraw& draw, const DecalLook& look, int32_t probeIndex) {
+    PushConstantData push{};
+    push.model = draw.model;
+    push.albedoColor = draw.color;
+    push.material = glm::vec4(look.asset.roughness, look.asset.metallic, look.asset.ao, 0.0f);
+    push.emissive = glm::vec4(0.0f, 0.0f, 0.0f, look.asset.occlusionStrength);
+    push.probeIndex = probeIndex;
+    if (draw.unlit) push.flags |= PushConstantData::kUnlit;
+    if (draw.blend == MaterialComponent::BlendMode::Premultiplied) push.flags |= PushConstantData::kPremultiplied;
+    return push;
+}
+
+void RenderSystem::AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, Stats& stats,
+                                    std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records) {
+    records.clear();
+    DecalPool* pool = DecalPool::Find(registry);
+    if (pool == nullptr) return;
+    pool->Prune(registry);
+    const GpuMesh* quad = meshes.Get(pool->quadMeshID);
+    if (pool->Live() == 0 || !quad || quad->indexCount == 0) return;
+
+    static thread_local std::vector<DecalDraw> draws;
+    pool->Gather(registry, draws);
+    bool added = false;
+    for (const DecalDraw& draw : draws) {
+        const DecalLook& look = pool->Looks()[draw.look];
+        if (!look.resolved) continue;   // made after this frame's sync: drawn from the next
+        glm::vec3 worldMin, worldMax;
+        Frustum::TransformAABB(draw.model, glm::vec3(-0.5f, -0.5f, 0.0f), glm::vec3(0.5f, 0.5f, 0.0f), worldMin, worldMax);
+        if (!frustum.IntersectsAABB(worldMin, worldMax)) continue;
+
+        int32_t probeIndex = 0;
+        if (draw.on != entt::null) {
+            if (const auto* renderable = registry.try_get<RenderableComponent>(draw.on)) probeIndex = renderable->probeSlot;
+        }
+        TransparentDraw blended;
+        blended.mesh = quad;
+        blended.matrix = draw.model;
+        blended.albedoTextureID = look.albedoTextureID;
+        blended.normalTextureID = look.normalTextureID;
+        blended.ormTextureID = look.ormTextureID;
+        blended.overlayTextureID = look.overlayTextureID;
+        blended.glossTextureID = look.glossTextureID;
+        // A depth that is not one: first in its layer, in the order gathered, which is the pool's, so the newest is on top whatever the camera.
+        blended.viewDepth = std::numeric_limits<float>::infinity();
+        blended.gathered = static_cast<uint32_t>(transparent.size());
+        blended.blend = EquationFor(draw.blend);
+        blended.clampToEdge = true;
+        blended.sortLayer = pool->settings.sortLayer;
+        blended.biased = true;
+        blended.decal = static_cast<int32_t>(records.size());
+        records.push_back(DecalRecord(draw, look, probeIndex));
+        transparent.push_back(blended);
+        ++stats.decalsDrawn;
+        added = true;
+    }
+    if (added) SortTransparentDraws(transparent);
+}
+
 RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered, size_t recordsUsed,
                                                                uint32_t maxInstances) {
     const size_t room = recordsUsed >= maxInstances ? 0 : static_cast<size_t>(maxInstances) - recordsUsed;
@@ -1875,6 +1955,9 @@ void RenderSystem::Render(
         // The mesh section this draw is, or null for a mesh with one surface -
         // in which case the entity's own material describes it.
         const MeshMaterial* surface{nullptr};
+
+        // A record made already, for a draw that has no entity (a decal, HP4); null for one built from the entity below.
+        const PushConstantData* prebuilt{nullptr};
     };
 
     // Issues a planned pass: binds what each batch says has to be bound,
@@ -1924,8 +2007,9 @@ void RenderSystem::Render(
                 }
             }
 
-            const int32_t slot =
-                record(BuildRecord(registry, item.entity, *item.matrix, item.surface, item.key.surfaceShader));
+            const int32_t slot = record(item.prebuilt != nullptr
+                                            ? *item.prebuilt
+                                            : BuildRecord(registry, item.entity, *item.matrix, item.surface, item.key.surfaceShader));
 
             // The plan stopped at the same capacity `record` enforces, so a
             // refusal here means the two disagree about how full the buffer
@@ -1967,6 +2051,10 @@ void RenderSystem::Render(
     // THE GATHER, which is a function of its own (GatherDraws) so that the step from a renderable to a draw record - the sorting layer and the y rank it hands the two
     // sorts - is something a suite runs rather than a statement nobody checks; both lists come back in the order their passes will record.
     GatherDraws(registry, meshes, frustum, viewPosition, stats, opaque, transparent);
+
+    // The pool's decals join the blended list (HP4). Their records are built here and kept until the passes below have recorded them.
+    static thread_local std::vector<PushConstantData> decalRecords;
+    AppendDecalDraws(registry, meshes, frustum, stats, transparent, decalRecords);
 
     // WHAT MAKES TWO DRAWS ONE DRAW is decided by PlanPass now, over the
     // items gathered here: everything that is not per-instance has to match -
@@ -2187,6 +2275,7 @@ void RenderSystem::Render(
                 item.materialSet = blendedSet;
                 item.entity = draw.entity;
                 item.matrix = &draw.matrix;
+                if (draw.decal >= 0) item.prebuilt = &decalRecords[static_cast<size_t>(draw.decal)];
                 blendedItems.push_back(item);
             }
 

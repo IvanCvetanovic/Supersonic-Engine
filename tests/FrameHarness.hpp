@@ -54,6 +54,7 @@
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/Decals.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/Light2D.hpp"
 #include "core/RenderSettings.hpp"
@@ -199,6 +200,7 @@ public:
         m_registry.ctx().erase<Light2DShadowMask>();
         m_registry.ctx().erase<Light2DEye>();
         m_registry.ctx().erase<Light2DAlphaTest>();
+        m_registry.ctx().erase<DecalPool>();
         m_overlay.Clear();
         m_shapes.Clear();
         publishContext();

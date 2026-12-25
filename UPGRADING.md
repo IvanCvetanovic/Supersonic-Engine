@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Decals are drawn: blended, depth-biased quads, a `[Counts]` row (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a game that spawns a decal; source-compatible API additions
+Changed:    The renderer draws each live decal of `DecalPool` as a quad with the depth bias of `groundBias`, in the blended pass, in sort layer -1 (`DecalSettings::sortLayer`), first in that layer and among themselves in spawn order, culled by the frustum, lit by the reflection probe of what it lies on. `RenderSystem` gained `DecalRecord` and `AppendDecalDraws`, `TransparentDraw` a last field `decal`, `Stats` a last field `decalsDrawn` (printed as `Decals` in `[Counts]` when a frame had one). `SyncResources` resolves the decal materials' maps.
+Affects:    Nothing without a decal: the same draws, the same records, no new row. Code that builds a `TransparentDraw` with braces keeps its meaning.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_gpupass` (a decal over its wall, under what is nearer, over a tie by the bias, faded, additive, carried by a moved wall, under a pane of glass, its material's picture, counted and culled), also with the validation and synchronization layers on; `test_decals` (the push record); `test_speed` (the row). No game suite run.
+
 ### Decals: a bounded pool of bullet holes and scorch marks, `DecalPool` (HP4)    the commit that carries this entry, 25 December 2026
 Level:      Source-compatible API addition; nothing changes until a game calls it
 Changed:    New `core/Decals.hpp`: `DecalPool::For(registry)` holds decals (a point, a normal, a size, a roll, a `.material`, a colour, the entity it lies on) outside the simulation, dropping the oldest past 256 and ending each after its ticks (1800 by default, the last 120 fading). It is emptied when the scene is replaced and is in no state hash, save, checkpoint or recording. `Decals::Placement`, `Fade` and `WorldTick` are pure. Nothing draws the pool yet.
