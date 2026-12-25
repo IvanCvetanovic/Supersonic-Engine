@@ -1666,6 +1666,96 @@ void testARuntimeSaveKeepsTheLensTheCameraHad() {
     fs::remove_all(folder, ec);
 }
 
+// ---- a blend whose goal keeps turning does not flip ---------------------------------------------------------------------------------
+
+// The offset that makes a follow rig look along `yaw` degrees at its pivot, six behind it.
+glm::vec3 offsetLooking(float yaw) { return glm::vec3(-std::cos(glm::radians(yaw)) * 6.0f, 2.0f, -std::sin(glm::radians(yaw)) * 6.0f); }
+
+void testABlendKeepsTurningTheSameWay() {
+    for (const float way : {1.0f, -1.0f}) {
+        World w;
+        w.rig("Old");
+        w.tick();
+        const float from = w.cam().yaw;
+        const entt::entity next = w.rig("Next", 1);
+        w.get(next).blendTicks = 60;
+        w.get(next).blendEase = 0;   // linear
+        float goal = from + way * 150.0f;
+        float last = from;
+        float largest = 0.0f;
+        for (int tick = 0; tick < 70; ++tick) {
+            // The goal goes through the point opposite where the blend started.
+            w.get(next).offset = offsetLooking(goal);
+            w.tick();
+            largest = std::max(largest, std::fabs(cr::ShortestDegrees(last, w.cam().yaw)));
+            last = w.cam().yaw;
+            if (tick < 30) goal += way * 2.0f;
+        }
+        CHECK_MSG(largest < 10.0f, "the largest step of the blend's yaw was " + std::to_string(largest));
+        CHECK_MSG(std::fabs(cr::ShortestDegrees(w.cam().yaw, goal)) < 0.01f, "and it ends at the goal");
+    }
+}
+
+// A checkpoint taken while a blend has turned more than half a circle goes on the same way round.
+void testACheckpointKeepsTheWayABlendTurns() {
+    const fs::path folder = scratch("turn");
+    const fs::path file = folder / "turn.scene";
+    {
+        World w;
+        w.rig("Old");
+        const entt::entity next = w.rig("Next", 1);
+        w.get(next).blendTicks = 200;
+        w.get(next).blendEase = 0;
+        Activation::SetActive(w.registry, next, false);
+        const SerializationResult written = SceneSerializer::Serialize(w.registry, file.string());
+        CHECK_MSG(written.ok, written.message);
+    }
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "turn";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+
+    restProcess();
+    float after = 0.0f;
+    uint64_t afterHash = 0;
+    {
+        SimulationHost host(headlessOptions(file.string()));
+        entt::registry& registry = host.Registry();
+        host.RunFrames(2);
+        const entt::entity camera = byTag(registry, "Camera");
+        const float from = registry.get<CameraComponent>(camera).yaw;
+        Activation::SetActive(registry, byTag(registry, "Next"), true);
+        for (int i = 0; i < 30; ++i) {
+            registry.get<CameraRig3DComponent>(byTag(registry, "Next")).offset = offsetLooking(from + 150.0f + 2.0f * static_cast<float>(i));
+            host.RunFrames(1);
+        }
+        const CameraRigState& state = registry.get<CameraRig3DComponent>(byTag(registry, "Next")).state;
+        CHECK_MSG(state.blendTick < state.blendTicks && std::fabs(state.blendTurn) > 180.0f, "CONTROL: the blend has turned past half a circle");
+        const sg::WriteResult written = sg::Write(folder, "turn", registry, write);
+        CHECK_MSG(written.ok, written.error);
+        host.RunFrames(10);
+        after = registry.get<CameraComponent>(camera).yaw;
+        afterHash = host.Hash();
+    }
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(file.string()));
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "turn", read);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        host.RunFrames(10);
+        const float yaw = host.Registry().get<CameraComponent>(byTag(host.Registry(), "Camera")).yaw;
+        CHECK_MSG(bits(yaw) == bits(after), std::to_string(yaw) + " against " + std::to_string(after));
+        CHECK(host.Hash() == afterHash);
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1705,6 +1795,8 @@ void runTests() {
     testASaveMidBlendGoesOn();
     testAGameplaySaveKeepsTheAuthoredLens();
     testARuntimeSaveKeepsTheLensTheCameraHad();
+    testABlendKeepsTurningTheSameWay();
+    testACheckpointKeepsTheWayABlendTurns();
 }
 
 }   // namespace

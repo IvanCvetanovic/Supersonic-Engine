@@ -41,6 +41,7 @@ struct CameraRigState {
     uint32_t blendTick{0};     // ticks of the blend done, out of blendTicks
     uint32_t blendTicks{0};    // taken at the takeover, so that an edit of the authored one mid-blend changes nothing
     CameraRigPose blendFrom;
+    float blendTurn{0.0f};     // the yaw the blend turns through, unwrapped: a goal that goes on past half a turn is followed round and not flipped to the short way
     CameraRigPose pose;        // the last pose written
     glm::vec3 pivot{0.0f};     // the damped pivot, or the RTS focus
     glm::vec3 pivotVelocity{0.0f};
@@ -148,11 +149,17 @@ bool LookAngles(const glm::vec3& from, const glm::vec3& to, float& yawDegrees, f
 // The turn from one yaw to another in degrees, the short way round: (-180, 180].
 float ShortestDegrees(float from, float to);
 
+// The turn from `from` to `to` that goes on from `previousTurn`: the whole circles nearest to it, so that a goal turning past half a turn is followed the same way round.
+float ContinueTurn(float from, float to, float previousTurn);
+
 // How far a blend of `ticks` has got after `done` of them: 0 at 0, 1 at the end and ever after (and with no ticks).
 float BlendWeight(uint32_t done, uint32_t ticks, uint32_t ease);
 
 // Between two poses at `weight`: yaw the short way, everything else straight. Weight 0 is `from` to the bit and 1 is `to`.
 CameraRigPose Blend(const CameraRigPose& from, const CameraRigPose& to, float weight);
+
+// The same, turning the yaw through `yawTurn` degrees (ContinueTurn) and not the short way.
+CameraRigPose Blend(const CameraRigPose& from, const CameraRigPose& to, float weight, float yawTurn);
 
 // The way the pointer at the edge of a view of `size` pixels pans: x to the right, y forward (up the screen), each -1, 0 or 1. Outside the view, nothing.
 glm::vec2 EdgePan(const glm::vec2& pointer, const glm::vec2& size, float margin);

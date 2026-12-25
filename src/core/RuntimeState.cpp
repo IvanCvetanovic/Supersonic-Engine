@@ -572,7 +572,7 @@ bool finiteWorld(const entt::registry& registry, std::string& why) {
             return finite(p.position) && std::isfinite(p.yaw) && std::isfinite(p.pitch) && std::isfinite(p.fov) && std::isfinite(p.orthoHeight);
         };
         if (!pose(s.blendFrom) || !pose(s.pose) || !finite(s.pivot) || !finite(s.pivotVelocity) || !std::isfinite(s.yaw) || !std::isfinite(s.pitch) || !std::isfinite(s.distance) ||
-            !std::isfinite(s.boom) || !std::isfinite(s.railDistance) || !std::isfinite(s.trauma)) {
+            !std::isfinite(s.boom) || !std::isfinite(s.railDistance) || !std::isfinite(s.trauma) || !std::isfinite(s.blendTurn)) {
             return bad(entity, "the camera rig");
         }
     }
@@ -789,6 +789,7 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.f(s.boom);
             out.f(s.railDistance);
             out.f(s.trauma);
+            out.f(s.blendTurn);
             out.close();
         }
         out.end();
@@ -1321,6 +1322,7 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      s.boom = in.f();
                      s.railDistance = in.f();
                      s.trauma = in.f();
+                     s.blendTurn = in.f();
                      out.rigs3d.emplace_back(e, s);
                  })) &&
            (!block.Has("RiggedCameras") ||

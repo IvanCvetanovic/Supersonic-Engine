@@ -880,6 +880,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
             chain.f32("CameraRig3D.boom", s.boom);
             chain.f32("CameraRig3D.railDistance", s.railDistance);
             chain.f32("CameraRig3D.trauma", s.trauma);
+            if (s.blendTick < s.blendTicks) chain.f32("CameraRig3D.blendTurn", s.blendTurn);
         }
         if (const auto* rigged = riggedCameras.of(entity)) {
             chain.marker("RiggedCamera", kRiggedCameraDomain);

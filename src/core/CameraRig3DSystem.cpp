@@ -461,8 +461,10 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     const bool aimAngles = rig.mode == CameraRigMode::FirstPerson && aimDrives(registry, cameraEntity);
     CameraRigPose pose = goal;
     if (state.blendTick < state.blendTicks) {
+        state.blendTurn = state.blendTick == 0 ? CameraRig3D::ShortestDegrees(state.blendFrom.yaw, goal.yaw)
+                                               : CameraRig3D::ContinueTurn(state.blendFrom.yaw, goal.yaw, state.blendTurn);
         ++state.blendTick;
-        pose = CameraRig3D::Blend(state.blendFrom, goal, CameraRig3D::BlendWeight(state.blendTick, state.blendTicks, rig.blendEase));
+        pose = CameraRig3D::Blend(state.blendFrom, goal, CameraRig3D::BlendWeight(state.blendTick, state.blendTicks, rig.blendEase), state.blendTurn);
     }
     if (aimAngles) {
         pose.yaw = before.yaw;

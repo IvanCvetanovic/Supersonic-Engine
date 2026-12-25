@@ -64,12 +64,21 @@ float BlendWeight(uint32_t done, uint32_t ticks, uint32_t ease) {
     return Easing::Evaluate(ease, static_cast<float>(done) / static_cast<float>(ticks));
 }
 
+float ContinueTurn(float from, float to, float previousTurn) {
+    const float turn = previousTurn + ShortestDegrees(from + previousTurn, to);
+    return std::isfinite(turn) ? turn : 0.0f;
+}
+
 CameraRigPose Blend(const CameraRigPose& from, const CameraRigPose& to, float weight) {
+    return Blend(from, to, weight, ShortestDegrees(from.yaw, to.yaw));
+}
+
+CameraRigPose Blend(const CameraRigPose& from, const CameraRigPose& to, float weight, float yawTurn) {
     if (!(weight > 0.0f)) return from;
     if (weight >= 1.0f) return to;
     CameraRigPose out;
     out.position = from.position + (to.position - from.position) * weight;
-    out.yaw = from.yaw + ShortestDegrees(from.yaw, to.yaw) * weight;
+    out.yaw = from.yaw + yawTurn * weight;
     out.pitch = from.pitch + (to.pitch - from.pitch) * weight;
     out.fov = from.fov + (to.fov - from.fov) * weight;
     out.orthoHeight = from.orthoHeight + (to.orthoHeight - from.orthoHeight) * weight;
