@@ -473,6 +473,49 @@ AnimationGraphParse ParseAnimationGraph(const std::string& text) {
     return finish();
 }
 
+void BlendWeights1D(const std::vector<double>& points, double at, std::vector<double>& weights) {
+    weights.assign(points.size(), 0.0);
+    if (points.empty()) return;
+    // Written so that a NaN takes the first point, as an at below it does.
+    if (!(at > points.front())) {
+        weights.front() = 1.0;
+        return;
+    }
+    if (at >= points.back()) {
+        weights.back() = 1.0;
+        return;
+    }
+    size_t i = 0;
+    while (i + 2 < points.size() && at >= points[i + 1]) ++i;
+    const double t = (at - points[i]) / (points[i + 1] - points[i]);
+    weights[i] = 1.0 - t;
+    weights[i + 1] = t;
+}
+
+void BlendWeights2D(const std::vector<glm::dvec2>& points, const glm::dvec2& at, std::vector<double>& weights) {
+    weights.assign(points.size(), 0.0);
+    if (points.empty()) return;
+    if (!std::isfinite(at.x) || !std::isfinite(at.y)) {
+        weights.front() = 1.0;
+        return;
+    }
+    double sum = 0.0;
+    for (size_t i = 0; i < points.size(); ++i) {
+        double band = 1.0;
+        for (size_t j = 0; j < points.size(); ++j) {
+            if (j == i) continue;
+            const double dx = points[j].x - points[i].x;
+            const double dy = points[j].y - points[i].y;
+            const double along = ((at.x - points[i].x) * dx + (at.y - points[i].y) * dy) / (dx * dx + dy * dy);
+            band = std::min(band, std::clamp(1.0 - along, 0.0, 1.0));
+        }
+        weights[i] = band;
+        sum += band;
+    }
+    // The point nearest the place is always worth at least a half, so the sum is never 0.
+    for (double& w : weights) w /= sum;
+}
+
 AnimationGraphLibrary& AnimationGraphLibrary::For(entt::registry& registry) {
     if (auto* found = registry.ctx().find<AnimationGraphLibrary>()) return *found;
     return registry.ctx().emplace<AnimationGraphLibrary>();
@@ -521,6 +564,10 @@ bool AnimationGraphLibrary::Reload(const std::string& path) {
         return false;
     }
     return apply(path, text, *slot);
+}
+
+bool AnimationGraphLibrary::ReloadIfAsked(const std::string& path) {
+    return m_slots.count(path) != 0 && Reload(path);
 }
 
 std::uint64_t AnimationGraphLibrary::DigestOf(const std::string& path) const {

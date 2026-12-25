@@ -3,12 +3,15 @@
 
 #include "TestHarness.hpp"
 
+#include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
 #include "core/AnimationGraph.hpp"
+#include "core/AnimationGraphSystem.hpp"
 
 using namespace Supersonic;
 namespace fs = std::filesystem;
@@ -249,13 +252,334 @@ void testTheLibraryKeepsTheLastGraphThatLoaded() {
     CHECK_MSG(library.ErrorOf(missing).rfind(missing + ": ", 0) == 0, library.ErrorOf(missing));
     writeText(missing, kFullGraph);
     CHECK_MSG(library.Acquire(missing) == nullptr, "a failed load is remembered until a reload");
-    CHECK(library.Reload(missing));
+    CHECK(library.ReloadIfAsked(missing));
     CHECK(library.Acquire(missing) != nullptr);
+    CHECK_MSG(!library.ReloadIfAsked((folder / "unasked.animgraph").string()), "a file nobody asked for is not read by a reload");
 
     CHECK(library.Insert("built in code", kFullGraph));
     CHECK(library.Acquire("built in code") != nullptr);
     CHECK(!library.Insert("broken in code", "{"));
     CHECK(library.Acquire("broken in code") == nullptr && !library.ErrorOf("broken in code").empty());
+}
+
+
+// ---- the weights -------------------------------------------------------------------------------------------------------------------
+
+bool nearly(double a, double b, double tolerance = 1.0e-12) { return std::fabs(a - b) <= tolerance; }
+
+bool weightsAre(const std::vector<double>& got, std::initializer_list<double> want) {
+    if (got.size() != want.size()) return false;
+    size_t i = 0;
+    for (const double w : want) {
+        if (!nearly(got[i++], w)) return false;
+    }
+    return true;
+}
+
+std::string shown(const std::vector<double>& weights) {
+    std::string out;
+    for (const double w : weights) out += std::to_string(w) + " ";
+    return out;
+}
+
+void testTheOneDimensionalWeightsAreTheTwoNeighbours() {
+    const std::vector<double> points{0.0, 1.5, 4.0};
+    std::vector<double> w;
+    BlendWeights1D(points, 0.0, w);
+    CHECK_MSG(weightsAre(w, {1.0, 0.0, 0.0}), shown(w));
+    BlendWeights1D(points, 1.5, w);
+    CHECK_MSG(weightsAre(w, {0.0, 1.0, 0.0}), shown(w));
+    BlendWeights1D(points, 0.75, w);
+    CHECK_MSG(weightsAre(w, {0.5, 0.5, 0.0}), shown(w));
+    BlendWeights1D(points, 3.375, w);  // 0.75 of the way from 1.5 to 4
+    CHECK_MSG(weightsAre(w, {0.0, 0.25, 0.75}), shown(w));
+    BlendWeights1D(points, -5.0, w);
+    CHECK_MSG(weightsAre(w, {1.0, 0.0, 0.0}), shown(w));
+    BlendWeights1D(points, 90.0, w);
+    CHECK_MSG(weightsAre(w, {0.0, 0.0, 1.0}), shown(w));
+    BlendWeights1D(points, std::nan(""), w);
+    CHECK_MSG(weightsAre(w, {1.0, 0.0, 0.0}), shown(w));
+    BlendWeights1D({2.0}, 7.0, w);
+    CHECK(weightsAre(w, {1.0}));
+    BlendWeights1D({}, 0.0, w);
+    CHECK(w.empty());
+}
+
+void testTheTwoDimensionalWeightsAreGradientBands() {
+    const std::vector<glm::dvec2> points{{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}};
+    std::vector<double> w;
+    for (size_t i = 0; i < points.size(); ++i) {
+        BlendWeights2D(points, points[i], w);
+        std::vector<double> one(points.size(), 0.0);
+        one[i] = 1.0;
+        CHECK_MSG(w == one, "exactly one-hot on a point: " + shown(w));
+    }
+    BlendWeights2D(points, {0.5, 0.0}, w);
+    CHECK_MSG(weightsAre(w, {0.5, 0.5, 0.0}), shown(w));
+    BlendWeights2D(points, {0.25, 0.25}, w);
+    CHECK_MSG(weightsAre(w, {0.6, 0.2, 0.2}), shown(w));
+    // The control: an inverse-distance mix says another thing there, so the oracle can tell them apart.
+    double inverse[3] = {0.0, 0.0, 0.0};
+    double sum = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        inverse[i] = 1.0 / glm::length(glm::dvec2(0.25, 0.25) - points[static_cast<size_t>(i)]);
+        sum += inverse[i];
+    }
+    CHECK_MSG(!nearly(inverse[0] / sum, 0.6, 1.0e-3), std::to_string(inverse[0] / sum));
+    for (const glm::dvec2 at : {glm::dvec2(3.0, 3.0), glm::dvec2(-2.0, 0.5), glm::dvec2(0.4, -9.0), glm::dvec2(0.3, 0.3)}) {
+        BlendWeights2D(points, at, w);
+        double total = 0.0;
+        for (const double v : w) {
+            CHECK(v >= 0.0 && v <= 1.0);
+            total += v;
+        }
+        CHECK_MSG(nearly(total, 1.0), shown(w));
+    }
+    BlendWeights2D(points, {std::nan(""), 0.0}, w);
+    CHECK_MSG(weightsAre(w, {1.0, 0.0, 0.0}), shown(w));
+    BlendWeights2D({{4.0, 4.0}}, {0.0, 0.0}, w);
+    CHECK(weightsAre(w, {1.0}));
+}
+
+// ---- the pose ----------------------------------------------------------------------------------------------------------------------
+
+glm::quat aboutZ(float degrees) { return glm::angleAxis(glm::radians(degrees), glm::vec3(0.0f, 0.0f, 1.0f)); }
+glm::quat aboutX(float degrees) { return glm::angleAxis(glm::radians(degrees), glm::vec3(1.0f, 0.0f, 0.0f)); }
+glm::vec4 stored(const glm::quat& q) { return {q.x, q.y, q.z, q.w}; }
+
+// root -> spine -> head, and root -> leg.
+Skeleton puppet() {
+    Skeleton skeleton;
+    const char* names[] = {"root", "spine", "head", "leg"};
+    const int parents[] = {-1, 0, 1, 0};
+    for (int i = 0; i < 4; ++i) {
+        Joint joint;
+        joint.name = names[i];
+        joint.parent = parents[i];
+        joint.restTranslation = {0.0f, static_cast<float>(i), 0.0f};
+        skeleton.joints.push_back(joint);
+    }
+    return skeleton;
+}
+
+AnimChannel channel(int joint, AnimPath path, std::vector<std::pair<float, glm::vec4>> keys) {
+    AnimChannel out;
+    out.joint = joint;
+    out.path = path;
+    out.interpolation = AnimInterpolation::Linear;
+    for (const auto& [time, value] : keys) {
+        out.times.push_back(time);
+        out.values.push_back(value);
+    }
+    return out;
+}
+
+// A still clip that says every joint's translation and rotation.
+AnimationClip still(const std::string& name, glm::vec3 (*translation)(int), glm::quat (*rotation)(int)) {
+    AnimationClip clip;
+    clip.name = name;
+    clip.duration = 1.0f;
+    for (int joint = 0; joint < 4; ++joint) {
+        clip.channels.push_back(channel(joint, AnimPath::Translation, {{0.0f, glm::vec4(translation(joint), 0.0f)}}));
+        clip.channels.push_back(channel(joint, AnimPath::Rotation, {{0.0f, stored(rotation(joint))}}));
+    }
+    return clip;
+}
+
+std::vector<AnimationClip> puppetClips() {
+    std::vector<AnimationClip> clips;
+    clips.push_back(still("A", [](int j) { return glm::vec3(static_cast<float>(j), 0.0f, 0.0f); },
+                          [](int j) { return aboutZ(10.0f * static_cast<float>(j)); }));
+    clips.push_back(still("B", [](int j) { return glm::vec3(static_cast<float>(j), 10.0f, 0.0f); },
+                          [](int j) { return aboutZ(50.0f + 10.0f * static_cast<float>(j)); }));
+    clips.push_back(still("C", [](int j) { return glm::vec3(0.0f, 0.0f, static_cast<float>(j)); }, [](int) { return aboutX(30.0f); }));
+    // A head that turns from 20 to 60 degrees over its second, and a leg that rises.
+    AnimationClip nod;
+    nod.name = "Nod";
+    nod.duration = 1.0f;
+    nod.channels.push_back(channel(2, AnimPath::Rotation, {{0.0f, stored(aboutZ(20.0f))}, {1.0f, stored(aboutZ(60.0f))}}));
+    nod.channels.push_back(channel(3, AnimPath::Translation, {{0.0f, {0.0f, 3.0f, 0.0f, 0.0f}}, {1.0f, {0.0f, 7.0f, 0.0f, 0.0f}}}));
+    clips.push_back(nod);
+    return clips;
+}
+
+bool sameBits(const JointPose& a, const JointPose& b) {
+    return std::memcmp(&a.translation, &b.translation, sizeof a.translation) == 0 && std::memcmp(&a.rotation, &b.rotation, sizeof a.rotation) == 0 &&
+           std::memcmp(&a.scale, &b.scale, sizeof a.scale) == 0;
+}
+
+bool closeTo(const JointPose& a, const glm::vec3& t, const glm::quat& r) {
+    return glm::length(a.translation - t) < 1.0e-5f && std::fabs(glm::dot(a.rotation, r)) > 1.0f - 1.0e-6f;
+}
+
+std::string shown(const JointPose& p) {
+    return "t " + std::to_string(p.translation.x) + " " + std::to_string(p.translation.y) + " " + std::to_string(p.translation.z) + " r " +
+           std::to_string(p.rotation.w) + " " + std::to_string(p.rotation.x) + " " + std::to_string(p.rotation.y) + " " +
+           std::to_string(p.rotation.z);
+}
+
+// The pose of a graph over the puppet at the layer states given.
+std::vector<JointPose> posed(const std::string& text, const std::vector<AnimationGraphLayerState>& layers,
+                             const std::vector<std::pair<std::string, double>>& parameters = {}) {
+    const AnimationGraphParse parsed = ParseAnimationGraph(text);
+    CHECK_MSG(parsed.ok, "line " + std::to_string(parsed.line) + ": " + parsed.error);
+    AnimationGraphComponent component;
+    for (const auto& [name, value] : parameters) AnimationGraphSystem::SetParameter(component, name, value);
+    std::vector<JointPose> out;
+    if (parsed.ok) AnimationGraphSystem::Pose(parsed.graph, puppet(), puppetClips(), component, layers, out);
+    out.resize(4);
+    return out;
+}
+
+std::vector<JointPose> sampled(const std::string& clip, float time) {
+    for (const AnimationClip& c : puppetClips()) {
+        if (c.name == clip) {
+            std::vector<JointPose> out;
+            AnimationSystem::SamplePoseDet(puppet(), c, time, out);
+            return out;
+        }
+    }
+    return std::vector<JointPose>(4);
+}
+
+AnimationGraphLayerState at(const std::string& state, double phase = 0.0) {
+    AnimationGraphLayerState s;
+    s.state = state;
+    s.phase = phase;
+    return s;
+}
+
+std::string graphText(const std::string& layers, const std::string& parameters = "") {
+    return "{ \"Version\": 1, \"Parameters\": [ " + parameters + " ], \"Layers\": [ " + layers + " ] }";
+}
+
+const char* const kSpeed = R"({ "Name": "speed", "Type": "Float" }, { "Name": "upper", "Type": "Float", "Default": 1 })";
+
+std::string baseOf(const std::string& state) { return "{ \"Name\": \"Base\", \"States\": [ " + state + " ] }"; }
+
+void testABlendSpaceMixesItsClips() {
+    const std::string text = graphText(baseOf(R"({ "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [
+        { "Clip": "A", "At": 0 }, { "Clip": "B", "At": 1 } ] } })"), kSpeed);
+    const auto a = sampled("A", 0.0f);
+    const auto b = sampled("B", 0.0f);
+    const auto low = posed(text, {at("Move")}, {{"speed", 0.0}});
+    const auto high = posed(text, {at("Move")}, {{"speed", 1.0}});
+    for (size_t j = 0; j < 4; ++j) {
+        CHECK_MSG(sameBits(low[j], a[j]), "on the first point it is that clip: " + shown(low[j]));
+        CHECK_MSG(sameBits(high[j], b[j]), "and on the last: " + shown(high[j]));
+    }
+    const auto quarter = posed(text, {at("Move")}, {{"speed", 0.25}});
+    for (size_t j = 0; j < 4; ++j) {
+        const glm::vec3 t = a[j].translation * 0.75f + b[j].translation * 0.25f;
+        const glm::quat r = glm::normalize(a[j].rotation * 0.75f + b[j].rotation * 0.25f);
+        CHECK_MSG(closeTo(quarter[j], t, r), shown(quarter[j]));
+    }
+    // A clip the rig does not have is left out, and the weights of the rest are made to sum to 1.
+    const std::string missing = graphText(baseOf(R"({ "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [
+        { "Clip": "A", "At": 0 }, { "Clip": "Nope", "At": 1 } ] } })"), kSpeed);
+    const auto lone = posed(missing, {at("Move")}, {{"speed", 0.5}});
+    for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(lone[j], a[j]), shown(lone[j]));
+    // A 2D space at the place the weights are 0.6, 0.2, 0.2.
+    const std::string plane = graphText(baseOf(R"({ "Name": "S", "Blend2D": { "X": "speed", "Y": "upper", "Points": [
+        { "Clip": "A", "At": [0, 0] }, { "Clip": "B", "At": [1, 0] }, { "Clip": "C", "At": [0, 1] } ] } })"), kSpeed);
+    const auto c = sampled("C", 0.0f);
+    const auto mixed = posed(plane, {at("S")}, {{"speed", 0.25}, {"upper", 0.25}});
+    for (size_t j = 0; j < 4; ++j) {
+        const glm::vec3 t = a[j].translation * 0.6f + b[j].translation * 0.2f + c[j].translation * 0.2f;
+        CHECK_MSG(glm::length(mixed[j].translation - t) < 1.0e-5f, shown(mixed[j]));
+        CHECK(std::fabs(glm::length(mixed[j].rotation) - 1.0f) < 1.0e-6f);
+    }
+}
+
+std::string masked(const std::string& joint, const std::string& weight = "1", const std::string& extra = "") {
+    return graphText(baseOf(R"({ "Name": "S", "Clip": "A" })") +
+                     ", { \"Name\": \"Top\", \"Mask\": [ { \"Joint\": \"" + joint + "\", \"Weight\": " + weight + " } ], " + extra +
+                     " \"States\": [ { \"Name\": \"T\", \"Clip\": \"B\" }, { \"Name\": \"Off\" } ] }",
+                     kSpeed);
+}
+
+void testJointsTheMaskDoesNotReachAreTheBaseBitForBit() {
+    const auto a = sampled("A", 0.0f);
+    const auto b = sampled("B", 0.0f);
+    const auto out = posed(masked("spine"), {at("S"), at("T")});
+    CHECK_MSG(sameBits(out[0], a[0]), "the root is outside the mask: " + shown(out[0]));
+    CHECK_MSG(sameBits(out[3], a[3]), "so is the leg: " + shown(out[3]));
+    CHECK_MSG(sameBits(out[1], b[1]), "the spine is in it: " + shown(out[1]));
+    CHECK_MSG(sameBits(out[2], b[2]), "and so is its child: " + shown(out[2]));
+    // The control: the same layer with the root in its mask changes it.
+    const auto whole = posed(masked("root"), {at("S"), at("T")});
+    for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(whole[j], b[j]), shown(whole[j]));
+
+    const auto half = posed(masked("spine", "0.5"), {at("S"), at("T")});
+    CHECK(sameBits(half[0], a[0]) && sameBits(half[3], a[3]));
+    for (const size_t j : {size_t{1}, size_t{2}}) {
+        CHECK_MSG(closeTo(half[j], (a[j].translation + b[j].translation) * 0.5f, glm::normalize(a[j].rotation + b[j].rotation)), shown(half[j]));
+    }
+
+    // A mask within a mask: the nearest listed ancestor says the weight.
+    const std::string inner = graphText(baseOf(R"({ "Name": "S", "Clip": "A" })") +
+                                        R"(, { "Name": "Top", "Mask": [ { "Joint": "spine", "Weight": 1 }, { "Joint": "head", "Weight": 0 } ],
+                                              "States": [ { "Name": "T", "Clip": "B" } ] })", kSpeed);
+    const auto cut = posed(inner, {at("S"), at("T")});
+    CHECK(sameBits(cut[1], b[1]) && sameBits(cut[2], a[2]));
+
+    // A layer at weight 0 (by its parameter) or in an empty state writes nothing.
+    for (const auto& off : {posed(masked("root", "1", "\"WeightParameter\": \"speed\", "), {at("S"), at("T")}),
+                            posed(masked("root", "1"), {at("S"), at("Off")})}) {
+        for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(off[j], a[j]), shown(off[j]));
+    }
+    const auto on = posed(masked("root", "1", "\"WeightParameter\": \"speed\", "), {at("S"), at("T")}, {{"speed", 2.0}});
+    for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(on[j], b[j]), "a weight parameter is held to [0, 1]: " + shown(on[j]));
+}
+
+void testAnAdditiveLayerAddsWhatItsClipChangedSinceItsFirstFrame() {
+    const std::string additive = graphText(baseOf(R"({ "Name": "S", "Clip": "A" })") +
+                                           R"(, { "Name": "Add", "Mode": "Additive", "Mask": [ { "Joint": "spine" } ],
+                                                 "States": [ { "Name": "N", "Clip": "Nod", "Loop": false } ] })", kSpeed);
+    const auto a = sampled("A", 0.0f);
+    const auto first = posed(additive, {at("S"), at("N", 0.0)});
+    for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(first[j], a[j]), "the first frame adds nothing: " + shown(first[j]));
+    const auto last = posed(additive, {at("S"), at("N", 1.0)});
+    CHECK(sameBits(last[0], a[0]));
+    CHECK_MSG(sameBits(last[3], a[3]), "the leg moves in the clip and is not in the mask: " + shown(last[3]));
+    CHECK_MSG(closeTo(last[2], a[2].translation, glm::normalize(a[2].rotation * aboutZ(40.0f))), "the head turns 40 degrees more: " + shown(last[2]));
+    // Half way, half the turn (the tick's nlerp, so not quite 20 degrees).
+    const auto middle = posed(additive, {at("S"), at("N", 0.5)});
+    CHECK_MSG(closeTo(middle[2], a[2].translation, glm::normalize(a[2].rotation * aboutZ(20.0f))), shown(middle[2]));
+    // The leg's rise is added too where the mask reaches it.
+    const auto legs = posed(graphText(baseOf(R"({ "Name": "S", "Clip": "A" })") +
+                                      R"(, { "Name": "Add", "Mode": "Additive", "Mask": [ { "Joint": "leg" } ],
+                                            "States": [ { "Name": "N", "Clip": "Nod", "Loop": false } ] })", kSpeed),
+                            {at("S"), at("N", 1.0)});
+    CHECK_MSG(glm::length(legs[3].translation - (a[3].translation + glm::vec3(0.0f, 4.0f, 0.0f))) < 1.0e-5f, shown(legs[3]));
+    // The control: the same layer overriding says the clip's own pose.
+    const auto over = posed(graphText(baseOf(R"({ "Name": "S", "Clip": "A" })") +
+                                      R"(, { "Name": "Add", "Mask": [ { "Joint": "spine" } ], "States": [ { "Name": "N", "Clip": "Nod", "Loop": false } ] })", kSpeed),
+                            {at("S"), at("N", 1.0)});
+    CHECK_MSG(closeTo(over[2], glm::vec3(0.0f, 2.0f, 0.0f), aboutZ(60.0f)), shown(over[2]));
+}
+
+void testACrossFadeIsBetweenTheTwoStates() {
+    const std::string text = graphText(baseOf(R"({ "Name": "A", "Clip": "A" }, { "Name": "B", "Clip": "B" })"), kSpeed);
+    const auto a = sampled("A", 0.0f);
+    const auto b = sampled("B", 0.0f);
+    AnimationGraphLayerState fading = at("B");
+    fading.from = "A";
+    fading.duration = 1.0;
+    fading.elapsed = 0.25;
+    const auto quarter = posed(text, {fading});
+    for (size_t j = 0; j < 4; ++j) {
+        CHECK_MSG(closeTo(quarter[j], a[j].translation * 0.75f + b[j].translation * 0.25f,
+                          glm::normalize(a[j].rotation * 0.75f + b[j].rotation * 0.25f)), shown(quarter[j]));
+    }
+    fading.elapsed = 0.0;
+    const auto start = posed(text, {fading});
+    for (size_t j = 0; j < 4; ++j) CHECK_MSG(closeTo(start[j], a[j].translation, a[j].rotation), shown(start[j]));
+    // A state the graph no longer has is the layer's entry state.
+    const auto lost = posed(text, {at("Gone", 0.5)});
+    for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(lost[j], a[j]), shown(lost[j]));
+    const auto none = posed(text, {});
+    for (size_t j = 0; j < 4; ++j) CHECK_MSG(sameBits(none[j], a[j]), shown(none[j]));
 }
 
 void runTests() {
@@ -264,6 +588,12 @@ void runTests() {
     testTheShapeFaultsAreRefused();
     testTheDigestIsOfWhatTheGraphSays();
     testTheLibraryKeepsTheLastGraphThatLoaded();
+    testTheOneDimensionalWeightsAreTheTwoNeighbours();
+    testTheTwoDimensionalWeightsAreGradientBands();
+    testABlendSpaceMixesItsClips();
+    testJointsTheMaskDoesNotReachAreTheBaseBitForBit();
+    testAnAdditiveLayerAddsWhatItsClipChangedSinceItsFirstFrame();
+    testACrossFadeIsBetweenTheTwoStates();
 }
 
 } // namespace

@@ -121,6 +121,13 @@ struct AnimationGraphParse {
 // Pure: no file, no log.
 AnimationGraphParse ParseAnimationGraph(const std::string& text);
 
+// The weights of a blend space's points for a place in it, one a point, summing to 1 (empty for no points). Closed forms in + - * /.
+// 1D: the points in increasing order, linear between the two the place is between, the end one outside them. 2D: Cartesian gradient
+// bands - a point's weight is the least, over every other point, of 1 - (p - pi).(pj - pi) / |pj - pi|^2 held in [0, 1], and the
+// weights are then normalised; a place on a point is that point alone. A place that is not a number is the first point.
+void BlendWeights1D(const std::vector<double>& points, double at, std::vector<double>& weights);
+void BlendWeights2D(const std::vector<glm::dvec2>& points, const glm::dvec2& at, std::vector<double>& weights);
+
 // Every graph a registry has asked for, loaded once. It lives in the registry's context (For), so a scene load keeps it.
 class AnimationGraphLibrary {
 public:
@@ -143,6 +150,8 @@ public:
 
     // Reads `path` again. True when a new graph replaced what was there; a file that no longer loads keeps the graph that did.
     bool Reload(const std::string& path);
+    // Reload, for a path that has been asked for (whether it loaded or not, so that a broken file that is fixed is read); false otherwise.
+    bool ReloadIfAsked(const std::string& path);
 
     // 0 for a path with no graph.
     std::uint64_t DigestOf(const std::string& path) const;

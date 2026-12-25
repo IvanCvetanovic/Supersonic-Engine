@@ -1,5 +1,7 @@
 #include "core/AssetRefs.hpp"
 
+#include "core/AnimationGraphSystem.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -54,7 +56,8 @@ namespace Supersonic {
     X(UIToggleComponent, offImage, UIToggleComponent, offImage, UIImage, Standard, None)                              \
     X(UISliderComponent, trackImage, UISliderComponent, trackImage, UIImage, Standard, None)                          \
     X(UISliderComponent, fillImage, UISliderComponent, fillImage, UIImage, Standard, None)                            \
-    X(UISliderComponent, handleImage, UISliderComponent, handleImage, UIImage, Standard, None)
+    X(UISliderComponent, handleImage, UISliderComponent, handleImage, UIImage, Standard, None)                        \
+    X(AnimationGraphComponent, graphPath, AnimationGraphComponent, graphPath, AnimationGraph, Standard, None)
 
 // The same for what lives in the registry's context instead of on an entity.
 #define SUPERSONIC_ASSET_CONTEXT_ROWS(X) \
@@ -107,6 +110,7 @@ const char* AssetKindName(AssetKind kind) {
         case AssetKind::Environment: return "Environment";
         case AssetKind::SurfaceShader: return "SurfaceShader";
         case AssetKind::CollisionMesh: return "CollisionMesh";
+        case AssetKind::AnimationGraph: return "AnimationGraph";
     }
     return "?";
 }

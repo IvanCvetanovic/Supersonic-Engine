@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Animation graphs: the pose, and a graph's path is a watched file (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Compile (source-compatible API additions; `AssetKind::AnimationGraph` at the end of the enum)
+Changed:    `AnimationGraphSystem::Pose` mixes a graph's blend spaces and layers into a pose (`BlendWeights1D`/`2D` are its weights); `AnimationGraphComponent` is defined (nothing drives or saves it yet). Its `graphPath` is a row of `AssetRefs::Table`, so a graph file is watched, renamed with the asset and packaged, and `AssetReload::Targets::ReloadAnimationGraph` reads it again when it changes.
+Affects:    A game with its own `switch` over `AssetKind` without a `default` (a new enumerator); none is known to.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_animgraph`, `test_assetwatcher`; no game suite run.
+
 ### Animation graphs: the `.animgraph` asset (HP13)    the commit that carries this entry, 25 December 2026
 Level:      Compile (source-compatible API additions); Build (a new suite)
 Changed:    A new JSON asset, an animation graph (`core/AnimationGraph.hpp`): parameters, layers of states and conditional transitions, 1D and 2D blend spaces and joint masks, read with faults named by line. `AnimationGraphLibrary` keeps one per path in the registry's context. Nothing reads a graph yet but its suite.

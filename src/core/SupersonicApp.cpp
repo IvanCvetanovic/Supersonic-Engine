@@ -27,6 +27,7 @@
 #include "core/CameraSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/AudioReadout.hpp"
+#include "core/AnimationGraph.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
@@ -653,6 +654,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         // And the triangles a mesh collider was built from (HP11), for the same reason.
         bool InvalidateMeshCollider(const std::string& path) override {
             return MeshColliderCache::For(m_app.m_registry).Invalidate(path) > 0;
+        }
+        // An animation graph the run has read (HP13) is read again; one that no longer parses keeps the graph it had, and the log names the line.
+        bool ReloadAnimationGraph(const std::string& path) override {
+            if (AnimationGraphLibrary::Find(m_app.m_registry) == nullptr) return false;
+            return AnimationGraphLibrary::For(m_app.m_registry).ReloadIfAsked(path);
         }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
