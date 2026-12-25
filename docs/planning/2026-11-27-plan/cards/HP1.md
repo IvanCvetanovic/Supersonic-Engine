@@ -65,3 +65,57 @@ A new component, a system that runs once a tick inside the physics step, a per-t
 - Targets are where this tick's solver left them: a target that moves farther than its size in one tick can be missed (no relative-motion sweep).
 
 **Not built**: the continuous flag, substeps, ABI calls, events, surface ids (HP14), turning a projectile to face its velocity, per-target pierce rules, relative-motion sweeps, a broadphase for the casts (HS2): each cast walks every collider.
+
+## As built
+
+Built on `cloud/bk-shooter` from `3953c0e`, 25 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`.
+
+### Commits
+
+| Commit | What it is |
+|---|---|
+| `deed195` | this card |
+| `569a5ee` | `core/ProjectileSystem.hpp`, the codec object `Projectile`, the `StateHash` fold, the checkpoint's optional `Projectiles` list, the new suite `test_projectiles` (108 suites) |
+| `0e19020` | the swept mover, its hit list and its destroy queue |
+| `f0d2c8b` | pierce, ricochet, ties, owners, triggers, tile maps and pushes |
+| `d82031b` | the cases that a first round of mutants of the mover got past |
+| `4a770f4` | the tick: two statements in `SimulationDriver`'s `physics` step, a `test_simdriver` leg, a mid-flight checkpoint leg in `test_checkpoint`, ARCHITECTURE.md 7s |
+| `541b0f0` | the inspector's Projectile section and Add Component entry |
+| `20bfc5d` | a projectile's owner follows a renumbered load |
+| `d92e169`, `1ca826c` | the smoke scene `tests/smoke/projectiles.scene`, held by a case and replayed; a light in it |
+| the closing commit | this section, the queue rows, the tracker row |
+
+### What stands, in the terms of the design above
+
+Points 1 to 10 are built as written except as below. The tick has no new step (8f's physics row says what runs there) and `tools/verify-tick-steps.sh` is unchanged and green.
+
+### Where it differs from the design above
+
+- **A target already passed.** A passed entity is refused for the rest of the flight. For a tile map the refusal is of the cell passed (and of any hit that starts overlapping, so a run of cells the sphere is still inside is one wall); a wall further along the same map is a new hit. The design's "only while the sphere is still inside it" was wrong for the general case.
+- **The 8 is of bounces, not of sweeps.** Each pierce removes a target, so pierces are not counted; `kProjectileMaxBouncesPerTick` bounds a corner trap and what is left of the tick after the eighth bounce is dropped.
+- **A hit that pushes** applies the impulse to what was hit, never for a trigger, and only when the approach speed is above zero.
+- **`SceneSwitch::ForEachReference` visits `ProjectileComponent::owner`.** Not in the design: that list is written by hand, and without the new row an additive or Switch load that renumbered the owner left the projectile refusing the wrong entity (the case failed first).
+- **A renumbering is logged once** by the engine, as for every other reference; no new message.
+
+### Seen to fail first, and controls
+
+Each test was run against the tree without its code or against a mutant, and failed. The codec, hash and checkpoint cases before the component (11 failures, and `test_checkpoint`'s missing storage rule); the mover's (11); pierce, ricochet and ties (15); the driver leg (3 of 4265 checks); the inspector's (1); the owner's renumbering (2). The mid-flight checkpoint case passed at once (the block was written in the second step), so it was checked by removing the line that restores `passed`, which failed it. A first round of mutants of the mover (no tie break, no sort, no overlap refusal, no tile part test, no owner, a bounce while overlapping, no skin, no clear on an empty pool, no generation check, a trigger pushed, inactive moved, linear drag) is caught by the suite; the ones that first got past got cases (`d82031b`).
+
+### Checks run at the tip
+
+- Every target (267 build steps, the benchmarks on) with `-DSUPERSONIC_WERROR=ON`, no warning.
+- `ctest` under `xvfb-run -a` (lavapipe): 110 entries. The first run failed `test_assetwatcher`, whose list of headers that define a component lacked the new one; with it listed (the closing commit's parent), 106 pass and four end Skipped by their own lines (`test_json`, `test_inputmap` and `test_savegame` for no comma-decimal locale, `test_hotreload` as root).
+- `test_projectiles`: 183 checks, 0 failures.
+- `tools/verify-replay.sh --headless` on the smoke scene (600 frames; the last and the tick-60 corrupted checkpoints caught) and on the eight pinned scenes of `tools/check.sh` against their pins: all reproduced, no pin moved.
+- `tools/verify-sim-corpus.sh modes` under Xvfb: the windowed and headless traces equal, every recording reproduced across the two, the anchors refused. It compares this tree's two hosts, not the old base.
+- `tools/verify-bench-checksums.sh`: `physics_bench`'s four checksums equal.
+- `tools/check.sh docs`: green.
+
+### Owner decisions
+
+As listed above, and one found while building: a Gameplay-mode save taken in flight keeps a projectile's velocity and restarts its counts (the running state is not scene data; a Runtime-mode checkpoint carries it). They are in the second table of section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md).
+
+### Left
+
+MSVC, a second CPU and a person's look: queue rows BK.HP1.01 to 03. Nothing here has run on a real GPU, and nothing here needs one.
+

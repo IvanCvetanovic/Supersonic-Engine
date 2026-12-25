@@ -70,6 +70,8 @@ Section 8 also holds the Wave 5 rows, W5.01 to W5.153: 153 rows in six phases, W
 
 Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 80 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 5, HK7 3, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 30; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
 
+Section 8 also holds the backlog rows, under `### Backlog` after the Wave 6 rows, with ids BK.<item>.<nn>, counted apart from all the rows above. The owner decisions they raise are in the second table of Section 5.
+
 ## 2. How to use this
 
 **The three kinds of work.** The Who column says which.
@@ -1242,6 +1244,21 @@ Merged and deduplicated. Every one has a default in force that the code or the p
 | HK15 step 4: a filled quad in the world? (D14) | As built: not built. The default is to ask HUSK first whether the depth-tested lines of `WorldShapes` (`AddGroundRect`, `AddLine`) are enough. Other way: build `AddFilledQuad` if tinted squares are wanted. | HK15 card (Not built), plan D14 |
 
 The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's, the thirty-five before those Wave 4's, the nine before those Wave 3's and the eight before those Wave 2's. Section 8's paragraphs "Owner decisions of Wave 2", "Owner decisions of Wave 3", "Owner decisions of Wave 4" and "Owner decisions of Wave 5" list them with the rows that give each its numbers. Wave 6 has no such paragraph: its rows name their own.
+
+**Backlog items.** Rows raised by the backlog lanes, apart from the table above so that its counts stay true.
+
+| Decision | Default in use | Source |
+|---|---|---|
+| HP1: build the continuous-body flag (`RigidBodyComponent::continuous`, a pre-pass that clamps a fast dynamic body against static and kinematic colliders)? | As built: no, only the projectile mover; the backlog row itself recommends the flag only if a game asks. Other way: build it (a branch in the integrate loop, off by default, with `test_mp_routes` unchanged as its check). | HP1 card (Not built) |
+| HP1: substeps per projectile, or one straight sweep a tick? | As built: one sweep a tick, gravity integrated once a tick (an 800 m/s round moves 13 m a tick). Other way: a substep count on the component. | HP1 card |
+| HP1: is the owner ignored by entity or by a layer rule? | As built: by entity, with what hangs under it; team rules through the projectile's `layerMask`. Other way: a rule from the layer matrix, and the `owner` field stays for the hit list. | HP1 card |
+| HP1: what a stopped or expired projectile does | As built: it is always destroyed at the end of the tick. Other way: a flag that leaves it where it stopped (a stuck arrow), which a game can do today by reading the hit and spawning its own. | HP1 card |
+| HP1: pierce and ricochet rules | As built: pierces are spent before ricochets, a pierced target is not hit again for the rest of the flight (ricochets included), a wall further along the same tile map is a new hit, and hits carry no surface id (HP14). Other way: per-target rules, or a passed list cleared at a ricochet. | HP1 card |
+| HP1: script ABI calls and engine events for hits | As built: neither; a layer or a game reads `ProjectileSystem::Hits`. Other way: add them with the next ABI revision. | HP1 card |
+| HP1: the order projectiles move in | As built: by stable id (`EntityIds::Before`), where the backlog row said ascending entity index, so that a load that renumbers slots cannot change the order. Other way: by slot, which a checkpoint would then have to keep. | HP1 card |
+| HP1: what is not moved, and what can be missed | As built: a projectile with a dynamic rigid body or a parent is left alone (the inspector says so), and a target that moves farther than its size in one tick can be missed, because the sweep sees the world where this tick's solver left it. Other way: a relative-motion sweep against moving bodies. | HP1 card |
+| HP1: a save taken with a shot in flight | As built: a Gameplay-mode save keeps the velocity and restarts the counts (age, pierces, bounces, what was passed); a Runtime-mode checkpoint carries all of it. Other way: make the running state scene data. | HP1 card |
+| HP1: the component's defaults | As built: gravity scale 1, drag 0, radius 0.05, lifetime 600 ticks, restitution 1, push mass 0 (no push). Other way: other numbers, before a game saves a scene that leaves them out. | HP1 card |
 
 ## 6. What the cloud already ran
 
@@ -3539,3 +3556,17 @@ Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows 
 | [ ] | both laptops | person | HK2.03 (W6.L02): aim a turret and a soldier's torso of HUSK by writing `JointOverrideComponent` from a layer | Say whether a turn about the joint's own axis is enough for these rigs; if a torso's axis points sideways, the model-space step (step 4) is wanted |
 | [ ] | both laptops | person | HK2.04 (W6.L02): a muzzle light and a muzzle-flash emitter on a barrel's socket, while a clip moves the barrel and while an override aims it | Both sit at the barrel; say whether the sparks' one-frame lag shows on a fast turn |
 | [ ] | PC | person | HK2.05: the inspector on an Animator: "Start phase" and "Keep phase", set, switch clip, undo, save and reload | The switch starts where asked; undo restores; an animator left at the defaults saves no `StartPhase` or `KeepPhase` key |
+
+### Backlog
+
+Built in the cloud by the backlog lanes, after Wave 6; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU.
+
+#### HP1, fast projectiles (branch `cloud/bk-shooter`)
+
+Card: [HP1.md](2026-11-27-plan/cards/HP1.md). `tests/smoke/projectiles.scene` is a closed box with ricocheting shots, one through two thin plates, one into a crate and one that runs out of time.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP1.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_projectiles`, `test_checkpoint`, `test_simdriver`, `test_sceneload` | No warning, 0 failures; `test_projectiles` 183 checks. A hit point or a hash that differs from GCC's is a finding about floating point, never a value to adjust |
+| [ ] | PC and a laptop | agent | BK.HP1.02: from the repository root, `SupersonicHeadless --scene tests/smoke/projectiles.scene --frames 600 --record projectiles.replay` on one, `--replay projectiles.replay` on the other | `Replay reproduced 600 of 600`. The cloud's result line (GCC 13.3, x64) ends `hash=b51f6661e8527f35`: record the machines' own and say whether they equal it |
+| [ ] | one laptop | person | BK.HP1.03: the editor on `tests/smoke/projectiles.scene`, Play; then on any entity Add Component > Projectile, give it a velocity, Play | Shots bounce inside the box, the slow ones drop, one goes through both blue plates, the crate is pushed, the small ones disappear when they stop; the section reads well and warns on a dynamic body or a parent; no jitter that looks wrong |
