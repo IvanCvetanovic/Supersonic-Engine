@@ -59,3 +59,61 @@ Skeletal animation runs on the frame clock, outside the replay and the hash, so 
 **Not built**
 
 - Tick-scope animation events; the script ABI call for a simulated joint; joint overrides in the simulated query; IK, root motion, state machines and ragdoll (HP6 to HP8, HP13).
+
+## As built
+
+Built on `cloud/bk-anim` from `214e44c`, 25 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`.
+
+### Commits
+
+| Commit | What it is |
+|---|---|
+| `f6314dd` | this card |
+| `10914c1` | `AnimationSystem::SamplePoseDet`, `BlendPosesDet` and `LocalFromPose`, and the new suite `test_simanimation` |
+| `ebbff86` | `AnimatorComponent::simulated`, the codec key `Simulated` and the Inspector checkbox |
+| `21a74bc` | `core/SimAnimator.{hpp,cpp}`, the call inside the tick's `sprites` step, the frame path's skip and event list, the rig library published by both hosts, and the Runtime checkpoint's `SimAnimators` list |
+| `7f65c0e` | `JointModelMatrices`, `JointWorld` and the picture between the last two ticks |
+| `52a0ec4` | the state hash, with `AnimationLibrary::DigestOf` |
+| `c1cddf1` | a replay round trip through the headless host, and the frame path run beside the tick |
+| `fa7d297` | ARCHITECTURE.md 8l and `tests/smoke/simanimation.scene` |
+| `ee88ffc` | a switched-off animator is drawn where it stopped; clip events left out of the digest |
+| `d24eef2` | the queue rows, the owner decisions, the tracker row, a restored slot held to the whole world's hash |
+| the closing commit | this section |
+
+### What stands, in the terms of the design above
+
+Points 1 to 9 are built as written except as below. The tick has no new step, `tools/verify-tick-steps.sh` is unchanged and green, and `tools/check.sh docs` runs it.
+
+### Where it differs from the design above
+
+- **The Runtime checkpoint (step 7) went in with the tick (step 4).** A new component with no row in `RuntimeState` makes a Runtime save refuse, so `test_checkpoint` failed as soon as the component existed.
+- **A contract in `test_simdriver` changed.** It held the headless host's source to publishing no rig library. It now holds it to publishing exactly that one and erasing it. The frozen `LegacyFrame` oracle and its pinned values are untouched.
+- **The digest covers every clip of the rig, not only those in use,** and no events: nothing the simulation computes reads an event, so a changed sound cue keeps a recording good.
+- **The unit case for replay uses other controls than a corrupted checkpoint** (a walker at another speed, and a rig file with one key changed). The corrupted-checkpoint control was run by hand with `tools/verify-replay.sh --headless` on the smoke scene.
+- **Cross-mode was run by hand** on the smoke scene: recorded by the windowed engine under Xvfb and replayed by `SupersonicHeadless` (180 of 180), and the other way round, with equal checkpoints. In the suite the same claim is the frame path run beside the tick.
+- **The row's step 6** asked for cases in `test_skeletal`; they are in the new suite.
+
+### Seen to fail first, and controls
+
+Each case was run before its code (against stubs or the tree without the change) and failed: the codec round trip (2 failures), the Runtime slot (3), the render pose (15), the hash (7), the switched-off picture and the events in the digest (1 each). Controls, each caught: the hash without the rig digest (the changed-rig replay passed, so the case failed); the frame path allowed to move a simulated clock (4 checks failed, the run beside the tick among them); the restore without the tick state (the slot case failed on state and on hash). Standing controls in the suite: the frame path's `slerp` differs from the sampler by the computed angle; keys 170 degrees apart are outside the tick-against-frame tolerance; a Gameplay slot does not resume the run; a frame-clocked animator moves no hash.
+
+### Checks run at the tip
+
+- Every target with `-DSUPERSONIC_WERROR=ON`, no error and no warning.
+- `ctest` under `xvfb-run -a` (lavapipe): 114 entries, all passed, four Skipped by their own lines (`test_json`, `test_inputmap`, `test_savegame`, `test_hotreload`).
+- `test_simanimation`: 141 checks, 0 failures.
+- `tools/verify-replay.sh --headless` on the eight pinned scenes of `tools/check.sh` against their pins, and the windowed one on MainScene: all reproduce. No pinned value moved.
+- `tools/check.sh docs`: green.
+- Not run: the sanitizers, Clang, the simulation corpus, MSVC, a real GPU.
+
+### Tolerances measured in the suite
+
+Over 600 ticks of `bender.gltf` (keys 50 and 75 degrees apart) the tick and the frame path agree within 1e-3 s of clock and 0.01 in any palette entry (0.02 across a cross-fade). The two samplers are about 0.9 degrees apart a quarter of the way through keys 90 degrees apart.
+
+### Owner decisions
+
+The four above, and two found while building, all in the queue's Section 5: whether clip events belong in the rig digest (taken: no), and nlerp against a `DetMath` slerp that would need `acos` (taken: nlerp).
+
+### Left
+
+Tick-scope animation events, a script call for a simulated joint, joint overrides in the simulated query, and HP6 to HP8 and HP13.
