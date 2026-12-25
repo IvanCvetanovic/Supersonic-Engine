@@ -1,0 +1,427 @@
+// DECALS (HP4, core/Decals.hpp): where a decal is put, how long it lasts, what the pool drops, what it rides and that none of it moves the simulation.
+//
+// Everything here is CPU: the placement, the pool, what is gathered to draw. That a decal reaches the screen is test_gpupass's.
+
+#include "TestHarness.hpp"
+
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/Decals.hpp"
+#include "core/EntityIds.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/StateHash.hpp"
+#include "core/TransformSystem.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <vector>
+
+using namespace Supersonic;
+
+namespace {
+
+constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+constexpr float kInf = std::numeric_limits<float>::infinity();
+
+bool nearVec(const glm::vec3& a, const glm::vec3& b, float eps = 1e-5f) {
+    return test::nearly(a.x, b.x, eps) && test::nearly(a.y, b.y, eps) && test::nearly(a.z, b.z, eps);
+}
+
+std::string show(const glm::vec3& v) { return "(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ", " + std::to_string(v.z) + ")"; }
+
+glm::vec3 apply(const glm::mat4& m, const glm::vec3& local) { return glm::vec3(m * glm::vec4(local, 1.0f)); }
+
+glm::vec3 axis(const glm::mat4& m, int column) { return glm::vec3(m[column]); }
+
+bool sameMatrix(const glm::mat4& a, const glm::mat4& b, float eps = 1e-5f) {
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+            if (!test::nearly(a[c][r], b[c][r], eps)) return false;
+    return true;
+}
+
+// Writes a small .material beside the test's scratch files and returns its path.
+std::string writeMaterial(const std::string& name, const std::string& body) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / name;
+    std::ofstream(path) << body;
+    return path.string();
+}
+
+entt::entity makeEntity(entt::registry& registry, const glm::vec3& position, float yaw = 0.0f, const glm::vec3& scale = glm::vec3(1.0f)) {
+    const entt::entity e = registry.create();
+    TransformComponent t{};
+    t.position = position;
+    t.rotation = glm::vec3(0.0f, yaw, 0.0f);
+    t.scale = scale;
+    registry.emplace<TransformComponent>(e, t);
+    return e;
+}
+
+DecalSpawn plain(const glm::vec3& point, const glm::vec3& normal = glm::vec3(0.0f, 1.0f, 0.0f), float size = 0.2f) {
+    DecalSpawn spawn;
+    spawn.point = point;
+    spawn.normal = normal;
+    spawn.size = size;
+    return spawn;
+}
+
+std::vector<DecalDraw> gather(const entt::registry& registry) {
+    std::vector<DecalDraw> out;
+    if (const DecalPool* pool = DecalPool::Find(registry)) pool->Gather(registry, out);
+    return out;
+}
+
+// --- placement ---------------------------------------------------------------------------------------------------------------------------
+
+void testADecalLiesOnItsSurface() {
+    const glm::vec3 point(1.0f, 2.0f, 3.0f);
+    const std::vector<glm::vec3> normals = {{0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f},
+                                            {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f))};
+    for (const glm::vec3& n : normals) {
+        const std::optional<glm::mat4> model = Decals::Placement(point, n, 0.4f, 0.3f, 0.002f);
+        CHECK(model.has_value());
+        if (!model) continue;
+        // All four corners of the unit quad lie on the plane `offset` above the point...
+        for (const glm::vec2 c : {glm::vec2(-0.5f, -0.5f), glm::vec2(0.5f, -0.5f), glm::vec2(0.5f, 0.5f), glm::vec2(-0.5f, 0.5f)}) {
+            const glm::vec3 corner = apply(*model, glm::vec3(c, 0.0f));
+            CHECK_MSG(test::nearly(glm::dot(corner - (point + n * 0.002f), n), 0.0f, 1e-6f), show(corner));
+        }
+        // ...size apart, with the centre over the point, the face along the normal and the winding kept (x cross y is the face).
+        CHECK_MSG(test::nearly(glm::length(axis(*model, 0)), 0.4f), show(axis(*model, 0)));
+        CHECK_MSG(test::nearly(glm::length(axis(*model, 1)), 0.4f), show(axis(*model, 1)));
+        CHECK(test::nearly(glm::dot(axis(*model, 0), axis(*model, 1)), 0.0f, 1e-6f));
+        CHECK(nearVec(apply(*model, glm::vec3(0.0f)), point + n * 0.002f));
+        CHECK_MSG(nearVec(glm::normalize(axis(*model, 2)), n), show(axis(*model, 2)));
+        CHECK(glm::dot(glm::cross(axis(*model, 0), axis(*model, 1)), n) > 0.0f);
+    }
+}
+
+void testWhichWayUpAndTheRoll() {
+    // On a wall, +Y of the decal is up and +X is level.
+    const auto wall = Decals::Placement(glm::vec3(0.0f), {0.0f, 0.0f, 1.0f}, 1.0f, 0.0f, 0.0f);
+    CHECK(wall && nearVec(axis(*wall, 1), {0.0f, 1.0f, 0.0f}) && nearVec(axis(*wall, 0), {1.0f, 0.0f, 0.0f}));
+    const auto side = Decals::Placement(glm::vec3(0.0f), {1.0f, 0.0f, 0.0f}, 1.0f, 0.0f, 0.0f);
+    CHECK(side && nearVec(axis(*side, 1), {0.0f, 1.0f, 0.0f}) && nearVec(axis(*side, 0), {0.0f, 0.0f, -1.0f}));
+    // On a floor and on a ceiling there is no up to follow: +X is the world's.
+    const auto floor = Decals::Placement(glm::vec3(0.0f), {0.0f, 1.0f, 0.0f}, 1.0f, 0.0f, 0.0f);
+    CHECK(floor && nearVec(axis(*floor, 0), {1.0f, 0.0f, 0.0f}) && nearVec(axis(*floor, 1), {0.0f, 0.0f, -1.0f}));
+    const auto ceiling = Decals::Placement(glm::vec3(0.0f), {0.0f, -1.0f, 0.0f}, 1.0f, 0.0f, 0.0f);
+    CHECK(ceiling && nearVec(axis(*ceiling, 0), {1.0f, 0.0f, 0.0f}) && nearVec(axis(*ceiling, 1), {0.0f, 0.0f, 1.0f}));
+    // A roll turns about the normal, by the right hand: a quarter turn puts +X where +Y was.
+    const float quarter = 1.5707963f;
+    const auto turned = Decals::Placement(glm::vec3(0.0f), {0.0f, 0.0f, 1.0f}, 1.0f, quarter, 0.0f);
+    CHECK_MSG(turned && nearVec(axis(*turned, 0), {0.0f, 1.0f, 0.0f}) && nearVec(axis(*turned, 1), {-1.0f, 0.0f, 0.0f}),
+              turned ? show(axis(*turned, 0)) : std::string("nothing"));
+    CHECK(turned && nearVec(axis(*turned, 2), {0.0f, 0.0f, 1.0f}));
+    // The control: the normal turned round faces the decal the other way, so the face check of the case above would fail.
+    const auto back = Decals::Placement(glm::vec3(0.0f), {0.0f, 0.0f, -1.0f}, 1.0f, 0.0f, 0.0f);
+    CHECK(back && !nearVec(axis(*back, 2), {0.0f, 0.0f, 1.0f}));
+}
+
+void testAPlaceThatCannotBeUsedGivesNothing() {
+    const glm::vec3 n(0.0f, 1.0f, 0.0f);
+    CHECK(!Decals::Placement(glm::vec3(0.0f), glm::vec3(0.0f), 1.0f, 0.0f, 0.0f).has_value());
+    CHECK(!Decals::Placement(glm::vec3(0.0f), {0.0f, kNaN, 0.0f}, 1.0f, 0.0f, 0.0f).has_value());
+    CHECK(!Decals::Placement({kNaN, 0.0f, 0.0f}, n, 1.0f, 0.0f, 0.0f).has_value());
+    CHECK(!Decals::Placement(glm::vec3(0.0f), n, 0.0f, 0.0f, 0.0f).has_value());
+    CHECK(!Decals::Placement(glm::vec3(0.0f), n, -1.0f, 0.0f, 0.0f).has_value());
+    CHECK(!Decals::Placement(glm::vec3(0.0f), n, kInf, 0.0f, 0.0f).has_value());
+    CHECK(!Decals::Placement(glm::vec3(0.0f), n, 1.0f, kNaN, 0.0f).has_value());
+    CHECK(!Decals::Placement(glm::vec3(0.0f), n, 1.0f, 0.0f, kInf).has_value());
+    // A normal that is not a unit is taken as its direction.
+    const auto longer = Decals::Placement(glm::vec3(0.0f), {0.0f, 10.0f, 0.0f}, 2.0f, 0.0f, 0.5f);
+    CHECK(longer && nearVec(apply(*longer, glm::vec3(0.0f)), {0.0f, 0.5f, 0.0f}) && test::nearly(glm::length(axis(*longer, 0)), 2.0f));
+}
+
+// --- the pool ----------------------------------------------------------------------------------------------------------------------------
+
+void testThePoolIsOnePerRegistryAndASpawnShowsInIt() {
+    entt::registry registry;
+    CHECK(DecalPool::Find(registry) == nullptr);
+    DecalPool& pool = DecalPool::For(registry);
+    CHECK(DecalPool::Find(registry) == &pool && &DecalPool::For(registry) == &pool);
+    CHECK(gather(registry).empty());
+
+    DecalSpawn spawn = plain({1.0f, 0.0f, 0.0f});
+    spawn.color = glm::vec4(0.5f, 0.25f, 1.0f, 0.75f);
+    CHECK(pool.Spawn(registry, spawn));
+    CHECK(pool.Live() == 1 && pool.Spawned() == 1 && pool.Evicted() == 0);
+    const std::vector<DecalDraw> draws = gather(registry);
+    CHECK(draws.size() == 1);
+    if (draws.size() != 1) return;
+    const auto where = Decals::Placement(spawn.point, spawn.normal, spawn.size, 0.0f, pool.settings.offset);
+    CHECK(where && sameMatrix(draws[0].model, *where));
+    CHECK(draws[0].color == spawn.color);
+    CHECK(draws[0].look < pool.Looks().size() && pool.Looks()[draws[0].look].material.empty());
+    // A second of the same plain kind shares the look.
+    CHECK(pool.Spawn(registry, plain({2.0f, 0.0f, 0.0f})));
+    CHECK(pool.Looks().size() == 1 && gather(registry).size() == 2);
+}
+
+void testAPoolDefaultsTheSizeAndTheLife() {
+    entt::registry registry;
+    DecalPool& pool = DecalPool::For(registry);
+    CHECK(test::nearly(pool.settings.size, 0.15f) && pool.settings.lifetimeTicks == 1800u && pool.settings.fadeTicks == 120u);
+    CHECK(pool.settings.capacity == 256u && pool.settings.sortLayer == -1);
+    pool.settings.size = 0.5f;
+    pool.settings.lifetimeTicks = 100;
+    pool.settings.fadeTicks = 10;
+    SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+    CHECK(pool.Spawn(registry, plain({0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.0f)));   // size 0: the pool's
+    std::vector<DecalDraw> draws = gather(registry);
+    CHECK(draws.size() == 1 && test::nearly(glm::length(axis(draws[0].model, 0)), 0.5f));
+    clock.tick = 99;
+    draws = gather(registry);
+    CHECK_MSG(draws.size() == 1 && test::nearly(draws[0].color.a, 0.1f), draws.empty() ? std::string("gone") : std::to_string(draws[0].color.a));
+    clock.tick = 100;
+    CHECK(gather(registry).empty());
+}
+
+void testTheOldestIsDroppedPastTheCapacity() {
+    entt::registry registry;
+    DecalPool& pool = DecalPool::For(registry);
+    pool.settings.capacity = 3;
+    for (int i = 1; i <= 5; ++i) CHECK(pool.Spawn(registry, plain({static_cast<float>(i), 0.0f, 0.0f})));
+    CHECK(pool.Live() == 3 && pool.Evicted() == 2 && pool.Spawned() == 5);
+    std::vector<DecalDraw> draws = gather(registry);
+    CHECK(draws.size() == 3);
+    // The control: what survives is the newest three, oldest of them first.
+    for (std::size_t i = 0; i < draws.size(); ++i) CHECK_MSG(test::nearly(apply(draws[i].model, glm::vec3(0.0f)).x, 3.0f + static_cast<float>(i)), show(apply(draws[i].model, glm::vec3(0.0f))));
+    // A smaller capacity is taken up at the next prune, a capacity of 0 holds nothing.
+    pool.settings.capacity = 1;
+    pool.Prune(registry);
+    draws = gather(registry);
+    CHECK(pool.Live() == 1 && draws.size() == 1 && test::nearly(apply(draws[0].model, glm::vec3(0.0f)).x, 5.0f));
+    pool.settings.capacity = 0;
+    CHECK(!pool.Spawn(registry, plain({9.0f, 0.0f, 0.0f})));
+    pool.Prune(registry);
+    CHECK(pool.Live() == 0 && gather(registry).empty());
+}
+
+void testADecalFadesAndEnds() {
+    CHECK(Decals::Fade(0, 100, 20).has_value() && test::nearly(*Decals::Fade(0, 100, 20), 1.0f));
+    CHECK(test::nearly(*Decals::Fade(80, 100, 20), 1.0f));
+    CHECK(test::nearly(*Decals::Fade(90, 100, 20), 0.5f));
+    CHECK(test::nearly(*Decals::Fade(99, 100, 20), 0.05f));
+    CHECK(!Decals::Fade(100, 100, 20).has_value() && !Decals::Fade(1000, 100, 20).has_value());
+    CHECK(Decals::Fade(99, 100, 0).has_value() && test::nearly(*Decals::Fade(99, 100, 0), 1.0f) && !Decals::Fade(100, 100, 0).has_value());
+    CHECK(Decals::Fade(1000000, 0, 20).has_value() && test::nearly(*Decals::Fade(1000000, 0, 20), 1.0f));   // lifetime 0: until dropped
+    CHECK(test::nearly(*Decals::Fade(0, 10, 20), 0.5f));   // a fade longer than the life starts part way
+
+    entt::registry registry;
+    CHECK(Decals::WorldTick(registry) == 0);
+    SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+    clock.tick = 100;
+    clock.heldTicks = 30;
+    CHECK(Decals::WorldTick(registry) == 70);
+    clock.heldTicks = 200;
+    CHECK(Decals::WorldTick(registry) == 0);
+}
+
+void testAHitStopHoldsADecalAndAClockTurnedBackDropsIt() {
+    entt::registry registry;
+    SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+    DecalPool& pool = DecalPool::For(registry);
+    DecalSpawn spawn = plain({0.0f, 0.0f, 0.0f});
+    spawn.lifetimeTicks = 100;
+    spawn.fadeTicks = 0;
+    CHECK(pool.Spawn(registry, spawn));
+    clock.tick = 200;
+    clock.heldTicks = 150;   // fifty ticks of world time
+    CHECK(gather(registry).size() == 1);
+    // The control: the same ticks with none held end it.
+    clock.heldTicks = 0;
+    CHECK(gather(registry).empty());
+    pool.Prune(registry);
+    CHECK(pool.Live() == 0);
+    // A clock set back (a checkpoint restored) drops what was made after the tick it is now at.
+    clock.tick = 500;
+    CHECK(pool.Spawn(registry, spawn));
+    clock.tick = 400;
+    CHECK(gather(registry).empty());
+    pool.Prune(registry);
+    CHECK(pool.Live() == 0);
+}
+
+// --- what a decal rides ------------------------------------------------------------------------------------------------------------------
+
+void testADecalRidesWhatItIsOn() {
+    entt::registry registry;
+    const entt::entity door = makeEntity(registry, {2.0f, 0.0f, 0.0f}, 1.5707963f, {2.0f, 1.0f, 3.0f});
+    DecalPool& pool = DecalPool::For(registry);
+    DecalSpawn spawn = plain({2.0f, 0.5f, 1.0f}, {0.0f, 0.0f, 1.0f});
+    spawn.on = door;
+    CHECK(pool.Spawn(registry, spawn));
+    const auto where = Decals::Placement(spawn.point, spawn.normal, spawn.size, 0.0f, pool.settings.offset);
+    std::vector<DecalDraw> draws = gather(registry);
+    CHECK(where && draws.size() == 1 && sameMatrix(draws[0].model, *where));   // unmoved: just where it was put
+    CHECK(draws.size() == 1 && draws[0].on == door);
+
+    // The door moves and turns: the decal is at the same place on it.
+    const glm::mat4 before = TransformSystem::CurrentWorldMatrix(registry, door);
+    TransformComponent& t = registry.get<TransformComponent>(door);
+    t.position = {2.0f, 3.0f, -1.0f};
+    t.rotation = {0.0f, 3.1415926f, 0.0f};
+    TransformSystem::UpdateWorldTransforms(registry);
+    const glm::mat4 after = TransformSystem::CurrentWorldMatrix(registry, door);
+    draws = gather(registry);
+    CHECK(where && draws.size() == 1 && sameMatrix(draws[0].model, after * glm::inverse(before) * *where));
+    CHECK_MSG(draws.size() == 1 && !sameMatrix(draws[0].model, *where), "the door did move");
+    if (where && draws.size() == 1) {
+        // Its place on the door, in the door's own space, is what it was.
+        CHECK(nearVec(apply(glm::inverse(after), apply(draws[0].model, glm::vec3(0.0f))), apply(glm::inverse(before), apply(*where, glm::vec3(0.0f)))));
+    }
+    // The control: a decal that is on nothing stays where it was.
+    CHECK(pool.Spawn(registry, plain({7.0f, 0.0f, 0.0f})));
+    t.position = {0.0f, 0.0f, 0.0f};
+    TransformSystem::UpdateWorldTransforms(registry);
+    draws = gather(registry);
+    CHECK(draws.size() == 2 && nearVec(apply(draws[1].model, glm::vec3(0.0f)), {7.0f, pool.settings.offset, 0.0f}));
+}
+
+void testADecalGoesWithItsSurface() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity wall = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    EntityIds::Assign(registry, wall);
+    DecalPool& pool = DecalPool::For(registry);
+    DecalSpawn spawn = plain({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
+    spawn.on = wall;
+    CHECK(pool.Spawn(registry, spawn));
+    // Switched off it is hidden and kept; on again it is back.
+    CHECK(Activation::SetActive(registry, wall, false));
+    CHECK(gather(registry).empty());
+    pool.Prune(registry);
+    CHECK(pool.Live() == 1);
+    CHECK(Activation::SetActive(registry, wall, true));
+    CHECK(gather(registry).size() == 1);
+    // Destroyed, it takes its decals with it.
+    registry.destroy(wall);
+    CHECK(gather(registry).empty());
+    pool.Prune(registry);
+    CHECK(pool.Live() == 0);
+
+    // The same handle made again is another thing, with another id: its predecessor's decal does not come back on it.
+    const entt::entity first = makeEntity(registry, {1.0f, 0.0f, 0.0f});
+    EntityIds::Assign(registry, first);
+    spawn.on = first;
+    CHECK(pool.Spawn(registry, spawn));
+    registry.destroy(first);
+    const entt::entity again = registry.create(first);
+    registry.emplace<TransformComponent>(again);
+    EntityIds::Assign(registry, again);
+    CHECK_MSG(again == first, "the handle was reused");
+    CHECK(gather(registry).empty());
+    pool.Prune(registry);
+    CHECK(pool.Live() == 0);
+}
+
+void testNoDecalOnASkinOrAGoneEntity() {
+    entt::registry registry;
+    DecalPool& pool = DecalPool::For(registry);
+    const entt::entity skin = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    registry.emplace<SkinnedMeshComponent>(skin);
+    DecalSpawn spawn = plain({0.0f, 0.0f, 0.0f});
+    spawn.on = skin;
+    CHECK(!pool.Spawn(registry, spawn));
+    const entt::entity animated = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    registry.emplace<AnimatorComponent>(animated);
+    spawn.on = animated;
+    CHECK(!pool.Spawn(registry, spawn));
+    const entt::entity gone = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    registry.destroy(gone);
+    spawn.on = gone;
+    CHECK(!pool.Spawn(registry, spawn));
+    CHECK(pool.Live() == 0 && pool.Spawned() == 0);
+    // The control: the same spawn on a plain entity is made.
+    spawn.on = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    CHECK(pool.Spawn(registry, spawn));
+    CHECK(pool.Live() == 1);
+}
+
+void testAReplacedSceneEmptiesThePoolAndKeepsItsSettings() {
+    entt::registry registry;
+    SceneGeneration& generation = registry.ctx().emplace<SceneGeneration>();
+    DecalPool& pool = DecalPool::For(registry);
+    pool.settings.capacity = 7;
+    CHECK(pool.Spawn(registry, plain({0.0f, 0.0f, 0.0f})));
+    CHECK(DecalPool::For(registry).Live() == 1);
+    ++generation.value;
+    CHECK(DecalPool::Find(registry) != nullptr && DecalPool::Find(registry)->Live() == 0);
+    CHECK(DecalPool::For(registry).settings.capacity == 7u && DecalPool::For(registry).Looks().empty());
+    CHECK(pool.Spawn(registry, plain({0.0f, 0.0f, 0.0f})));
+    CHECK(pool.Live() == 1);
+}
+
+// --- materials ---------------------------------------------------------------------------------------------------------------------------
+
+void testADecalShowsItsMaterial() {
+    const std::string path = writeMaterial("supersonic_decal_red.material",
+                                           R"({"Version": 2, "Material": "red", "Albedo": [1.0, 0.5, 0.25, 1.0], "Roughness": 0.3, "Metallic": 0.75})");
+    entt::registry registry;
+    DecalPool& pool = DecalPool::For(registry);
+    DecalSpawn spawn = plain({0.0f, 0.0f, 0.0f});
+    spawn.material = path;
+    spawn.color = glm::vec4(0.5f, 1.0f, 1.0f, 0.5f);
+    CHECK(pool.Spawn(registry, spawn));
+    CHECK(pool.Spawn(registry, spawn));
+    CHECK(pool.Looks().size() == 1 && pool.Looks()[0].material == path);
+    CHECK(test::nearly(pool.Looks()[0].asset.roughness, 0.3f) && test::nearly(pool.Looks()[0].asset.metallic, 0.75f));
+    const std::vector<DecalDraw> draws = gather(registry);
+    CHECK_MSG(draws.size() == 2 && nearVec(glm::vec3(draws[0].color), {0.5f, 0.5f, 0.25f}) && test::nearly(draws[0].color.a, 0.5f),
+              draws.empty() ? std::string("nothing") : show(glm::vec3(draws[0].color)));
+    // A material that is not there, or does not parse, spawns nothing.
+    DecalSpawn missing = spawn;
+    missing.material = path + ".none";
+    CHECK(!pool.Spawn(registry, missing));
+    missing.material = writeMaterial("supersonic_decal_broken.material", "{ not json");
+    CHECK(!pool.Spawn(registry, missing));
+    CHECK(pool.Live() == 2 && pool.Looks().size() == 1);
+}
+
+// --- the simulation is not touched -------------------------------------------------------------------------------------------------------
+
+void testDecalsAreOutsideTheStateHash() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity crate = makeEntity(registry, {1.0f, 2.0f, 3.0f});
+    EntityIds::Assign(registry, crate);
+    registry.emplace<RigidBodyComponent>(crate);
+    registry.ctx().emplace<SimulationClock>();
+    const uint64_t before = StateHash::Compute(registry);
+    DecalPool& pool = DecalPool::For(registry);
+    DecalSpawn spawn = plain({1.0f, 2.0f, 3.5f}, {0.0f, 0.0f, 1.0f});
+    spawn.on = crate;
+    for (int i = 0; i < 10; ++i) CHECK(pool.Spawn(registry, spawn));
+    CHECK(pool.Live() == 10);
+    CHECK(StateHash::Compute(registry) == before);
+    // The control: the same hash does see the crate move.
+    registry.get<RigidBodyComponent>(crate).velocity.x += 1.0f;
+    CHECK(StateHash::Compute(registry) != before);
+}
+
+} // namespace
+
+static void runTests() {
+    testADecalLiesOnItsSurface();
+    testWhichWayUpAndTheRoll();
+    testAPlaceThatCannotBeUsedGivesNothing();
+    testThePoolIsOnePerRegistryAndASpawnShowsInIt();
+    testAPoolDefaultsTheSizeAndTheLife();
+    testTheOldestIsDroppedPastTheCapacity();
+    testADecalFadesAndEnds();
+    testAHitStopHoldsADecalAndAClockTurnedBackDropsIt();
+    testADecalRidesWhatItIsOn();
+    testADecalGoesWithItsSurface();
+    testNoDecalOnASkinOrAGoneEntity();
+    testAReplacedSceneEmptiesThePoolAndKeepsItsSettings();
+    testADecalShowsItsMaterial();
+    testDecalsAreOutsideTheStateHash();
+}
+
+TEST_MAIN("test_decals", 188)

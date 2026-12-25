@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Decals: a bounded pool of bullet holes and scorch marks, `DecalPool` (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Source-compatible API addition; nothing changes until a game calls it
+Changed:    New `core/Decals.hpp`: `DecalPool::For(registry)` holds decals (a point, a normal, a size, a roll, a `.material`, a colour, the entity it lies on) outside the simulation, dropping the oldest past 256 and ending each after its ticks (1800 by default, the last 120 fading). It is emptied when the scene is replaced and is in no state hash, save, checkpoint or recording. `Decals::Placement`, `Fade` and `WorldTick` are pure. Nothing draws the pool yet.
+Affects:    Nothing.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_decals` (placement, roll, eviction, ticks and fade, riding, scene replacement, materials, the state hash unchanged), with mutation controls. No game suite run.
+
 ### The weapon effects samples, and the inspector's Beam, Weapon Feedback and Light Pulse sections (HP9)    the commit that carries this entry, 25 December 2026
 Level:      Additive: assets and editor
 Changed:    `assets/prefabs/weapons/`, `assets/textures/weapons/`, `assets/audio/weapons/` (made by `tools/make_weapon_assets.py`), `assets/materials/weapons.surfaces` and `assets/scenes/WeaponEffects.scene` are in the engine's project. The inspector has sections and Add Component entries for the three components. No `assets/materials/default.surfaces` is shipped.

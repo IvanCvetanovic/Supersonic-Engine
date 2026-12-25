@@ -794,3 +794,5 @@ set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 add_engine_test(test_weaponfx)
 # WORKING_DIRECTORY: its sample cases load assets/scenes/WeaponEffects.scene and the prefabs it plays.
 set_tests_properties(test_weaponfx PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Decals (HP4, core/Decals.hpp): where one is put, how long it lasts, what the bounded pool drops, what it rides and that none of it moves the simulation. CPU only, no device.
+add_engine_test(test_decals)
