@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Local avoidance: core/CrowdAvoidance (HS6)    the HS6 commits, 25 December 2026
+Level:      Build (additive: a new pair of engine files and a new suite)
+Changed:    New `core/CrowdAvoidance.hpp`: the pure functions of reciprocal avoidance (`Orca::PairLine`, `Orca::Solve`), written from the ORCA paper with no third-party code.
+Affects:    No game: nothing calls them.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_crowd` on GCC 13.3; no game suite run.
+
 ### Agents that move: NavAgentComponent, NavAgentSystem and steering (HS5)    the HS5 commits, 25 December 2026
 Level:      Data (additive: a `NavAgent` key in a scene that has one, and a `NavAgents` block in a runtime checkpoint of a world that has one)
 Changed:    New engine component `NavAgentComponent` (`core/NavAgentSystem.hpp`): the authored radius, speed, acceleration, turn rate, arrive radius, stuck time, size class and three flags, and a running state (orders, velocity, heading) that is in the state hash and the runtime checkpoint and not in a scene or a gameplay save. `NavAgentSystem` (a game calls `Update` from a tick; nothing in the engine does) moves them: `MoveTo`, `FollowPath`, `FlowTo` and `Stop`; walls of a `NavGrid`, size classes, the ground of a heightfield, arriving in a crowd and giving up when stuck. New pure functions in `core/Steering.hpp`. The editor's Inspector has a Nav Agent section and an Add Component entry.

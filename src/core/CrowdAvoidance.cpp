@@ -1,0 +1,164 @@
+#include "core/CrowdAvoidance.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+// Everything here is + - * / sqrt on floats, and SupersonicCore compiles with contraction off, so the numbers are the same on every
+// machine and on every thread. Nothing draws a random number and nothing reads the order of a container.
+
+namespace Supersonic {
+namespace Orca {
+namespace {
+
+// Lines this close to parallel are parallel, and a unit of metres a second this small is nothing.
+constexpr float kEps = 1e-5f;
+
+float dot(const glm::vec2& a, const glm::vec2& b) { return a.x * b.x + a.y * b.y; }
+float length(const glm::vec2& v) { return std::sqrt(dot(v, v)); }
+
+// How far into a line's forbidden side `v` is: 0 or less is allowed.
+float depth(const Line& line, const glm::vec2& v) { return dot(line.point - v, line.normal); }
+
+// One of eight integer directions, a mix of the two keys and nothing else, the lower key taking one way and the higher the other. Two units on
+// one spot with no velocity have no direction of their own.
+glm::vec2 keyedDirection(uint64_t self, uint64_t other) {
+    uint64_t x = std::min(self, other) * 0x9E3779B97F4A7C15ull + std::max(self, other);
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    x ^= x >> 31;
+    static constexpr int kDirections[8][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+    const auto& d = kDirections[x >> 61];
+    glm::vec2 direction(static_cast<float>(d[0]), static_cast<float>(d[1]));
+    if (d[0] != 0 && d[1] != 0) direction *= 0.70710678118654752440f;
+    return self < other ? direction : -direction;
+}
+
+// The best velocity ON line `k` that is inside the disc and every line before it: the one nearest `target`, or, with `direction`, the one
+// farthest along the unit vector `target`. False when there is none.
+bool onLine(std::span<const Line> lines, size_t k, float maxSpeed, const glm::vec2& target, bool direction, glm::vec2& out) {
+    const Line& line = lines[k];
+    const glm::vec2 along(line.normal.y, -line.normal.x);
+    // The line is point + along * t; the disc allows t^2 + 2 b t + c <= 0.
+    const float b = dot(line.point, along);
+    const float c = dot(line.point, line.point) - maxSpeed * maxSpeed;
+    const float discriminant = b * b - c;
+    if (discriminant < 0.0f) return false;
+    const float root = std::sqrt(discriminant);
+    float low = -b - root;
+    float high = -b + root;
+    for (size_t j = 0; j < k; ++j) {
+        // t * slope >= need keeps line j.
+        const float slope = dot(along, lines[j].normal);
+        const float need = dot(lines[j].point - line.point, lines[j].normal);
+        if (std::fabs(slope) <= kEps) {
+            if (need > kEps) return false;  // parallel, and line k is entirely on j's wrong side
+            continue;
+        }
+        const float t = need / slope;
+        if (slope > 0.0f) low = std::max(low, t);
+        else high = std::min(high, t);
+        if (low > high) return false;
+    }
+    float t = 0.0f;
+    if (direction) t = dot(target, along) > 0.0f ? high : low;
+    else t = std::min(std::max(dot(target - line.point, along), low), high);
+    out = line.point + along * t;
+    return true;
+}
+
+// The incremental linear program: lines added in order, each violated one solved on its own line. Returns the first line it could not keep
+// (lines.size() when it kept them all), and leaves `v` as the answer for the lines before it.
+size_t incremental(std::span<const Line> lines, float maxSpeed, const glm::vec2& target, bool direction, glm::vec2& v) {
+    if (direction) {
+        v = target * maxSpeed;
+    } else {
+        v = target;
+        const float size = length(v);
+        // Cut only when past the disc by more than rounding, so that a velocity at the top speed keeps its bits.
+        if (size > maxSpeed * (1.0f + 1e-5f)) v *= maxSpeed / size;
+    }
+    for (size_t k = 0; k < lines.size(); ++k) {
+        if (!(depth(lines[k], v) > 0.0f)) continue;
+        glm::vec2 next(0.0f);
+        if (!onLine(lines, k, maxSpeed, target, direction, next)) return k;
+        v = next;
+    }
+    return lines.size();
+}
+
+} // namespace
+
+Line PairLine(const Pair& pair) {
+    const glm::vec2 p = pair.relativePosition;
+    const glm::vec2 v = pair.relativeVelocity;
+    const float r = pair.combinedRadius;
+    const float distance2 = dot(p, p);
+    glm::vec2 normal(1.0f, 0.0f);
+    glm::vec2 u(0.0f);
+    if (distance2 > r * r) {
+        // Apart. The velocity obstacle is the cone of the disc (p, r) cut off by the disc (p / tau, r / tau).
+        const float inverse = 1.0f / pair.horizon;
+        const glm::vec2 w = v - p * inverse;
+        const float w2 = dot(w, w);
+        const float along = dot(w, p);
+        if (along < 0.0f && along * along > r * r * w2) {
+            // Nearest the cut-off arc.
+            const float size = std::sqrt(w2);
+            normal = w / size;
+            u = normal * (r * inverse - size);
+        } else {
+            // Nearest a leg: the tangent from the origin, on the side of p that v is, with the allowed side to the left of `d`.
+            const float leg = std::sqrt(distance2 - r * r);
+            glm::vec2 d(0.0f);
+            if (p.x * w.y - p.y * w.x > 0.0f) {
+                d = glm::vec2(p.x * leg - p.y * r, p.x * r + p.y * leg) / distance2;
+            } else {
+                d = -glm::vec2(p.x * leg + p.y * r, -p.x * r + p.y * leg) / distance2;
+            }
+            u = d * dot(v, d) - v;
+            normal = glm::vec2(-d.y, d.x);
+        }
+    } else {
+        // Overlapping: out of the disc (p / dt, r / dt), in one tick.
+        const float inverse = 1.0f / pair.dt;
+        const glm::vec2 w = v - p * inverse;
+        const float size = length(w);
+        if (size > kEps) normal = w / size;
+        else if (distance2 > kEps * kEps) normal = -p / std::sqrt(distance2);
+        else normal = keyedDirection(pair.selfKey, pair.otherKey);
+        u = normal * (r * inverse - size);
+    }
+    return Line{pair.velocity + u * pair.share, normal};
+}
+
+glm::vec2 Solve(std::span<const Line> lines, size_t hardLines, float maxSpeed, const glm::vec2& preferred, std::vector<Line>& scratch) {
+    if (!(maxSpeed > 0.0f)) return glm::vec2(0.0f);
+    glm::vec2 v(0.0f);
+    const size_t failed = incremental(lines, maxSpeed, preferred, false, v);
+    if (failed == lines.size()) return v;
+    // No velocity keeps them all: take the one whose largest penetration of a soft line is least (the paper's three-dimensional program),
+    // the hard lines kept. Each soft line that is entered deeper than any before it is minimised over the region where it is the deepest.
+    hardLines = std::min(hardLines, lines.size());
+    float worst = 0.0f;
+    for (size_t i = std::max(failed, hardLines); i < lines.size(); ++i) {
+        if (!(depth(lines[i], v) > worst)) continue;
+        scratch.assign(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(hardLines));
+        for (size_t j = hardLines; j < i; ++j) {
+            // Where line j is no deeper than line i: v . (n_j - n_i) >= p_j . n_j - p_i . n_i.
+            const glm::vec2 normal = lines[j].normal - lines[i].normal;
+            const float size = length(normal);
+            if (size <= kEps) continue;  // the same direction: where i is the deeper it is deeper everywhere
+            const glm::vec2 n = normal / size;
+            const float offset = (dot(lines[j].point, lines[j].normal) - dot(lines[i].point, lines[i].normal)) / size;
+            scratch.push_back(Line{n * offset, n});
+        }
+        glm::vec2 candidate(0.0f);
+        // A failure here is rounding alone: the answer so far is kept.
+        if (incremental(scratch, maxSpeed, lines[i].normal, true, candidate) == scratch.size()) v = candidate;
+        worst = depth(lines[i], v);
+    }
+    return v;
+}
+
+} // namespace Orca
+} // namespace Supersonic
