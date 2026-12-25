@@ -72,7 +72,8 @@ public:
     // Nearest first, ties by stable id.
     void NearestN(const glm::vec3& centre, size_t k, float maxRadius, std::vector<entt::entity>& out, const QueryFilter& filter = {}) const;
     // S3's RaycastAll: nearest first, ties by stable id, cut to maxHits when not 0. `distance` is along the planar ray, `point` is
-    // on the ray there, `normal` is planar, from the entry's centre (opposite the ray when it starts inside).
+    // on the ray there, `normal` is planar, from the entry's centre (opposite the ray when it starts inside). `surface` and `isTrigger` describe a collider and stay 0 and false
+    // whatever the entity has: PhysicsSystem::SurfaceOf(registry, hit.entity) answers its surface.
     void RaycastAll(const glm::vec3& origin, const glm::vec3& direction, float maxDistance, const QueryFilter& filter,
                     std::vector<PhysicsSystem::RayHit>& out, size_t maxHits = 0) const;
 
