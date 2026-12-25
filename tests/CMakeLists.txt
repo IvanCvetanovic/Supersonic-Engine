@@ -276,6 +276,9 @@ set_tests_properties(test_activation PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)
+# HP5: skeletal animation on the tick, the deterministic sampler and its hash, checkpoint and replay. WORKING_DIRECTORY: its cases
+# load assets/models/bender.gltf (the list below).
+add_engine_test(test_simanimation)
 add_engine_test(test_particles)
 # Emitters (X6): the spawn origin in world space, shapes and directions, the per-emitter seed, bursts, play control, the Edit-mode preview.
 add_engine_test(test_emitters)
@@ -646,6 +649,7 @@ set_tests_properties(
     test_gltf       # assets/models/monument.gltf
     test_blending   # assets/models/bender.gltf
     test_skeletal   # assets/models/bender.gltf
+    test_simanimation # assets/models/bender.gltf
     test_activation # assets/models/bender.gltf, the rig the switched-off model case drives
     test_audio      # the shipped ambient clip
     test_convexhull # assets/models/monument.gltf, for the hull cache

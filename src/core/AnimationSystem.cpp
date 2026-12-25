@@ -92,7 +92,9 @@ glm::vec4 sampleChannel(const AnimChannel& channel, float time) {
     return glm::mix(channel.values[key], channel.values[key + 1], t);
 }
 
-glm::quat sampleRotation(const AnimChannel& channel, float time) {
+// `deterministic` (HP5) takes AnimationSystem::Nlerp between two linear keys where the frame path takes glm::slerp; every other case
+// is the same arithmetic for both.
+glm::quat sampleRotation(const AnimChannel& channel, float time, bool deterministic) {
     if (channel.times.empty() || channel.values.empty()) {
         return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -114,6 +116,9 @@ glm::quat sampleRotation(const AnimChannel& channel, float time) {
         return glm::normalize(toQuat(channel.values[key]));
     }
 
+    // The tick's sampler takes the chord, renormalised, because the arc needs acos and sin (HP5).
+    if (deterministic) return AnimationSystem::Nlerp(toQuat(channel.values[key]), toQuat(channel.values[key + 1]), t);
+
     // Spherical, not linear: lerping quaternions and renormalising takes the
     // chord rather than the arc, and the joint visibly slows in the middle of
     // every large rotation.
@@ -121,10 +126,9 @@ glm::quat sampleRotation(const AnimChannel& channel, float time) {
                                      toQuat(channel.values[key + 1]), t));
 }
 
-} // namespace
-
-void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& clip, float time,
-                                 std::vector<JointPose>& outPose) {
+// The rest pose, then every channel that drives a marked joint (all of them when `needed` is null).
+void samplePose(const Skeleton& skeleton, const AnimationClip& clip, float time, std::vector<JointPose>& outPose,
+                const std::vector<uint8_t>* needed, bool deterministic) {
     const size_t jointCount = skeleton.joints.size();
 
     // Start from the rest pose: a clip is only required to drive the channels it
@@ -139,6 +143,7 @@ void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& 
     for (const auto& channel : clip.channels) {
         if (channel.joint < 0 || static_cast<size_t>(channel.joint) >= jointCount) continue;
         const auto joint = static_cast<size_t>(channel.joint);
+        if (needed != nullptr && (joint >= needed->size() || (*needed)[joint] == 0)) continue;
 
         switch (channel.path) {
             case AnimPath::Translation:
@@ -148,10 +153,17 @@ void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& 
                 outPose[joint].scale = glm::vec3(sampleChannel(channel, time));
                 break;
             case AnimPath::Rotation:
-                outPose[joint].rotation = sampleRotation(channel, time);
+                outPose[joint].rotation = sampleRotation(channel, time, deterministic);
                 break;
         }
     }
+}
+
+} // namespace
+
+void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& clip, float time,
+                                 std::vector<JointPose>& outPose) {
+    samplePose(skeleton, clip, time, outPose, nullptr, false);
 }
 
 void AnimationSystem::BlendPoses(const std::vector<JointPose>& from,
@@ -178,10 +190,42 @@ void AnimationSystem::BlendPoses(const std::vector<JointPose>& from,
 void AnimationSystem::PoseToLocals(const std::vector<JointPose>& pose,
                                    std::vector<glm::mat4>& outLocals) {
     outLocals.resize(pose.size());
-    for (size_t i = 0; i < pose.size(); ++i) {
-        outLocals[i] = glm::translate(glm::mat4(1.0f), pose[i].translation)
-                     * glm::mat4_cast(pose[i].rotation)
-                     * glm::scale(glm::mat4(1.0f), pose[i].scale);
+    for (size_t i = 0; i < pose.size(); ++i) outLocals[i] = LocalFromPose(pose[i]);
+}
+
+glm::mat4 AnimationSystem::LocalFromPose(const JointPose& pose) {
+    return glm::translate(glm::mat4(1.0f), pose.translation) * glm::mat4_cast(pose.rotation) * glm::scale(glm::mat4(1.0f), pose.scale);
+}
+
+glm::quat AnimationSystem::Nlerp(const glm::quat& a, const glm::quat& b, float t) {
+    // Written out, so the order of the operations is this file's and not a library's: it is what makes the result the same bits on
+    // every platform the engine builds for (contraction is off, -ffp-contract=off).
+    const float dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+    const float u = 1.0f - t;
+    const float v = dot < 0.0f ? -t : t;
+    const float w = a.w * u + b.w * v;
+    const float x = a.x * u + b.x * v;
+    const float y = a.y * u + b.y * v;
+    const float z = a.z * u + b.z * v;
+    const float length = std::sqrt(w * w + x * x + y * y + z * z);
+    if (!(length > 1.0e-6f)) return a;
+    return glm::quat(w / length, x / length, y / length, z / length);
+}
+
+void AnimationSystem::SamplePoseDet(const Skeleton& skeleton, const AnimationClip& clip, float time, std::vector<JointPose>& outPose,
+                                    const std::vector<uint8_t>* needed) {
+    samplePose(skeleton, clip, time, outPose, needed, true);
+}
+
+void AnimationSystem::BlendPosesDet(const std::vector<JointPose>& from, const std::vector<JointPose>& to, float weight,
+                                    std::vector<JointPose>& outPose) {
+    const float t = std::clamp(weight, 0.0f, 1.0f);
+    const size_t count = std::min(from.size(), to.size());
+    outPose.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+        outPose[i].translation = glm::mix(from[i].translation, to[i].translation, t);
+        outPose[i].scale = glm::mix(from[i].scale, to[i].scale, t);
+        outPose[i].rotation = Nlerp(from[i].rotation, to[i].rotation, t);
     }
 }
 
