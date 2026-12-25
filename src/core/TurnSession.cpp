@@ -2,6 +2,7 @@
 
 #include "core/GlobalState.hpp"
 #include "core/RandomService.hpp"
+#include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
 #include "core/net/BitStream.hpp"
 
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <span>
 
 namespace Supersonic {
@@ -265,7 +267,12 @@ bool TurnSession::beginTick(entt::registry& registry, uint64_t runTick) {
         return true;
     }
     const uint64_t turn = TurnOf(runTick);
-    if ((runTick - start) % m_config.ticksPerTurn == 0 && m_turns.count(turn) == 0) {
+    const bool first = (runTick - start) % m_config.ticksPerTurn == 0;
+    if (m_desync.found && turn >= m_desync.foundAtTurn) {
+        m_waiting = TurnWaiting{};
+        return false;
+    }
+    if (first && m_turns.count(turn) == 0) {
         m_waiting = TurnWaiting{true, turn, missingFor(turn)};
         return false;
     }
@@ -285,6 +292,10 @@ uint32_t TurnSession::missingFor(uint64_t turn) const {
 }
 
 std::string TurnSession::StatusLine() const {
+    if (m_desync.found) {
+        return "turn " + std::to_string(m_desync.foundAtTurn) + ": the players' states differ at turn " + std::to_string(m_desync.turn) + " (tick " + std::to_string(m_desync.tick) +
+               "), the match is stopped";
+    }
     if (!m_waiting.waiting) return {};
     std::string who;
     for (uint8_t slot = 0; slot < m_config.link.playerCount; ++slot) {
@@ -326,18 +337,90 @@ void TurnSession::assemble(uint64_t turn) {
             }
             assembled.commands.push_back(std::move(command));
         }
+        for (const TurnHash& h : packet.hashes) {
+            // Of a turn that is checked, not already compared, and not one that has not begun.
+            if (m_config.checkTurns == 0 || h.turn % m_config.checkTurns != 0 || h.turn >= turn || (m_anyCompared && h.turn <= m_comparedThrough)) continue;
+            m_reports[h.turn].emplace(slot, h.hash);
+        }
     }
     Commands::SortAndDeduplicate(assembled.commands);
     m_turns[turn] = std::move(assembled);
     ++m_counters.turnsAssembled;
+    check(turn);
 }
 
-std::vector<Command> TurnSession::Due(const entt::registry&, uint64_t tick) {
+void TurnSession::check(uint64_t turn) {
+    // Every peer assembles the same turns from the same packets, so every peer compares the same hashes at the same turn and stops at the same place.
+    for (auto it = m_reports.begin(); it != m_reports.end() && !m_desync.found;) {
+        const uint64_t checked = it->first;
+        const std::map<uint8_t, uint64_t>& said = it->second;
+        bool complete = true;
+        std::vector<uint64_t> hashes(m_config.link.playerCount, 0);
+        const uint64_t* one = nullptr;
+        bool alike = true;
+        for (uint8_t slot = 0; slot < m_config.link.playerCount; ++slot) {
+            const auto found = said.find(slot);
+            if (found == said.end()) {
+                // A player that has been dropped by this turn will say no more.
+                const std::optional<uint64_t> cut = m_link->DroppedFrom(slot);
+                if (!cut || TurnOf(*cut) > turn) complete = false;
+                continue;
+            }
+            hashes[slot] = found->second;
+            if (one == nullptr) one = &found->second;
+            else if (*one != found->second) alike = false;
+        }
+        if (!complete) {
+            ++it;
+            continue;
+        }
+        ++m_counters.checksCompared;
+        m_comparedThrough = std::max(m_comparedThrough, checked);
+        m_anyCompared = true;
+        if (!alike) {
+            m_desync.found = true;
+            m_desync.turn = checked;
+            m_desync.tick = m_config.link.startTick + checked * m_config.ticksPerTurn;
+            m_desync.foundAtTurn = turn;
+            m_desync.hashes = std::move(hashes);
+            const auto mine = m_breakdowns.find(checked);
+            if (mine != m_breakdowns.end()) {
+                std::ofstream out(m_config.desyncDumpPath, std::ios::binary | std::ios::trunc);
+                out << "lockstep desync: player " << static_cast<int>(m_config.link.localSlot) << ", turn " << checked << "\n" << StateHash::Dump(mine->second);
+                out.close();
+                if (out) m_desync.dumpPath = m_config.desyncDumpPath;
+            }
+        }
+        m_breakdowns.erase(m_breakdowns.begin(), m_breakdowns.upper_bound(checked));
+        it = m_reports.erase(it);
+    }
+    while (m_reports.size() > kKeptChecks) m_reports.erase(m_reports.begin());
+}
+
+void TurnSession::hashTurn(const entt::registry& registry, uint64_t turn) {
+    if (m_config.checkTurns == 0 || turn % m_config.checkTurns != 0 || m_desync.found) return;
+    TurnHash h;
+    h.turn = turn;
+    if (m_config.desyncDumpPath.empty()) {
+        h.hash = StateHash::Compute(registry);
+    } else {
+        StateHash::StateBreakdown breakdown = StateHash::Breakdown(registry);
+        breakdown.tick = m_config.link.startTick + turn * m_config.ticksPerTurn;
+        h.hash = breakdown.total;
+        m_breakdowns[turn] = std::move(breakdown);
+        while (m_breakdowns.size() > kKeptChecks) m_breakdowns.erase(m_breakdowns.begin());
+    }
+    m_hashesOut.push_back(h);
+}
+
+std::vector<Command> TurnSession::Due(const entt::registry& registry, uint64_t tick) {
     const uint64_t start = m_config.link.startTick;
     if (!Valid() || tick < start || (tick - start) % m_config.ticksPerTurn != 0) return {};
     const uint64_t turn = TurnOf(tick);
     const auto found = m_turns.find(turn);
     if (found == m_turns.end()) return {};
+    // Before anything of this turn has changed the world.
+    hashTurn(registry, turn);
     std::vector<Command> commands = std::move(found->second.commands);
     m_turns.erase(m_turns.begin(), std::next(found));
     m_chunks.erase(m_chunks.begin(), m_chunks.upper_bound(turn));
@@ -370,6 +453,10 @@ bool TurnSession::Submit(Command command) {
 
 void TurnSession::commit(uint64_t turn) {
     TurnPacket packet;
+    while (!m_hashesOut.empty() && packet.hashes.size() < kMaxTurnHashes) {
+        packet.hashes.push_back(m_hashesOut.front());
+        m_hashesOut.pop_front();
+    }
     if (turn == 0 && m_config.link.localSlot == 0 && m_config.seed) packet.commands.push_back(MakeSeedCommand(*m_config.seed));
     // As many waiting commands as fit, in the order they were given; the rest wait for the next turn.
     while (!m_pending.empty() && packet.commands.size() < Commands::kMaxPerPayload) {

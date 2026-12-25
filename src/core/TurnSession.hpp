@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Commands.hpp"
+#include "core/StateBreakdown.hpp"
 #include "core/TickInputProvider.hpp"
 #include "core/net/LockstepSession.hpp"
 
@@ -111,6 +112,21 @@ struct TurnConfig {
     uint32_t delayTurns{2};                   // 1 and up, with ticksPerTurn * (delayTurns + 2) at most 128
     // The match's random seed (RandomService's root), the host's: it goes to every player in turn 0 and takes effect at the start tick, before anything is drawn. A joiner's is not read.
     std::optional<uint64_t> seed;
+    // Every `checkTurns` turns each peer hashes its state (StateHash::Compute) at the turn's first tick and says it with a later turn; when the hashes of one turn differ, every peer stops at the
+    // same turn. 0: no check. The same on every peer (a session's term).
+    uint32_t checkTurns{10};
+    // Where this peer writes what it had (StateHash::Dump of the turn that differed) when the peers disagree; empty writes nothing. Setting it keeps the breakdown of the last few checked turns.
+    std::string desyncDumpPath;
+};
+
+// What the peers disagreed about.
+struct TurnDesync {
+    bool found{false};
+    uint64_t turn{0};               // the turn at whose first tick the states differed
+    uint64_t tick{0};
+    uint64_t foundAtTurn{0};        // the turn that did not start
+    std::vector<uint64_t> hashes;   // by slot; 0 for a slot that said none
+    std::string dumpPath;           // what was written; empty when nothing was
 };
 
 // What the run waits for, when it waits.
@@ -127,6 +143,7 @@ struct TurnCounters {
     uint64_t commandsRefused{0};      // by Submit: not the player's to give, or too big for a turn
     uint64_t commandsForbidden{0};    // received, and not the sender's to give (a delay or a seed from a joiner, a drop from anybody)
     uint64_t packetsMalformed{0};     // turn packets received that do not decode: read as nothing, on every peer alike
+    uint64_t checksCompared{0};       // checked turns whose hashes were all in and alike or not
 };
 
 class TurnSession {
@@ -168,6 +185,8 @@ public:
     // One line for a player: what the game is waiting for; empty when it is not.
     std::string StatusLine() const;
 
+    const TurnDesync& Desync() const { return m_desync; }
+    const std::string& DumpPath() const { return m_config.desyncDumpPath; }
     const Net::LockstepSession& Link() const { return *m_link; }
     const TurnCounters& Counters() const { return m_counters; }
 
@@ -176,10 +195,13 @@ private:
     struct Turn {
         std::vector<Command> commands;
     };
+    static constexpr std::size_t kKeptChecks = 8;
 
     bool beginTick(entt::registry& registry, uint64_t runTick);
     void compose(uint64_t tick, const std::vector<std::vector<uint8_t>>& payloads);
     void assemble(uint64_t turn);
+    void check(uint64_t turn);      // after `turn` is assembled: compares every checked turn whose hashes are all in
+    void hashTurn(const entt::registry& registry, uint64_t turn);
     void commit(uint64_t turn);   // says what this player wants done in `turn`
     void flush();
     uint32_t missingFor(uint64_t turn) const;
@@ -198,6 +220,12 @@ private:
     std::deque<Command> m_pending;                     // the local player's commands waiting for a turn
     std::map<uint64_t, std::vector<std::vector<std::vector<uint8_t>>>> m_chunks;   // [turn][tick in turn][slot], as the ticks are composed
     std::map<uint64_t, Turn> m_turns;                  // assembled, not yet taken by Due
+    std::deque<TurnHash> m_hashesOut;                  // this peer's, waiting for a turn
+    std::map<uint64_t, std::map<uint8_t, uint64_t>> m_reports;   // [checked turn][slot], as they arrive
+    std::map<uint64_t, StateHash::StateBreakdown> m_breakdowns;  // this peer's own, of checked turns not yet compared (only with a dump path)
+    uint64_t m_comparedThrough{0};
+    bool m_anyCompared{false};
+    TurnDesync m_desync;
     TurnWaiting m_waiting;
     TurnCounters m_counters;
 };

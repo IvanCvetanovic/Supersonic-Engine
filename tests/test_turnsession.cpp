@@ -15,6 +15,7 @@
 #include "core/OrderSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimulationHost.hpp"
+#include "core/StateBreakdown.hpp"
 #include "core/GlobalState.hpp"
 #include "core/RandomService.hpp"
 #include "core/StateHash.hpp"
@@ -34,6 +35,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -823,47 +825,58 @@ void testAWithheldPacketStallsTheOthersAtATurnAndNamesWhoHoldsIt() {
     CHECK(match.firstDifference({0, 1, 2}, 600) == ~uint64_t{0});
 }
 
-void testWhatAPeerCannotSayIsNothingToEveryPeer() {
-    // Player 1 of two is not a TurnSession but the bare exchange, saying what it likes.
-    MatchSetup setup = setupOf(2, "lan");
-    Match match("rogue", setup);
-    match.at(1).dead = true;
+// Player 1 of two is not a TurnSession but the bare exchange, saying what it is told to, turn by turn.
+struct RawPeer {
+    Match& match;
     QueuedInputProvider sink;
-    LockstepConfig config;
-    config.localSlot = 1;
-    config.playerCount = 2;
-    config.inputDelayTicks = 0;
-    config.peers = {match.at(0).cut->LocalAddress(), match.at(1).cut->LocalAddress()};
+    entt::registry registry;
     std::map<uint64_t, std::vector<uint8_t>> chunks;   // by tick
-    const auto say = [&](uint64_t turn, std::vector<Command> commands) {
-        TurnPacket packet;
-        packet.commands = std::move(commands);
+    std::unique_ptr<LockstepSession> raw;
+    uint64_t tick{0};
+
+    explicit RawPeer(Match& m) : match(m) {
+        match.at(1).dead = true;
+        LockstepConfig config;
+        config.localSlot = 1;
+        config.playerCount = 2;
+        config.inputDelayTicks = 0;
+        config.peers = {match.at(0).cut->LocalAddress(), match.at(1).cut->LocalAddress()};
+        raw = std::make_unique<LockstepSession>(*match.at(1).cut, match.time, sink, config, [](uint64_t, const std::vector<std::vector<uint8_t>>&) { return Input::TickInput{}; });
+        CHECK_MSG(raw->Valid(), raw->Problem());
+    }
+    void say(uint64_t turn, const TurnPacket& packet) {
         std::vector<std::vector<uint8_t>> cut;
         CHECK(EncodeTurnPacket(packet, 6, cut));
         for (size_t i = 0; i < cut.size(); ++i) chunks[turn * 6 + i] = cut[i];
-    };
+    }
+    void run(int frames) {
+        for (int i = 0; i < frames; ++i) {
+            while (raw->NextLocalTick() < match.at(0).host->Tick() + 30) {
+                const auto found = chunks.find(raw->NextLocalTick());
+                if (!raw->PushLocal(found == chunks.end() ? std::vector<uint8_t>{} : found->second)) break;
+            }
+            raw->Pump(tick);
+            match.frame();
+            raw->Pump(tick);
+            while (tick < raw->ComposedThrough()) sink.BeginTick(registry, tick++);
+        }
+    }
+};
+
+void testWhatAPeerCannotSayIsNothingToEveryPeer() {
+    Match match("rogue", setupOf(2, "lan"));
+    RawPeer rogue(match);
     Command seed = MakeSeedCommand(12345);
     seed.player = 1;
     Command delay = MakeSessionCommand(SessionCommand::Delay, 1, 5);
     delay.point.x = 4;
     Command drop = MakeDropCommand(1, DropPolicy::Remove);
     drop.player = 1;
-    say(3, {seed, delay, drop, MakeSessionCommand(SessionCommand::Pause, 1, 9)});
-    for (size_t i = 0; i < 6; ++i) chunks[4 * 6 + i] = std::vector<uint8_t>(i == 0 ? 40 : 0, 0x5A);   // turn 4: junk
-    LockstepSession raw(*match.at(1).cut, match.time, sink, config, [](uint64_t, const std::vector<std::vector<uint8_t>>&) { return Input::TickInput{}; });
-    CHECK_MSG(raw.Valid(), raw.Problem());
-    entt::registry registry;
-    uint64_t tick = 0;
-    for (int i = 0; i < 200; ++i) {
-        while (raw.NextLocalTick() < match.at(0).host->Tick() + 30) {
-            const auto found = chunks.find(raw.NextLocalTick());
-            if (!raw.PushLocal(found == chunks.end() ? std::vector<uint8_t>{} : found->second)) break;
-        }
-        raw.Pump(tick);
-        match.frame();
-        raw.Pump(tick);
-        while (tick < raw.ComposedThrough()) sink.BeginTick(registry, tick++);
-    }
+    TurnPacket packet;
+    packet.commands = {seed, delay, drop, MakeSessionCommand(SessionCommand::Pause, 1, 9)};
+    rogue.say(3, packet);
+    for (size_t i = 0; i < 6; ++i) rogue.chunks[4 * 6 + i] = std::vector<uint8_t>(i == 0 ? 40 : 0, 0x5A);   // turn 4: junk
+    rogue.run(200);
     CHECK_MSG(match.at(0).host->Tick() >= 120, "it ran on: " + std::to_string(match.at(0).host->Tick()));
     const TurnCounters& counters = match.at(0).turns->Counters();
     CHECK_EQ(counters.commandsForbidden, 3u);
@@ -872,6 +885,23 @@ void testWhatAPeerCannotSayIsNothingToEveryPeer() {
     CHECK_MSG(match.at(0).seen->held.at(3 * 6 + 6), "what a player may say was carried out, so the rest was not dropped whole");
     CHECK(RandomService::Get(match.at(0).host->Registry()).RootSeed() != 12345ull);
     CHECK(!IsPlayerDropped(match.at(0).host->Registry(), 1));
+    CHECK_MSG(counters.checksCompared == 0, "a peer that says no hash leaves every check open");
+}
+
+void testAPeerWhoseHashIsNotOursStopsTheMatch() {
+    Match match("liar", setupOf(2, "lan"));
+    RawPeer liar(match);
+    TurnPacket packet;
+    packet.hashes = {{10, 0x1234}};
+    liar.say(14, packet);
+    liar.run(200);
+    const TurnDesync& desync = match.at(0).turns->Desync();
+    CHECK(desync.found);
+    CHECK_EQ(desync.turn, 10u);
+    CHECK_EQ(desync.foundAtTurn, 14u);
+    CHECK_EQ(match.at(0).host->Tick(), 84u);
+    CHECK_MSG(desync.hashes.size() == 2 && desync.hashes[1] == 0x1234 && desync.hashes[0] == match.at(0).seen->hashes.at(60), "ours is the state at tick 60");
+    CHECK_MSG(desync.dumpPath.empty(), "with no path there is no dump");
 }
 
 void testACommandTooBigForATurnIsRefusedAndAFullTurnSpills() {
@@ -1070,6 +1100,92 @@ void testTheMatchIsItsCommandLog() {
     CHECK_MSG(!parted.reproduced, "a log with an order lost is told apart");
 }
 
+// ---- the exchange of hashes ---------------------------------------------------------------------------------------------------
+
+std::string slurp(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+MatchSetup checking(int players, const char* name, uint32_t every) {
+    MatchSetup setup = setupOf(players, "wifi");
+    const fs::path dumps = fs::temp_directory_path() / (std::string("ss_hs16_dump_") + name);
+    fs::remove_all(dumps);
+    fs::create_directories(dumps);
+    setup.config.checkTurns = every;
+    setup.each = [dumps](int slot, TurnConfig& c) { c.desyncDumpPath = (dumps / ("player" + std::to_string(slot) + ".txt")).string(); };
+    return setup;
+}
+
+void testPeersThatAgreeAreNotStopped() {
+    Match match("agree", checking(3, "agree", 5));
+    match.bot = movingBot;
+    CHECK(match.runTo(600));
+    for (int i = 0; i < 3; ++i) {
+        CHECK_MSG(!match.at(i).turns->Desync().found, "nobody differs");
+        CHECK(match.at(i).turns->Counters().checksCompared >= 15);
+        CHECK_MSG(!fs::exists(match.at(i).turns->DumpPath()), "so nobody writes a dump");
+    }
+}
+
+void testAStateThatDiffersStopsEveryPeerAtOneTurnAndSaysWhat() {
+    Match match("differ", checking(3, "differ", 5));
+    match.bot = movingBot;
+    // Peer 1's world alone is changed by hand at tick 200.
+    const Ids& ids = match.ids;
+    match.at(1).layer->poke = [&ids](entt::registry& registry, uint64_t tick) {
+        if (tick != 200) return;
+        const entt::entity e = EntityIds::Find(registry, ids[0][0]);
+        CHECK(e != entt::null);
+        registry.get<TransformComponent>(e).position.y += 0.25f;
+    };
+    for (int i = 0; i < 2000; ++i) match.frame();
+    for (int i = 0; i < 3; ++i) {
+        const TurnDesync& desync = match.at(i).turns->Desync();
+        CHECK_MSG(desync.found, "peer " + std::to_string(i) + " is told");
+        CHECK_EQ(desync.turn, 35u);              // the first check after tick 200
+        CHECK_EQ(desync.tick, 210u);
+        CHECK_EQ(desync.foundAtTurn, 38u);       // said two turns later, and compared when it arrived
+        CHECK_MSG(match.at(i).host->Tick() == 228, "stopped at tick " + std::to_string(match.at(i).host->Tick()));
+        CHECK_EQ(desync.hashes.size(), 3u);
+        if (desync.hashes.size() == 3) {
+            CHECK(desync.hashes[0] == desync.hashes[2]);
+            CHECK(desync.hashes[1] != desync.hashes[0]);
+        }
+        CHECK_MSG(match.at(i).turns->StatusLine().find("differ") != std::string::npos, match.at(i).turns->StatusLine());
+    }
+    // The dumps say what differs: the one unit that was moved, and the field.
+    std::vector<std::string> dumps;
+    for (int i = 0; i < 3; ++i) dumps.push_back(slurp(match.at(i).turns->Desync().dumpPath));
+    std::string error;
+    const std::optional<StateHash::StateBreakdown> a = StateHash::ParseDump(dumps[0], &error);
+    const std::optional<StateHash::StateBreakdown> b = StateHash::ParseDump(dumps[1], &error);
+    const std::optional<StateHash::StateBreakdown> c = StateHash::ParseDump(dumps[2], &error);
+    CHECK_MSG(a && b && c, error);
+    if (a && b && c) {
+        CHECK(a->total == match.at(0).turns->Desync().hashes[0] && b->total == match.at(0).turns->Desync().hashes[1]);
+        CHECK(!StateHash::FirstDivergence(*a, *c));
+        const std::string words = StateHash::DescribeDivergence(*a, *b);
+        CHECK_MSG(words.find("Transform.position.y") != std::string::npos && words.find("Unit 0.0") != std::string::npos, words);
+    }
+    // And it stays stopped.
+    const uint64_t at = match.at(0).host->Tick();
+    for (int i = 0; i < 200; ++i) match.frame();
+    CHECK_EQ(match.at(0).host->Tick(), at);
+}
+
+void testWithoutTheExchangeNothingStopsADifference() {
+    Match match("unchecked", checking(3, "unchecked", 0));
+    match.bot = movingBot;
+    const Ids& ids = match.ids;
+    match.at(1).layer->poke = [&ids](entt::registry& registry, uint64_t tick) {
+        if (tick == 200) registry.get<TransformComponent>(EntityIds::Find(registry, ids[0][0])).position.y += 0.25f;
+    };
+    CHECK(match.runTo(400));
+    CHECK(!match.at(0).turns->Desync().found);
+    CHECK_MSG(match.firstDifference({0, 1}, 400) == 204, "the peers differ from the turn after the change: " + std::to_string(match.firstDifference({0, 1}, 400)));
+}
+
 void runTests() {
     aSilentPlayerIsDroppedForEveryoneAtOneTick(1);
     aSilentPlayerIsDroppedForEveryoneAtOneTick(0);
@@ -1093,6 +1209,10 @@ void runTests() {
     testPauseSpeedAndDelayTakeEffectAtTheSameTickOnEveryPeer();
     testTheHostsSeedReachesEveryPlayer();
     testTheMatchIsItsCommandLog();
+    testPeersThatAgreeAreNotStopped();
+    testAStateThatDiffersStopsEveryPeerAtOneTurnAndSaysWhat();
+    testWithoutTheExchangeNothingStopsADifference();
+    testAPeerWhoseHashIsNotOursStopsTheMatch();
 }
 
 TEST_MAIN("test_turnsession", 1)
