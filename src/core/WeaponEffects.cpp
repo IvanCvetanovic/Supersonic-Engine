@@ -1,10 +1,12 @@
 #include "core/WeaponEffects.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <vector>
 
 #include "core/AnimationFeedback.hpp"
+#include "core/Beam.hpp"
 #include "core/Components.hpp"
 #include "core/Decals.hpp"
 #include "core/EffectsWorld.hpp"
@@ -77,6 +79,13 @@ void BeforeProjectiles(entt::registry& simulation, float dt) {
     if (!(dt > 0.0f) || !std::isfinite(dt)) return;
     // Const views: asking never creates a pool in a registry that has no such component.
     const entt::registry& view = simulation;
+    // Where the leg of a tracer's flight begins, for its trail: where it is fired from, or, for one already flying when first seen (a beam added late, a load), where it is now.
+    for (auto [entity, beam, projectile] : view.view<const BeamComponent, const ProjectileComponent>().each()) {
+        if (!(beam.trail > 0.0f) || (beam.legStartKnown && projectile.ticksAlive != 0) || !view.all_of<TransformComponent>(entity) || !ProjectileSystem::WouldMove(view, entity)) continue;
+        BeamComponent& noted = simulation.get<BeamComponent>(entity);
+        noted.legStart = worldPosition(view, entity);
+        noted.legStartKnown = true;
+    }
     std::vector<std::pair<std::string, std::pair<glm::vec3, glm::vec3>>> flashes;
     for (auto [entity, feedback, projectile] : view.view<const WeaponFeedbackComponent, const ProjectileComponent>().each()) {
         if (feedback.muzzlePrefab.empty() || projectile.ticksAlive != 0 || !view.all_of<TransformComponent>(entity) || !ProjectileSystem::WouldMove(view, entity)) continue;
@@ -90,6 +99,13 @@ void AfterProjectiles(entt::registry& simulation, std::uint64_t tick) {
     for (std::size_t i = 0; i < hits.size(); ++i) {
         const ProjectileHit& hit = hits[i];
         if (hit.isTrigger || !simulation.valid(hit.projectile)) continue;
+        // A bounce starts a new leg, where the sphere's centre turned: the tracer's trail does not reach back past it (the hits are in the order they happened, so the last wins).
+        if (hit.outcome == ProjectileOutcome::Bounced && std::as_const(simulation).all_of<ProjectileComponent, BeamComponent>(hit.projectile)) {
+            BeamComponent& beam = simulation.get<BeamComponent>(hit.projectile);
+            const float radius = std::max(simulation.get<ProjectileComponent>(hit.projectile).radius, kProjectileMinRadius);
+            beam.legStart = hit.point + hit.normal * (radius + kProjectileSkin);
+            beam.legStartKnown = true;
+        }
         const auto* feedback = std::as_const(simulation).try_get<WeaponFeedbackComponent>(hit.projectile);
         if (feedback == nullptr || !feedback->impacts) continue;
         ImpactSite site;

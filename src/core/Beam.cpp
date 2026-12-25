@@ -51,11 +51,11 @@ std::optional<Segment> TracerSegment(const glm::vec3& from, const glm::vec3& to,
     return Segment{from + direction * tailAt, from + direction * headAt};
 }
 
-Segment ProjectileTrail(const glm::vec3& position, const glm::vec3& velocity, float trail, float flownSeconds) {
+Segment ProjectileTrail(const glm::vec3& position, const glm::vec3& velocity, float trail, float flownSeconds, const std::optional<glm::vec3>& legStart) {
     Segment segment{position, position};
     const float speed = glm::length(velocity);
     if (!std::isfinite(speed) || !(speed > 0.0f) || !(trail > 0.0f) || !(flownSeconds > 0.0f)) return segment;
-    const float length = std::min(trail, speed * flownSeconds);
+    const float length = std::min(trail, legStart && finite3(*legStart) ? glm::distance(position, *legStart) : speed * flownSeconds);
     if (!std::isfinite(length)) return segment;
     segment.tail = position - (velocity / speed) * length;
     return segment;
@@ -74,7 +74,8 @@ std::optional<Segment> SegmentOf(const entt::registry& registry, entt::entity en
         if (const auto* projectile = registry.try_get<ProjectileComponent>(entity)) {
             const auto* clock = registry.ctx().find<SimulationClock>();
             const float tick = clock != nullptr && clock->fixedDelta > 0.0f ? clock->fixedDelta : kDefaultGameTick;
-            return ProjectileTrail(glm::vec3(world[3]), projectile->velocity, beam->trail, static_cast<float>(projectile->ticksAlive) * tick);
+            return ProjectileTrail(glm::vec3(world[3]), projectile->velocity, beam->trail, static_cast<float>(projectile->ticksAlive) * tick,
+                                   beam->legStartKnown ? std::optional<glm::vec3>(beam->legStart) : std::nullopt);
         }
     }
     return Segment{glm::vec3(world * glm::vec4(beam->start, 1.0f)), glm::vec3(world * glm::vec4(beam->end, 1.0f))};

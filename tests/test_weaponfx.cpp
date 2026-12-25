@@ -175,6 +175,14 @@ void testAProjectileTrailEndsAtTheProjectileAndNeverReachesBehindWhereItWasFired
     CHECK(nearVec(Beams::ProjectileTrail(at, glm::vec3(0.0f), 2.0f, 1.0f).tail, at));
     CHECK(nearVec(Beams::ProjectileTrail(at, velocity, 2.0f, 0.0f).tail, at));
     CHECK(nearVec(Beams::ProjectileTrail(at, glm::vec3(kNaN), 2.0f, 1.0f).tail, at));
+    // With the start of the leg known, the trail is the distance from there when that is less, however long it has been in the air.
+    CHECK(nearVec(Beams::ProjectileTrail(at, velocity, 4.0f, 1.0f, glm::vec3(4.5f, 1.0f, 0.0f)).tail, {4.5f, 1.0f, 0.0f}));
+    CHECK(nearVec(Beams::ProjectileTrail(at, velocity, 1.0f, 1.0f, glm::vec3(0.0f, 1.0f, 0.0f)).tail, {5.0f, 1.0f, 0.0f}));
+    // A drawn head still short of the point it bounced at (between two ticks), already moving the other way: the tail stops at that point, not past it.
+    const Beams::Segment between = Beams::ProjectileTrail({0.5f, 0.0f, 0.0f}, {-30.0f, 0.0f, 0.0f}, 4.0f, 1.0f, glm::vec3(0.88f, 0.0f, 0.0f));
+    CHECK(nearVec(between.tail, {0.88f, 0.0f, 0.0f}));
+    // A start that is not a number is not used.
+    CHECK(nearVec(Beams::ProjectileTrail(at, velocity, 2.0f, 0.5f, glm::vec3(kNaN)).tail, {4.0f, 1.0f, 0.0f}));
 }
 
 // --- the component on an entity ----------------------------------------------------------------------------------------------------------
@@ -893,6 +901,80 @@ void testTheGlueMovesNoHashAndTouchesNoSimulationStream() {
 }
 
 // The driver calls the glue: a headless run of a scene with a gun shot and a metal wall.
+// The trail of a projectile is laid back along its velocity, but never past where this leg of its flight began: where it was fired, or where it last bounced. After a bounce the old length
+// put the tail straight through the surface it had just left, and a falling shot's (speed x time is twice what it fell) reached above the gun.
+void testATrailNeverReachesPastWhereItsLegBegan() {
+    const auto shot = [](entt::registry& sim, const glm::vec3& at, const glm::vec3& velocity, float trail) {
+        const entt::entity entity = bullet(sim, at, velocity);
+        BeamComponent& beam = sim.emplace<BeamComponent>(entity);
+        beam.trail = trail;
+        return entity;
+    };
+    const auto segment = [](const entt::registry& sim, entt::entity entity) { return *Beams::SegmentOf(sim, entity); };
+
+    // A wall face at x = 0.9, a shot that bounces off it: the tail stops at the point it bounced from and grows from there to the whole trail.
+    entt::registry sim;
+    EntityIds::Attach(sim);
+    metalWall(sim, {1.0f, 0.0f, 0.0f});
+    const entt::entity bouncer = shot(sim, {0.0f, 0.0f, 0.0f}, {30.0f, 0.0f, 0.0f}, 4.0f);
+    sim.get<ProjectileComponent>(bouncer).bounceCount = 1;
+    const float face = 0.9f;
+    bool bounced = false;
+    for (int tick = 0; tick < 12; ++tick) {
+        shootingTick(sim, static_cast<uint64_t>(tick));
+        const Beams::Segment drawn = segment(sim, bouncer);
+        CHECK_MSG(drawn.head.x <= face && drawn.tail.x <= face, "tick " + std::to_string(tick) + " tail " + show(drawn.tail) + " head " + show(drawn.head));
+        bounced = bounced || sim.get<ProjectileComponent>(bouncer).bounced == 1;
+        if (bounced) {
+            // The turning point: 0.02 m (the radius) and the skin off the face. Behind the head, towards it, and no further than it.
+            const float flown = (face - 0.02f - kProjectileSkin) - drawn.head.x;
+            CHECK_MSG(test::nearly(drawn.tail.x - drawn.head.x, std::min(4.0f, flown), 1e-3f), "tick " + std::to_string(tick) + " tail " + show(drawn.tail));
+        }
+    }
+    CHECK(bounced);
+    CHECK(segment(sim, bouncer).head.x < -2.0f);   // it flew on long enough for the tail to leave the wall behind
+
+    // Straight flight is as it was: the distance it has flown, then the whole trail.
+    entt::registry open;
+    EntityIds::Attach(open);
+    const entt::entity straight = shot(open, {0.0f, 0.0f, 0.0f}, {30.0f, 0.0f, 0.0f}, 4.0f);
+    shootingTick(open, 0);
+    CHECK(test::nearly(segment(open, straight).head.x - segment(open, straight).tail.x, 0.5f));
+    for (int tick = 1; tick < 12; ++tick) shootingTick(open, static_cast<uint64_t>(tick));
+    CHECK(test::nearly(segment(open, straight).head.x - segment(open, straight).tail.x, 4.0f));
+
+    // A shot that falls from rest: what it has fallen is the most the trail can show.
+    entt::registry falling;
+    EntityIds::Attach(falling);
+    const entt::entity dropped = shot(falling, {0.0f, 10.0f, 0.0f}, {}, 4.0f);
+    falling.get<ProjectileComponent>(dropped).gravityScale = 1.0f;
+    for (int tick = 0; tick < 30; ++tick) {
+        shootingTick(falling, static_cast<uint64_t>(tick));
+        const Beams::Segment drawn = segment(falling, dropped);
+        CHECK_MSG(drawn.tail.y <= 10.0f + 1e-4f, "tick " + std::to_string(tick) + " tail " + show(drawn.tail));
+    }
+    CHECK(test::nearly(segment(falling, dropped).tail.y, 10.0f, 1e-3f) && segment(falling, dropped).head.y < 9.0f);
+
+    // A beam put on a shot that is already flying (or one restored without its runtime) starts its trail where it is, not somewhere behind it.
+    entt::registry late;
+    EntityIds::Attach(late);
+    const entt::entity bare = bullet(late, {0.0f, 0.0f, 0.0f}, {30.0f, 0.0f, 0.0f});
+    for (int tick = 0; tick < 10; ++tick) shootingTick(late, static_cast<uint64_t>(tick));
+    late.emplace<BeamComponent>(bare).trail = 4.0f;
+    shootingTick(late, 10);
+    CHECK_MSG(test::nearly(segment(late, bare).head.x - segment(late, bare).tail.x, 0.5f), show(segment(late, bare).tail));
+
+    // A beam with no trail, and one on nothing that flies, are left alone.
+    entt::registry plain;
+    EntityIds::Attach(plain);
+    const entt::entity laser = shot(plain, {0.0f, 0.0f, 0.0f}, {30.0f, 0.0f, 0.0f}, 0.0f);
+    const entt::entity fixed = place(plain, "Laser", {0.0f, 0.0f, 0.0f});
+    plain.emplace<BeamComponent>(fixed).trail = 4.0f;
+    shootingTick(plain, 0);
+    CHECK(segment(plain, laser).tail == glm::vec3(plain.get<TransformComponent>(laser).position));
+    CHECK(segment(plain, fixed).head == glm::vec3(0.0f, 0.0f, -1.0f));
+}
+
 void testTheTickCallsTheGlue() {
     const std::string flash = writeEffectPrefab("flash", 30.0f);
     const std::string impact = writeEffectPrefab("impact", 30.0f);
@@ -1117,6 +1199,7 @@ void runTests() {
     testAShotFlashesOnceWhereItLeaves();
     testAHitPlaysTheSurfacesEffectAndItsCue();
     testTheGlueMovesNoHashAndTouchesNoSimulationStream();
+    testATrailNeverReachesPastWhereItsLegBegan();
     testTheTickCallsTheGlue();
     testAHitLeavesADecalOnWhatItStruck();
     testImpactLeavesADecalForAHitscanGame();

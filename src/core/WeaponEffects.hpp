@@ -48,6 +48,7 @@ entt::entity Impact(entt::registry& simulation, const ImpactSite& site);
 
 // The tick's two calls, around ProjectileSystem::Update: the flash of every projectile with a WeaponFeedbackComponent that the mover is about to move for the first time (a tick of
 // `dt` seconds; one that is switched off, stopped, or not movable never flashes), and then the impact of every hit this tick that such a projectile made (a trigger makes none).
+// They also note, for a projectile with a trailing BeamComponent (with feedback or without), where its leg of flight began (the spawn, then each bounce), which is where its trail stops.
 void BeforeProjectiles(entt::registry& simulation, float dt);
 void AfterProjectiles(entt::registry& simulation, std::uint64_t tick);
 

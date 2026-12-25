@@ -6,7 +6,8 @@
 //
 // The quad runs from a TAIL to a HEAD: the picture's u runs 0 at the tail to 1 at the head, and v across the width. `start` and `end` are in the entity's space (its world matrix applies).
 // A beam with `trail` above 0 on an entity that also has a ProjectileComponent is a tracer instead: the head is where the projectile is and the tail is back along its velocity, at most
-// `trail` metres and never further than it has flown; start and end are not read.
+// `trail` metres and no further than where this leg of its flight began (where it was fired or last bounced, so it never passes back through what it bounced off); start and end are
+// not read. The leg's start is noted around the mover (core/WeaponEffects.hpp); without it the tail is at most what speed times flight time gives.
 
 #include <cstdint>
 #include <optional>
@@ -33,6 +34,10 @@ struct BeamComponent {
     // ---- runtime, resolved by RenderSystem::SyncResources: not scene data ----
     uint32_t textureID{0};
     uint32_t quadMeshID{0};
+
+    // ---- runtime, kept by WeaponEffects around the mover: not scene data, not hashed, gone with a load ----
+    glm::vec3 legStart{0.0f};            // where a tracer's trail may begin: where its projectile was fired or last bounced
+    bool legStartKnown{false};
 };
 
 namespace Beams {
@@ -55,8 +60,10 @@ glm::vec3 ToEye(const Frustum& frustum, const glm::vec3& viewPosition, const glm
 std::optional<Segment> TracerSegment(const glm::vec3& from, const glm::vec3& to, float speed, float length, float age);
 
 // The trail of a projectile at `position` moving at `velocity`, `flownSeconds` after it was fired: from there back along the velocity, at most `trail` metres and at most what it has
-// flown. A tail equal to the head (nothing to draw) for a projectile at rest, not yet moved, or with a velocity that is not finite. Pure.
-Segment ProjectileTrail(const glm::vec3& position, const glm::vec3& velocity, float trail, float flownSeconds);
+// flown. With `legStart` (where it was fired or last bounced) that is at most the straight distance from there, which is never more than it flew from it and keeps the tail on the near
+// side of the surface it bounced off; without, at most speed x `flownSeconds`. A tail equal to the head (nothing to draw) for a projectile at rest, not yet moved, or with a velocity that
+// is not finite. Pure.
+Segment ProjectileTrail(const glm::vec3& position, const glm::vec3& velocity, float trail, float flownSeconds, const std::optional<glm::vec3>& legStart = std::nullopt);
 
 // The two points the beam of `entity` is drawn between, in world space, as of the world matrices that are there (the resolved one, else the chain composed now). Nothing for an entity
 // with no beam or no transform. A projectile's trail counts its flight in ticks of the simulation clock.
