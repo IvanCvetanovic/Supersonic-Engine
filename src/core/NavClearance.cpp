@@ -61,6 +61,11 @@ bool NavCanPlace(const NavCostMap& map, const NavFootprint& footprint) {
 }
 
 bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing, uint64_t* looked) {
+    return NavNearestFree(map, from, out, maxRing, looked, {});
+}
+
+bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing, uint64_t* looked,
+                    const std::function<bool(const NavCell&)>& accept) {
     uint64_t unwatched = 0;
     uint64_t& count = looked ? *looked : unwatched;
     count = 0;
@@ -81,7 +86,9 @@ bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, ui
         const int64_t y = fromY + dy;
         if (x < 0 || y < 0 || x >= width || y >= height) return false;
         if (map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) return false;
-        out = NavCell{ static_cast<uint32_t>(x), static_cast<uint32_t>(y) };
+        const NavCell cell{ static_cast<uint32_t>(x), static_cast<uint32_t>(y) };
+        if (accept && !accept(cell)) return false;
+        out = cell;
         return true;
     };
     // The one or two cells at (-a, dy) and (a, dy), left first.

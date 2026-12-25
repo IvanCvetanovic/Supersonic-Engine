@@ -24,7 +24,8 @@ public:
     static Step Advance(PathMode mode, float distance, bool backwards, float speed, float dt, float length, bool closedPath);
 
     // Two passes, so the order followers are visited in does not matter. A kinematic body is moved by PhysicsSystem::MoveKinematic (so a rider is carried), a static or
-    // plain entity by writing its Transform, a dynamic body not at all.
+    // plain entity by writing its Transform, a dynamic body not at all. An entity that also has a NavAgentComponent is this system's while it has a path:
+    // NavAgentSystem leaves it alone.
     static void Update(entt::registry& registry, float gameTick);
 
     // The SplineComponent of `source` carried into the world by its current matrix (a Hermite tangent by the linear part alone). Empty when it has none.

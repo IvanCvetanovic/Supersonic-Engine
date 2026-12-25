@@ -21,6 +21,10 @@
 // wall, by the nearest cell open to its class from the margin (searched 16 cells each way). Units are moved in stable-id order, each reading
 // the start of the tick. A unit that is inactive, has a parent or has a dynamic rigid body is not moved.
 //
+// NOR IS ONE ITS PATH FOLLOWER MOVES (core/PathFollowerSystem.hpp): while the entity has a PathFollowerComponent with a path, finished or not, the
+// follower owns its place. The unit is left alone, its order and state untouched, and is not in the crowd; a warning says so once while an order
+// waits. When the follower is removed or has no path, the unit carries the order out from where it is.
+//
 // DETERMINISTIC (+ - * / sqrt and core/DetMath), and every rule is in seconds, so 20 Hz and 60 Hz behave alike.
 //
 // Nothing here does anything, and nothing is created, for a registry with no NavAgentComponent.
@@ -98,6 +102,22 @@ bool FollowPath(entt::registry& registry, entt::entity entity, std::span<const g
 bool FlowTo(entt::registry& registry, entt::entity entity, const glm::vec3& point);
 // No goal any more: the unit brakes to a stop.
 bool Stop(entt::registry& registry, entt::entity entity);
+
+// A MoveTo for a point that moves: a unit already going straight to a point only has the point moved, and keeps its stuck window, so that one
+// pushing at a wall gives up although its goal is renewed every tick. Anything else is MoveTo. What a formation hands its members (core/Formations.hpp).
+bool Retarget(entt::registry& registry, entt::entity entity, const glm::vec3& point);
+
+// Whether Update can walk the unit for its orders: a switched-on agent with a place and a speed, not a child of another, not a dynamic body and not moved
+// by a path follower.
+bool CanWalk(const entt::registry& registry, entt::entity entity);
+
+// How near its goal point `agent` counts as arrived when `there` units are gathered at that point: its arriveRadius, wider with groupArrival by the room
+// that many take. What Update uses, for a caller that moves a crowd on from a point before Update can count them there (core/OrderSystem.hpp).
+float ArrivalRadius(const NavAgentComponent& agent, uint32_t there);
+
+// Whether the straight walk from `from` to `to` (positions in the plane) enters only open cells of `map` and squeezes between no two walls, as a
+// unit moves; the cell it starts in is not asked, and off the grid nothing is in the way.
+bool Walkable(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to);
 
 // One tick of every unit that has a transform. Call it from a layer's OnFixedUpdate with the tick's dt. Does nothing for a dt that is not a
 // positive finite number.

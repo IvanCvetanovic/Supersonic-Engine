@@ -839,3 +839,13 @@ add_engine_test(test_weaponfx)
 set_tests_properties(test_weaponfx PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # Decals (HP4, core/Decals.hpp): where one is put, how long it lasts, what the bounded pool drops, what it rides and that none of it moves the simulation. CPU only, no device.
 add_engine_test(test_decals)
+
+# Commands, order queues and the command log (HS10). WORKING_DIRECTORY: its pinned run reads nothing from disk, but its replay case writes a scene under the temp folder.
+add_engine_test(test_orders)
+set_tests_properties(test_orders PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The lockstep session layer (HS16): turns of commands over S26's exchange and the agreed drop of a player. The match case writes a scene under the temp folder.
+add_engine_test(test_turnsession)
+set_tests_properties(test_turnsession PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Formations (HS7, core/Formations.hpp). CPU only, no device. WORKING_DIRECTORY: its checkpoint and replay cases load the built-in input bindings from the repository.
+add_engine_test(test_formations)
+set_tests_properties(test_formations PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

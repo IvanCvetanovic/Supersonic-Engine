@@ -21,6 +21,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/OrderSystem.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
@@ -2699,6 +2700,28 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 7g''. Who a unit obeys, and what it has been told (HS10)
+    if (registry.all_of<OwnerComponent>(entity)) {
+        if (removableHeader<OwnerComponent>("Owner", registry, entity)) {
+            auto& owner = registry.get<OwnerComponent>(entity);
+            const uint8_t first = 0, last = 255;
+            ImGui::DragScalar("Player##owner", ImGuiDataType_U8, &owner.player, 0.05f, &first, &last, "%u", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragScalar("Team##owner", ImGuiDataType_U8, &owner.team, 0.05f, &first, &last, "%u", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("Commands of another player are not obeyed. A unit without an Owner is player 0's.");
+        }
+    }
+    if (registry.all_of<OrderQueueComponent>(entity)) {
+        if (removableHeader<OrderQueueComponent>("Order Queue", registry, entity)) {
+            const auto& queue = registry.get<OrderQueueComponent>(entity);
+            if (queue.Empty()) ImGui::TextDisabled("No orders.");
+            for (uint32_t i = 0; i < queue.count && i < OrderQueueComponent::kCapacity; ++i) {
+                const glm::vec3 at = Commands::Position(queue.orders[i].point);
+                ImGui::TextDisabled("%u. %s to (%.2f, %.2f, %.2f)", i + 1, OrderKindName(queue.orders[i].kind), at.x, at.y, at.z);
+            }
+            if (ImGui::Button("Clear##orderqueue")) OrderSystem::Clear(registry, entity);
+        }
+    }
+
     // 7h. First-person aim, recoil and camera feel (HP10)
     if (registry.all_of<PlayerAimComponent>(entity)) {
         if (removableHeader<PlayerAimComponent>("Player Aim", registry, entity)) {
@@ -3964,6 +3987,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (registry.all_of<LightComponent>(entity) && !registry.all_of<LightPulseComponent>(entity) && ImGui::MenuItem("Light Pulse")) {
             registry.emplace<LightPulseComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<OwnerComponent>(entity) && ImGui::MenuItem("Owner")) {
+            registry.emplace<OwnerComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<PlayerAimComponent>(entity) && ImGui::MenuItem("Player Aim")) {

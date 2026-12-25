@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 #include "core/Activation.hpp"
@@ -16,7 +17,9 @@
 #include "core/EntityIds.hpp"
 #include "core/FlowFieldCache.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/Log.hpp"
 #include "core/NavSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpatialIndex.hpp"
 #include "core/Steering.hpp"
@@ -324,12 +327,36 @@ bool movable(const entt::registry& registry, entt::entity entity) {
     return true;
 }
 
+// A unit whose PathFollower has a path is the follower's (HU8, ARCHITECTURE.md 12d): it writes the position every tick, a finished or a still one too, so a move
+// made here would be undone on the next. An empty path is the test PathFollowerSystem::Update itself makes for a follower it does not move.
+bool followed(const entt::registry& registry, entt::entity entity) {
+    return registry.all_of<PathFollowerComponent>(entity) && !PathFollowerSystem::PathOf(registry, entity).Empty();
+}
+
+// Said for a unit with an order waiting on its follower: once per (entity, scene) and bounded, as the follower's own warning is.
+constexpr size_t kMaxFollowedWarned = 64;
+void warnFollowed(const entt::registry& registry, entt::entity entity) {
+    static std::unordered_set<uint64_t> warned;
+    const auto* scene = registry.ctx().find<SceneGeneration>();
+    const uint64_t generation = scene != nullptr ? (scene->value & 0xFFFFFFull) : 0ull;
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 32) | generation;
+    if (warned.count(key) != 0) return;
+    if (warned.size() >= kMaxFollowedWarned) warned.clear();
+    warned.insert(key);
+    SUPERSONIC_LOG_WARN("NavAgent") << "A unit with an order also has a PathFollowerComponent with a path, which moves it, so NavAgentSystem leaves it alone. "
+                                       "Remove the follower, or clear its route and spline, for the order to be carried out." << std::endl;
+}
+
 // The units of this tick, in stable-id order (EntityIds::Before).
 std::vector<entt::entity> gatherUnits(const entt::registry& registry) {
     std::vector<entt::entity> units;
     const bool anyInactive = Activation::Any(registry);
     for (auto [entity, agent, transform] : registry.view<const NavAgentComponent, const TransformComponent>().each()) {
         if ((anyInactive && !Activation::IsActive(registry, entity)) || !movable(registry, entity) || !finite(transform.position)) continue;
+        if (followed(registry, entity)) {
+            if (agent.state.status == Status::Moving) warnFollowed(registry, entity);
+            continue;
+        }
         units.push_back(entity);
     }
     std::sort(units.begin(), units.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
@@ -357,12 +384,16 @@ struct Shared {
 
 std::pair<uint32_t, uint32_t> pointKey(const glm::vec2& point) { return {std::bit_cast<uint32_t>(point.x), std::bit_cast<uint32_t>(point.y)}; }
 
+// How much wider than its own the disc of a unit is where `there` units have gathered at its point.
+float spreadOver(const NavAgentComponent& agent, uint32_t there) {
+    if (!agent.groupArrival) return 0.0f;
+    return kGroupSpread * usable(agent.radius) * std::sqrt(static_cast<float>(there));
+}
+
 // The radius within which a unit sent to `point` has arrived: its own, and wider by the units already there.
 float groupRadius(const NavAgentComponent& agent, const Shared& shared, const glm::vec2& point) {
-    if (!agent.groupArrival) return 0.0f;
     const auto found = shared.arrived.find(pointKey(point));
-    if (found == shared.arrived.end()) return 0.0f;
-    return kGroupSpread * usable(agent.radius) * std::sqrt(static_cast<float>(found->second));
+    return found == shared.arrived.end() ? 0.0f : spreadOver(agent, found->second);
 }
 
 // Whether nothing stands between the two places, on the grid's own map. Off the grid there is nothing to stand there.
@@ -723,6 +754,29 @@ bool Stop(entt::registry& registry, entt::entity entity) {
     if (agent == nullptr) return false;
     order(agent->state, Goal::None, glm::vec3(0.0f));
     return true;
+}
+
+bool Retarget(entt::registry& registry, entt::entity entity, const glm::vec3& point) {
+    NavAgentComponent* agent = agentOf(registry, entity);
+    if (agent == nullptr || !finite(point)) return false;
+    if (agent->state.goal == Goal::Direct && agent->state.status == Status::Moving) {
+        agent->state.target = point;
+        return true;
+    }
+    order(agent->state, Goal::Direct, point);
+    return true;
+}
+
+bool CanWalk(const entt::registry& registry, entt::entity entity) {
+    if (!registry.valid(entity) || !registry.all_of<NavAgentComponent, TransformComponent>(entity)) return false;
+    if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return false;
+    return usable(registry.get<NavAgentComponent>(entity).maxSpeed) > 0.0f && movable(registry, entity) && !followed(registry, entity);
+}
+
+float ArrivalRadius(const NavAgentComponent& agent, uint32_t there) { return std::max(usable(agent.arriveRadius), kOnGoal) + spreadOver(agent, there); }
+
+bool Walkable(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to) {
+    return walkable(bounds, map, from, to);
 }
 
 void Update(entt::registry& registry, const NavAgentWorld& world, float dt) {

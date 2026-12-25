@@ -21,7 +21,9 @@
 #include "core/NavGrid.hpp"
 #include "core/NavSystem.hpp"
 #include "core/Input.hpp"
+#include "core/Log.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
@@ -584,6 +586,88 @@ static void testUnitsThatAreNotMoved() {
     // A step that is not one is nothing.
     for (const float dt : {0.0f, -0.05f, kNan}) NavAgentSystem::Update(registry, kOpen, dt);
     CHECK(positionOf(registry, child).z == 0.0f);
+}
+
+// A PATH FOLLOWER OWNS ITS ENTITY'S PLACE (HU8 beside HS5). Both systems write a position, so one gives way: the agent system leaves alone a unit whose
+// PathFollower has a path, order and all, says so once, and takes it up again when the follower has no path or is gone.
+static void testAUnitAPathFollowerMovesIsLeftAlone() {
+    const auto warnings = [] {
+        size_t count = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) count += entry.category == "NavAgent" && entry.level == Log::Level::Warning ? 1u : 0u;
+        return count;
+    };
+    entt::registry registry;
+    registry.ctx().emplace<SceneGeneration>().value = 7001;   // a scene of its own, so that the once-a-unit warning is this run's
+    const entt::entity rider = makeUnit(registry, "Rider", {0, 0, 0});
+    const entt::entity idle = makeUnit(registry, "Idle", {0, 0, 2});   // a follower and no order: nothing is waiting, so nothing is said
+    const entt::entity free = makeUnit(registry, "Free", {0, 0, 4});
+    CHECK(PathFollowerSystem::FollowRoute(registry, rider, {{10, 0, 0}}, 1.0f));
+    CHECK(PathFollowerSystem::FollowRoute(registry, idle, {{10, 0, 2}}, 1.0f));
+    CHECK(NavAgentSystem::MoveTo(registry, rider, {0, 0, 20}));
+    CHECK(NavAgentSystem::MoveTo(registry, free, {0, 0, 24}));
+    const NavAgentComponent::State ordered = stateOf(registry, rider);
+
+    Log::Clear();
+    int moved = 0;
+    for (int tick = 0; tick < 20; ++tick) {
+        PathFollowerSystem::Update(registry, kTick);
+        const glm::vec3 followed = positionOf(registry, rider);
+        NavAgentSystem::Update(registry, kOpen, kTick);
+        if (positionOf(registry, rider) != followed) ++moved;
+    }
+    CHECK_EQ(moved, 0);
+    CHECK_MSG(std::fabs(positionOf(registry, rider).x - 20.0f * kTick) < 1e-4f && positionOf(registry, rider).z == 0.0f,
+              "where the follower alone puts it, at " + std::to_string(positionOf(registry, rider).x) + ", " + std::to_string(positionOf(registry, rider).z));
+    CHECK_MSG(sameState(stateOf(registry, rider), ordered), "the order waits, untouched");
+    CHECK_MSG(positionOf(registry, free).z > 5.0f, "the control: an agent with no follower is moved");
+    CHECK_EQ(warnings(), size_t{1});
+
+    // A follower that has finished still writes its place every tick, so it is still the follower's.
+    registry.get<PathFollowerComponent>(rider).speed = 1000.0f;
+    PathFollowerSystem::Update(registry, kTick);
+    CHECK(registry.get<PathFollowerComponent>(rider).finished);
+    for (int tick = 0; tick < 5; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK_VEC(glm::vec2(positionOf(registry, rider).x, positionOf(registry, rider).z), glm::vec2(10.0f, 0.0f));
+
+    // The follower removed: the order is carried out from where the unit is. Nothing more is said.
+    registry.remove<PathFollowerComponent>(rider);
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK_MSG(positionOf(registry, rider).z > 1.0f, "released, at z " + std::to_string(positionOf(registry, rider).z));
+    CHECK_EQ(warnings(), size_t{1});
+
+    // A follower with no path moves nothing and takes nothing.
+    const entt::entity pathless = makeUnit(registry, "Pathless", {0, 0, -4});
+    registry.emplace<PathFollowerComponent>(pathless);
+    CHECK(PathFollowerSystem::PathOf(registry, pathless).Empty());
+    CHECK(NavAgentSystem::MoveTo(registry, pathless, {0, 0, 24}));
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(positionOf(registry, pathless).z > -3.0f);
+
+    // A path that is a rail of the scene, not a route of its own, is a path too, and only while the rail is switched on.
+    const entt::entity rail = registry.create();
+    registry.emplace<TransformComponent>(rail);
+    registry.emplace<SplineComponent>(rail, SplineComponent{SplineType::Polyline, false, {{0, 0, -8}, {10, 0, -8}}});
+    const EntityIds::Id railId = EntityIds::Assign(registry, rail);
+    const entt::entity onRail = makeUnit(registry, "OnRail", {0, 0, -8});
+    registry.emplace<PathFollowerComponent>(onRail).spline.id = railId;
+    CHECK(!PathFollowerSystem::PathOf(registry, onRail).Empty());
+    CHECK(NavAgentSystem::MoveTo(registry, onRail, {0, 0, 24}));
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(positionOf(registry, onRail).z == -8.0f);
+    Activation::SetActive(registry, rail, false);
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(positionOf(registry, onRail).z > -7.0f);
+
+    // And with a crowd, a unit its follower moves is not in the store: the others do not avoid it, and nothing gives it a velocity.
+    entt::registry crowded;
+    const entt::entity walker = makeUnit(crowded, "Walker", {0, 0, 0});
+    makeUnit(crowded, "Other", {0, 0, 3});
+    CHECK(PathFollowerSystem::FollowRoute(crowded, walker, {{10, 0, 0}}, 1.0f));
+    CrowdStore store;
+    NavAgentWorld world;
+    world.crowd = &store;
+    NavAgentSystem::Update(crowded, world, kTick);
+    CHECK_EQ(store.Size(), size_t{1});
 }
 
 // ---- walls -------------------------------------------------------------------------------------------------------------------------
@@ -1884,6 +1968,7 @@ void runTests() {
     testTheSameOrdersAtTwentyAndSixtyTicksASecond();
     testARecordedRunOfAgentsReproduces();
     testTheInspectorShowsAnAgent();
+    testAUnitAPathFollowerMovesIsLeftAlone();
 }
 
 TEST_MAIN("test_navagent", 2150)

@@ -279,10 +279,9 @@ uint64_t DigitalLinePrice(const NavGrid& grid, const NavGrid::Cell& a, const Nav
 
 } // namespace
 
-bool NavGrid::LineOfSight(const Cell& a, const Cell& b, uint64_t* price) const {
-    if (price) *price = 0;
-    if (!Contains(a.x, a.y) || !Contains(b.x, b.y)) return false;
-    if (Blocked(a.x, a.y) || Blocked(b.x, b.y)) return false;
+bool NavLineOfSight(const NavCostMap& map, const NavCell& a, const NavCell& b) {
+    if (!map.Contains(a.x, a.y) || !map.Contains(b.x, b.y)) return false;
+    if (map.Blocked(a.x, a.y) || map.Blocked(b.x, b.y)) return false;
 
     // THE CELLS THE SEGMENT TOUCHES, in whole numbers. Between the middles of two cells the line leaves the cell it is
     // in across a vertical edge after `2 * ix + 1` half-steps of the `2 * across` it makes in x, and across a
@@ -306,8 +305,8 @@ bool NavGrid::LineOfSight(const Cell& a, const Cell& b, uint64_t* price) const {
         const int64_t viaX = (2 * ix + 1) * down;
         const int64_t viaY = (2 * iy + 1) * across;
         if (viaX == viaY) {
-            if (Blocked(static_cast<uint32_t>(x + sx), static_cast<uint32_t>(y))) return false;
-            if (Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y + sy))) return false;
+            if (map.Blocked(static_cast<uint32_t>(x + sx), static_cast<uint32_t>(y))) return false;
+            if (map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y + sy))) return false;
             x += sx;
             y += sy;
             ++ix;
@@ -319,9 +318,14 @@ bool NavGrid::LineOfSight(const Cell& a, const Cell& b, uint64_t* price) const {
             y += sy;
             ++iy;
         }
-        if (Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) return false;
+        if (map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) return false;
     }
+    return true;
+}
 
+bool NavGrid::LineOfSight(const Cell& a, const Cell& b, uint64_t* price) const {
+    if (price) *price = 0;
+    if (!NavLineOfSight(m_map, a, b)) return false;
     if (price) *price = DigitalLinePrice(*this, a, b);
     return true;
 }

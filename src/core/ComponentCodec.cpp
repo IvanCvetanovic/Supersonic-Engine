@@ -20,6 +20,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/NavAgentSystem.hpp"
+#include "core/OrderSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/InverseKinematics.hpp"
@@ -1578,6 +1579,24 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // Whose unit it is and what it was told to do (HS10, core/OrderSystem.hpp). The orders are scene data, so a saved match keeps them; what was last handed to the unit's agent is
+    // not, so a loaded queue hands its front order again. A checkpoint carries it (core/RuntimeState.cpp). Nothing for an entity without the component.
+    if (const auto* owner = registry.try_get<OwnerComponent>(entity)) {
+        out << indent << "\"Owner\": { \"Player\": " << static_cast<int>(owner->player) << ", \"Team\": " << static_cast<int>(owner->team) << " },\n";
+    }
+    if (const auto* queue = registry.try_get<OrderQueueComponent>(entity)) {
+        out << indent << "\"OrderQueue\": {\n";
+        out << indent << "  \"Orders\": [";
+        for (uint32_t i = 0; i < queue->count && i < OrderQueueComponent::kCapacity; ++i) {
+            const Order& order = queue->orders[i];
+            out << (i == 0 ? "" : ", ") << "[\"" << OrderKindName(order.kind) << "\", " << order.point.x << ", " << order.point.y << ", " << order.point.z << "]";
+        }
+        out << "]";
+        if (queue->patrolStarted) out << ",\n" << indent << "  \"Patrol\": [" << queue->patrolFrom.x << ", " << queue->patrolFrom.y << ", " << queue->patrolFrom.z << "]";
+        if (queue->returning) out << ",\n" << indent << "  \"Returning\": true";
+        out << "\n" << indent << "},\n";
+    }
+
     // A game's own components, under one member of their own. Written before
     // HasRenderable so the engine's last member keeps its no-trailing-comma
     // contract untouched.
@@ -2774,6 +2793,36 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
     SplineCodec::Read(registry, entity, node);      // curves and path followers (HU8): `Spline` and `PathFollower`
 
     // A movement agent (HS5). A missing field is its default; a size class past the largest is the largest.
+    if (node.Has("Owner")) {
+        const auto& o = node["Owner"];
+        auto& owner = registry.emplace_or_replace<OwnerComponent>(entity);
+        owner.player = static_cast<PlayerId>(std::min<uint32_t>(asCount(o["Player"].AsNumber(0.0)), std::numeric_limits<PlayerId>::max()));
+        owner.team = static_cast<TeamId>(std::min<uint32_t>(asCount(o["Team"].AsNumber(0.0)), std::numeric_limits<TeamId>::max()));
+    }
+
+    // A point of an order (core/Commands.hpp): whole 1/64 units, held inside the command limit.
+    const auto orderPoint = [](const Json::Value& x, const Json::Value& y, const Json::Value& z) {
+        const auto axis = [](const Json::Value& v) { return std::clamp(asI32(v.AsNumber(0.0)), -kCommandPointLimit, kCommandPointLimit); };
+        return glm::ivec3(axis(x), axis(y), axis(z));
+    };
+    if (node.Has("OrderQueue")) {
+        const auto& q = node["OrderQueue"];
+        auto& queue = registry.emplace_or_replace<OrderQueueComponent>(entity);
+        for (const Json::Value& entry : q["Orders"].AsArray()) {
+            if (queue.count >= OrderQueueComponent::kCapacity) break;
+            OrderKind kind{};
+            const auto& fields = entry.AsArray();
+            if (fields.size() != 4 || !fields[0].IsString() || !OrderKindFromName(fields[0].AsString(), kind)) continue;
+            queue.orders[queue.count++] = {kind, orderPoint(fields[1], fields[2], fields[3])};
+        }
+        const auto& patrol = q["Patrol"].AsArray();
+        if (patrol.size() == 3) {
+            queue.patrolFrom = orderPoint(patrol[0], patrol[1], patrol[2]);
+            queue.patrolStarted = true;
+        }
+        queue.returning = q["Returning"].AsBool(false);
+    }
+
     if (node.Has("NavAgent")) {
         const auto& a = node["NavAgent"];
         auto& agent = registry.emplace_or_replace<NavAgentComponent>(entity);

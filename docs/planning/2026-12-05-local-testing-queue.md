@@ -1406,6 +1406,36 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP4: how does a decal from a surface table blend? | As built: By alpha (a `.material` has no blend mode); code that spawns its own may ask Additive or Premultiplied. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: should a shot's hole be switchable apart from its effect and cue? | As built: No: `WeaponFeedbackComponent::impacts` covers all three; an entry without `Decal` leaves none. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: should a headless host skip decals and effects (the row's step 5, HP17)? | As built: No: it makes them as a windowed run does, bounded at 256 decals and 256 effects (never advanced there, so the oldest is dropped); nothing is hashed. A skip would need the host to say it is headless. | [HP4](2026-11-27-plan/cards/HP4.md) |
+| HS5 and HU8: who moves a unit that has both a `PathFollower` with a path and a `NavAgent`? (found when the two lanes were merged) | As built: the follower, a finished or a still one too; the agent's orders are accepted, kept and not touched, the unit is out of the others' crowd and arrival counts, and a waiting order is warned once. Other ways: the last order wins (an agent order removes the follower, `FollowRoute` stops the agent); a finished `Once` follower hands the unit back; the followed unit stays in the crowd as one that cannot move, so that the others go round it. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS10: which orders does the engine ship? | As built: move, attack-move, patrol, stop and hold, plus a game's own command types from 64 with a handler; no `follow`, and no order that attacks a target (the command keeps a `target` field, so they fit later without a format change). Other way: add `follow` to the engine. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: build and production orders | As built: game data (game command types with handlers); the engine knows nothing of buildings. Other way: build and production in the engine's order set. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: who owns a unit that names no one? | As built: player 0; a command from another player is dropped and counted. Other way: nobody owns it, so no command moves it until it has an Owner. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: an order queued behind a `Hold` or a `Patrol` | As built: dropped and counted (those never end). Other way: a queued order ends the hold or the patrol. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: what is attack-move? | As built: data only, walked as a move; a game's combat reads the order's kind and interrupts. Other way: the engine stops a unit that has an enemy in range. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: does the queue fight a game that moves its own unit? | As built: no; the queue waits until `OrderSystem::Resume` or a new command. Other way: the queue hands its order again every tick the agent goes elsewhere. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: may a held unit be pushed? | As built: yes, the crowd (HS6) moves it as it moves any unit; there is no per-unit opt-out. Other way: a held unit is an obstacle the others go round. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: how long is a queue? | As built: 8 orders; the ninth is dropped and counted. Other way: a longer queue, or one sized by the game. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS10: one replay file or two? | As built: the command log is its own text file beside the input replay, which does not change. Other way: command lines inside the replay format. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS16: which command types are the session's? | As built: 32 to 47 (orders are 1 to 5, a game's own from 64). Other way: the session's inside the game's range, or a separate list. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: who may do what? | As built: Anyone may pause, resume and set the speed; only the host (slot 0) drops a player, sets the input delay and says the seed. Other way: host only for all, or a vote. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: the host goes silent | As built: Everyone waits; there is no host migration. Other way: the next slot takes over the drop. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: what a pause is | As built: The world's hold: ticks run, turns go on, and a game's own systems skip while `worldHeld` is set. Other way: no ticks at all until resumed. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: what happens to a dropped player's units | As built: The host's policy (remove, or played by the game) is recorded in the state and every peer carries out the same Drop at one turn; the game does the removing or playing. Other way: the engine removes the units. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: is a silent player dropped by itself? | As built: Off (`dropAfterMicros` 0); when set, a player must be both awaited and unheard for that long, except while the run waits for a player being dropped, when anybody unheard for that long goes too (the drop needs every other player's answer). Other way: a default timeout. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: the default turn, delay and check interval | As built: 6 ticks (10 turns a second at 60 Hz), 2 turns, a hash every 10 turns; the delay changes only by command. Other way: a delay that follows the measured round trip. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: what the players must match before the start | As built: Scene path, the scene file's content, the script ABI version as the engine version, the game's settings hash, turn length, delay, check interval, drop policy. Assets the scene names are not hashed. Other way: hash every asset, or the engine's commit. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: joining late and watching | As built: Only by replaying the command log from tick 0 in a lone host. Other way: a snapshot join. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: a dropped player's last words | As built: The turn the cut falls in carries the Drop instead of that player's commands, so commands of that turn are lost. Other way: keep the whole turns below the cut. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS7: which shapes are the engine's? | As built: line, column, box, wedge (a filled triangle), circle, and a game's own offsets (`Custom`). Other way: a V wedge and a hollow box too, or only `Custom`. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: formations in a save | As built: in the state hash and runtime checkpoints when the game publishes and registers the store; not in gameplay saves or scenes. Other way: carried in gameplay saves. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: a formation order | As built: no built-in command type; a game maps its own through `OrderHandlers`. Other way: a `CommandType` of the engine's. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: break on contact | As built: the game calls `Break` for the whole group (the engine has no combat yet). Other way: a member breaks off alone when it gets a target. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: a member ordered elsewhere | As built: it leaves the group and the rest close up. Other way: it keeps its place and comes back when its order is done. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: stragglers | As built: no leash; the leader goes at 85 percent of the slowest member's top speed, which lets the rest catch up. Other way: the leader slows while members are far behind. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: the facing at the end | As built: the shape keeps the heading of its last leg. Other way: an order carries a final facing. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: the numbers | As built: nearest-first slots up to 24 units, projection order above; slots given out again past 45 degrees of turn; the leader turns at 2.5 rad/s; a member on a path searches again when the point it is aimed at is 2 cells from the path's end. Other way: your numbers (`FormationSettings`). | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS7: a group that has arrived and is reshaped | As built: a new shape, or a lost member, that sends members to new places makes it `Moving` again until they are there, so a game that waits for `Arrived` sees it a second time. Other way: `Arrived` stays until the next `Move`. | [HS7](2026-11-27-plan/cards/HS7.md) |
+| HS10: a patrol that loses its way | As built: a leg the agent gives up with no way to its end over the grid ends the patrol (`noRoute`), as it does without flow fields. Other way: it keeps trying until a way opens. | [HS10](2026-11-27-plan/cards/HS10.md) |
 
 ## 6. What the cloud already ran
 
@@ -3855,7 +3885,7 @@ Card: [HS5.md](2026-11-27-plan/cards/HS5.md). `NavAgentComponent` units move ove
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 2,180 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `7e09be76298f3177`): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 2,202 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `7e09be76298f3177`): another value on MSVC is a finding about floating point to report, never a value to move |
 | [ ] | one laptop | person | BK.HS5.02: a game layer that orders units on a grid with a wall (or `AgentLayer` of `test_navagent` in a scratch program), watched in the editor or a game window; the Nav Agent section in the inspector | Units turn at their rate, brake onto the goal, slide along walls, settle in a disc without jitter and give up rather than push a wall for ever; the section reads well and says what a parent or a Rigid Body does |
 
 #### HS6, local avoidance and the crowd (branch `cloud/bk-crowds`)
@@ -3940,3 +3970,33 @@ Card: [HP4.md](2026-11-27-plan/cards/HP4.md). Bullet holes and scorch marks in a
 | [ ] | both laptops | agent | BK.HP4.02: a build with the validation layers on, then `SupersonicEngine --hidden --frames 90 --fixed-step --scene assets/scenes/WeaponEffects.scene --screenshot shot.png` | `[Engine] Clean exit with validation active.`, no validation error, and `Decals: 3 (worst 3)` in `[Counts]` |
 | [ ] | both laptops | person | BK.HP4.03: the editor on `assets/scenes/WeaponEffects.scene`, Play, then fly the camera up to each wall, far back, and to a grazing angle | A ringed hole in the metal wall, a ragged dark crater in the dirt, a chipped and cracked hole in the concrete, lying flat on their walls; none flickers or swims against its wall at any distance or angle, and none floats off it |
 | [ ] | one laptop | person | BK.HP4.04: in the Surfaces window, open the metal entry, drag Decal Size and Decal Ticks, save, Play | The next holes are of the new size and last the new time (60 ticks a second), fading at the end; the saved file has `DecalSize` and `DecalTicks` |
+
+#### HS10, commands, orders and the command log (branch `cloud/bk-commands`)
+
+Card: [HS10.md](2026-11-27-plan/cards/HS10.md). Nothing in the engine calls the new code; a row that needs a game uses a layer of your own, or the one in `tests/test_orders.cpp` (`MatchLayer`).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS10.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_orders`, `test_navagent`, `test_checkpoint`, `test_assetwatcher`, `test_statebreakdown`, `test_replay`, `test_determinism`, `test_simdriver` | No warning, 0 failures; `test_orders` 808 checks. It pins the hash of a 300-tick match of eight units (`899a501ae74debc0`, GCC 13.3, x86-64): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | a laptop, then the other | agent | BK.HS10.02: a Release build on each, `test_orders` | 0 failures and the same pinned hash on both machines (a lockstep game across two machines rests on it) |
+| [ ] | one laptop | person | BK.HS10.03: the editor: an entity with a Nav Agent, Add Component > Owner; change Player and Team, save, reopen, undo, redo; then a scene that carries an `OrderQueue` (a gameplay save of a match) opened and selected | The Owner section edits and comes back as saved; the Order Queue section lists each order with its point and Clear empties it and stops the unit |
+
+#### HS16, the lockstep session layer (branch `cloud/bk-commands`)
+
+Card: [HS16.md](2026-11-27-plan/cards/HS16.md). Nothing in the engine calls the new code. No program in the tree runs a match of turns between two processes (`tests/net_peer_host.cpp` drives the bare exchange), so a real network is a game's to try.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS16.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_turnsession`, `test_netwire`, `test_netlink`, `test_netsock`, `test_netproof`, `test_orders`, `test_simdriver` | No warning, 0 failures; `test_turnsession` about 4,066 checks (floor 4,000) |
+| [ ] | a laptop, then the other | agent | BK.HS16.02: a Release build on each, `test_turnsession` | 0 failures on both |
+| [ ] | two machines | person | BK.HS16.03: when a game (or a small host program) runs a `TurnSession` over `UdpTransport`: a match between the two laptops on the LAN, then over a phone hotspot, with a pause, a speed change, and one laptop's network cable pulled | Both show the same match; the pulled one is named as awaited, and with a drop time set the other goes on without it; no desync |
+
+#### HS7, formations (branch `cloud/bk-commands`)
+
+Card: [HS7.md](2026-11-27-plan/cards/HS7.md). Nothing in the engine calls the new code, and no program in the tree draws a formation, so how one looks is a game's (or a small host's) to show.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS7.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_formations`, `test_navagent`, `test_crowd`, `test_orders` | No warning, 0 failures; `test_formations` about 4,193 checks (floor 4,100). A failing pin (`kFormationPin`) is a finding to record, not a value to re-pin |
+| [ ] | a laptop, then the other | agent | BK.HS7.02: a Release build on each, `test_formations` | 0 failures on both, the pin included |
+| [ ] | a laptop | person | BK.HS7.03: when a game (or a small host) shows units in formation: each shape on the move, a corner, a gap in a wall, a break and a reform, with and without a crowd | They keep their places and turn with the way they go; no unit jitters at rest or runs ahead and back; a gap makes them file through and form up again |

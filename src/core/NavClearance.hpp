@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -57,6 +58,10 @@ inline constexpr uint32_t kNavAllRings = 0xFFFFFFFFu;
 // cells it asked about (ones past the edge included), for a caller that watches its own budget.
 bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing = kNavAllRings,
                     uint64_t* looked = nullptr);
+
+// The same walk, for the first open cell `accept` says yes to (asked of open cells only): one a caller can walk to from a place, say.
+bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing, uint64_t* looked,
+                    const std::function<bool(const NavCell&)>& accept);
 
 // The class maps of one base map, each made when it is first asked for and kept until the base's content changes. A value the game
 // owns beside its map. Derived data, a function of the base map and the radius: nothing to hash or save (a FlowFieldCache hashes the

@@ -1340,6 +1340,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/Beam.hpp",              // HP9: a beam's picture is a row
         "src/core/EffectsWorld.hpp",      // HP9: a light's pulse, no path
         "src/core/WeaponEffects.hpp",     // HP9: a muzzle prefab is exempt (no asset kind for prefabs)
+        "src/core/OrderSystem.hpp",    // HS10: the owner and the order queue
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
