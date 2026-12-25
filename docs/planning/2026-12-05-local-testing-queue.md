@@ -1243,6 +1243,24 @@ Merged and deduplicated. Every one has a default in force that the code or the p
 
 The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's, the thirty-five before those Wave 4's, the nine before those Wave 3's and the eight before those Wave 2's. Section 8's paragraphs "Owner decisions of Wave 2", "Owner decisions of Wave 3", "Owner decisions of Wave 4" and "Owner decisions of Wave 5" list them with the rows that give each its numbers. Wave 6 has no such paragraph: its rows name their own.
 
+**Backlog (built after Wave 6).** Each raised by its card; the default is in force until the owner says otherwise. The counts above do not include these.
+
+| Decision | Default in use | Source |
+|---|---|---|
+| HS1: one spatial grid shared by the engine, or one per use that the game owns | One per use: `SpatialIndex` is a value the game holds; nothing is global and nothing is rebuilt unless a game asks | [HS1](2026-11-27-plan/cards/HS1.md) |
+| HS1: planar distances (XZ or XY), or 3D cells for flyers and several storeys | Planar; an entry keeps the third coordinate, so a 3D metric can be added without changing the entries | [HS1](2026-11-27-plan/cards/HS1.md) |
+| HS1: queries answer stable ids or entities | Both: `SpatialGrid` answers ids, `SpatialIndex` answers entities in stable-id order, in S3's `QueryFilter` and `RayHit` words | [HS1](2026-11-27-plan/cards/HS1.md) |
+| HS1: where the units come from | A range and a shape callback the game hands in; no new component and nothing in a scene file | [HS1](2026-11-27-plan/cards/HS1.md) |
+| HS3: cost type `uint8` with a ceiling of 255, or `uint16` with a capped window | `uint16` and no ceiling: the queue is a radix heap, which needs no window | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: is ten-and-fourteen good enough for the look of paths | Kept. `FlowDirection` glides at the angle of the distance gradient, which on open ground is one of the octile angles (21.8 degrees for "mostly east") and not the straight line to the goal; a line-of-sight shortcut to the goal would be a later row | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: maps above 1,048,576 cells | The cap is unchanged; hierarchical search is not in this row | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: `NavGrid` kept or removed | Kept as the one-field, one-question face of the same pieces (the owner's RTS may use it) | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: a map that changes under a half-built field | It finishes on the costs it began with, so progress is monotonic; restarting would starve a map that changes every tick | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: `FlowDirection` beside walls and mud: glide, or a guarantee that a unit taking its cell's direction cannot be held or walk into a wall | The guarantee: the eight-way step wherever a unit anywhere in the cell could be led into a wall or a loop, so on a map with 20% walls fewer cells glide (54% to 41%; with mud 47% to 27%). A game that resolves walls itself could want the raw gradient, which is not offered | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: the cache's cap | Soft, 16 goal sets: nothing asked for in the latest tick is dropped, so one tick may hold more | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: a cache across a save or a snapshot | Not carried: `Clear()` and ask again, and the fields arrive over the following ticks, which is not what the saved run saw. Carrying it would mean serialising half-built searches | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HS3: threads | None: fields are independent and could be built on workers later without changing what they are | [HS3](2026-11-27-plan/cards/HS3.md) |
+
 ## 6. What the cloud already ran
 
 All of it on one cloud box (Linux x64, glibc 2.39, GCC 13.3 and Clang 18.1.3, Mesa lavapipe 25.2.8 under Xvfb, validation layer 1.3.275, no glslc, four CPUs shared), at each handoff's own commit. None of it needs repeating; the rows above are what it could not do.
@@ -3541,3 +3559,25 @@ Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows 
 | [ ] | both laptops | person | HK2.03 (W6.L02): aim a turret and a soldier's torso of HUSK by writing `JointOverrideComponent` from a layer | Say whether a turn about the joint's own axis is enough for these rigs; if a torso's axis points sideways, the model-space step (step 4) is wanted |
 | [ ] | both laptops | person | HK2.04 (W6.L02): a muzzle light and a muzzle-flash emitter on a barrel's socket, while a clip moves the barrel and while an override aims it | Both sit at the barrel; say whether the sparks' one-frame lag shows on a fast turn |
 | [ ] | PC | person | HK2.05: the inspector on an Animator: "Start phase" and "Keep phase", set, switch clip, undo, save and reload | The switch starts where asked; undo restores; an animator left at the defaults saves no `StartPhase` or `KeepPhase` key |
+
+### Backlog
+
+Items of the backlog rows ([hidden-rows.md](2026-11-27-plan/hidden-rows.md)), built in the cloud after Wave 6. Nothing here was compiled by MSVC.
+
+#### HS1, the spatial grid (branch `cloud/bk-strategy`)
+
+Card: [HS1.md](2026-11-27-plan/cards/HS1.md).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS1.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_spatialgrid` | No warning; 938 checks, 0 failures. A pinned hash that differs on MSVC is a finding to report, not a value to move |
+| [ ] | both laptops | agent | BK.HS1.02: a Release tree with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, then `spatial_bench --rounds 15` | Record the four rows per machine, never gated; the row's 5,000-entry rebuild is expected under 0.3 ms. The last line should read `checksum 3c0c54f7cf3c071a` as under GCC 13.3 and Clang 18.1.3; another value on MSVC is a finding to report |
+
+#### HS3, the flow-field service (branch `cloud/bk-strategy`)
+
+Card: [HS3.md](2026-11-27-plan/cards/HS3.md).
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS3.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_flowfield`, `test_nav`, `test_determinism`, `test_replay` | No warning; 0 failures in each. `test_flowfield` holds `NavGrid`'s distances, flow steps and hashes to values read under GCC 13.3 before the change: one that differs on MSVC is a finding to report, not a value to move |
+| [ ] | both laptops | agent | BK.HS3.02: a Release tree with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, then `flowfield_bench --rounds 7` | Record the six rows per machine, never gated. The last line should read `checksum 18d98650b7480247` as under GCC 13.3; another value is a finding to report |

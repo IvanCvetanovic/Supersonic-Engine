@@ -11,6 +11,7 @@
 
 #include "core/Components.hpp"
 #include "core/ConvexHullCache.hpp"
+#include "core/FlowFieldCache.hpp"
 #include "core/StateHash.hpp"
 #include "core/WorldShapes.hpp"
 
@@ -237,29 +238,61 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
 
 namespace {
 
-// What Publish writes into a registry's context: the grids the game says are its maps, by name. Pointers, never owners (a game
-// owns its grids), and defined here so that nothing else can read the directory without going through Published.
+// What the Publish calls write into a registry's context: the grids, cost maps and field caches the game says are its maps, by
+// name. Pointers, never owners (a game owns them), and defined here so that nothing else can read the directory without going
+// through Published.
 struct PublishedNavGrids {
     std::map<std::string, const NavGrid*> grids;
+    std::map<std::string, const NavCostMap*> maps;
+    std::map<std::string, const FlowFieldCache*> fields;
 };
+
+// A name set to a pointer, or withdrawn by null; the directory is made by the first thing published.
+template <typename T>
+void publishUnder(entt::registry& registry, std::map<std::string, const T*> PublishedNavGrids::* member, const std::string& name,
+                  const T* value) {
+    auto* directory = registry.ctx().find<PublishedNavGrids>();
+    if (!value) {
+        if (directory) (directory->*member).erase(name);
+        return;
+    }
+    if (!directory) directory = &registry.ctx().emplace<PublishedNavGrids>();
+    (directory->*member)[name] = value;
+}
+
+template <typename T>
+const T* publishedUnder(const entt::registry& registry, std::map<std::string, const T*> PublishedNavGrids::* member,
+                        const std::string& name) {
+    const auto* directory = registry.ctx().find<PublishedNavGrids>();
+    if (!directory) return nullptr;
+    const auto found = (directory->*member).find(name);
+    return found == (directory->*member).end() ? nullptr : found->second;
+}
 
 } // namespace
 
 void NavSystem::Publish(entt::registry& registry, const std::string& name, const NavGrid* grid) {
-    auto* directory = registry.ctx().find<PublishedNavGrids>();
-    if (!grid) {
-        if (directory) directory->grids.erase(name);
-        return;
-    }
-    if (!directory) directory = &registry.ctx().emplace<PublishedNavGrids>();
-    directory->grids[name] = grid;
+    publishUnder(registry, &PublishedNavGrids::grids, name, grid);
 }
 
 const NavGrid* NavSystem::Published(const entt::registry& registry, const std::string& name) {
-    const auto* directory = registry.ctx().find<PublishedNavGrids>();
-    if (!directory) return nullptr;
-    const auto found = directory->grids.find(name);
-    return found == directory->grids.end() ? nullptr : found->second;
+    return publishedUnder(registry, &PublishedNavGrids::grids, name);
+}
+
+void NavSystem::PublishCostMap(entt::registry& registry, const std::string& name, const NavCostMap* map) {
+    publishUnder(registry, &PublishedNavGrids::maps, name, map);
+}
+
+const NavCostMap* NavSystem::PublishedCostMap(const entt::registry& registry, const std::string& name) {
+    return publishedUnder(registry, &PublishedNavGrids::maps, name);
+}
+
+void NavSystem::PublishFlowFields(entt::registry& registry, const std::string& name, const FlowFieldCache* cache) {
+    publishUnder(registry, &PublishedNavGrids::fields, name, cache);
+}
+
+const FlowFieldCache* NavSystem::PublishedFlowFields(const entt::registry& registry, const std::string& name) {
+    return publishedUnder(registry, &PublishedNavGrids::fields, name);
 }
 
 bool NavSystem::RegisterContributor(const std::string& name) {
@@ -270,6 +303,10 @@ bool NavSystem::RegisterContributor(const std::string& name) {
     return StateHash::RegisterContributor(name, [name](const entt::registry& registry, StateHash::Mixer& out) {
         const NavGrid* grid = NavSystem::Published(registry, name);
         if (grid) out.U64(grid->Hash());
+        const NavCostMap* map = NavSystem::PublishedCostMap(registry, name);
+        if (map) out.U64(map->Hash());
+        const FlowFieldCache* cache = NavSystem::PublishedFlowFields(registry, name);
+        if (cache) out.U64(cache->Hash());
     });
 }
 

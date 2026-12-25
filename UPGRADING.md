@@ -92,6 +92,26 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### One cost map, many flow fields: `NavCostMap`, `FlowField`, `FlowFieldCache` (HS3)    the commit that carries this entry, 25 December 2026
+Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
+Changed:    New `core/NavCostMap.hpp`: the costs of a navigation grid without a field over them (`NavCell`, `SetCost`, `Fill`, a change counter and a content digest). `NavGrid` stores its costs in one and hands it out as `CostMap()`; `NavGrid::Cell` is now an alias of `NavCell`, and every value, hash and answer of `NavGrid` is what it was. New `core/FlowField.hpp`: a flow field over a frozen copy of a cost map, searched a fixed number of cells at a time (`Step`), answering unreachable everywhere until it is complete, with `FlowDirection(x, y)`, a unit vector down the gradient of the distances that lets a unit glide where `FlowAt` walks a staircase (`NavBounds::Direction` puts it in the world, on either plane), held so that a unit that takes the direction of the cell it is in, from anywhere in it, enters no wall and arrives (so it glides less beside walls and mud than the raw gradient would). New `core/FlowFieldCache.hpp`: fields kept by goal set and agent class, built a budget of cells at a time, the newest readable while a changed map is rebuilt, evicted by the least recently requested. `NavSystem::PublishCostMap` and `PublishFlowFields` put them in the state hash beside a published grid; a name with only a grid folds what it did. `NavGrid::Build` runs the same search (a radix heap where it had an ordered map of buckets): the distances are identical, and a build on a large grid with varied costs is faster.
+Affects:    No game: neither live game names navigation.
+To do:      Nothing.
+Fallout:    none. No picture, hash, replay or file format moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_flowfield` (which holds `NavGrid`'s distances, flow steps and hashes to values read from the code before), `test_nav`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### A uniform grid for units, projectiles and pickups: `SpatialGrid` and `SpatialIndex` (HS1)    the commit that carries this entry, 25 December 2026
+Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
+Changed:    New `core/SpatialGrid.hpp`: a uniform grid of {stable id, position, radius, mask} on the XZ or XY plane, filled from the whole list of entries each time, with `OverlapSphere`, `OverlapBox`, `NearestN`, `RaycastAll` and `CellWalk` (a crossing within the float rounding of a corner takes both side cells, so two cell middles walk what `NavGrid::LineOfSight` looks at whatever the cell size). New `core/SpatialIndex.hpp` fills it from any range of entities in a registry and answers in S3's `QueryFilter` and `RayHit` vocabulary. Every answer is ordered by stable id (`EntityIds`), never by the order entities were created or visited in. Nothing in the engine calls either, and neither is in the state hash.
+Affects:    No game: neither live game names them.
+To do:      Nothing.
+Fallout:    none. No picture, hash, replay or file format moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_spatialgrid`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### The Ogg decoder fills its CRC table once    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (a data race removed; no output, API or file change)
 Changed:    The vendored Ogg decoder rewrote its shared CRC table on every open. With a streaming voice reading the table on the audio thread (or a level preparing decodes on workers) while another thread opened a file, that was a data race. The table is now filled once. The values written were the same every time, so no audible difference is expected.

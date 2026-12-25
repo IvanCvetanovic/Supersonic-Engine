@@ -47,3 +47,11 @@ target_link_libraries(audio_bench PRIVATE Supersonic::TestHarness)
 
 # The HUD's draw pass (card HK15): 2,000 elements on 1, 10 and 40 layers, element visits, ms and a checksum of the draw lists. No device: ImGui builds them.
 supersonic_add_benchmark(ui_bench)
+
+# The spatial grid (card HS1): the rebuild of 5,000 and 20,000 entries, radius, box, nearest and ray queries against walking them all, and a
+# checksum of the answers. No registry, no device.
+supersonic_add_benchmark(spatial_bench)
+
+# The flow-field service (card HS3): a whole field and a budgeted one at 256, 512 and 1,024 cells a side, the direction of every cell
+# and sixteen orders through the cache, with a checksum. No registry, no device.
+supersonic_add_benchmark(flowfield_bench)
