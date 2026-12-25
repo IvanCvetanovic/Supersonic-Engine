@@ -1580,6 +1580,33 @@ the kick widens the field of view, the bob moves the position along the camera's
 the shake. None of it is in a hash, a recording or a checkpoint, which is what lets a run recorded with the shake on replay with it off (`test_playeraim`). The camera is interpolated between ticks only
 where a game gives it an `InterpolatedCameraComponent`, at one tick of latency; there is no frame-rate view prediction from the pending mouse movement.
 
+### 5e. The 3D camera rig (HU18)
+
+`core/CameraRig3D.hpp` holds `CameraRig3DComponent`, a virtual camera on any entity, and the pure maths; `core/CameraRig3DSystem.hpp` steps it on the tick, in the `commands` step after S16's `CameraFollowSystem`,
+when scripts run. For each camera (the rig's `camera` reference, else the camera on the rig's own entity, else the primary one) the highest `priority` ACTIVE rig wins and a tie goes to the lower stable id;
+only the winner is stepped and reads input. A world with no rig does not run the system, and draws, saves, hashes and replays as before.
+
+**The modes.** `Follow` stands an offset from a damped point on its target (critically damped, `damping` seconds) and looks at it, `followYaw` turning the offset with the target's heading. `Orbit` turns about
+that point with `LookX` / `LookY`, the mouse while `AltFire` is held, and the wheel, within its pitch and distance limits (an orthographic camera zooms with the distance). `Rts` keeps a focus on the ground that
+`MoveX` / `MoveY` and the pointer at the edge of the game view pan, inside optional bounds, and turns and zooms like the orbit; it may ask for a confined pointer. `FirstPerson` puts the eye on the target
+(`lookOffset` in its heading) and leaves the angles to HP10's `PlayerAim` when that drives the camera, so the aim's look is never blended or delayed. `Rail` rides an HU8 spline at the point nearest its
+target, or at `railSpeed`, looking at the target.
+
+**Takeovers.** A rig that takes a camera over, from another rig or back after being switched off, blends from where the camera is over `blendTicks` ticks along an easing curve; the first rig ever to take a
+camera cuts. The blend is counted in ticks, so it is the same at every frame rate. A cut also resets the interpolation, so the picture does not sweep. A rig switched off with no other to take over lets go of the
+camera (its shake ends and a pointer it confined is given back); a winner that cannot pose, its target gone, holds the camera where it is.
+
+**Push-in** (follow, orbit, RTS, `collision`): a sphere cast (`PhysicsSystem::ShapeCast`, S3/X1) from the pivot to the wanted place pulls the camera in at once and eases it back out with a half-life. The
+target and camera subtrees, triggers, layers outside `collisionMask` and a shape the sphere starts inside and is leaving are passed through.
+
+**The camera is the tick's.** A rig writes position, yaw, pitch, the basis and (when it says) the lens, marks the camera `RiggedCameraComponent` and gives it an `InterpolatedCameraComponent`, so the drawn
+picture is between two ticks while a layer reading the camera at the start of a tick reads what the rig wrote. **A rigged camera's basis is built with DetMath and an unrigged one's with libm, unchanged**:
+`InterpolationSystem` asks which, so a game that has no rig aims through the same bits as before (`test_camerarig3d` holds that at an angle where the two differ). The rig's runtime state and the camera's
+lens are in `StateHash` and a Runtime checkpoint, never in a scene. **Shake** (`CameraRig3DSystem::AddTrauma`) is presentation: `CameraPresentation` offsets the drawn camera as it does for S16's, `PickingCamera`
+leaves it out unless `shakeAffectsPicking`.
+
+The script ABI does not reach a rig; there is no dead zone, look-ahead or framing, and no camera collider beyond the sphere cast.
+
 ### 6. Scripting & hot reload
 
 Scripts are looked up by name in `ScriptRegistry`. Built-ins and plugin scripts
