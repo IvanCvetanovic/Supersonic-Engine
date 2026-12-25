@@ -20,6 +20,8 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/AssetPrefetch.hpp"
 #include "core/Components.hpp"
+#include "core/EnvironmentBake.hpp"
+#include "core/EnvironmentCache.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/Lod.hpp"
 #include "core/Log.hpp"
@@ -1651,9 +1653,8 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
     };
     // Small cubes for every renderer of this case: a panorama of one colour draws the same picture from them, and this case bakes a dozen times. At the
     // probe's own sizes it took the suite past its five minutes under AddressSanitizer.
-    const auto small = [](Supersonic::test::FrameHarness& harness) {
-        harness.Renderer().SetEnvironmentBakeSizes({/*source*/ 64, /*irradiance*/ 4, /*prefiltered*/ 32, /*levels*/ 5});
-    };
+    const EnvironmentBake::Sizes smallSizes{/*source*/ 64, /*irradiance*/ 4, /*prefiltered*/ 32, /*levels*/ 5};
+    const auto small = [&smallSizes](Supersonic::test::FrameHarness& harness) { harness.Renderer().SetEnvironmentBakeSizes(smallSizes); };
     const std::string smallSaid = "(8x4) into a 32 cube with 5 roughness levels";
 
     // A harness in background mode whose bakes wait at `gate`.
@@ -1890,6 +1891,35 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
         CHECK_MSG(logged("the bake failed on purpose") >= 1u && loggedErrorsOfTheProbe() == 1u, "and said so once");
     }
 
+    // --- A bake that FINISHED and was superseded before any frame applied it: its cubes are thrown away, and nothing of it is written. A load stopped while it
+    // is held never has cubes to write, so only a finished one can show that what is cached is what was adopted.
+    {
+        const fs::path cache = folder / "cache_finished";
+        Supersonic::test::FrameHarness harness(f, 32, 32);
+        const auto gate = std::make_shared<EnvironmentGate>();
+        background(harness, gate, cache);
+        const auto& slots = harness.Renderer().GetEnvironmentSlots();
+        environment(harness, redPath);
+        Log::Clear();
+        harness.Render(camera, 1);
+        CHECK(waitUntil([&] { return gate->entered == 1; }));
+        gate->open = true;
+        JobSystem::Wait();   // the bake is done; no frame has applied it
+        environment(harness, bluePath);
+        harness.Render(camera, 1);
+        CHECK_MSG(logged("Loaded " + redPath) == 0u && !slots.HasMap(0), "the finished result of a file the scene no longer names is dropped");
+        CHECK(renderUntilLoaded(harness, camera));
+        CHECK_MSG(slots.Path(0) == bluePath && slots.HasMap(0), "and the one it does name arrives");
+        JobSystem::Wait();   // the write of the cache file is a job of its own
+
+        std::ifstream blueFile(bluePath, std::ios::binary);
+        const std::string blueBytes((std::istreambuf_iterator<char>(blueFile)), std::istreambuf_iterator<char>());
+        EnvironmentBake::Baked kept;
+        CHECK_MSG(cacheFiles(cache) == 1u, "one file is written, not one for each bake that finished: " + std::to_string(cacheFiles(cache)));
+        CHECK_MSG(EnvironmentCache::Load(cache, EnvironmentCache::Key(blueBytes, 1.0f, smallSizes), smallSizes, kept),
+                  "and it is the one that was adopted");
+    }
+
     // --- The disk cache, through the renderer.
     {
         const fs::path cache = folder / "cache";
@@ -1921,8 +1951,8 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
                 CHECK_MSG(fs::last_write_time(it->path(), ignored) == written, "what came from the cache is not written again");
             }
         }
-        // A load that has finished is not installed by the frame that asks for something else: a frame asks before it applies. The cache makes the job's end
-        // quick, so that it has finished by the frame after the sleep; were it still running, the case would hold less and not fail.
+        // A load that has finished is not installed by the frame that asks for something else: a frame asks before it applies. The wait on the pool makes sure
+        // that the job (which reads the cache) has finished, and no frame has applied it.
         {
             Supersonic::test::FrameHarness harness(f, 32, 32);
             const auto gate = std::make_shared<EnvironmentGate>();
@@ -1932,7 +1962,7 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
             harness.Render(camera, 1);
             CHECK(waitUntil([&] { return gate->entered == 1; }));
             gate->open = true;
-            std::this_thread::sleep_for(std::chrono::seconds(1));
+            JobSystem::Wait();
             environment(harness, bluePath);
             Log::Clear();
             harness.Render(camera, 1);
@@ -2443,5 +2473,5 @@ int main() {
     // the layers or the scene set, so the floor is 232.
     // S21 A2's case of the environment loaded in the background adds 70 checks, five of them of the sky's colour, which the compact scene set does not make, so
     // the floor rises by 65.
-    return ::test::summary("test_device", 300);
+    return ::test::summary("test_device", 306);
 }
