@@ -384,12 +384,16 @@ struct Shared {
 
 std::pair<uint32_t, uint32_t> pointKey(const glm::vec2& point) { return {std::bit_cast<uint32_t>(point.x), std::bit_cast<uint32_t>(point.y)}; }
 
+// How much wider than its own the disc of a unit is where `there` units have gathered at its point.
+float spreadOver(const NavAgentComponent& agent, uint32_t there) {
+    if (!agent.groupArrival) return 0.0f;
+    return kGroupSpread * usable(agent.radius) * std::sqrt(static_cast<float>(there));
+}
+
 // The radius within which a unit sent to `point` has arrived: its own, and wider by the units already there.
 float groupRadius(const NavAgentComponent& agent, const Shared& shared, const glm::vec2& point) {
-    if (!agent.groupArrival) return 0.0f;
     const auto found = shared.arrived.find(pointKey(point));
-    if (found == shared.arrived.end()) return 0.0f;
-    return kGroupSpread * usable(agent.radius) * std::sqrt(static_cast<float>(found->second));
+    return found == shared.arrived.end() ? 0.0f : spreadOver(agent, found->second);
 }
 
 // Whether nothing stands between the two places, on the grid's own map. Off the grid there is nothing to stand there.
@@ -762,6 +766,8 @@ bool Retarget(entt::registry& registry, entt::entity entity, const glm::vec3& po
     order(agent->state, Goal::Direct, point);
     return true;
 }
+
+float ArrivalRadius(const NavAgentComponent& agent, uint32_t there) { return std::max(usable(agent.arriveRadius), kOnGoal) + spreadOver(agent, there); }
 
 bool Walkable(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to) {
     return walkable(bounds, map, from, to);

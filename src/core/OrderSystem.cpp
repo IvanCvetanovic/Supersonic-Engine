@@ -10,6 +10,8 @@
 #include <entt/entity/registry.hpp>
 
 #include <algorithm>
+#include <bit>
+#include <map>
 #include <utility>
 
 namespace Supersonic {
@@ -162,8 +164,42 @@ bool issue(entt::registry& registry, entt::entity unit, const glm::ivec3& point,
     return NavAgentSystem::MoveTo(registry, unit, target);
 }
 
+// The units whose queues have handed each point to their agents, as the tick's orders began.
+using Heading = std::map<std::pair<uint32_t, uint32_t>, uint32_t>;
+
+glm::vec2 planar(const NavBounds& bounds, const glm::vec3& world) {
+    return bounds.plane == NavBounds::Plane::XY ? glm::vec2(world.x, world.y) : glm::vec2(world.x, world.z);
+}
+
+std::pair<uint32_t, uint32_t> pointKey(const glm::vec2& point) { return {std::bit_cast<uint32_t>(point.x), std::bit_cast<uint32_t>(point.y)}; }
+
+Heading headingFor(const entt::registry& registry, const std::vector<entt::entity>& units, const NavBounds& bounds) {
+    Heading heading;
+    for (const entt::entity unit : units) {
+        const OrderQueueComponent& queue = registry.get<OrderQueueComponent>(unit);
+        const NavAgentComponent::State& state = registry.get<NavAgentComponent>(unit).state;
+        if (queue.issued && state.goal != Goal::None && state.target == queue.issuedTarget) ++heading[pointKey(planar(bounds, state.target))];
+    }
+    return heading;
+}
+
+// Whether a unit on its way to a point that others are sent to is near enough to it to go on to what comes after: inside the room they all take round it,
+// with nothing in between. A unit on its own goes all the way. It is asked only of a leg with something after it, as the units that have gone on are no
+// longer there for Update to count as arrived, and the point would jam.
+bool passes(const entt::registry& registry, entt::entity unit, const OrderWorld& world, const Heading& heading) {
+    const NavAgentComponent& agent = registry.get<NavAgentComponent>(unit);
+    const glm::vec2 point = planar(world.nav.bounds, agent.state.target);
+    const auto found = heading.find(pointKey(point));
+    if (found == heading.end() || found->second < 2u) return false;
+    const glm::vec2 at = planar(world.nav.bounds, registry.get<TransformComponent>(unit).position);
+    const glm::vec2 to = point - at;
+    const float radius = NavAgentSystem::ArrivalRadius(agent, found->second - 1u);
+    if (!(to.x * to.x + to.y * to.y <= radius * radius)) return false;
+    return world.nav.grid == nullptr || NavAgentSystem::Walkable(world.nav.bounds, world.nav.grid->CostMap(), at, point);
+}
+
 // The front order of one unit: ends what has ended, and hands the agent what comes next.
-void advance(entt::registry& registry, entt::entity unit, const OrderWorld& world, OrderReport& report) {
+void advance(entt::registry& registry, entt::entity unit, const OrderWorld& world, const Heading& heading, OrderReport& report) {
     OrderQueueComponent& queue = registry.get<OrderQueueComponent>(unit);
     // Each turn ends the front order, turns a patrol round or returns, so the queue's length bounds it.
     for (uint32_t turn = 0; turn <= OrderQueueComponent::kCapacity && queue.count > 0; ++turn) {
@@ -185,7 +221,10 @@ void advance(entt::registry& registry, entt::entity unit, const OrderWorld& worl
             const NavAgentComponent::State& state = registry.get<NavAgentComponent>(unit).state;
             // Somebody else gave the agent another goal, or stopped it: the queue leaves it alone (OrderSystem::Resume).
             if (state.goal == Goal::None || state.target != queue.issuedTarget) return;
-            if (state.status != Status::Arrived && state.status != Status::Stuck) return;
+            if (state.status != Status::Arrived && state.status != Status::Stuck) {
+                const bool more = queue.count > 1 || order.kind == OrderKind::Patrol;
+                if (!more || !passes(registry, unit, world, heading)) return;
+            }
             if (state.status == Status::Stuck) ++report.gaveUp;
             if (order.kind == OrderKind::Patrol) {
                 queue.returning = !queue.returning;
@@ -263,7 +302,8 @@ OrderReport Update(entt::registry& registry, std::vector<Command> commands, cons
         units.push_back(entity);
     }
     std::sort(units.begin(), units.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
-    for (const entt::entity unit : units) advance(registry, unit, world, report);
+    const Heading heading = headingFor(registry, units, world.nav.bounds);
+    for (const entt::entity unit : units) advance(registry, unit, world, heading, report);
     return report;
 }
 

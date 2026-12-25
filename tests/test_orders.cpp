@@ -14,6 +14,7 @@
 #include "core/CommandRecording.hpp"
 #include "core/Commands.hpp"
 #include "core/Components.hpp"
+#include "core/CrowdAvoidance.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EngineLayer.hpp"
 #include "core/EntityLookup.hpp"
@@ -563,6 +564,47 @@ void testAReplacedOrderWithNoWayStopsTheUnit() {
             CHECK(planarDistance(positionOf(registry, unit), {35.5f, 0, 5.5f}) < 0.5f);
         }
     }
+}
+
+// A crowd ordered to a point and then to another goes round the first as it arrives round a single destination: the units that have gone on are not left
+// there for Update to count, so the queue moves a unit on once it is inside the room the units still going there take.
+void testACrowdDoesNotJamOnAWaypoint() {
+    for (const int count : {30, 60}) {
+        Arena arena(80, 80, true, true);
+        CrowdStore crowd;
+        arena.world.nav.crowd = &crowd;
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        std::vector<EntityIds::Id> ids;
+        for (int i = 0; i < count; ++i) {
+            units.push_back(makeUnit(registry, "Unit" + std::to_string(i), {8.5f + 1.2f * static_cast<float>(i % 6), 0.0f, 8.5f + 1.2f * static_cast<float>(i / 6)}));
+            ids.push_back(idOf(registry, units.back()));
+        }
+        arena.tick(registry, {moveTo(0, 1, ids, 30.5f, 30.5f), moveTo(0, 2, ids, 50.5f, 30.5f, kCommandQueue)});
+        for (int i = 0; i < 60 * 30; ++i) arena.tick(registry);
+        float farthest = 0.0f;
+        uint32_t queued = 0;
+        for (const entt::entity unit : units) {
+            farthest = std::max(farthest, planarDistance(positionOf(registry, unit), {50.5f, 0, 30.5f}));
+            queued += countOf(registry, unit);
+        }
+        const std::string name = std::to_string(count) + " units";
+        CHECK_MSG(queued == 0u, name + ": " + std::to_string(queued) + " orders not ended");
+        CHECK_MSG(arena.total.gaveUp <= static_cast<uint32_t>(count) / 10u, name + ": " + std::to_string(arena.total.gaveUp) + " legs given up");
+        CHECK_MSG(farthest < (count == 30 ? 6.0f : 8.0f), name + ": the farthest ends " + std::to_string(farthest) + " m from the last point");
+    }
+    // A unit on its own goes all the way to the waypoint before it turns for the next.
+    Arena arena(80, 80, true, false);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {8.5f, 0, 8.5f});
+    const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+    arena.tick(registry, {moveTo(0, 1, one, 30.5f, 30.5f), moveTo(0, 2, one, 50.5f, 30.5f, kCommandQueue)});
+    float nearest = 1000.0f;
+    while (countOf(registry, unit) == 2u && arena.total.gaveUp == 0u) {
+        arena.tick(registry);
+        nearest = std::min(nearest, planarDistance(positionOf(registry, unit), {30.5f, 0, 30.5f}));
+    }
+    CHECK_MSG(nearest < 0.3f, std::to_string(nearest));
 }
 
 void testStopAndHold() {
@@ -1628,6 +1670,7 @@ void runTests() {
     testAQueueWalksItsPointsInOrder();
     testAReplacedOrderIsTheNewOne();
     testAReplacedOrderWithNoWayStopsTheUnit();
+    testACrowdDoesNotJamOnAWaypoint();
     testStopAndHold();
     testPatrolGoesAndComesBack();
     testAttackMoveIsWalkedAsAMove();
