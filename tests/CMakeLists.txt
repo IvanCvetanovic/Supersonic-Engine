@@ -86,6 +86,8 @@ add_engine_test(test_nav)
 add_engine_test(test_spatialgrid)
 # The flow-field service (card HS3): the cost map, fields built a fixed number of cells at a time against a relaxation oracle, the glided direction, the cache's rules and pins.
 add_engine_test(test_flowfield)
+# Size classes, placement queries, dynamic obstacles and terrain on a navigation grid (HS4).
+add_engine_test(test_navmap)
 add_engine_test(test_renderplan)
 add_engine_test(test_sprite)
 # Tween and easing (S18): the 31 curves held to a Python transcription bit for bit (tools/easing_ref.py), the tween step, its targets and refusals, and its place in the state hash.

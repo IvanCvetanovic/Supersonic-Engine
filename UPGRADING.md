@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Units of different sizes on one navigation map: `NavClearance` (HS4)    the commits that carry this entry, 25 December 2026
+Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
+Changed:    New `core/NavClearance.hpp`: `NavWallDistances` (the ten-and-fourteen distance of every cell of a `NavCostMap` to the nearest wall, the outside of the map counted as wall) and `NavClearance`, a value the game owns that makes and keeps the map a unit of `radius` cells sees (a unit needs `2 radius + 1` cells across), for a `FlowFieldCache`, whose agent class is that radius. `NavCostMap.hpp` gains `NavFootprint` (a block of cells).
+Affects:    No game: neither live game names navigation.
+To do:      Nothing.
+Fallout:    none. No picture, hash, replay or file format moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_navmap`, `test_nav`, `test_flowfield`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### A desync names the tick, the entity and the field (HS17)    the commits that carry this entry, 25 December 2026
 Level:      Build (new source file in the engine library; no CMake option, no change to any existing API)
 Changed:    New `core/StateBreakdown.hpp`: `StateHash::Breakdown` lists what the state hash is made of, entity by entity and field by field, made by the same walk as `Compute` so that the lines add up to its number; `FirstDivergence` and `DescribeDivergence` name the first entity and field of two breakdowns; `Dump` and `ParseDump` are a text form that two machines can `diff`; `HashRing` keeps the per-chunk hashes of recent ticks; `StateHash::HashTick`. `RecordingSession::SetDivergenceHook` is called once, at a replay's first divergence. Two new launch flags, `--state-dump <path>` and `--state-dump-tick <n>`. `StateHash::Mixer` gained `Named`, `Part` and `RecordInto`, which change no hash: a contributor may name its writes with `Named` so that a dump says more than `#3`.
