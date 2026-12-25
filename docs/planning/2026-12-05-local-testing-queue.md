@@ -1317,6 +1317,8 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP7: hit groups as numbers, and what the generator makes | As built: a number the game reads; generated zones are group 0 with multiplier 1, and a joint with no child (a head, a hand) gets none. Other way: named groups and a default head zone. | [HP7](2026-11-27-plan/cards/HP7.md) |
 | HP7: how long the history is, and whether it is state | As built: 64 ticks, not hashed or saved; HP19 will decide whether it needs more. | [HP7](2026-11-27-plan/cards/HP7.md) |
 | HP7: is the query on `HitboxSystem` or `PhysicsSystem`? | As built: `HitboxSystem::RaycastHitboxes`, so that physics does not depend on animation. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HS5: does a cell's cost slow a unit? | As built: no; cost steers a route or a field, and a unit keeps its speed in mud. Other way: speed scaled by the cost of the cell underfoot. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: the design tick | As built: rules in seconds, checked at 20 Hz (the design rate) and 60 Hz; a game's tick rate is its own. Other way: a fixed crowd tick under the game's. | [HS5](2026-11-27-plan/cards/HS5.md) |
 | HS5: what turns with a unit | As built: yaw only (rotation.y on the XZ plane, rotation.z on XY); no pitch or roll with a slope. Other way: tilt to the ground's normal. | [HS5](2026-11-27-plan/cards/HS5.md) |
 | HS5: flyers and naval units | As built: neither; a unit walks a grid and stands on terrain. Other way: a flyer flag that ignores walls and keeps a height, and a water layer. | [HS5](2026-11-27-plan/cards/HS5.md) |
 | HS5: do units push or avoid each other? | As built: no; they overlap. Avoidance is HS6, with `Steering::Separate` ready. | [HS5](2026-11-27-plan/cards/HS5.md) |
