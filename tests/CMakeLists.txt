@@ -794,3 +794,6 @@ set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 add_engine_test(test_animgraph)
 # Its tick cases load assets/models/bender.gltf.
 set_tests_properties(test_animgraph PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# HP6: root motion (the tick) and inverse kinematics (the picture).
+add_engine_test(test_rootmotion)
