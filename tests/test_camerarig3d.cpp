@@ -4,27 +4,44 @@
 #include "TestHarness.hpp"
 
 #include "core/CameraRig3D.hpp"
+#include "core/CameraRig3DSystem.hpp"
+#include "core/Activation.hpp"
+#include "core/Application.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Input.hpp"
+#include "core/InterpolationSystem.hpp"
+#include "core/LaunchOptions.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SceneSwitch.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/SplineComponents.hpp"
 #include "core/StateHash.hpp"
+#include "core/TimeControl.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cmath>
 #include <cstdint>
+#include <chrono>
 #include <cstring>
+#include <memory>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <sstream>
 #include <limits>
 #include <string>
 #include <vector>
 
 using namespace Supersonic;
 namespace cr = Supersonic::CameraRig3D;
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -386,6 +403,373 @@ void testTheHashSeesARig() {
     CHECK(StateHash::Compute(registry) != rigged);
 }
 
+
+// ---- the tick: follow, takeovers and blends ----------------------------------------------------------------------------------------
+
+constexpr float kTick = 1.0f / 60.0f;
+
+// A camera (the primary) and a hero, ids in use; no rig yet.
+struct World {
+    entt::registry registry;
+    entt::entity camera{entt::null};
+    entt::entity hero{entt::null};
+    World() {
+        EntityIds::Attach(registry);
+        camera = makeEntity(registry, "Camera", {0, 50, 0});
+        auto& c = registry.emplace<CameraComponent>(camera);
+        c.isPrimary = true;
+        c.position = {0, 50, 0};
+        c.fov = 55.0f;
+        c.updateCameraVectors();
+        hero = makeEntity(registry, "Hero");
+    }
+    CameraComponent& cam() { return registry.get<CameraComponent>(camera); }
+    TransformComponent& heroTransform() { return registry.get<TransformComponent>(hero); }
+    // A rig on an entity of its own that looks at the hero.
+    entt::entity rig(const std::string& tag, int32_t priority = 0) {
+        const entt::entity entity = makeEntity(registry, tag);
+        auto& component = registry.emplace<CameraRig3DComponent>(entity);
+        component.target = ref(registry, hero);
+        component.priority = priority;
+        component.damping = 0.0f;
+        component.collision = false;
+        return entity;
+    }
+    CameraRig3DComponent& get(entt::entity rig) { return registry.get<CameraRig3DComponent>(rig); }
+    // A tick as the driver runs one: the interpolated pose goes back, the rigs step, the tick's pose is taken.
+    void tick(float alpha = -1.0f) {
+        InterpolationSystem::BeginTick(registry);
+        CameraRig3DSystem::Update(registry, kTick);
+        InterpolationSystem::EndTick(registry);
+        if (alpha >= 0.0f) InterpolationSystem::Apply(registry, alpha);
+    }
+};
+
+void testFollowTracksATarget() {
+    World w;
+    const entt::entity rig = w.rig("Rig");
+    w.heroTransform().position = {1, 2, 3};
+    w.tick();
+    // The pivot is one above the hero and the camera two above and six behind it.
+    CHECK(gap(w.cam().position, {1, 5, 9}) < 1e-5f);
+    CHECK(std::fabs(w.cam().yaw + 90.0f) < 1e-4f);
+    CHECK(std::fabs(w.cam().pitch - glm::degrees(std::atan2(-2.0f, 6.0f))) < 1e-4f);
+    CHECK(sameBits(w.cam().front, cr::Forward(w.cam().yaw, w.cam().pitch)));
+    CHECK(w.cam().fov == 55.0f);   // fov 0 leaves the camera's own
+    CHECK(w.registry.all_of<RiggedCameraComponent>(w.camera) && w.registry.get<RiggedCameraComponent>(w.camera).fov == 55.0f);
+    CHECK(w.registry.all_of<InterpolatedCameraComponent>(w.camera));
+    CHECK(sameBits(w.registry.get<TransformComponent>(w.camera).position, w.cam().position));   // a root camera's transform follows
+    CHECK(w.get(rig).state.live);
+
+    w.heroTransform().position = {11, 2, 3};
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {11, 5, 9}) < 1e-5f, "with no damping it is there at once");
+    CHECK(CameraRig3DSystem::LiveRig(w.registry, w.camera) == rig);
+    CHECK(CameraRig3DSystem::CameraOf(w.registry, rig) == w.camera);
+
+    // With damping it lags, and gets there.
+    w.get(rig).damping = 0.2f;
+    w.heroTransform().position = {31, 2, 3};
+    w.tick();
+    CHECK(w.cam().position.x > 11.0f && w.cam().position.x < 30.0f);
+    for (int i = 0; i < 600; ++i) w.tick();
+    CHECK(gap(w.cam().position, {31, 5, 9}) < 1e-3f);
+
+    // An fov of the rig's own is written; a rig without one gives the authored fov back.
+    w.get(rig).fov = 80.0f;
+    w.tick();
+    CHECK(w.cam().fov == 80.0f);
+    w.get(rig).fov = 0.0f;
+    w.tick();
+    CHECK(w.cam().fov == 55.0f);
+}
+
+void testFollowYawTurnsTheOffset() {
+    World w;
+    const entt::entity rig = w.rig("Rig");
+    w.get(rig).followYaw = true;
+    w.heroTransform().rotation = {0.0f, glm::radians(90.0f), 0.0f};   // its -Z (forward) is now -X
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {6, 3, 0}) < 1e-4f, "behind a hero facing -X is +X");
+    w.get(rig).followYaw = false;
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-5f, "CONTROL: the world's offset ignores the turn");
+}
+
+void testAnUnreadableTargetHolds() {
+    World w;
+    const entt::entity rig = w.rig("Rig");
+    w.tick();
+    const glm::vec3 kept = w.cam().position;
+    w.heroTransform().position = {std::numeric_limits<float>::quiet_NaN(), 0, 0};
+    w.tick();
+    CHECK(sameBits(w.cam().position, kept));
+    w.registry.destroy(w.hero);
+    w.tick();
+    CHECK(sameBits(w.cam().position, kept));
+    // A rig that never saw its target does not take the camera at all.
+    World v;
+    const entt::entity lost = v.rig("Lost");
+    v.get(lost).target.id = 999;
+    v.tick();
+    CHECK(v.cam().position == glm::vec3(0, 50, 0));
+    CHECK(!v.get(lost).state.live && !v.registry.all_of<RiggedCameraComponent>(v.camera));
+    (void)rig;
+}
+
+void testTheWinnerAndTheBlend() {
+    World w;
+    const entt::entity a = w.rig("A", 0);
+    const entt::entity b = w.rig("B", -1);
+    w.get(b).offset = {0, 10, 0.001f};
+    w.get(b).lookOffset = {0, 0, 0};
+    w.get(b).blendTicks = 4;
+    w.get(b).blendEase = 0;   // linear
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-5f, "the first rig is cut to, not blended to");
+    CHECK(w.get(a).state.live && !w.get(b).state.live);
+
+    w.get(b).priority = 5;
+    const glm::vec3 from = w.cam().position;
+    const glm::vec3 to(0.0f, 10.0f, 0.001f);
+    float last = 0.0f;
+    for (int i = 1; i <= 4; ++i) {
+        w.tick();
+        const float along = glm::length(w.cam().position - from) / glm::length(to - from);
+        CHECK_MSG(std::fabs(along - static_cast<float>(i) / 4.0f) < 1e-4f, "tick " + std::to_string(i) + ": " + std::to_string(along));
+        CHECK(along > last);
+        last = along;
+    }
+    CHECK(gap(w.cam().position, to) < 1e-5f);
+    CHECK(w.get(b).state.live && !w.get(a).state.live);
+
+    // Back again, half way, then b wins again: the blend starts from where the camera is.
+    w.get(a).priority = 9;
+    w.get(a).blendTicks = 4;
+    w.get(a).blendEase = 0;
+    w.tick();
+    w.tick();
+    const glm::vec3 half = w.cam().position;
+    CHECK(gap(half, (to + from) * 0.5f) < 1e-3f);
+    w.get(a).priority = -9;
+    w.tick();
+    CHECK(gap(w.cam().position, half + (to - half) * 0.25f) < 1e-3f);
+
+    // blendTicks 0 is a cut.
+    for (int i = 0; i < 6; ++i) w.tick();
+    w.get(a).blendTicks = 0;
+    w.get(a).priority = 9;
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, from) < 1e-5f, "a cut");
+    const auto* cut = w.registry.try_get<InterpolatedCameraComponent>(w.camera);
+    CHECK(cut != nullptr && sameBits(cut->previous.position, cut->current.position));
+}
+
+void testTiesInactiveAndDestroyedRigs() {
+    World w;
+    const entt::entity low = w.rig("Low", 1);
+    const entt::entity high = w.rig("High", 1);
+    w.get(high).offset = {0, 0, 9};
+    w.tick();
+    CHECK_MSG(w.get(low).state.live && !w.get(high).state.live, "a tie goes to the lower stable id");
+    w.get(high).priority = 2;
+    w.get(high).blendTicks = 2;
+    w.tick();
+    w.tick();
+    CHECK(w.get(high).state.live);
+    Activation::SetActive(w.registry, high, false);
+    const glm::vec3 atHigh = w.cam().position;
+    w.tick();
+    CHECK_MSG(w.get(low).state.live, "an inactive rig is not in the running");
+    CHECK_MSG(glm::length(w.cam().position - atHigh) > 1e-4f && gap(w.cam().position, {0, 3, 6}) > 1e-4f, "and the one that takes over blends from where the camera is");
+    Activation::SetActive(w.registry, high, true);
+    for (int i = 0; i < 40; ++i) w.tick();
+    CHECK(w.get(high).state.live);
+    const glm::vec3 before = w.cam().position;
+    w.registry.destroy(high);
+    w.get(low).blendTicks = 10;
+    w.tick();
+    CHECK_MSG(glm::length(w.cam().position - before) < glm::length(glm::vec3(0, 3, 6) - before) * 0.5f, "a destroyed winner is blended from, not jumped over");
+}
+
+void testTraumaGoesWithTheCamera() {
+    World w;
+    const entt::entity a = w.rig("A", 0);
+    const entt::entity b = w.rig("B", -1);
+    CHECK_MSG(CameraRig3DSystem::AddTrauma(w.registry, w.camera, 0.5f), "before the first tick: the rig that will win");
+    CHECK(w.get(a).state.trauma == 0.5f && w.get(b).state.trauma == 0.0f);
+    w.tick();
+    CHECK(std::fabs(w.get(a).state.trauma - (0.5f - 1.5f * kTick)) < 1e-6f);
+    w.get(b).priority = 5;
+    w.tick();
+    CHECK(w.get(a).state.trauma == 0.0f);
+    CHECK_MSG(std::fabs(w.get(b).state.trauma - (0.5f - 3.0f * kTick)) < 1e-6f, std::to_string(w.get(b).state.trauma));
+    CHECK(CameraRig3DSystem::AddTrauma(w.registry, w.camera, 5.0f));
+    CHECK(w.get(b).state.trauma == 1.0f);   // held to one, as S16's
+    CHECK(!CameraRig3DSystem::AddTrauma(w.registry, w.hero, 0.5f));
+}
+
+void testACutSnaps() {
+    World w;
+    const entt::entity rig = w.rig("Rig");
+    w.get(rig).damping = 0.5f;
+    w.tick();
+    w.heroTransform().position = {100, 0, 0};
+    CHECK(CameraRig3DSystem::Cut(w.registry, w.camera));
+    w.tick();
+    CHECK(gap(w.cam().position, {100, 3, 6}) < 1e-5f);
+    const auto* interpolated = w.registry.try_get<InterpolatedCameraComponent>(w.camera);
+    CHECK_MSG(interpolated != nullptr && sameBits(interpolated->previous.position, interpolated->current.position), "and the picture does not sweep there");
+    CHECK(!CameraRig3DSystem::Cut(w.registry, w.hero));
+}
+
+// ---- the unrigged camera keeps its bits ----------------------------------------------------------------------------------------------
+
+void checkSameCamera(const CameraComponent& a, const CameraComponent& b) {
+    CHECK(sameBits(a.position, b.position) && bits(a.yaw) == bits(b.yaw) && bits(a.pitch) == bits(b.pitch) && bits(a.fov) == bits(b.fov) && bits(a.orthoHeight) == bits(b.orthoHeight));
+    CHECK(sameBits(a.front, b.front) && sameBits(a.right, b.right) && sameBits(a.up, b.up));
+    const glm::mat4 va = a.getViewMatrix(), vb = b.getViewMatrix(), pa = a.getProjectionMatrix(), pb = b.getProjectionMatrix();
+    CHECK(std::memcmp(&va, &vb, sizeof va) == 0 && std::memcmp(&pa, &pb, sizeof pa) == 0);
+}
+
+void testAnUnriggedCameraKeepsItsBits() {
+    // A yaw at which libm and DetMath give different bits, so that the difference can be seen at all.
+    float yaw = 0.0f;
+    bool found = false;
+    for (int i = 1; i < 3600 && !found; ++i) {
+        CameraComponent probe;
+        probe.yaw = static_cast<float>(i) * 0.1f + 0.033f;
+        probe.pitch = -23.7f;
+        probe.updateCameraVectors();
+        CameraComponent det = probe;
+        cr::SetBasis(det);
+        if (!sameBits(probe.front, det.front)) {
+            yaw = probe.yaw;
+            found = true;
+        }
+    }
+    CHECK_MSG(found, "there is a yaw at which the two differ");
+
+    World w;
+    // The unrigged orthographic camera a live game aims taps through: interpolated, on its own tick.
+    const entt::entity other = makeEntity(w.registry, "Ortho");
+    auto& ortho = w.registry.emplace<CameraComponent>(other);
+    ortho.projection = CameraComponent::Projection::Orthographic;
+    ortho.orthoHeight = 7.0f;
+    ortho.yaw = yaw;
+    ortho.pitch = -23.7f;
+    ortho.position = {1, 2, 3};
+    ortho.updateCameraVectors();
+    w.registry.emplace<InterpolatedCameraComponent>(other);
+    const CameraComponent authored = ortho;
+
+    const entt::entity rig = w.rig("Rig");
+    w.get(rig).camera = ref(w.registry, w.camera);
+    // The driven camera looks along whatever the offset says; take the first offset at which libm and DetMath part.
+    for (int k = 1; k < 200; ++k) {
+        w.get(rig).offset = {static_cast<float>(k) * 0.37f, 2.3f, 6.0f};
+        w.tick(0.5f);
+        checkSameCamera(w.registry.get<CameraComponent>(other), authored);
+        CameraComponent probe = w.cam();
+        probe.updateCameraVectors();
+        if (k >= 4 && !sameBits(w.cam().front, probe.front)) break;
+    }
+    // CONTROL: the driven camera is DetMath, at the same angles, and differs from libm's.
+    CameraComponent libm = w.cam();
+    libm.updateCameraVectors();
+    CameraComponent det = w.cam();
+    cr::SetBasis(det);
+    CHECK_MSG(sameBits(w.cam().front, det.front), "a driven camera's basis is DetMath's, after an interpolated frame too");
+    CHECK_MSG(!sameBits(w.cam().front, libm.front), "and here libm gives other bits");
+    InterpolationSystem::BeginTick(w.registry);
+    CameraComponent again = w.cam();
+    cr::SetBasis(again);
+    CHECK_MSG(sameBits(w.cam().front, again.front), "what a layer reads at the start of a tick is DetMath's");
+    checkSameCamera(w.registry.get<CameraComponent>(other), authored);
+}
+
+// ---- through the driver -------------------------------------------------------------------------------------------------------------
+
+fs::path scratch(const std::string& name) {
+    const uint64_t unique = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ std::random_device{}();
+    const fs::path folder = fs::temp_directory_path() / ("ss_hu18_" + name + "_" + std::to_string(unique));
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+void restProcess() {
+    Application::ClearQuitRequest();
+    Input::IgnoreLiveDevices(false);
+}
+
+LaunchOptions headlessOptions(const std::string& scene) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene;
+    options.maxFrames = 100000;
+    options.fixedDelta = 1.0f / 60.0f;
+    return options;
+}
+
+// Asks for a world hold at tick 5 and moves the hero two ticks later, while it holds.
+class HoldLayer final : public EngineLayer {
+public:
+    const char* Name() const override { return "Hold"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        ++m_tick;
+        if (m_tick == 5) TimeControl::Get(registry).RequestWorldHold(10);
+        if (m_tick == 7) registry.get<TransformComponent>(byTag(registry, "Hero")).position.x += 40.0f;
+    }
+
+private:
+    int m_tick{0};
+};
+
+void testTheDriverStepsTheRig() {
+    const fs::path folder = scratch("driver");
+    const fs::path file = folder / "follow.scene";
+    {
+        World w;
+        const entt::entity rig = w.rig("Rig");
+        w.get(rig).target = ref(w.registry, w.hero);
+        auto& body = w.registry.emplace<RigidBodyComponent>(w.hero);
+        body.gravityScale = 0.0f;
+        body.velocity = {3.0f, 0.0f, 0.0f};
+        const SerializationResult written = SceneSerializer::Serialize(w.registry, file.string());
+        CHECK_MSG(written.ok, written.message);
+    }
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(file.string()));
+        entt::registry& registry = host.Registry();
+        const entt::entity camera = byTag(registry, "Camera");
+        const entt::entity hero = byTag(registry, "Hero");
+        host.RunFrames(30);
+        const float heroX = registry.get<TransformComponent>(hero).position.x;
+        CHECK(heroX > 1.0f);
+        CHECK_MSG(std::fabs(registry.get<CameraComponent>(camera).position.x - heroX) < 0.2f, "the camera follows the body the tick moved");
+        CHECK(registry.all_of<RiggedCameraComponent>(camera));
+    }
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(file.string()));
+        host.PushLayer(std::make_unique<HoldLayer>());
+        entt::registry& registry = host.Registry();
+        const entt::entity camera = byTag(registry, "Camera");
+        host.RunFrames(6);
+        const glm::vec3 kept = registry.get<CameraComponent>(camera).position;
+        host.RunFrames(6);
+        CHECK(registry.get<TransformComponent>(byTag(registry, "Hero")).position.x > 39.0f);
+        CHECK_MSG(sameBits(registry.get<CameraComponent>(camera).position, kept), "a held tick moves nothing");
+        host.RunFrames(10);
+        CHECK_MSG(registry.get<CameraComponent>(camera).position.x > 30.0f, "CONTROL: and it goes on when the hold ends");
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -395,6 +779,15 @@ void runTests() {
     testAFileIsNotTrusted();
     testSceneSwitchSeesTheReferences();
     testTheHashSeesARig();
+    testFollowTracksATarget();
+    testFollowYawTurnsTheOffset();
+    testAnUnreadableTargetHolds();
+    testTheWinnerAndTheBlend();
+    testTiesInactiveAndDestroyedRigs();
+    testTraumaGoesWithTheCamera();
+    testACutSnaps();
+    testAnUnriggedCameraKeepsItsBits();
+    testTheDriverStepsTheRig();
 }
 
 }   // namespace

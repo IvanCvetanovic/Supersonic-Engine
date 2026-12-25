@@ -1,5 +1,6 @@
 #include "core/InterpolationSystem.hpp"
 
+#include "core/CameraRig3D.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -70,13 +71,19 @@ InterpolatedCameraComponent::Pose poseOf(const CameraComponent& camera) {
 // built from position and `front`, not from yaw and pitch, so a pose written
 // without updateCameraVectors would move the camera and leave it looking the
 // way it looked before.
-void applyPose(CameraComponent& camera, const InterpolatedCameraComponent::Pose& pose) {
+void applyPose(const entt::registry& registry, entt::entity entity, CameraComponent& camera, const InterpolatedCameraComponent::Pose& pose) {
     camera.position = pose.position;
     camera.yaw = pose.yaw;
     camera.pitch = pose.pitch;
     camera.fov = pose.fov;
     camera.orthoHeight = pose.orthoHeight;
-    camera.updateCameraVectors();
+    // A camera a 3D rig drives (HU18) keeps the DetMath basis the tick gave it, so that a layer reading it at the start of the next tick reads the same bits; every other
+    // camera is built as it always was.
+    if (registry.all_of<RiggedCameraComponent>(entity)) {
+        CameraRig3D::SetBasis(camera);
+    } else {
+        camera.updateCameraVectors();
+    }
 }
 
 // The bits of two numbers, not their values: a -0.0 or a NaN somebody wrote is a different number from the one that was drawn.
@@ -206,7 +213,7 @@ void InterpolationSystem::BeginTick(entt::registry& registry) {
     for (auto entity : registry.view<InterpolatedCameraComponent, CameraComponent>()) {
         auto& interp = registry.get<InterpolatedCameraComponent>(entity);
         auto& camera = registry.get<CameraComponent>(entity);
-        if (interp.captured) applyPose(camera, interp.current);
+        if (interp.captured) applyPose(registry, entity, camera, interp.current);
         interp.previous = poseOf(camera);
     }
 }
@@ -330,7 +337,7 @@ InterpolationSystem::WorldPoseScope::WorldPoseScope(entt::registry& registry) : 
         if (!interp.captured) continue;
         auto& camera = registry.get<CameraComponent>(entity);
         m_state->cameras.push_back({entity, camera});
-        applyPose(camera, interp.current);
+        applyPose(registry, entity, camera, interp.current);
     }
 }
 
@@ -393,7 +400,7 @@ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
         drawn.pitch = from.pitch + (to.pitch - from.pitch) * t;
         drawn.fov = from.fov + (to.fov - from.fov) * t;
         drawn.orthoHeight = from.orthoHeight + (to.orthoHeight - from.orthoHeight) * t;
-        applyPose(registry.get<CameraComponent>(entity), drawn);
+        applyPose(registry, entity, registry.get<CameraComponent>(entity), drawn);
     }
 }
 

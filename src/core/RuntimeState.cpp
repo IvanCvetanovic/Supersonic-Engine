@@ -13,6 +13,7 @@
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
+#include "core/CameraRig3DSystem.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
@@ -1751,6 +1752,8 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
     for (const auto& [e, c] : block.riggedCameras) {
         if (registry.all_of<CameraComponent>(e)) registry.emplace_or_replace<RiggedCameraComponent>(e, c);
     }
+    // A camera a 3D rig drives (HU18): the codec rebuilt its basis with libm, the rig built it with DetMath. After the aim's, which builds the same from the same angles.
+    CameraRig3DSystem::RestoreCameras(registry);
     for (const auto& [e, s] : block.scripts) {
         if (auto* script = registry.try_get<ScriptComponent>(e)) {
             script->elapsed = s.elapsed;

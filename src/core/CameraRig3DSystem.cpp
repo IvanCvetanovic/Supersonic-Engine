@@ -1,0 +1,314 @@
+#include "core/CameraRig3DSystem.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "core/Activation.hpp"
+#include "core/CameraFollow.hpp"
+#include "core/CameraRig3D.hpp"
+#include "core/Components.hpp"
+#include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
+#include "core/TransformSystem.hpp"
+
+namespace Supersonic {
+
+namespace {
+
+constexpr float kHalfPi = 1.5707963267948966f;
+
+bool finite(float v) { return std::isfinite(v); }
+bool finite(const glm::vec3& v) { return finite(v.x) && finite(v.y) && finite(v.z); }
+bool finite(const CameraRigPose& p) { return finite(p.position) && finite(p.yaw) && finite(p.pitch) && finite(p.fov) && finite(p.orthoHeight); }
+
+entt::entity primaryCamera(const entt::registry& registry) {
+    entt::entity fallback = entt::null;
+    const bool anyInactive = Activation::Any(registry);
+    for (const entt::entity entity : registry.view<const CameraComponent>()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (registry.get<CameraComponent>(entity).isPrimary) return entity;
+        if (fallback == entt::null) fallback = entity;
+    }
+    return fallback;
+}
+
+// What the rig looks at: its `target` reference, else its own entity unless that is the camera it drives.
+entt::entity targetOf(const entt::registry& registry, entt::entity rigEntity, const CameraRig3DComponent& rig, entt::entity camera) {
+    const entt::entity target = rig.target.id != EntityIds::kNone ? rig.target.Resolve(registry) : rigEntity;
+    if (target == entt::null || !registry.valid(target) || target == camera || !registry.all_of<TransformComponent>(target)) return entt::null;
+    return target;
+}
+
+// The world matrix of `entity`, false when its place is not a number.
+bool worldOf(const entt::registry& registry, entt::entity entity, glm::mat4& out) {
+    out = TransformSystem::CurrentWorldMatrix(registry, entity);
+    return finite(glm::vec3(out[3]));
+}
+
+// The way the entity faces on the ground, in a camera's yaw convention (radians): its local -Z, or -Z of the world when that is straight up or down.
+float headingOf(const glm::mat4& world) {
+    const glm::vec3 forward = -glm::vec3(world[2]);
+    if (!finite(forward) || !(forward.x * forward.x + forward.z * forward.z > 1e-12f)) return -kHalfPi;
+    return DetMath::atan2(forward.z, forward.x);
+}
+
+// `local` (x right, y up, z back) as seen by something facing `heading`.
+glm::vec3 inHeading(const glm::vec3& local, float heading) {
+    float sine = 0.0f, cosine = 1.0f;
+    DetMath::sincos(heading, sine, cosine);
+    const glm::vec3 right(-sine, 0.0f, cosine);
+    const glm::vec3 forward(cosine, 0.0f, sine);
+    return glm::vec3(right.x * local.x - forward.x * local.z, local.y, right.z * local.x - forward.z * local.z);
+}
+
+CameraRigPose poseOf(const CameraComponent& camera) {
+    CameraRigPose pose;
+    pose.position = camera.position;
+    pose.yaw = camera.yaw;
+    pose.pitch = camera.pitch;
+    pose.fov = camera.fov;
+    pose.orthoHeight = camera.orthoHeight;
+    return pose;
+}
+
+// What a mode's step is handed.
+struct Scene {
+    entt::registry& registry;
+    entt::entity rigEntity;
+    entt::entity cameraEntity;
+    const CameraComponent& camera;
+    const RiggedCameraComponent& lens;   // the authored lens of the camera
+    float dt;
+};
+
+void dampTo(glm::vec3& value, glm::vec3& velocity, const glm::vec3& goal, float time, float dt) {
+    for (int axis = 0; axis < 3; ++axis) {
+        value[axis] = CameraFollow::SmoothStep(CameraFollowComponent::Model::Damped, value[axis], goal[axis], velocity[axis], time, dt);
+    }
+}
+
+// The pivot eased toward `goal`: at it the first time and with no damping.
+void movePivot(CameraRigState& state, const glm::vec3& goal, float damping, float dt) {
+    if (!state.initialised) {
+        state.pivot = goal;
+        state.pivotVelocity = glm::vec3(0.0f);
+        state.initialised = true;
+        return;
+    }
+    dampTo(state.pivot, state.pivotVelocity, goal, damping, dt);
+}
+
+// ---- follow ------------------------------------------------------------------------------------------------------------------------
+
+bool followGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
+    const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
+    glm::mat4 world(1.0f);
+    if (target == entt::null || !worldOf(s.registry, target, world)) return false;
+    const glm::vec3 pivotGoal = glm::vec3(world[3]) + rig.lookOffset;
+    if (!finite(pivotGoal)) return false;
+    movePivot(rig.state, pivotGoal, rig.damping, s.dt);
+    const glm::vec3 offset = rig.followYaw ? inHeading(rig.offset, headingOf(world)) : rig.offset;
+    goal.position = rig.state.pivot + offset;
+    CameraRig3D::LookAngles(goal.position, rig.state.pivot, goal.yaw, goal.pitch);
+    return true;
+}
+
+// ---- the step ------------------------------------------------------------------------------------------------------------------------
+
+bool modeGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
+    switch (rig.mode) {
+    case CameraRigMode::Follow: return followGoal(s, rig, goal);
+    case CameraRigMode::Orbit:
+    case CameraRigMode::Rts:
+    case CameraRigMode::FirstPerson:
+    case CameraRigMode::Rail: break;
+    }
+    return false;
+}
+
+// Writes the pose the tick decided: the camera, a root camera's transform and, for the drawn picture, the interpolation.
+void write(entt::registry& registry, entt::entity cameraEntity, entt::entity target, const CameraRigPose& pose, bool cut) {
+    CameraComponent& camera = registry.get<CameraComponent>(cameraEntity);
+    camera.position = pose.position;
+    camera.yaw = pose.yaw;
+    camera.pitch = pose.pitch;
+    camera.fov = pose.fov;
+    camera.orthoHeight = pose.orthoHeight;
+    CameraRig3D::SetBasis(camera);
+
+    // A root camera's transform says where the camera is, for whatever hangs off it or reads it (as S16's does), unless the target hangs off it: that would move what it looks at.
+    if (auto* transform = registry.try_get<TransformComponent>(cameraEntity)) {
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(cameraEntity);
+        const bool root = hierarchy == nullptr || hierarchy->parent == entt::null;
+        if (root && (target == entt::null || !TransformSystem::IsDescendantOf(registry, target, cameraEntity))) transform->position = pose.position;
+    }
+    if (!registry.all_of<InterpolatedCameraComponent>(cameraEntity)) registry.emplace<InterpolatedCameraComponent>(cameraEntity);
+    if (cut) registry.get<InterpolatedCameraComponent>(cameraEntity).captured = false;
+}
+
+void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity cameraEntity, const std::vector<entt::entity>& rigs, float dt) {
+    CameraRig3DComponent& rig = registry.get<CameraRig3DComponent>(rigEntity);
+    CameraRigState& state = rig.state;
+    const bool first = !registry.all_of<RiggedCameraComponent>(cameraEntity);
+    bool takingOver = !state.live || first;
+    for (const entt::entity other : rigs) {
+        if (other != rigEntity && registry.get<CameraRig3DComponent>(other).state.live) takingOver = true;
+    }
+    if (takingOver && rig.mode != CameraRigMode::Rts) state.initialised = false;
+
+    const CameraComponent before = registry.get<CameraComponent>(cameraEntity);
+    const RiggedCameraComponent lens = first ? RiggedCameraComponent{before.fov, before.orthoHeight} : registry.get<RiggedCameraComponent>(cameraEntity);
+
+    CameraRigPose goal = poseOf(before);
+    goal.fov = rig.fov > 0.0f ? rig.fov : lens.fov;
+    goal.orthoHeight = lens.orthoHeight;
+    const Scene scene{registry, rigEntity, cameraEntity, before, lens, dt};
+    // A rig that cannot make a pose (its target is gone, or not a number) neither takes the camera nor moves it.
+    if (!modeGoal(scene, rig, goal) || !finite(goal)) return;
+
+    if (first) registry.emplace<RiggedCameraComponent>(cameraEntity, lens);
+    bool cut = false;
+    if (takingOver) {
+        for (const entt::entity other : rigs) {
+            if (other == rigEntity) continue;
+            CameraRigState& old = registry.get<CameraRig3DComponent>(other).state;
+            if (!old.live) continue;
+            state.trauma = std::max(state.trauma, old.trauma);
+            old.trauma = 0.0f;
+            old.live = false;
+        }
+        state.blendTick = 0;
+        state.blendTicks = first ? 0u : rig.blendTicks;
+        state.blendFrom = poseOf(before);
+        state.live = true;
+        cut = state.blendTicks == 0;
+    }
+    state.trauma = CameraFollow::DecayTrauma(state.trauma, rig.traumaDecay, dt);
+
+    CameraRigPose pose = goal;
+    if (state.blendTick < state.blendTicks) {
+        ++state.blendTick;
+        pose = CameraRig3D::Blend(state.blendFrom, goal, CameraRig3D::BlendWeight(state.blendTick, state.blendTicks, rig.blendEase));
+    }
+    if (!finite(pose)) return;
+    state.pose = pose;
+    write(registry, cameraEntity, targetOf(registry, rigEntity, rig, cameraEntity), pose, cut);
+}
+
+// The rigs of every camera that has one, both in stable id order.
+struct Group {
+    entt::entity camera;
+    std::vector<entt::entity> rigs;
+};
+
+std::vector<Group> groups(entt::registry& registry) {
+    std::vector<entt::entity> rigs;
+    for (const entt::entity entity : registry.view<CameraRig3DComponent>()) rigs.push_back(entity);
+    std::sort(rigs.begin(), rigs.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+    std::vector<Group> out;
+    for (const entt::entity rig : rigs) {
+        const entt::entity camera = CameraRig3DSystem::CameraOf(registry, rig);
+        if (camera == entt::null) {
+            registry.get<CameraRig3DComponent>(rig).state.live = false;
+            continue;
+        }
+        auto found = std::find_if(out.begin(), out.end(), [camera](const Group& g) { return g.camera == camera; });
+        if (found == out.end()) found = out.insert(out.end(), Group{camera, {}});
+        found->rigs.push_back(rig);
+    }
+    std::sort(out.begin(), out.end(), [&registry](const Group& a, const Group& b) { return EntityIds::Before(registry, a.camera, b.camera); });
+    return out;
+}
+
+// The highest priority active rig, the first (lowest stable id) on a tie.
+entt::entity winnerOf(const entt::registry& registry, const std::vector<entt::entity>& rigs) {
+    const bool anyInactive = Activation::Any(registry);
+    entt::entity winner = entt::null;
+    int32_t best = 0;
+    for (const entt::entity rig : rigs) {
+        if (anyInactive && !Activation::IsActive(registry, rig)) continue;
+        const int32_t priority = registry.get<CameraRig3DComponent>(rig).priority;
+        if (winner == entt::null || priority > best) {
+            winner = rig;
+            best = priority;
+        }
+    }
+    return winner;
+}
+
+// The rig to hand a request for `camera` to: the one driving it, else the one that would.
+entt::entity rigFor(entt::registry& registry, entt::entity camera) {
+    if (const entt::entity live = CameraRig3DSystem::LiveRig(registry, camera); live != entt::null) return live;
+    for (const Group& group : groups(registry)) {
+        if (group.camera == camera) return winnerOf(registry, group.rigs);
+    }
+    return entt::null;
+}
+
+} // namespace
+
+entt::entity CameraRig3DSystem::CameraOf(const entt::registry& registry, entt::entity rig) {
+    if (rig == entt::null || !registry.valid(rig)) return entt::null;
+    const auto* component = registry.try_get<CameraRig3DComponent>(rig);
+    if (component == nullptr) return entt::null;
+    if (component->camera.id != EntityIds::kNone) {
+        const entt::entity camera = component->camera.Resolve(registry);
+        return camera != entt::null && registry.all_of<CameraComponent>(camera) ? camera : entt::null;
+    }
+    if (registry.all_of<CameraComponent>(rig)) return rig;
+    return primaryCamera(registry);
+}
+
+entt::entity CameraRig3DSystem::LiveRig(const entt::registry& registry, entt::entity camera) {
+    if (camera == entt::null) return entt::null;
+    for (const entt::entity entity : registry.view<const CameraRig3DComponent>()) {
+        if (registry.get<CameraRig3DComponent>(entity).state.live && CameraOf(registry, entity) == camera) return entity;
+    }
+    return entt::null;
+}
+
+void CameraRig3DSystem::Update(entt::registry& registry, float dt) {
+    if (!(dt > 0.0f) || !std::isfinite(dt) || registry.view<CameraRig3DComponent>().size() == 0) return;
+    const bool anyInactive = Activation::Any(registry);
+    for (const Group& group : groups(registry)) {
+        if (anyInactive && !Activation::IsActive(registry, group.camera)) continue;
+        const entt::entity winner = winnerOf(registry, group.rigs);
+        if (winner != entt::null) stepRig(registry, winner, group.camera, group.rigs, dt);
+    }
+}
+
+bool CameraRig3DSystem::AddTrauma(entt::registry& registry, entt::entity camera, float amount) {
+    const entt::entity rig = rigFor(registry, camera);
+    if (rig == entt::null) return false;
+    CameraRigState& state = registry.get<CameraRig3DComponent>(rig).state;
+    state.trauma = CameraFollow::AddTrauma(state.trauma, amount);
+    return true;
+}
+
+bool CameraRig3DSystem::Cut(entt::registry& registry, entt::entity camera) {
+    const entt::entity rig = rigFor(registry, camera);
+    if (rig == entt::null) return false;
+    CameraRig3DComponent& component = registry.get<CameraRig3DComponent>(rig);
+    CameraRigState& state = component.state;
+    if (component.mode != CameraRigMode::Rts) state.initialised = false;
+    state.blendTick = state.blendTicks;
+    state.boom = 1.0f;
+    if (auto* interpolated = registry.try_get<InterpolatedCameraComponent>(camera)) interpolated->captured = false;
+    return true;
+}
+
+bool CameraRig3DSystem::Focus(entt::registry& registry, entt::entity rig, const glm::vec3& point) {
+    if (rig == entt::null || !registry.valid(rig) || !finite(point)) return false;
+    auto* component = registry.try_get<CameraRig3DComponent>(rig);
+    if (component == nullptr || component->mode != CameraRigMode::Rts) return false;
+    component->state.pivot = point;
+    component->state.initialised = true;
+    return true;
+}
+
+void CameraRig3DSystem::RestoreCameras(entt::registry& registry) {
+    for (const entt::entity entity : registry.view<RiggedCameraComponent, CameraComponent>()) CameraRig3D::SetBasis(registry.get<CameraComponent>(entity));
+}
+
+} // namespace Supersonic

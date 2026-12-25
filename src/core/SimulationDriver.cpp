@@ -5,6 +5,7 @@
 #include "core/Application.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/CameraRig3DSystem.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Input.hpp"
@@ -352,6 +353,9 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             // does nothing for a registry with no rig, and reads the recording's own ViewportInfo, never CameraComponent::aspect. Not a step of its own: a
             // statement of this one's block, which ARCHITECTURE.md 8f says in the `commands` row.
             if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);
+            // THE 3D CAMERA RIGS (HU18, core/CameraRig3DSystem.hpp), after the 2D one and under the same gate: a camera a rig drives takes this tick's step, from the
+            // world as the scripts left it, and the interpolation below captures it. A registry with no rig is not touched.
+            if (tickPlan.runScripts) CameraRig3DSystem::Update(m_p.registry, gameTick);
         }
 
         // The tick's events end HERE, after the last thing that can emit: the commands just

@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### 3D camera rigs step in the tick: follow, priorities and blends (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a `CameraRig3DComponent`, which no earlier scene has.
+**Changed:** `core/CameraRig3DSystem` runs once a tick in the `commands` step, after the 2D rig, while time passes. For each camera that has rigs, the active rig with the highest priority (a tie goes to the lower stable id) writes its position, yaw, pitch, `front`, `right`, `up` and (when the rig sets one) `fov`; a rig that takes the camera over from another blends to it over its `blendTicks` with its easing curve (0 cuts, and so does the first rig a camera ever has). The camera gets an `InterpolatedCameraComponent` and a runtime `RiggedCameraComponent` that keeps its authored lens; a root camera's `Transform.position` follows, unless the target hangs off the camera. A driven camera's basis is built with DetMath, in the tick and by the interpolation; **a camera no rig drives is computed exactly as before, to the bit**. `AddTrauma`, `Cut` and `Focus` are static functions of `CameraRig3DSystem`.
+**Affects:** a game that also writes a driven camera in a layer or script: the rig writes after them and wins the tick.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none for a world without rigs.
+**Migrator:** none.
+**Switch:** the component is opt-in; an inactive rig is not in the running.
+**Verified:** `test_camerarig3d` (the tracking, the blend, the takeover, the driver's step and hold, and that an unrigged camera's basis and matrices do not change by a bit), `test_simdriver`, `test_replay`, `test_camerarig`, `test_playeraim`, `test_checkpoint`.
+
 ### A scene can hold a 3D camera rig: `CameraRig3D` (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Data. One new scene component; a scene without it is written byte for byte as before.
