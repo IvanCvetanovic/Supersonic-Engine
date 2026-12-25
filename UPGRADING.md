@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A minimap's mapping and picker (HS13)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions
+Changed:    `core/Minimap.hpp`: `MinimapImage`, `MinimapArea`, `MinimapMapping` (the world onto a picture: one scale, letterboxed, north up) and `MinimapPicker` (a window position to the world and back).
+Affects:    Nothing that does not include it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap` (corners and round trips, XZ and XY, letterbox, clamping, uv rectangles). No game suite run.
+
 ### Fog presentation: hidden units, a fog picture and its overlay mesh (HS12)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new types and functions
 Changed:    `core/VisionPresentation.hpp`: `FogHider` writes `RenderableComponent::isVisible` of vision units (and their children) for one team; `ComposeFog` makes a team's fog an RGBA8 picture; `BuildFogOverlayMesh` makes a mesh over the grid that follows the ground.

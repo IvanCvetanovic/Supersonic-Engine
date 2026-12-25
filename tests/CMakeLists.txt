@@ -848,3 +848,5 @@ add_engine_test(test_selection)
 # Visibility and fog of war (HS12, core/VisionGrid.hpp, core/VisionSystem.hpp, core/VisionPresentation.hpp): line of sight against two oracles, the store, the hash, the checkpoint and the
 # presentation. CPU only, no device.
 add_engine_test(test_vision)
+# The minimap (HS13, core/Minimap.hpp, core/MinimapScene.hpp): the mapping and the picker, the composed picture, the terrain colouring and what is read from the registry. CPU only, no device.
+add_engine_test(test_minimap)
