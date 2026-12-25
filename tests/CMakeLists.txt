@@ -787,3 +787,6 @@ set_tests_properties(test_shaderlock PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED
 add_engine_test(test_playeraim)
 # WORKING_DIRECTORY: its replay and checkpoint cases load assets/scenes/MainScene.scene.
 set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Agent movement and steering (HS5, core/Steering.hpp, core/NavAgentSystem.hpp). CPU only, no device. WORKING_DIRECTORY: its replay case loads the built-in input bindings from the repository.
+add_engine_test(test_navagent)
+set_tests_properties(test_navagent PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
