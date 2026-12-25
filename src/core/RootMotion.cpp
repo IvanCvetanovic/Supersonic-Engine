@@ -21,6 +21,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <utility>
 
@@ -241,27 +242,30 @@ entt::entity bodyOf(const entt::registry& registry, entt::entity entity, const R
     return entity;
 }
 
-// The motion of the clip over what the last tick moved its clock, in the model's space; nothing when it did not move.
-RootMotion::Motion motionOf(entt::registry& registry, AnimationLibrary* library, entt::entity entity, RootMotionComponent& component) {
-    RootMotion::Motion nothing;
+// The motion of the clip over what the last tick moved its clock, in the model's space: a motion of nothing when it did not move, and
+// no motion at all for an animator root motion does not read (none, on the frame clock, driven by a graph, a rig or joint that is not
+// there) - that one's body is the game's, and is not moved, fallen or written.
+std::optional<RootMotion::Motion> motionOf(entt::registry& registry, AnimationLibrary* library, entt::entity entity,
+                                           RootMotionComponent& component) {
+    const RootMotion::Motion nothing;
     const auto* animator = registry.try_get<AnimatorComponent>(entity);
     if (animator == nullptr || !animator->simulated) {
         warnOnce(component, "Root motion needs a simulated animator (AnimatorComponent::simulated); this entity has none.");
-        return nothing;
+        return std::nullopt;
     }
     if (graphDriven(registry, entity)) {
         warnOnce(component, "Root motion is read from a clip; an animator a graph drives gives none.");
-        return nothing;
+        return std::nullopt;
     }
     const auto* mesh = registry.try_get<MeshComponent>(entity);
-    if (mesh == nullptr || library == nullptr) return nothing;
+    if (mesh == nullptr || library == nullptr) return std::nullopt;
     const std::uint32_t id = library->Acquire(mesh->filePath);
     const Skeleton* skeleton = library->GetSkeleton(id);
-    if (skeleton == nullptr || skeleton->empty()) return nothing;
+    if (skeleton == nullptr || skeleton->empty()) return std::nullopt;
     const int joint = RootMotion::RootJoint(*skeleton, component.joint);
     if (joint < 0) {
         warnOnce(component, "Root motion names a joint the rig does not have.");
-        return nothing;
+        return std::nullopt;
     }
     const auto* state = registry.try_get<SimAnimatorComponent>(entity);
     if (state == nullptr || state->stepSeconds == 0.0f) return nothing;
@@ -381,12 +385,17 @@ void RootMotionSystem::Tick(entt::registry& registry, float tickSeconds) {
             continue;
         }
 
-        const RootMotion::Motion motion = motionOf(registry, library, entity, component);
+        const std::optional<RootMotion::Motion> read = motionOf(registry, library, entity, component);
         if (body == entt::null) {
             warnOnce(component, "Root motion names a body that is not there.");
             release(registry, body, component);
             continue;
         }
+        if (!read) {
+            release(registry, body, component);
+            continue;
+        }
+        const RootMotion::Motion& motion = *read;
 
         glm::vec3 delta(0.0f);
         float turn = 0.0f;

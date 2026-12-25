@@ -5766,7 +5766,7 @@ Two opt-in things, on two sides of the tick.
 
 | | |
 |---|---|
-| Needs | A `simulated` animator (8l) posed by its clip, not by a graph. Anything else is one log line and nothing |
+| Needs | A `simulated` animator (8l) posed by its clip, not by a graph, a rig and a root joint. Anything else is one log line and nothing: the body is the game's, not moved and not dropped by the built-in gravity. A driven animator that is paused, or whose clip is missing, moves nothing and its character still falls |
 | Where it runs | `RootMotionSystem::Tick`, inside the tick's `sprites` step after `SimAnimationSystem::Tick` (so after the physics step, a platform having moved first); a world hold calls `Hold`. Bodies move in the order of their stable ids |
 | What is moved | `Body`, else the hierarchy parent, else the entity. A character (`CharacterControllerComponent`) is moved by `CharacterController::Move` with a built-in gravity (`UseGravity`, `verticalSpeed`, which a game may write to jump); a kinematic rigid body by `MoveKinematic`; a dynamic one is not moved (one line); anything else has its transform written |
 | Which motion | The root's translation on the ground plane and, with `Turn`, its yaw; `Vertical` adds its height (which on a character ADDS to gravity). The joint is `Joint`, or the first joint with no parent |

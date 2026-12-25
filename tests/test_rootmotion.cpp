@@ -749,6 +749,34 @@ void testAStoppedKinematicBodyStops() {
     }
 }
 
+// A character body whose animator root motion cannot read - the frame clock, a graph, no animator, a joint the rig has none of - is
+// the game's own: not moved, not dropped by the built-in gravity, and its speed not written.
+void testACharacterRootMotionDoesNotDriveIsTheGames() {
+    const std::function<void(World&, const Hero&)> leaves[] = {
+        [](World& w, const Hero& h) { w.registry.get<AnimatorComponent>(h.model).simulated = false; },
+        [](World& w, const Hero& h) { w.registry.emplace<AnimationGraphComponent>(h.model).graphPath = "no/such.animgraph"; },
+        [](World& w, const Hero& h) { w.registry.remove<AnimatorComponent>(h.model); },
+        [](World& w, const Hero& h) { w.motion(h.model).joint = "no such joint"; },
+    };
+    int which = 0;
+    for (const auto& leave : leaves) {
+        World world;
+        const Hero h = hero(world, glm::vec3(0.0f, 10.0f, 0.0f));
+        leave(world, h);
+        world.run(60);
+        CHECK_MSG(world.position(h.body) == glm::vec3(0.0f, 10.0f, 0.0f),
+                  std::to_string(which) + ": " + std::to_string(world.position(h.body).y));
+        CHECK_EQ(world.motion(h.model).verticalSpeed, 0.0f);
+        ++which;
+    }
+    // CONTROL: a driven one that only stands still (paused) falls.
+    World world;
+    const Hero h = hero(world, glm::vec3(0.0f, 10.0f, 0.0f));
+    world.registry.get<AnimatorComponent>(h.model).playing = false;
+    world.run(60);
+    CHECK(world.position(h.body).y < 6.0f);
+}
+
 // ---- persistence, the hash and a headless run -------------------------------------------------------------------------------------
 
 namespace fs = std::filesystem;
@@ -1027,6 +1055,7 @@ void runTests() {
     testTheBodyMovedIsTheOneNamedOrTheParent();
     testAKinematicBodyCarriesItsVelocityAndADynamicOneIsNotMoved();
     testAStoppedKinematicBodyStops();
+    testACharacterRootMotionDoesNotDriveIsTheGames();
     testAComponentIsSavedWithItsScene();
     testTheHashHoldsTheComponentOnlyWhereThereIsOne();
     testARuntimeCheckpointCarriesTheFall();
