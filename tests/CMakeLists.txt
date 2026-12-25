@@ -785,3 +785,8 @@ set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 add_engine_test(test_localisation)
 # WORKING_DIRECTORY: it reads the repository's scenes and writes under the temporary directory.
 set_tests_properties(test_localisation PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# What the canvas does with a label's characters (HU5): the layout of core/UIText.hpp and what is drawn, measured and hit with it. No device and no window.
+add_engine_test(test_textlayout)
+# WORKING_DIRECTORY: its fixture faces (tests/fixtures/ui) resolve against the repository root.
+set_tests_properties(test_textlayout PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
