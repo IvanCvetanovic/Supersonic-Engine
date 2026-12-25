@@ -44,3 +44,6 @@ __pycache__/
 
 # Skinned crowds tools/make_crowd_rig.py --crowd writes to time the joint palette on a real GPU (HK1).
 /skin_crowd_out/
+
+# A mesh a smoke scene names, not a compiled object.
+!tests/smoke/*.obj

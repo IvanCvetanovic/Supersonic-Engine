@@ -30,6 +30,9 @@ public:
         // matrices are authored in the skin's own space, and the glTF spec says
         // the skinned mesh node's transform must be ignored outright.
         int32_t skinIndex{-1};
+
+        // The node's transform, baked into the vertices, mirrored them: its triangles are wound the other way from how the file winds them.
+        bool mirrored{false};
     };
 
     struct Scene {

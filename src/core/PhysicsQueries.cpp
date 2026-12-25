@@ -38,6 +38,8 @@
 #include "core/FloatOrdering.hpp"
 #include "core/Heightfield.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/MeshColliderCache.hpp"
+#include "core/MeshContacts.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RayGeometry.hpp"
 #include "core/ShapeSweep.hpp"
@@ -164,7 +166,7 @@ struct QueryShape {
     // would report solid ground for anything anywhere above the landscape. Capsule and Hull are S3's: the old
     // queries answered both as a Box, and the legacy bodies below still do. The first three keep their numbers
     // because the memo keys on them.
-    enum class Kind { Box, Sphere, Heightfield, Capsule, Hull, TileGrid };
+    enum class Kind { Box, Sphere, Heightfield, Capsule, Hull, TileGrid, Mesh };
 
     entt::entity entity{entt::null};
     Kind kind{Kind::Box};
@@ -211,6 +213,9 @@ struct QueryShape {
     float fieldScale{1.0f};
     const TilemapComponent* tiles{nullptr};
     const TilemapColliderComponent* tileCollider{nullptr};
+
+    // A triangle mesh (HP11), placed by the walk for the length of this visit. It is a surface: nothing is inside it.
+    const MeshCollision::Placed* mesh{nullptr};
 };
 
 // Everything the placement of a Box, Sphere, Capsule or Hull produces: what a memo slot holds.
@@ -626,6 +631,45 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
 
         visit(shape);
     }
+
+    // Triangle meshes last (HP11), as the solver gathers them.
+    auto meshes = registry.view<MeshColliderComponent>();
+    if (meshes.empty()) return;
+    MeshColliderCache& cache = MeshColliderCache::For(registry);
+    cache.Trim();
+    for (auto entity : meshes) {
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                            HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
+        if (inactive(entity)) continue;
+
+        const auto* transform = registry.try_get<TransformComponent>(entity);
+        if (!transform) continue;
+
+        const auto& collider = registry.get<MeshColliderComponent>(entity);
+        // Fetched before the filter, as terrain is, so that a walk that sees only some meshes does not leave the others to be trimmed.
+        const TriangleMesh* triangles = cache.Get(registry, entity, collider);
+        if (!triangles) continue;
+        if (!wanted(entity, collider.isTrigger, collider.layer, collider.collidesWith)) continue;
+
+        const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
+        MeshCollision::Placed placed;
+        if (!MeshCollision::Place(*triangles, world, collider.doubleSided, placed)) continue;
+
+        QueryShape shape;
+        shape.entity = entity;
+        shape.kind = QueryShape::Kind::Mesh;
+        shape.isTrigger = collider.isTrigger;
+        shape.mesh = &placed;
+
+        const glm::vec3 localMin = triangles->boundsMin();
+        const glm::vec3 localMax = triangles->boundsMax();
+        worldBounds(world, (localMax - localMin) * 0.5f, shape.centre, shape.halfExtent);
+        shape.centre += glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f));
+        shape.bounds = shape.halfExtent;
+        shape.placeable = finite(shape.centre) && finite(shape.halfExtent);
+
+        visit(shape);
+    }
 }
 
 // ---- The legacy shape tests, as one switch ------------------------------------------------------------------
@@ -636,6 +680,14 @@ struct ShapeRay {
     glm::vec3 normal{0.0f};
     bool startsInside{false};
 };
+
+// The nearest triangle of a mesh, either face; a mesh has no inside to start in.
+ShapeRay meshRay(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
+    ShapeRay out;
+    uint32_t triangle = 0;
+    out.hit = shape.mesh != nullptr && MeshCollision::Ray(*shape.mesh, origin, ray, maxDistance, out.distance, out.normal, triangle);
+    return out;
+}
 
 // The old per-shape tests: a Box, a Capsule and a Hull are the world AABB (the box that holds them, for the last
 // two), a sphere is exact, terrain is the cell march. Nothing here marks an origin that is inside.
@@ -651,6 +703,10 @@ ShapeRay legacyShapeRay(const QueryShape& shape, const glm::vec3& origin, const 
     case QueryShape::Kind::TileGrid:
         // A kind that did not exist before S35 has no old answer to keep: it is the cells, as every other query asks them.
         out.hit = rayHitsTileGrid(shape, origin, ray, maxDistance, out.distance, out.normal, &out.startsInside);
+        break;
+    case QueryShape::Kind::Mesh:
+        // Nor did a mesh (HP11): it is its triangles, not their box.
+        out = meshRay(shape, origin, ray, maxDistance);
         break;
     case QueryShape::Kind::Box:
     case QueryShape::Kind::Capsule:
@@ -730,6 +786,8 @@ ShapeRay exactShapeRay(const QueryShape& shape, const glm::vec3& origin, const g
     case QueryShape::Kind::TileGrid:
         out.hit = rayHitsTileGrid(shape, origin, ray, maxDistance, out.distance, out.normal, &out.startsInside);
         return out;
+    case QueryShape::Kind::Mesh:
+        return meshRay(shape, origin, ray, maxDistance);
     }
     out.hit = hit.hit;
     out.distance = hit.t;
@@ -848,13 +906,70 @@ float depthOf(const CollisionSAT::Manifold& manifold) {
     return std::max(deepest, 0.0f);
 }
 
+// What a sweep found, as the hit a caller is told of.
+void fillHit(ShapeCastHit& out, const ShapeSweep::Result& result, uint32_t part, float length) {
+    out.hit = true;
+    out.part = part;
+    out.fraction = result.t;
+    out.distance = result.t * length;
+    out.point = result.point;
+    out.normal = ShapeSweep::UnitNormal(result.normal);
+    out.converged = result.converged;
+    out.iterations = result.iterations;
+}
+
+// ShapeCastOptions::acceptPart over a triangle mesh. A shape lies on many triangles at once, so the hook is asked inside the one sweep (and the one overlap test)
+// of every triangle that could be the hit, rather than the mesh being cast again for each it refuses. The candidate is put as it would be reported.
+struct MeshPartHook {
+    const QueryShape* target{nullptr};
+    const ShapeCastOptions* options{nullptr};
+    const ShapeSweep::Caster* caster{nullptr};
+    float length{0.0f};
+    float tolerance{0.0f};
+    uint32_t surface{0};
+    std::vector<uint32_t> refused;   // by the overlap test: the sweep leaves them out
+
+    bool Ask(ShapeCastHit& candidate) const {
+        candidate.entity = target->entity;
+        candidate.isTrigger = target->isTrigger;
+        candidate.surface = surface;
+        return options->acceptPart(options->acceptUser, candidate);
+    }
+
+    static bool KeepHit(void* user, uint32_t triangle, const ShapeSweep::Result& result) {
+        const MeshPartHook& hook = *static_cast<const MeshPartHook*>(user);
+        ShapeCastHit candidate;
+        fillHit(candidate, result, triangle, hook.length);
+        return hook.Ask(candidate);
+    }
+
+    static void fillOverlap(ShapeCastHit& out, const ShapeSweep::Caster& caster, const glm::vec3& normal, float depth, uint32_t part, float tolerance) {
+        out.hit = true;
+        out.startsOverlapping = true;
+        out.fraction = 0.0f;
+        out.distance = 0.0f;
+        out.penetration = depth;
+        out.part = part;
+        out.normal = ShapeSweep::UnitNormal(normal);
+        out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), out.normal, -depth, tolerance);
+    }
+
+    static bool KeepContact(void* user, const MeshCollision::Contact& contact) {
+        const MeshPartHook& hook = *static_cast<const MeshPartHook*>(user);
+        ShapeCastHit candidate;
+        fillOverlap(candidate, *hook.caster, contact.normal, contact.penetration, contact.triangle, hook.tolerance);
+        return hook.Ask(candidate);
+    }
+};
+
 // Does `probe` overlap the already-placed `target`, and which way out? The narrowphase function the solver picks
 // for the pair of kinds, with margin 0: a touch counts, a gap does not, a speculative contact is not an overlap.
 // `out.normal` moves the PROBE out of the target; `out.depth` is how far the narrowphase says.
 //
 // This is the function a shape CAST calls (X1), directly and never through forEachShape: forEachShape Trims the
 // terrain cache, and a nested walk would free a grid the outer one holds.
-bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsSystem::OverlapHit& out, const uint32_t* skipCells = nullptr, int skipCount = 0) {
+bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsSystem::OverlapHit& out, const uint32_t* skipCells = nullptr, int skipCount = 0,
+                          MeshPartHook* meshParts = nullptr) {
     // Reject by the probe's AABB against the target's bounds (a superset of its shape, whatever the kind). The
     // narrowphase below is not free - a capsule against a hull is eight passes over every face - and most
     // colliders in a scene are nowhere near a probe. Written as the negation of the overlap so that a NaN
@@ -1036,6 +1151,27 @@ bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsS
         out.part = local.points[deepest].cell;
         return true;
     }
+
+    case QueryShape::Kind::Mesh: {
+        if (!target.mesh) return false;
+        // The solver's own narrowphase with no margin, seam rule and side included.
+        MeshCollision::Collector contacts;
+        contacts.Skip(skipCells, skipCount);
+        if (probeIsBox) {
+            contacts.Hull(*target.mesh, CollisionHull::InstanceFromObb(obbOf(probe)), 0.0f);
+        } else if (probe.kind == PhysicsShape::Kind::Sphere) {
+            contacts.Sphere(*target.mesh, probe.centre, probe.radius, 0.0f);
+        } else {
+            contacts.Capsule(*target.mesh, probe.endA, probe.endB, probe.radius, 0.0f);
+        }
+        if (meshParts != nullptr) contacts.Refuse(&MeshPartHook::KeepContact, meshParts, meshParts->options->initialOverlapDepth, meshParts->refused);
+        const MeshCollision::Manifold manifold = contacts.Reduce();
+        if (manifold.count == 0 || manifold.points[0].penetration < 0.0f) return false;
+        out.normal = manifold.points[0].normal;   // out of the mesh toward the probe: the way it leaves
+        out.depth = manifold.points[0].penetration;
+        out.part = manifold.points[0].triangle;
+        return true;
+    }
     }
     return false;
 }
@@ -1083,6 +1219,8 @@ bool pointInPlaced(const QueryShape& target, const glm::vec3& point) {
         // Under the surface and within the slab's thickness - which is what the sphere test of radius zero asks.
         return target.field->CollideSphere(intoField * (point - target.fieldOrigin) * inverseScale, 0.0f).count > 0;
     }
+    case QueryShape::Kind::Mesh:
+        return false;   // a surface has no inside
     case QueryShape::Kind::TileGrid: {
         if (!target.tiles || !target.tileCollider) return false;
         const glm::mat3 intoField = glm::transpose(target.fieldAxes);
@@ -1161,6 +1299,14 @@ void legacyOverlapSphere(entt::registry& registry, const glm::vec3& centre, floa
             return;
         }
 
+        if (shape.kind == QueryShape::Kind::Mesh) {
+            // Its triangles, not their box (HP11).
+            Probe probe;
+            PhysicsSystem::OverlapHit hit;
+            if (makeProbe(PhysicsShape::MakeSphere(centre, radius), probe) && overlapAgainstPlaced(shape, probe, hit)) outEntities.push_back(shape.entity);
+            return;
+        }
+
         // Closest point on the box to the sphere's centre - exact, unlike
         // treating the sphere as its own box, which over-reports at corners.
         const glm::vec3 closest = glm::clamp(centre, shape.centre - shape.halfExtent,
@@ -1191,6 +1337,7 @@ QueryFilter QueryFilter::ForMover(const entt::registry& registry, entt::entity m
     else if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(mover)) { layer = terrain->layer; collidesWith = terrain->collidesWith; }
     else if (const auto* hull = registry.try_get<ConvexHullColliderComponent>(mover)) { layer = hull->layer; collidesWith = hull->collidesWith; }
     else if (const auto* grid = registry.try_get<TilemapColliderComponent>(mover)) { layer = grid->layer; collidesWith = grid->collidesWith; }
+    else if (const auto* mesh = registry.try_get<MeshColliderComponent>(mover)) { layer = mesh->layer; collidesWith = mesh->collidesWith; }
     else found = false;
 
     if (found) {
@@ -1486,7 +1633,7 @@ float largestAbsolute(const glm::vec3& v) {
 // What one target of a cast says: false for no hit (and for an overlapped target a caller asked not to see). `skipCells` are the cells of a tile map that are left out of it
 // (ShapeCastOptions::acceptPart refused them).
 bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
-                     const ShapeCastOptions& options, ShapeCastHit& out, const uint32_t* skipCells, int skipCount) {
+                     const ShapeCastOptions& options, ShapeCastHit& out, const uint32_t* skipCells, int skipCount, uint32_t surface) {
     // The scale-aware tolerance: the largest coordinate the pair can have, the shape's bounds at both ends of the motion and the target's.
     const glm::vec3 endMin = probe.boundsMin + motion;
     const glm::vec3 endMax = probe.boundsMax + motion;
@@ -1515,17 +1662,12 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
 
     // A shape that starts deeper in the target than the resting band is OVERLAPPING it: reported at fraction 0 with the way out, or skipped. A shape
     // within the band is resting on it, and its motion is swept (a cast into the surface hits at distance 0, along it or away from it does not).
+    MeshPartHook parts{&target, &options, &caster, length, tolerance, surface, {}};
+    MeshPartHook* meshParts = target.kind == QueryShape::Kind::Mesh && options.acceptPart != nullptr ? &parts : nullptr;
     PhysicsSystem::OverlapHit overlap;
-    if (overlapAgainstPlaced(target, probe, overlap, skipCells, skipCount) && overlap.depth > options.initialOverlapDepth) {
+    if (overlapAgainstPlaced(target, probe, overlap, skipCells, skipCount, meshParts) && overlap.depth > options.initialOverlapDepth) {
         if (!options.reportInitialOverlap) return false;
-        out.hit = true;
-        out.startsOverlapping = true;
-        out.fraction = 0.0f;
-        out.distance = 0.0f;
-        out.penetration = overlap.depth;
-        out.part = overlap.part;
-        out.normal = ShapeSweep::UnitNormal(overlap.normal);
-        out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), out.normal, -overlap.depth, tolerance);
+        MeshPartHook::fillOverlap(out, caster, overlap.normal, overlap.depth, overlap.part, tolerance);
         return true;
     }
 
@@ -1646,37 +1788,39 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
         }
         break;
     }
+    case QueryShape::Kind::Mesh: {
+        if (!target.mesh) return false;
+        uint32_t triangle = 0;
+        result = MeshCollision::Sweep(*target.mesh, caster, motion, tolerance, triangle, parts.refused.data(), static_cast<int>(parts.refused.size()), nullptr,
+                                      nullptr, meshParts != nullptr ? &MeshPartHook::KeepHit : nullptr, meshParts);
+        if (result.hit) part = triangle;
+        break;
+    }
     }
     if (!result.hit) return false;
 
-    out.hit = true;
-    out.part = part;
-    out.fraction = result.t;
-    out.distance = result.t * length;
-    out.point = result.point;
-    out.normal = ShapeSweep::UnitNormal(result.normal);
-    out.converged = result.converged;
-    out.iterations = result.iterations;
+    fillHit(out, result, part, length);
     return true;
 }
 
 // One target of a cast. A TILE MAP is more than one surface, and the hit is its nearest cell: where the caller has a hook for ONE PART of a map (ShapeCastOptions::acceptPart)
 // that cell is asked first, and a cell it refuses is left out of the map, which is cast again, so that a one-way slab that is being passed does not take with it every solid
-// cell behind it. Every other target, and a map with no such hook, is the one cast.
+// cell behind it. A TRIANGLE MESH has its triangles asked inside the one cast (MeshPartHook). Every other target, and these with no such hook, is the one cast.
 bool castAgainst(const entt::registry& registry, const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
                  const ShapeCastOptions& options, ShapeCastHit& out) {
     // The surface is read only for a target that was hit, and before either hook is asked (HP14).
+    const uint32_t surface = PhysicsSystem::SurfaceOf(registry, target.entity);
     if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) {
-        if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0)) return false;
-        out.surface = PhysicsSystem::SurfaceOf(registry, target.entity);
+        if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0, surface)) return false;
+        out.surface = surface;
         return true;
     }
     uint32_t refused[ShapeCastOptions::kMaxRefusedParts];
     int refusedCount = 0;
     for (;;) {
         ShapeCastHit hit;
-        if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount)) return false;
-        hit.surface = PhysicsSystem::SurfaceOf(registry, target.entity);
+        if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount, surface)) return false;
+        hit.surface = surface;
         if (hit.part == kNoPart || options.acceptPart(options.acceptUser, hit)) {
             out = hit;
             return true;

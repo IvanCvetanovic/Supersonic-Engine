@@ -21,6 +21,7 @@
 #include "core/Profiler.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/CameraSystem.hpp"
@@ -641,6 +642,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         // reads the file again. Between steps, like the hull's, so no gather holds a grid it is about to lose.
         bool InvalidateHeightmap(const std::string& path) override {
             return HeightfieldCache::For(m_app.m_registry).Invalidate(path) > 0;
+        }
+        // And the triangles a mesh collider was built from (HP11), for the same reason.
+        bool InvalidateMeshCollider(const std::string& path) override {
+            return MeshColliderCache::For(m_app.m_registry).Invalidate(path) > 0;
         }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap

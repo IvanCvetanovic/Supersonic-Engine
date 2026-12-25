@@ -42,7 +42,7 @@ struct ProjectileComponent {
     float pushMass{0.0f};                // kilograms; > 0 and a dynamic body it hits is given an impulse of pushMass x the approach speed, into the body
 
     // ---- running state: not scene data (Stop, load and undo make it new), hashed, carried by a checkpoint ----
-    // A target passed through: the entity, and the cell of a tile map (all ones for anything else).
+    // A target passed through: the entity, and the cell of a tile map or the triangle of a mesh (all ones for anything else).
     struct Passed {
         entt::entity entity{entt::null};
         uint32_t part{0xFFFFFFFFu};
@@ -65,7 +65,7 @@ struct ProjectileHit {
     glm::vec3 normal{0.0f};              // from the target towards the projectile
     float fraction{0.0f};
     float approachSpeed{0.0f};
-    uint32_t part{0xFFFFFFFFu};          // the cell of a tile map (ShapeCastHit::part), all ones otherwise
+    uint32_t part{0xFFFFFFFFu};          // the cell of a tile map or the triangle of a mesh (ShapeCastHit::part), all ones otherwise
     bool isTrigger{false};
     bool startsOverlapping{false};
     ProjectileOutcome outcome{ProjectileOutcome::Stopped};

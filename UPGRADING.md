@@ -112,6 +112,146 @@ Migrator:   none.
 Switch:     none.
 Verified:   `test_statebreakdown` (which holds `Compute` to values read from the code before the change), `test_determinism`, `test_replay`, `test_launchoptions` and the other suites that name `StateHash`. Not run against Penumbra or Magic Portals: their repositories are not here.
 
+### A recoil spring too stiff for a float is at rest, not a NaN (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a `RecoilComponent` with a recovery of about 1e25 or more)
+Changed:    `PlayerAim::SpringStep` overflowed to -inf and multiplied it by a decay of zero, so the recoil velocity became a NaN that stayed in hashed state, and a Runtime save then refused the world. A step that is not finite now leaves the spring at rest (0, 0).
+Affects:    Only such values.
+To do:      Nothing.
+Fallout:    none: no hash, recording, golden or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim`, `tools/aim_ref.py --check` on GCC 13.3.
+
+### A mesh collider keeps the fronts of a mirrored glTF node (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a `MeshCollider` over a glTF file with a node of negative scale)
+Changed:    Baking a mirroring node transform turns the triangles' winding over, so the collider's one-sided faces pointed inward and bodies fell through that part of the level. The collider now winds them back. The drawn mesh is as it was (with back-face culling a mirrored node is still drawn inside out).
+Affects:    Only such files.
+To do:      Nothing.
+Fallout:    none for any other file: no hash, recording or bench checksum moves; convex hull colliders are unchanged.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` on GCC 13.3.
+
+### A restored slot's aimed camera has the vectors it was saved with (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a Runtime-slot restore of a camera that a `PlayerAim` drives)
+Changed:    The restore rebuilt `front`, `right` and `up` with libm from the camera's degrees, so a game that read them before the next `PlayerAimSystem::Update` got other bits than the run that was saved (122 of 200 aim angles). A camera whose degrees are the aim's and the recoil's is now mirrored again, with DetMath (`PlayerAimSystem::RestoreCamera`).
+Affects:    Only games that read those vectors on the first tick after a restore.
+To do:      Nothing.
+Fallout:    none: the vectors are not in the state hash; no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3.
+
+### A hull that meets a triangle of a mesh is always told so (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a convex hull against a `MeshCollider`)
+Changed:    A hull could overlap a triangle through a side face, or with no corner over it, and get no contact (7 of 20,000 overlapping random pairs). Where the separating axes say the two meet and no touching contact was found, the part of the triangle inside the hull now gives the contacts, as deep as the axis says.
+Affects:    Only scenes with a mesh collider and convex hull colliders.
+To do:      Nothing.
+Fallout:    none: no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` (20,000 random hulls against triangles) on GCC 13.3; no game suite run.
+
+### A thin triangle of a mesh ends at its tip (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a scene with a `MeshCollider` that has thin triangles)
+Changed:    A point counts as over a triangle's face when it is within 0.1 mm of the triangle. It used to be within 0.1 mm of the far side of each edge's line, which on a thin triangle reaches far past the tip: spheres, capsules and boxes were held there, and casts stopped there, on nothing.
+Affects:    Only meshes with slivers; elsewhere contacts differ by at most that hair at a corner.
+To do:      Nothing.
+Fallout:    none: no hash, recording or bench checksum moves (no recorded scene has a mesh collider).
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` on GCC 13.3; no game suite run.
+
+### The editor and the debug view show a mesh collider (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Source (a new enumerator); editor only otherwise
+Changed:    `ColliderGeometry::Kind` gains `Mesh` (last), so a game that switches on it gets a compiler warning until it has a case. Debug Draw > Colliders draws a mesh's triangle edges (at most 8,192 lines per mesh), and "Mesh collider tree leaves" (`DebugDrawSettings::meshBvh`) its tree's leaf boxes. The inspector has a Mesh Collider section and menu entry. `MeshColliderCache::lastStep` counts the triangles gathered, the tree nodes visited and the triangles tested by the last physics step.
+Affects:    A game that switches on `ColliderGeometry::Kind`.
+To do:      Add the case.
+Fallout:    none: no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider`, `test_debugdraw`, `test_collideredit` on GCC 13.3; the inspector section was compiled, not looked at.
+
+### Queries, casts and projectiles see triangle meshes (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a scene with a `MeshCollider`); `ShapeCastHit::part` and `OverlapHit::part` can name a triangle
+Changed:    Rays (either face, the normal toward the ray), overlaps (the solver's own rules, `part` the triangle), shape casts (seams filtered, a one-sided mesh not met from behind), `IsGrounded`, the character controller and projectiles see a `MeshColliderComponent`; a point is never inside one. `ShapeCastOptions::acceptPart` is asked about a mesh's triangles as about a map's cells, of every triangle that could be the hit and with no `kMaxRefusedParts` limit. A piercing projectile meets each surface of a mesh once: the triangles that carry on a passed one (the same flat stretch, or a gentle bend, within the shot's width) are that surface, and a floor, a second wall or a leaning wall that only shares a corner with it is a new hit (`MeshCollision::ContinuesSheet`). The queries under `approximateShapes` see the triangles, not their box.
+Affects:    Only scenes that have the component. A game that reads `part` as a tile cell must first ask what the target is (a mesh has parts too).
+To do:      Nothing.
+Fallout:    none: no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider`, `test_queries`, `test_shapecast`, `test_raycast`, `test_character`, `test_projectiles`, `test_physics`, `test_platform`, `test_determinism`, `test_replay` on GCC 13.3; no game suite run.
+
+### Bodies collide with triangle meshes (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a scene with a `MeshCollider`)
+Changed:    The solver collides boxes, spheres, capsules and hulls with the triangles of a `MeshColliderComponent`: front faces only unless `DoubleSided`, seams between triangles filtered, up to four contacts with a normal and a depth of their own each, a trigger mesh reporting and letting through. The mesh is static whatever else is on its entity (no velocity is read from it and it wakes nothing); an entity with any other collider is that and not a mesh.
+Affects:    Only scenes that have the component. Every other pair of shapes runs the same arithmetic as before, so no hash, recording or bench checksum moves for them.
+To do:      Nothing. A body asleep on a mesh that a game moves stays asleep (move a kinematic box instead, or wake it); a body wholly inside a trigger mesh, touching no triangle, is not reported (a mesh is a surface).
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` (bodies on floors, stairs, seams, walls against a room of boxes), `test_physics`, `test_determinism`, `test_replay`, `test_contacts`, `test_heightfield`, `test_tilecollision`, `test_checkpoint`, `test_character` on GCC 13.3; no game suite run.
+
+### A `MeshColliderComponent`, its cache and what a scene, the hash and a checkpoint say of it (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Data (new optional key `"MeshCollider"`); Compile (new component, `core/MeshColliderCache.hpp`, `core/TriangleMesh.hpp`, `core/MeshContacts.hpp`, `core/CollisionSource.hpp`, a new `AssetKind::CollisionMesh` and a new `AssetReload::Targets::InvalidateMeshCollider`); no existing value changes
+Changed:    A scene can give an entity a triangle-mesh static collider: `"MeshCollider": {"Source", "Primitive", "DoubleSided", "IsTrigger", "Layer", "CollidesWith"}`; with neither a source nor a primitive it is the entity's own mesh. The state hash folds, for an entity that has one, whether the mesh could be built and a hash of its welded triangles. A Runtime checkpoint carries the component. The log line a hull gives for an unknown primitive now says "No collision source" (it said "No hull source").
+Affects:    A game that overrides `AssetReload::Targets` without `override` checks needs nothing; a game with types of these names inside `namespace Supersonic`; a tool that switches over every `AssetKind` without a default.
+To do:      Nothing.
+Fallout:    none: no world had the component before, so no hash, pin or recording moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider`, `test_assetwatcher` on GCC 13.3; no game suite run.
+
+### The inspector's Player Aim, Recoil and Camera Feel sections, and `PlayerAimSystem::Attach` (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Compile (one new static function); the editor gains three sections and three Add Component entries
+Changed:    `Attach(registry, entity)` adds a `PlayerAimComponent` looking where the entity's camera looks now, so adding one does not turn the view; the editor's "Player Aim" entry uses it. The Player Aim section warns when the camera's fly controls are also on.
+Affects:    Nothing that runs.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3; the sections themselves not seen on a screen.
+
+### `CameraFeelComponent`: shake, field of view kick and view bob, drawn only (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Data (new optional key `"CameraFeel"`); Compile (new component and system, `core/CameraFeel.hpp`)
+Changed:    `CameraFeelSystem::Step` (the tick), `AddTrauma`, `AddFovKick`, `Walk`, `Present`. `CameraPresentation::Make` now draws a `CameraFeelComponent` onto the camera copy (after the 2D rig's steps, before the pixel snap), and `PickingCamera` draws its bob and kick but not its shake. A camera without the component, or with every offset at 0, is drawn bit for bit as before. The feel is in no state hash, no recording and no checkpoint; a scene writes the authored numbers only.
+Affects:    Nothing unless a camera has the component.
+To do:      To use it, add the component to the camera, call `Step` from the game's layer and `AddTrauma` / `AddFovKick` / `Walk` when something happens.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim`, `test_camera`, `test_camera2d`, `test_camerarig`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run; not seen on a screen.
+
+### `PlayerAimSystem`: the tick's look, recoil and spread (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new class in `core/PlayerAim.hpp`)
+Changed:    `PlayerAimSystem::Update(registry, dt)` turns each active aim by the tick's mouse movement (`Input::TickMouseDelta`) and the `LookX` / `LookY` axes, springs the recoil offset back and writes the camera (degrees, and vectors built with `DetMath`, not by `CameraComponent::updateCameraVectors`). `Look`, `Kick`, `Direction`, `Spread` (two draws of the simulation stream `"aim.spread"`, keyed per entity) and `MirrorCamera` are the rest. Nothing in the engine calls any of them: a game's layer does, in `OnFixedUpdate`.
+Affects:    A game that uses the camera fly controls on the same entity: the fly controls turn the camera every frame and `Update` writes it every tick, so turn one of them off.
+To do:      Call `Update` from the game's layer; `Kick` when a shot leaves.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3; no game suite run.
+
+### A `PlayerAimComponent` and a `RecoilComponent`, and what a scene, the hash and a checkpoint say of them (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Data (new optional keys, one new checkpoint list); Compile (new components); no existing value changes
+Changed:    `core/PlayerAim.hpp` adds `PlayerAimComponent` (yaw and pitch in radians, sensitivity, stick rate, pitch limit, flags) and `RecoilComponent` (a spring's omega, the ticks after which the shot count restarts, and a running offset). A scene writes `"PlayerAim"` and `"Recoil"` (authored fields; the aim's yaw and pitch are what the tick left) only for an entity that has them. The state hash folds yaw and pitch, and the recoil's running state, only for such an entity, so no pinned value moves. A Runtime checkpoint adds a `"Recoils"` list only when a recoil exists, so every other checkpoint keeps its bytes; a checkpoint with one is refused by an older engine. Nothing in the engine steps them yet.
+Affects:    A game with components of its own of these names inside `namespace Supersonic`.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run.
+
+### First-person aim: the arithmetic (`core/PlayerAim.hpp`, HP10)    the commit that carries this entry, 25 December 2026
+Level:      Build (new source file in the engine library; no CMake option, no change to any existing API)
+Changed:    New `core/PlayerAim.hpp`: `PlayerAim::WrapAngle`, `PitchLimit`, `SpringStep` (one exact step of a critically damped spring), `Forward` (an aim's unit vector, yaw and pitch in radians in the camera's convention) and `SpreadCone` (a uniform direction in a cone from two numbers), all through `DetMath`. Nothing in the engine calls them yet.
+Affects:    A game with a namespace or type of its own called `PlayerAim` inside `namespace Supersonic`.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3; no game suite run.
+
 ### One cost map, many flow fields: `NavCostMap`, `FlowField`, `FlowFieldCache` (HS3)    the commit that carries this entry, 25 December 2026
 Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
 Changed:    New `core/NavCostMap.hpp`: the costs of a navigation grid without a field over them (`NavCell`, `SetCost`, `Fill`, a change counter and a content digest). `NavGrid` stores its costs in one and hands it out as `CostMap()`; `NavGrid::Cell` is now an alias of `NavCell`, and every value, hash and answer of `NavGrid` is what it was. New `core/FlowField.hpp`: a flow field over a frozen copy of a cost map, searched a fixed number of cells at a time (`Step`), answering unreachable everywhere until it is complete, with `FlowDirection(x, y)`, a unit vector down the gradient of the distances that lets a unit glide where `FlowAt` walks a staircase (`NavBounds::Direction` puts it in the world, on either plane), held so that a unit that takes the direction of the cell it is in, from anywhere in it, enters no wall and arrives (so it glides less beside walls and mud than the raw gradient would). New `core/FlowFieldCache.hpp`: fields kept by goal set and agent class, built a budget of cells at a time, the newest readable while a changed map is rebuilt, evicted by the least recently requested. `NavSystem::PublishCostMap` and `PublishFlowFields` put them in the state hash beside a published grid; a name with only a grid folds what it did. `NavGrid::Build` runs the same search (a radix heap where it had an ordered map of buckets): the distances are identical, and a build on a large grid with varied costs is faster.

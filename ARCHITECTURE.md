@@ -1559,6 +1559,27 @@ not associative (0.248... plus 0.2 plus 0.3 and 0.248... plus 0.3 plus 0.2 diffe
 the entity order and a script's place in it, not an order-free total (`test_camera2d` holds both bit patterns). `assets/scenes/CameraFollowDemo.scene` and the sample `CameraDemoScript` are the replay-pinned example (`PIN_CAMERAFOLLOWDEMO` in `tools/check.sh`, as a
 packaged game: the rig's bounds read the view's shape, and the editor-mode app's view is its viewport panel).
 
+### 5d. First-person aim, recoil and camera feel (HP10)
+
+Two halves, in two files, on the camera's own entity, and the split is the point. `core/PlayerAim.hpp` is SIMULATION: `PlayerAimComponent` (yaw and pitch in radians, in the camera's convention) and
+`RecoilComponent` (an offset on a critically damped spring), turned on the tick by `PlayerAimSystem`, hashed, checkpointed and replayed. `core/CameraFeel.hpp` is PRESENTATION: `CameraFeelComponent`
+(shake, a field of view kick, view bob), which nothing the simulation reads ever looks at. Nothing in the engine calls either: a game's layer does, in `OnFixedUpdate` (the tick's `layers` step), so no
+step was added to the tick.
+
+**The aim.** `PlayerAimSystem::Update` reads this tick's mouse movement (`Input::TickMouseDelta`, S4's latch: a frame's movement belongs to one tick however many it runs, and a replay feeds it) and the
+`LookX` / `LookY` axes (LookY +1 is up), turns the aim, clamps the pitch inside `pitchLimit` (never past 89.9 degrees), springs the recoil offset back and, when `driveCamera`, writes the camera's yaw and
+pitch in degrees and its `front`, `right` and `up` with `DetMath`, not with `CameraComponent::updateCameraVectors` (libm, unchanged: a camera with no aim is drawn and picked bit for bit as before).
+The recoil offset is added to the aim a shot goes along (`Direction`, `Spread`) and never written into it, so what the player pulls against a kick stays when the kick has returned. `Spread` draws two
+numbers from the simulation stream `aim.spread`, salted by the entity, whatever the angle, so a game's angle never moves the stream. Nothing gates on the cursor mode, which a recording does not hold.
+State: yaw and pitch, and the recoil's offset, velocity, shot count and quiet ticks, are folded into `StateHash` for an entity that has the component; the authored numbers are scene data. A Runtime
+checkpoint carries the recoil's running state in a `Recoils` list written only when a recoil exists.
+
+**The feel.** `CameraFeelSystem::Step` (tick) decays the trauma with S16's `CameraFollow::DecayTrauma`, springs the kick back and advances the bob by what `Walk` said. `CameraPresentation::Make` draws it
+onto the copy of the camera, after the 2D rig's fit and shake and before its pixel snap, interpolated by the clock's alpha: the shake turns front, right and up by `CameraFollow::ShakeOffset`'s noise,
+the kick widens the field of view, the bob moves the position along the camera's right and the world up; a part whose offset is zero writes nothing. `PickingCamera` draws the bob and the kick but never
+the shake. None of it is in a hash, a recording or a checkpoint, which is what lets a run recorded with the shake on replay with it off (`test_playeraim`). The camera is interpolated between ticks only
+where a game gives it an `InterpolatedCameraComponent`, at one tick of latency; there is no frame-rate view prediction from the pending mouse movement.
+
 ### 6. Scripting & hot reload
 
 Scripts are looked up by name in `ScriptRegistry`. Built-ins and plugin scripts
@@ -2625,8 +2646,28 @@ capsule resting past the end of another sits slightly inside it. Both branches o
 that second solve are tested, because one of them is always the one nobody tried.
 
 An entity carrying more than one collider is one shape: box, then capsule, then
-sphere. Each pass skips an entity a previous one claimed, in the solver and in
-the queries alike, or it would be gathered twice and collide with itself.
+sphere, then a hull, a heightfield, a tile map and last a triangle mesh (HP11).
+Each pass skips an entity a previous one claimed, in the solver and in the
+queries alike, or it would be gathered twice and collide with itself.
+
+**Triangle meshes (HP11).** A `MeshColliderComponent` makes a mesh's triangles level
+geometry: rooms, stairs, caves, what a hull cannot say. It names a model or a primitive
+(or neither, and then it is the entity's own mesh); `MeshColliderCache` welds it
+(vertices within 1e-5), records what lies across each edge (ridge, valley, seam,
+nothing) and builds a tree by median splits, so two builds are the same bytes and a
+query returns triangles in ascending order whatever the tree's shape
+(`TriangleMesh`). Spheres, capsules (the whole segment, not the two end spheres),
+boxes and hulls are collided with each triangle their box touches, and a contact on
+an edge or corner that is not a ridge takes the triangle's own normal, so a body
+sliding across a flat floor made of squares does not catch on the lines between them
+(`MeshContacts`). A mesh is **one-sided** by default (a shape whose centre is behind a
+triangle does not touch it; `doubleSided` changes that), is **static** (no rigid body
+moves what it collides, and it wakes nothing), and gathers **last**, so no pair of
+other colliders moves. Up to four points per pair, with one depth and normal each:
+the speculative allowance is per point for a mesh pair only, so a body in a corner
+brakes at each surface by that surface's own gap. Past 262,144 triangles a mesh is
+refused and said so once. `MeshColliderCache::lastStep` counts what the last step
+walked; a level is not tested whole.
 
 ### 7e. Response
 
@@ -3601,10 +3642,10 @@ target. Terrain costs the cells of the swept BOX of the motion, not of its path 
 grid visits most of it; the swept-bounds test of each triangle keeps the sweeps themselves to the few it can reach), and nothing
 else prunes: a cell walk along the path is the obvious next piece of work. The ground plane (`PhysicsSettings::hasGroundPlane`) is not a target, as for every other query. A collider whose
 placement is NaN or infinite, or whose size is negative, is not there. It is not wired into the solver, which has no
-swept collision (§7m). **Concave level geometry is not exact until the triangle-mesh collider (HP11) exists**: a
+swept collision (§7m). **Concave level geometry is a `MeshColliderComponent`** (HP11, 7d), cast triangle by triangle along the path of the
+shape's box, seams filtered as the solver filters them and a one-sided mesh not met from behind; a
 `ConvexHullColliderComponent` is cast as the pieces the solver collides (its convex decomposition, at most eight), which is the
-shape the solver stands on and not the mesh it was made from, and there is no collider kind that is a concave mesh to refuse; when HP11 lands the cast needs
-a path for it (the four-place change below). Not thread-safe, and not re-entrant (below).
+shape the solver stands on and not the mesh it was made from. Not thread-safe, and not re-entrant (below).
 
 **Measured limits (the review pass's independent oracle: double precision, GJK distances, nothing shared with the engine; 3000 random scenes, 58285 targets, and
 terrain fuzzes of 40000 scenes per seed).** None is a defect that was left: each is the stated model, with the size it was measured at.
@@ -3658,7 +3699,8 @@ casts at forty terrains of distinct descriptors, which is what the ASan run hold
 
 **A new collider kind is a four-place change**, and nothing enforces it: the
 solver's gather (`PhysicsSystem.cpp`), `forEachShape`, `overlapAgainstPlaced` (with
-`pointInPlaced` and the ray test) and the shape cast (`castAgainst` in `PhysicsQueries.cpp`, with a sweep in `core/ShapeSweep`). The differential test
+`pointInPlaced` and the ray test) and the shape cast (`castAgainst` in `PhysicsQueries.cpp`, with a sweep in `core/ShapeSweep`, or one of the
+kind's own as a mesh's `MeshCollision::Sweep` is). The differential test
 covers the kinds that exist; the tile map (S35), if it adds one, must do all four
 in the same change.
 
@@ -3760,6 +3802,9 @@ vertices before writing one, and a hull or a heightfield, which are many `AddLin
 their lines (`WorldShapes::ReserveLines`) and are refused whole, and counted, when it is not there. The shapes are for the frame
 they were emitted for: a `DrawFrame` that returns before drawing (the window was resized, the swapchain was out of date, the
 surface was lost) clears them too, where it used to leave them for the next frame to append its own on top of.
+
+A triangle mesh (HP11) is drawn as its triangles' edges, each once (at most 8,192 lines per mesh, every n-th edge past that), and
+"Mesh collider tree leaves" adds the boxes of its tree's leaves.
 
 **The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (they live in `core/ColliderGeometry.hpp`, one copy for the debug view, the editor's Collider tool (7o) and picking; which collider an
 entity collides as when it carries several; which columns of the world matrix are axes; the collider's `center` going through the
@@ -4035,7 +4080,8 @@ must not fall through its floor, a body further in than that was already through
 `dropThrough` is set, when the hit is not the platform's surface, or when the motion is not into it. **A cast reports one hit per target, and for a map that is its nearest cell**, so a hook that refuses
 a one-way CELL refused every solid cell of the same map behind it along the cast (a walker went through the ceiling above a one-way row and the wall beside a ledge of one map, and not of two maps):
 `ShapeCastOptions::acceptPart` is asked about the map's nearest cell first; a cell it refuses is left out of the map (`TileGrid::Options::skipCells`) and the map is cast again, at most
-`kMaxRefusedParts` = 16 cells, and the controller sets it to its one-way decision. Nothing but a map is asked, and a cast with no such hook is the one cast it was. **The solver's half is a heuristic** (it knows a velocity and a depth, not a history: a body that began
+`kMaxRefusedParts` = 16 cells, and the controller sets it to its one-way decision. A triangle mesh (HP11) is asked too, of every triangle that could be the hit, inside the one sweep and overlap test and with no
+limit; nothing else is asked, and a cast with no such hook is the one cast it was. **The solver's half is a heuristic** (it knows a velocity and a depth, not a history: a body that began
 the step deeper in than the limit is taken as already through, and one that began shallower is taken as standing on it, whatever it did the step before) and is flagged for a person to look at, with
 the three constants a person would tune; the controller's half is exact (it knows the whole motion).
 A one-way **trigger** reports only what falls onto it. `CharacterMoveOptions::dropThrough` is no longer reserved: a character holding it passes through every one-way platform it meets for that

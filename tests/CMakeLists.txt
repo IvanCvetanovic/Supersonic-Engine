@@ -25,6 +25,10 @@ function(add_engine_test name)
 endfunction()
 
 add_engine_test(test_transform)
+# The triangle-mesh static collider (HP11): the welded mesh, its tree, the narrowphase and the queries. CPU only, no device.
+add_engine_test(test_meshcollider)
+# WORKING_DIRECTORY: its last case loads tests/smoke/meshcollider.scene, whose mesh resolves against the repository root.
+set_tests_properties(test_meshcollider PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_launchoptions)
 add_engine_test(test_json)
 # SKIP_RETURN_CODE 77: the reader's and the writer's decimal point are shown under a locale whose decimal point is a comma only where the machine has one, and a machine
@@ -771,3 +775,7 @@ add_test(NAME test_shaderlock
 # A run that left a group out (no git, no symlinks, no stand-in given) ends with "SKIPPED: test_shaderlock ...", which ctest
 # lists as Skipped; a run with a failure never prints it.
 set_tests_properties(test_shaderlock PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED: test_shaderlock" TIMEOUT 300)
+# First-person aim, recoil and camera feel (HP10, core/PlayerAim.hpp, core/CameraFeel.hpp): golden tables, the closed form of the recoil spring, the hash and the replay. CPU only, no device.
+add_engine_test(test_playeraim)
+# WORKING_DIRECTORY: its replay and checkpoint cases load assets/scenes/MainScene.scene.
+set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

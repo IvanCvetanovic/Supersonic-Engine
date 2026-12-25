@@ -36,6 +36,7 @@ enum class AssetKind {
     SoundCue,      // a .cue file (SoundCueLibrary), whose clips are the derived row
     Environment,   // a Radiance .hdr read by the renderer's environment probes
     SurfaceShader, // a compiled fragment shader (.spv) a material names (MaterialComponent::surfaceShaderPath, HK9), read by the renderer
+    CollisionMesh, // a model file a triangle-mesh collider is built from (MeshColliderCache, HP11), not a mesh anybody draws
 };
 
 // Standard: watched by default. Bulk: a path a game names in the hundreds (an overlay, one sprite's own baked light), watched only when the game says so

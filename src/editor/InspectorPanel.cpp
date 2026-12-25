@@ -7,7 +7,9 @@
 #include "core/Activation.hpp"
 #include "core/HeightmapImage.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
+#include "core/CameraFeel.hpp"
 #include "core/PersistOnLoad.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RenderSettings.hpp"
@@ -41,6 +43,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/ConvexHullCache.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
 #include "core/UIFonts.hpp"
@@ -1562,6 +1565,53 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // 4c-iii. MeshColliderComponent (HP11): the triangles of a mesh, as level geometry.
+    if (registry.all_of<MeshColliderComponent>(entity)) {
+        if (removableHeader<MeshColliderComponent>("Mesh Collider", registry, entity)) {
+            auto& collider = registry.get<MeshColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Mesh);
+
+            if (collider.sourcePath.empty() && collider.sourcePrimitive.empty()) {
+                const auto* mesh = registry.try_get<MeshComponent>(entity);
+                ImGui::TextDisabled("Source: this entity's mesh (%s)",
+                                    mesh ? (mesh->filePath.empty() ? mesh->primitiveType.c_str() : mesh->filePath.c_str()) : "none");
+                if (!mesh) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No mesh on this entity, so there are no triangles to collide with.");
+                }
+            } else {
+                ImGui::TextDisabled("Source: %s", collider.sourcePath.empty() ? collider.sourcePrimitive.c_str() : collider.sourcePath.c_str());
+                if (ImGui::Button("Follow the mesh##meshcollider")) {
+                    collider.sourcePath.clear();
+                    collider.sourcePrimitive.clear();
+                }
+            }
+
+            std::string dropped;
+            if (acceptAssetDrop("SUPERSONIC_MODEL", dropped)) {
+                collider.sourcePath = dropped;
+                collider.sourcePrimitive.clear();
+            }
+            ImGui::TextDisabled("Drop a model here to collide with another mesh than the one seen.");
+
+            if (const TriangleMesh* built = MeshColliderCache::For(registry).Get(registry, entity, collider)) {
+                uint32_t leaves = 0;
+                for (const TriangleMesh::Node& node : built->nodes()) leaves += node.count > 0 ? 1u : 0u;
+                ImGui::Text("%zu triangles, %zu vertices, %u tree leaves", built->triangles().size(), built->vertices().size(), leaves);
+            } else {
+                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "This source has no triangles the collider can use, so it does nothing.");
+            }
+
+            if (registry.all_of<RigidBodyComponent>(entity)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A mesh is static level geometry: a Rigid Body moves the entity but the mesh gives nothing a velocity.");
+            }
+            ImGui::Checkbox("Double Sided##meshcollider", &collider.doubleSided);
+            ImGui::Checkbox("Is Trigger##meshcollider", &collider.isTrigger);
+            drawCollisionLayers(registry, collider.layer, collider.collidesWith);
+        }
+    }
+
+    ImGui::Spacing();
+
     // 4d. HeightfieldColliderComponent
     if (registry.all_of<HeightfieldColliderComponent>(entity)) {
         if (removableHeader<HeightfieldColliderComponent>("Heightfield Collider", registry, entity)) {
@@ -2350,7 +2400,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             auto& oneWay = registry.get<OneWayPlatformComponent>(entity);
             Theme::DrawVec3Control("Normal##oneway", oneWay.normal, 0.0f);
             ImGui::TextDisabled("The side a mover may stand on, in this entity's own frame (up is +Y). From below, and from the sides, it passes through.");
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a one-way platform is a rule for a collider that is there.");
             }
         }
@@ -2367,7 +2417,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Needs a Rigid Body that is Kinematic: nothing else can be moved along a path.");
                 if (ImGui::Button("Make it Kinematic##platform")) registry.get_or_emplace<RigidBodyComponent>(entity).isKinematic = true;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a platform nothing can stand on.");
             }
             ImGui::TextDisabled("Waypoints, in the parent's frame. The entity starts at the first. The parent must not move.");
@@ -2424,6 +2474,61 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::Checkbox("Hit Triggers##projectile", &projectile.hitTriggers);
             ImGui::DragFloat("Push Mass##projectile", &projectile.pushMass, 0.01f, 0.0f, 1.0e6f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::TextDisabled("Flown %u ticks, pierced %u, bounced %u%s.", projectile.ticksAlive, projectile.pierced, projectile.bounced, projectile.stopped ? ", stopped" : "");
+        }
+    }
+
+    // 7h. First-person aim, recoil and camera feel (HP10)
+    if (registry.all_of<PlayerAimComponent>(entity)) {
+        if (removableHeader<PlayerAimComponent>("Player Aim", registry, entity)) {
+            auto& aim = registry.get<PlayerAimComponent>(entity);
+            const auto* camera = registry.try_get<CameraComponent>(entity);
+            if (camera == nullptr) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No Camera on this entity: the aim turns nothing on screen.");
+            } else if (aim.driveCamera && camera->flyControlsEnabled) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Fly Controls turn this camera too: switch them off in the Camera section.");
+            }
+            float yaw = glm::degrees(aim.yaw);
+            float pitch = glm::degrees(aim.pitch);
+            if (ImGui::DragFloat("Yaw##aim", &yaw, 0.5f)) PlayerAimSystem::Look(aim, glm::radians(yaw) - aim.yaw, 0.0f);
+            if (ImGui::DragFloat("Pitch##aim", &pitch, 0.5f, -89.9f, 89.9f)) PlayerAimSystem::Look(aim, 0.0f, glm::radians(pitch) - aim.pitch);
+            float sensitivity = glm::degrees(aim.mouseSensitivity);
+            if (ImGui::DragFloat("Degrees per Pixel##aim", &sensitivity, 0.002f, 0.0f, 5.0f, "%.3f")) aim.mouseSensitivity = glm::radians(sensitivity);
+            float rate = glm::degrees(aim.stickRate);
+            if (ImGui::DragFloat("Stick Degrees per Second##aim", &rate, 1.0f, 0.0f, 1440.0f)) aim.stickRate = glm::radians(rate);
+            float limit = glm::degrees(aim.pitchLimit);
+            if (ImGui::DragFloat("Pitch Limit##aim", &limit, 0.5f, 0.0f, 89.9f)) aim.pitchLimit = glm::radians(limit);
+            ImGui::Checkbox("Invert Pitch##aim", &aim.invertPitch);
+            ImGui::Checkbox("Reads Input##aim", &aim.readsInput);
+            ImGui::Checkbox("Drive Camera##aim", &aim.driveCamera);
+            ImGui::TextDisabled("Turned once per game tick, when the game calls PlayerAimSystem::Update.");
+        }
+    }
+    if (registry.all_of<RecoilComponent>(entity)) {
+        if (removableHeader<RecoilComponent>("Recoil", registry, entity)) {
+            auto& recoil = registry.get<RecoilComponent>(entity);
+            ImGui::DragFloat("Recovery##recoil", &recoil.recovery, 0.25f, 0.0f, 100.0f);
+            ImGui::TextDisabled("The spring back, per second. 0 keeps the kick.");
+            const uint32_t fewest = 0, most = 100000;
+            ImGui::DragScalar("Reset Ticks##recoil", ImGuiDataType_U32, &recoil.resetTicks, 1.0f, &fewest, &most, "%u");
+            ImGui::TextDisabled("Offset %.2f up, %.2f right (degrees), %u shot(s).", glm::degrees(recoil.pitch), glm::degrees(recoil.yaw), recoil.shots);
+        }
+    }
+    if (registry.all_of<CameraFeelComponent>(entity)) {
+        if (removableHeader<CameraFeelComponent>("Camera Feel", registry, entity)) {
+            auto& feel = registry.get<CameraFeelComponent>(entity);
+            if (!registry.all_of<CameraComponent>(entity)) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No Camera on this entity: nothing is drawn with it.");
+            float angle = glm::degrees(feel.shakeMaxAngle);
+            if (ImGui::DragFloat("Shake Degrees##feel", &angle, 0.05f, 0.0f, 30.0f)) feel.shakeMaxAngle = glm::radians(angle);
+            ImGui::DragFloat("Shake Frequency##feel", &feel.shakeFrequency, 0.25f, 0.0f, 100.0f);
+            const uint32_t lowest = 0, highest = 0xFFFFFFFFu;
+            ImGui::DragScalar("Shake Seed##feel", ImGuiDataType_U32, &feel.shakeSeed, 1.0f, &lowest, &highest, "%u");
+            ImGui::DragFloat("Trauma Decay##feel", &feel.traumaDecay, 0.05f, 0.0f, 100.0f);
+            ImGui::DragFloat("FOV Recovery##feel", &feel.fovRecovery, 0.25f, 0.0f, 100.0f);
+            ImGui::DragFloat("Bob Height##feel", &feel.bobHeight, 0.005f, 0.0f, 10.0f, "%.3f");
+            ImGui::DragFloat("Bob Width##feel", &feel.bobWidth, 0.005f, 0.0f, 10.0f, "%.3f");
+            ImGui::DragFloat("Bob Stride##feel", &feel.bobStride, 0.05f, 0.01f, 100.0f);
+            ImGui::DragFloat("Bob Fade##feel", &feel.bobFade, 0.25f, 0.0f, 100.0f);
+            ImGui::TextDisabled("Drawn only: the game aims and simulates without it.");
         }
     }
 
@@ -3277,6 +3382,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             registry.emplace<ConvexHullColliderComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
+        if (!registry.all_of<MeshColliderComponent>(entity) && ImGui::MenuItem("Mesh Collider")) {
+            registry.emplace<MeshColliderComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
         if (!registry.all_of<JointComponent>(entity) && ImGui::MenuItem("Joint")) {
             registry.emplace<JointComponent>(entity);
             ImGui::CloseCurrentPopup();
@@ -3377,13 +3486,26 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (!MovingPlatformSystem::Attach(registry, entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity whose Rigid Body is not Kinematic: the body is left as it is, and the platform does not move until it is made Kinematic (the Moving Platform section has the button)." << std::endl;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity with no collider: nothing can stand on it until it has one." << std::endl;
             }
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<ProjectileComponent>(entity) && ImGui::MenuItem("Projectile")) {
             registry.emplace<ProjectileComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<PlayerAimComponent>(entity) && ImGui::MenuItem("Player Aim")) {
+            // Looking where the camera looks, so adding it does not turn the view (HP10).
+            PlayerAimSystem::Attach(registry, entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<PlayerAimComponent>(entity) && !registry.all_of<RecoilComponent>(entity) && ImGui::MenuItem("Recoil")) {
+            registry.emplace<RecoilComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<CameraComponent>(entity) && !registry.all_of<CameraFeelComponent>(entity) && ImGui::MenuItem("Camera Feel")) {
+            registry.emplace<CameraFeelComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<LightComponent>(entity) && ImGui::MenuItem("Directional Light")) {
@@ -3475,7 +3597,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 void InspectorPanel::drawColliderNote(entt::registry& registry, entt::entity entity, ColliderEdit::Kind kind) {
     const ColliderEdit::Kind effective = ColliderEdit::Effective(registry, entity);
     if (effective == kind || effective == ColliderEdit::Kind::None) return;
-    // The solver collides an entity as ONE collider, in the order Box, Capsule, Sphere, Hull, Heightfield (the stronger hides the others
+    // The solver collides an entity as ONE collider, in the order Box, Capsule, Sphere, Hull, Heightfield, Mesh (the stronger hides the others
     // from it), and says so here because the component is otherwise indistinguishable from one that works.
     const char* name = "Box";
     switch (effective) {
@@ -3483,6 +3605,7 @@ void InspectorPanel::drawColliderNote(entt::registry& registry, entt::entity ent
     case ColliderEdit::Kind::Sphere: name = "Sphere"; break;
     case ColliderEdit::Kind::Hull: name = "Convex Hull"; break;
     case ColliderEdit::Kind::Heightfield: name = "Heightfield"; break;
+    case ColliderEdit::Kind::Mesh: name = "Mesh"; break;
     default: break;
     }
     ImGui::TextColored(Brand::Warn, "Not used: the solver collides this entity as its %s collider.", name);

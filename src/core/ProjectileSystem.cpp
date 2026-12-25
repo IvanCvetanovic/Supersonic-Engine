@@ -4,6 +4,8 @@
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/MeshColliderCache.hpp"
+#include "core/MeshContacts.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ScriptEngine.hpp"
@@ -28,14 +30,43 @@ struct Refusal {
     entt::entity self{entt::null};
     entt::entity owner{entt::null};
     const std::vector<ProjectileComponent::Passed>* passed{nullptr};
+    float radius{0.0f};
 };
+
+// A triangle mesh is many surfaces in one collider, as a tile map is: the triangles that carry on the surface of a passed one are that surface (a shot through a wall of
+// small triangles, flat or gently bent, meets the wall once), and everything else of the mesh is another surface and a new hit, the floor that wall stands on and the wall
+// that leans against it too (HP11, MeshCollision::ContinuesSheet). How far around the hit the surface is followed is the shot's own width.
+bool sameSurface(const entt::registry& registry, uint32_t passed, const ShapeCastHit& hit, float radius) {
+    const auto* collider = registry.try_get<MeshColliderComponent>(hit.entity);
+    if (collider == nullptr || registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                                              HeightfieldColliderComponent, TilemapColliderComponent>(hit.entity)) {
+        return false;
+    }
+    const auto* transform = registry.try_get<TransformComponent>(hit.entity);
+    if (transform == nullptr) return false;
+    // The cache is not state: asking it loads what is not loaded.
+    auto& mutableRegistry = const_cast<entt::registry&>(registry);
+    const TriangleMesh* mesh = MeshColliderCache::For(mutableRegistry).Get(mutableRegistry, hit.entity, *collider);
+    if (mesh == nullptr) return false;
+    // Placed as the queries place it: its own transform, under its parent's cached matrix.
+    glm::mat4 world = transform->getModelMatrix();
+    if (const auto* hierarchy = registry.try_get<HierarchyComponent>(hit.entity); hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) {
+        if (const auto* parent = registry.try_get<WorldTransformComponent>(hierarchy->parent)) world = parent->matrix * world;
+    }
+    MeshCollision::Placed placed;
+    if (!MeshCollision::Place(*mesh, world, collider->doubleSided, placed)) return false;
+    return MeshCollision::ContinuesSheet(placed, passed, hit.part, hit.point, 2.0f * radius + 0.01f);
+}
 
 bool acceptHit(void* user, const ShapeCastHit& hit) {
     const Refusal& refusal = *static_cast<const Refusal*>(user);
     if (TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.self)) return false;
     if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.owner)) return false;
     for (const ProjectileComponent::Passed& past : *refusal.passed) {
-        if (past.entity == hit.entity && (hit.part == kNoPart || hit.part == past.part || hit.startsOverlapping)) return false;
+        if (past.entity == hit.entity &&
+            (hit.part == kNoPart || hit.part == past.part || hit.startsOverlapping || sameSurface(*refusal.registry, past.part, hit, refusal.radius))) {
+            return false;
+        }
     }
     return true;
 }
@@ -85,7 +116,7 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
     filter.ignore = self;
     filter.includeTriggers = p.hitTriggers;
 
-    Refusal refusal{&registry, self, p.owner.Resolve(registry), &p.passed};
+    Refusal refusal{&registry, self, p.owner.Resolve(registry), &p.passed, radius};
     ShapeCastOptions options;
     options.initialOverlapDepth = kProjectileOverlapDepth;
     options.accept = &acceptHit;

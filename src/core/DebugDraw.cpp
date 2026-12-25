@@ -13,6 +13,7 @@
 #include "core/Heightfield.hpp"
 #include "core/TileGrid.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/Joints.hpp"
 
 namespace Supersonic::DebugDraw {
@@ -190,6 +191,44 @@ void drawHeightfield(WorldShapes& shapes, const Heightfield& field, const glm::m
     }
 }
 
+// ---- A triangle mesh: its edges, each once, and on request the boxes of its tree's leaves ----
+
+void drawMesh(WorldShapes& shapes, const TriangleMesh& mesh, const glm::mat4& world, bool bvh, const glm::vec4& colour, WorldShapePass pass) {
+    const std::vector<TriangleMesh::Triangle>& triangles = mesh.triangles();
+    // An edge between two triangles belongs to the lower one.
+    const auto owned = [&triangles](uint32_t t, int k) {
+        const uint32_t across = triangles[t].neighbour[static_cast<size_t>(k)];
+        return across == TriangleMesh::kNoTriangle || across > t;
+    };
+    uint32_t edges = 0;
+    for (uint32_t t = 0; t < triangles.size(); ++t) {
+        for (int k = 0; k < 3; ++k) edges += owned(t, k) ? 1u : 0u;
+    }
+    const uint32_t stride = std::max((edges + DebugDraw::kMeshLineBudget - 1) / DebugDraw::kMeshLineBudget, 1u);
+    const auto at = [&mesh, &world](uint32_t vertex) { return glm::vec3(world * glm::vec4(mesh.vertices()[vertex], 1.0f)); };
+    uint32_t edge = 0;
+    for (uint32_t t = 0; t < triangles.size(); ++t) {
+        for (int k = 0; k < 3; ++k) {
+            if (!owned(t, k) || edge++ % stride != 0) continue;
+            shapes.AddLine(at(triangles[t].v[static_cast<size_t>(k)]), at(triangles[t].v[static_cast<size_t>((k + 1) % 3)]), colour, pass);
+        }
+    }
+    if (!bvh) return;
+    uint32_t leaves = 0;
+    for (const TriangleMesh::Node& node : mesh.nodes()) leaves += node.count > 0 ? 1u : 0u;
+    const uint32_t leafStride = std::max((leaves * 12u + DebugDraw::kMeshLineBudget - 1) / DebugDraw::kMeshLineBudget, 1u);
+    glm::vec4 faint = colour;
+    faint.a *= 0.35f;
+    uint32_t leaf = 0;
+    for (const TriangleMesh::Node& node : mesh.nodes()) {
+        if (node.count == 0 || leaf++ % leafStride != 0) continue;
+        const glm::vec3 half = (node.max - node.min) * 0.5f;
+        glm::mat3 halfAxes(world);
+        for (int axis = 0; axis < 3; ++axis) halfAxes[axis] *= half[axis];
+        shapes.AddOrientedBox(glm::vec3(world * glm::vec4((node.min + node.max) * 0.5f, 1.0f)), halfAxes, faint, pass);
+    }
+}
+
 // ---- A collider's world bounding box, for where a contact is drawn ----
 
 struct Bounds {
@@ -264,6 +303,19 @@ bool boundsOf(entt::registry& registry, entt::entity entity, Bounds& out) {
         for (int corner = 0; corner < 8; ++corner) {
             const glm::vec3 local((corner & 1) ? high.x : low.x, (corner & 2) ? high.y : low.y, (corner & 4) ? high.z : low.z);
             growBy(out, placed.at(local), first);
+        }
+        return true;
+    }
+    case Kind::Mesh: {
+        const auto* authored = registry.try_get<MeshColliderComponent>(entity);
+        if (authored == nullptr) return false;
+        const TriangleMesh* mesh = MeshColliderCache::For(registry).Get(registry, entity, *authored);
+        if (mesh == nullptr) return false;
+        const glm::vec3 low = mesh->boundsMin();
+        const glm::vec3 high = mesh->boundsMax();
+        for (int corner = 0; corner < 8; ++corner) {
+            const glm::vec3 local((corner & 1) ? high.x : low.x, (corner & 2) ? high.y : low.y, (corner & 4) ? high.z : low.z);
+            growBy(out, glm::vec3(*world * glm::vec4(local, 1.0f)), first);
         }
         return true;
     }
@@ -447,6 +499,13 @@ void emitColliderLines(entt::registry& registry, WorldShapes& shapes, entt::enti
         const auto& authored = registry.get<HeightfieldColliderComponent>(entity);
         if (const Heightfield* field = HeightfieldCache::For(registry).View(authored)) {
             drawHeightfield(shapes, *field, world, settings.heightfieldStride, colour, pass);
+        }
+        break;
+    }
+    case Kind::Mesh: {
+        const auto& authored = registry.get<MeshColliderComponent>(entity);
+        if (const TriangleMesh* mesh = MeshColliderCache::For(registry).Get(registry, entity, authored)) {
+            drawMesh(shapes, *mesh, world, settings.meshBvh, colour, pass);
         }
         break;
     }

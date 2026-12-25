@@ -801,6 +801,7 @@ void appendPrimitive(const tinygltf::Model& model,
         submesh.mesh.computeTangents();
     }
     submesh.mesh.computeBounds();
+    submesh.mirrored = glm::determinant(glm::mat3(worldMatrix)) < 0.0f;
     out.push_back(std::move(submesh));
 }
 

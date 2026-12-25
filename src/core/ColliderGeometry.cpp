@@ -8,8 +8,8 @@ namespace Supersonic::ColliderGeometry {
 // ---- Which collider an entity has, by the solver's own precedence ----
 //
 // PhysicsSystem gathers Box, then Capsule (not with a Box), then Sphere (not with either), then a Hull (only with none of
-// those and no Heightfield), then a Heightfield (not with Box, Capsule or Sphere): an entity carrying two collides as the
-// first of these and never as the second, so a picture that drew both would show a shape nothing collides with
+// those and no Heightfield), then a Heightfield (not with Box, Capsule or Sphere), then the tile maps, then a triangle mesh
+// (only with none of the others): an entity carrying two collides as the first of these and never as the second, so a picture that drew both would show a shape nothing collides with
 // (PhysicsSystem.cpp, the gather; and the same order in the queries).
 Kind KindOf(const entt::registry& registry, entt::entity entity) {
     if (registry.all_of<BoxColliderComponent>(entity)) return Kind::Box;
@@ -18,6 +18,7 @@ Kind KindOf(const entt::registry& registry, entt::entity entity) {
     const bool field = registry.all_of<HeightfieldColliderComponent>(entity);
     if (!field && registry.all_of<ConvexHullColliderComponent>(entity)) return Kind::Hull;
     if (field) return Kind::Heightfield;
+    if (registry.all_of<MeshColliderComponent>(entity) && !registry.all_of<TilemapColliderComponent>(entity)) return Kind::Mesh;
     return Kind::None;
 }
 
@@ -41,6 +42,10 @@ bool IsTrigger(const entt::registry& registry, entt::entity entity, Kind kind) {
     }
     case Kind::Heightfield: {
         const auto* component = registry.try_get<HeightfieldColliderComponent>(entity);
+        return component != nullptr && component->isTrigger;
+    }
+    case Kind::Mesh: {
+        const auto* component = registry.try_get<MeshColliderComponent>(entity);
         return component != nullptr && component->isTrigger;
     }
     case Kind::None:
@@ -156,6 +161,7 @@ bool Describe(const entt::registry& registry, entt::entity entity, Kind kind, Wo
     case Kind::None:
     case Kind::Hull:
     case Kind::Heightfield:
+    case Kind::Mesh:
         return false;
     }
     out = shape;

@@ -1,4 +1,6 @@
 #include "core/ComponentCodec.hpp"
+#include "core/CameraFeel.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
 #include <vector>
@@ -702,6 +704,18 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             << indent << "},\n";
     }
 
+    if (const auto* mesh = registry.try_get<MeshColliderComponent>(entity)) {
+        // The source is an asset reference like the hull's, for the same reason: a level whose model was renamed is followed by its identity rather than left a level you fall through.
+        out << indent << "\"MeshCollider\": {\n";
+        writeAssetRef(out, indent, "Source", mesh->sourcePath, ",\n");
+        out << indent << "  \"Primitive\": \"" << Json::Escape(mesh->sourcePrimitive) << "\",\n"
+            << indent << "  \"DoubleSided\": " << (mesh->doubleSided ? "true" : "false") << ",\n"
+            << indent << "  \"IsTrigger\": " << (mesh->isTrigger ? "true" : "false") << ",\n"
+            << indent << "  \"Layer\": " << mesh->layer << ",\n"
+            << indent << "  \"CollidesWith\": " << mesh->collidesWith << "\n"
+            << indent << "},\n";
+    }
+
     if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(entity)) {
         if (terrain->sourcePath.empty()) {
             // The line it always was: a collider with no source (every procedural terrain) writes not one byte more, which is what lets the format stay as it is.
@@ -1262,6 +1276,42 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // FIRST-PERSON AIM (HP10): the aim is authored and running at once, so `yaw` and `pitch` are what the tick left; the recoil writes only what was authored (its
+    // running offset is carried by a checkpoint, core/RuntimeState.cpp). Nothing for an entity without the component.
+    if (const auto* aim = registry.try_get<PlayerAimComponent>(entity)) {
+        out << indent << "\"PlayerAim\": {\n";
+        out << indent << "  \"Yaw\": " << jsonSafe(aim->yaw, "PlayerAim Yaw") << ",\n";
+        out << indent << "  \"Pitch\": " << jsonSafe(aim->pitch, "PlayerAim Pitch") << ",\n";
+        out << indent << "  \"Sensitivity\": " << jsonSafe(aim->mouseSensitivity, "PlayerAim Sensitivity") << ",\n";
+        out << indent << "  \"StickRate\": " << jsonSafe(aim->stickRate, "PlayerAim StickRate") << ",\n";
+        out << indent << "  \"PitchLimit\": " << jsonSafe(aim->pitchLimit, "PlayerAim PitchLimit") << ",\n";
+        out << indent << "  \"InvertPitch\": " << (aim->invertPitch ? "true" : "false") << ",\n";
+        out << indent << "  \"ReadsInput\": " << (aim->readsInput ? "true" : "false") << ",\n";
+        out << indent << "  \"DriveCamera\": " << (aim->driveCamera ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+    if (const auto* recoil = registry.try_get<RecoilComponent>(entity)) {
+        out << indent << "\"Recoil\": {\n";
+        out << indent << "  \"Recovery\": " << jsonSafe(recoil->recovery, "Recoil Recovery") << ",\n";
+        out << indent << "  \"ResetTicks\": " << recoil->resetTicks << "\n";
+        out << indent << "},\n";
+    }
+
+    // The first-person camera feel's authored fields (HP10); its trauma, kick and bob are presentation and are written nowhere.
+    if (const auto* feel = registry.try_get<CameraFeelComponent>(entity)) {
+        out << indent << "\"CameraFeel\": {\n";
+        out << indent << "  \"ShakeMaxAngle\": " << jsonSafe(feel->shakeMaxAngle, "CameraFeel ShakeMaxAngle") << ",\n";
+        out << indent << "  \"ShakeFrequency\": " << jsonSafe(feel->shakeFrequency, "CameraFeel ShakeFrequency") << ",\n";
+        out << indent << "  \"ShakeSeed\": " << feel->shakeSeed << ",\n";
+        out << indent << "  \"TraumaDecay\": " << jsonSafe(feel->traumaDecay, "CameraFeel TraumaDecay") << ",\n";
+        out << indent << "  \"FovRecovery\": " << jsonSafe(feel->fovRecovery, "CameraFeel FovRecovery") << ",\n";
+        out << indent << "  \"BobHeight\": " << jsonSafe(feel->bobHeight, "CameraFeel BobHeight") << ",\n";
+        out << indent << "  \"BobWidth\": " << jsonSafe(feel->bobWidth, "CameraFeel BobWidth") << ",\n";
+        out << indent << "  \"BobStride\": " << jsonSafe(feel->bobStride, "CameraFeel BobStride") << ",\n";
+        out << indent << "  \"BobFade\": " << jsonSafe(feel->bobFade, "CameraFeel BobFade") << "\n";
+        out << indent << "},\n";
+    }
+
     // The 2D camera rig's authored fields (S16): `CameraFollow` and `Parallax`, in core/CameraRigCodec.cpp. Nothing for an entity that has neither.
     CameraRigCodec::Write(registry, entity, out, indent);
 
@@ -1738,6 +1788,17 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         hull.isTrigger = h["IsTrigger"].AsBool(false);
         hull.layer = asU32(h["Layer"].AsNumber(CollisionLayer::kDefault));
         hull.collidesWith = asU32(h["CollidesWith"].AsNumber(CollisionLayer::kAll));
+    }
+
+    if (node.Has("MeshCollider")) {
+        const auto& m = node["MeshCollider"];
+        auto& mesh = registry.emplace_or_replace<MeshColliderComponent>(entity);
+        mesh.sourcePath = readAssetRef(m, "Source");
+        mesh.sourcePrimitive = m["Primitive"].AsString("");
+        mesh.doubleSided = m["DoubleSided"].AsBool(false);
+        mesh.isTrigger = m["IsTrigger"].AsBool(false);
+        mesh.layer = asU32(m["Layer"].AsNumber(CollisionLayer::kDefault));
+        mesh.collidesWith = asU32(m["CollidesWith"].AsNumber(CollisionLayer::kAll));
     }
 
     if (node.Has("HeightfieldCollider")) {
@@ -2302,6 +2363,43 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         projectile.restitution = p["Restitution"].AsFloat(fresh.restitution);
         projectile.hitTriggers = p["HitTriggers"].AsBool(fresh.hitTriggers);
         projectile.pushMass = p["PushMass"].AsFloat(fresh.pushMass);
+    }
+
+    // First-person aim and recoil (HP10). A missing key keeps the component's own default.
+    if (node.Has("PlayerAim")) {
+        const auto& a = node["PlayerAim"];
+        auto& aim = registry.emplace_or_replace<PlayerAimComponent>(entity);
+        const PlayerAimComponent fresh{};
+        aim.yaw = a["Yaw"].AsFloat(fresh.yaw);
+        aim.pitch = a["Pitch"].AsFloat(fresh.pitch);
+        aim.mouseSensitivity = a["Sensitivity"].AsFloat(fresh.mouseSensitivity);
+        aim.stickRate = a["StickRate"].AsFloat(fresh.stickRate);
+        aim.pitchLimit = a["PitchLimit"].AsFloat(fresh.pitchLimit);
+        aim.invertPitch = a["InvertPitch"].AsBool(fresh.invertPitch);
+        aim.readsInput = a["ReadsInput"].AsBool(fresh.readsInput);
+        aim.driveCamera = a["DriveCamera"].AsBool(fresh.driveCamera);
+    }
+    if (node.Has("Recoil")) {
+        const auto& r = node["Recoil"];
+        auto& recoil = registry.emplace_or_replace<RecoilComponent>(entity);
+        const RecoilComponent fresh{};
+        recoil.recovery = r["Recovery"].AsFloat(fresh.recovery);
+        recoil.resetTicks = asCount(r["ResetTicks"].AsNumber(static_cast<double>(fresh.resetTicks)));
+    }
+
+    if (node.Has("CameraFeel")) {
+        const auto& f = node["CameraFeel"];
+        auto& feel = registry.emplace_or_replace<CameraFeelComponent>(entity);
+        const CameraFeelComponent fresh{};
+        feel.shakeMaxAngle = f["ShakeMaxAngle"].AsFloat(fresh.shakeMaxAngle);
+        feel.shakeFrequency = f["ShakeFrequency"].AsFloat(fresh.shakeFrequency);
+        feel.shakeSeed = asU32(f["ShakeSeed"].AsNumber(static_cast<double>(fresh.shakeSeed)));
+        feel.traumaDecay = f["TraumaDecay"].AsFloat(fresh.traumaDecay);
+        feel.fovRecovery = f["FovRecovery"].AsFloat(fresh.fovRecovery);
+        feel.bobHeight = f["BobHeight"].AsFloat(fresh.bobHeight);
+        feel.bobWidth = f["BobWidth"].AsFloat(fresh.bobWidth);
+        feel.bobStride = f["BobStride"].AsFloat(fresh.bobStride);
+        feel.bobFade = f["BobFade"].AsFloat(fresh.bobFade);
     }
 
     CameraRigCodec::Read(registry, entity, node);   // the 2D camera rig (S16): `CameraFollow` and `Parallax`

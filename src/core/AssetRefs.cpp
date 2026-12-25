@@ -40,6 +40,7 @@ namespace Supersonic {
     X(ParticleEmitterComponent, texturePath, ParticleEmitterComponent, texturePath, Texture, Standard, Color)         \
     X(ConvexHullColliderComponent, sourcePath, ConvexHullColliderComponent, sourcePath, Hull, Standard, None)         \
     X(HeightfieldColliderComponent, sourcePath, HeightfieldColliderComponent, sourcePath, Heightmap, Standard, None)  \
+    X(MeshColliderComponent, sourcePath, MeshColliderComponent, sourcePath, CollisionMesh, Standard, None)          \
     X(AudioSourceComponent, soundFile, AudioSourceComponent, soundFile, Audio, Standard, None)                        \
     X(AudioSourceComponent, cue, AudioSourceComponent, cue, SoundCue, Standard, None)                                 \
     X(ReflectionProbeComponent, hdriPath, ReflectionProbeComponent, hdriPath, Environment, Standard, None)            \
@@ -105,6 +106,7 @@ const char* AssetKindName(AssetKind kind) {
         case AssetKind::SoundCue: return "SoundCue";
         case AssetKind::Environment: return "Environment";
         case AssetKind::SurfaceShader: return "SurfaceShader";
+        case AssetKind::CollisionMesh: return "CollisionMesh";
     }
     return "?";
 }

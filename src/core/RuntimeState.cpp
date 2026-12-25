@@ -21,6 +21,8 @@
 #include "core/NineSliceSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/CameraFeel.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneManager.hpp"
@@ -309,6 +311,15 @@ struct Projectile {
     std::vector<ProjectileComponent::Passed> passed;
 };
 
+struct Recoil {
+    float pitch{0.0f};
+    float yaw{0.0f};
+    float pitchVelocity{0.0f};
+    float yawVelocity{0.0f};
+    std::uint32_t shots{0};
+    std::uint32_t quietTicks{0};
+};
+
 struct Platform {
     std::uint32_t segment{0};
     float along{0.0f};
@@ -358,6 +369,7 @@ struct Block {
     Records<CharacterControllerComponent::State> controllers;
     Records<Platform> platforms;
     Records<Projectile> projectiles;
+    Records<Recoil> recoils;
     Records<Rig> rigs;
     Records<Script> scripts;
     Records<Joint> joints;
@@ -437,12 +449,16 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(CapsuleColliderComponent, "CapsuleCollider", Carry::Scene, ""),
         SS_STORAGE(ConvexHullColliderComponent, "ConvexHullCollider", Carry::Scene, ""),
         SS_STORAGE(HeightfieldColliderComponent, "HeightfieldCollider", Carry::Scene, ""),
+        SS_STORAGE(MeshColliderComponent, "MeshCollider", Carry::Scene, ""),
         SS_STORAGE(JointComponent, "Joint", Carry::Scene, ""),
         SS_STORAGE(TilemapComponent, "Tilemap", Carry::Scene, ""),
         SS_STORAGE(TilemapColliderComponent, "TilemapCollider", Carry::Scene, ""),
         SS_STORAGE(OneWayPlatformComponent, "OneWayPlatform", Carry::Scene, ""),
         SS_STORAGE(MovingPlatformComponent, "MovingPlatform", Carry::Scene, ""),
         SS_STORAGE(ProjectileComponent, "Projectile", Carry::Scene, ""),
+        SS_STORAGE(PlayerAimComponent, "PlayerAim", Carry::Scene, ""),
+        SS_STORAGE(RecoilComponent, "Recoil", Carry::Scene, ""),
+        SS_STORAGE(CameraFeelComponent, "CameraFeel", Carry::Scene, ""),
         SS_STORAGE(SpriteAnimationComponent, "SpriteAnimation", Carry::Scene, ""),
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),
@@ -527,6 +543,12 @@ bool finiteWorld(const entt::registry& registry, std::string& why) {
     }
     for (auto [entity, body] : registry.view<const RigidBodyComponent>().each()) {
         if (!finite(body.velocity) || !finite(body.angularVelocity) || !std::isfinite(body.mass) || !std::isfinite(body.gravityScale)) return bad(entity, "the rigid body");
+    }
+    for (auto [entity, aim] : registry.view<const PlayerAimComponent>().each()) {
+        if (!std::isfinite(aim.yaw) || !std::isfinite(aim.pitch)) return bad(entity, "the aim");
+    }
+    for (auto [entity, recoil] : registry.view<const RecoilComponent>().each()) {
+        if (!std::isfinite(recoil.pitch) || !std::isfinite(recoil.yaw) || !std::isfinite(recoil.pitchVelocity) || !std::isfinite(recoil.yawVelocity)) return bad(entity, "the recoil");
     }
     for (auto [entity, script] : registry.view<const ScriptComponent>().each()) {
         for (const auto& [name, value] : script.parameters) {
@@ -650,6 +672,24 @@ void writeComponents(const entt::registry& registry, Out& out) {
                 out.entity(past.entity);
                 out.integer(past.part);
             }
+            out.close();
+        }
+        out.end();
+    }
+
+    // Written only when there is a recoil (HP10), for the reason a projectile's list is: every other checkpoint keeps its bytes.
+    if (const auto view = registry.view<const RecoilComponent>(); view.size() != 0) {
+        out.begin("Recoils");
+        for (auto [e, recoil] : view.each()) {
+            out.where = "a recoil";
+            out.open();
+            out.entity(e);
+            out.f(recoil.pitch);
+            out.f(recoil.yaw);
+            out.f(recoil.pitchVelocity);
+            out.f(recoil.yawVelocity);
+            out.integer(recoil.shots);
+            out.integer(recoil.quietTicks);
             out.close();
         }
         out.end();
@@ -1131,6 +1171,18 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      }
                      out.projectiles.emplace_back(e, std::move(p));
                  })) &&
+           (!block.Has("Recoils") ||
+            each("Recoils",
+                 [&](In& in, entt::entity e) {
+                     Recoil r;
+                     r.pitch = in.f();
+                     r.yaw = in.f();
+                     r.pitchVelocity = in.f();
+                     r.yawVelocity = in.f();
+                     r.shots = in.u32();
+                     r.quietTicks = in.u32();
+                     out.recoils.emplace_back(e, r);
+                 })) &&
            each("Rigs",
                 [&](In& in, entt::entity e) {
                     Rig r;
@@ -1554,6 +1606,18 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             projectile->passed = p.passed;
         }
     }
+    for (const auto& [e, r] : block.recoils) {
+        if (auto* recoil = registry.try_get<RecoilComponent>(e)) {
+            recoil->pitch = r.pitch;
+            recoil->yaw = r.yaw;
+            recoil->pitchVelocity = r.pitchVelocity;
+            recoil->yawVelocity = r.yawVelocity;
+            recoil->shots = r.shots;
+            recoil->quietTicks = r.quietTicks;
+        }
+    }
+    // After the recoil, which is part of where an aimed camera looks (PlayerAimSystem::RestoreCamera).
+    for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);
     for (const auto& [e, r] : block.rigs) {
         if (auto* rig = registry.try_get<CameraFollowComponent>(e)) {
             rig->initialised = r.initialised;
