@@ -18,6 +18,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/AssetDatabase.hpp"
@@ -1176,6 +1177,22 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    if (const auto* motion = registry.try_get<RootMotionComponent>(entity)) {
+        // An animated body moved by its clip's root (HP6, core/RootMotion.hpp). Written only when present, and only what was changed from the
+        // defaults. `Body` is a stable id and left out for "the hierarchy parent, else this entity"; the vertical speed is running state.
+        const RootMotionComponent defaults;
+        std::vector<std::string> fields;
+        if (!motion->joint.empty()) fields.push_back("\"Joint\": \"" + Json::Escape(motion->joint) + "\"");
+        if (motion->body.id != EntityIds::kNone) fields.push_back("\"Body\": " + std::to_string(motion->body.id));
+        if (motion->turn != defaults.turn) fields.push_back(std::string("\"Turn\": ") + (motion->turn ? "true" : "false"));
+        if (motion->vertical != defaults.vertical) fields.push_back(std::string("\"Vertical\": ") + (motion->vertical ? "true" : "false"));
+        if (motion->apply != defaults.apply) fields.push_back(std::string("\"Apply\": ") + (motion->apply ? "true" : "false"));
+        if (motion->useGravity != defaults.useGravity) fields.push_back(std::string("\"UseGravity\": ") + (motion->useGravity ? "true" : "false"));
+        out << indent << "\"RootMotion\": {";
+        for (size_t i = 0; i < fields.size(); ++i) out << (i > 0 ? ", " : "") << fields[i];
+        out << "},\n";
+    }
+
     if (const auto* tilemap = registry.try_get<TilemapComponent>(entity)) {
         // The cells are written ONE MAP ROW PER LINE, so the scene file shows
         // the map the way the screen does and a diff of one changed tile is
@@ -2270,6 +2287,23 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             attach.offsetPosition = readVec3(b["Position"], glm::vec3(0.0f));
             attach.offsetRotation = readVec3(b["Rotation"], glm::vec3(0.0f));
             attach.offsetScale = readVec3(b["Scale"], glm::vec3(1.0f));
+        }
+    }
+
+    if (node.Has("RootMotion")) {
+        // As BoneAttach: a value that is not an object is no component, and within one each field falls back to its default.
+        const auto& m = node["RootMotion"];
+        if (!m.IsObject()) {
+            registry.remove<RootMotionComponent>(entity);
+        } else {
+            auto& motion = registry.emplace_or_replace<RootMotionComponent>(entity);
+            const RootMotionComponent defaults;
+            motion.joint = m["Joint"].AsString();
+            motion.body.id = m["Body"].IsNumber() ? asId(m["Body"].AsNumber(0.0)) : EntityIds::kNone;
+            motion.turn = m["Turn"].AsBool(defaults.turn);
+            motion.vertical = m["Vertical"].AsBool(defaults.vertical);
+            motion.apply = m["Apply"].AsBool(defaults.apply);
+            motion.useGravity = m["UseGravity"].AsBool(defaults.useGravity);
         }
     }
 

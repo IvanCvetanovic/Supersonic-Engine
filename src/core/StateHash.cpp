@@ -16,6 +16,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateBreakdown.hpp"
@@ -122,6 +123,7 @@ constexpr uint64_t kRecoilDomain = 0x5245434f494c2121ull;       // "RECOIL!!": i
 constexpr uint64_t kMeshColliderDomain = 0x4d455348434f4c4cull; // "MESHCOLL": the triangles a mesh collider is built from (HP11)
 constexpr uint64_t kSimAnimatorDomain = 0x53494d414e494d21ull;   // "SIMANIM!": an animator that runs on the tick (HP5)
 constexpr uint64_t kAnimationGraphDomain = 0x414e494d47524146ull; // "ANIMGRAF": the animation graph of an animator on the tick (HP13)
+constexpr uint64_t kRootMotionDomain = 0x524f4f544d4f544eull;     // "ROOTMOTN": a body moved by its clip's root motion (HP6)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -475,6 +477,9 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     // HP13: and for a world with no animation graph.
     const auto* graphStorage = registry.storage<AnimationGraphComponent>();
     const bool anyGraph = graphStorage != nullptr && !graphStorage->empty();
+    // HP6: and for a world that moves nothing by a clip's root.
+    const auto* rootMotionStorage = registry.storage<RootMotionComponent>();
+    const bool anyRootMotion = rootMotionStorage != nullptr && !rootMotionStorage->empty();
 
     // Each component's storage, looked up ONCE: try_get on the registry looks it up by type on every call, which this walk would do a dozen
     // times for every entity.
@@ -496,6 +501,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<AnimatorComponent> animators{registry};
     const Column<SimAnimatorComponent> simAnimators{registry};
     const Column<AnimationGraphComponent> graphs{registry};
+    const Column<RootMotionComponent> rootMotions{registry};
     const Column<MeshComponent> meshes{registry};
     const Column<IdComponent> identities{registry};
 
@@ -915,6 +921,22 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                     number("AnimationGraph.elapsed", layer.elapsed);
                     number("AnimationGraph.duration", layer.duration);
                 }
+            }
+        }
+
+        // A BODY MOVED BY ITS CLIP'S ROOT (RootMotionComponent, core/RootMotion.hpp, HP6): what the next tick reads, the settings and the fall.
+        // The motion a tick made is not: it is derived from the animator and the rig, which are folded above.
+        if (anyRootMotion) {
+            if (const auto* motion = rootMotions.of(entity)) {
+                chain.marker("RootMotion", kRootMotionDomain);
+                chain.u64([] { return std::string("RootMotion.jointBytes"); }, motion->joint.size());
+                chain.put("RootMotion.joint", FieldType::Text, motion->joint.data(), motion->joint.size());
+                chain.u64("RootMotion.body", motion->body.id);
+                chain.u8("RootMotion.turn", motion->turn ? 1u : 0u);
+                chain.u8("RootMotion.vertical", motion->vertical ? 1u : 0u);
+                chain.u8("RootMotion.apply", motion->apply ? 1u : 0u);
+                chain.u8("RootMotion.useGravity", motion->useGravity ? 1u : 0u);
+                chain.f32("RootMotion.verticalSpeed", motion->verticalSpeed);
             }
         }
 

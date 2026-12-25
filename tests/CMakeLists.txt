@@ -797,3 +797,5 @@ set_tests_properties(test_animgraph PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 
 # HP6: root motion (the tick) and inverse kinematics (the picture).
 add_engine_test(test_rootmotion)
+# Its headless case loads assets/models/bender.gltf.
+set_tests_properties(test_rootmotion PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

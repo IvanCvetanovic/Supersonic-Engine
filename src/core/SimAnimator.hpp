@@ -67,6 +67,16 @@ public:
     // A tick the world does not advance (a world hold): nothing moves, and the picture is not drawn between two different ticks.
     static void Hold(entt::registry& registry);
 
+    // The stretches of the unwrapped clock the last tick moved the playing clip and the outgoing one over, counted from the anchor as the
+    // events are (core/RootMotion.hpp reads them in the same tick, when stepSeconds is not 0).
+    struct TickSpan {
+        double from{0.0};
+        double to{0.0};
+        double outgoingFrom{0.0};
+        double outgoingTo{0.0};
+    };
+    static TickSpan LastSpan(const SimAnimatorComponent& state, float duration, float outgoingDuration, bool loop);
+
     // The clocks the picture is drawn at: `alpha` of the way from the previous tick to the last one (SimulationClock::alpha). The
     // animator's own values when the last tick did not move them, when something wrote to them since, and at alpha 1 and above.
     struct RenderClock {

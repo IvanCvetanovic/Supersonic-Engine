@@ -20,6 +20,7 @@
 #include "core/RecordingSession.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneManager.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
@@ -253,10 +254,14 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             TweenSystem::Update(m_p.registry, gameTick);
             // HP5: the animators marked `simulated`, on the tick.
             SimAnimationSystem::Tick(m_p.registry, gameTick);
+            // HP6: the bodies of the simulated animators that move by their clips' root motion, over the stretch the clocks just moved
+            // (core/RootMotion.hpp). After the physics step, so a platform has moved before the character on it is moved.
+            RootMotionSystem::Tick(m_p.registry, gameTick);
             AnimationFeedback::DispatchSprite(m_p.registry, clock.tick);
         } else {
             SpriteEvents::Clear(m_p.registry);
             SimAnimationSystem::Hold(m_p.registry);
+            RootMotionSystem::Hold(m_p.registry);
         }
 
         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());

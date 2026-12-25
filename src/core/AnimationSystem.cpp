@@ -3,6 +3,7 @@
 #include "core/AnimationGraphSystem.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/EventQueue.hpp"
@@ -816,12 +817,15 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
         if (onTick) SamplePoseDet(*skeleton, *clip, at.time, pose);
         else SamplePose(*skeleton, *clip, at.time, pose);
+        // A clip whose root moves its body (HP6) is drawn in place: the body has been moved by it.
+        if (onTick) RootMotionSystem::PoseInPlace(registry, library, entity, skin.skeletonID, *clip, at.time, pose);
 
         if (at.remaining > 0.0f && animator.blendTotal > 0.0f) {
             if (const AnimationClip* previous =
                     library.FindClip(skin.skeletonID, animator.blendFromClip)) {
                 if (onTick) SamplePoseDet(*skeleton, *previous, at.fromTime, previousPose);
                 else SamplePose(*skeleton, *previous, at.fromTime, previousPose);
+                if (onTick) RootMotionSystem::PoseInPlace(registry, library, entity, skin.skeletonID, *previous, at.fromTime, previousPose);
 
                 // Weight runs 0 to 1 as the remaining time runs down, so the
                 // incoming clip arrives at full strength exactly when the

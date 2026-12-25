@@ -25,6 +25,7 @@
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/RandomService.hpp"
@@ -393,6 +394,7 @@ struct Block {
     Records<InterpolatedCameraComponent> cameras;
     Records<TweenComponent> tweens;
     Records<SceneId> members;
+    Records<float> rootMotionFalls;
 
     std::uint64_t tick{0};
     std::uint64_t heldTicks{0};
@@ -508,6 +510,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(SkinnedMeshComponent, "SkinnedMesh", Carry::Presentation, "the pose a skinned mesh is drawn in, made on the frame clock"),
         SS_STORAGE(Light2DShadowsComponent, "Light2DShadows", Carry::Presentation, "a game sets it every frame and nothing saves it"),
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
+        SS_STORAGE(RootMotionComponent, "RootMotion", Carry::Scene, ""),
     };
     return rules;
 }
@@ -709,6 +712,19 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.f(recoil.yawVelocity);
             out.integer(recoil.shots);
             out.integer(recoil.quietTicks);
+            out.close();
+        }
+        out.end();
+    }
+
+    // Written only when there is a root motion (HP6): the fall's speed, which a scene file does not hold.
+    if (const auto view = registry.view<const RootMotionComponent>(); view.size() != 0) {
+        out.begin("RootMotions");
+        for (auto [e, motion] : view.each()) {
+            out.where = "a root motion";
+            out.open();
+            out.entity(e);
+            out.f(motion.verticalSpeed);
             out.close();
         }
         out.end();
@@ -1263,6 +1279,7 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      r.quietTicks = in.u32();
                      out.recoils.emplace_back(e, r);
                  })) &&
+           (!block.Has("RootMotions") || each("RootMotions", [&](In& in, entt::entity e) { out.rootMotionFalls.emplace_back(e, in.f()); })) &&
            (!block.Has("SimAnimators") ||
             each("SimAnimators",
                  [&](In& in, entt::entity e) {
@@ -1737,6 +1754,9 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             recoil->shots = r.shots;
             recoil->quietTicks = r.quietTicks;
         }
+    }
+    for (const auto& [e, speed] : block.rootMotionFalls) {
+        if (auto* motion = registry.try_get<RootMotionComponent>(e)) motion->verticalSpeed = speed;
     }
     // After the recoil, which is part of where an aimed camera looks (PlayerAimSystem::RestoreCamera).
     for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);

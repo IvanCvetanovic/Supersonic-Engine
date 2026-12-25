@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A simulated animator can move its body by the clip's root: `RootMotionComponent` (HP6)    the commit that carries this entry, 25 December 2026
+Level:      Additive (opt-in; nothing changes without the component)
+Changed:    A new component, `RootMotion` in a scene file (core/RootMotion.hpp). On an entity with a simulated animator playing a clip, the tick takes what the clip's root joint (`Joint`, or the first joint with no parent) does on the ground (and in height with `Vertical`, and in heading unless `Turn` is false), moves the body by it (`Body`, else the hierarchy parent, else the entity) and draws the pose in place. A character controller body is moved by `CharacterController::Move` with built-in gravity (`UseGravity`), so walls, slopes and ledges hold; a kinematic body by `MoveKinematic`; a body with neither by its transform; a dynamic body is left alone with a warning. `Apply` false only answers the motion (`motion`, `turned`). The fall's speed is in the state hash, a Runtime checkpoint and a scene load keeps the pair together. A graph-driven animator and one on the frame clock are left alone (one warning).
+Affects:    Nothing without the component: no hash, file, picture or checkpoint moves. A game that adds it gets `"RootMotions"` in a Runtime save.
+To do:      Nothing. To use it, add the component to the animated entity; the game still writes `verticalSpeed` to jump.
+Fallout:    none.
+Migrator:   none.
+Switch:     do not add the component.
+Verified:   `test_rootmotion`, `test_simanimation`, `test_animgraph`, `test_character`, `test_checkpoint`, `test_assetwatcher`, `test_simdriver`, `test_hitboxes`; no game suite run.
+
 ### The Inspector lists an entity's animation graph (HP13)    the commit that carries this entry, 25 December 2026
 Level:      Additive (the editor only)
 Changed:    An "Animation Graph" section (path, parameters, layers, states and transitions as lists, faults in red), "Animation Graph" in Add Component, and a line in the Animator section when a graph poses it. There is no node editor.

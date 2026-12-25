@@ -1,13 +1,28 @@
 #include "core/RootMotion.hpp"
 
+#include "core/Activation.hpp"
+#include "core/AnimationGraphSystem.hpp"
+#include "core/AnimationLibrary.hpp"
+#include "core/CharacterController.hpp"
+#include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
+#include "core/Log.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
+#include <map>
+#include <tuple>
+#include <utility>
 
 namespace Supersonic {
 namespace RootMotion {
@@ -174,4 +189,220 @@ void Strip(const Skeleton& skeleton, const Track& track, const Motion& motion, s
 }
 
 } // namespace RootMotion
+// ---- the system -------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// The baked clips of this registry, made when first asked. They depend on the rig alone, so a cache changes nothing a run computes.
+struct TrackCache {
+    const AnimationLibrary* library{nullptr};
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::string, std::uint32_t, bool, bool>, RootMotion::Track> tracks;
+};
+
+const RootMotion::Track& trackOf(entt::registry& registry, const AnimationLibrary& library, std::uint32_t skeletonID, const Skeleton& skeleton,
+                                 const AnimationClip& clip, std::uint32_t joint, const RootMotionComponent& component) {
+    TrackCache* cache = registry.ctx().find<TrackCache>();
+    if (cache == nullptr) cache = &registry.ctx().emplace<TrackCache>();
+    if (cache->library != &library) {
+        cache->tracks.clear();
+        cache->library = &library;
+    }
+    const auto key = std::make_tuple(skeletonID, library.GenerationOf(skeletonID), clip.name, joint, component.vertical, component.turn);
+    auto found = cache->tracks.find(key);
+    if (found == cache->tracks.end()) {
+        found = cache->tracks.emplace(key, RootMotion::Bake(skeleton, clip, joint, component.vertical, component.turn)).first;
+    }
+    return found->second;
+}
+
+bool graphDriven(const entt::registry& registry, entt::entity entity) {
+    const auto* graph = registry.try_get<AnimationGraphComponent>(entity);
+    return graph != nullptr && !graph->graphPath.empty();
+}
+
+// The component of an entity whose pose root motion takes its root out of: a simulated animator posed by its clip.
+const RootMotionComponent* drives(const entt::registry& registry, entt::entity entity) {
+    const auto* component = registry.try_get<RootMotionComponent>(entity);
+    if (component == nullptr) return nullptr;
+    const auto* animator = registry.try_get<AnimatorComponent>(entity);
+    return animator != nullptr && animator->simulated && !graphDriven(registry, entity) ? component : nullptr;
+}
+
+void warnOnce(RootMotionComponent& component, const char* text) {
+    if (component.warned) return;
+    component.warned = true;
+    SUPERSONIC_LOG_WARN("RootMotion") << text << std::endl;
+}
+
+entt::entity bodyOf(const entt::registry& registry, entt::entity entity, const RootMotionComponent& component) {
+    if (component.body.id != EntityIds::kNone) return component.body.Resolve(registry);
+    const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+    if (hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) return hierarchy->parent;
+    return entity;
+}
+
+// The motion of the clip over what the last tick moved its clock, in the model's space; nothing when it did not move.
+RootMotion::Motion motionOf(entt::registry& registry, AnimationLibrary* library, entt::entity entity, RootMotionComponent& component) {
+    RootMotion::Motion nothing;
+    const auto* animator = registry.try_get<AnimatorComponent>(entity);
+    if (animator == nullptr || !animator->simulated) {
+        warnOnce(component, "Root motion needs a simulated animator (AnimatorComponent::simulated); this entity has none.");
+        return nothing;
+    }
+    if (graphDriven(registry, entity)) {
+        warnOnce(component, "Root motion is read from a clip; an animator a graph drives gives none.");
+        return nothing;
+    }
+    const auto* mesh = registry.try_get<MeshComponent>(entity);
+    if (mesh == nullptr || library == nullptr) return nothing;
+    const std::uint32_t id = library->Acquire(mesh->filePath);
+    const Skeleton* skeleton = library->GetSkeleton(id);
+    if (skeleton == nullptr || skeleton->empty()) return nothing;
+    const int joint = RootMotion::RootJoint(*skeleton, component.joint);
+    if (joint < 0) {
+        warnOnce(component, "Root motion names a joint the rig does not have.");
+        return nothing;
+    }
+    const auto* state = registry.try_get<SimAnimatorComponent>(entity);
+    if (state == nullptr || state->stepSeconds == 0.0f) return nothing;
+    const AnimationClip* clip = library->FindClip(id, animator->activeClip);
+    if (clip == nullptr || !(clip->duration > 0.0f)) return nothing;
+    const AnimationClip* outgoing = nullptr;
+    if (animator->blendRemaining > 0.0f && animator->blendTotal > 0.0f) outgoing = library->FindClip(id, animator->blendFromClip);
+    const float outgoingDuration = outgoing != nullptr ? outgoing->duration : 0.0f;
+    const SimAnimationSystem::TickSpan span = SimAnimationSystem::LastSpan(*state, clip->duration, outgoingDuration, animator->loop);
+
+    const RootMotion::Track& track =
+        trackOf(registry, *library, id, *skeleton, *clip, static_cast<std::uint32_t>(joint), component);
+    RootMotion::Motion motion = RootMotion::Between(*skeleton, *clip, track, span.from, span.to, animator->loop);
+    if (outgoing != nullptr && outgoing->duration > 0.0f) {
+        // The cross-fade's weight, the one the pose is blended by.
+        const float weight = std::clamp(1.0f - (animator->blendRemaining / animator->blendTotal), 0.0f, 1.0f);
+        const RootMotion::Track& old =
+            trackOf(registry, *library, id, *skeleton, *outgoing, static_cast<std::uint32_t>(joint), component);
+        const RootMotion::Motion fading =
+            RootMotion::Between(*skeleton, *outgoing, old, span.outgoingFrom, span.outgoingTo, animator->loop);
+        motion.yaw = fading.yaw + (motion.yaw - fading.yaw) * weight;
+        motion.offset = fading.offset + (motion.offset - fading.offset) * weight;
+    }
+    return motion;
+}
+
+void moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& component, const glm::vec3& delta, float turn,
+              float tickSeconds) {
+    if (const auto* controller = registry.try_get<CharacterControllerComponent>(body)) {
+        const float length = glm::length(controller->up);
+        const glm::vec3 up = std::isfinite(length) && length > 1.0e-6f ? controller->up / length : glm::vec3(0.0f, 1.0f, 0.0f);
+        const float before = component.verticalSpeed;
+        if (component.useGravity) {
+            const auto* physics = registry.ctx().find<PhysicsSettings>();
+            const glm::vec3 gravity = physics != nullptr ? physics->gravity : PhysicsSettings{}.gravity;
+            const auto* rigid = registry.try_get<RigidBodyComponent>(body);
+            component.verticalSpeed += glm::dot(gravity, up) * (rigid != nullptr ? rigid->gravityScale : 1.0f) * tickSeconds;
+        }
+        const glm::vec3 velocity = delta / tickSeconds + up * component.verticalSpeed;
+        const CharacterMoveResult result = CharacterController::Move(registry, body, velocity, tickSeconds);
+        if (result.refused) {
+            component.verticalSpeed = before;
+            return;
+        }
+        const CharacterControllerComponent::State& state = registry.get<CharacterControllerComponent>(body).state;
+        if (component.useGravity && ((state.grounded && component.verticalSpeed <= 0.0f) || (state.onCeiling && component.verticalSpeed > 0.0f))) {
+            component.verticalSpeed = 0.0f;
+        }
+        if (auto* transform = registry.try_get<TransformComponent>(body)) transform->rotation.y += turn;
+        return;
+    }
+
+    if (delta == glm::vec3(0.0f) && turn == 0.0f) return;
+    auto* transform = registry.try_get<TransformComponent>(body);
+    if (transform == nullptr) return;
+    if (const auto* rigid = registry.try_get<RigidBodyComponent>(body)) {
+        if (!rigid->isKinematic) {
+            warnOnce(component, "Root motion does not move a dynamic body; make it kinematic or give it a character controller.");
+            return;
+        }
+        // Moved as MoveKinematic moves one, so that what stands on it is carried.
+        const glm::vec3 at = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, body)[3]);
+        PhysicsSystem::MoveKinematic(registry, body, at + delta, tickSeconds);
+    } else {
+        glm::vec3 local = delta;
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(body);
+        if (hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) {
+            const glm::mat3 parent(TransformSystem::CurrentWorldMatrix(registry, hierarchy->parent));
+            local = glm::inverse(parent) * delta;
+        }
+        transform->position += local;
+    }
+    registry.get<TransformComponent>(body).rotation.y += turn;
+}
+
+} // namespace
+
+void RootMotionSystem::Tick(entt::registry& registry, float tickSeconds) {
+    // A registry with no root motion is not touched, not even by the storage a view would make.
+    const auto* storage = std::as_const(registry).storage<RootMotionComponent>();
+    if (storage == nullptr || storage->empty() || !(tickSeconds > 0.0f)) return;
+
+    std::vector<entt::entity> order;
+    for (const entt::entity entity : registry.view<RootMotionComponent>()) order.push_back(entity);
+    std::sort(order.begin(), order.end(),
+              [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+
+    AnimationLibrary* const* published = registry.ctx().find<AnimationLibrary*>();
+    AnimationLibrary* library = published != nullptr ? *published : nullptr;
+    const bool anyInactive = Activation::Any(registry);
+
+    for (const entt::entity entity : order) {
+        RootMotionComponent& component = registry.get<RootMotionComponent>(entity);
+        component.motion = glm::vec3(0.0f);
+        component.turned = 0.0f;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+
+        const RootMotion::Motion motion = motionOf(registry, library, entity, component);
+        const entt::entity body = bodyOf(registry, entity, component);
+        if (body == entt::null) {
+            warnOnce(component, "Root motion names a body that is not there.");
+            continue;
+        }
+
+        glm::vec3 delta(0.0f);
+        float turn = 0.0f;
+        if (motion.yaw != 0.0f || motion.offset != glm::vec3(0.0f)) {
+            // The motion is one of the model's space; the body goes to where it is once the model has made it.
+            const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+            const glm::vec3 at = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, body)[3]);
+            const glm::vec3 local = glm::vec3(glm::inverse(world) * glm::vec4(at, 1.0f));
+            const glm::mat3 basis(world);
+            delta = basis * (RootMotion::Apply(motion, local) - local);
+            turn = glm::determinant(basis) < 0.0f ? -motion.yaw : motion.yaw;
+        }
+        component.motion = delta;
+        component.turned = turn;
+        if (component.apply) moveBody(registry, body, component, delta, turn, tickSeconds);
+    }
+}
+
+void RootMotionSystem::Hold(entt::registry& registry) {
+    const auto* storage = std::as_const(registry).storage<RootMotionComponent>();
+    if (storage == nullptr || storage->empty()) return;
+    for (auto [entity, component] : registry.view<RootMotionComponent>().each()) {
+        component.motion = glm::vec3(0.0f);
+        component.turned = 0.0f;
+    }
+}
+
+void RootMotionSystem::PoseInPlace(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, std::uint32_t skeletonID,
+                                   const AnimationClip& clip, float time, std::vector<JointPose>& pose) {
+    const RootMotionComponent* component = drives(registry, entity);
+    if (component == nullptr) return;
+    const Skeleton* skeleton = library.GetSkeleton(skeletonID);
+    if (skeleton == nullptr) return;
+    const int joint = RootMotion::RootJoint(*skeleton, component->joint);
+    if (joint < 0) return;
+    const RootMotion::Track& track =
+        trackOf(registry, library, skeletonID, *skeleton, clip, static_cast<std::uint32_t>(joint), *component);
+    RootMotion::Strip(*skeleton, track, RootMotion::At(*skeleton, clip, track, time), pose);
+}
+
 } // namespace Supersonic

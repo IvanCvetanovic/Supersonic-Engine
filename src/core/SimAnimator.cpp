@@ -7,6 +7,7 @@
 #include "core/ClipEvents.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SimCounts.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
@@ -244,6 +245,26 @@ void SimAnimationSystem::Tick(entt::registry& registry, float tickSeconds) {
     }
 }
 
+SimAnimationSystem::TickSpan SimAnimationSystem::LastSpan(const SimAnimatorComponent& state, float duration, float outgoingDuration,
+                                                        bool loop) {
+    TickSpan span;
+    if (state.ticks == 0) return span;
+    // The very sums Tick makes, so that what root motion moves over is what the clock moved over.
+    const double dt = static_cast<double>(state.anchorDelta);
+    const double speed = static_cast<double>(state.anchorSpeed);
+    const double before = static_cast<double>(state.ticks - 1) * dt * speed;
+    const double after = static_cast<double>(state.ticks) * dt * speed;
+    if (duration > 0.0f) {
+        span.from = heldAt(static_cast<double>(state.anchorTime) + before, duration, loop);
+        span.to = heldAt(static_cast<double>(state.anchorTime) + after, duration, loop);
+    }
+    if (outgoingDuration > 0.0f) {
+        span.outgoingFrom = heldAt(static_cast<double>(state.anchorFromTime) + before, outgoingDuration, loop);
+        span.outgoingTo = heldAt(static_cast<double>(state.anchorFromTime) + after, outgoingDuration, loop);
+    }
+    return span;
+}
+
 SimAnimationSystem::RenderClock SimAnimationSystem::RenderAt(const AnimatorComponent& animator, const SimAnimatorComponent* state,
                                                             float duration, float fromDuration, float alpha) {
     RenderClock now{animator.time, animator.blendFromTime, animator.blendRemaining};
@@ -303,11 +324,13 @@ std::size_t SimAnimationSystem::JointModelMatrices(entt::registry& registry, ent
         }
     } else if (clip != nullptr) {
         AnimationSystem::SamplePoseDet(*skeleton, *clip, animator->time, pose, &needed);
+        RootMotionSystem::PoseInPlace(registry, *library, entity, id, *clip, animator->time, pose);
         if (animator->blendRemaining > 0.0f && animator->blendTotal > 0.0f) {
             if (const AnimationClip* previous = library->FindClip(id, animator->blendFromClip)) {
                 std::vector<JointPose> from;
                 std::vector<JointPose> blended;
                 AnimationSystem::SamplePoseDet(*skeleton, *previous, animator->blendFromTime, from, &needed);
+                RootMotionSystem::PoseInPlace(registry, *library, entity, id, *previous, animator->blendFromTime, from);
                 AnimationSystem::BlendPosesDet(from, pose, 1.0f - (animator->blendRemaining / animator->blendTotal), blended);
                 pose.swap(blended);
             }

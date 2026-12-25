@@ -13,13 +13,22 @@
 // over the clip, unwrapped, so that a turn of 270 degrees is 270 and not -90. The value at a time is evaluated exactly (the root and
 // its parents are sampled); the table only says which turn it is on.
 //
+// WHO IS MOVED. RootMotionComponent sits on the entity whose animator plays the clip (simulated, HP5, and driven by its clip, not
+// by a graph). The body moved is `body`, else the hierarchy parent, else the entity itself: a capsule character with the model as a child
+// is the usual shape, and the body's motion is exact for a model offset, turned or scaled under it. A character body
+// (CharacterControllerComponent) is moved by CharacterController::Move, with a built-in gravity, so walls stop it and it falls off a
+// ledge; any other body has its transform written.
+//
 // MOTIONS. M(t) is the rigid motion of the model's space (a turn about +Y, then an offset) that carries the root's place at the clip's
 // start to its place at t. The motion of a stretch of the unwrapped clock is M(t0)^-1 * M(d)^laps * M(t1), so a loop's wrap and a clip
 // played backwards are one formula.
 
+#include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
+#include "core/ComponentFields.hpp"
 #include "core/Skeleton.hpp"
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cstddef>
@@ -81,4 +90,40 @@ Motion Between(const Skeleton& skeleton, const AnimationClip& clip, const Track&
 void Strip(const Skeleton& skeleton, const Track& track, const Motion& motion, std::vector<JointPose>& pose);
 
 } // namespace RootMotion
+
+struct RootMotionComponent {
+    // Authored (scene data).
+    std::string joint;          // the root joint's name; empty is the rig's first joint with no parent
+    EntityRef body;             // who is moved; none is the hierarchy parent, else this entity
+    bool turn{true};            // the clip's yaw turns the body
+    bool vertical{false};       // the clip's height moves the body; false leaves it in the pose
+                                // (on a character body it ADDS to the gravity below: a climb or a scripted jump wants useGravity off)
+    bool apply{true};           // false: the tick only answers `motion` and `turned`, and the game moves the body
+    bool useGravity{true};      // a character body falls
+
+    // Running: state (hashed and checkpointed).
+    float verticalSpeed{0.0f};  // along the controller's up, m/s; the gravity's, and a game writes it to jump
+
+    // The last tick's answers, for a script or a layer to read: the world displacement asked of the body and the turn (radians).
+    glm::vec3 motion{0.0f};
+    float turned{0.0f};
+
+    bool warned{false};         // one line a mistake
+};
+
+class RootMotionSystem {
+public:
+    // One tick the world advances, after SimAnimationSystem::Tick: the bodies move by their clips' root motion, in the order of their
+    // stable ids. A registry with no RootMotionComponent is not touched.
+    static void Tick(entt::registry& registry, float tickSeconds);
+
+    // A tick the world does not advance: the last tick's answers are cleared.
+    static void Hold(entt::registry& registry);
+
+    // The pose in place, for an entity that has a RootMotionComponent and a simulated animator posed by `clip`; nothing for any other.
+    // A sample that leaves out the root joint leaves out every joint under it, so a sparse one needs no more joints than it asked for.
+    static void PoseInPlace(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, std::uint32_t skeletonID,
+                            const AnimationClip& clip, float time, std::vector<JointPose>& pose);
+};
+
 } // namespace Supersonic

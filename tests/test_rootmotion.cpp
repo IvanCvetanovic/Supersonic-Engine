@@ -5,15 +5,40 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/AnimationGraphSystem.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
+#include "core/Application.hpp"
+#include "core/CharacterController.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/Json.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
 #include "core/RootMotion.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SceneSwitch.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/Skeleton.hpp"
+#include "core/StateHash.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -325,6 +350,549 @@ void testARootThatDoesNotMoveGivesNothing() {
     CHECK(glm::length(rm::Between(skeleton, empty, rm::Bake(skeleton, empty, 0, false, true), 0.0, 1.0, true).offset) == 0.0f);
 }
 
+// ---- the system -------------------------------------------------------------------------------------------------------------------
+
+constexpr float kTick = 1.0f / 60.0f;
+
+// An idle that moves only the hips, and a walk that goes up as it goes.
+AnimationClip idleClip() {
+    return clipOf("Idle", 1.0f, {channel(1, AnimPath::Translation, {0.0f, 1.0f},
+                                         {glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(0.0f, 1.1f, 0.0f, 0.0f)})});
+}
+
+struct World {
+    entt::registry registry;
+    std::shared_ptr<AnimationLibrary> library{std::make_shared<AnimationLibrary>()};
+    World() {
+        library->Insert("walker", walker(), {walkClip(), cornerClip(), idleClip()});
+        registry.ctx().insert_or_assign<AnimationLibrary*>(library.get());
+        EntityIds::Attach(registry);
+    }
+    void tick() {
+        SimAnimationSystem::Tick(registry, kTick);
+        RootMotionSystem::Tick(registry, kTick);
+    }
+    void run(int ticks) {
+        for (int i = 0; i < ticks; ++i) tick();
+    }
+    const glm::vec3& position(entt::entity e) { return registry.get<TransformComponent>(e).position; }
+    RootMotionComponent& motion(entt::entity e) { return registry.get<RootMotionComponent>(e); }
+};
+
+entt::entity place(World& world, const glm::vec3& position, const glm::vec3& rotation = glm::vec3(0.0f),
+                   const glm::vec3& scale = glm::vec3(1.0f)) {
+    const entt::entity entity = world.registry.create();
+    auto& transform = world.registry.emplace<TransformComponent>(entity);
+    transform.position = position;
+    transform.rotation = rotation;
+    transform.scale = scale;
+    return entity;
+}
+
+void give(World& world, entt::entity entity, const std::string& clip = "Walk", bool simulated = true) {
+    world.registry.emplace<MeshComponent>(entity).filePath = "walker";
+    auto& animator = world.registry.emplace<AnimatorComponent>(entity);
+    animator.clipName = clip;
+    animator.simulated = simulated;
+    world.registry.emplace<RootMotionComponent>(entity);
+}
+
+entt::entity actor(World& world, const glm::vec3& position, const std::string& clip = "Walk",
+                   const glm::vec3& rotation = glm::vec3(0.0f)) {
+    const entt::entity entity = place(world, position, rotation);
+    give(world, entity, clip);
+    return entity;
+}
+
+// A character body (a capsule of radius 0.4, 1.8 tall) with a model as its child at its feet.
+struct Hero {
+    entt::entity body{entt::null};
+    entt::entity model{entt::null};
+};
+
+Hero hero(World& world, const glm::vec3& position, const std::string& clip = "Walk", const glm::vec3& modelRotation = glm::vec3(0.0f),
+          float modelScale = 1.0f) {
+    Hero out;
+    out.body = place(world, position);
+    world.registry.emplace<RigidBodyComponent>(out.body).isKinematic = true;
+    auto& capsule = world.registry.emplace<CapsuleColliderComponent>(out.body);
+    capsule.radius = 0.4f;
+    capsule.height = 1.8f;
+    world.registry.emplace<CharacterControllerComponent>(out.body);
+    out.model = place(world, glm::vec3(0.0f, -0.9f, 0.0f), modelRotation, glm::vec3(modelScale));
+    world.registry.emplace<HierarchyComponent>(out.model).parent = out.body;
+    give(world, out.model, clip);
+    return out;
+}
+
+void slab(World& world, const glm::vec3& centre, const glm::vec3& size) {
+    const entt::entity entity = place(world, centre);
+    world.registry.emplace<BoxColliderComponent>(entity).size = size;
+}
+
+bool grounded(World& world, entt::entity body) { return world.registry.get<CharacterControllerComponent>(body).state.grounded; }
+
+void testABodyWithNoControllerFollowsItsClip() {
+    World world;
+    const entt::entity a = actor(world, glm::vec3(1.0f, 2.0f, 3.0f), "Walk", glm::vec3(0.0f, static_cast<float>(kPi / 2.0), 0.0f));
+    world.tick();
+    CHECK(close(world.motion(a).motion, glm::vec3(2.0f * kTick, 0.0f, 0.0f), 1.0e-5f));
+    world.run(89);
+    // Model +Z is world +X at a yaw of 90 degrees: a second and a half at 2 m/s.
+    CHECK_MSG(close(world.position(a), glm::vec3(4.0f, 2.0f, 3.0f), 2.0e-3f), std::to_string(world.position(a).x));
+    CHECK_EQ(world.registry.get<TransformComponent>(a).rotation.y, static_cast<float>(kPi / 2.0));
+
+    // Held: the answers are cleared and nothing moves.
+    const glm::vec3 where = world.position(a);
+    SimAnimationSystem::Hold(world.registry);
+    RootMotionSystem::Hold(world.registry);
+    CHECK(world.motion(a).motion == glm::vec3(0.0f));
+    CHECK(world.position(a) == where);
+
+    // Paused and switched off: no motion.
+    world.registry.get<AnimatorComponent>(a).playing = false;
+    world.run(5);
+    CHECK(world.position(a) == where);
+    world.registry.get<AnimatorComponent>(a).playing = true;
+    Activation::SetActive(world.registry, a, false);
+    world.run(5);
+    CHECK(world.position(a) == where);
+    Activation::SetActive(world.registry, a, true);
+    world.run(5);
+    CHECK(!(world.position(a) == where));
+}
+
+// The model under a body it does not sit at the middle of: offset, turned, scaled, and mirrored. After every tick the root of the pose
+// in place stands where the clip put it in the model's first frame.
+void theRootGoesWhereTheClipDid(const glm::vec3& scale, const std::string& name) {
+    World world;
+    const entt::entity body = place(world, glm::vec3(1.0f, 0.9f, 2.0f), glm::vec3(0.0f, 0.4f, 0.0f));
+    const entt::entity model = place(world, glm::vec3(0.5f, -0.9f, 0.25f), glm::vec3(0.0f, 2.0f, 0.0f), scale);
+    world.registry.emplace<HierarchyComponent>(model).parent = body;
+    give(world, model, "Corner");
+
+    const glm::mat4 first = TransformSystem::CurrentWorldMatrix(world.registry, model);
+    const Skeleton skeleton = walker();
+    const AnimationClip clip = cornerClip();
+    const rm::Track track = rm::Bake(skeleton, clip, 0, false, true);
+    double worst = 0.0;
+    for (int tick = 1; tick <= 150; ++tick) {
+        world.tick();
+        const float time = world.registry.get<AnimatorComponent>(model).time;
+        const int laps = static_cast<int>(std::lround(static_cast<double>(tick) * kTick - time));
+        rm::Motion lapped;
+        for (int i = 0; i < laps; ++i) lapped = rm::Compose(lapped, track.lap);
+        std::vector<JointPose> sampled;
+        AnimationSystem::SamplePoseDet(skeleton, clip, time, sampled);
+        const glm::mat4 expected = first * matrixOf(lapped) * rootGlobal(skeleton, sampled);
+        const std::optional<glm::mat4> drawn = SimAnimationSystem::JointWorld(world.registry, model, "root");
+        CHECK(drawn.has_value());
+        if (!drawn) return;
+        worst = std::max(worst, largestDifference(*drawn, expected));
+    }
+    CHECK_MSG(worst < 3.0e-3, name + ": " + std::to_string(worst));
+}
+
+void testTheRootGoesWhereTheClipDidUnderAnyBody() {
+    theRootGoesWhereTheClipDid(glm::vec3(0.5f), "offset, turned, scaled");
+    theRootGoesWhereTheClipDid(glm::vec3(-0.5f, 0.5f, 0.5f), "mirrored");
+}
+
+void testACharacterWalksItsClipAndWallsStopIt() {
+    World world;
+    slab(world, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+    // The model faces -Z at half size, so the clip's 2 m/s along its +Z is 1 m/s of the world's -Z.
+    const Hero h = hero(world, glm::vec3(0.0f, 0.93f, 0.0f), "Walk", glm::vec3(0.0f, static_cast<float>(kPi), 0.0f), 0.5f);
+    world.run(60);
+    CHECK_MSG(std::fabs(world.position(h.body).z + 1.0f) < 0.02f, std::to_string(world.position(h.body).z));
+    CHECK(std::fabs(world.position(h.body).x) < 1.0e-3f);
+    CHECK(std::fabs(world.position(h.body).y - 0.92f) < 0.04f);
+    CHECK(grounded(world, h.body));
+    CHECK_EQ(world.motion(h.model).verticalSpeed, 0.0f);
+
+    World walled;
+    slab(walled, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+    slab(walled, glm::vec3(0.0f, 1.0f, -1.0f), glm::vec3(4.0f, 2.0f, 0.4f));
+    const Hero stopped = hero(walled, glm::vec3(0.0f, 0.93f, 0.0f), "Walk", glm::vec3(0.0f, static_cast<float>(kPi), 0.0f), 0.5f);
+    walled.run(120);
+    CHECK_MSG(walled.position(stopped.body).z > -0.45f, std::to_string(walled.position(stopped.body).z));
+    CHECK(walled.position(stopped.body).z < -0.2f);
+}
+
+void testACharacterFallsOffALedgeAndJumps() {
+    World world;
+    slab(world, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(4.0f, 1.0f, 2.0f));   // ends at z = 1
+    slab(world, glm::vec3(0.0f, -3.5f, 4.0f), glm::vec3(8.0f, 1.0f, 8.0f));    // a floor 3 m down
+    const Hero h = hero(world, glm::vec3(0.0f, 0.93f, 0.0f));
+    world.run(60);
+    CHECK_MSG(world.position(h.body).y < 0.5f, std::to_string(world.position(h.body).y));
+    CHECK(world.motion(h.model).verticalSpeed < -1.0f);
+    world.run(90);
+    CHECK(grounded(world, h.body));
+    CHECK_EQ(world.motion(h.model).verticalSpeed, 0.0f);
+    CHECK_MSG(std::fabs(world.position(h.body).y + 2.08f) < 0.05f, std::to_string(world.position(h.body).y));
+
+    // CONTROL: without gravity it walks out over the edge at the same height.
+    World level;
+    slab(level, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(4.0f, 1.0f, 2.0f));
+    const Hero flat = hero(level, glm::vec3(0.0f, 0.93f, 0.0f));
+    level.motion(flat.model).useGravity = false;
+    level.run(90);
+    CHECK(std::fabs(level.position(flat.body).y - 0.93f) < 0.05f);
+    CHECK(level.position(flat.body).z > 2.5f);
+
+    // A jump is the game's to start: it writes the vertical speed.
+    World ground;
+    slab(ground, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+    const Hero j = hero(ground, glm::vec3(0.0f, 0.93f, 0.0f), "Idle");
+    ground.run(10);
+    ground.motion(j.model).verticalSpeed = 4.0f;
+    float highest = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        ground.tick();
+        highest = std::max(highest, ground.position(j.body).y);
+    }
+    CHECK_MSG(highest > 1.6f, std::to_string(highest));
+    CHECK(grounded(ground, j.body));
+    CHECK_EQ(ground.motion(j.model).verticalSpeed, 0.0f);
+    CHECK(std::fabs(ground.position(j.body).y - 0.92f) < 0.04f);
+}
+
+void testTheCrossFadeBlendsTheTwoMotions() {
+    World world;
+    const entt::entity a = actor(world, glm::vec3(0.0f), "Walk");
+    world.run(10);
+    auto& animator = world.registry.get<AnimatorComponent>(a);
+    animator.blendDuration = 0.1f;
+    animator.clipName = "Idle";
+    bool fading = false;
+    double worst = 0.0;
+    for (int i = 0; i < 10; ++i) {
+        world.tick();
+        const AnimatorComponent& now = world.registry.get<AnimatorComponent>(a);
+        const float weight = now.blendRemaining > 0.0f ? 1.0f - now.blendRemaining / now.blendTotal : 1.0f;
+        fading = fading || (now.blendRemaining > 0.0f && weight > 0.1f && weight < 0.9f);
+        worst = std::max(worst, static_cast<double>(std::fabs(world.motion(a).motion.z - (1.0f - weight) * 2.0f * kTick)));
+    }
+    CHECK(fading);
+    CHECK_MSG(worst < 1.0e-5, std::to_string(worst));
+}
+
+void testThePictureAndTheTickPoseTheSameRoot() {
+    World world;
+    const entt::entity a = actor(world, glm::vec3(0.0f), "Corner");
+    const std::uint32_t id = world.library->Acquire("walker");
+    world.registry.emplace<SkinnedMeshComponent>(a).skeletonID = id;
+    world.run(40);
+    AnimationSystem::EvaluatePoses(world.registry, *world.library);
+    const std::uint32_t joints[2] = {0, 1};
+    glm::mat4 asked[2];
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(world.registry, a, joints, 2, asked), static_cast<std::size_t>(2));
+    const auto& drawn = world.registry.get<SkinnedMeshComponent>(a).jointMatrices;
+    CHECK_EQ(drawn.size(), static_cast<std::size_t>(2));
+    CHECK(drawn.size() == 2 && std::memcmp(drawn.data(), asked, sizeof asked) == 0);
+    // In place: the root stays where the clip started.
+    CHECK(std::hypot(asked[0][3].x, asked[0][3].z) < 1.0e-4f);
+    // CONTROL: with no root motion the same pose carries the walk.
+    world.registry.remove<RootMotionComponent>(a);
+    AnimationSystem::EvaluatePoses(world.registry, *world.library);
+    CHECK(std::hypot(world.registry.get<SkinnedMeshComponent>(a).jointMatrices[0][3].x,
+                     world.registry.get<SkinnedMeshComponent>(a).jointMatrices[0][3].z) > 0.3f);
+
+    // Only the asked joint: the root above it is sampled with it and taken out.
+    World other;
+    const entt::entity b = actor(other, glm::vec3(0.0f), "Walk");
+    other.run(30);
+    const std::uint32_t hips = 1;
+    glm::mat4 one(1.0f);
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(other.registry, b, &hips, 1, &one), static_cast<std::size_t>(1));
+    CHECK(std::fabs(one[3].z) < 1.0e-4f);
+    CHECK(std::fabs(one[3].y - 1.0f) < 1.0e-4f);
+}
+
+void testWhatIsLeftAlone() {
+    World world;
+    const entt::entity framed = place(world, glm::vec3(0.0f));
+    give(world, framed, "Walk", false);
+    const entt::entity graphed = actor(world, glm::vec3(5.0f, 0.0f, 0.0f), "Walk");
+    world.registry.emplace<AnimationGraphComponent>(graphed).graphPath = "no/such.animgraph";
+    const entt::entity answered = actor(world, glm::vec3(10.0f, 0.0f, 0.0f), "Walk");
+    world.motion(answered).apply = false;
+    world.run(30);
+    CHECK(world.position(framed) == glm::vec3(0.0f));
+    CHECK(world.motion(framed).motion == glm::vec3(0.0f));
+    CHECK(world.motion(framed).warned);
+    CHECK(world.position(graphed) == glm::vec3(5.0f, 0.0f, 0.0f));
+    CHECK(world.motion(graphed).warned);
+    CHECK(world.position(answered) == glm::vec3(10.0f, 0.0f, 0.0f));
+    CHECK(close(world.motion(answered).motion, glm::vec3(0.0f, 0.0f, 2.0f * kTick), 1.0e-5f));
+    CHECK(!world.motion(answered).warned);
+
+    // A registry with none is not given any storage by the system.
+    entt::registry empty;
+    RootMotionSystem::Tick(empty, kTick);
+    CHECK(empty.storage<RootMotionComponent>().empty());
+}
+
+void testTheBodyMovedIsTheOneNamedOrTheParent() {
+    World world;
+    const entt::entity other = place(world, glm::vec3(0.0f, 0.0f, 0.0f));
+    const entt::entity named = actor(world, glm::vec3(3.0f, 0.0f, 0.0f), "Walk");
+    world.motion(named).body.id = EntityIds::Assign(world.registry, other);
+    world.run(30);
+    CHECK(world.position(named) == glm::vec3(3.0f, 0.0f, 0.0f));
+    CHECK(close(world.position(other), glm::vec3(0.0f, 0.0f, 1.0f), 1.0e-3f));
+
+    // Under a turned parent that is moved in the world by the motion, its own position in the parent's frame.
+    World parented;
+    const entt::entity root = place(parented, glm::vec3(0.0f), glm::vec3(0.0f, static_cast<float>(kPi / 2.0), 0.0f), glm::vec3(2.0f));
+    const entt::entity moved = place(parented, glm::vec3(1.0f, 0.0f, 0.0f));
+    parented.registry.emplace<HierarchyComponent>(moved).parent = root;
+    const entt::entity model = actor(parented, glm::vec3(0.0f), "Walk");
+    parented.registry.emplace<HierarchyComponent>(model).parent = moved;
+    const glm::vec3 start = glm::vec3(TransformSystem::CurrentWorldMatrix(parented.registry, moved)[3]);
+    parented.run(30);
+    const glm::vec3 end = glm::vec3(TransformSystem::CurrentWorldMatrix(parented.registry, moved)[3]);
+    // The model is under the body, under a root turned a quarter and doubled: a metre of the clip is two of the world's +X.
+    CHECK_MSG(close(end - start, glm::vec3(2.0f, 0.0f, 0.0f), 2.0e-3f), std::to_string((end - start).x));
+}
+
+void testAKinematicBodyCarriesItsVelocityAndADynamicOneIsNotMoved() {
+    World world;
+    const entt::entity kinematic = actor(world, glm::vec3(0.0f), "Walk");
+    world.registry.emplace<RigidBodyComponent>(kinematic).isKinematic = true;
+    const entt::entity dynamic = actor(world, glm::vec3(5.0f, 0.0f, 0.0f), "Walk");
+    world.registry.emplace<RigidBodyComponent>(dynamic);
+    world.run(3);
+    CHECK(std::fabs(world.position(kinematic).z - 3.0f * 2.0f * kTick) < 1.0e-5f);
+    CHECK(close(world.registry.get<RigidBodyComponent>(kinematic).velocity, glm::vec3(0.0f, 0.0f, 2.0f), 1.0e-3f));
+    CHECK(world.position(dynamic) == glm::vec3(5.0f, 0.0f, 0.0f));
+    CHECK(world.motion(dynamic).warned);
+}
+
+// ---- persistence, the hash and a headless run -------------------------------------------------------------------------------------
+
+namespace fs = std::filesystem;
+
+std::string componentText(const std::string& scene) {
+    const std::size_t at = scene.find("\"RootMotion\"");
+    if (at == std::string::npos) return "";
+    return scene.substr(at, scene.find('}', at) - at + 1);
+}
+
+void testAComponentIsSavedWithItsScene() {
+    World world;
+    const entt::entity a = actor(world, glm::vec3(0.0f));
+    world.registry.emplace<TagComponent>(a, "Walker");
+    const entt::entity other = place(world, glm::vec3(1.0f));
+    RootMotionComponent& component = world.motion(a);
+    const std::string plain = componentText(SceneSerializer::SerializeToString(world.registry));
+    CHECK_MSG(plain.find("Joint") == std::string::npos && plain.find("Turn") == std::string::npos, plain);
+    CHECK_MSG(!plain.empty(), "the component is written even when it says nothing");
+
+    component.joint = "hips";
+    component.body.id = EntityIds::Assign(world.registry, other);
+    component.turn = false;
+    component.vertical = true;
+    component.apply = false;
+    component.useGravity = false;
+    component.verticalSpeed = 3.0f;   // running state: not scene data
+    component.motion = glm::vec3(1.0f);
+    const std::string text = SceneSerializer::SerializeToString(world.registry);
+
+    entt::registry back;
+    CHECK(SceneSerializer::DeserializeFromString(back, text).ok);
+    int found = 0;
+    for (auto [entity, loaded] : back.view<RootMotionComponent>().each()) {
+        ++found;
+        CHECK(loaded.joint == "hips");
+        CHECK_EQ(loaded.body.id, component.body.id);
+        CHECK(!loaded.turn && loaded.vertical && !loaded.apply && !loaded.useGravity);
+        CHECK_EQ(loaded.verticalSpeed, 0.0f);
+        CHECK(loaded.motion == glm::vec3(0.0f));
+        // A kept entity's reference is found by the scene switch, so that a load keeps the pair together.
+        std::vector<EntityIds::Id> refs;
+        SceneSwitch::ForEachReference(back, entity, [&refs](EntityRef& reference) { refs.push_back(reference.id); });
+        CHECK(refs.size() == 1 && refs.front() == component.body.id);
+    }
+    CHECK_EQ(found, 1);
+    // CONTROL: without the component there is no object.
+    world.registry.remove<RootMotionComponent>(a);
+    CHECK(componentText(SceneSerializer::SerializeToString(world.registry)).empty());
+}
+
+std::uint64_t hashAfter(int ticks, const std::function<void(RootMotionComponent&)>& change = {}) {
+    World world;
+    slab(world, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(4.0f, 1.0f, 2.0f));
+    const Hero h = hero(world, glm::vec3(0.0f, 0.93f, 0.0f));
+    if (change) change(world.motion(h.model));
+    world.run(ticks);
+    return StateHash::Compute(world.registry);
+}
+
+void testTheHashHoldsTheComponentOnlyWhereThereIsOne() {
+    CHECK_EQ(hashAfter(50), hashAfter(50));
+    CHECK(hashAfter(50) != hashAfter(51));
+    CHECK(hashAfter(1) != hashAfter(1, [](RootMotionComponent& c) { c.verticalSpeed = 0.5f; }));
+    const std::uint64_t still = hashAfter(0);
+    CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.useGravity = false; }));
+    CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.joint = "hips"; }));
+    CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.turn = false; }));
+    CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.vertical = true; }));
+    CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.apply = false; }));
+    CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.body.id = 7; }));
+
+    // A registry that had the component and lost it hashes as one that never had it.
+    World world;
+    const entt::entity a = place(world, glm::vec3(1.0f));
+    const std::uint64_t before = StateHash::Compute(world.registry);
+    world.registry.emplace<RootMotionComponent>(a).verticalSpeed = 2.0f;
+    CHECK(StateHash::Compute(world.registry) != before);
+    world.registry.remove<RootMotionComponent>(a);
+    CHECK_EQ(StateHash::Compute(world.registry), before);
+}
+
+// A checkpoint mid-fall, restored into a world built again, goes on as the first did.
+void testARuntimeCheckpointCarriesTheFall() {
+    World world;
+    slab(world, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(4.0f, 1.0f, 2.0f));
+    hero(world, glm::vec3(0.0f, 0.93f, 0.0f));
+    world.registry.ctx().emplace<PhysicsSettings>();   // a loaded scene has them, and they are a term of the hash
+    world.registry.ctx().emplace<RuntimeState::DriverHooks>(
+        RuntimeState::DriverHooks{[]() { return RuntimeState::DriverState{}; }, []() { return false; }});
+    world.run(45);
+
+    std::string why;
+    const std::string captured = RuntimeState::Capture(world.registry, why);
+    CHECK_MSG(!captured.empty(), why);
+    CHECK(captured.find("\"RootMotions\"") != std::string::npos);
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(world.registry);
+    world.run(30);
+    const std::uint64_t expected = StateHash::Compute(world.registry);
+
+    const auto resume = [&](const std::string& text) -> std::uint64_t {
+        Json::Value block;
+        Json::Value scene;
+        std::string error;
+        CHECK(Json::Parse(text, block, error) && Json::Parse(snapshot, scene, error));
+        const auto parsed = RuntimeState::Parse(block, scene, why);
+        CHECK_MSG(parsed != nullptr, why);
+        if (parsed == nullptr) return 0;
+        World back;
+        const SerializationResult loaded = SceneSerializer::DeserializeSnapshot(back.registry, scene, true, "slot", parsed.get());
+        CHECK_MSG(loaded.ok, loaded.message);
+        RuntimeState::ApplyRegistry(back.registry, *parsed);
+        back.run(30);
+        return StateHash::Compute(back.registry);
+    };
+    CHECK_EQ(resume(captured), expected);
+
+    // CONTROL: a block without the list loses the fall's speed, and the run differs.
+    std::string without = captured;
+    const std::size_t at = without.find("\"RootMotions\"");
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos) {
+        without.replace(at, std::strlen("\"RootMotions\""), "\"RootMotionz\"");
+        CHECK(resume(without) != expected);
+    }
+}
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+LaunchOptions headlessOptions(const fs::path& scene, int frames) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = frames;
+    options.fixedDelta = 1.0f / 60.0f;
+    return options;
+}
+
+// The bender's Bend clip moves its root (joint "Lower") up a quarter of a metre at one second (STEP): with `vertical` set the model
+// takes it, and the pose keeps none of it.
+fs::path writeBender(const fs::path& folder, float speed) {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Bender");
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshComponent>(entity).filePath = "assets/models/bender.gltf";
+    auto& animator = registry.emplace<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+    animator.simulated = true;
+    animator.speed = speed;
+    auto& motion = registry.emplace<RootMotionComponent>(entity);
+    motion.joint = "Lower";
+    motion.vertical = true;
+    const fs::path path = folder / ("bender_" + std::to_string(static_cast<int>(speed * 10.0f)) + ".scene");
+    std::ofstream(path, std::ios::binary) << SceneSerializer::SerializeSnapshot(registry);
+    return path;
+}
+
+struct Ran {
+    int code{-1};
+    std::string out;
+};
+
+Ran headlessRun(const LaunchOptions& options) {
+    restProcess();
+    std::ostringstream out;
+    std::ostringstream err;
+    Ran ran;
+    ran.code = RunHeadless(options, nullptr, {}, {&out, &err});
+    ran.out = out.str() + err.str();
+    restProcess();
+    return ran;
+}
+
+void testAHeadlessRunMovesTheBodyAndAReplayReproducesIt() {
+    const fs::path folder = fs::temp_directory_path() / "ss_hp6_headless";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    const fs::path scene = writeBender(folder, 1.0f);
+
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(scene, 100000));
+        entt::registry& registry = host.Registry();
+        host.RunFrames(75);
+        const entt::entity bender = registry.view<RootMotionComponent>().front();
+        CHECK(bender != entt::null);
+        if (bender == entt::null) return;
+        // Past the step at one second: the body is a quarter of a metre up, the clip's root moved it.
+        CHECK_MSG(std::fabs(registry.get<TransformComponent>(bender).position.y - 0.25f) < 1.0e-3f,
+                  std::to_string(registry.get<TransformComponent>(bender).position.y));
+        host.RunFrames(60);
+        CHECK(std::fabs(registry.get<TransformComponent>(bender).position.y) < 1.0e-3f);
+    }
+    restProcess();
+
+    LaunchOptions record = headlessOptions(scene, 100);
+    record.recordPath = (folder / "run.replay").string();
+    const Ran recorded = headlessRun(record);
+    CHECK_MSG(recorded.code == 0, recorded.out);
+    LaunchOptions replay = headlessOptions(scene, 100);
+    replay.replayPath = (folder / "run.replay").string();
+    const Ran again = headlessRun(replay);
+    CHECK_MSG(again.code == 0 && again.out.find("result=ok") != std::string::npos, again.out);
+    // CONTROL: the same recording against a walker at another speed diverges.
+    replay.scenePath = writeBender(folder, 1.5f).string();
+    const Ran wrong = headlessRun(replay);
+    CHECK_MSG(wrong.code != 0, wrong.out);
+    fs::remove_all(folder, ec);
+}
+
 void runTests() {
     testMotionsCompose();
     testTheRootJointIsNamedOrTheFirstWithNoParent();
@@ -335,8 +903,21 @@ void runTests() {
     testTheBodyAndThePoseInPlaceAreTheClip();
     testHeightIsLeftInThePoseUnlessAsked();
     testARootThatDoesNotMoveGivesNothing();
+    testABodyWithNoControllerFollowsItsClip();
+    testTheRootGoesWhereTheClipDidUnderAnyBody();
+    testACharacterWalksItsClipAndWallsStopIt();
+    testACharacterFallsOffALedgeAndJumps();
+    testTheCrossFadeBlendsTheTwoMotions();
+    testThePictureAndTheTickPoseTheSameRoot();
+    testWhatIsLeftAlone();
+    testTheBodyMovedIsTheOneNamedOrTheParent();
+    testAKinematicBodyCarriesItsVelocityAndADynamicOneIsNotMoved();
+    testAComponentIsSavedWithItsScene();
+    testTheHashHoldsTheComponentOnlyWhereThereIsOne();
+    testARuntimeCheckpointCarriesTheFall();
+    testAHeadlessRunMovesTheBodyAndAReplayReproducesIt();
 }
 
 } // namespace
 
-TEST_MAIN("rootmotion", 1)
+TEST_MAIN("rootmotion", 440)
