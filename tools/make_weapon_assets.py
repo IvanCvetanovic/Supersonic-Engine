@@ -3,8 +3,8 @@
 
     python3 tools/make_weapon_assets.py            writes assets/textures/weapons/*.png and assets/audio/weapons/*.wav
 
-Standard library only. The files are committed; this is how to make them again (and how to change them). The .meta files beside them are the engine's
-(`SupersonicEngine --import-assets`), not this script's.
+Standard library only. The files are committed; this is how to make them again (and how to change them). No `.meta` file is shipped beside them: the engine's
+default import settings are right for these.
 """
 import math
 import os

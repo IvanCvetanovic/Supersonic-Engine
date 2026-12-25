@@ -61,3 +61,20 @@ A game with guns wants three things it can turn on from data: a tracer that show
 
 **Not built**
 Trails and ribbons; shell and debris bounce; soft particles; decals (HP4 is not built, so `SurfaceEntry::decal` is read by nothing here); a light on a sim-registry entity is not pulsed; meshes in effects-world effects are not drawn; a script verb; effects-world effects are not saved, checkpointed or replayed (a load makes a fresh world).
+
+## As built
+
+Built on `cloud/bk-effects` in the order of the steps above: b42cfcd (card), c9cb9ea (beam), 365019d (effects world), 13b4560 (light pulse and effect lights), 25a257b (glue), fbb5c56 (samples and inspector) and the closing commit.
+
+**What a game gets.** `BeamComponent` (`core/Beam.hpp`), `EffectsWorld` with `Play`, `Tracer`, `Follow`, `Lights` and `Table` (`core/EffectsWorld.hpp`), `LightPulseComponent`, `WeaponFeedbackComponent` and `WeaponEffects` (`core/WeaponEffects.hpp`), `RenderSystem::GatherEffectDraws`, the codec keys `Beam`, `LightPulse` and `WeaponFeedback`, inspector sections and Add Component entries, sample assets and `assets/scenes/WeaponEffects.scene`, and ARCHITECTURE.md 8n. No script ABI block. No shader.
+
+**Where it differs from the plan.** `ProjectileSystem::WouldMove` became public so that the glue asks the mover's own question and a shot that will never move cannot flash every tick. `EffectsWorld::Table` keeps the surface tables a shot names. The beam resolves a white texture when it has none. In a run where nothing advances effects or drains cues (headless), the effects cap and the cue queue (256 each) bound them.
+
+**Tests.** `test_weaponfx` (238 checks, floor 232): geometry, gather, codec, the effects world, the pulse and the cosmetic lights, the glue (including a headless run through the driver), and the shipped samples. `test_gpupass`: a beam equal to the quad it describes, an effects-world tracer on screen, a flash lighting a quad and gone with its effect. Each was seen to fail first against a stub or a missing file, and mutants of the code and of the sample files were seen to fail (for example the cross product's order, the pulse's ramp, the order of the lights, the flash filter, the table a shot names, the driver's two calls, a typo in a prefab key).
+
+**Looked at.** Frames of the sample scene on lavapipe (packaged mode): flashes, tracers, the beam, sparks, puffs and the floor lit by a flash and by a metal hit. The cube walls show the engine cube's own colours. Audio was not heard.
+
+**Not built.** Trails and ribbons, ground bounce of shells, soft particles, decals (the surface table names one; nothing draws it), a script verb, effects in a save, checkpoint or replay, a pulse on a light in the simulation, meshes in effects.
+
+**Not verified.** MSVC, a real GPU, the validation layers on the sample scene, audio by ear, and the editor's sections by a person: queue rows BK.HP9.01 to .05. The full gate runs at integration.
+

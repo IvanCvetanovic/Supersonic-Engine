@@ -1317,6 +1317,14 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP7: hit groups as numbers, and what the generator makes | As built: a number the game reads; generated zones are group 0 with multiplier 1, and a joint with no child (a head, a hand) gets none. Other way: named groups and a default head zone. | [HP7](2026-11-27-plan/cards/HP7.md) |
 | HP7: how long the history is, and whether it is state | As built: 64 ticks, not hashed or saved; HP19 will decide whether it needs more. | [HP7](2026-11-27-plan/cards/HP7.md) |
 | HP7: is the query on `HitboxSystem` or `PhysicsSystem`? | As built: `HitboxSystem::RaycastHitboxes`, so that physics does not depend on animation. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP9: a second registry for cosmetic effects, or a component in the simulation registry left out of the hash? | As built: A second registry (`EffectsWorld`): the state hash cannot see it. The filtered component stays possible later. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: a beam on the particle pass, or a pipeline of its own with depth softening and culling? | As built: The particle pass: no new shader or pipeline, not culled, no softening. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: how many effects at once? | As built: 256 in the effects world; the oldest is dropped and counted. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: the muzzle flash as a particle with an atlas, or a sprite animation with a billboard orientation? | As built: A textured additive particle with a 2 x 2 atlas played over its life. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: which surface table does a shot read, and is a default one shipped? | As built: The component names one (empty: the game's own); no `default.surfaces` is shipped. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: is the kit part of the engine or a game's sample? | As built: Engine-supplied and optional: components, functions and sample assets. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: do effect lights cast shadows or take a scene light's slot? | As built: Neither: they fill only the light slots the scene leaves and cast no shadow. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: a script verb for effects, muzzle and impact? | As built: None yet (no script ABI block): a later row can add one. | [HP9](2026-11-27-plan/cards/HP9.md) |
 
 ## 6. What the cloud already ran
 
@@ -3732,3 +3740,15 @@ Card: [HP7.md](2026-11-27-plan/cards/HP7.md). `tests/smoke/hitboxes.scene` is th
 | [ ] | PC and a laptop | agent | BK.HP7.02: from the repository root, `SupersonicHeadless --scene tests/smoke/hitboxes.scene --frames 600 --record hit.replay` on one, `--replay hit.replay` on the other | `Replay reproduced 600 of 600 recorded tick(s) across 11 checkpoint(s)`. The cloud's result line (GCC 13.3, x64) has `hash=5f4741e061d39586` |
 | [ ] | one laptop | person | BK.HP7.03: the editor on `tests/smoke/hitboxes.scene`: View > Debug Draw > Hit zones, then Play, Pause and Step | The three zones sit on the bar and turn with it, the sphere at the upper joint; the shot comes in from the left and bounces off the sphere; nothing is drawn with the switch off |
 | [ ] | one laptop | person | BK.HP7.04: the editor on a character with a skeleton (a game's own, or `assets/models/bender.gltf`): Add Component > Hitbox Set, Generate from Skeleton, then edit one zone's offset and size, add one on the head, Remove one; undo and redo | A capsule lies along each bone; the edits show in the drawing at once; undo takes back the generate as one step; the section warns when the Animator is not Simulated and when a joint is not in the rig |
+
+#### HP9, the weapon effects kit (branch `cloud/bk-effects`)
+
+Card: [HP9.md](2026-11-27-plan/cards/HP9.md). A beam and tracer primitive, a cosmetic effects world, muzzle flash and impacts from the surface table, sample assets and `assets/scenes/WeaponEffects.scene`.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP9.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_weaponfx`, `test_checkpoint`, `test_assetwatcher`, `test_projectiles`, `test_hitboxes`, `test_simdriver`, and `test_gpupass` where there is a device | No warning, 0 failures; `test_weaponfx` 238 checks. A check or a hash that differs from GCC's is a finding to report, not a value to move |
+| [ ] | both laptops | agent | BK.HP9.02: a build with the validation layers on, then `SupersonicEngine --hidden --frames 90 --fixed-step --scene assets/scenes/WeaponEffects.scene --screenshot shot.png` | `[Engine] Clean exit with validation active.` and no validation error |
+| [ ] | one laptop | person | BK.HP9.03: the editor on `assets/scenes/WeaponEffects.scene`, Play; Pause; Step; Stop; Play again | Three flashes as the shots leave, a tracer behind each, a red beam across; sparks on the metal wall, dust on the dirt bank and the concrete; the floor lights up with a flash and with the metal hit and goes dark again; Pause holds them still; Stop takes them all away; no flash or beam is drawn in the wrong place as the camera turns |
+| [ ] | one laptop | person | BK.HP9.04: the same with sound on | A ping at the metal hit, a thud at the dirt, a chip at the concrete, each once, from their side of the screen |
+| [ ] | one laptop | person | BK.HP9.05: the inspector on a sample shot (Weapon Feedback, Beam) and on the flash prefab (Light Pulse): change the beam's colour and width, drop another texture and prefab on the boxes, turn Impacts off, undo and redo | The drawing follows the edits, a dropped path is applied, and each edit is one undo step |
