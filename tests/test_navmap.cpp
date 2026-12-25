@@ -22,6 +22,8 @@
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -835,6 +837,24 @@ void testATurnedTerrain() {
     CHECK_MSG(grid.Blocked(0, 3), "local (-2.5, -1.5) is world x -1.5, z 2.5:" + picture(grid.CostMap()));
 }
 
+// A quarter turn made with sines and cosines is not exact, and the terrain's edge must not fall off it for a few hundred-millionths.
+void testATerrainTurnedWithSinesKeepsItsEdge() {
+    const Heightfield flat = makeField(9, 9, [](uint32_t, uint32_t) { return 0.0f; });
+    const NavBounds bounds = alignedBounds(9, 9);
+    for (const float degrees : { 90.0f, 180.0f, 270.0f }) {
+        const glm::mat4 turned = glm::rotate(glm::mat4(1.0f), glm::radians(degrees), glm::vec3(0.0f, 1.0f, 0.0f));
+        NavBounds where = bounds;
+        // The turned footprint: local x runs -4.5 to 3.5, so after a quarter turn z runs -3.5 to 4.5, and so on.
+        const glm::vec3 a(turned * glm::vec4(-4.5f, 0.0f, -4.5f, 1.0f));
+        const glm::vec3 b(turned * glm::vec4(3.5f, 0.0f, 3.5f, 1.0f));
+        where.origin = glm::vec3(std::floor(std::min(a.x, b.x) * 2.0f + 0.5f) / 2.0f, 0.0f,
+                                 std::floor(std::min(a.z, b.z) * 2.0f + 0.5f) / 2.0f);
+        NavGrid grid = openGrid(8, 8);
+        CHECK_MSG(NavSystem::StampHeightfield(where, flat, turned, grid, waterAt(1)) == 64,
+                  std::to_string(static_cast<int>(degrees)) + " degrees:" + picture(grid.CostMap()));
+    }
+}
+
 void testATiltedTerrainIsRefused() {
     const Heightfield flat = makeField(5, 5, [](uint32_t, uint32_t) { return 0.0f; });
     const float c = std::cos(0.17f);
@@ -1065,6 +1085,7 @@ void runTests() {
     testHeightsAreWholeMillimetres();
     testATerrainThatIsMovedAndScaled();
     testATurnedTerrain();
+    testATerrainTurnedWithSinesKeepsItsEdge();
     testATiltedTerrainIsRefused();
     testCellsOffTheTerrainAreLeftAlone();
     testEnoughSamplesAreTakenNotToStepOverTheGround();
