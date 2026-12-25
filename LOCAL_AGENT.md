@@ -65,6 +65,8 @@ pushed: all of their commits are on this one.
 
 - A failing check is a finding. Report it. Never weaken, skip or delete a test, widen a tolerance, or re-record a hash,
   picture or baseline to make it pass.
+- Do not run the tests of two build trees at the same time unless each has its own temporary folder (`TMPDIR`; on
+  Windows `TMP`): suites use fixed folder names there, and one run deletes the other's files.
 - Do not push to `claude/beautiful-cray-qs85oy`: the cloud session owns it. Put fixes on `local-fixes/<topic>` branches
   and reports on the `local-verification-*` branches the rows name, push them, and tell the owner. The cloud session
   merges the fixes. The one exception is landing a shader batch by its handoff (the steps marked LAND and BEFORE PUSHING):
