@@ -34,6 +34,18 @@ glm::mat4 frameOf(const Skeleton& skeleton, const std::vector<JointPose>& pose, 
     return ModelOf(skeleton, pose, own.parent) * own.preTransform;
 }
 
+// True when a joint's frame can be inverted: none of its axes is scaled to nothing. A rig, or a joint above a limb, scaled flat has
+// none, and inverting it would write NaN into the pose.
+bool turnable(const glm::mat3& frame) {
+    const float size = glm::length(frame[0]) * glm::length(frame[1]) * glm::length(frame[2]);
+    const float volume = std::fabs(glm::determinant(frame));
+    return std::isfinite(size) && volume > 1.0e-30f && volume > 1.0e-6f * size;
+}
+
+bool turnable(const Skeleton& skeleton, const std::vector<JointPose>& pose, int joint) {
+    return turnable(glm::mat3(frameOf(skeleton, pose, joint)));
+}
+
 // Turns `joint` by the model-space rotation `turn` about its own place, which leaves the place where it was. F^-1 turn F is a rotation
 // when F is a rotation with one scale, mirrored or not, so a mirrored armature is exact.
 void turnJoint(const Skeleton& skeleton, std::vector<JointPose>& pose, int joint, const glm::quat& turn) {
@@ -69,6 +81,7 @@ bool turnTowards(const Skeleton& skeleton, std::vector<JointPose>& pose, int joi
     const float have = glm::length(looks);
     const float want = glm::length(wanted);
     if (!(have > 1.0e-6f) || !(want > 1.0e-6f) || !std::isfinite(have) || !std::isfinite(want)) return false;
+    if (!turnable(skeleton, pose, joint)) return false;
     turnJoint(skeleton, pose, joint,
               turnBetween(looks / have, wanted / want, std::min(weight, 1.0f), glm::radians(maxAngleDegrees)));
     return true;
@@ -220,6 +233,7 @@ void Apply(entt::registry& registry, entt::entity entity, const Skeleton& skelet
 void MoveJoint(const Skeleton& skeleton, std::vector<JointPose>& pose, int joint, const glm::vec3& offset) {
     if (!known(skeleton, pose, joint) || !finite(offset)) return;
     const glm::mat3 frame(frameOf(skeleton, pose, joint));
+    if (!turnable(frame)) return;
     pose[static_cast<std::size_t>(joint)].translation += glm::inverse(frame) * offset;
 }
 
@@ -241,6 +255,8 @@ bool SolveTwoBone(const Skeleton& skeleton, std::vector<JointPose>& pose, int en
     if (!known(skeleton, pose, middle)) return false;
     const int upper = skeleton.joints[static_cast<std::size_t>(middle)].parent;
     if (!known(skeleton, pose, upper)) return false;
+    // A turn changes no scale, so what can be turned now can be at every step below.
+    if (!turnable(skeleton, pose, upper) || !turnable(skeleton, pose, middle) || !turnable(skeleton, pose, end)) return false;
 
     const glm::vec3 a = placeOf(skeleton, pose, upper);
     const glm::vec3 b = placeOf(skeleton, pose, middle);

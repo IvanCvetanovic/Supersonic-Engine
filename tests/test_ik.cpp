@@ -309,6 +309,32 @@ void testWhatIsNotALimbOrNotANumberIsLeftAlone() {
     CHECK(samePose(pose, start));
 }
 
+// An armature, or a joint above a limb, with an axis scaled to nothing has no frame to turn in: every solver says so and writes
+// nothing, where inverting it would write NaN rotations over the whole limb.
+void testAFrameScaledToNothingIsLeftAlone() {
+    for (const glm::vec3& scale : {glm::vec3(1.0f, 1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 1.0f), glm::vec3(1.0e-30f)}) {
+        for (const bool onAJoint : {false, true}) {
+            const Skeleton skeleton = arm(onAJoint ? glm::mat4(1.0f) : glm::scale(glm::mat4(1.0f), scale));
+            std::vector<JointPose> start = rest(skeleton);
+            if (onAJoint) start[0].scale = scale;
+            std::vector<JointPose> pose = start;
+            const glm::vec3 target(0.6f, 1.1f, 0.5f);
+            CHECK(!ik::SolveTwoBone(skeleton, pose, kHand, target, glm::vec3(0.0f), 1.0f));
+            CHECK(!ik::SolveTwoBone(skeleton, pose, kHand, target, glm::vec3(0.0f, 0.0f, 1.0f), 0.5f));
+            CHECK(!ik::SolveLookAt(skeleton, pose, kElbow, glm::vec3(0.0f, 0.0f, 1.0f), target, 1.0f, 180.0f));
+            CHECK(!ik::SolveAim(skeleton, pose, kElbow, kHand, target, 1.0f, 180.0f));
+            ik::MoveJoint(skeleton, pose, kElbow, glm::vec3(0.0f, -0.1f, 0.0f));
+            CHECK_MSG(samePose(pose, start), std::to_string(scale.x) + " " + std::to_string(scale.z) + (onAJoint ? " joint" : " armature"));
+        }
+    }
+    // CONTROL: a small armature that is not flat is solved.
+    const Skeleton skeleton = arm(glm::scale(glm::mat4(1.0f), glm::vec3(0.001f)));
+    std::vector<JointPose> pose = rest(skeleton);
+    CHECK(ik::SolveTwoBone(skeleton, pose, kHand, at(skeleton, pose, kShoulder) + glm::vec3(0.0005f, -0.0012f, 0.0006f), glm::vec3(0.0f),
+                           1.0f));
+    CHECK(finite(pose));
+}
+
 float angleBetween(const glm::vec3& a, const glm::vec3& b) {
     return std::acos(glm::clamp(glm::dot(glm::normalize(a), glm::normalize(b)), -1.0f, 1.0f));
 }
@@ -888,6 +914,7 @@ void runTests() {
     testThePoleSaysWhereTheElbowGoes();
     testWeightBlendsAndZeroLeavesThePose();
     testWhatIsNotALimbOrNotANumberIsLeftAlone();
+    testAFrameScaledToNothingIsLeftAlone();
     testLookAtTurnsAJointToTheTarget();
     testTheClampAndTheWeightHoldTheTurnBack();
     testAimPointsTheLineToTheTip();

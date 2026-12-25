@@ -913,6 +913,32 @@ void testTheTurnIsTheSameWhateverWayTheRotationIsWritten() {
     CHECK_MSG(worst < 1.0e-3f, std::to_string(worst));
 }
 
+// An entity or an armature scaled to nothing on an axis has no frame to read the motion in: nothing is moved and no number is NaN.
+void testAZeroScaleMovesNothingAndWritesNoNaN() {
+    {
+        World world;
+        const entt::entity entity = actor(world, glm::vec3(1.0f, 0.0f, 2.0f), "Walk");
+        world.registry.get<TransformComponent>(entity).scale = glm::vec3(1.0f, 1.0f, 0.0f);
+        world.run(10);
+        CHECK_MSG(world.position(entity) == glm::vec3(1.0f, 0.0f, 2.0f), std::to_string(world.position(entity).z));
+        CHECK(world.motion(entity).motion == glm::vec3(0.0f));
+        CHECK_EQ(world.motion(entity).turned, 0.0f);
+    }
+    Skeleton skeleton = walker();
+    skeleton.joints[0].preTransform = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 1.0f, 0.0f));
+    const AnimationClip clip = walkClip();
+    const rm::Track track = rm::Bake(skeleton, clip, 0, false, true);
+    std::vector<JointPose> pose;
+    AnimationSystem::SamplePoseDet(skeleton, clip, 0.5f, pose);
+    rm::Motion motion;
+    motion.offset = glm::vec3(0.0f, 0.0f, 1.0f);
+    rm::Strip(skeleton, track, motion, pose);
+    for (const JointPose& joint : pose) {
+        CHECK(std::isfinite(joint.translation.x) && std::isfinite(joint.translation.y) && std::isfinite(joint.translation.z));
+        CHECK(std::isfinite(joint.rotation.x) && std::isfinite(joint.rotation.w));
+    }
+}
+
 // ---- persistence, the hash and a headless run -------------------------------------------------------------------------------------
 
 namespace fs = std::filesystem;
@@ -1195,6 +1221,7 @@ void runTests() {
     testACharacterRootMotionDoesNotDriveIsTheGames();
     testAParentedKinematicBodyIsMovedByItsMotionAlone();
     testTheTurnIsTheSameWhateverWayTheRotationIsWritten();
+    testAZeroScaleMovesNothingAndWritesNoNaN();
     testAComponentIsSavedWithItsScene();
     testTheHashHoldsTheComponentOnlyWhereThereIsOne();
     testARuntimeCheckpointCarriesTheFall();

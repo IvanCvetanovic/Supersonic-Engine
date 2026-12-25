@@ -26,6 +26,12 @@
 #include <utility>
 
 namespace Supersonic {
+namespace {
+
+bool finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+} // namespace
+
 namespace RootMotion {
 
 namespace {
@@ -195,6 +201,10 @@ void Strip(const Skeleton& skeleton, const Track& track, const Motion& motion, s
     glm::mat4 turned = glm::mat4_cast(DetMath::angleAxis(back.yaw, glm::vec3(0.0f, 1.0f, 0.0f)));
     turned[3] = glm::vec4(back.offset, 1.0f);
     const glm::mat4 change = glm::inverse(parent) * turned * parent;
+    // An armature scaled to nothing has no inverse: the pose is left as it was rather than filled with NaN.
+    for (int c = 0; c < 4; ++c) {
+        if (!finite(glm::vec3(change[c]))) return;
+    }
 
     JointPose& root = pose[track.joint];
     root.translation = glm::vec3(change * glm::vec4(root.translation, 1.0f));
@@ -377,7 +387,9 @@ bool moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& 
     // frame old, or not there yet, and PhysicsSystem::MoveKinematic reads that one.
     const auto inParent = [&registry, hierarchy, parented](const glm::vec3& world) {
         if (!parented) return world;
-        return glm::inverse(glm::mat3(TransformSystem::CurrentWorldMatrix(registry, hierarchy->parent))) * world;
+        const glm::mat3 parent(TransformSystem::CurrentWorldMatrix(registry, hierarchy->parent));
+        const glm::vec3 local = glm::inverse(parent) * world;
+        return finite(local) ? local : glm::vec3(0.0f);   // a parent scaled to nothing has no frame
     };
     bool written = false;
     if (auto* rigid = registry.try_get<RigidBodyComponent>(body)) {
@@ -441,7 +453,9 @@ void RootMotionSystem::Tick(entt::registry& registry, float tickSeconds) {
 
         glm::vec3 delta(0.0f);
         float turn = 0.0f;
-        if (motion.yaw != 0.0f || motion.offset != glm::vec3(0.0f)) {
+        // A model scaled to nothing on an axis has no frame to read the motion in: nothing is moved.
+        const bool moving = motion.yaw != 0.0f || motion.offset != glm::vec3(0.0f);
+        if (moving && std::fabs(glm::determinant(glm::mat3(TransformSystem::CurrentWorldMatrix(registry, entity)))) > 1.0e-12f) {
             // The motion is one of the model's space; the body goes to where it is once the model has made it.
             const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
             const glm::vec3 at = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, body)[3]);

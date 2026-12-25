@@ -5780,6 +5780,7 @@ Two opt-in things, on two sides of the tick.
 
 | | |
 |---|---|
+| Scaled to nothing | A rig, a joint above a limb or a model with an axis scaled to zero has no frame to work in: the solvers answer false and write nothing, and root motion moves nothing |
 | `IK` | Up to 8 chains in order: `Two Bone` (the end joint reaches an entity or a world point, the bend towards `Pole` or kept), `Look At` (one joint's `Axis` turns to the point, at most `MaxAngle`), `Aim` (a joint turns so that the line to `Tip` points at it). Each has a weight |
 | `FootIK` | Feet first, then the chains. A ray goes down from each foot's place over the clip's floor (`Ground`), up to `MaxStep` above and `MaxDrop` below; the first surface under 60 degrees from level that is not part of the character gives the foot's height; the hips go down by the lowest; each leg is solved and keeps the foot's orientation. The world ground plane is not a collider, so a ray does not meet it |
 | Sockets | Follow the drawn pose |
