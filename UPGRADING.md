@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Where a skeleton's hit zones are, and a ray against them: `HitboxSystem` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new functions)
+Changed:    `HitboxSystem::Gather` and `Shapes` place a `HitboxSetComponent`'s zones at the joints of a simulated animator as of its last tick (nothing for a frame-clocked one, a switched-off entity or a joint the rig lacks), and `RaycastHitboxes` / `RaycastHitboxesAll` answer a ray with the zone's entity, index, group, damage multiplier, point, normal, distance and surface, exactly against spheres, capsules and boxes. Ties go by distance, then the entity's stable id, then the zone's index. Of a `QueryFilter` the zones read `layerMask`, `ignore` (with everything under it) and `hitFromInside`.
+Affects:    No game: nothing calls them unless asked.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_hitboxes`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### A list of hit zones bound to joints: `HitboxSetComponent` (HP7)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new header) and Data (a new optional scene object); no existing value changes
 Changed:    New `core/HitboxSystem.hpp` with `Hitbox` and `HitboxSetComponent`: spheres, capsules and boxes bound by name to joints of an entity's rig, with a hit group, a damage multiplier and a layer. A scene or prefab may carry a `"HitboxSet"` object (at most 256 zones). A Runtime checkpoint keeps the component with the scene. Nothing is hashed. What reads the zones is in the HP7 entries above.

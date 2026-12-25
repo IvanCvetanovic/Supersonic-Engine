@@ -1,0 +1,224 @@
+#include "core/HitboxSystem.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
+#include "core/ColliderGeometry.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/RayGeometry.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/TransformSystem.hpp"
+
+namespace Supersonic {
+
+namespace {
+
+// Below this a column of a world matrix is no direction (ColliderGeometry's own threshold).
+constexpr float kCollapsed = 1.0e-6f;
+
+bool finite(float value) { return std::isfinite(value); }
+bool finite3(const glm::vec3& v) { return finite(v.x) && finite(v.y) && finite(v.z); }
+bool positive(float value) { return finite(value) && value > 0.0f; }
+
+// The sizes a zone's shape reads must be there.
+bool sized(const Hitbox& box) {
+    switch (box.shape) {
+    case HitboxShape::Sphere: return positive(box.radius);
+    case HitboxShape::Capsule: return positive(box.radius) && finite(box.height);
+    case HitboxShape::Box: return positive(box.halfExtent.x) && positive(box.halfExtent.y) && positive(box.halfExtent.z);
+    }
+    return false;
+}
+
+// Places `box` in the frame `frame` (entity, joint and offset composed). False for a frame that is no frame.
+bool place(const Hitbox& box, const glm::mat4& frame, HitShape& shape) {
+    const glm::vec3 centre(frame[3]);
+    float length[3];
+    for (int axis = 0; axis < 3; ++axis) {
+        length[axis] = glm::length(glm::vec3(frame[axis]));
+        if (!(finite(length[axis]) && length[axis] > kCollapsed)) return false;
+    }
+    if (!finite3(centre)) return false;
+    shape.shape = box.shape;
+    shape.centre = centre;
+    switch (box.shape) {
+    case HitboxShape::Sphere: {
+        SphereColliderComponent sphere;
+        sphere.radius = box.radius;
+        const ColliderGeometry::SpherePlacement placed = ColliderGeometry::PlaceSphere(frame, sphere);
+        shape.endA = shape.endB = placed.centre;
+        shape.radius = placed.radius;
+        break;
+    }
+    case HitboxShape::Capsule: {
+        CapsuleColliderComponent capsule;
+        capsule.radius = box.radius;
+        capsule.height = box.height;
+        const ColliderGeometry::CapsulePlacement placed = ColliderGeometry::PlaceCapsule(frame, capsule);
+        shape.endA = placed.a;
+        shape.endB = placed.b;
+        shape.radius = placed.radius;
+        break;
+    }
+    case HitboxShape::Box: {
+        // The ray test wants axes at right angles: the columns, made so in order (a scale that skews them errs as a box collider does).
+        const glm::vec3 x = glm::vec3(frame[0]) / length[0];
+        glm::vec3 y = glm::vec3(frame[1]) - x * glm::dot(glm::vec3(frame[1]), x);
+        const float yLength = glm::length(y);
+        if (!(finite(yLength) && yLength > kCollapsed)) return false;
+        y /= yLength;
+        shape.axes = glm::mat3(x, y, glm::cross(x, y));
+        shape.halfExtent = glm::vec3(box.halfExtent.x * length[0], box.halfExtent.y * length[1], box.halfExtent.z * length[2]);
+        break;
+    }
+    }
+    return true;
+}
+
+// The ray against one zone. `direction` is unit.
+RayGeometry::Hit rayAgainst(const HitShape& shape, const glm::vec3& origin, const glm::vec3& direction, float maxDistance) {
+    if (shape.shape == HitboxShape::Box) return RayGeometry::RayObb(origin, direction, maxDistance, shape.centre, shape.axes, shape.halfExtent);
+    return RayGeometry::RayCapsule(origin, direction, maxDistance, shape.endA, shape.endB, shape.radius);
+}
+
+bool unitDirection(const glm::vec3& direction, glm::vec3& unit) {
+    const float length = glm::length(direction);
+    if (!positive(length)) return false;
+    unit = direction / length;
+    return true;
+}
+
+bool seen(const HitShape& shape, const QueryFilter& filter) {
+    return (filter.layerMask & shape.layer) != 0u && (filter.ignore == entt::null || shape.entity != filter.ignore);
+}
+
+HitboxHit hitOf(const HitShape& shape, const RayGeometry::Hit& hit, const glm::vec3& origin, const glm::vec3& unit) {
+    HitboxHit out;
+    out.hit = true;
+    out.entity = shape.entity;
+    out.hitbox = shape.index;
+    out.group = shape.group;
+    out.damage = shape.damage;
+    out.distance = hit.t;
+    out.point = origin + unit * hit.t;
+    out.normal = hit.normal;
+    out.startsInside = hit.startsInside;
+    return out;
+}
+
+// The zones a query with this filter may meet: all of them, less those under the ignored entity.
+std::vector<HitShape> zonesFor(entt::registry& registry, const QueryFilter& filter) {
+    std::vector<HitShape> shapes;
+    HitboxSystem::Gather(registry, shapes);
+    if (filter.ignore != entt::null) {
+        shapes.erase(std::remove_if(shapes.begin(), shapes.end(),
+                                    [&](const HitShape& shape) { return TransformSystem::IsDescendantOf(registry, shape.entity, filter.ignore); }),
+                     shapes.end());
+    }
+    return shapes;
+}
+
+} // namespace
+
+std::size_t HitboxSystem::Shapes(entt::registry& registry, entt::entity entity, std::vector<HitShape>& out) {
+    if (!registry.valid(entity)) return 0;
+    const auto* set = registry.try_get<HitboxSetComponent>(entity);
+    const auto* mesh = registry.try_get<MeshComponent>(entity);
+    if (set == nullptr || set->hitboxes.empty() || mesh == nullptr || !Activation::IsActive(registry, entity)) return 0;
+    AnimationLibrary* const* slot = registry.ctx().find<AnimationLibrary*>();
+    AnimationLibrary* library = slot != nullptr ? *slot : nullptr;
+    if (library == nullptr) return 0;
+    const Skeleton* skeleton = library->GetSkeleton(library->Acquire(mesh->filePath));
+    if (skeleton == nullptr || skeleton->empty()) return 0;
+
+    // The zones that have a joint and a size, and the joints they ask for. One call poses them all: the joints no zone names are not sampled.
+    std::vector<std::uint32_t> index;
+    std::vector<std::uint32_t> joints;
+    for (std::size_t i = 0; i < set->hitboxes.size() && i < kMaxHitboxes; ++i) {
+        const Hitbox& box = set->hitboxes[i];
+        const int joint = SocketSystem::FindJoint(*skeleton, box.joint);
+        if (joint < 0 || !sized(box)) continue;
+        index.push_back(static_cast<std::uint32_t>(i));
+        joints.push_back(static_cast<std::uint32_t>(joint));
+    }
+    if (joints.empty()) return 0;
+    std::vector<glm::mat4> models(joints.size());
+    if (SimAnimationSystem::JointModelMatrices(registry, entity, joints.data(), joints.size(), models.data()) != joints.size()) return 0;
+
+    const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+    const std::uint64_t id = static_cast<std::uint64_t>(EntityIds::Of(registry, entity));
+    std::size_t made = 0;
+    for (std::size_t i = 0; i < index.size(); ++i) {
+        const Hitbox& box = set->hitboxes[index[i]];
+        TransformComponent local;
+        local.position = box.offset;
+        local.rotation = box.rotation;
+        HitShape shape;
+        if (!place(box, world * models[i] * local.getModelMatrix(), shape)) continue;
+        shape.entity = entity;
+        shape.id = id;
+        shape.index = index[i];
+        shape.group = box.group;
+        shape.damage = box.damage;
+        shape.layer = box.layer;
+        out.push_back(shape);
+        ++made;
+    }
+    return made;
+}
+
+void HitboxSystem::Gather(entt::registry& registry, std::vector<HitShape>& out) {
+    const auto view = registry.view<const HitboxSetComponent>();
+    std::vector<entt::entity> entities(view.begin(), view.end());
+    std::sort(entities.begin(), entities.end(), [&](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+    for (const entt::entity entity : entities) Shapes(registry, entity, out);
+}
+
+HitboxHit HitboxSystem::Cast(const std::vector<HitShape>& shapes, const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+                             const QueryFilter& filter) {
+    HitboxHit best;
+    glm::vec3 unit;
+    if (!unitDirection(direction, unit)) return best;
+    for (const HitShape& shape : shapes) {
+        if (!seen(shape, filter)) continue;
+        const RayGeometry::Hit hit = rayAgainst(shape, origin, unit, maxDistance);
+        if (!hit.hit || (hit.startsInside && !filter.hitFromInside)) continue;
+        if (!best.hit || hit.t < best.distance) best = hitOf(shape, hit, origin, unit);
+    }
+    return best;
+}
+
+void HitboxSystem::CastAll(const std::vector<HitShape>& shapes, const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+                           const QueryFilter& filter, std::vector<HitboxHit>& out) {
+    glm::vec3 unit;
+    if (!unitDirection(direction, unit)) return;
+    const std::size_t from = out.size();
+    for (const HitShape& shape : shapes) {
+        if (!seen(shape, filter)) continue;
+        const RayGeometry::Hit hit = rayAgainst(shape, origin, unit, maxDistance);
+        if (!hit.hit || (hit.startsInside && !filter.hitFromInside)) continue;
+        out.push_back(hitOf(shape, hit, origin, unit));
+    }
+    std::stable_sort(out.begin() + static_cast<std::ptrdiff_t>(from), out.end(),
+                     [](const HitboxHit& a, const HitboxHit& b) { return a.distance < b.distance; });
+}
+
+HitboxHit HitboxSystem::RaycastHitboxes(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+                                        const QueryFilter& filter) {
+    HitboxHit hit = Cast(zonesFor(registry, filter), origin, direction, maxDistance, filter);
+    if (hit.hit) hit.surface = PhysicsSystem::SurfaceOf(registry, hit.entity);
+    return hit;
+}
+
+void HitboxSystem::RaycastHitboxesAll(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+                                      const QueryFilter& filter, std::vector<HitboxHit>& out) {
+    const std::size_t from = out.size();
+    CastAll(zonesFor(registry, filter), origin, direction, maxDistance, filter, out);
+    for (std::size_t i = from; i < out.size(); ++i) out[i].surface = PhysicsSystem::SurfaceOf(registry, out[i].entity);
+}
+
+} // namespace Supersonic

@@ -5,14 +5,24 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/Skeleton.hpp"
+#include "core/TransformSystem.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -42,6 +52,114 @@ entt::entity byName(entt::registry& registry, const std::string& name) {
     }
     return entt::null;
 }
+
+// ---- a rig with known joint positions --------------------------------------------------------------------------------------------------
+
+// A chain up +Y, one unit between joints: j0 at the origin of the mesh, j1 at (0,1,0), j2 at (0,2,0). The clip "Turn" rotates j0, and so the
+// whole chain, about +Z: from none at time 0 to 90 degrees at time 1, by a normalised lerp of the two keys.
+const std::string kRig = "rig:chain";
+
+Skeleton chain() {
+    Skeleton skeleton;
+    skeleton.joints.resize(3);
+    for (std::size_t i = 0; i < 3; ++i) {
+        Joint& joint = skeleton.joints[i];
+        joint.name = "j" + std::to_string(i);
+        joint.parent = static_cast<int>(i) - 1;
+        joint.restTranslation = glm::vec3(0.0f, i == 0 ? 0.0f : 1.0f, 0.0f);
+        joint.inverseBind = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -static_cast<float>(i), 0.0f));
+    }
+    return skeleton;
+}
+
+AnimationClip turnClip() {
+    const glm::quat none(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::quat quarter = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    AnimChannel channel;
+    channel.joint = 0;
+    channel.path = AnimPath::Rotation;
+    channel.interpolation = AnimInterpolation::Linear;
+    channel.times = {0.0f, 1.0f};
+    channel.values = {glm::vec4(none.x, none.y, none.z, none.w), glm::vec4(quarter.x, quarter.y, quarter.z, quarter.w)};
+    AnimationClip clip;
+    clip.name = "Turn";
+    clip.duration = 1.0f;
+    clip.channels = {channel};
+    return clip;
+}
+
+// The angle of the chain at clip time `t`, degrees: the normalised lerp between none and 90 degrees (not slerp's t * 90).
+double angleAt(double t) {
+    const double half = 45.0 * 3.14159265358979323846 / 180.0;
+    return 2.0 * std::atan2(t * std::sin(half), (1.0 - t) + t * std::cos(half)) * 180.0 / 3.14159265358979323846;
+}
+
+// A point of the rest pose (mesh space) turned about +Z by the chain's angle at `t`.
+glm::vec3 turned(const glm::vec3& rest, double t) {
+    const double a = angleAt(t) * 3.14159265358979323846 / 180.0;
+    const float c = static_cast<float>(std::cos(a));
+    const float s = static_cast<float>(std::sin(a));
+    return glm::vec3(c * rest.x - s * rest.y, s * rest.x + c * rest.y, rest.z);
+}
+
+bool near3(const glm::vec3& a, const glm::vec3& b, float tolerance = 1e-4f) { return glm::length(a - b) <= tolerance; }
+
+std::string text3(const glm::vec3& v) { return "(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ", " + std::to_string(v.z) + ")"; }
+
+Hitbox sphereOn(const std::string& joint, const glm::vec3& offset, float radius, std::uint32_t group = 0) {
+    Hitbox box;
+    box.joint = joint;
+    box.shape = HitboxShape::Sphere;
+    box.offset = offset;
+    box.radius = radius;
+    box.group = group;
+    return box;
+}
+
+// The three zones of the chain: a head sphere over j2, a capsule along j1's bone and a box round j0.
+std::vector<Hitbox> chainZones() {
+    Hitbox head = sphereOn("j2", glm::vec3(0.0f, 0.5f, 0.0f), 0.2f, 1);
+    head.damage = 4.0f;
+    Hitbox arm;
+    arm.joint = "j1";
+    arm.shape = HitboxShape::Capsule;
+    arm.offset = glm::vec3(0.0f, 0.5f, 0.0f);
+    arm.height = 1.0f;
+    arm.radius = 0.1f;
+    arm.group = 2;
+    Hitbox hip;
+    hip.joint = "j0";
+    hip.shape = HitboxShape::Box;
+    hip.halfExtent = glm::vec3(0.3f, 0.2f, 0.1f);
+    hip.group = 3;
+    return {head, arm, hip};
+}
+
+struct Rig {
+    std::shared_ptr<AnimationLibrary> library = std::make_shared<AnimationLibrary>();
+    entt::registry registry;
+    Rig() {
+        EntityIds::Attach(registry);
+        library->Insert(kRig, chain(), {turnClip()});
+        registry.ctx().insert_or_assign<AnimationLibrary*>(library.get());
+    }
+
+    entt::entity walker(const std::string& name, const glm::vec3& position, std::vector<Hitbox> zones, bool simulated = true) {
+        const entt::entity entity = makeNamed(registry, name.c_str(), position);
+        registry.emplace<MeshComponent>(entity).filePath = kRig;
+        auto& animator = registry.emplace<AnimatorComponent>(entity);
+        animator.clipName = "Turn";
+        animator.simulated = simulated;
+        registry.emplace<HitboxSetComponent>(entity).hitboxes = std::move(zones);
+        return entity;
+    }
+
+    std::vector<HitShape> shapes() {
+        std::vector<HitShape> out;
+        HitboxSystem::Gather(registry, out);
+        return out;
+    }
+};
 
 // ---- the codec ----------------------------------------------------------------------------------------------------------------------
 
@@ -134,11 +252,229 @@ void testAHandWrittenSetReadsWithDefaultsAndBounds() {
     CHECK_MSG(set->hitboxes[1].layer == 0xFFFFFFFFu, "a layer is bits, as a collider's: -1 is all of them");
 }
 
+
+// ---- where the zones are ---------------------------------------------------------------------------------------------------------------
+
+void testTheZonesSitOnTheJoints() {
+    Rig rig;
+    const glm::vec3 at(10.0f, 0.0f, 0.0f);
+    const entt::entity hero = rig.walker("Hero", at, chainZones());
+
+    for (const float time : {0.0f, 0.5f, 1.0f}) {
+        rig.registry.get<AnimatorComponent>(hero).time = time;
+        const std::vector<HitShape> shapes = rig.shapes();
+        CHECK_EQ(shapes.size(), std::size_t{3});
+        if (shapes.size() != 3) return;
+        const std::string when = " at t=" + std::to_string(time);
+        const HitShape& head = shapes[0];
+        CHECK_MSG(head.entity == hero && head.index == 0 && head.group == 1 && bits(head.damage) == bits(4.0f) && head.shape == HitboxShape::Sphere, "the head's numbers" + when);
+        const glm::vec3 headAt = turned(glm::vec3(0.0f, 2.5f, 0.0f), time) + at;
+        CHECK_MSG(near3(head.centre, headAt), "head " + text3(head.centre) + " expected " + text3(headAt) + when);
+        CHECK(std::abs(head.radius - 0.2f) < 1e-5f);
+        const HitShape& arm = shapes[1];
+        CHECK_MSG(near3(arm.endA, turned(glm::vec3(0.0f, 1.1f, 0.0f), time) + at), "arm's lower end " + text3(arm.endA) + when);
+        CHECK_MSG(near3(arm.endB, turned(glm::vec3(0.0f, 1.9f, 0.0f), time) + at), "arm's upper end " + text3(arm.endB) + when);
+        CHECK(std::abs(arm.radius - 0.1f) < 1e-5f);
+        const HitShape& hip = shapes[2];
+        CHECK_MSG(near3(hip.centre, at), "hip " + text3(hip.centre) + when);
+        CHECK_MSG(near3(hip.axes[0], turned(glm::vec3(1.0f, 0.0f, 0.0f), time)) && near3(hip.axes[1], turned(glm::vec3(0.0f, 1.0f, 0.0f), time)),
+                  "the box turns with the joint: x " + text3(hip.axes[0]) + when);
+        CHECK(near3(hip.halfExtent, glm::vec3(0.3f, 0.2f, 0.1f)));
+    }
+
+    // The ray that hits the head at rest misses it once the chain has turned: the zones move, and only the zones.
+    const glm::vec3 origin = at + glm::vec3(0.0f, 2.5f, -5.0f);
+    rig.registry.get<AnimatorComponent>(hero).time = 0.0f;
+    const HitboxHit rest = HitboxSystem::RaycastHitboxes(rig.registry, origin, glm::vec3(0.0f, 0.0f, 1.0f));
+    CHECK_MSG(rest.hit && rest.hitbox == 0 && std::abs(rest.distance - 4.8f) < 1e-4f, "the head at rest");
+    rig.registry.get<AnimatorComponent>(hero).time = 0.5f;
+    CHECK_MSG(!HitboxSystem::RaycastHitboxes(rig.registry, origin, glm::vec3(0.0f, 0.0f, 1.0f)).hit, "and nothing there once it has turned");
+
+    // Ticked, the zones follow the animator's clock.
+    rig.registry.get<AnimatorComponent>(hero).time = 0.0f;
+    for (int tick = 1; tick <= 4; ++tick) {
+        SimAnimationSystem::Tick(rig.registry, 0.125f);
+        const float now = rig.registry.get<AnimatorComponent>(hero).time;
+        const std::vector<HitShape> shapes = rig.shapes();
+        CHECK_MSG(shapes.size() == 3 && near3(shapes[0].centre, turned(glm::vec3(0.0f, 2.5f, 0.0f), now) + at), "tick " + std::to_string(tick) + " at " + std::to_string(now));
+    }
+    CHECK_MSG(std::abs(rig.registry.get<AnimatorComponent>(hero).time - 0.5f) < 1e-4f, "four ticks of an eighth of a second");
+}
+
+void testTheEntityTransformCarriesTheZones() {
+    Rig rig;
+    const entt::entity hero = rig.walker("Hero", glm::vec3(1.0f, 2.0f, 3.0f),
+                                         {sphereOn("j2", glm::vec3(0.0f, 0.5f, 0.0f), 0.2f), sphereOn("j0", glm::vec3(0.5f, 0.0f, 0.0f), 0.2f), chainZones()[1]});
+    auto& transform = rig.registry.get<TransformComponent>(hero);
+    transform.rotation = glm::vec3(0.0f, glm::radians(90.0f), 0.0f);
+    transform.scale = glm::vec3(2.0f);
+    std::vector<HitShape> shapes = rig.shapes();
+    CHECK_EQ(shapes.size(), std::size_t{3});
+    if (shapes.size() != 3) return;
+    CHECK_MSG(near3(shapes[0].centre, glm::vec3(1.0f, 7.0f, 3.0f)) && std::abs(shapes[0].radius - 0.4f) < 1e-5f, "scaled and moved: " + text3(shapes[0].centre));
+    CHECK_MSG(near3(shapes[1].centre, glm::vec3(1.0f, 2.0f, 2.0f)), "a quarter turn about Y carries +X to -Z: " + text3(shapes[1].centre));
+
+    // A capsule takes the radius from the wider of X and Z and the height from Y, as a capsule collider does.
+    transform.rotation = glm::vec3(0.0f);
+    transform.scale = glm::vec3(2.0f, 3.0f, 1.5f);
+    shapes = rig.shapes();
+    if (shapes.size() != 3) return;
+    // The arm's middle is (0, 1.5, 0) in the mesh, (0, 4.5, 0) scaled; half height 0.5*1*3 = 1.5, radius 0.2, so the segment is 1.3 either side.
+    CHECK_MSG(near3(shapes[2].endA, glm::vec3(1.0f, 2.0f + 3.2f, 3.0f)) && near3(shapes[2].endB, glm::vec3(1.0f, 2.0f + 5.8f, 3.0f)) && std::abs(shapes[2].radius - 0.2f) < 1e-5f,
+              text3(shapes[2].endA) + " " + text3(shapes[2].endB) + " r " + std::to_string(shapes[2].radius));
+}
+
+void testNoZonesWhereThereIsNoPose() {
+    Rig rig;
+    std::vector<Hitbox> zones = chainZones();
+    zones.push_back(sphereOn("Nobody", glm::vec3(0.0f), 0.2f));          // a joint the rig lacks
+    zones.push_back(sphereOn("j1", glm::vec3(0.0f), 0.0f));               // no size
+    zones.push_back(sphereOn("j1", glm::vec3(0.0f), std::numeric_limits<float>::quiet_NaN()));
+    zones.push_back(sphereOn("", glm::vec3(0.0f), 0.2f));                 // no joint
+    const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), zones);
+    CHECK_EQ(rig.shapes().size(), std::size_t{3});                        // the control: the good three are there
+    for (const HitShape& shape : rig.shapes()) CHECK(shape.index < 3);
+
+    rig.registry.get<AnimatorComponent>(hero).simulated = false;
+    CHECK_MSG(rig.shapes().empty(), "a frame-clocked animator decides nothing");
+    rig.registry.get<AnimatorComponent>(hero).simulated = true;
+    CHECK_EQ(rig.shapes().size(), std::size_t{3});
+    Activation::SetActive(rig.registry, hero, false);
+    CHECK_MSG(rig.shapes().empty(), "a switched-off entity has none");
+    Activation::SetActive(rig.registry, hero, true);
+    CHECK_EQ(rig.shapes().size(), std::size_t{3});
+    rig.registry.ctx().erase<AnimationLibrary*>();
+    CHECK_MSG(rig.shapes().empty(), "no library, no pose");
+    entt::registry empty;
+    std::vector<HitShape> none;
+    HitboxSystem::Gather(empty, none);
+    CHECK(none.empty());
+}
+
+// ---- the ray ---------------------------------------------------------------------------------------------------------------------------
+
+HitShape roundShape(const glm::vec3& a, const glm::vec3& b, float radius, HitboxShape kind) {
+    HitShape shape;
+    shape.shape = kind;
+    shape.centre = (a + b) * 0.5f;
+    shape.endA = a;
+    shape.endB = b;
+    shape.radius = radius;
+    return shape;
+}
+
+void testARayAgainstEachShape() {
+    const glm::vec3 x(1.0f, 0.0f, 0.0f);
+    const auto cast = [](const std::vector<HitShape>& shapes, const glm::vec3& origin, const glm::vec3& direction, float maxDistance = 1000.0f,
+                         const QueryFilter& filter = {}) { return HitboxSystem::Cast(shapes, origin, direction, maxDistance, filter); };
+
+    const std::vector<HitShape> sphere{roundShape(glm::vec3(0.0f), glm::vec3(0.0f), 1.0f, HitboxShape::Sphere)};
+    HitboxHit hit = cast(sphere, glm::vec3(-5.0f, 0.0f, 0.0f), x);
+    CHECK_MSG(hit.hit && std::abs(hit.distance - 4.0f) < 1e-5f && near3(hit.normal, -x) && near3(hit.point, -x) && !hit.startsInside, "sphere " + std::to_string(hit.distance));
+    hit = cast(sphere, glm::vec3(-5.0f, 0.6f, 0.0f), x);
+    CHECK_MSG(hit.hit && std::abs(hit.distance - 4.2f) < 1e-5f && near3(hit.normal, glm::vec3(-0.8f, 0.6f, 0.0f)), "off the axis " + std::to_string(hit.distance) + " " + text3(hit.normal));
+    CHECK_MSG(!cast(sphere, glm::vec3(-5.0f, 1.01f, 0.0f), x).hit, "a ray that passes it");
+    CHECK_MSG(std::abs(cast(sphere, glm::vec3(-5.0f, 0.0f, 0.0f), x * 10.0f).distance - 4.0f) < 1e-5f, "the direction is made unit length");
+    CHECK_MSG(cast(sphere, glm::vec3(-5.0f, 0.0f, 0.0f), x, 4.0f).hit && !cast(sphere, glm::vec3(-5.0f, 0.0f, 0.0f), x, 3.999f).hit, "maxDistance");
+    CHECK(!cast(sphere, glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(0.0f)).hit);
+    CHECK(!cast(sphere, glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f), x).hit);
+
+    hit = cast(sphere, glm::vec3(0.25f, 0.0f, 0.0f), x);
+    CHECK_MSG(hit.hit && hit.startsInside && hit.distance == 0.0f && near3(hit.normal, -x), "a start inside");
+    QueryFilter outside;
+    outside.hitFromInside = false;
+    CHECK_MSG(!cast(sphere, glm::vec3(0.25f, 0.0f, 0.0f), x, 1000.0f, outside).hit, "and the filter can skip it");
+
+    const std::vector<HitShape> capsule{roundShape(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.5f, HitboxShape::Capsule)};
+    hit = cast(capsule, glm::vec3(-3.0f, 0.5f, 0.0f), x);
+    CHECK_MSG(hit.hit && std::abs(hit.distance - 2.5f) < 1e-5f && near3(hit.normal, -x), "a capsule's side " + std::to_string(hit.distance));
+    hit = cast(capsule, glm::vec3(0.0f, 4.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+    CHECK_MSG(hit.hit && std::abs(hit.distance - 2.5f) < 1e-5f && near3(hit.normal, glm::vec3(0.0f, 1.0f, 0.0f)), "its cap " + std::to_string(hit.distance));
+    CHECK_MSG(!cast(capsule, glm::vec3(-3.0f, 1.6f, 0.0f), x).hit, "over the cap");
+
+    HitShape box;
+    box.shape = HitboxShape::Box;
+    const float r = std::sqrt(0.5f);
+    box.axes = glm::mat3(glm::vec3(r, r, 0.0f), glm::vec3(-r, r, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));   // turned 45 degrees about Z
+    box.halfExtent = glm::vec3(1.0f);
+    hit = cast({box}, glm::vec3(-5.0f, 0.5f, 0.0f), x);
+    // The face with the normal (-1, 1, 0)/sqrt2 holds x = y - sqrt2.
+    CHECK_MSG(hit.hit && std::abs(hit.distance - (5.0f + 0.5f - std::sqrt(2.0f))) < 1e-4f && near3(hit.normal, glm::vec3(-r, r, 0.0f)),
+              "a turned box " + std::to_string(hit.distance) + " " + text3(hit.normal));
+    CHECK_MSG(!cast({box}, glm::vec3(-5.0f, 1.5f, 0.0f), x).hit, "over its corner");
+}
+
+void testTheOrderOfATie() {
+    // Two zones of one set at the same place: the lower index. All of them, in that order, from RaycastHitboxesAll.
+    Rig rig;
+    const std::vector<Hitbox> twins{sphereOn("j0", glm::vec3(0.0f), 0.2f, 7), sphereOn("j0", glm::vec3(0.0f), 0.2f, 8)};
+    rig.walker("Hero", glm::vec3(0.0f), twins);
+    const glm::vec3 origin(-3.0f, 0.0f, 0.0f), x(1.0f, 0.0f, 0.0f);
+    const HitboxHit first = HitboxSystem::RaycastHitboxes(rig.registry, origin, x);
+    CHECK_MSG(first.hit && first.hitbox == 0 && first.group == 7, "the lower index");
+    std::vector<HitboxHit> all;
+    HitboxSystem::RaycastHitboxesAll(rig.registry, origin, x, 100.0f, {}, all);
+    CHECK_MSG(all.size() == 2 && all[0].hitbox == 0 && all[1].hitbox == 1, "both, in order: " + std::to_string(all.size()));
+
+    // Two entities at one place: the one with the smaller stable id, whichever was made first. The control: the ids the other way round.
+    for (const bool reversed : {false, true}) {
+        Rig two;
+        const entt::entity a = two.walker("A", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+        const entt::entity b = two.walker("B", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+        if (reversed) {
+            two.registry.remove<IdComponent>(a);
+            two.registry.remove<IdComponent>(b);
+            EntityIds::Assign(two.registry, b);
+            EntityIds::Assign(two.registry, a);
+        }
+        const HitboxHit hit = HitboxSystem::RaycastHitboxes(two.registry, origin, x);
+        CHECK_MSG(hit.hit && hit.entity == (reversed ? b : a), reversed ? "the smaller id is B's" : "the smaller id is A's");
+    }
+
+    // Nearer first, whatever the ids say.
+    Rig near;
+    near.walker("Far", glm::vec3(1.0f, 0.0f, 0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+    const entt::entity close = near.walker("Close", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+    CHECK_MSG(HitboxSystem::RaycastHitboxes(near.registry, origin, x).entity == close, "nearer wins over a smaller id");
+}
+
+void testWhatAQuerySees() {
+    Rig rig;
+    Hitbox body = sphereOn("j0", glm::vec3(0.0f), 0.2f);
+    body.layer = 1u << 4;
+    const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), {body});
+    rig.registry.emplace<PhysicsMaterialComponent>(hero).surface = 7;
+    const entt::entity owner = makeNamed(rig.registry, "Owner", glm::vec3(0.0f));
+    const glm::vec3 origin(-3.0f, 0.0f, 0.0f), x(1.0f, 0.0f, 0.0f);
+    const auto hits = [&](const QueryFilter& filter) { return HitboxSystem::RaycastHitboxes(rig.registry, origin, x, 100.0f, filter).hit; };
+
+    QueryFilter filter;
+    CHECK_MSG(hits(filter), "everything, by default");
+    CHECK_EQ(HitboxSystem::RaycastHitboxes(rig.registry, origin, x).surface, SurfaceId{7});
+    filter.layerMask = 1u << 3;
+    CHECK_MSG(!hits(filter), "another layer");
+    filter.layerMask = 1u << 4;
+    CHECK(hits(filter));
+    filter = QueryFilter{};
+    filter.ignore = hero;
+    CHECK_MSG(!hits(filter), "the ignored entity");
+    filter.ignore = owner;
+    CHECK_MSG(hits(filter), "another entity ignored is not this one");
+    TransformSystem::SetParent(rig.registry, hero, owner);
+    CHECK_MSG(!hits(filter), "nor what hangs under the ignored one");
+}
+
 } // namespace
 
 void runTests() {
     testTheZonesRoundTripThroughAScene();
     testAHandWrittenSetReadsWithDefaultsAndBounds();
+    testTheZonesSitOnTheJoints();
+    testTheEntityTransformCarriesTheZones();
+    testNoZonesWhereThereIsNoPose();
+    testARayAgainstEachShape();
+    testTheOrderOfATie();
+    testWhatAQuerySees();
 }
 
 TEST_MAIN("test_hitboxes", 1)
