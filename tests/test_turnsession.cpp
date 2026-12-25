@@ -586,6 +586,7 @@ struct Match {
     std::vector<std::unique_ptr<LoopbackTransport>> none;
     Ids ids;
     fs::path root;
+    fs::path dumps;                                              // where this match's peers write dumps, if they do
     fs::path scene;
     MatchSetup setup;
     uint64_t frames{0};
@@ -594,6 +595,7 @@ struct Match {
     Match(const std::string& name, MatchSetup s) : setup(std::move(s)) {
         restProcess();
         root = scratch(name);
+        dumps = fs::temp_directory_path() / ("ss_hs16_dump_" + name);
         scene = writeMatchScene(root, setup.players, ids);
         LinkProfile profile;
         CHECK(LinkProfile::Named(setup.profile, profile));
@@ -635,6 +637,7 @@ struct Match {
         for (auto& p : peers) p->host.reset();
         peers.clear();
         fs::remove_all(root);
+        fs::remove_all(dumps);
         restProcess();
     }
 
