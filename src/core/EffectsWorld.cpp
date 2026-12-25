@@ -179,12 +179,15 @@ void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const An
         effect.age += dt;
         bool ended = !m_registry->valid(effect.root) || !(effect.age < effect.lifetime);
         if (!ended && effect.tracer) {
-            const std::optional<Beams::Segment> segment = Beams::TracerSegment(effect.from, effect.to, effect.speed, effect.length, effect.age);
+            // The first frame it is drawn may be past the whole flight (a target nearer than a frame's travel, or a long frame): it is drawn as it arrived, so every tracer is seen once.
+            const float age = effect.shown ? effect.age : std::min(effect.age, glm::distance(effect.from, effect.to) / effect.speed);
+            const std::optional<Beams::Segment> segment = Beams::TracerSegment(effect.from, effect.to, effect.speed, effect.length, age);
             if (!segment) ended = true;
             else if (auto* beam = m_registry->try_get<BeamComponent>(effect.root)) {
                 beam->start = segment->tail;
                 beam->end = segment->head;
             }
+            effect.shown = effect.shown || effect.age > 0.0f;
         }
         if (ended) {
             destroy(effect);

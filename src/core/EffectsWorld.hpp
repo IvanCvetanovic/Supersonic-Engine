@@ -61,7 +61,8 @@ public:
     entt::entity Play(const std::string& prefab, const glm::vec3& position, const glm::vec3* rotation = nullptr, const Effects::Parameters* parameters = nullptr);
 
     // A tracer from `from` to `to` at `speed` metres a second, looking like `style` (its width, colour, picture, blend and lighting; its `trail` is the length, 0 the whole way). It ends
-    // when its tail reaches `to` (Beams::TracerSegment). entt::null for one that would never end or never show.
+    // when its tail reaches `to` (Beams::TracerSegment). The first frame it is drawn is never past its arrival: a target nearer than a frame's travel gets one frame with its last stretch
+    // ending there. entt::null for one that would never end or never show.
     entt::entity Tracer(const glm::vec3& from, const glm::vec3& to, float speed, const BeamComponent& style);
 
     // Keeps the root of `effect` where `target` (an entity of the SIMULATION registry) is, and turned as it is, or as its joint `joint` is (S18's JointWorld, one frame behind): at the
@@ -92,6 +93,7 @@ private:
         glm::vec3 to{0.0f};
         float speed{0.0f};
         float length{0.0f};
+        bool shown{false};           // a tracer drawn once
     };
 
     void refresh(const entt::registry& simulation);

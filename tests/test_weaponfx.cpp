@@ -545,6 +545,51 @@ void testATracerEffectTravelsAndEnds() {
     CHECK_EQ(effects.Live(), size_t{0});
 }
 
+// A hitscan shot at a wall a few metres off: the first frame a tracer is drawn is already a whole frame after it left, which at a tracer's speed is past the target. It is drawn once, its
+// last stretch ending on the target, and gone at the next.
+void testATracerNearerThanAFramesTravelIsSeenOnce() {
+    constexpr float kFrame = 1.0f / 60.0f;
+    struct Shot {
+        float distance;
+        float speed;
+    };
+    for (const Shot shot : {Shot{5.0f, 600.0f}, Shot{8.0f, 900.0f}, Shot{1.0f, 600.0f}, Shot{9.0f, 600.0f}}) {
+        entt::registry sim;
+        EffectsWorld& effects = EffectsWorld::For(sim);
+        BeamComponent style;
+        style.trail = 2.0f;
+        const glm::vec3 to(0.0f, 0.0f, -shot.distance);
+        const entt::entity tracer = effects.Tracer({}, to, shot.speed, style);
+        CHECK(tracer != entt::null);
+        EffectsWorld::Advance(sim, 0.0f);   // a paused frame draws nothing and does not use up the first one
+        EffectsWorld::Advance(sim, kFrame);
+        CHECK_MSG(effects.Registry().valid(tracer), "drawn on its first frame at " + std::to_string(shot.distance));
+        if (!effects.Registry().valid(tracer)) continue;
+        const BeamComponent& beam = effects.Registry().get<BeamComponent>(tracer);
+        CHECK_MSG(nearVec(beam.end, to), "ends on the target: " + show(beam.end));
+        const float expected = std::min(2.0f, shot.distance);
+        CHECK_MSG(test::nearly(glm::length(beam.end - beam.start), expected, 1e-4f), "a full stretch: " + show(beam.start));
+        EffectsWorld::Advance(sim, kFrame);
+        CHECK(!effects.Registry().valid(tracer));
+        CHECK_EQ(effects.Live(), size_t{0});
+    }
+
+    // A frame long enough to pass any distance still shows it once, and one far enough to be on its way is drawn where it is.
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    BeamComponent style;
+    style.trail = 2.0f;
+    const entt::entity hitched = effects.Tracer({}, {0.0f, 0.0f, -40.0f}, 600.0f, style);
+    EffectsWorld::Advance(sim, 1.0f);
+    CHECK(effects.Registry().valid(hitched) && nearVec(effects.Registry().get<BeamComponent>(hitched).end, {0.0f, 0.0f, -40.0f}));
+    EffectsWorld::Advance(sim, kFrame);
+    CHECK(!effects.Registry().valid(hitched));
+    const entt::entity far = effects.Tracer({}, {0.0f, 0.0f, -40.0f}, 600.0f, style);
+    EffectsWorld::Advance(sim, kFrame);
+    CHECK(effects.Registry().valid(far));
+    CHECK(nearVec(effects.Registry().get<BeamComponent>(far).start, {0.0f, 0.0f, -8.0f}) && nearVec(effects.Registry().get<BeamComponent>(far).end, {0.0f, 0.0f, -10.0f}));
+}
+
 void testTheRendererReadsBothWorlds() {
     const std::string prefab = writeEffectPrefab("drawn", 5.0f, 3);
     entt::registry sim;
@@ -1064,6 +1109,7 @@ void runTests() {
     testEveryEffectHasItsOwnSeedAndTheSameRunTheSameOnes();
     testAnEffectFollowsItsTarget();
     testATracerEffectTravelsAndEnds();
+    testATracerNearerThanAFramesTravelIsSeenOnce();
     testTheRendererReadsBothWorlds();
     testAPulseFadesALightToNothingOverItsDuration();
     testTheCosmeticLightsAreTheLiveOnesNewestFirst();
