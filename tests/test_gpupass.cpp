@@ -1842,7 +1842,10 @@ void testTheBloomChainAddsWhatTheTwinSays(DeviceFixture& f) {
     }
     BloomPass::Settings settings{};   // the engine's own threshold 1, knee 0.5, intensity 0.55, LinearHdr
     const float sum = CompositeMath::BlurWeightSum();
-    const glm::vec3 bloom = CompositeMath::BrightPass(flat.At(0, 0), settings.threshold, settings.softKnee) * sum * sum;
+    const auto bloomOf = [&](const KnownPicture& scene, float softKnee) {
+        return CompositeMath::BrightPass(scene.At(0, 0), settings.threshold, softKnee) * sum * sum;
+    };
+    const glm::vec3 bloom = bloomOf(flat, settings.softKnee);
 
     const Image8 picture = postChainOf(f, flat, settings);
     const ImageDiff diff = DiffImages(twinOfChain(flat, bloom, settings), picture, 2.0);
@@ -1852,6 +1855,25 @@ void testTheBloomChainAddsWhatTheTwinSays(DeviceFixture& f) {
     CHECK_MSG(!without.Identical(), "control: the picture is not the one with no bloom: " + without.Describe());
     std::printf("  post chain bloom: %s from the closed form; without the bloom term the twin is %g levels away\n",
                 describePixel(picture, 16, 16).c_str(), without.maxDelta);
+
+    // A 4.0 is so far above the threshold that the knee barely counts there, so a bright pass pushed the wrong threshold or knee still read within those two
+    // levels. A flat 1.0 is exactly the threshold, where only the knee keeps anything: held to one level, with the bloom and the knee each worth about three.
+    KnownPicture atThreshold(32, 32);
+    for (uint32_t y = 0; y < atThreshold.height; ++y) {
+        for (uint32_t x = 0; x < atThreshold.width; ++x) {
+            const uint16_t one = halfAtOrAbove(1.0f);
+            atThreshold.Set(x, y, one, one, one);
+        }
+    }
+    const Image8 kneePicture = postChainOf(f, atThreshold, settings);
+    const ImageDiff kneeDiff = DiffImages(twinOfChain(atThreshold, bloomOf(atThreshold, settings.softKnee), settings), kneePicture, 1.0);
+    CHECK_MSG(kneeDiff.Identical(), "a flat 1.0 blooms by the knee as the closed form says: " + kneeDiff.Describe());
+    const ImageDiff noBloom = DiffImages(twinOfChain(atThreshold, glm::vec3(0.0f), settings), kneePicture, 1.0);
+    CHECK_MSG(!noBloom.Identical(), "control: the picture is not the one with no bloom: " + noBloom.Describe());
+    const ImageDiff noKnee = DiffImages(twinOfChain(atThreshold, bloomOf(atThreshold, 0.0f), settings), kneePicture, 1.0);
+    CHECK_MSG(!noKnee.Identical(), "control: the picture is not the one of a bright pass with no knee: " + noKnee.Describe());
+    std::printf("  post chain bloom at the threshold: %s from the closed form; without the bloom %g levels away, without the knee %g\n",
+                describePixel(kneePicture, 16, 16).c_str(), noBloom.maxDelta, noKnee.maxDelta);
 }
 
 // An edge through the middle of a pixel, drawn at four samples: the scene's resolve averages the radiance BEFORE the composite tone maps it, so a half covered
@@ -3963,5 +3985,5 @@ int main() {
     });
 
     CheckValidationSilent();
-    return ::test::summary("test_gpupass", 279);
+    return ::test::summary("test_gpupass", 282);
 }
