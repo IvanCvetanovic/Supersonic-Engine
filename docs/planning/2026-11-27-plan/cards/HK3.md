@@ -33,6 +33,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK3
 - A level switches at once, with no blend: hysteresis stops flicker on a boundary, not the pop.
 - That `VulkanRenderer::DrawFrame` calls `Lod::Update` is held by the `lod` fixture (`tools/check.sh fixtures`), not by a ctest suite. Removing the call was planted and the fixture failed.
 - Editor picking and the collider of a unit are level 0's whatever is drawn.
+- A prop on a socket of a unit drawn at an `unskinned` level still follows the animated joint, and so does an emitter that rides it: the body stands still and the prop moves. ARCHITECTURE.md "Sockets"; the decision is in the local testing queue, Section 5.
 
 ## Local (the owner's machines)
 

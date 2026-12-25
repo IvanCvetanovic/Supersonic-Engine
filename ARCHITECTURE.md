@@ -5294,6 +5294,8 @@ One sharp edge, which `ScriptPluginApi.h` also says: after the last script of a 
 
 What it leaves alone, once-logged by name: no target, a target with no rig or whose rig has not been evaluated, a joint the skeleton does not have, a non-finite matrix, a switched-off prop or target, and every member of a cycle of sockets; the prop stays where the transform pass put it. Attachments are placed in dependency order whatever order the entities were made in, so a socketed prop may carry a socket of its own.
 
+**An owner that is not drawn animated (HK1, HK3).** A socket reads the evaluated pose, which every active skin has; the renderer may draw something else. An owner at an `unskinned` level of detail is drawn as that level's static mesh, and one left out of a full joint palette is drawn in its bind pose, and in both cases the prop, and an emitter that rides it, still follows the animated joint: it moves apart from a body that stands still. Nothing here reads the draw decision (`Apply` runs before the renderer chooses a level and gathers the palette), and a static level has no joints to follow. A game that sees it hides the prop past the level's distance, gives a unit that carries one no `unskinned` level, or raises `SkinPaletteMatrices`. Whether the engine should do something about it is the owner's (the local testing queue, Section 5).
+
 #### Driving a rig: start phase, asking for a joint, turning one (HK2)
 
 Three things a game wants from a rig beyond playing a clip, all on the FRAME, none in the tick, the hash or a scene's replay.

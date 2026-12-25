@@ -34,6 +34,9 @@
 // prop) leave the entity where the transform pass put it. Each such entity is named once in the log until it resolves. Nothing
 // is thrown and nothing hangs.
 //
+// NOT THE DRAW. The pose is followed whatever the renderer draws: an owner at an unskinned level of detail (HK3) or left out of a
+// full joint palette (HK1, drawn in bind pose) stands still while its prop keeps moving with the joint (ARCHITECTURE.md, "Sockets").
+//
 // ORDER. Attachments are placed in dependency order, whatever order the entities were made in: a prop is placed after the
 // attachment that places its target (or an ancestor of its target), so a socketed prop may carry a socket.
 
