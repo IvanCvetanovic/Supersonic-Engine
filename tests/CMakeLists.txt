@@ -779,3 +779,9 @@ set_tests_properties(test_shaderlock PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED
 add_engine_test(test_playeraim)
 # WORKING_DIRECTORY: its replay and checkpoint cases load assets/scenes/MainScene.scene.
 set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# Localisation (HU4): the system language query, plural rules, string tables, the keys on UI components and what draws them, the script calls, the loading of a
+# game's tables and the checker. No device and no window.
+add_engine_test(test_localisation)
+# WORKING_DIRECTORY: it reads the repository's scenes and writes under the temporary directory.
+set_tests_properties(test_localisation PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
