@@ -455,7 +455,7 @@ static void testShadowMapSizesAreParsedAndRefusedByName() {
     CHECK_MSG(!bare.ok && bare.error.find("--shadow-maps") != std::string::npos, "a bare --shadow-maps is refused: " + bare.error);
 }
 
-// --shadow-casters POINTS[,SPOTS] (HK8): how many point lamps and spot lamps may cast, for one run, 0 to 2; one number is both kinds; refused by the flag's name.
+// --shadow-casters POINTS[,SPOTS] (HK8): how many point lamps and spot lamps may cast, for one run: 0 to 2 point lamps and 0 to 4 spot lamps; one number is both kinds; refused by the flag's name.
 static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
     const auto parse = [](std::initializer_list<const char*> args) {
         std::vector<const char*> argv{"engine"};
@@ -472,7 +472,12 @@ static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
     CHECK_MSG(zero.ok && zero.shadowCasters == (ShadowCasterBudget{0, 0}), "0 is a budget, not an absent flag: " + zero.error);
     const auto swapped = parse({"--shadow-casters", "0,2"});
     CHECK_MSG(swapped.ok && swapped.shadowCasters == (ShadowCasterBudget{0, 2}), swapped.error);
-    for (const char* bad : {"3", "2,3", "3,0", "-1", "+1", " 1", "1 ", "", ",", "1,", ",1", "1,1,1", "1;1", "two", "1.5", "99999999999999999999"}) {
+    // Spot lamps reach four (HK8 step 2); point lamps stay at two.
+    const auto spots = parse({"--shadow-casters", "2,4"});
+    CHECK_MSG(spots.ok && spots.shadowCasters == (ShadowCasterBudget{2, 4}), "four spot lamps: " + spots.error);
+    const auto three = parse({"--shadow-casters", "1,3"});
+    CHECK_MSG(three.ok && three.shadowCasters == (ShadowCasterBudget{1, 3}), three.error);
+    for (const char* bad : {"3", "4", "2,5", "3,0", "-1", "+1", " 1", "1 ", "", ",", "1,", ",1", "1,1,1", "1;1", "two", "1.5", "99999999999999999999"}) {
         const auto options = parse({"--shadow-casters", bad});
         CHECK_MSG(!options.ok && options.error.find("--shadow-casters") != std::string::npos, std::string("'") + bad + "' is refused by name: " + options.error);
     }
@@ -1807,4 +1812,5 @@ static void runTests() {
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
 // (HK5 step 5: --shadow-maps and its headless refusal; the count is 6621 on Linux.) (HK8 step 1: --shadow-casters and its headless refusal; 6653.)
 // (S21 and HS17 merged: the background-load case and --state-dump with its tick; 6700.) (--record-limit and its refusals; 6755.)
-TEST_MAIN("test_launchoptions", 6755)
+// (HK8 step 2: --shadow-casters takes up to four spot lamps, three more checks, 6758.)
+TEST_MAIN("test_launchoptions", 6758)

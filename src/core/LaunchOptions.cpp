@@ -152,7 +152,7 @@ const char* LaunchOptions::Usage() {
            "                  instead of the manifest's: the sun's, then the point and spot lamps'\n"
            "                  (one number is every map's)\n"
            "  --shadow-casters <points>[,<spots>]  how many point lamps and spot lamps may cast a\n"
-           "                  shadow, 0 to 2 each, instead of the manifest's (one number is both)\n"
+           "                  shadow, 0 to 2 and 0 to 4, instead of the manifest's (one number is both)\n"
            "  --fullscreen    open covering the monitor, at its current mode\n"
            "  --windowed      open in a window, even if the manifest says fullscreen\n"
            "  --hidden        never show the window or take focus, and read no live\n"
@@ -337,7 +337,8 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             ShadowCasterBudget budget;
             if (!lamps(points, ShadowSettings::kPointCasters, budget.point) ||
                 !lamps(comma == std::string::npos ? points : raw.substr(comma + 1), ShadowSettings::kSpotCasters, budget.spot)) {
-                return fail("--shadow-casters wants <points>[,<spots>] from 0 to " + std::to_string(ShadowSettings::kPointCasters) + " lamps each, got '" + raw + "'");
+                return fail("--shadow-casters wants <points>[,<spots>], 0 to " + std::to_string(ShadowSettings::kPointCasters) + " point lamps and 0 to " +
+                            std::to_string(ShadowSettings::kSpotCasters) + " spot lamps, got '" + raw + "'");
             }
             options.shadowCasters = budget;
         } else if (arg == "--fullscreen") {

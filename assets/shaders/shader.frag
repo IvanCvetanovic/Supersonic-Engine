@@ -488,6 +488,40 @@ float spotShadowFactor(int slot, float NdotL) {
     return lit / 9.0;
 }
 
+// The same for a spot lamp past the second (slot 2 and up, HK8 step 2), in a function of its own so that the first two are computed and
+// sampled exactly as they were. Its view-projection is at the end of the scene block, and its map is read at level 0 with no implicit
+// derivatives: the call is inside the light loop, where the pixel next door may be on another lamp, and the derivatives an implicit
+// sample takes from it (which this sampler's anisotropy is aimed by) are undefined there. It drew wrong shadows on lavapipe.
+float spotShadowFactorPast(int slot, float NdotL) {
+    vec4 lightSpace = ubo.spotViewProjHi[slot - SPOT_VIEWPROJ_HEAD] * vec4(fragWorldPos, 1.0);
+    if (lightSpace.w <= 0.0) return 1.0;
+
+    vec3 projected = lightSpace.xyz / lightSpace.w;
+
+    // Outside the cone's frustum there is no depth to compare against, and
+    // treating "no data" as shadow would put a black border around every spot.
+    if (projected.z < 0.0 || projected.z > 1.0) return 1.0;
+
+    vec2 uv = projected.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 1.0;
+
+    // Slope-scaled: a surface nearly edge-on to the light needs more bias, and
+    // a constant large enough for it would peel the shadow off contact points.
+    float bias = clamp(0.0015 * tan(acos(clamp(NdotL, 0.0, 1.0))), 0.0005, 0.01);
+
+    // 3x3, like the cascades, so the two kinds of shadow soften alike.
+    float lit = 0.0;
+    vec2 texel = 1.0 / vec2(textureSize(spotShadowMaps, 0).xy);
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            float closest = textureLod(spotShadowMaps,
+                                       vec3(uv + vec2(x, y) * texel, float(slot)), 0.0).r;
+            lit += (projected.z - bias <= closest) ? 1.0 : 0.0;
+        }
+    }
+    return lit / 9.0;
+}
+
 // A light's own shadows (FLAG_LIGHT_SHADOWS_2D). CPU twins: Light2D::
 // ShadowMaskAt, ShadowStripUv and ShadowKeep (core/Light2D.cpp), which
 // test_light2d tests. Change both or neither.
@@ -968,7 +1002,8 @@ void main() {
         } else if (light.positionOrDirection.w > 1.5) {
             int spotSlot = int(light.attenuation.w);
             if (spotSlot >= 0 && spotSlot < SPOT_SHADOW_CASTERS) {
-                shadow = spotShadowFactor(spotSlot, NdotL);
+                shadow = spotSlot < SPOT_VIEWPROJ_HEAD ? spotShadowFactor(spotSlot, NdotL)
+                                                       : spotShadowFactorPast(spotSlot, NdotL);
             }
         } else if (light.positionOrDirection.w >= 0.5) {
             int slot = int(light.attenuation.y);

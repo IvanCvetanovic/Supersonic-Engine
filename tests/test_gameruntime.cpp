@@ -3301,7 +3301,7 @@ static void testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun() {
 static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText() {
     CHECK_MSG(GameManifest{}.shadowCasterBudget == (ShadowCasterBudget{2, 2}), "two and two, as every game had");
     CHECK_EQ(ShadowSettings::kPointCasters, 2u);
-    CHECK_EQ(ShadowSettings::kSpotCasters, 2u);
+    CHECK_EQ(ShadowSettings::kSpotCasters, 4u);   // HK8 step 2
     CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{}), 18u);
     CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{1, 2}), 12u);
     CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{2, 1}), 17u);
@@ -3310,11 +3310,11 @@ static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManif
 
     CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{0, 0}) == (ShadowCasterBudget{0, 0}));
     CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{1, 2}) == (ShadowCasterBudget{1, 2}));
-    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{2, 2}));
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{2, 4}));
 
     GameManifest manifest;
     manifest.shadowCasterBudget = ShadowCasterBudget{1, 7};
-    CHECK_MSG(GameRuntime::ResolveShadowCasterBudget(manifest, nullptr) == (ShadowCasterBudget{1, 2}), "the manifest's, clamped");
+    CHECK_MSG(GameRuntime::ResolveShadowCasterBudget(manifest, nullptr) == (ShadowCasterBudget{1, 4}), "the manifest's, clamped");
     const ShadowCasterBudget flag{0, 1};
     CHECK_MSG(GameRuntime::ResolveShadowCasterBudget(manifest, &flag) == (ShadowCasterBudget{0, 1}), "the flag stands for it, both numbers");
     CHECK(GameRuntime::ResolveShadowCasterBudget(GameManifest{}, nullptr) == ShadowCasterBudget{});
@@ -3334,7 +3334,7 @@ static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManif
     CHECK(control.CurrentBudget() == ShadowCasterBudget{});
     control.RequestCasterBudget(0, 1);
     control.RequestCasterBudget(1, 9);
-    CHECK(control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{1, 2}));
+    CHECK(control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{1, 4}));
     CHECK_MSG(!control.TakeBudgetRequest(&taken), "taken once");
     control.RequestCasterBudget(0, 0);
     CHECK_MSG(control.TakeBudgetRequest(&taken) && taken == (ShadowCasterBudget{0, 0}), "0 is a request like any other");

@@ -96,7 +96,7 @@ struct LaunchOptions {
     uint32_t shadowMapSun = 0;
     uint32_t shadowMapLamps = 0;
 
-    // --shadow-casters POINTS[,SPOTS] (HK8): the manifest's shadowCasterBudget for one run, 0 to 2 each; one number is both kinds. Empty is not given.
+    // --shadow-casters POINTS[,SPOTS] (HK8): the manifest's shadowCasterBudget for one run, 0 to 2 point lamps and 0 to 4 spot lamps; one number is both kinds. Empty is not given.
     std::optional<ShadowCasterBudget> shadowCasters;
 
     // --fullscreen and --windowed: open covering the monitor, or in a window,

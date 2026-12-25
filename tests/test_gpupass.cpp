@@ -4472,6 +4472,187 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
     }
 }
 
+// HK8 steps 2 and 3: four lamps of one kind over a floor, one toward each corner, each with a slab of its own between it and the floor and so its own shadow. A lamp's range ends short of
+// the other three shadows (the shader skips a lamp past it), so each shadow is its own lamp's alone: a lamp that does not cast leaves it as lit as with no slab.
+struct FourLamps {
+    CameraComponent camera;
+    std::array<entt::entity, 4> slabs{}, lamps{};
+    std::array<size_t, 4> slot{};   // where SelectLights' order, which gives the slots, puts lamp i
+    ImageF open;                    // the picture with no slab casting
+};
+
+// Lamp i's corner: (-1, -1), (1, -1), (-1, 1), (1, 1). Its shadow's middle is 2 x the corner and 0.6 either side of it; the pixel looked at is at 1.69 x the corner, clear of the slab's own.
+constexpr std::array<std::array<float, 2>, 4> kCorners{{{-1.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 1.0f}, {1.0f, 1.0f}}};
+constexpr std::array<std::array<uint32_t, 2>, 4> kCornerPixels{{{18, 45}, {45, 45}, {18, 18}, {45, 18}}};
+// What a spot lamp aims off its shadow's middle: four different ways, so that each shadow is at its own place in its own map. A shadow read from another lamp's layer then finds no
+// occluder there; with all four aimed at their shadows the maps would be alike and a wrong layer would draw the right picture.
+constexpr std::array<std::array<float, 2>, 4> kAimOffsets{{{1.2f, 0.0f}, {0.0f, 1.2f}, {-1.2f, 0.0f}, {0.0f, -1.2f}}};
+
+FourLamps fourLamps(FrameHarness& h, LightType kind) {
+    FourLamps made;
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    made.camera = sceneCamera();
+    made.camera.orthoHeight = 8.0f;   // the picture is x and y from -4 to 4
+    MaterialComponent matte;
+    matte.albedoColor = glm::vec4(1.0f);
+    matte.roughness = 1.0f;
+    matte.metallic = 0.0f;
+    const entt::entity floorQuad = addQuad(registry, glm::vec2(0.0f), glm::vec2(12.0f, 12.0f), matte);
+    registry.get<RenderableComponent>(floorQuad).castsShadow = false;
+    for (size_t i = 0; i < 4; ++i) {
+        const glm::vec2 corner(kCorners[i][0], kCorners[i][1]);
+        // 0.6 wide at z = 2, halfway between the lamp at (3 x the corner, 4) and the floor: the shadow's middle is at 2 x the corner.
+        const entt::entity slab = addQuad(registry, 2.5f * corner, glm::vec2(0.6f, 0.6f), matte);
+        registry.get<MeshComponent>(slab).primitiveType = "Cube";
+        registry.get<TransformComponent>(slab).position.z = 2.0f;
+        registry.get<TransformComponent>(slab).scale.z = 0.01f;
+        made.slabs[i] = slab;
+        const glm::vec3 at(3.0f * corner, 4.0f);
+        const entt::entity lamp = registry.create();
+        registry.emplace<TransformComponent>(lamp).position = at;
+        LightComponent& light = registry.emplace<LightComponent>(lamp);
+        light.type = static_cast<int>(kind);
+        light.direction = glm::vec3(2.0f * corner + glm::vec2(kAimOffsets[i][0], kAimOffsets[i][1]), 0.0f) - at;   // a spot's aim; a point lamp has none
+        light.innerAngle = 0.7f;
+        light.outerAngle = 0.85f;
+        light.color = glm::vec3(1.0f);
+        light.intensity = 100.0f;
+        light.range = 5.5f;   // its own shadow is 4.4 to 4.6 away, the nearest of the others 6.3
+        light.castsShadow = true;
+        made.lamps[i] = lamp;
+        // A speck of a caster beside and above the lamp, as in twoLamps: a cube face no caster reaches is not recorded at all, and the pass counts are of faces that are. None below: the slab is
+        // on that face, and a speck there would throw a shadow of its own on the floor.
+        for (const glm::vec3 away : {glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1)}) {
+            const entt::entity speck = addQuad(registry, glm::vec2(0.0f), glm::vec2(0.05f), matte);
+            registry.get<MeshComponent>(speck).primitiveType = "Cube";
+            registry.get<TransformComponent>(speck).position = at + 0.5f * away;
+            registry.get<TransformComponent>(speck).scale.z = 0.05f;
+        }
+    }
+    const std::vector<entt::entity> order = SelectLights(registry, made.camera.position, 256);
+    CHECK_EQ(order.size(), size_t{4});
+    for (size_t i = 0; i < 4; ++i) {
+        made.slot[i] = static_cast<size_t>(std::find(order.begin(), order.end(), made.lamps[i]) - order.begin());
+    }
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = false;
+    h.Render(made.camera);
+    made.open = h.SceneHdr();
+    for (const entt::entity slab : made.slabs) registry.get<RenderableComponent>(slab).castsShadow = true;
+    return made;
+}
+
+// Lamp i's shadow is there when its slot is below `casting`, and the floor there is as lit as with no slab when it is not. Returns the picture.
+ImageF fourShadowsAre(FrameHarness& h, const FourLamps& scene, const std::string& what, size_t casting) {
+    h.Render(scene.camera);
+    const ImageF now = h.SceneHdr();
+    for (size_t i = 0; i < 4; ++i) {
+        const uint32_t x = kCornerPixels[i][0], y = kCornerPixels[i][1];
+        const float open = scene.open.At(x, y, 1);
+        const float ratio = now.At(x, y, 1) / std::max(open, 1e-4f);
+        const bool wanted = scene.slot[i] < casting;
+        CHECK_MSG(open > 0.5f, what + ": lamp " + std::to_string(i) + " lights its corner, " + std::to_string(open));
+        CHECK_MSG(wanted ? ratio < 0.6f : ratio > 0.9f, what + ": lamp " + std::to_string(i) + " (slot " + std::to_string(scene.slot[i]) + ")" +
+                                                            (wanted ? " is shadowed" : " is lit") + ", ratio " + std::to_string(ratio));
+    }
+    return now;
+}
+
+// HK8 steps 2 and 3: a budget past two gives the third and fourth lamp of a kind a shadow of its own, and one of two gives them none, without touching the first two shadows. The pictures at
+// a budget of two and of four differ only around the shadows of the lamps beyond the second. The passes are those of four lamps, by the labels and by the statistics, and a renderer built
+// with the budget draws what one raised to it does.
+void testFourLampsCastTheirOwnShadows(DeviceFixture& f, LightType kind) {
+    if (f.device->UsesCompactSceneSet()) return;   // no lit surface
+    const bool point = kind == LightType::Point;
+    const std::string name = point ? "four point lamps" : "four spot lamps";
+    const ShadowMapSizes small{64, 64, 64};
+    const ShadowCasterBudget two{2, 2}, three = point ? ShadowCasterBudget{3, 2} : ShadowCasterBudget{2, 3}, four = point ? ShadowCasterBudget{4, 2} : ShadowCasterBudget{2, 4};
+    ImageF atFour;
+    {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small);
+        VulkanRenderer& renderer = h.Renderer();
+        const FourLamps scene = fourLamps(h, kind);
+        const ImageF atTwo = fourShadowsAre(h, scene, name + " at the default two", 2);
+
+        CHECK(renderer.ApplyShadowCasterBudget(four));
+        CHECK(renderer.GetShadowCasterBudget() == four);
+        const VulkanRenderer::ShadowImageShape shape = renderer.GetShadowImageShape();
+        CHECK_MSG((point ? shape.cubes : shape.spotLayers) == 4u, name + ": four maps, " + std::to_string(point ? shape.cubes : shape.spotLayers));
+        atFour = fourShadowsAre(h, scene, name + " at four", 4);
+
+        // The first two shadows are where they were: every pixel that changed is by the shadow of a lamp past the second (the shadow, its soft edge and its slab), and each of those two changed.
+        std::array<size_t, 4> changed{};
+        size_t elsewhere = 0;
+        for (uint32_t py = 0; py < kSize; ++py) {
+            for (uint32_t px = 0; px < kSize; ++px) {
+                bool differs = false;
+                for (int c = 0; c < 3; ++c) differs = differs || atTwo.At(px, py, c) != atFour.At(px, py, c);
+                if (!differs) continue;
+                const glm::vec2 at((static_cast<float>(px) + 0.5f) / 8.0f - 4.0f, 4.0f - (static_cast<float>(py) + 0.5f) / 8.0f);
+                bool accounted = false;
+                for (size_t i = 0; i < 4; ++i) {
+                    const glm::vec2 centre = 2.0f * glm::vec2(kCorners[i][0], kCorners[i][1]);   // the shadow's middle; the soft edge of a 64-texel spot map reaches 1.1 from it
+                    if (scene.slot[i] >= 2 && std::fabs(at.x - centre.x) <= 1.1f && std::fabs(at.y - centre.y) <= 1.1f) {
+                        ++changed[i];
+                        accounted = true;
+                    }
+                }
+                if (!accounted) ++elsewhere;
+            }
+        }
+        CHECK_MSG(elsewhere == 0, name + ": only the shadows past the second changed, " + std::to_string(elsewhere) + " pixel(s) elsewhere");
+        for (size_t i = 0; i < 4; ++i) {
+            if (scene.slot[i] >= 2) CHECK_MSG(changed[i] >= 20, name + ": lamp " + std::to_string(i) + "'s shadow appeared, " + std::to_string(changed[i]) + " pixel(s)");
+        }
+
+        CHECK(renderer.ApplyShadowCasterBudget(three));
+        fourShadowsAre(h, scene, name + " lowered to three", 3);
+        CHECK(renderer.ApplyShadowCasterBudget(two));
+        const ImageF again = fourShadowsAre(h, scene, name + " back at two", 2);
+        size_t differ = 0;
+        for (uint32_t py = 0; py < kSize; ++py) {
+            for (uint32_t px = 0; px < kSize; ++px) {
+                for (int c = 0; c < 3; ++c) differ += again.At(px, py, c) != atTwo.At(px, py, c) ? 1 : 0;
+            }
+        }
+        CHECK_EQ(differ, size_t{0});
+
+        // The passes, when every lamp has moved: six for a cube and one for a spot, for each of the four.
+        CHECK(renderer.ApplyShadowCasterBudget(four));
+        entt::registry& registry = h.Registry();
+        const std::string mark = point ? "Shadow point slot " : "Shadow spot slot ";
+        DebugLabels::Functions counting;
+        counting.begin = &countingBegin;
+        counting.end = &countingEnd;
+        renderer.UseDebugLabelFunctions(counting);
+        const auto recorded = [&]() {
+            for (const entt::entity lamp : scene.lamps) registry.get<TransformComponent>(lamp).position.y += 0.001f;
+            g_labelLog = LabelLog{};
+            h.Render(scene.camera);
+            size_t passes = 0;
+            for (const std::string& label : g_labelLog.begun) passes += label.rfind(mark, 0) == 0 ? 1 : 0;
+            return passes;
+        };
+        recorded();   // the maps were kept at two, so the lamps past it are drawn again
+        CHECK_EQ(recorded(), size_t{4} * (point ? 6u : 1u));
+        CHECK_EQ(renderer.GetRenderStats().shadowPasses, ShadowSettings::PassCount(four));
+        h.Render(scene.camera);   // nothing moves: every pass of the budget is saved
+        CHECK_EQ(renderer.GetRenderStats().shadowPassesSkipped, ShadowSettings::PassCount(four));
+        renderer.SetDebugLabels(false);
+    }
+    // A renderer built for the budget draws what one raised to it did.
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, false, &small, &four);
+    const FourLamps scene = fourLamps(h, kind);
+    const ImageF built = fourShadowsAre(h, scene, name + " built at four", 4);
+    size_t differ = 0;
+    for (uint32_t py = 0; py < kSize; ++py) {
+        for (uint32_t px = 0; px < kSize; ++px) {
+            for (int c = 0; c < 3; ++c) differ += built.At(px, py, c) != atFour.At(px, py, c) ? 1 : 0;
+        }
+    }
+    CHECK_EQ(differ, size_t{0});
+}
+
 // HK7 step 3: the mist layer's two numbers reach the scene block beside the fog's colour and density, zero when the scene has no layer. A layer that covers
 // the whole ray is the distance fog, so the picture is that fog's however the shader reads the numbers. The drawn layer itself is the next case's (step 5).
 void testTheMistLayerIsHandedToTheSceneBlock(DeviceFixture& f, FrameHarness& h) {
@@ -5660,6 +5841,7 @@ int main() {
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
         guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
+        guarded("four spot shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Spot); });
         guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
         guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });

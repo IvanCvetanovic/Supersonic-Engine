@@ -537,8 +537,8 @@ nothing visible.
 |---|---|---|---|
 | Placement | `direction`, pointing **toward** the light | world position | world position, `direction` for aim |
 | Shadow target | 4 layers of one 2048² array image | one 1024² cube per caster | one 1024² array layer per caster |
-| Casters | 1, and it must be `lights[0]` | `PointShadow::kMaxShadowCasters` (2) | `SpotLight::kMaxShadowCasters` (2) |
-| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps | project through `spotViewProj[slot]`, 3×3 PCF |
+| Casters | 1, and it must be `lights[0]` | `PointShadow::kMaxShadowCasters` (2) | `SpotLight::kMaxShadowCasters` (4; two by default) |
+| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps | project through `spotViewProj[slot]`, 3×3 PCF; past the second, `spotViewProjHi` and level 0 |
 | Slot index | implicit: index 0 | `attenuation.y`, or -1 | `attenuation.w`, or -1 |
 
 Placement goes through `LightWorldPosition`, which reads
@@ -582,8 +582,10 @@ manifest's (`ShadowMapSizes`: the sun's cascades, the lamps' cubes, the spot arr
 `ShadowSettings::MemoryBytes` says what another choice costs), and `VulkanRenderer::ApplyShadowResolution` replaces them while running:
 each map builds its replacement image and framebuffers against the render pass it already has (no pipeline is rebuilt), the GPU is waited for,
 they are swapped, bindings 1, 3 and 4 are written again and the shadow cache forgets everything. A request that fails keeps the old maps.
-**How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default (the capacity, what the scene shader reads) and
-clamped to it: the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
+**How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default and clamped to the capacity, two point lamps
+(`PointShadow::kMaxShadowCasters`) and four spot lamps (`SpotLight::kMaxShadowCasters`). The scene block holds the first two spot view-projections
+where it always did and the rest at its end (`spotViewProjHi`), so no member a built shader reads moved: a blob or a game's surface shader built
+before reads a prefix of the block, and draws the third and fourth spot lamps unshadowed. The number is set by the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
 given in `SelectLights` order, so a lamp past the number simply does not cast; a map left past the budget is cleared once and its passes are not counted
 as saved. The lamps' maps are made for the budget (step 4): one cube and one layer of the spot array (a 2D_ARRAY view even of one, which is what the
 shader declares) per lamp that may cast, and one of the smallest size where none may, since the shader's descriptors must name an image; the elements of

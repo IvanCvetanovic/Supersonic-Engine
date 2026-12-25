@@ -78,8 +78,9 @@ struct UniformBufferObject {
 
     // One transform per shadow-casting spot light. A spot is a single frustum,
     // so unlike a point light it is sampled exactly like a cascade: project,
-    // compare.
-    alignas(16) glm::mat4 spotViewProj[SpotLight::kMaxShadowCasters];
+    // compare. The first two lamps' here; the rest are at the end of the block
+    // (spotViewProjHi).
+    alignas(16) glm::mat4 spotViewProj[SpotLight::kViewProjsInPlace];
 
     // rgb = fog colour, a = density. Appended AFTER the matrices and before the
     // light array purely because appending anywhere earlier would shift every
@@ -118,6 +119,10 @@ struct UniformBufferObject {
     // wrapped at 4096; z and w unused. At the END, after the mist, so no member an existing shader reads has moved; scene_ubo.glsl
     // declares it after `fogHeight`, and no stock shader reads it.
     alignas(16) glm::vec4 surfaceClock{0.0f};
+
+    // The view-projections of the spot lamps past the second (HK8 step 2), slot 2 first. At the END for the reason the mist and the clock are: a blob
+    // built before this reads a prefix of the block and shades those two lamps without a shadow.
+    alignas(16) glm::mat4 spotViewProjHi[SpotLight::kMaxShadowCasters - SpotLight::kViewProjsInPlace];
 
     // The light array USED to live here, a fixed eight of them. It is a storage
     // buffer now (set 0, binding 5) so a scene may hold as many as it likes,

@@ -27,7 +27,10 @@
 // a storage buffer below, so their number is a runtime count rather than an
 // array size compiled into every shader that reads this block.
 #define SHADOW_CASCADES      4
-#define SPOT_SHADOW_CASTERS  2
+#define SPOT_SHADOW_CASTERS  4
+// The first two spot lamps' view-projections are in the middle of the block, where two always were; the rest are appended at its end
+// (SpotLight::kViewProjsInPlace), so that no member a built shader reads has moved.
+#define SPOT_VIEWPROJ_HEAD   2
 #define POINT_SHADOW_CASTERS 2
 
 struct Light {
@@ -47,12 +50,13 @@ layout(set = 0, binding = 0) uniform UniformBufferObject {
     vec4 ambientColor;
     vec4 ambientGround;
     vec4 lightCount;
-    mat4 spotViewProj[SPOT_SHADOW_CASTERS];
+    mat4 spotViewProj[SPOT_VIEWPROJ_HEAD];
     vec4 fogColorAndDensity;  // rgb = colour, a = density (0 = no fog)
     vec4 clusterParams;       // xy = render target size in pixels, z = near, w = far
     vec4 environmentParams;   // x = 1 when a cubemap is bound, y = prefiltered mip count
     vec4 fogHeight;           // x = the mist's base height, y = its falloff (0 = no layer), z and w zero (fog.glsl)
     vec4 surfaceClock;        // x = world seconds, y = real seconds, both wrapped at 4096 (the surface shaders' clock)
+    mat4 spotViewProjHi[SPOT_SHADOW_CASTERS - SPOT_VIEWPROJ_HEAD];  // the spot lamps past the second, slot 2 first
 } ubo;
 
 // The froxel grid. Must match core/ClusterGrid.hpp.

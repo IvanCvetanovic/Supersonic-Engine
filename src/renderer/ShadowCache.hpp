@@ -21,7 +21,7 @@ namespace Supersonic {
 class ShadowCache {
 public:
     // Every cascade, every cube face of every point slot, every spot slot.
-    static constexpr std::size_t kMaxPasses = 32;
+    static constexpr std::size_t kMaxPasses = 64;
 
     // True when the pass must be recorded. Remembers the signature either way,
     // so the next frame is compared against what this one decided.

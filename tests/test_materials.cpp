@@ -589,6 +589,7 @@ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
         {"environmentParams", offsetof(UniformBufferObject, environmentParams)},
         {"fogHeight", offsetof(UniformBufferObject, fogHeight)},
         {"surfaceClock", offsetof(UniformBufferObject, surfaceClock)},
+        {"spotViewProjHi", offsetof(UniformBufferObject, spotViewProjHi)},
     };
     // HK7's member is after everything the blobs declared before it, and std140 puts a vec4 on 16 bytes.
     CHECK_MSG(offsetof(UniformBufferObject, fogHeight) >= offsetof(UniformBufferObject, environmentParams) + 16,
@@ -1314,18 +1315,35 @@ static void testTheRegistryRefusesAndRemembersWithoutADevice() {
     std::filesystem::remove_all(dir);
 }
 
-// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order, the mist layer (HK7) and after it the surface shaders' clock
-// (HK9) at the end.
+// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order; at the end the mist layer (HK7), after it the surface shaders' clock
+// (HK9), and after that the view-projections of the spot lamps past the second (HK8 step 2).
 static void testTheSceneBlockAndTheUniformStructAgree() {
     const std::vector<std::string> glsl = sceneBlockMembersOfTheInclude();
     const std::vector<std::string> cpp = blockMembers(withoutComments("src/renderer/VulkanPipeline.hpp"), "struct UniformBufferObject {", "\n};",
                                                       std::regex("alignas\\(16\\)\\s+[\\w:]+\\s+(\\w+)(\\[[^\\]]*\\])?(\\{[^}]*\\})?\\s*;"));
     CHECK_MSG(glsl.size() >= 15, "the include's block was read, with the mist and the clock: " + std::to_string(glsl.size()));
     CHECK_MSG(cpp == glsl, "the include declares C++'s members, in order");
-    CHECK_MSG(!glsl.empty() && glsl.back() == "surfaceClock", "the clock is the last member, after the mist");
-    static_assert(offsetof(UniformBufferObject, fogHeight) == offsetof(UniformBufferObject, environmentParams) + sizeof(glm::vec4));
-    static_assert(offsetof(UniformBufferObject, surfaceClock) == offsetof(UniformBufferObject, fogHeight) + sizeof(glm::vec4));
-    static_assert(sizeof(UniformBufferObject) == offsetof(UniformBufferObject, surfaceClock) + sizeof(glm::vec4));
+    CHECK_MSG(!glsl.empty() && glsl.back() == "spotViewProjHi", "the spot lamps past the second are the last member, after the clock");
+    // Every member's std140 offset, by hand: a mat4 takes 64 bytes and a vec4 16, each starting on 16; an array of mat4 takes 64 an element. A member that moved breaks every blob built
+    // before it, and a game's own surface shader, so none may: what comes later is appended.
+    static_assert(offsetof(UniformBufferObject, view) == 0);
+    static_assert(offsetof(UniformBufferObject, proj) == 64);
+    static_assert(offsetof(UniformBufferObject, cascadeViewProj) == 128);    // four cascades, 256
+    static_assert(offsetof(UniformBufferObject, cascadeSplits) == 384);
+    static_assert(offsetof(UniformBufferObject, cascadeTexelWorld) == 400);
+    static_assert(offsetof(UniformBufferObject, cameraPosition) == 416);
+    static_assert(offsetof(UniformBufferObject, ambientColor) == 432);
+    static_assert(offsetof(UniformBufferObject, ambientGround) == 448);
+    static_assert(offsetof(UniformBufferObject, lightCount) == 464);
+    static_assert(offsetof(UniformBufferObject, spotViewProj) == 480);       // two in place, 128
+    static_assert(offsetof(UniformBufferObject, fogColorAndDensity) == 608);
+    static_assert(offsetof(UniformBufferObject, clusterParams) == 624);
+    static_assert(offsetof(UniformBufferObject, environmentParams) == 640);
+    static_assert(offsetof(UniformBufferObject, fogHeight) == 656);
+    static_assert(offsetof(UniformBufferObject, surfaceClock) == 672);
+    static_assert(offsetof(UniformBufferObject, spotViewProjHi) == 688);     // the two more, 128
+    static_assert(sizeof(UniformBufferObject) == 816);
+    static_assert(SpotLight::kViewProjsInPlace == 2 && SpotLight::kMaxShadowCasters == 4);
 }
 
 static void testTheSurfaceInterfaceMatchesTheSceneShader() {
