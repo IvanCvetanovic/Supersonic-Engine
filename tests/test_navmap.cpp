@@ -8,18 +8,25 @@
 #include "TestHarness.hpp"
 #include "NavFixtures.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
 #include "core/FlowField.hpp"
 #include "core/FlowFieldCache.hpp"
+#include "core/Heightfield.hpp"
+#include "core/HeightfieldCache.hpp"
 #include "core/NavClearance.hpp"
 #include "core/NavCostMap.hpp"
 #include "core/NavGrid.hpp"
 #include "core/NavObstacles.hpp"
 #include "core/NavSystem.hpp"
 #include "core/StateHash.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -691,7 +698,327 @@ void testObstaclesPublishWithTheirGrid() {
               "withdrawn, the world hashes as it did");
 }
 
+// --- terrain ------------------------------------------------------------------
+
+// A terrain of w x d vertices, one unit apart and centred as the collider is: local x runs from -w/2 to w/2 - 1.
+Heightfield makeField(uint32_t w, uint32_t d, const std::function<float(uint32_t, uint32_t)>& height) {
+    std::vector<float> heights;
+    for (uint32_t z = 0; z < d; ++z) {
+        for (uint32_t x = 0; x < w; ++x) heights.push_back(height(x, z));
+    }
+    Heightfield field;
+    CHECK(field.Build(w, d, 4.0f, std::move(heights)));
+    return field;
+}
+
+// The grid whose cell (i, j) is the terrain's cell (i, j), for a terrain at the origin and unscaled.
+NavBounds alignedBounds(uint32_t w, uint32_t d, float cellSize = 1.0f) {
+    NavBounds bounds;
+    bounds.origin = glm::vec3(-static_cast<float>(w) * 0.5f * cellSize, 0.0f, -static_cast<float>(d) * 0.5f * cellSize);
+    bounds.cellSize = cellSize;
+    return bounds;
+}
+
+NavGrid openGrid(uint32_t width, uint32_t height) {
+    NavGrid grid;
+    CHECK(grid.Resize(width, height));
+    return grid;
+}
+
+uint32_t blockedCells(const NavGrid& grid) {
+    return static_cast<uint32_t>(std::count(grid.CostMap().Costs().begin(), grid.CostMap().Costs().end(), 0));
+}
+
+uint32_t stampFresh(const Heightfield& field, const NavBounds& bounds, uint32_t width, uint32_t height,
+                    const NavTerrainOptions& options, const glm::mat4& world = glm::mat4(1.0f), NavGrid* out = nullptr) {
+    NavGrid grid = openGrid(width, height);
+    const uint32_t blocked = NavSystem::StampHeightfield(bounds, field, world, grid, options);
+    CHECK_EQ(blocked, blockedCells(grid));
+    if (out) *out = std::move(grid);
+    return blocked;
+}
+
+NavTerrainOptions slopeLimit(uint32_t thousandths) {
+    NavTerrainOptions options;
+    options.slopeLimitThousandths = thousandths;
+    return options;
+}
+
+NavTerrainOptions waterAt(int32_t mm) {
+    NavTerrainOptions options;
+    options.waterLevelMm = mm;
+    return options;
+}
+
+void testFlatGroundAndWater() {
+    const Heightfield flat = makeField(9, 7, [](uint32_t, uint32_t) { return 0.0f; });
+    const NavBounds bounds = alignedBounds(9, 7);
+    CHECK_MSG(stampFresh(flat, bounds, 8, 6, NavTerrainOptions{}) == 0, "nothing is too steep or wet by default");
+    CHECK_MSG(stampFresh(flat, bounds, 8, 6, slopeLimit(0)) == 0, "flat ground is walkable with no slope allowed");
+    CHECK_MSG(stampFresh(flat, bounds, 8, 6, waterAt(0)) == 0, "at the water level is not below it");
+    CHECK_MSG(stampFresh(flat, bounds, 8, 6, waterAt(1)) == 48, "a millimetre under, everywhere");
+    NavGrid grid = openGrid(8, 6);
+    CHECK(NavSystem::StampHeightfield(bounds, flat, glm::mat4(1.0f), grid, waterAt(1)) == 48);
+    CHECK_MSG(NavSystem::StampHeightfield(bounds, flat, glm::mat4(1.0f), grid, waterAt(1)) == 0, "a wall is not blocked again");
+}
+
+void testABasinBlocksTheCellsThatReachIntoTheWater() {
+    // One vertex at -1 m: the four cells that meet there, and no other.
+    const Heightfield dip = makeField(7, 7, [](uint32_t x, uint32_t z) { return x == 3 && z == 2 ? -1.0f : 0.0f; });
+    NavGrid grid = openGrid(6, 6);
+    CHECK(NavSystem::StampHeightfield(alignedBounds(7, 7), dip, glm::mat4(1.0f), grid, waterAt(-500)) == 4);
+    CHECK_MSG(grid.Blocked(2, 1) && grid.Blocked(3, 1) && grid.Blocked(2, 2) && grid.Blocked(3, 2),
+              "the cells around vertex (3, 2):" + picture(grid.CostMap()));
+}
+
+void testTheSlopeLimitIsExactAndOfTheGradient() {
+    // A ramp rising half a metre a metre in x: the slope is 0.5.
+    const Heightfield ramp = makeField(9, 9, [](uint32_t x, uint32_t) { return 0.5f * static_cast<float>(x); });
+    const NavBounds bounds = alignedBounds(9, 9);
+    CHECK_MSG(stampFresh(ramp, bounds, 8, 8, slopeLimit(500)) == 0, "at the limit it can be walked");
+    CHECK_MSG(stampFresh(ramp, bounds, 8, 8, slopeLimit(499)) == 64, "a thousandth steeper than allowed cannot");
+
+    // 0.3 along x and 0.4 along z is 0.5 up the gradient, though no edge is steeper than 0.4.
+    const Heightfield tilt = makeField(9, 9, [](uint32_t x, uint32_t z) {
+        return 0.3f * static_cast<float>(x) + 0.4f * static_cast<float>(z);
+    });
+    CHECK(stampFresh(tilt, bounds, 8, 8, slopeLimit(500)) == 0);
+    CHECK(stampFresh(tilt, bounds, 8, 8, slopeLimit(499)) == 64);
+    CHECK_MSG(stampFresh(tilt, bounds, 8, 8, slopeLimit(450)) == 64, "a rule by the steepest edge would let it pass");
+}
+
+void testHeightsAreWholeMillimetres() {
+    const auto ramp = [](float rise) {
+        return makeField(2, 2, [rise](uint32_t x, uint32_t) { return x == 1 ? rise : 0.0f; });
+    };
+    const NavBounds bounds = alignedBounds(2, 2);
+    CHECK_MSG(stampFresh(ramp(0.9996f), bounds, 1, 1, slopeLimit(999)) == 1, "0.9996 m is 1000 mm");
+    CHECK_MSG(stampFresh(ramp(0.9994f), bounds, 1, 1, slopeLimit(999)) == 0, "0.9994 m is 999 mm");
+    const auto level = [](float h) { return makeField(2, 2, [h](uint32_t, uint32_t) { return h; }); };
+    CHECK_MSG(stampFresh(level(-0.0004f), bounds, 1, 1, waterAt(0)) == 0, "-0.4 mm is 0");
+    CHECK_MSG(stampFresh(level(-0.0006f), bounds, 1, 1, waterAt(0)) == 1, "-0.6 mm is -1");
+
+    // Rises and limits at the far end of what the integers hold: exact still.
+    const Heightfield cliff = makeField(2, 2, [](uint32_t x, uint32_t) { return x == 1 ? 1.0e20f : -1.0e20f; });
+    CHECK_MSG(stampFresh(cliff, bounds, 1, 1, slopeLimit(1999999999u)) == 1, "clamped to 2,000,000 m over 1 m");
+    CHECK_MSG(stampFresh(cliff, bounds, 1, 1, slopeLimit(2000000000u)) == 0, "exactly that steep");
+    CHECK_MSG(stampFresh(cliff, bounds, 1, 1, slopeLimit(0xFFFFFFFEu)) == 0, "and the largest limit");
+}
+
+void testATerrainThatIsMovedAndScaled() {
+    const Heightfield dip = makeField(5, 5, [](uint32_t x, uint32_t z) { return x == 2 && z == 2 ? -1.0f : 0.0f; });
+    glm::mat4 world(1.0f);
+    world[0][0] = 2.0f;
+    world[1][1] = 2.0f;
+    world[2][2] = 2.0f;
+    world[3] = glm::vec4(10.0f, 5.0f, -3.0f, 1.0f);
+    NavBounds bounds = alignedBounds(5, 5, 2.0f);
+    bounds.origin += glm::vec3(10.0f, 0.0f, -3.0f);
+    CHECK_MSG(stampFresh(dip, bounds, 4, 4, waterAt(3000), world) == 0, "the dip is at 5 - 2 = 3 m: not below 3000");
+    NavGrid grid = openGrid(4, 4);
+    CHECK(NavSystem::StampHeightfield(bounds, dip, world, grid, waterAt(3001)) == 4);
+    CHECK(grid.Blocked(1, 1) && grid.Blocked(2, 1) && grid.Blocked(1, 2) && grid.Blocked(2, 2));
+    CHECK_MSG(stampFresh(dip, bounds, 4, 4, slopeLimit(999), world) > 0 && stampFresh(dip, bounds, 4, 4, slopeLimit(1415), world) == 0,
+              "a uniform scale does not change the slope");
+}
+
+void testATurnedTerrain() {
+    // A quarter turn: local x goes to world -z and local z to world x. One dip at local vertex (0, 0).
+    const Heightfield dip = makeField(5, 3, [](uint32_t x, uint32_t z) { return x == 0 && z == 0 ? -1.0f : 0.0f; });
+    glm::mat4 turned(1.0f);
+    turned[0] = glm::vec4(0.0f, 0.0f, -1.0f, 0.0f);
+    turned[2] = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    NavBounds bounds;
+    bounds.origin = glm::vec3(-1.5f, 0.0f, -1.5f);
+    NavGrid grid = openGrid(2, 4);
+    CHECK_EQ(NavSystem::StampHeightfield(bounds, dip, turned, grid, waterAt(-500)), 1u);
+    CHECK_MSG(grid.Blocked(0, 3), "local (-2.5, -1.5) is world x -1.5, z 2.5:" + picture(grid.CostMap()));
+}
+
+void testATiltedTerrainIsRefused() {
+    const Heightfield flat = makeField(5, 5, [](uint32_t, uint32_t) { return 0.0f; });
+    const float c = std::cos(0.17f);
+    const float s = std::sin(0.17f);
+    glm::mat4 tilted(1.0f);
+    tilted[1] = glm::vec4(0.0f, c, s, 0.0f);
+    tilted[2] = glm::vec4(0.0f, -s, c, 0.0f);
+    CHECK_MSG(stampFresh(flat, alignedBounds(5, 5), 4, 4, waterAt(100000), tilted) == 0, "not an upright ground");
+    glm::mat4 mirrored(1.0f);
+    mirrored[1][1] = -1.0f;
+    CHECK(stampFresh(flat, alignedBounds(5, 5), 4, 4, waterAt(100000), mirrored) == 0);
+    NavBounds flat2d = alignedBounds(5, 5);
+    flat2d.plane = NavBounds::Plane::XY;
+    CHECK_MSG(stampFresh(flat, flat2d, 4, 4, waterAt(100000)) == 0, "an XY grid has no ground");
+    NavBounds nothing = alignedBounds(5, 5);
+    nothing.cellSize = 0.0f;
+    CHECK(stampFresh(flat, nothing, 4, 4, waterAt(100000)) == 0);
+}
+
+void testCellsOffTheTerrainAreLeftAlone() {
+    const Heightfield flat = makeField(3, 3, [](uint32_t, uint32_t) { return 0.0f; });
+    NavBounds bounds;
+    bounds.origin = glm::vec3(-3.5f, 0.0f, -3.5f);
+    NavGrid grid = openGrid(6, 6);
+    CHECK_MSG(NavSystem::StampHeightfield(bounds, flat, glm::mat4(1.0f), grid, waterAt(10000)) == 4,
+              "only the four cells on it, not the ones touching its edge:" + picture(grid.CostMap()));
+    CHECK(grid.Blocked(2, 2) && grid.Blocked(3, 2) && grid.Blocked(2, 3) && grid.Blocked(3, 3));
+
+    // Half a cell out: a half-covered cell has no whole square at one sample a side, and has two at two.
+    bounds.origin = glm::vec3(-3.0f, 0.0f, -3.0f);
+    NavGrid one = openGrid(6, 6);
+    CHECK_EQ(NavSystem::StampHeightfield(bounds, flat, glm::mat4(1.0f), one, waterAt(10000)), 1u);
+    NavTerrainOptions two = waterAt(10000);
+    two.samplesPerCell = 2;
+    NavGrid halves = openGrid(6, 6);
+    CHECK_EQ(NavSystem::StampHeightfield(bounds, flat, glm::mat4(1.0f), halves, two), 9u);
+}
+
+void testEnoughSamplesAreTakenNotToStepOverTheGround() {
+    // A narrow trench one vertex wide, read by cells four units across.
+    const Heightfield trench = makeField(17, 5, [](uint32_t x, uint32_t) { return x == 2 ? -1.0f : 0.0f; });
+    NavBounds bounds;
+    bounds.origin = glm::vec3(-8.5f, 0.0f, -2.5f);
+    bounds.cellSize = 4.0f;
+    NavGrid grid = openGrid(4, 1);
+    CHECK_EQ(NavSystem::StampHeightfield(bounds, trench, glm::mat4(1.0f), grid, waterAt(-500)), 1u);
+    CHECK(grid.Blocked(0, 0));
+    NavTerrainOptions coarse = waterAt(-500);
+    coarse.samplesPerCell = 1;
+    CHECK_MSG(stampFresh(trench, bounds, 4, 1, coarse) == 0, "one square a cell steps over it: the control");
+    NavTerrainOptions huge = waterAt(-500);
+    huge.samplesPerCell = 100000;
+    CHECK_MSG(stampFresh(trench, bounds, 4, 1, huge) == 1, "capped at sixteen, which is still enough here");
+}
+
+// The normals of the terrain's own triangles, as the solver gives them, at each nav cell of an aligned grid.
+struct ByNormals {
+    uint32_t blocked{0};
+    uint32_t ties{0};
+    std::vector<uint8_t> cells;
+};
+
+ByNormals byNormals(const Heightfield& field, uint32_t width, uint32_t height, double limit, bool steepestEdge = false) {
+    ByNormals out;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            bool steep = false;
+            const float x0 = static_cast<float>(x) - static_cast<float>(field.width()) * 0.5f;
+            const float z0 = static_cast<float>(y) - static_cast<float>(field.depth()) * 0.5f;
+            for (const glm::vec2 centroid : { glm::vec2(x0 + 0.25f, z0 + 0.25f), glm::vec2(x0 + 0.75f, z0 + 0.75f) }) {
+                glm::vec3 corners[3];
+                glm::vec3 normal(0.0f);
+                CHECK(field.TriangleAt(centroid.x, centroid.y, corners, normal));
+                double slope = std::sqrt(static_cast<double>(normal.x) * normal.x + static_cast<double>(normal.z) * normal.z) /
+                               std::fabs(static_cast<double>(normal.y));
+                if (steepestEdge) {
+                    slope = 0.0;
+                    for (int e = 0; e < 3; ++e) {
+                        const glm::vec3 edge = corners[(e + 1) % 3] - corners[e];
+                        const double run = std::sqrt(static_cast<double>(edge.x) * edge.x + static_cast<double>(edge.z) * edge.z);
+                        if (run < 1.2) slope = std::max(slope, std::fabs(static_cast<double>(edge.y)) / run);
+                    }
+                }
+                out.ties += std::fabs(slope - limit) < 1e-3;
+                steep = steep || slope > limit;
+            }
+            out.cells.push_back(steep ? 0 : 1);
+            out.blocked += steep;
+        }
+    }
+    return out;
+}
+
+void testTheSlopeTestAgreesWithTheTerrainsNormals() {
+    uint32_t compared = 0;
+    uint32_t wrong = 0;
+    uint32_t edgeRuleDiffers = 0;
+    for (const uint64_t seed : { 31ull, 32ull, 33ull, 34ull }) {
+        SplitMix64 rng{ seed };
+        const Heightfield field = makeField(20, 17, [&rng](uint32_t, uint32_t) { return 0.125f * static_cast<float>(rng.below(9)); });
+        for (const uint32_t limit : { 110u, 333u, 610u, 905u }) {
+            NavGrid grid = openGrid(19, 16);
+            NavSystem::StampHeightfield(alignedBounds(20, 17), field, glm::mat4(1.0f), grid, slopeLimit(limit));
+            const ByNormals wanted = byNormals(field, 19, 16, limit / 1000.0);
+            const ByNormals edges = byNormals(field, 19, 16, limit / 1000.0, true);
+            CHECK_MSG(wanted.ties == 0, "a slope on the limit would make the oracle a guess: " + std::to_string(wanted.ties));
+            for (uint32_t y = 0; y < 16; ++y) {
+                for (uint32_t x = 0; x < 19; ++x) {
+                    ++compared;
+                    wrong += grid.Blocked(x, y) != (wanted.cells[y * 19 + x] == 0);
+                    edgeRuleDiffers += grid.Blocked(x, y) != (edges.cells[y * 19 + x] == 0);
+                }
+            }
+        }
+    }
+    CHECK_MSG(compared == 4864 && wrong == 0, std::to_string(wrong) + " of " + std::to_string(compared));
+    CHECK_MSG(edgeRuleDiffers > 100, "the edge rule is another answer: " + std::to_string(edgeRuleDiffers));
+}
+
+void testTheRegistryStampsWhatTheSolverWouldCollide() {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    HeightfieldColliderComponent collider;
+    collider.width = 17;
+    collider.depth = 13;
+    collider.heightScale = 3.0f;
+    registry.emplace<HeightfieldColliderComponent>(ground, collider);
+    TransformComponent transform;
+    transform.position = glm::vec3(4.0f, 1.0f, -2.0f);
+    registry.emplace<TransformComponent>(ground, transform);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    NavBounds bounds = alignedBounds(17, 13);
+    bounds.origin += glm::vec3(4.0f, 0.0f, -2.0f);
+    NavTerrainOptions options = slopeLimit(250);
+    options.waterLevelMm = 1000;
+    NavGrid byRegistry = openGrid(16, 12);
+    const uint32_t blocked = NavSystem::StampHeightfields(registry, bounds, byRegistry, options);
+    CHECK_MSG(blocked > 0 && blocked < 16 * 12, "some ground is steep or wet and some is not: " + std::to_string(blocked));
+
+    const Heightfield* read = HeightfieldCache::For(registry).Read(registry.get<HeightfieldColliderComponent>(ground));
+    CHECK(read != nullptr);
+    if (read) {
+        NavGrid direct = openGrid(16, 12);
+        NavSystem::StampHeightfield(bounds, *read, registry.get<WorldTransformComponent>(ground).matrix, direct, options);
+        CHECK(sameCosts(byRegistry.CostMap(), direct.CostMap()));
+    }
+
+    const auto stamps = [&](const NavTerrainOptions& asked) {
+        NavGrid grid = openGrid(16, 12);
+        return NavSystem::StampHeightfields(registry, bounds, grid, asked);
+    };
+    registry.get<HeightfieldColliderComponent>(ground).isTrigger = true;
+    CHECK_MSG(stamps(options) == 0, "a trigger is not ground");
+    registry.get<HeightfieldColliderComponent>(ground).isTrigger = false;
+    NavTerrainOptions otherLayer = options;
+    otherLayer.layerMask = ~registry.get<HeightfieldColliderComponent>(ground).layer;
+    CHECK(stamps(otherLayer) == 0);
+    Activation::SetActive(registry, ground, false);
+    CHECK_MSG(stamps(options) == 0, "switched off is not there");
+    Activation::SetActive(registry, ground, true);
+    registry.emplace<BoxColliderComponent>(ground);
+    CHECK_MSG(stamps(options) == 0, "the solver collides an entity with a box as a box");
+    registry.remove<BoxColliderComponent>(ground);
+    CHECK_EQ(stamps(options), blocked);
+}
+
 // --- pins -------------------------------------------------------------------
+
+void testThePinnedTerrain() {
+    Fnv fold;
+    for (const uint64_t seed : { 41ull, 42ull }) {
+        SplitMix64 rng{ seed };
+        const Heightfield field = makeField(33, 29, [&rng](uint32_t, uint32_t) { return 0.0625f * static_cast<float>(rng.below(21)); });
+        NavTerrainOptions options = slopeLimit(700);
+        options.waterLevelMm = 250;
+        NavGrid grid = openGrid(32, 28);
+        const uint32_t blocked = NavSystem::StampHeightfield(alignedBounds(33, 29), field, glm::mat4(1.0f), grid, options);
+        CHECK_MSG(blocked > 50 && blocked < 32 * 28 - 50, "a pin of a mixed map says more: " + std::to_string(blocked));
+        fold.u32(blocked);
+        for (const NavCostMap::Cost cost : grid.CostMap().Costs()) fold.u32(cost);
+    }
+    CHECK_MSG(fold.hash == 4840626328574191645ull, "terrain folds " + std::to_string(fold.hash));
+}
 
 void testThePinnedClassMaps() {
     Fnv fold;
@@ -732,7 +1059,19 @@ void runTests() {
     testTheOrderOfStampsDoesNotShow();
     testTheHashIsOfWhatAnUnstampWillRead();
     testObstaclesPublishWithTheirGrid();
+    testFlatGroundAndWater();
+    testABasinBlocksTheCellsThatReachIntoTheWater();
+    testTheSlopeLimitIsExactAndOfTheGradient();
+    testHeightsAreWholeMillimetres();
+    testATerrainThatIsMovedAndScaled();
+    testATurnedTerrain();
+    testATiltedTerrainIsRefused();
+    testCellsOffTheTerrainAreLeftAlone();
+    testEnoughSamplesAreTakenNotToStepOverTheGround();
+    testTheSlopeTestAgreesWithTheTerrainsNormals();
+    testTheRegistryStampsWhatTheSolverWouldCollide();
     testThePinnedClassMaps();
+    testThePinnedTerrain();
 }
 
 } // namespace
