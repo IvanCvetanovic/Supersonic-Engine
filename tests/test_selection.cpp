@@ -12,16 +12,22 @@
 #include "core/PointerGestures.hpp"
 #include "core/Raycast.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SelectionDraw.hpp"
 #include "core/SelectionPick.hpp"
 #include "core/SelectionSet.hpp"
 #include "core/SpatialIndex.hpp"
 #include "core/StateHash.hpp"
+#include "core/UISystem.hpp"
 #include "core/ViewportInfo.hpp"
+#include "core/WorldShapes.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <imgui.h>
 
 #include <algorithm>
+#include <array>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -982,6 +988,195 @@ void testFromInput() {
     Input::Update(RawInputState{});
 }
 
+// ---- drawing ------------------------------------------------------------------------------------------------------------------------------------------------
+
+void testRingsAndOrderLines() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity a = unit(registry, {1.0f, 0.0f, 2.0f});
+    const entt::entity parent = unit(registry, {10.0f, 0.0f, 0.0f});
+    const entt::entity child = unit(registry, {1.0f, 0.0f, 0.0f});
+    registry.emplace<HierarchyComponent>(child).parent = parent;
+    const entt::entity off = unit(registry, {5.0f, 0.0f, 5.0f});
+    Activation::SetActive(registry, off, false);
+    const entt::entity bare = registry.create();
+
+    WorldShapes shapes;
+    SelectionRingStyle style;
+    style.radius = 2.0f;
+    style.lift = 0.25f;
+    style.segments = 8;
+    SelectionDraw::Rings(shapes, registry, std::vector<entt::entity>{a, child, off, bare, entt::null}, style);
+    const auto& v = shapes.Vertices();
+    CHECK_EQ(v.size(), size_t{32});   // two rings of eight lines
+    bool onRings = v.size() == 32;
+    for (size_t i = 0; onRings && i < v.size(); ++i) {
+        const glm::vec3 centre = i < 16 ? glm::vec3(1.0f, 0.25f, 2.0f) : glm::vec3(11.0f, 0.25f, 0.0f);
+        onRings = std::fabs(glm::length(v[i].position - centre) - 2.0f) < 1e-4f && std::fabs(v[i].position.y - 0.25f) < 1e-4f &&
+                  v[i].color == style.color;
+    }
+    CHECK_MSG(onRings, "each ring is centred on the unit, lifted, the child on where it stands in the world");
+    CHECK(shapes.OverlayVertices().empty());
+
+    WorldShapes sized;
+    SelectionDraw::Rings(sized, registry, std::vector<entt::entity>{a, parent}, style,
+                         [&](entt::entity e) { return e == a ? 0.5f : 0.0f; });
+    CHECK_EQ(sized.Vertices().size(), size_t{16});
+    CHECK(!sized.Vertices().empty() && std::fabs(glm::length(sized.Vertices()[0].position - glm::vec3(1.0f, 0.25f, 2.0f)) - 0.5f) < 1e-4f);
+
+    WorldShapes over;
+    style.pass = WorldShapePass::Overlay;
+    SelectionDraw::Rings(over, registry, std::vector<entt::entity>{a}, style);
+    CHECK(over.Vertices().empty() && over.OverlayVertices().size() == 16);
+
+    WorldShapes order;
+    OrderLineStyle line;
+    line.lift = 0.5f;
+    line.markerRadius = 1.0f;
+    line.segments = 6;
+    SelectionDraw::OrderLine(order, {0.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 3.0f}, line);
+    CHECK_EQ(order.Vertices().size(), size_t{14});   // the line and six segments
+    CHECK(order.Vertices().size() == 14 && order.Vertices()[0].position == glm::vec3(0.0f, 0.5f, 0.0f) &&
+          order.Vertices()[1].position == glm::vec3(4.0f, 0.5f, 3.0f));
+    CHECK(order.Vertices().size() == 14 && std::fabs(glm::length(order.Vertices()[2].position - glm::vec3(4.0f, 0.5f, 3.0f)) - 1.0f) < 1e-4f);
+    WorldShapes plain;
+    line.markerRadius = 0.0f;
+    SelectionDraw::OrderLine(plain, {0.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 3.0f}, line);
+    CHECK_EQ(plain.Vertices().size(), size_t{2});
+}
+
+void testAMarqueeInTheWorldLandsOnItsPixels() {
+    const glm::vec2 a(900.0f, 600.0f);
+    const glm::vec2 b(300.0f, 200.0f);   // given the other way round
+    const glm::vec4 color(1.0f, 0.0f, 0.0f, 1.0f);
+    for (const bool orthographic : {false, true}) {
+        CameraComponent camera = cameraAt({3.0f, 20.0f, 9.0f}, -70.0f, -55.0f);
+        if (orthographic) {
+            camera.projection = CameraComponent::Projection::Orthographic;
+            camera.orthoHeight = 12.0f;
+        }
+        WorldShapes shapes;
+        SelectionDraw::Marquee(shapes, camera, kView, a, b, color);
+        CHECK(shapes.Vertices().empty());
+        CHECK_EQ(shapes.OverlayVertices().size(), size_t{8});
+        std::vector<glm::vec2> onScreen;
+        for (const auto& v : shapes.OverlayVertices()) {
+            const auto s = ownScreen(camera, v.position);
+            CHECK(s.has_value());
+            if (s) onScreen.emplace_back(*s);
+        }
+        const std::array<glm::vec2, 8> expected{{{300, 200}, {900, 200}, {900, 200}, {900, 600}, {900, 600}, {300, 600}, {300, 600}, {300, 200}}};
+        bool there = onScreen.size() == 8;
+        for (size_t i = 0; there && i < 8; ++i) there = glm::length(onScreen[i] - expected[i]) < 0.5f;
+        CHECK_MSG(there, "four edges on the pixels of the rectangle");
+
+        CameraComponent moved = camera;
+        moved.position.x += 0.5f;
+        const auto s = ownScreen(moved, shapes.OverlayVertices().empty() ? glm::vec3(0.0f) : shapes.OverlayVertices()[0].position);
+        CHECK_MSG(s && glm::length(glm::vec2(*s) - expected[0]) > 5.0f, "CONTROL: a camera moved half a unit puts it elsewhere");
+    }
+    WorldShapes none;
+    SelectionDraw::Marquee(none, cameraAt({0.0f, 0.0f, 0.0f}, -90.0f, 0.0f), UIRect{}, a, b, color);
+    SelectionDraw::Marquee(none, cameraAt({0.0f, 0.0f, 0.0f}, -90.0f, 0.0f), kView, {std::numeric_limits<float>::quiet_NaN(), 0.0f}, b, color);
+    CHECK(none.OverlayVertices().empty());
+}
+
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1600.0f, 900.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+// The bounding box of the pure-red vertices of one HUD frame, or nothing when there were none.
+std::optional<UIRect> redBounds(entt::registry& registry, const UIRect& view) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1600.0f, 900.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(-4000.0f, -4000.0f);
+    UICanvas::UIKeyboard keyboard;
+    UISystem::Render(registry, view, pointer, keyboard, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+
+    std::optional<UIRect> bounds;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        for (const ImDrawVert& v : data->CmdLists[list]->VtxBuffer) {
+            if (v.col != IM_COL32(255, 0, 0, 255)) continue;
+            const glm::vec2 p(v.pos.x, v.pos.y);
+            if (!bounds) bounds = UIRect{p, p};
+            bounds->min = glm::min(bounds->min, p);
+            bounds->max = glm::max(bounds->max, p);
+        }
+    }
+    return bounds;
+}
+
+// Each edge within 4 pixels: half the 4 pixel line, ImGui's half-pixel offset of a line and its anti-aliased fringe.
+bool near2(const std::optional<UIRect>& got, const glm::vec2& min, const glm::vec2& max) {
+    if (!got) return false;
+    const glm::vec2 low = glm::abs(got->min - min);
+    const glm::vec2 high = glm::abs(got->max - max);
+    return low.x <= 4.0f && low.y <= 4.0f && high.x <= 4.0f && high.y <= 4.0f;
+}
+
+void testTheHudMarqueeLandsOnItsPixels() {
+    HeadlessImGui imgui;
+    // Not 1080 high and not at the origin, so the scale is not 1 and the origin is not zero.
+    const UIRect view{{100.0f, 50.0f}, {1300.0f, 770.0f}};
+    const glm::vec2 a(900.0f, 600.0f);
+    const glm::vec2 b(300.0f, 200.0f);
+    MarqueeStyle style;
+    style.color = {1.0f, 0.0f, 0.0f, 1.0f};
+    style.thickness = 4.0f;
+
+    entt::registry registry;
+    std::array<entt::entity, 4> lines{};
+    for (entt::entity& line : lines) line = registry.create();
+    const auto put = [&]() {
+        const auto shapes = SelectionDraw::MarqueeShapes(registry, view, a, b, style);
+        for (size_t i = 0; i < lines.size(); ++i) registry.emplace_or_replace<UIShapeComponent>(lines[i], shapes[i]);
+    };
+    put();
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const UIShapeComponent& shape = registry.get<UIShapeComponent>(lines[i]);
+        CHECK(shape.kind == UIShapeComponent::Kind::Line && !shape.worldSpace && shape.anchor == UIAnchor::TopLeft);
+    }
+    const float scale = UICanvas::ScaleOf(registry, view);
+    CHECK(std::fabs(scale - 1.0f) > 0.1f);
+    CHECK_MSG(std::fabs(registry.get<UIShapeComponent>(lines[0]).thickness * scale - 4.0f) < 1e-3f, "4 pixels whatever the scale");
+    const auto leftToRight = redBounds(registry, view);
+    CHECK_MSG(near2(leftToRight, {300.0f, 200.0f}, {900.0f, 600.0f}), "the rectangle is where it was dragged");
+
+    // Right to left: the HUD mirrors screen placements, and the helper accounts for it.
+    registry.ctx().emplace<UICanvas::UIDirectionSettings>().direction = UICanvas::UIDirectionSettings::Direction::RightToLeft;
+    const auto unadjusted = redBounds(registry, view);
+    CHECK_MSG(near2(unadjusted, {500.0f, 200.0f}, {1100.0f, 600.0f}), "CONTROL: the left-to-right shapes land mirrored");
+    put();
+    const auto rightToLeft = redBounds(registry, view);
+    CHECK_MSG(near2(rightToLeft, {300.0f, 200.0f}, {900.0f, 600.0f}), "and the ones made for it land where dragged");
+
+    // A corner outside the view is brought to its edge; a view of no size or a corner that is not a number draws nothing.
+    registry.ctx().erase<UICanvas::UIDirectionSettings>();
+    const auto clipped = SelectionDraw::MarqueeShapes(registry, view, {-500.0f, 100.0f}, {200.0f, 2000.0f}, style);
+    for (size_t i = 0; i < lines.size(); ++i) registry.emplace_or_replace<UIShapeComponent>(lines[i], clipped[i]);
+    CHECK(near2(redBounds(registry, view), {100.0f, 100.0f}, {200.0f, 770.0f}));
+    for (const auto& shape : SelectionDraw::MarqueeShapes(registry, UIRect{}, a, b, style)) CHECK(!shape.visible);
+    for (const auto& shape : SelectionDraw::MarqueeShapes(registry, view, {std::numeric_limits<float>::quiet_NaN(), 0.0f}, b, style)) {
+        CHECK(!shape.visible);
+    }
+}
+
 void runTests() {
     testSetIsSortedAndUnique();
     testEntitiesBecomeTheirIdsAndNeverMakeOne();
@@ -998,8 +1193,11 @@ void runTests() {
     testDoubleTaps();
     testTwoFingersAndCancel();
     testFromInput();
+    testRingsAndOrderLines();
+    testAMarqueeInTheWorldLandsOnItsPixels();
+    testTheHudMarqueeLandsOnItsPixels();
 }
 
 }   // namespace
 
-TEST_MAIN("test_selection", 1)
+TEST_MAIN("test_selection", 450)

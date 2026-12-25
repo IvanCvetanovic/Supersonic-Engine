@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Selection rings, order lines and a drag rectangle (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new functions
+Changed:    `core/SelectionDraw.hpp`: `Rings` and `OrderLine` emit `WorldShapes` lines; `Marquee` draws a screen rectangle as overlay lines in the world; `MarqueeShapes` returns four `UIShapeComponent` lines that land on the rectangle's pixels at the HUD's scale, also under a right-to-left HUD (the game puts them on four entities of its own).
+Affects:    Nothing that does not call them.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (ring and line geometry; the world marquee projected back onto its pixels, with a moved camera as the control; the HUD marquee read from the vertices `UISystem::Render` makes, left to right and right to left). Not looked at on a real GPU (queue, BK.HS11). No game suite run.
+
 ### An optional gesture machine: tap, hold, drag, two fingers (HS11)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new class and function
 Changed:    `PointerGestures` (`core/PointerGestures.hpp`) turns `Input::Contact`s (fingers, or the left button as contact 0) into `Tap` (and a double tap), `Hold`, drags (flagged when held first) and a two-finger drag, with every threshold in `GestureSettings`. `UpdateFromInput` feeds it from `Input` and `ViewportInfo`, once a rendered frame.
