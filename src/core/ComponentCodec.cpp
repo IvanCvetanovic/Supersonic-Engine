@@ -604,7 +604,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
 
     if (const auto* surface = registry.try_get<PhysicsMaterialComponent>(entity)) {
         out << indent << "\"PhysicsMaterial\": { \"Friction\": " << surface->friction
-            << ", \"Restitution\": " << surface->restitution << " },\n";
+            << ", \"Restitution\": " << surface->restitution;
+        // Only when it says something (HP14), so a scene without a surface is written as it always was.
+        if (surface->surface != kDefaultSurface) out << ", \"Surface\": " << surface->surface;
+        out << " },\n";
     }
 
     if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
@@ -1643,6 +1646,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         auto& surface = registry.emplace_or_replace<PhysicsMaterialComponent>(entity);
         surface.friction = m["Friction"].AsFloat(0.4f);
         surface.restitution = m["Restitution"].AsFloat(0.3f);
+        // A count: not a number and negative are 0, past what a SurfaceId holds is the most it holds (core/JsonInts.hpp).
+        surface.surface = static_cast<SurfaceId>(std::min<uint32_t>(asCount(m["Surface"].AsNumber(0.0)), std::numeric_limits<SurfaceId>::max()));
     }
 
     if (node.Has("BoxCollider")) {

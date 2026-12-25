@@ -503,6 +503,12 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
     }
 }
 
+SurfaceId PhysicsSystem::SurfaceOf(const entt::registry& registry, entt::entity entity) {
+    if (entity == entt::null || !registry.valid(entity)) return kDefaultSurface;
+    const auto* material = registry.try_get<PhysicsMaterialComponent>(entity);
+    return material != nullptr ? material->surface : kDefaultSurface;
+}
+
 bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, entt::entity b, bool ignore) {
     if (a == b || !registry.valid(a) || !registry.valid(b)) return false;
 
