@@ -38,7 +38,7 @@ struct ProjectileComponent {
     uint32_t pierceCount{0};             // how many targets it passes through before it stops
     uint32_t bounceCount{0};             // how many times it reflects before it stops; pierces are spent first
     float restitution{1.0f};             // the normal speed it keeps at a bounce
-    bool hitTriggers{false};
+    bool hitTriggers{false};             // triggers are targets too; nothing reflects off one, and one the shot started inside is gone through with no pierce spent
     float pushMass{0.0f};                // kilograms; > 0 and a dynamic body it hits is given an impulse of pushMass x the approach speed, into the body
 
     // ---- running state: not scene data (Stop, load and undo make it new), hashed, carried by a checkpoint ----
@@ -54,6 +54,7 @@ struct ProjectileComponent {
     std::vector<Passed> passed{};        // the targets already passed through, in the order they were
 };
 
+// Pierced is "it went on through": a pierce was spent, except on a trigger the shot started inside.
 enum class ProjectileOutcome : uint8_t { Stopped, Pierced, Bounced };
 
 // One hit of one tick. `fraction` is of the WHOLE tick (0..1), also after a bounce; `approachSpeed` is the speed into the surface, along -normal.

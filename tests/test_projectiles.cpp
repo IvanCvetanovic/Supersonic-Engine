@@ -630,6 +630,87 @@ static void testTriggersAndTheLayerMask() {
     }
 }
 
+// A trigger is no surface: nothing reflects off it (it is met as any other target is, or gone through), and a shot born inside one, a zone round a muzzle or a target, goes on.
+static void testATriggerIsNoSurfaceToBounceOffAndOneTheShotStartsInsideDoesNotStopIt() {
+    {
+        // A ricochet shot meets a thick volume with no pierce left: it stops there as a shot with no bounces does, and keeps its velocity. THE CONTROL: the same box solid bounces it.
+        for (const bool trigger : {true, false}) {
+            World w;
+            const entt::entity volume = w.box("Volume", glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.0f, 4.0f, 4.0f));
+            w.registry.get<BoxColliderComponent>(volume).isTrigger = trigger;
+            const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(100.0f, 0.0f, 0.0f));
+            w.projectile(shot).hitTriggers = true;
+            w.projectile(shot).bounceCount = 3;
+            ProjectileSystem::Update(w.registry, kDt);
+            CHECK(w.hits().size() == 1);
+            if (w.hits().empty()) continue;
+            CHECK_MSG(w.hits().front().outcome == (trigger ? ProjectileOutcome::Stopped : ProjectileOutcome::Bounced), trigger ? "nothing bounces off a trigger" : "the control bounces");
+            CHECK(w.projectile(shot).bounced == (trigger ? 0u : 1u));
+            CHECK_MSG(w.projectile(shot).velocity.x == (trigger ? 100.0f : -100.0f), std::to_string(w.projectile(shot).velocity.x));
+        }
+    }
+    {
+        // The pierce a trigger entered costs is kept, and after it the wall bounces the shot as ever.
+        World w;
+        const entt::entity volume = thinWall(w, "Volume", 1.0f);
+        w.registry.get<BoxColliderComponent>(volume).isTrigger = true;
+        const entt::entity wall = thinWall(w, "Wall", 3.0f);
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(200.0f, 0.0f, 0.0f));
+        w.projectile(shot).hitTriggers = true;
+        w.projectile(shot).pierceCount = 1;
+        w.projectile(shot).bounceCount = 1;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 2 && w.projectile(shot).pierced == 1u && w.projectile(shot).bounced == 1u);
+        if (w.hits().size() == 2) CHECK(w.hits()[0].other == volume && w.hits()[0].outcome == ProjectileOutcome::Pierced && w.hits()[1].other == wall && w.hits()[1].outcome == ProjectileOutcome::Bounced);
+    }
+    // Born inside a zone: it is told of it, goes on with nothing spent, and meets what is behind. A pierce is still there for the first wall of two.
+    for (const uint32_t pierce : {0u, 1u}) {
+        World w;
+        const entt::entity zone = w.box("Zone", glm::vec3(0.0f), glm::vec3(1.0f, 4.0f, 4.0f));
+        w.registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const entt::entity near = thinWall(w, "Near", 3.0f);
+        const entt::entity far = thinWall(w, "Far", 4.0f);
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).hitTriggers = true;
+        w.projectile(shot).pierceCount = pierce;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK_MSG(w.hits().size() == 2u + pierce, std::to_string(w.hits().size()) + " hits with pierce " + std::to_string(pierce));
+        if (w.hits().size() != 2u + pierce) continue;
+        CHECK(w.hits()[0].other == zone && w.hits()[0].isTrigger && w.hits()[0].startsOverlapping && w.hits()[0].outcome == ProjectileOutcome::Pierced);
+        CHECK(w.hits()[1].other == near && w.hits()[1].outcome == (pierce == 0u ? ProjectileOutcome::Stopped : ProjectileOutcome::Pierced));
+        if (pierce == 1u) CHECK(w.hits()[2].other == far && w.hits()[2].outcome == ProjectileOutcome::Stopped);
+        CHECK_MSG(w.projectile(shot).pierced == pierce, "the zone spent nothing");
+    }
+    {
+        // Told once: a shot that is still inside on the next tick is not told of it again.
+        World w;
+        const entt::entity zone = w.box("Zone", glm::vec3(0.0f), glm::vec3(20.0f, 4.0f, 4.0f));
+        w.registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(10.0f, 0.0f, 0.0f));
+        w.projectile(shot).hitTriggers = true;
+        w.tick();
+        CHECK(w.hits().size() == 1 && w.alive(shot));
+        w.tick();
+        CHECK_MSG(w.hits().empty() && w.alive(shot), std::to_string(w.hits().size()));
+    }
+    // A zone of a tile map's cells, born in the first: one telling for the run, over ticks that cross several cells.
+    World w;
+    const entt::entity map = makeNamed(w.registry, "Map", glm::vec3(0.0f));
+    TilemapComponent tiles;
+    tiles.Resize(10, 1);
+    for (uint32_t column = 0; column < 8; ++column) tiles.Set(column, 0, TilemapComponent::MakeCell(0));
+    w.registry.emplace<TilemapComponent>(map, tiles);
+    w.registry.emplace<TilemapColliderComponent>(map).isTrigger = true;
+    const entt::entity shot = w.shot("Shot", glm::vec3(0.5f, -0.5f, 0.0f), glm::vec3(75.0f, 0.0f, 0.0f));
+    w.projectile(shot).hitTriggers = true;
+    std::size_t total = 0;
+    for (int i = 0; i < 8; ++i) {
+        w.tick();
+        total += w.hits().size();
+    }
+    CHECK_MSG(total == 1 && w.alive(shot) && w.position(shot).x > 8.0f, std::to_string(total) + " tellings, x " + std::to_string(w.alive(shot) ? w.position(shot).x : -1.0f));
+}
+
 // A one-row map of thick solid cells at the given columns: cell n is the square from x = n to n + 1, y from -1 to 0.
 entt::entity tileWall(World& w, const std::vector<uint32_t>& columns) {
     const entt::entity map = makeNamed(w.registry, "Map", glm::vec3(0.0f));
@@ -873,6 +954,7 @@ void runTests() {
     testTheOwnerIsNotHit();
     testAProjectileDoesNotHitWhatHangsUnderIt();
     testTriggersAndTheLayerMask();
+    testATriggerIsNoSurfaceToBounceOffAndOneTheShotStartsInsideDoesNotStopIt();
     testTileMaps();
     testHitsPushWhatIsDynamic();
     testTheInspectorShowsAProjectile();

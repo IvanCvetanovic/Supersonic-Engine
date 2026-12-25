@@ -124,13 +124,17 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
         record.isTrigger = hit.isTrigger;
         record.startsOverlapping = hit.startsOverlapping;
 
-        if (p.pierced < p.pierceCount) {
+        // A trigger is no surface. One the shot started inside (a zone round a muzzle or a target) is told of and gone through, spending nothing; nothing reflects off one.
+        if (hit.isTrigger && hit.startsOverlapping) {
+            p.passed.push_back({hit.entity, hit.part});
+            record.outcome = ProjectileOutcome::Pierced;
+        } else if (p.pierced < p.pierceCount) {
             ++p.pierced;
             p.passed.push_back({hit.entity, hit.part});
             record.outcome = ProjectileOutcome::Pierced;
             position = at;
             consumed = when;
-        } else if (p.bounced < p.bounceCount && !hit.startsOverlapping && into > 0.0f) {
+        } else if (p.bounced < p.bounceCount && !hit.startsOverlapping && !hit.isTrigger && into > 0.0f) {
             ++p.bounced;
             ++bounces;
             record.outcome = ProjectileOutcome::Bounced;
