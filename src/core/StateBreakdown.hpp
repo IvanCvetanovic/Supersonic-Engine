@@ -61,7 +61,7 @@ struct EntityState {
 };
 
 // One of the world's own terms, in the order the fold mixes them: "ids", "physics", "exceptions", "hold", "events", "random", "audio",
-// "globals", "scenes". Present only when the fold mixed it.
+// "globals", "scenes", "vision". Present only when the fold mixed it.
 struct WorldTerm {
     std::string name;
     std::vector<Field> fields;

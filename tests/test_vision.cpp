@@ -1,10 +1,18 @@
 // VISIBILITY AND FOG OF WAR (HS12, core/VisionGrid.hpp): the line of sight against two oracles (NavGrid::LineOfSight on flat ground with walls, and a brute force over every cell's
-// square on random height maps), the shapes it exists for (slopes, crests, low and high walls, a building looking out of itself), symmetry, the disc, the counters.
+// square on random height maps), the shapes it exists for (slopes, crests, low and high walls, a building looking out of itself), symmetry, the disc, the counters. The store
+// (core/VisionSystem.hpp): who is seen and when the events say so, the turns, the blockers, the incremental counters against a recomputation, the hash, a scene load.
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/NavGrid.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SpatialIndex.hpp"
+#include "core/StateHash.hpp"
 #include "core/VisionGrid.hpp"
+#include "core/VisionSystem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -416,6 +424,501 @@ static void testTheLayersDigestAndTravel() {
     CHECK(!e.Read(bytes, p));
 }
 
+// ---- the store ----------------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+glm::vec3 at(int x, int y) { return glm::vec3(float(x) + 0.5f, 0.0f, float(y) + 0.5f); }   // a cell's middle, on the XZ grid of config()
+
+VisionConfig config(uint32_t width = 32, uint32_t height = 24, uint32_t period = 4) {
+    VisionConfig c;
+    c.width = width;
+    c.height = height;
+    c.period = period;
+    return c;
+}
+
+entt::entity unit(entt::registry& registry, const glm::vec3& position, uint32_t team, float range = 4.0f, float eye = 1.7f) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = position;
+    registry.emplace<VisionComponent>(e, VisionComponent{team, range, eye});
+    EntityIds::Assign(registry, e);
+    return e;
+}
+
+entt::entity building(entt::registry& registry, const glm::vec3& position, const glm::vec2& half, float height) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = position;
+    registry.emplace<VisionBlockerComponent>(e, VisionBlockerComponent{half, height});
+    EntityIds::Assign(registry, e);
+    return e;
+}
+
+// CHECK_EQ prints numbers only.
+#define CHECK_TEXT(got, expected)                                                   \
+    do {                                                                            \
+        const std::string _got = (got);                                             \
+        const std::string _expected = (expected);                                   \
+        CHECK_MSG(_got == _expected, "got '" + _got + "', expected '" + _expected + "'"); \
+    } while (false)
+
+void step(entt::registry& registry, int updates) {
+    for (int i = 0; i < updates; ++i) VisionSystem::Update(registry);
+}
+
+std::string describe(const std::vector<VisionEvent>& events) {
+    std::string out;
+    for (const VisionEvent& e : events) {
+        out += std::to_string(e.team) + (e.entered ? "+" : "-") + std::to_string(e.key);
+        out += e.entity == entt::null ? "(gone) " : " ";
+    }
+    return out;
+}
+
+std::string entered(uint32_t team, const entt::registry& registry, entt::entity e) { return std::to_string(team) + "+" + std::to_string(SpatialKey(registry, e)) + " "; }
+std::string left(uint32_t team, uint64_t key, bool gone = false) { return std::to_string(team) + "-" + std::to_string(key) + (gone ? "(gone) " : " "); }
+
+// The counters a store should hold, worked out from the components alone: the footprints of the blockers and each watcher's disc looked at from where it stands now.
+int countsThatDiffer(const entt::registry& registry, const VisionState& state, uint32_t* solidDiffer = nullptr,
+                     const std::vector<std::pair<int, int>>& walls = {}) {
+    const VisionConfig& c = state.Config();
+    VisionGrid fresh;
+    fresh.Reset(c.width, c.height, c.teams);
+    for (int y = 0; y < int(c.height); ++y)
+        for (int x = 0; x < int(c.width); ++x) fresh.SetGround(x, y, state.Grid().GroundAt(x, y));
+    for (const auto& [x, y] : walls) fresh.SetSolid(x, y, 2500);
+    std::vector<std::pair<entt::entity, VisionGrid::Rect>> footprints;
+    for (const entt::entity e : registry.view<const VisionBlockerComponent, const TransformComponent>()) {
+        if (Activation::Any(registry) && !Activation::IsActive(registry, e)) continue;
+        const auto& blocker = registry.get<VisionBlockerComponent>(e);
+        const glm::vec3 p = registry.get<TransformComponent>(e).position;
+        // On each axis the cells whose middle is within the half extent, or the one under the position when none is; clipped to the grid.
+        const auto axis = [](float middle, float half, int cells) {
+            std::vector<int> found;
+            for (int i = -200; i < cells + 200; ++i)
+                if (std::fabs(float(i) + 0.5f - middle) <= half) found.push_back(i);
+            if (found.empty()) found.push_back(int(std::floor(middle)));
+            std::vector<int> onGrid;
+            for (const int i : found)
+                if (i >= 0 && i < cells) onGrid.push_back(i);
+            return onGrid;
+        };
+        const std::vector<int> xs = axis(p.x, blocker.halfExtent.x, int(c.width));
+        const std::vector<int> ys = axis(p.z, blocker.halfExtent.y, int(c.height));
+        if (xs.empty() || ys.empty()) continue;
+        const VisionGrid::Rect rect{xs.front(), ys.front(), xs.back(), ys.back()};
+        for (const int y : ys)
+            for (const int x : xs) fresh.SetSolid(x, y, std::max(fresh.SolidAt(x, y), int32_t(std::floor(double(blocker.height) * 1000.0 + 0.5))));
+        footprints.push_back({e, rect});
+    }
+    uint32_t wrongSolid = 0;
+    for (int y = 0; y < int(c.height); ++y)
+        for (int x = 0; x < int(c.width); ++x) wrongSolid += fresh.SolidAt(x, y) != state.Grid().SolidAt(x, y);
+    if (solidDiffer != nullptr) *solidDiffer = wrongSolid;
+
+    for (const entt::entity e : registry.view<const VisionComponent, const TransformComponent>()) {
+        if (Activation::Any(registry) && !Activation::IsActive(registry, e)) continue;
+        const auto& v = registry.get<VisionComponent>(e);
+        const glm::vec3 p = registry.get<TransformComponent>(e).position;
+        if (v.team >= c.teams || !(v.sightRange > 0.0f) || !(p.x >= 0 && p.z >= 0 && p.x < float(c.width) && p.z < float(c.height))) continue;
+        VisionGrid::Rect own{};
+        for (const auto& [b, rect] : footprints)
+            if (b == e) own = rect;
+        const uint32_t radius = uint32_t(std::min(64.0, std::floor(double(v.sightRange) + 0.5)));
+        std::vector<uint64_t> bits;
+        fresh.Look(int(p.x), int(p.z), radius, int32_t(std::floor(double(v.eyeHeight) * 1000.0 + 0.5)), own, bits);
+        fresh.Add(v.team, int(p.x), int(p.z), radius, bits);
+    }
+    int differ = 0;
+    for (uint32_t team = 0; team < c.teams; ++team)
+        for (int y = 0; y < int(c.height); ++y)
+            for (int x = 0; x < int(c.width); ++x) differ += fresh.Count(team, x, y) != state.Grid().Count(team, x, y);
+    return differ;
+}
+
+} // namespace
+
+static void testConfiguringAStore() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    VisionSystem::Update(registry);   // nothing to do, nothing to fall over
+    CHECK(VisionSystem::Find(registry) == nullptr);
+    CHECK(!VisionSystem::IsVisible(registry, 0, 0, 0));
+    CHECK(!VisionSystem::SetWall(registry, 0, 0, 1.0f));
+
+    for (int bad = 0; bad < 8; ++bad) {
+        VisionConfig c = config();
+        if (bad == 0) c.bounds.cellSize = 0.0f;
+        if (bad == 1) c.bounds.origin.x = std::nanf("");
+        if (bad == 2) c.width = 0;
+        if (bad == 3) { c.width = 2048; c.height = 1024; }
+        if (bad == 4) c.teams = 0;
+        if (bad == 5) c.teams = VisionGrid::kMaxTeams + 1;
+        if (bad == 6) c.period = 0;
+        if (bad == 7) c.period = VisionSystem::kMaxPeriod + 1;
+        CHECK_MSG(!VisionSystem::Configure(registry, c), "case " + std::to_string(bad));
+        CHECK(VisionSystem::Find(registry) == nullptr);
+    }
+    CHECK(VisionSystem::Configure(registry, config()));
+    CHECK(VisionSystem::Find(registry) != nullptr);
+    step(registry, 3);
+    CHECK_EQ(VisionSystem::Find(registry)->Updates(), uint64_t{3});
+    CHECK(VisionSystem::Configure(registry, config()));
+    CHECK_MSG(VisionSystem::Find(registry)->Updates() == 3u, "the same configuration keeps the store");
+    CHECK(VisionSystem::Configure(registry, config(32, 24, 2)));
+    CHECK_MSG(VisionSystem::Find(registry)->Updates() == 0u, "a different one starts it over");
+    VisionSystem::Remove(registry);
+    CHECK(VisionSystem::Find(registry) == nullptr);
+}
+
+static void testWhoIsSeenAndTheEvents() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config()));
+    const entt::entity a = unit(registry, at(2, 2), 0, 3.0f);
+    const entt::entity b = unit(registry, at(4, 2), 1, 3.0f);
+    const entt::entity c = unit(registry, at(20, 2), 1, 3.0f);
+    CHECK(!VisionSystem::Sees(registry, 0, b));
+    VisionSystem::Update(registry);
+    CHECK_TEXT(describe(VisionSystem::Events(registry)), entered(0, registry, b) + entered(1, registry, a));
+    CHECK(VisionSystem::Sees(registry, 0, b));
+    CHECK(!VisionSystem::Sees(registry, 0, c));
+    CHECK(VisionSystem::Sees(registry, 1, a));
+    CHECK_MSG(VisionSystem::Sees(registry, 0, a), "its own");
+    CHECK(VisionSystem::IsVisible(registry, 0, 2, 2));
+    CHECK(VisionSystem::IsVisible(registry, 0, 5, 2));
+    CHECK(!VisionSystem::IsVisible(registry, 0, 20, 2));
+    CHECK(VisionSystem::IsVisible(registry, 1, 20, 2));
+    CHECK(VisionSystem::IsExplored(registry, 0, 5, 2));
+    CHECK(VisionSystem::IsVisibleAt(registry, 0, glm::vec3(4.5f, 7.0f, 2.5f)));
+    CHECK(VisionSystem::IsExploredAt(registry, 0, at(4, 2)));
+    CHECK(!VisionSystem::IsVisibleAt(registry, 0, glm::vec3(-1.0f, 0.0f, 2.5f)));
+    CHECK(!VisionSystem::IsVisible(registry, 9, 2, 2));
+    step(registry, 2);   // past b's turn (its key is 2, the period 4), so that the next update is not it
+    CHECK_TEXT(describe(VisionSystem::Events(registry)), std::string());
+
+    // Moved out of sight: the target is gone at once; what it saw from there stays until its turn.
+    registry.get<TransformComponent>(b).position = at(20, 5);
+    VisionSystem::Update(registry);
+    CHECK_TEXT(describe(VisionSystem::Events(registry)), left(0, SpatialKey(registry, b)));
+    CHECK_MSG(!VisionSystem::Sees(registry, 0, c), "c is still far");
+    step(registry, 4);
+    CHECK_MSG(!VisionSystem::Sees(registry, 1, a), "b looks from its new place after its turn");
+    CHECK(VisionSystem::IsExplored(registry, 1, 4, 2));
+    CHECK(!VisionSystem::IsVisible(registry, 1, 4, 2));
+
+    // Back, then destroyed: the event says it is gone.
+    registry.get<TransformComponent>(b).position = at(4, 2);
+    step(registry, 4);
+    CHECK(VisionSystem::Sees(registry, 0, b));
+    const uint64_t key = SpatialKey(registry, b);
+    registry.destroy(b);
+    VisionSystem::Update(registry);
+    CHECK_TEXT(describe(VisionSystem::Events(registry)), left(0, key, true) + left(1, SpatialKey(registry, a)));   // a destroyed watcher gives back at once
+}
+
+static void testAMovedWatcherLooksAgainOnItsTurn() {
+    for (const uint32_t period : {1u, 4u, 7u}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        CHECK(VisionSystem::Configure(registry, config(32, 24, period)));
+        const entt::entity a = unit(registry, at(2, 2), 0, 2.0f);
+        const entt::entity b = unit(registry, at(2, 12), 0, 2.0f);
+        VisionSystem::Update(registry);   // update 0
+        registry.get<TransformComponent>(a).position = at(20, 2);
+        registry.get<TransformComponent>(b).position = at(20, 12);
+        int turnA = -1;
+        int turnB = -1;
+        for (int u = 1; u <= 8; ++u) {
+            VisionSystem::Update(registry);
+            if (turnA < 0 && VisionSystem::IsVisible(registry, 0, 20, 2)) turnA = u;
+            if (turnB < 0 && VisionSystem::IsVisible(registry, 0, 20, 12)) turnB = u;
+            CHECK_EQ(VisionSystem::IsVisible(registry, 0, 2, 2), turnA < 0);
+        }
+        const auto expected = [&](entt::entity e) {
+            for (int u = 1;; ++u)
+                if ((SpatialKey(registry, e) + uint64_t(u)) % period == 0) return u;
+        };
+        CHECK_EQ(turnA, expected(a));
+        CHECK_EQ(turnB, expected(b));
+        if (period > 1) CHECK_MSG(turnA != turnB, "their turns differ");
+    }
+}
+
+static void testWhatChangesAtOnce() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(32, 24, 64)));
+    const entt::entity a = unit(registry, at(5, 5), 0, 3.0f);
+    const entt::entity t = unit(registry, at(11, 5), 1, 0.0f);
+    VisionSystem::Update(registry);
+    CHECK(!VisionSystem::Sees(registry, 0, t));
+    CHECK_MSG(!VisionSystem::Sees(registry, 1, a), "range 0 sees nothing");
+    CHECK_MSG(!VisionSystem::IsVisible(registry, 1, 11, 5), "not even its own cell");
+    registry.get<VisionComponent>(a).sightRange = 8.0f;
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::Sees(registry, 0, t));
+    CHECK(VisionSystem::IsVisible(registry, 0, 13, 5));
+
+    registry.get<VisionComponent>(a).team = 1;
+    VisionSystem::Update(registry);
+    CHECK(!VisionSystem::IsVisible(registry, 0, 5, 5));
+    CHECK(VisionSystem::IsVisible(registry, 1, 5, 5));
+    registry.get<VisionComponent>(a).team = 0;
+
+    // A neutral: seen by all, seeing nothing.
+    const entt::entity n = unit(registry, at(8, 5), 7, 8.0f);
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::Sees(registry, 0, n));
+    CHECK(!VisionSystem::Sees(registry, 1, n));
+
+    // Switched off: gives back at once, and is no target.
+    Activation::SetActive(registry, a, false);
+    VisionSystem::Update(registry);
+    CHECK(!VisionSystem::IsVisible(registry, 0, 5, 5));
+    CHECK(!VisionSystem::Sees(registry, 0, n));
+    CHECK(!VisionSystem::Sees(registry, 1, a));
+    Activation::SetActive(registry, a, true);
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::IsVisible(registry, 0, 5, 5));
+
+    // Component removed: dark at once.
+    registry.remove<VisionComponent>(a);
+    VisionSystem::Update(registry);
+    CHECK(!VisionSystem::IsVisible(registry, 0, 5, 5));
+    CHECK_EQ(countsThatDiffer(registry, *VisionSystem::Find(registry)), 0);
+}
+
+static void testOffTheGridSeesNothing() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(16, 16, 1)));
+    const entt::entity a = unit(registry, at(1, 1), 0, 4.0f);
+    const entt::entity b = unit(registry, at(2, 1), 1, 4.0f);
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::Sees(registry, 1, a));
+    registry.get<TransformComponent>(a).position = glm::vec3(-3.0f, 0.0f, 1.0f);
+    VisionSystem::Update(registry);
+    CHECK(!VisionSystem::IsVisible(registry, 0, 1, 1));
+    CHECK(!VisionSystem::Sees(registry, 1, a));
+    CHECK(VisionSystem::Sees(registry, 1, b));
+    registry.get<TransformComponent>(a).position = at(1, 1);
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::IsVisible(registry, 0, 1, 1));
+}
+
+static void testBuildingsAndWalls() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(20, 11, 3)));
+    const entt::entity watcher = unit(registry, at(2, 5), 0, 10.0f);
+    const entt::entity target = unit(registry, at(9, 5), 1, 0.0f);
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::Sees(registry, 0, target));
+
+    const entt::entity house = building(registry, at(5, 5), glm::vec2(0.4f, 2.0f), 5.0f);
+    step(registry, 3);
+    CHECK(!VisionSystem::Sees(registry, 0, target));
+    CHECK_EQ(VisionSystem::Find(registry)->Blockers().size(), size_t{1});
+    const VisionRect cells = VisionSystem::Find(registry)->Blockers()[0].cells;
+    CHECK(cells.minX == 5 && cells.maxX == 5 && cells.minY == 3 && cells.maxY == 7);
+    CHECK(VisionSystem::IsVisible(registry, 0, 5, 5));   // the wall itself is seen
+
+    // A building that is also a watcher and a target: seen by any of its cells, and it sees out.
+    registry.emplace<VisionComponent>(house, VisionComponent{1, 6.0f, 1.7f});
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::Sees(registry, 0, house));
+    CHECK_MSG(VisionSystem::Sees(registry, 1, watcher), "it looks out of itself, across its own cells");
+    CHECK_EQ(countsThatDiffer(registry, *VisionSystem::Find(registry)), 0);
+
+    registry.destroy(house);
+    step(registry, 3);
+    CHECK(VisionSystem::Sees(registry, 0, target));
+
+    // A wall of the game's own.
+    for (uint32_t y = 0; y < 11; ++y) CHECK(VisionSystem::SetWall(registry, 7, y, 3.0f));
+    step(registry, 3);
+    CHECK(!VisionSystem::Sees(registry, 0, target));
+    // A lower building on a wall adds nothing, and taking the building away leaves the wall.
+    const entt::entity shed = building(registry, at(7, 5), glm::vec2(0.1f), 1.0f);
+    step(registry, 3);
+    CHECK_EQ(VisionSystem::Find(registry)->Grid().SolidAt(7, 5), 3000);
+    registry.destroy(shed);
+    step(registry, 3);
+    CHECK_EQ(VisionSystem::Find(registry)->Grid().SolidAt(7, 5), 3000);
+    CHECK(!VisionSystem::Sees(registry, 0, target));
+    for (uint32_t y = 0; y < 11; ++y) CHECK(VisionSystem::SetWall(registry, 7, y, 0.0f));
+    step(registry, 3);
+    CHECK(VisionSystem::Sees(registry, 0, target));
+    CHECK(!VisionSystem::SetWall(registry, 20, 0, 1.0f));
+
+    // A tiny footprint is the cell under it; one off the grid is nothing.
+    building(registry, at(4, 2), glm::vec2(0.05f), 2.0f);
+    building(registry, glm::vec3(-8.0f, 0.0f, 2.0f), glm::vec2(1.0f), 2.0f);
+    VisionSystem::Update(registry);
+    CHECK_EQ(VisionSystem::Find(registry)->Blockers().size(), size_t{1});
+    CHECK_EQ(VisionSystem::Find(registry)->Grid().SolidAt(4, 2), 2000);
+}
+
+static void testIncrementalCountsEqualARecomputation() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    VisionConfig c = config(40, 30, 3);
+    c.teams = 3;
+    CHECK(VisionSystem::Configure(registry, c));
+    Lcg random{99};
+    std::vector<std::pair<int, int>> walls;
+    for (int y = 0; y < 30; ++y)
+        for (int x = 0; x < 40; ++x)
+            if (random.next(100) < 4 && VisionSystem::SetWall(registry, uint32_t(x), uint32_t(y), 2.5f)) walls.push_back({x, y});
+    CHECK(walls.size() > 20);
+
+    std::vector<entt::entity> units;
+    std::vector<entt::entity> houses;
+    int rounds = 0;
+    int differing = 0;
+    int solid = 0;
+    int stale = 0;
+    for (int round = 0; round < 60; ++round) {
+        for (int change = 0; change < 6; ++change) {
+            const uint32_t what = random.next(8);
+            const glm::vec3 where(float(random.next(440)) / 10.0f - 2.0f, 0.0f, float(random.next(340)) / 10.0f - 2.0f);
+            if (what == 0 || units.size() < 20) {
+                units.push_back(unit(registry, where, random.next(4), float(random.next(70)) / 10.0f, float(random.next(40)) / 10.0f));
+            } else if (what == 1) {
+                const size_t i = random.next(uint32_t(units.size()));
+                registry.destroy(units[i]);
+                units.erase(units.begin() + std::ptrdiff_t(i));
+            } else if (what == 2) {
+                houses.push_back(building(registry, where, glm::vec2(float(random.next(30)) / 10.0f, float(random.next(30)) / 10.0f), float(random.next(60)) / 10.0f));
+            } else if (what == 3 && !houses.empty()) {
+                const size_t i = random.next(uint32_t(houses.size()));
+                if (random.next(2) == 0) {
+                    registry.destroy(houses[i]);
+                    houses.erase(houses.begin() + std::ptrdiff_t(i));
+                } else {
+                    registry.get<TransformComponent>(houses[i]).position = where;
+                }
+            } else if (what == 4) {
+                auto& v = registry.get<VisionComponent>(units[random.next(uint32_t(units.size()))]);
+                v.sightRange = float(random.next(70)) / 10.0f;
+                v.team = random.next(4);
+            } else {
+                registry.get<TransformComponent>(units[random.next(uint32_t(units.size()))]).position = where;
+            }
+        }
+        VisionSystem::Update(registry);
+        const VisionState& state = *VisionSystem::Find(registry);
+        stale += countsThatDiffer(registry, state, nullptr, walls) != 0;   // moved watchers have not all looked again yet: the comparison can see it
+        step(registry, 3);
+        uint32_t wrongSolid = 0;
+        differing += countsThatDiffer(registry, *VisionSystem::Find(registry), &wrongSolid, walls);
+        solid += int(wrongSolid);
+        ++rounds;
+    }
+    CHECK_EQ(rounds, 60);
+    CHECK_EQ(differing, 0);
+    CHECK_EQ(solid, 0);
+    CHECK_MSG(stale > 20, "control: before the turns come the counters are not those of where things are");
+    CHECK(units.size() > 10);
+    CHECK(!houses.empty());
+}
+
+static void testTheHash() {
+    const auto build = [](entt::registry& registry, bool reversed, float range = 4.0f) {
+        EntityIds::Attach(registry);
+        std::vector<entt::entity> made;
+        for (int i = 0; i < 6; ++i) made.push_back(registry.create());
+        for (int n = 0; n < 6; ++n) {
+            const int i = reversed ? 5 - n : n;
+            registry.emplace<TransformComponent>(made[size_t(i)]).position = at(3 + i * 4, 5);
+            registry.emplace<VisionComponent>(made[size_t(i)], VisionComponent{uint32_t(i % 2), range, 1.7f});
+            registry.emplace<IdComponent>(made[size_t(i)]).value = uint64_t(100 + i);
+        }
+    };
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity e = registry.create();
+        registry.emplace<TransformComponent>(e);
+        const uint64_t plain = StateHash::Compute(registry);
+        registry.emplace<VisionComponent>(e);
+        CHECK_MSG(StateHash::Compute(registry) == plain, "a component with no store changes nothing");
+        CHECK(VisionSystem::Configure(registry, config()));
+        const uint64_t withStore = StateHash::Compute(registry);
+        CHECK_MSG(withStore != plain, "the store is state");
+        VisionSystem::Update(registry);
+        CHECK(StateHash::Compute(registry) != withStore);
+        VisionSystem::Remove(registry);
+        CHECK_MSG(StateHash::Compute(registry) == plain, "taken away, the hash is as before");
+    }
+    const auto run = [&](bool reversed, const VisionConfig& c, float range, bool visitAndBack) {
+        entt::registry registry;
+        build(registry, reversed, range);
+        VisionSystem::Configure(registry, c);
+        VisionSystem::Update(registry);
+        if (visitAndBack) {
+            entt::entity first = entt::null;
+            for (const entt::entity e : registry.view<IdComponent>())
+                if (registry.get<IdComponent>(e).value == 100) first = e;
+            registry.get<TransformComponent>(first).position = at(3, 18);
+            for (int i = 0; i < 4; ++i) VisionSystem::Update(registry);
+            registry.get<TransformComponent>(first).position = at(3, 5);
+            for (int i = 0; i < 4; ++i) VisionSystem::Update(registry);
+        } else {
+            for (int i = 0; i < 8; ++i) VisionSystem::Update(registry);
+        }
+        return StateHash::Compute(registry);
+    };
+    const uint64_t base = run(false, config(), 4.0f, false);
+    CHECK_MSG(run(true, config(), 4.0f, false) == base, "made in another order, the same");
+    CHECK(run(false, config(), 4.0f, false) == base);
+    CHECK(run(false, config(), 5.0f, false) != base);
+    CHECK(run(false, config(32, 25), 4.0f, false) != base);
+    CHECK_MSG(run(false, config(), 4.0f, true) != base, "what has been explored is state, though nothing else differs");
+}
+
+static void testAReplacingLoadRemovesTheStore() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    unit(registry, at(2, 2), 0);
+    CHECK(VisionSystem::Configure(registry, config()));
+    VisionSystem::Update(registry);
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+    CHECK(SceneSerializer::DeserializeAdditiveFromString(registry, snapshot, 1, "additive").ok);
+    CHECK_MSG(VisionSystem::Find(registry) != nullptr, "an additive load keeps it");
+    VisionSystem::Update(registry);
+    CHECK_EQ(VisionSystem::Find(registry)->Updates(), uint64_t{2});
+    CHECK(SceneSerializer::DeserializeFromString(registry, snapshot).ok);
+    CHECK_MSG(VisionSystem::Find(registry) == nullptr, "a replacing one does not");
+}
+
+static void testWhatAnObserverCanSee() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(20, 11, 1)));
+    const entt::entity observer = unit(registry, at(2, 5), 0, 8.0f);
+    const entt::entity target = unit(registry, at(8, 5), 1, 0.0f);
+    const entt::entity crate = registry.create();
+    registry.emplace<TransformComponent>(crate).position = at(8, 6);
+    const entt::entity ally = unit(registry, at(4, 5), 0, 0.0f);
+    VisionSystem::Update(registry);
+    CHECK(VisionSystem::CanSee(registry, observer, target));
+    CHECK_MSG(VisionSystem::CanSee(registry, observer, crate), "not only targets");
+    CHECK_MSG(VisionSystem::CanSee(registry, observer, ally), "teams are not asked");
+    CHECK_MSG(!VisionSystem::CanSee(registry, crate, target), "an observer needs eyes");
+    registry.get<TransformComponent>(target).position = at(11, 5);
+    CHECK_MSG(!VisionSystem::CanSee(registry, observer, target), "out of range, from where it is now");
+    registry.get<TransformComponent>(target).position = at(8, 5);
+    VisionSystem::SetWall(registry, 5, 5, 4.0f);
+    CHECK(!VisionSystem::CanSee(registry, observer, target));
+    VisionSystem::SetWall(registry, 5, 5, 0.0f);
+    CHECK(VisionSystem::CanSee(registry, observer, target));
+    Activation::SetActive(registry, target, false);
+    CHECK(!VisionSystem::CanSee(registry, observer, target));
+    CHECK(!VisionSystem::CanSee(registry, observer, entt::null));
+}
+
 namespace {
 
 void runTests() {
@@ -429,6 +932,16 @@ void runTests() {
     testLookCountersAndExplored();
     testThePinnedPicture();
     testTheLayersDigestAndTravel();
+    testConfiguringAStore();
+    testWhoIsSeenAndTheEvents();
+    testAMovedWatcherLooksAgainOnItsTurn();
+    testWhatChangesAtOnce();
+    testOffTheGridSeesNothing();
+    testBuildingsAndWalls();
+    testIncrementalCountsEqualARecomputation();
+    testTheHash();
+    testAReplacingLoadRemovesTheStore();
+    testWhatAnObserverCanSee();
 }
 
 } // namespace

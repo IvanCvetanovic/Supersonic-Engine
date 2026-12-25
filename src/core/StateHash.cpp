@@ -25,6 +25,7 @@
 #include "core/StateBreakdown.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TweenComponent.hpp"
+#include "core/VisionSystem.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -131,6 +132,7 @@ constexpr uint64_t kRiggedCameraDomain = 0x5249474745444341ull; // "RIGGEDCA": a
 constexpr uint64_t kNavAgentDomain = 0x4e41564147454e54ull;      // "NAVAGENT": a movement agent's running state (HS5)
 constexpr uint64_t kAnimationGraphDomain = 0x414e494d47524146ull; // "ANIMGRAF": the animation graph of an animator on the tick (HP13)
 constexpr uint64_t kRootMotionDomain = 0x524f4f544d4f544eull;     // "ROOTMOTN": a body moved by its clip's root motion (HP6)
+constexpr uint64_t kVisionDomain = 0x564953494f4e2121ull;       // "VISION!!": who sees what (HS12, core/VisionSystem.hpp)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -1241,7 +1243,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     // pinned a seed), hashes byte for byte as it did before the service existed, so no kCanonical, recording or
     // golden moves. The terms are independent and guarded separately, so landing one without another changes
     // nothing for the other. The fold order, shared by every card that adds one: the entity walk, the id
-    // counter, PhysicsSettings, the world hold, the pending events, THIS, the audio ledger (S11, below), the globals (S19, below it), then the game's contributors. The
+    // counter, PhysicsSettings, the world hold, the pending events, THIS, the audio ledger (S11, below), the globals (S19, below it), the loaded scenes, the vision store (HS12), then the game's contributors. The
     // claimed and pinned flags stay out on purpose (they say how the seed arrived, not what a tick will draw), and
     // so do the engine's particles, which are per-frame and cosmetic and draw from a stateless keyed hash that
     // never creates a service (core/ParticleSystem.hpp).
@@ -1273,6 +1275,11 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 out.Named("entities", i).U64(loaded->scenes[i].entities);
             }
         });
+    }
+
+    // WHO SEES WHAT (HS12): the vision store, only while a game has configured one, guarded like the terms above, after the loaded scenes and before the game's contributors.
+    if (const auto* vision = VisionSystem::Find(registry); vision != nullptr) {
+        foldMixed(chain, "vision", kVisionDomain, [&](Mixer& out) { vision->FoldInto(out); });
     }
 
     // WHAT THE GAME SAYS ITS STATE IS, for the games whose state is not in the

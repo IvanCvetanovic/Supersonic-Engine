@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Who sees what: a vision store in the simulation (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions; a new state-hash term that exists only for a registry with a vision store
+Changed:    `core/VisionSystem.hpp`: `VisionComponent`, `VisionBlockerComponent` and a store a game makes with `VisionSystem::Configure`, updated by its own `VisionSystem::Update` call once a tick: per-team visibility and explored cells, what each team sees of the others, entered and left events, `CanSee` for AI. Nothing in the engine calls it. `StateHash` folds the store ("vision", after the loaded scenes), only while it exists; a replacing scene load removes it.
+Affects:    Nothing that does not call `Configure`. Neither live game does.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a registry without a store hashes as before.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (events, turns, blockers, the counters against a recomputation from the components, the hash with and without a store). No game suite run.
+
 ### A grid that says what a watcher sees (HS12)    the commit that carries this entry, 25 December 2026
 Level:      Additive: a new class
 Changed:    `core/VisionGrid.hpp`: per-team vision on a grid of whole numbers (ground and standing heights in millimetres, line of sight over both, a disc per watcher, counters and explored memory). Pure: no registry, no Vulkan, nothing calls it.
