@@ -37,6 +37,8 @@ struct AnimationGraphLayerState {
     double fromPhase{0.0};
     double elapsed{0.0};    // seconds into the cross-fade
     double duration{0.0};   // its length
+    double entered{0.0};    // the phase the state was entered at, while it is fading in (0 otherwise): the fade ends, the exit times
+                            // the state went past meanwhile are still reached
 };
 
 struct AnimationGraphComponent {

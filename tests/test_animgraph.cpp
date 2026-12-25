@@ -829,6 +829,49 @@ void testAnExitTimeWaitsForItsPhase() {
     CHECK_MSG(stateOf(e) == "Idle", stateOf(e));
 }
 
+// An exit time the state went past while it was still fading in is not lost until the next lap: it is taken when the fade ends.
+void testAnExitTimeCrossedWhileFadingInIsTaken() {
+    const auto walkThenIdle = [](const std::string& exit, const std::string& startPhase = "0") {
+        return built(machine(kStates, R"(
+            { "From": "Idle", "To": "Walk", "When": [ { "Param": "go" } ], "Duration": 0.25, "StartPhase": )" + startPhase + R"( },
+            { "From": "Walk", "To": "Jump", "ExitTime": )" + exit + " }"));
+    };
+    const auto walking = [](const AnimationGraph& graph, AnimationGraphComponent& c) {
+        AnimationGraphSystem::SetParameter(c, "go", 1);
+        stepped(graph, c, 0.125);
+        CHECK(stateOf(c) == "Walk" && L(c).from == "Idle");
+        stepped(graph, c, 0.125);
+    };
+    {
+        const AnimationGraph graph = walkThenIdle("0.1");
+        AnimationGraphComponent c;
+        walking(graph, c);   // past 0.1 and still fading
+        CHECK(stateOf(c) == "Walk" && L(c).from == "Idle" && L(c).phase == 0.125);
+        stepped(graph, c, 0.125);
+        CHECK_MSG(stateOf(c) == "Jump", stateOf(c) + " at " + std::to_string(phaseOf(c)));
+    }
+    {   // Not there yet: it waits.
+        const AnimationGraph graph = walkThenIdle("0.5");
+        AnimationGraphComponent c;
+        walking(graph, c);
+        stepped(graph, c, 0.125);
+        CHECK_MSG(stateOf(c) == "Walk", stateOf(c));
+        stepped(graph, c, 0.25);
+        CHECK_MSG(stateOf(c) == "Jump", stateOf(c));
+    }
+    {   // What the state was entered past is behind it: entered at 0.5, the next crossing of 0.1 is a lap on.
+        const AnimationGraph graph = walkThenIdle("0.1", "0.5");
+        AnimationGraphComponent c;
+        walking(graph, c);
+        stepped(graph, c, 0.125);
+        CHECK_MSG(stateOf(c) == "Walk", stateOf(c) + " at " + std::to_string(phaseOf(c)));
+        stepped(graph, c, 0.25);
+        CHECK_MSG(stateOf(c) == "Walk", stateOf(c) + " at " + std::to_string(phaseOf(c)));
+        stepped(graph, c, 0.25);
+        CHECK_MSG(stateOf(c) == "Jump", stateOf(c) + " at " + std::to_string(phaseOf(c)));
+    }
+}
+
 void testKeysAndTheEndOfAOnceOnlyStateAreReported() {
     const AnimationGraph graph = built(machine(kStates, R"(
         { "From": "Walk", "To": "Jump", "When": [ { "Param": "go" } ], "Duration": 0.5, "StartPhase": 0.25 })"));
@@ -1243,6 +1286,7 @@ void testOnlyASimulatedGraphIsHashed() {
     CHECK(tickedHash(folder, [&](TickPuppet& p) { first_layer(p).phase += 1.0e-9; }) != first);
     CHECK(tickedHash(folder, [&](TickPuppet& p) { first_layer(p).state = "Bow"; }) != first);
     CHECK(tickedHash(folder, [&](TickPuppet& p) { first_layer(p).elapsed += 0.5; }) != first);
+    CHECK(tickedHash(folder, [&](TickPuppet& p) { first_layer(p).entered += 0.5; }) != first);
     // The graph's content: the same run of a graph that says one thing differently, not yet read by any step.
     std::string other = tickGraph();
     other.replace(other.find("0.2"), 3, "0.3");
@@ -1416,7 +1460,8 @@ void testARuntimeSlotCarriesATickedGraphMidFade() {
         }
         restProcess();
         const bool same = restored.state == original.state && restored.from == original.from && restored.phase == original.phase &&
-                          restored.fromPhase == original.fromPhase && restored.elapsed == original.elapsed;
+                          restored.fromPhase == original.fromPhase && restored.elapsed == original.elapsed &&
+                          restored.entered == original.entered;
         if (mode == sg::SnapshotMode::Runtime) {
             CHECK_MSG(same, "restored " + restored.state + " " + std::to_string(restored.phase) + ", was " + original.state + " " +
                                 std::to_string(original.phase));
@@ -1587,6 +1632,7 @@ void runTests() {
     testATriggerIsUsedOnce();
     testAFadeRunsItsLengthAndIsNotInterrupted();
     testAnExitTimeWaitsForItsPhase();
+    testAnExitTimeCrossedWhileFadingInIsTaken();
     testKeysAndTheEndOfAOnceOnlyStateAreReported();
     testAStateTheGraphLostIsTheEntryAndBetweenTwoStepsIsTheirMiddle();
     testTwoRunsOfTheSameStepsAreTheSameBits();

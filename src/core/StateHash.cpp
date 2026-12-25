@@ -920,6 +920,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                     number("AnimationGraph.fromPhase", layer.fromPhase);
                     number("AnimationGraph.elapsed", layer.elapsed);
                     number("AnimationGraph.duration", layer.duration);
+                    // Folded only when a fade entered its state part way through, so that the others hash as before.
+                    if (layer.entered != 0.0) number("AnimationGraph.entered", layer.entered);
                 }
             }
         }

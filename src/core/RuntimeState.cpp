@@ -834,6 +834,7 @@ void writeComponents(const entt::registry& registry, Out& out) {
                     out.d(layer.fromPhase);
                     out.d(layer.elapsed);
                     out.d(layer.duration);
+                    out.d(layer.entered);
                     out.close();
                 }
                 out.w.EndArray();
@@ -1367,6 +1368,7 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                              layer.fromPhase = fields.d();
                              layer.elapsed = fields.d();
                              layer.duration = fields.d();
+                             layer.entered = fields.d();
                              fields.done();
                              layers.push_back(std::move(layer));
                          }

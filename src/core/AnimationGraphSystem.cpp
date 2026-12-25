@@ -339,7 +339,9 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
             if (events != nullptr) events->push_back({AnimationGraphEvent::Entered, l, at.state, {}, {}, 0.0f});
         }
 
-        int fading = at.from.empty() ? -1 : layer.findState(at.from);
+        const bool wasFading = !at.from.empty();
+        const double entered = at.entered;
+        int fading = wasFading ? layer.findState(at.from) : -1;
         if (fading >= 0) at.elapsed += dt;
         if (fading < 0 || !(at.elapsed < at.duration)) {
             fading = -1;
@@ -347,6 +349,7 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
             at.fromPhase = 0.0;
             at.elapsed = 0.0;
             at.duration = 0.0;
+            at.entered = 0.0;
         }
 
         float weight = 1.0f;
@@ -371,10 +374,12 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
             continue;  // a cross-fade is not interrupted
         }
 
-        // The first transition in the file that is ready.
+        // The first transition in the file that is ready. On the tick a fade ends, the exit times the state went past while it was
+        // fading in count too.
+        const double since = wasFading ? entered : before;
         for (const AnimGraphTransition& transition : layer.transitions) {
             if (transition.to == current || (transition.from >= 0 && transition.from != current)) continue;
-            bool ready = exitReached(state, transition.exitTime, before, at.phase);
+            bool ready = exitReached(state, transition.exitTime, since, at.phase);
             for (const AnimGraphCondition& condition : transition.when) {
                 ready = ready && holds(condition, ParameterValue(graph, component, condition.parameter));
             }
@@ -385,10 +390,12 @@ void AnimationGraphSystem::Step(const AnimationGraph& graph, const std::vector<A
                     usedTriggers.push_back(condition.parameter);
                 }
             }
+            at.entered = 0.0;
             if (transition.duration > 0.0) {
                 at.from = at.state;
                 at.fromPhase = at.phase;
                 at.duration = transition.duration;
+                at.entered = transition.startPhase;
             }
             at.elapsed = 0.0;
             at.state = layer.states[static_cast<size_t>(transition.to)].name;
