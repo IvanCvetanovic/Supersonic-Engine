@@ -6133,7 +6133,7 @@ current language is `--language`, else the player's saved one (`PlayerSettings::
 (`Locale::SystemLanguages`: Windows' preferred UI languages, the POSIX environment elsewhere, nothing on Android and iOS), else English; `pseudo` accents and
 lengthens English to find clipped layouts. The app loads the manifest's `"Strings"` folder, else the game's `assets/lang/` folder when its `en.json` is in this format or is
 broken but names `"language"` and `"strings"` (which the load then says; a game's own JSON there is left alone), and the packager carries it. A headless run draws nothing and loads none. `--check-strings <folder>` (`core/StringCheck.hpp`) reports
-keys a scene or prefab names that no table has, keys a language lacks (a regional table is not asked for what its language has), lost or invented placeholders, missing plural forms (not the exact-million `many` of es, fr,
+keys a scene or prefab names that no table has, keys a language lacks (a regional table is not asked for what its language has), lost or invented placeholders, missing plural forms (also of one string where English has forms; not the exact-million `many` of es, fr,
 it and pt) and, as a note, keys nothing names.
 
 #### Shaping, direction, line breaking and overflow (HU5)

@@ -165,27 +165,30 @@ Report Check(const std::string& stringsFolder, const std::vector<std::string>& c
                 if (whole == nullptr || whole == &entries || whole->count(key) == 0) add(Kind::Missing, key, language, "");
                 continue;
             }
+            const StringTable::Entry* original = nullptr;   // the English string this one translates
             if (english != nullptr && &entries != english) {
-                const auto original = english->find(key);
-                if (original != english->end()) {
-                    const std::set<std::string> wanted = placeholdersOf(original->second);
-                    const std::set<std::string> given = placeholdersOf(found->second);
-                    std::set<std::string> lost, added;
-                    std::set_difference(wanted.begin(), wanted.end(), given.begin(), given.end(), std::inserter(lost, lost.end()));
-                    std::set_difference(given.begin(), given.end(), wanted.begin(), wanted.end(), std::inserter(added, added.end()));
-                    if (!lost.empty() || !added.empty()) {
-                        add(Kind::Placeholders, key, language,
-                            (lost.empty() ? std::string() : "lacks " + spaced(lost)) + (!lost.empty() && !added.empty() ? ", " : "") +
-                                (added.empty() ? std::string() : "adds " + spaced(added)));
-                    }
+                const auto at = english->find(key);
+                if (at != english->end()) original = &at->second;
+            }
+            if (original != nullptr) {
+                const std::set<std::string> wanted = placeholdersOf(*original);
+                const std::set<std::string> given = placeholdersOf(found->second);
+                std::set<std::string> lost, added;
+                std::set_difference(wanted.begin(), wanted.end(), given.begin(), given.end(), std::inserter(lost, lost.end()));
+                std::set_difference(given.begin(), given.end(), wanted.begin(), wanted.end(), std::inserter(added, added.end()));
+                if (!lost.empty() || !added.empty()) {
+                    add(Kind::Placeholders, key, language,
+                        (lost.empty() ? std::string() : "lacks " + spaced(lost)) + (!lost.empty() && !added.empty() ? ", " : "") +
+                            (added.empty() ? std::string() : "adds " + spaced(added)));
                 }
             }
-            if (!found->second.forms.empty()) {
+            // A key that is counted in English and given one string here shows that string for every number: it stands for "other" and no other form.
+            const bool plain = found->second.forms.empty();
+            if (!plain || (original != nullptr && !original->forms.empty())) {
                 std::string lacking;
                 for (const PluralCategory category : PluralCategoriesOf(language)) {
-                    if (found->second.forms.count(category) == 0 && !optionalForm(language, category)) {
-                        lacking += (lacking.empty() ? "" : " ") + std::string(PluralCategoryName(category));
-                    }
+                    const bool given = plain ? category == PluralCategory::Other : found->second.forms.count(category) != 0;
+                    if (!given && !optionalForm(language, category)) lacking += (lacking.empty() ? "" : " ") + std::string(PluralCategoryName(category));
                 }
                 if (!lacking.empty()) add(Kind::PluralForm, key, language, lacking);
             }

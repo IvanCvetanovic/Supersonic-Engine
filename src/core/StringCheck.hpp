@@ -14,7 +14,8 @@ enum class Kind {
     Missing,        // a table lacks a key another has (the English one is asked for what only another has); a regional table is not asked for what its language's has
     Unused,         // a key no scene or prefab names: a note and not a failure, since a script may name it
     Placeholders,   // a translation loses or adds a {placeholder} against English
-    PluralForm      // a plural string lacks a form its language uses (the exact-million "many" of es, fr, it and pt is not asked for)
+    PluralForm      // a plural string, or one string where English has forms (standing for "other"), lacks a form its language uses (the exact-million "many" of
+                    // es, fr, it and pt is not asked for)
 };
 
 struct Finding {

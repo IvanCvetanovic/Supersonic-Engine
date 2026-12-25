@@ -868,6 +868,25 @@ static void testTheCheckerFollowsARegionsFallbackToItsLanguage() {
     CHECK_MSG(missing == expected, lines(missing));
 }
 
+// A key that is counted in English and given one string elsewhere shows that string for every number: the checker asks for the forms the language uses beyond
+// "other", which the one string stands for. A language with no other form is not asked for any.
+static void testTheCheckerAsksForTheFormsOfAOneStringTranslationOfACountedKey() {
+    const fs::path root = scratch("check_plain");
+    put(root / "lang" / "en.json", R"({"language": "en", "strings": {"n": {"one": "{count} coin", "other": "{count} coins"}, "plain": "Plain"}})");
+    for (const char* language : {"ru", "de", "es", "ja", "ar"}) {
+        put(root / "lang" / (std::string(language) + ".json"),
+            std::string(R"({"language": ")") + language + R"(", "strings": {"n": "{count} x", "plain": "y"}})");
+    }
+    const StringCheck::Report report = StringCheck::Check((root / "lang").string(), {});
+    CHECK_MSG(report.ran, report.error);
+    std::vector<std::string> plural;
+    for (const std::string& finding : findingsOf(report)) {
+        if (finding.rfind("plural ", 0) == 0) plural.push_back(finding);
+    }
+    const std::vector<std::string> expected{"plural ar n zero one two few many", "plural de n one", "plural es n one", "plural ru n one few many"};
+    CHECK_MSG(plural == expected, lines(plural));
+}
+
 // ============================================ A replay =================================================================================
 
 namespace {
@@ -990,6 +1009,7 @@ static void runTests() {
     testAStackMakesRoomForTheLongerString();
     testTheCheckerFindsWhatIsPlantedAndNothingElse();
     testTheCheckerFollowsARegionsFallbackToItsLanguage();
+    testTheCheckerAsksForTheFormsOfAOneStringTranslationOfACountedKey();
     testSwitchingLanguageInTheMiddleOfAReplayKeepsTheStateHash();
 }
 
