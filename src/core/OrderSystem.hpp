@@ -10,8 +10,8 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <span>
 #include <string_view>
+#include <vector>
 
 // ORDERS ON UNITS (card HS10): whose a unit is, the queue of things it was told to do, and the one call a tick that turns commands (core/Commands.hpp) into orders and orders
 // into the goals core/NavAgentSystem.hpp walks.
@@ -88,7 +88,7 @@ struct OrderReport {
     uint32_t queueFull{0};      // a queued order with no room
     uint32_t behindEndless{0};  // a queued order behind a Hold or a Patrol
     uint32_t completed{0};      // orders that ended
-    uint32_t gaveUp{0};         // of those, ended because the agent was stuck
+    uint32_t gaveUp{0};         // orders and patrol legs that ended because the agent was stuck
     uint32_t noRoute{0};        // orders dropped because there was no way to go
 
     bool operator==(const OrderReport&) const = default;
@@ -111,7 +111,7 @@ private:
 namespace OrderSystem {
 
 // The commands, in canonical order (their submission order does not matter), then every queue. Read before NavAgentSystem::Update runs.
-OrderReport Update(entt::registry& registry, std::span<const Command> commands, const OrderWorld& world, const OrderHandlers* handlers = nullptr);
+OrderReport Update(entt::registry& registry, std::vector<Command> commands, const OrderWorld& world, const OrderHandlers* handlers = nullptr);
 
 // Hands the unit its front order again at the next Update: after a game moved it itself. False without a queue.
 bool Resume(entt::registry& registry, entt::entity unit);

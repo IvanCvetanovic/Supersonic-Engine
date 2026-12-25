@@ -10,6 +10,9 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/FlowFieldCache.hpp"
+#include "core/NavClearance.hpp"
+#include "core/NavGrid.hpp"
 #include "core/HeadlessRun.hpp"
 #include "core/Input.hpp"
 #include "core/NavAgentSystem.hpp"
@@ -40,6 +43,7 @@ namespace {
 
 const float kNan = std::numeric_limits<float>::quiet_NaN();
 const float kInf = std::numeric_limits<float>::infinity();
+constexpr float kTick = 1.0f / 60.0f;
 
 Command command(CommandType type, PlayerId player, uint32_t sequence, std::vector<EntityIds::Id> units, glm::ivec3 point = {0, 0, 0}, uint8_t flags = 0) {
     Command c;
@@ -337,6 +341,431 @@ void testTheCurrentTickIsTheOneRunning() {
     CHECK(Commands::CurrentTick(registry) == 999);
 }
 
+// ---- the system ----------------------------------------------------------------------------------------------------------------
+
+// A grid, and what a layer does every tick with it: the orders first, then the agents, then the fields' work.
+struct Arena {
+    NavGrid grid;
+    NavClearance classes;
+    FlowFieldCache flows;
+    OrderWorld world;
+    OrderReport total;
+    Arena(uint32_t width, uint32_t height, bool withGrid = true, bool withFlows = false) {
+        CHECK(grid.Resize(width, height));
+        if (withGrid) {
+            world.nav.grid = &grid;
+            world.nav.classes = &classes;
+        }
+        if (withFlows) world.nav.flows = &flows;
+    }
+    void wall(uint32_t x, uint32_t y) { grid.SetCost(x, y, NavGrid::kBlocked); }
+    OrderReport tick(entt::registry& registry, const std::vector<Command>& commands = {}, const OrderHandlers* handlers = nullptr) {
+        const OrderReport r = OrderSystem::Update(registry, commands, world, handlers);
+        NavAgentSystem::Update(registry, world.nav, kTick);
+        flows.Step(100000);
+        total.applied += r.applied;
+        total.illegal += r.illegal;
+        total.unknownType += r.unknownType;
+        total.deadUnits += r.deadUnits;
+        total.unownedUnits += r.unownedUnits;
+        total.notOrderable += r.notOrderable;
+        total.queueFull += r.queueFull;
+        total.behindEndless += r.behindEndless;
+        total.completed += r.completed;
+        total.gaveUp += r.gaveUp;
+        total.noRoute += r.noRoute;
+        return r;
+    }
+    void run(entt::registry& registry, int ticks) {
+        for (int i = 0; i < ticks; ++i) tick(registry);
+    }
+};
+
+glm::vec3 positionOf(const entt::registry& registry, entt::entity e) { return registry.get<TransformComponent>(e).position; }
+
+float planarDistance(const glm::vec3& a, const glm::vec3& b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); }
+
+glm::ivec3 at(float x, float z) {
+    glm::ivec3 q{};
+    CHECK(Commands::Quantise({x, 0.0f, z}, q));
+    return q;
+}
+
+const OrderQueueComponent* queueOf(const entt::registry& registry, entt::entity e) { return registry.try_get<OrderQueueComponent>(e); }
+
+// The unit's queue, or an empty one for a unit with none, so that a check of a missing queue fails and does not crash.
+const OrderQueueComponent& orderOf(const entt::registry& registry, entt::entity e) {
+    static const OrderQueueComponent none{};
+    const OrderQueueComponent* q = queueOf(registry, e);
+    return q ? *q : none;
+}
+
+uint32_t countOf(const entt::registry& registry, entt::entity e) {
+    const OrderQueueComponent* q = queueOf(registry, e);
+    return q ? q->count : 0;
+}
+
+EntityIds::Id idOf(const entt::registry& registry, entt::entity e) { return EntityIds::Of(registry, e); }
+
+Command moveTo(PlayerId player, uint32_t sequence, std::vector<EntityIds::Id> units, float x, float z, uint8_t flags = 0, CommandType type = CommandType::Move) {
+    return command(type, player, sequence, std::move(units), at(x, z), flags);
+}
+
+void testAnInvalidCommandIsDroppedAndCounted() {
+    Arena arena(32, 32, false);
+    entt::registry registry;
+    const entt::entity mine = makeUnit(registry, "Mine", {1.5f, 0, 1.5f});
+    const entt::entity theirs = makeUnit(registry, "Theirs", {2.5f, 0, 1.5f}, 1);
+    const entt::entity rock = registry.create();    // an entity with no agent, but an id
+    registry.emplace<TransformComponent>(rock);
+    EntityIds::Assign(registry, rock);
+    const entt::entity off = makeUnit(registry, "Off", {3.5f, 0, 1.5f});
+    registry.emplace<InactiveComponent>(off);
+    const entt::entity gone = makeUnit(registry, "Gone", {4.5f, 0, 1.5f});
+    const EntityIds::Id goneId = idOf(registry, gone);
+    registry.destroy(gone);
+    const std::vector<EntityIds::Id> all = {idOf(registry, mine), idOf(registry, theirs), idOf(registry, rock), idOf(registry, off), goneId, 9999};
+    OrderReport r = arena.tick(registry, {moveTo(0, 1, all, 10.5f, 1.5f)});
+    CHECK_EQ(r.applied, 1u);
+    CHECK_EQ(r.unownedUnits, 1u);
+    CHECK_EQ(r.notOrderable, 2u);
+    CHECK_EQ(r.deadUnits, 2u);
+    CHECK_EQ(countOf(registry, mine), 1u);
+    CHECK(!queueOf(registry, theirs) && !queueOf(registry, rock) && !queueOf(registry, off));
+    // The control: the same command from the other player reaches their unit and not mine.
+    arena.tick(registry, {moveTo(1, 2, all, 10.5f, 8.5f)});
+    CHECK_EQ(countOf(registry, theirs), 1u);
+    CHECK(countOf(registry, mine) == 1u && orderOf(registry, mine).orders[0].point == at(10.5f, 1.5f));
+    // A command of no units, with a target, with a flag nobody knows: illegal, and nothing changes.
+    const uint64_t before = StateHash::Compute(registry);
+    const std::vector<EntityIds::Id> one = {idOf(registry, mine)};
+    Command targeted = moveTo(0, 3, one, 2.5f, 2.5f);
+    targeted.target = idOf(registry, theirs);
+    Command flagged = moveTo(0, 4, one, 2.5f, 2.5f, 0x80);
+    arena.total = {};
+    Command far = moveTo(0, 6, one, 2.5f, 2.5f);
+    far.point.x = kCommandPointLimit + 1;
+    r = OrderSystem::Update(registry, {targeted, flagged, moveTo(0, 5, {}, 2.5f, 2.5f), far}, arena.world);
+    CHECK_EQ(r.illegal, 4u);
+    CHECK_EQ(r.applied, 0u);
+    // Types nothing knows: 0, a built-in number nothing uses, the last one under the game's, a game's own without a handler.
+    std::vector<Command> unknown;
+    for (const uint8_t type : {uint8_t{0}, uint8_t{6}, uint8_t{63}, kGameCommandFirst}) {
+        Command c = moveTo(0, 10u + type, one, 2.5f, 2.5f);
+        c.type = type;
+        unknown.push_back(c);
+    }
+    r = OrderSystem::Update(registry, unknown, arena.world);
+    CHECK_EQ(r.unknownType, 4u);
+    CHECK_EQ(r.applied, 0u);
+    CHECK(StateHash::Compute(registry) == before);
+    // The control: the same command mended applies.
+    r = OrderSystem::Update(registry, {moveTo(0, 90, one, 2.5f, 2.5f)}, arena.world);
+    CHECK_EQ(r.applied, 1u);
+    CHECK(orderOf(registry, mine).orders[0].point == at(2.5f, 2.5f));
+}
+
+void testAQueueWalksItsPointsInOrder() {
+    for (const bool queued : {true, false}) {
+        Arena arena(32, 32, false);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f});
+        const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+        const uint8_t flags = queued ? kCommandQueue : 0;
+        const std::vector<glm::vec3> points = {{6.5f, 0, 1.5f}, {6.5f, 0, 6.5f}, {1.5f, 0, 6.5f}};
+        std::vector<Command> commands;
+        for (size_t i = 0; i < points.size(); ++i) commands.push_back(moveTo(0, static_cast<uint32_t>(i), one, points[i].x, points[i].z, i == 0 ? 0 : flags));
+        arena.tick(registry, commands);
+        CHECK_EQ(countOf(registry, unit), queued ? 3u : 1u);
+        std::vector<glm::vec3> reached;
+        uint32_t last = countOf(registry, unit);
+        for (int t = 0; t < 900 && countOf(registry, unit) > 0; ++t) {
+            arena.tick(registry);
+            if (countOf(registry, unit) < last) reached.push_back(positionOf(registry, unit));
+            last = countOf(registry, unit);
+        }
+        CHECK_EQ(countOf(registry, unit), 0u);
+        CHECK_EQ(arena.total.completed, queued ? 3u : 1u);
+        CHECK_EQ(reached.size(), queued ? 3u : 1u);
+        for (size_t i = 0; i < reached.size(); ++i) {
+            const glm::vec3 point = queued ? points[i] : points.back();
+            CHECK_MSG(planarDistance(reached[i], point) < 0.6f, "order " + std::to_string(i) + " ended " + std::to_string(planarDistance(reached[i], point)) + " m away");
+        }
+    }
+}
+
+void testAReplacedOrderIsTheNewOne() {
+    Arena arena(32, 32, false);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f});
+    const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+    arena.tick(registry, {moveTo(0, 1, one, 20.5f, 1.5f)});
+    arena.run(registry, 10);
+    arena.tick(registry, {moveTo(0, 2, one, 1.5f, 5.5f)});
+    CHECK_EQ(countOf(registry, unit), 1u);
+    CHECK(planarDistance(registry.get<NavAgentComponent>(unit).state.target, {1.5f, 0, 5.5f}) < 0.02f);
+    arena.run(registry, 400);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK(planarDistance(positionOf(registry, unit), {1.5f, 0, 5.5f}) < 0.5f);
+    CHECK_EQ(arena.total.completed, 1u);
+}
+
+void testStopAndHold() {
+    Arena arena(32, 32, false);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f});
+    const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+    // Stop replaces everything, and ends at once.
+    arena.tick(registry, {moveTo(0, 1, one, 20.5f, 1.5f), moveTo(0, 2, one, 20.5f, 9.5f, kCommandQueue)});
+    arena.run(registry, 30);
+    arena.tick(registry, {command(CommandType::Stop, 0, 3, one)});
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK(registry.get<NavAgentComponent>(unit).state.goal == NavAgentComponent::Goal::None);
+    arena.run(registry, 60);
+    const glm::vec3 rested = positionOf(registry, unit);
+    arena.run(registry, 30);
+    CHECK(positionOf(registry, unit) == rested);
+    CHECK(rested.x < 10.0f);
+    // A queued Stop ends a move: the move is finished, then the unit stops.
+    arena.total = {};
+    arena.tick(registry, {moveTo(0, 4, one, 6.5f, 1.5f), command(CommandType::Stop, 0, 5, one, {0, 0, 0}, kCommandQueue)});
+    CHECK_EQ(countOf(registry, unit), 2u);
+    arena.run(registry, 600);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK_EQ(arena.total.completed, 2u);
+    CHECK(planarDistance(positionOf(registry, unit), {6.5f, 0, 1.5f}) < 0.6f);
+    // Hold never ends, and nothing queues behind it.
+    arena.tick(registry, {command(CommandType::Hold, 0, 6, one)});
+    arena.run(registry, 200);
+    CHECK_EQ(countOf(registry, unit), 1u);
+    CHECK(registry.get<NavAgentComponent>(unit).state.goal == NavAgentComponent::Goal::None);
+    arena.total = {};
+    arena.tick(registry, {moveTo(0, 7, one, 20.5f, 1.5f, kCommandQueue)});
+    CHECK_EQ(arena.total.behindEndless, 1u);
+    CHECK_EQ(countOf(registry, unit), 1u);
+    CHECK_EQ(arena.total.applied, 0u);
+    // Nor behind a patrol.
+    arena.total = {};
+    arena.tick(registry, {moveTo(0, 8, one, 9.5f, 1.5f, 0, CommandType::Patrol), moveTo(0, 9, one, 20.5f, 1.5f, kCommandQueue)});
+    CHECK_EQ(arena.total.behindEndless, 1u);
+    CHECK_EQ(countOf(registry, unit), 1u);
+    // The control: without the queue flag it replaces.
+    arena.total = {};
+    arena.tick(registry, {command(CommandType::Hold, 0, 10, one), moveTo(0, 11, one, 2.5f, 1.5f)});
+    CHECK_EQ(arena.total.behindEndless, 0u);
+    CHECK(orderOf(registry, unit).orders[0].kind == OrderKind::Move);
+    // A queue has eight places.
+    arena.total = {};
+    std::vector<Command> many = {moveTo(0, 12, one, 20.5f, 1.5f)};
+    for (uint32_t i = 0; i < OrderQueueComponent::kCapacity; ++i) many.push_back(moveTo(0, 13 + i, one, 20.5f, 1.5f + static_cast<float>(i), kCommandQueue));
+    arena.tick(registry, many);
+    CHECK_EQ(countOf(registry, unit), OrderQueueComponent::kCapacity);
+    CHECK_EQ(arena.total.queueFull, 1u);
+}
+
+void testPatrolGoesAndComesBack() {
+    Arena arena(32, 32, false);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+    const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+    arena.tick(registry, {moveTo(0, 1, one, 8.5f, 2.5f, 0, CommandType::Patrol)});
+    const OrderQueueComponent q = orderOf(registry, unit);
+    CHECK(q.patrolStarted && q.patrolFrom == at(2.5f, 2.5f));
+    int turns = 0;
+    bool back = false;
+    float farthest = 0.0f;
+    float nearestAfter = 100.0f;
+    for (int t = 0; t < 1200; ++t) {
+        arena.tick(registry);
+        const bool now = orderOf(registry, unit).returning;
+        if (now != back) ++turns;
+        back = now;
+        farthest = std::max(farthest, positionOf(registry, unit).x);
+        if (turns > 0 && !now) nearestAfter = std::min(nearestAfter, positionOf(registry, unit).x);
+    }
+    CHECK_MSG(turns >= 4, "turned " + std::to_string(turns) + " times");
+    CHECK(farthest > 8.0f && farthest < 8.9f);
+    CHECK_MSG(nearestAfter < 3.0f, "came back to " + std::to_string(nearestAfter));
+    CHECK_EQ(countOf(registry, unit), 1u);
+    CHECK_EQ(arena.total.noRoute, 0u);
+    // A new order ends the patrol and forgets where it started.
+    arena.tick(registry, {moveTo(0, 2, one, 4.5f, 2.5f)});
+    CHECK(countOf(registry, unit) == 1u && !orderOf(registry, unit).patrolStarted && !orderOf(registry, unit).returning);
+}
+
+void testAttackMoveIsWalkedAsAMove() {
+    Arena arena(32, 32, false);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f});
+    arena.tick(registry, {moveTo(0, 1, {idOf(registry, unit)}, 6.5f, 1.5f, 0, CommandType::AttackMove)});
+    CHECK(countOf(registry, unit) == 1u && orderOf(registry, unit).orders[0].kind == OrderKind::AttackMove);
+    arena.run(registry, 300);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK(planarDistance(positionOf(registry, unit), {6.5f, 0, 1.5f}) < 0.5f);
+}
+
+void testOrdersAreRoutedTheWayTheWorldSays() {
+    struct Case {
+        OrderWorld::Route route;
+        bool grid;
+        bool flows;
+        NavAgentComponent::Goal goal;
+    };
+    for (const Case& c : {Case{OrderWorld::Route::Auto, true, false, NavAgentComponent::Goal::Path}, Case{OrderWorld::Route::Auto, true, true, NavAgentComponent::Goal::Flow},
+                          Case{OrderWorld::Route::Auto, false, false, NavAgentComponent::Goal::Direct}, Case{OrderWorld::Route::Direct, true, true, NavAgentComponent::Goal::Direct},
+                          Case{OrderWorld::Route::Path, true, true, NavAgentComponent::Goal::Path}, Case{OrderWorld::Route::Flow, true, true, NavAgentComponent::Goal::Flow}}) {
+        Arena arena(16, 16, c.grid, c.flows);
+        arena.world.route = c.route;
+        for (uint32_t x = 3; x < 13; ++x) arena.wall(x, 8);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {8.5f, 0, 2.5f});
+        arena.tick(registry, {moveTo(0, 1, {idOf(registry, unit)}, 8.5f, 13.5f)});
+        CHECK_MSG(registry.get<NavAgentComponent>(unit).state.goal == c.goal, "case " + std::to_string(static_cast<int>(c.route)) + std::to_string(c.grid) + std::to_string(c.flows));
+        if (c.goal == NavAgentComponent::Goal::Direct) continue;
+        arena.run(registry, 900);
+        CHECK_EQ(countOf(registry, unit), 0u);
+        CHECK(planarDistance(positionOf(registry, unit), {8.5f, 0, 13.5f}) < 0.5f);
+        CHECK_EQ(arena.total.gaveUp, 0u);
+    }
+    // A point inside a wall goes to the nearest open cell; a point nothing reaches is dropped. The control is the open point beside it.
+    Arena arena(16, 16);
+    for (uint32_t y = 6; y < 11; ++y) {
+        for (uint32_t x = 6; x < 11; ++x) arena.wall(x, y);
+    }
+    for (uint32_t i = 0; i < 16; ++i) arena.wall(i, 13);    // nothing beyond row 13
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+    const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+    arena.tick(registry, {moveTo(0, 1, one, 8.5f, 8.5f)});
+    CHECK_EQ(arena.total.noRoute, 0u);
+    CHECK_EQ(countOf(registry, unit), 1u);
+    const glm::vec3 target = registry.get<NavAgentComponent>(unit).state.target;
+    CHECK_MSG(arena.grid.CostMap().Blocked(static_cast<uint32_t>(target.x), static_cast<uint32_t>(target.z)) == false, "the target is open ground");
+    arena.run(registry, 900);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK_EQ(arena.total.gaveUp, 0u);
+    arena.total = {};
+    arena.tick(registry, {moveTo(0, 2, one, 2.5f, 14.5f)});
+    CHECK_EQ(arena.total.noRoute, 1u);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    // A unit standing in a wall (a building placed on it) still gets a route out.
+    arena.total = {};
+    registry.get<TransformComponent>(unit).position = {8.5f, 0, 8.5f};
+    registry.get<NavAgentComponent>(unit).state = {};
+    arena.tick(registry, {moveTo(0, 3, one, 2.5f, 2.5f)});
+    CHECK_EQ(arena.total.noRoute, 0u);
+    arena.run(registry, 900);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK(planarDistance(positionOf(registry, unit), {2.5f, 0, 2.5f}) < 0.5f);
+}
+
+void testTheQueueDoesNotFightTheGame() {
+    Arena arena(32, 32, false);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f});
+    const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+    arena.tick(registry, {moveTo(0, 1, one, 20.5f, 1.5f)});
+    arena.run(registry, 10);
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {1.5f, 0, 8.5f}));
+    arena.run(registry, 400);
+    CHECK(planarDistance(positionOf(registry, unit), {1.5f, 0, 8.5f}) < 0.5f);
+    CHECK_EQ(countOf(registry, unit), 1u);    // the order was not ended by another's arrival
+    CHECK_EQ(arena.total.completed, 0u);
+    CHECK(OrderSystem::Resume(registry, unit));
+    arena.run(registry, 900);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK(planarDistance(positionOf(registry, unit), {20.5f, 0, 1.5f}) < 0.5f);
+    CHECK_EQ(arena.total.completed, 1u);
+    // A stop by the game is the same: the queue waits.
+    arena.tick(registry, {moveTo(0, 2, one, 2.5f, 1.5f)});
+    CHECK(NavAgentSystem::Stop(registry, unit));
+    arena.run(registry, 100);
+    CHECK_EQ(countOf(registry, unit), 1u);
+    // Clear drops the queue and stops.
+    arena.tick(registry, {moveTo(0, 3, one, 20.5f, 1.5f)});
+    CHECK(OrderSystem::Clear(registry, unit));
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK(registry.get<NavAgentComponent>(unit).state.goal == NavAgentComponent::Goal::None);
+    const entt::entity rock = registry.create();
+    CHECK(!OrderSystem::Clear(registry, rock) && !OrderSystem::Resume(registry, rock));
+}
+
+void testAnOrderTheAgentGivesUpOnIsDropped() {
+    Arena arena(16, 16, true, false);
+    arena.world.route = OrderWorld::Route::Direct;    // straight at a wall
+    for (uint32_t y = 0; y < 16; ++y) arena.wall(8, y);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+    registry.get<NavAgentComponent>(unit).stuckSeconds = 0.5f;
+    const std::vector<EntityIds::Id> one = {idOf(registry, unit)};
+    arena.tick(registry, {moveTo(0, 1, one, 13.5f, 2.5f), moveTo(0, 2, one, 2.5f, 9.5f, kCommandQueue)});
+    arena.run(registry, 900);
+    CHECK_EQ(arena.total.gaveUp, 1u);
+    CHECK_EQ(arena.total.completed, 2u);
+    CHECK_EQ(countOf(registry, unit), 0u);
+    CHECK(planarDistance(positionOf(registry, unit), {2.5f, 0, 9.5f}) < 0.5f);
+}
+
+void testAGamesOwnCommandTypes() {
+    OrderHandlers handlers;
+    std::vector<std::pair<EntityIds::Id, uint32_t>> seen;
+    EntityIds::Id refuse = 0;
+    CHECK(!handlers.Register(static_cast<uint8_t>(CommandType::Move), [](entt::registry&, entt::entity, const Command&) { return true; }));
+    CHECK(!handlers.Register(63, [](entt::registry&, entt::entity, const Command&) { return true; }));
+    CHECK(!handlers.Register(kGameCommandFirst, {}));
+    CHECK(handlers.Register(kGameCommandFirst, [&](entt::registry& registry, entt::entity unit, const Command& command) {
+        const EntityIds::Id id = EntityIds::Of(registry, unit);
+        seen.push_back({id, command.sequence});
+        return id != refuse;
+    }));
+    CHECK(handlers.Find(kGameCommandFirst) != nullptr && handlers.Find(kGameCommandFirst + 1) == nullptr);
+    Arena arena(8, 8, false);
+    entt::registry registry;
+    const entt::entity a = makeUnit(registry, "A", {1, 0, 1});
+    const entt::entity b = makeUnit(registry, "B", {2, 0, 1});
+    const entt::entity building = registry.create();    // a unit a game's command reaches need not be able to walk
+    registry.emplace<TransformComponent>(building);
+    EntityIds::Assign(registry, building);
+    const entt::entity off = makeUnit(registry, "Off", {3, 0, 1});
+    registry.emplace<InactiveComponent>(off);
+    const entt::entity theirs = makeUnit(registry, "Theirs", {4, 0, 1}, 2);
+    refuse = idOf(registry, b);
+    Command c = command(static_cast<CommandType>(kGameCommandFirst), 0, 7, {idOf(registry, theirs), idOf(registry, off), idOf(registry, building), idOf(registry, b), idOf(registry, a)});
+    c.target = idOf(registry, theirs);    // a game's type may name a target
+    const OrderReport r = arena.tick(registry, {c}, &handlers);
+    CHECK((seen == std::vector<std::pair<EntityIds::Id, uint32_t>>{{idOf(registry, a), 7}, {idOf(registry, b), 7}, {idOf(registry, building), 7}}));
+    CHECK_EQ(r.applied, 1u);
+    CHECK_EQ(r.illegal, 1u);
+    CHECK_EQ(r.unownedUnits, 1u);
+    CHECK_EQ(r.notOrderable, 1u);
+}
+
+void testTheOrderOfSubmissionAndCreationDoesNotMatter() {
+    const auto play = [](bool reversed, bool moved) {
+        Arena arena(24, 24, true, true);
+        for (uint32_t x = 4; x < 20; ++x) arena.wall(x, 12);
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        std::vector<int> order = {0, 1, 2, 3, 4, 5, 6, 7};
+        if (reversed) std::reverse(order.begin(), order.end());
+        for (const int i : order) {
+            const entt::entity unit = registry.create();
+            registry.emplace<TransformComponent>(unit).position = {2.5f + static_cast<float>(i), 0.0f, 2.5f + static_cast<float>(i % 3)};
+            registry.emplace<NavAgentComponent>(unit);
+            CHECK(EntityIds::AssignExact(registry, unit, static_cast<EntityIds::Id>(i + 1)));
+        }
+        std::vector<Command> commands = {moveTo(0, 1, {1, 2, 3}, 20.5f, 20.5f), moveTo(0, 2, {4, 5}, 2.5f, 20.5f, 0, CommandType::Patrol),
+                                         moveTo(0, 3, {6, 7, 8}, moved ? 12.5f : 11.5f, 22.5f), moveTo(0, 4, {1}, 2.5f, 6.5f, kCommandQueue)};
+        if (reversed) std::reverse(commands.begin(), commands.end());
+        arena.tick(registry, commands);
+        arena.run(registry, 400);
+        return StateHash::Compute(registry);
+    };
+    const uint64_t forward = play(false, false);
+    CHECK_EQ(play(true, false), forward);
+    CHECK(play(false, true) != forward);    // (the control: one point moved is another run)
+}
+
 // ---- the components ------------------------------------------------------------------------------------------------------------
 
 void testTheKindsHaveNames() {
@@ -559,6 +988,17 @@ void runTests() {
     testAHostileSceneIsHeld();
     testEveryFieldMovesTheHash();
     testACheckpointBringsTheHandedTargetBack();
+    testAnInvalidCommandIsDroppedAndCounted();
+    testAQueueWalksItsPointsInOrder();
+    testAReplacedOrderIsTheNewOne();
+    testStopAndHold();
+    testPatrolGoesAndComesBack();
+    testAttackMoveIsWalkedAsAMove();
+    testOrdersAreRoutedTheWayTheWorldSays();
+    testTheQueueDoesNotFightTheGame();
+    testAnOrderTheAgentGivesUpOnIsDropped();
+    testAGamesOwnCommandTypes();
+    testTheOrderOfSubmissionAndCreationDoesNotMatter();
 }
 
 TEST_MAIN("test_orders", 1)

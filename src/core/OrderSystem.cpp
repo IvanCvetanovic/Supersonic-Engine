@@ -1,10 +1,222 @@
 #include "core/OrderSystem.hpp"
 
-// Stub: the tests come first.
-namespace Supersonic {
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/NavClearance.hpp"
+#include "core/NavGrid.hpp"
+#include "core/NavSystem.hpp"
 
+#include <entt/entity/registry.hpp>
+
+#include <algorithm>
+#include <utility>
+
+namespace Supersonic {
 namespace {
+
 constexpr std::array<const char*, kOrderKindCount> kKindNames = {"move", "attackMove", "patrol", "stop", "hold"};
+
+using Status = NavAgentComponent::Status;
+using Goal = NavAgentComponent::Goal;
+
+bool builtIn(uint8_t type) {
+    return type >= static_cast<uint8_t>(CommandType::Stop) && type <= static_cast<uint8_t>(CommandType::AttackMove);
+}
+
+OrderKind kindOf(uint8_t type) {
+    switch (static_cast<CommandType>(type)) {
+    case CommandType::Stop: return OrderKind::Stop;
+    case CommandType::Hold: return OrderKind::Hold;
+    case CommandType::Patrol: return OrderKind::Patrol;
+    case CommandType::AttackMove: return OrderKind::AttackMove;
+    case CommandType::Move: break;
+    }
+    return OrderKind::Move;
+}
+
+bool pointInside(const glm::ivec3& p) {
+    const auto inside = [](int32_t v) { return v >= -kCommandPointLimit && v <= kCommandPointLimit; };
+    return inside(p.x) && inside(p.y) && inside(p.z);
+}
+
+// Forgets everything about the order at the front.
+void forgetFront(OrderQueueComponent& queue) {
+    queue.patrolFrom = glm::ivec3(0);
+    queue.patrolStarted = false;
+    queue.returning = false;
+    queue.issued = false;
+    queue.issuedTarget = glm::vec3(0.0f);
+}
+
+void clearQueue(OrderQueueComponent& queue) {
+    queue.orders = {};
+    queue.count = 0;
+    forgetFront(queue);
+}
+
+void popFront(OrderQueueComponent& queue) {
+    if (queue.count == 0) return;
+    for (uint32_t i = 1; i < queue.count; ++i) queue.orders[i - 1] = queue.orders[i];
+    queue.orders[--queue.count] = {};
+    forgetFront(queue);
+}
+
+// A queue that ends here never ends, so nothing may wait behind it.
+bool endless(OrderKind kind) { return kind == OrderKind::Hold || kind == OrderKind::Patrol; }
+
+void applyCommand(entt::registry& registry, const Command& command, const OrderHandlers* handlers, OrderReport& report) {
+    const bool own = builtIn(command.type);
+    const OrderHandlers::Handler* handler = nullptr;
+    if (own) {
+        if (command.units.empty() || command.target != EntityIds::kNone || (command.flags & ~kCommandQueue) != 0 || !pointInside(command.point)) {
+            ++report.illegal;
+            return;
+        }
+    } else {
+        handler = handlers != nullptr ? handlers->Find(command.type) : nullptr;
+        if (handler == nullptr) {
+            ++report.unknownType;
+            return;
+        }
+        if (command.units.empty()) {
+            ++report.illegal;
+            return;
+        }
+    }
+
+    bool any = false;
+    for (const EntityIds::Id id : command.units) {
+        const entt::entity unit = EntityIds::Find(registry, id);
+        if (unit == entt::null) {
+            ++report.deadUnits;
+            continue;
+        }
+        const auto* owner = registry.try_get<OwnerComponent>(unit);
+        if ((owner != nullptr ? owner->player : PlayerId{0}) != command.player) {
+            ++report.unownedUnits;
+            continue;
+        }
+        if (!Activation::IsActive(registry, unit) || (own && !registry.all_of<NavAgentComponent>(unit))) {
+            ++report.notOrderable;
+            continue;
+        }
+        if (!own) {
+            if ((*handler)(registry, unit, command)) any = true;
+            else ++report.illegal;
+            continue;
+        }
+        OrderQueueComponent& queue = registry.get_or_emplace<OrderQueueComponent>(unit);
+        if ((command.flags & kCommandQueue) == 0) {
+            clearQueue(queue);
+        } else if (queue.count >= OrderQueueComponent::kCapacity) {
+            ++report.queueFull;
+            continue;
+        } else if (queue.count > 0 && endless(queue.orders[queue.count - 1].kind)) {
+            ++report.behindEndless;
+            continue;
+        }
+        queue.orders[queue.count++] = {kindOf(command.type), command.point};
+        any = true;
+    }
+    if (any) ++report.applied;
+}
+
+// A route over the grid. A unit standing in a wall routes from the nearest open cell (the agent walks out to it first), and a point in a wall aims for the nearest open cell.
+bool alongRoute(entt::registry& registry, entt::entity unit, glm::vec3 to, const NavAgentWorld& nav) {
+    if (nav.grid == nullptr) return false;
+    const NavCostMap& map = nav.grid->CostMap();
+    const auto openCell = [&](glm::vec3& point, bool keepHeight) {
+        NavCell cell{};
+        if (!nav.bounds.CellAt(point, map.Width(), map.Height(), cell.x, cell.y) || !map.Blocked(cell.x, cell.y)) return true;
+        NavCell free{};
+        if (!NavNearestFree(map, cell, free)) return false;
+        const float height = nav.bounds.plane == NavBounds::Plane::XY ? point.z : point.y;
+        point = nav.bounds.CellCenter(free.x, free.y);
+        if (keepHeight) (nav.bounds.plane == NavBounds::Plane::XY ? point.z : point.y) = height;
+        return true;
+    };
+    glm::vec3 from = registry.get<TransformComponent>(unit).position;
+    if (!openCell(from, false) || !openCell(to, true)) return false;
+    NavRoute route = NavSystem::FindRoute(*nav.grid, nav.bounds, from, to);
+    if (!route.found) return false;
+    route.waypoints.back() = to;   // the very point it was sent to, not the middle of its cell
+    return NavAgentSystem::FollowPath(registry, unit, route.waypoints);
+}
+
+bool issue(entt::registry& registry, entt::entity unit, const glm::ivec3& point, const OrderWorld& world) {
+    const glm::vec3 target = Commands::Position(point);
+    OrderWorld::Route route = world.route;
+    if (route == OrderWorld::Route::Auto) {
+        route = world.nav.grid == nullptr ? OrderWorld::Route::Direct : (world.nav.flows != nullptr ? OrderWorld::Route::Flow : OrderWorld::Route::Path);
+    }
+    switch (route) {
+    case OrderWorld::Route::Flow: return NavAgentSystem::FlowTo(registry, unit, target);
+    case OrderWorld::Route::Path: return alongRoute(registry, unit, target, world.nav);
+    case OrderWorld::Route::Direct:
+    case OrderWorld::Route::Auto: break;
+    }
+    return NavAgentSystem::MoveTo(registry, unit, target);
+}
+
+// The front order of one unit: ends what has ended, and hands the agent what comes next.
+void advance(entt::registry& registry, entt::entity unit, const OrderWorld& world, OrderReport& report) {
+    OrderQueueComponent& queue = registry.get<OrderQueueComponent>(unit);
+    // Each turn ends the front order, turns a patrol round or returns, so the queue's length bounds it.
+    for (uint32_t turn = 0; turn <= OrderQueueComponent::kCapacity && queue.count > 0; ++turn) {
+        const Order order = queue.orders[0];
+        if (order.kind == OrderKind::Stop) {
+            NavAgentSystem::Stop(registry, unit);
+            ++report.completed;
+            popFront(queue);
+            continue;
+        }
+        if (order.kind == OrderKind::Hold) {
+            if (!queue.issued) {
+                NavAgentSystem::Stop(registry, unit);
+                queue.issued = true;
+            }
+            return;
+        }
+        if (queue.issued) {
+            const NavAgentComponent::State& state = registry.get<NavAgentComponent>(unit).state;
+            // Somebody else gave the agent another goal, or stopped it: the queue leaves it alone (OrderSystem::Resume).
+            if (state.goal == Goal::None || state.target != queue.issuedTarget) return;
+            if (state.status != Status::Arrived && state.status != Status::Stuck) return;
+            if (state.status == Status::Stuck) ++report.gaveUp;
+            if (order.kind == OrderKind::Patrol) {
+                queue.returning = !queue.returning;
+                queue.issued = false;
+                continue;
+            }
+            ++report.completed;
+            popFront(queue);
+            continue;
+        }
+        glm::ivec3 point = order.point;
+        if (order.kind == OrderKind::Patrol) {
+            if (!queue.patrolStarted) {
+                if (!Commands::Quantise(registry.get<TransformComponent>(unit).position, queue.patrolFrom)) {
+                    ++report.noRoute;
+                    popFront(queue);
+                    continue;
+                }
+                queue.patrolStarted = true;
+                queue.returning = false;
+            }
+            if (queue.returning) point = queue.patrolFrom;
+        }
+        if (!issue(registry, unit, point, world)) {
+            ++report.noRoute;
+            popFront(queue);
+            continue;
+        }
+        queue.issued = true;
+        queue.issuedTarget = registry.get<NavAgentComponent>(unit).state.target;
+        return;
+    }
+}
+
 } // namespace
 
 const char* OrderKindName(OrderKind kind) {
@@ -21,12 +233,51 @@ bool OrderKindFromName(std::string_view name, OrderKind& out) {
     }
     return false;
 }
-bool OrderHandlers::Register(uint8_t, Handler) { return false; }
-const OrderHandlers::Handler* OrderHandlers::Find(uint8_t) const { return nullptr; }
+
+bool OrderHandlers::Register(uint8_t type, Handler handler) {
+    if (type < kGameCommandFirst || !handler) return false;
+    m_handlers[type] = std::move(handler);
+    return true;
+}
+
+const OrderHandlers::Handler* OrderHandlers::Find(uint8_t type) const {
+    const auto found = m_handlers.find(type);
+    return found != m_handlers.end() ? &found->second : nullptr;
+}
 
 namespace OrderSystem {
-OrderReport Update(entt::registry&, std::span<const Command>, const OrderWorld&, const OrderHandlers*) { return {}; }
-bool Resume(entt::registry&, entt::entity) { return false; }
-bool Clear(entt::registry&, entt::entity) { return false; }
+
+OrderReport Update(entt::registry& registry, std::vector<Command> commands, const OrderWorld& world, const OrderHandlers* handlers) {
+    OrderReport report;
+    Commands::SortAndDeduplicate(commands);
+    for (const Command& command : commands) applyCommand(registry, command, handlers, report);
+
+    std::vector<entt::entity> units;
+    const bool anyInactive = Activation::Any(registry);
+    for (auto [entity, queue] : registry.view<const OrderQueueComponent>().each()) {
+        if (queue.count == 0 || !registry.all_of<NavAgentComponent, TransformComponent>(entity)) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        units.push_back(entity);
+    }
+    std::sort(units.begin(), units.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+    for (const entt::entity unit : units) advance(registry, unit, world, report);
+    return report;
+}
+
+bool Resume(entt::registry& registry, entt::entity unit) {
+    OrderQueueComponent* queue = registry.valid(unit) ? registry.try_get<OrderQueueComponent>(unit) : nullptr;
+    if (queue == nullptr) return false;
+    queue->issued = false;
+    return true;
+}
+
+bool Clear(entt::registry& registry, entt::entity unit) {
+    OrderQueueComponent* queue = registry.valid(unit) ? registry.try_get<OrderQueueComponent>(unit) : nullptr;
+    if (queue == nullptr) return false;
+    clearQueue(*queue);
+    NavAgentSystem::Stop(registry, unit);
+    return true;
+}
+
 } // namespace OrderSystem
 } // namespace Supersonic
