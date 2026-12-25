@@ -251,13 +251,15 @@ def advance(mode, distance, backwards, speed, dt, length, closed):
     step = f32(speed * dt)
     if at < 0.0:
         at = 0.0
+    cut = at > f32(length + max(f32(1.0e-3), f32(length * f32(1.0e-4))))
     if mode == "once":
         at = min(at, length)
         d = f32(at + step)
         d = 0.0 if d < 0.0 else length if d > length else d
-        return d, False, (speed > 0.0 and d >= length) or (speed < 0.0 and d <= 0.0), False
+        return d, False, (speed > 0.0 and d >= length) or (speed < 0.0 and d <= 0.0), cut
     if mode == "loop":
-        if at >= length:
+        past = at >= length
+        if past:
             at = math.fmod(at, length)
         raw = f32(at + step)
         d = math.fmod(raw, length)
@@ -265,7 +267,7 @@ def advance(mode, distance, backwards, speed, dt, length, closed):
             d = f32(d + length)
         if not d < length:
             d = 0.0
-        return d, False, False, (not closed) and (raw >= length or raw < 0.0)
+        return d, False, False, cut or ((not closed) and (past or raw >= length or raw < 0.0))
     at = min(at, length)
     total = f32(length * 2.0)
     phase = math.fmod(f32((f32(total - at) if backwards else at) + step), total)
@@ -274,7 +276,7 @@ def advance(mode, distance, backwards, speed, dt, length, closed):
     if not phase < total:
         phase = 0.0
     back = phase > length
-    return (f32(total - phase) if back else phase), back, False, False
+    return (f32(total - phase) if back else phase), back, False, cut
 
 
 # mode, start distance, start backwards, speed, dt, length, closed path

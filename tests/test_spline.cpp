@@ -766,6 +766,48 @@ void testAFollowerUnderAParentThatCannotBeInvertedStays() {
     }
 }
 
+// A distance that is not on the path (a finished Once follower turned into a Loop, a path cut shorter) is not travelled to: the follower is put there.
+void testADistanceBeyondThePathIsAJump() {
+    for (const PathMode mode : {PathMode::Once, PathMode::Loop, PathMode::PingPong}) {
+        Rig rig(2.0f, mode);
+        auto& body = rig.registry.emplace<RigidBodyComponent>(rig.rider);
+        body.isKinematic = true;
+        rig.registry.emplace<InterpolatedTransformComponent>(rig.rider);
+        for (int i = 0; i < 9; ++i) rig.step(0.5f);   // 9
+        CHECK(rig.follower().distance == 9.0f);
+        rig.registry.get<InterpolatedTransformComponent>(rig.rider).snapPending = false;
+        rig.registry.get<SplineComponent>(rig.rail).points = {{0, 0, 0}, {4, 0, 0}};   // cut to 4
+        rig.step(0.5f);
+        CHECK_MSG(sameBits(rig.registry.get<RigidBodyComponent>(rig.rider).velocity, {0.0f, 0.0f, 0.0f}), std::to_string(static_cast<int>(mode)) + " " + std::to_string(rig.registry.get<RigidBodyComponent>(rig.rider).velocity.x));
+        CHECK(rig.registry.get<InterpolatedTransformComponent>(rig.rider).snapPending);
+    }
+    // A finished Once follower switched to Loop starts over, and is put there.
+    Rig rig(20.0f);
+    auto& body = rig.registry.emplace<RigidBodyComponent>(rig.rider);
+    body.isKinematic = true;
+    rig.registry.emplace<InterpolatedTransformComponent>(rig.rider);
+    rig.step(1.0f);
+    CHECK(rig.follower().finished && rig.follower().distance == 10.0f);
+    rig.registry.get<InterpolatedTransformComponent>(rig.rider).snapPending = false;
+    rig.follower().mode = PathMode::Loop;
+    rig.follower().speed = 2.0f;
+    rig.step(0.5f);
+    CHECK(rig.follower().distance == 1.0f && sameBits(rig.registry.get<RigidBodyComponent>(rig.rider).velocity, {0.0f, 0.0f, 0.0f}));
+    CHECK(rig.registry.get<InterpolatedTransformComponent>(rig.rider).snapPending);
+    // CONTROL: walking to the end and turning is not a jump.
+    Rig turning(4.0f, PathMode::PingPong);
+    auto& driven = turning.registry.emplace<RigidBodyComponent>(turning.rider);
+    driven.isKinematic = true;
+    turning.registry.emplace<InterpolatedTransformComponent>(turning.rider);
+    turning.step(1.0f);
+    turning.step(1.0f);
+    turning.step(1.0f);   // 4, 8, and 8 again on the way back
+    turning.registry.get<InterpolatedTransformComponent>(turning.rider).snapPending = false;
+    turning.step(1.0f);
+    CHECK(!turning.registry.get<InterpolatedTransformComponent>(turning.rider).snapPending);
+    CHECK(turning.registry.get<RigidBodyComponent>(turning.rider).velocity.x < 0.0f);
+}
+
 void testPingPongTurns() {
     Rig rig(4.0f, PathMode::PingPong);
     std::vector<float> seen;
@@ -1519,6 +1561,7 @@ static void runTests() {
     testALoopJumpsOnlyOnAnOpenPath();
     testAParentedKinematicFollowerKeepsToItsPath();
     testAFollowerUnderAParentThatCannotBeInvertedStays();
+    testADistanceBeyondThePathIsAJump();
     testPingPongTurns();
     testThePathIsItsRouteThenItsSplineThenItsParent();
     testTheCurveIsInTheWorld();

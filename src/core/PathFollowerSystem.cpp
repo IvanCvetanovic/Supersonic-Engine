@@ -86,8 +86,12 @@ PathFollowerSystem::Step PathFollowerSystem::Advance(PathMode mode, float distan
     float step = speed * dt;
     if (!std::isfinite(step)) step = 0.0f;
     if (at < 0.0f) at = 0.0f;
+    // A distance that is past the end of the path (a path cut shorter under its follower) is not walked to: the follower is put there. The slack is for a length that
+    // moves in its last places when the curve is carried by a moving source.
+    const bool cut = at > length + std::max(1.0e-3f, length * 1.0e-4f);
     switch (mode) {
     case PathMode::Once: {
+        out.jumped = cut;
         if (at > length) at = length;
         float d = at + step;
         if (d < 0.0f) d = 0.0f;
@@ -97,16 +101,19 @@ PathFollowerSystem::Step PathFollowerSystem::Advance(PathMode mode, float distan
         break;
     }
     case PathMode::Loop: {
-        if (at >= length) at = std::fmod(at, length);
+        // The end of an open loop is its start: a distance there or beyond (a finished Once follower made a Loop) is a jump back.
+        const bool past = at >= length;
+        if (past) at = std::fmod(at, length);
         const float raw = at + step;
         float d = std::fmod(raw, length);
         if (d < 0.0f) d += length;
         if (!(d < length)) d = 0.0f;
         out.distance = d;
-        out.jumped = !closedPath && (raw >= length || raw < 0.0f);
+        out.jumped = cut || (!closedPath && (past || raw >= length || raw < 0.0f));
         break;
     }
     case PathMode::PingPong: {
+        out.jumped = cut;
         if (at > length) at = length;
         const float total = length * 2.0f;
         float phase = std::fmod((backwards ? total - at : at) + step, total);
