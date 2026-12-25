@@ -1290,6 +1290,8 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP11: may a mesh move? | As built: static only; a Rigid Body moves the entity but the mesh gives nothing a velocity. Other way: kinematic meshes that carry and push, a follow-up. | HP11 card |
 | HP11: the budgets | As built: 262,144 triangles per mesh, refused above; no per-scene ceiling, only counts; weld tolerance 1e-5 local units; up to 4 contact points a pair. Other way: a per-scene ceiling, or a per-component weld tolerance. | HP11 card, BK.HP11.04 |
 | HP11: does a trigger mesh report a body wholly inside it? | As built: no, a mesh is a surface and has no inside. Other way: a closed mesh as a volume, which needs an inside test and a closedness check. | HP11 card |
+| HP11: what one surface of a mesh is to a piercing shot | As built: the flat stretch of the triangle it passed, and what bends from it by at most about 53 degrees within the shot's width; a wall bent 45 degrees is met once, a floor and a wall twice. Other way: another angle, or only shared edges, or surfaces named in the asset. | HP11 card |
+| HP11: wind a mirrored glTF node back for drawing too? | As built: only the mesh collider does; the drawn mesh keeps the loader's winding, so with back-face culling a mirrored node is drawn inside out, as before this card. Other way: the loader reverses it for every user (the picture and hull decompositions of such files change). | HP11 card |
 
 ## 6. What the cloud already ran
 
