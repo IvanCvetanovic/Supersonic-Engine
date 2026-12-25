@@ -31,11 +31,18 @@ struct Baked {
     uint32_t height{0};
     Cubemap irradiance;
     std::vector<Cubemap> prefiltered;
+    uint64_t cacheKey{0};      // what the disk cache calls this bake, when a cache folder was given; else 0
+    bool fromCache{false};     // read from that folder rather than computed
 };
 
 // `parallel` runs the convolution's rows on the job system (EnvironmentMap::Rows; the bytes are the same either way). `cancel`, when set, is asked before every
 // row and every scanline, and a set flag ends the bake with `cancelled`. Nothing here throws but an allocation.
-Baked Bake(const std::string& path, float intensity, const Sizes& sizes, bool parallel, const std::atomic<bool>* cancel = nullptr);
+//
+// With a `cacheFolder`, the source is read ONCE into memory, hashed into the key (core/EnvironmentCache.hpp) and decoded from those same bytes, so a file
+// edited in between can never store one picture's cubes under another's key; a file the folder has for the key is returned instead of the bake (`fromCache`).
+// Nothing is written: whoever adopts the result stores it.
+Baked Bake(const std::string& path, float intensity, const Sizes& sizes, bool parallel, const std::atomic<bool>* cancel = nullptr,
+           const std::filesystem::path& cacheFolder = {});
 
 } // namespace EnvironmentBake
 } // namespace Supersonic

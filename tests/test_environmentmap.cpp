@@ -27,11 +27,13 @@
 // tolerance, beside test_gpupass's).
 
 #include "core/EnvironmentBake.hpp"
+#include "core/EnvironmentCache.hpp"
 #include "core/EnvironmentMap.hpp"
 #include "core/JobSystem.hpp"
 #include "TestHarness.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -678,6 +680,185 @@ void testABakeThatCannotBeMadeSaysWhy() {
     CHECK_MSG(EnvironmentBake::Bake(path, 1.0f, kBakeSizes, false, &cancel).ok, "the control: the same call with the flag clear is done");
 }
 
+// --- the disk cache (S21 A2) ------------------------------------------------
+
+// FNV-1a 64, written again here: the trailer a file ends in is what the format says, and a test that asked the code under test for it could not see that.
+uint64_t fnv1aOf(const std::string& bytes, size_t length) {
+    uint64_t hash = 14695981039346656037ull;
+    for (size_t i = 0; i < length; ++i) {
+        hash ^= static_cast<unsigned char>(bytes[i]);
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+// The file with its trailer made right again, so that only what was changed on purpose can be what refuses it.
+std::string resealed(std::string bytes) {
+    const uint64_t hash = fnv1aOf(bytes, bytes.size() - 8);
+    std::memcpy(bytes.data() + bytes.size() - 8, &hash, sizeof(hash));
+    return bytes;
+}
+
+EnvironmentBake::Baked bakedFor(const std::string& path, float intensity, const fs::path& folder = {}) {
+    return EnvironmentBake::Bake(path, intensity, kBakeSizes, false, nullptr, folder);
+}
+
+size_t filesIn(const fs::path& folder, const char* extension) {
+    std::error_code ec;
+    size_t count = 0;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() == extension) ++count;
+    }
+    return count;
+}
+
+void testTheKeyIsOfWhatWasBaked() {
+    const std::string source = "the bytes of a source file";
+    const uint64_t key = EnvironmentCache::Key(source, 1.0f, kBakeSizes);
+    CHECK(key == EnvironmentCache::Key(source, 1.0f, kBakeSizes));
+    CHECK_MSG(key != EnvironmentCache::Key("the bytes of a source filf", 1.0f, kBakeSizes), "another byte, another key");
+    CHECK_MSG(key != EnvironmentCache::Key(source, 1.0000001f, kBakeSizes), "another intensity");
+    for (int field = 0; field < 4; ++field) {
+        EnvironmentBake::Sizes other = kBakeSizes;
+        (field == 0 ? other.source : field == 1 ? other.irradiance : field == 2 ? other.prefiltered : other.levels) += 1;
+        CHECK_MSG(key != EnvironmentCache::Key(source, 1.0f, other), "another size or level count");
+    }
+    CHECK(EnvironmentCache::FileName(0x0123456789abcdefull) == "0123456789abcdef.ibl");
+    CHECK(EnvironmentCache::FileName(5u) == "0000000000000005.ibl");
+}
+
+void testACacheFileIsAWholeBakeOrAMiss() {
+    const std::string path = writeUnevenRadiance("cache_src.hdr", 32, 16, 90);
+    EnvironmentBake::Baked baked = bakedFor(path, 1.0f);
+    CHECK_MSG(baked.ok, baked.error);
+    const uint64_t key = 0x1122334455667788ull;
+    const std::string bytes = EnvironmentCache::Encode(key, baked);
+    // 8 magic, 4 version, 8 key, 4 width, 4 height; six faces of float RGB for the irradiance and each level; 8 of trailer.
+    size_t texels = static_cast<size_t>(kBakeSizes.irradiance) * kBakeSizes.irradiance * 6;
+    for (uint32_t level = 0; level < kBakeSizes.levels; ++level) {
+        const uint32_t size = std::max(kBakeSizes.prefiltered >> level, 1u);
+        texels += static_cast<size_t>(size) * size * 6;
+    }
+    CHECK_EQ(bytes.size(), 28u + texels * 12u + 8u);
+    CHECK(bytes.size() > 8u && resealed(bytes) == bytes);   // the trailer is the FNV-1a of the rest
+
+    EnvironmentBake::Baked read;
+    CHECK(EnvironmentCache::Decode(bytes, key, kBakeSizes, read));
+    CHECK_MSG(sameBake(read, baked) && read.width == 32u && read.height == 16u, "a file read back is the bake, byte for byte");
+
+    const auto misses = [&](const std::string& damaged, const char* what) {
+        EnvironmentBake::Baked out;
+        CHECK_MSG(!EnvironmentCache::Decode(damaged, key, kBakeSizes, out) && !out.ok && out.irradiance.size() == 0u, what);
+    };
+    if (bytes.size() > 64u) {
+        std::string flipped = bytes;
+        flipped[bytes.size() / 2] = static_cast<char>(flipped[bytes.size() / 2] ^ 1);
+        misses(flipped, "one flipped payload bit is a miss: a reader that skipped the trailer would take it");
+        misses(bytes.substr(0, bytes.size() - 1), "a short file is a miss");
+        misses(bytes + "x", "and a long one");
+        misses(bytes.substr(0, 27), "and one that ends inside its header");
+        std::string magic = bytes;
+        magic[0] = 'X';
+        misses(resealed(magic), "another magic is a miss");
+        std::string version = bytes;
+        version[8] = static_cast<char>(version[8] + 1);
+        misses(resealed(version), "another format version is a miss, however whole the file");
+        std::string echo = bytes;
+        echo[12] = static_cast<char>(echo[12] + 1);
+        misses(resealed(echo), "and another key inside it");
+    }
+    EnvironmentBake::Baked out;
+    CHECK_MSG(!EnvironmentCache::Decode(bytes, key + 1, kBakeSizes, out), "asked for another key, the same file is a miss");
+    EnvironmentBake::Sizes bigger = kBakeSizes;
+    bigger.irradiance *= 2;
+    CHECK_MSG(!EnvironmentCache::Decode(bytes, key, bigger, out), "and asked for other sizes");
+}
+
+void testTheCacheFolderKeepsTheBakesAndGivesThemBack() {
+    const fs::path folder = scratchRoot() / "ibl_cache";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    const std::string path = writeUnevenRadiance("cache_live.hdr", 32, 16, 3);
+
+    const EnvironmentBake::Baked cold = bakedFor(path, 1.0f, folder);
+    CHECK_MSG(cold.ok && !cold.fromCache && cold.cacheKey != 0u, cold.error);
+    CHECK_MSG(!fs::exists(folder), "a bake writes nothing: whoever adopts it stores it");
+    CHECK(EnvironmentCache::Store(folder, cold));
+    CHECK_EQ(filesIn(folder, ".ibl"), size_t{1});
+    CHECK(fs::exists(folder / EnvironmentCache::FileName(cold.cacheKey)));
+
+    const EnvironmentBake::Baked warm = bakedFor(path, 1.0f, folder);
+    CHECK_MSG(warm.ok && warm.fromCache && warm.cacheKey == cold.cacheKey, "the second bake of the same file is read from the folder");
+    CHECK_MSG(sameBake(cold, warm) && warm.width == 32u && warm.height == 16u && warm.path == path, "and is the first, byte for byte");
+
+    CHECK_MSG(!bakedFor(path, 2.0f, folder).fromCache, "another intensity misses");
+    writeUnevenRadiance("cache_live.hdr", 32, 16, 4);   // edited
+    const EnvironmentBake::Baked edited = bakedFor(path, 1.0f, folder);
+    CHECK_MSG(edited.ok && !edited.fromCache && !sameBake(cold, edited), "an edited source misses, and is baked from what it holds now");
+
+    // A damaged file is a miss that the next write replaces.
+    writeUnevenRadiance("cache_live.hdr", 32, 16, 3);
+    const fs::path file = folder / EnvironmentCache::FileName(cold.cacheKey);
+    const auto whole = fs::file_size(file, ec);
+    CHECK_MSG(!ec, "the stored file is there");
+    if (!ec) fs::resize_file(file, whole / 2, ec);
+    CHECK(!ec);
+    const EnvironmentBake::Baked again = bakedFor(path, 1.0f, folder);
+    CHECK_MSG(again.ok && !again.fromCache && sameBake(cold, again), "a truncated file is a miss and the bake is made again");
+    CHECK(EnvironmentCache::Store(folder, again));
+    CHECK(bakedFor(path, 1.0f, folder).fromCache);
+
+    CHECK_MSG(!bakedFor(path, 1.0f).fromCache && bakedFor(path, 1.0f).cacheKey == 0u, "no folder, no cache and no key");
+}
+
+void testTheFolderKeepsAtMostSixteenFiles() {
+    const fs::path folder = scratchRoot() / "ibl_prune";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    { std::ofstream other(folder / "notes.txt"); other << "not a cache file"; }
+
+    EnvironmentBake::Baked baked = bakedFor(writeUnevenRadiance("prune.hdr", 32, 16, 1), 1.0f);
+    const auto now = fs::file_time_type::clock::now();
+    const auto ageTo = [&](uint64_t key, int minutes) { fs::last_write_time(folder / EnvironmentCache::FileName(key), now - std::chrono::minutes(minutes), ec); };
+    for (uint64_t key = 1; key <= 16; ++key) {
+        baked.cacheKey = key;
+        CHECK(EnvironmentCache::Store(folder, baked));
+        ageTo(key, 100 - static_cast<int>(key));   // 1 is the oldest
+    }
+    CHECK_EQ(filesIn(folder, ".ibl"), size_t{16});
+
+    baked.cacheKey = 17;
+    CHECK(EnvironmentCache::Store(folder, baked));
+    CHECK_EQ(filesIn(folder, ".ibl"), size_t{16});
+    CHECK_MSG(!fs::exists(folder / EnvironmentCache::FileName(1)) && fs::exists(folder / EnvironmentCache::FileName(17)) && fs::exists(folder / EnvironmentCache::FileName(2)),
+              "a seventeenth drops the oldest, never the one just written");
+    ageTo(9, 1000);   // made the oldest, so what goes is by age and not by name
+    baked.cacheKey = 18;
+    CHECK(EnvironmentCache::Store(folder, baked));
+    CHECK_MSG(!fs::exists(folder / EnvironmentCache::FileName(9)) && fs::exists(folder / EnvironmentCache::FileName(2)), "the oldest by write time goes");
+    CHECK_MSG(fs::exists(folder / "notes.txt"), "a file that is not a cache file is not the cache's to drop");
+}
+
+void testAFolderThatCannotBeWrittenIsAWarningAndAMiss() {
+    std::error_code ec;
+    fs::create_directories(scratchRoot(), ec);
+    const fs::path blocked = scratchRoot() / "a_file_not_a_folder";
+    { std::ofstream file(blocked); file << "x"; }
+    const std::string path = writeUnevenRadiance("blocked.hdr", 32, 16, 5);
+
+    const EnvironmentBake::Baked baked = bakedFor(path, 1.0f, blocked);
+    CHECK_MSG(baked.ok && !baked.fromCache, "a cache that cannot be read is a miss, never a failure: " + baked.error);
+    bool threw = false;
+    bool stored = true;
+    try {
+        stored = EnvironmentCache::Store(blocked, baked);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK_MSG(!threw && !stored, "a write that cannot be made says so and does nothing else");
+}
+
 void testNonsenseSizesAreRefused() {
     Cubemap map;
     CHECK(!map.Create(0));
@@ -723,6 +904,11 @@ void runTests() {
     testReadingFromMemoryGivesWhatReadingTheFileGives();
     testABakeIsTheFileReadScaledProjectedAndConvolved();
     testABakeThatCannotBeMadeSaysWhy();
+    testTheKeyIsOfWhatWasBaked();
+    testACacheFileIsAWholeBakeOrAMiss();
+    testTheCacheFolderKeepsTheBakesAndGivesThemBack();
+    testTheFolderKeepsAtMostSixteenFiles();
+    testAFolderThatCannotBeWrittenIsAWarningAndAMiss();
 
     std::error_code ec;
     fs::remove_all(scratchRoot(), ec);
@@ -730,4 +916,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_environmentmap", 108)
+TEST_MAIN("test_environmentmap", 165)

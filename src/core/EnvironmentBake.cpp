@@ -1,6 +1,10 @@
 #include "core/EnvironmentBake.hpp"
 
+#include <fstream>
+
 #include <glm/glm.hpp>
+
+#include "core/EnvironmentCache.hpp"
 
 namespace Supersonic::EnvironmentBake {
 
@@ -41,16 +45,40 @@ Baked& convolve(Baked& result, std::vector<glm::vec3>& pixels, float intensity, 
     return result;
 }
 
+// The whole of a file into memory, for the cache: false for anything that is not a regular file that reads to its end, which the streaming reader then
+// refuses with its own words.
+bool readFile(const std::string& path, std::string& out) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return false;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec) return false;
+    std::ifstream file(path, std::ios::binary);
+    out.resize(static_cast<size_t>(size));
+    return file && file.read(out.data(), static_cast<std::streamsize>(out.size()));
+}
+
 } // namespace
 
-Baked Bake(const std::string& path, float intensity, const Sizes& sizes, bool parallel, const std::atomic<bool>* cancel) {
+Baked Bake(const std::string& path, float intensity, const Sizes& sizes, bool parallel, const std::atomic<bool>* cancel,
+           const std::filesystem::path& cacheFolder) {
     Baked result;
     result.path = path;
     if (stopped(cancel)) return failed(result, cancel, "cancelled");
 
     std::vector<glm::vec3> pixels;
     std::string error;
-    if (!EnvironmentMap::LoadRadiance(path, pixels, result.width, result.height, error, cancel)) {
+    std::string bytes;
+    if (!cacheFolder.empty() && readFile(path, bytes)) {
+        result.cacheKey = EnvironmentCache::Key(bytes, intensity, sizes);
+        if (EnvironmentCache::Load(cacheFolder, result.cacheKey, sizes, result)) {
+            result.fromCache = true;
+            return result;
+        }
+        // Decoded from the bytes that were hashed, so the key names what was baked even if the file is edited meanwhile.
+        if (!EnvironmentMap::LoadRadianceBytes(bytes, path, pixels, result.width, result.height, error, cancel)) {
+            return failed(result, cancel, std::move(error));
+        }
+    } else if (!EnvironmentMap::LoadRadiance(path, pixels, result.width, result.height, error, cancel)) {
         return failed(result, cancel, std::move(error));
     }
     return convolve(result, pixels, intensity, sizes, parallel, cancel);
