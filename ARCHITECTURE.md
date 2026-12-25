@@ -1559,6 +1559,27 @@ not associative (0.248... plus 0.2 plus 0.3 and 0.248... plus 0.3 plus 0.2 diffe
 the entity order and a script's place in it, not an order-free total (`test_camera2d` holds both bit patterns). `assets/scenes/CameraFollowDemo.scene` and the sample `CameraDemoScript` are the replay-pinned example (`PIN_CAMERAFOLLOWDEMO` in `tools/check.sh`, as a
 packaged game: the rig's bounds read the view's shape, and the editor-mode app's view is its viewport panel).
 
+### 5d. First-person aim, recoil and camera feel (HP10)
+
+Two halves, in two files, on the camera's own entity, and the split is the point. `core/PlayerAim.hpp` is SIMULATION: `PlayerAimComponent` (yaw and pitch in radians, in the camera's convention) and
+`RecoilComponent` (an offset on a critically damped spring), turned on the tick by `PlayerAimSystem`, hashed, checkpointed and replayed. `core/CameraFeel.hpp` is PRESENTATION: `CameraFeelComponent`
+(shake, a field of view kick, view bob), which nothing the simulation reads ever looks at. Nothing in the engine calls either: a game's layer does, in `OnFixedUpdate` (the tick's `layers` step), so no
+step was added to the tick.
+
+**The aim.** `PlayerAimSystem::Update` reads this tick's mouse movement (`Input::TickMouseDelta`, S4's latch: a frame's movement belongs to one tick however many it runs, and a replay feeds it) and the
+`LookX` / `LookY` axes (LookY +1 is up), turns the aim, clamps the pitch inside `pitchLimit` (never past 89.9 degrees), springs the recoil offset back and, when `driveCamera`, writes the camera's yaw and
+pitch in degrees and its `front`, `right` and `up` with `DetMath`, not with `CameraComponent::updateCameraVectors` (libm, unchanged: a camera with no aim is drawn and picked bit for bit as before).
+The recoil offset is added to the aim a shot goes along (`Direction`, `Spread`) and never written into it, so what the player pulls against a kick stays when the kick has returned. `Spread` draws two
+numbers from the simulation stream `aim.spread`, salted by the entity, whatever the angle, so a game's angle never moves the stream. Nothing gates on the cursor mode, which a recording does not hold.
+State: yaw and pitch, and the recoil's offset, velocity, shot count and quiet ticks, are folded into `StateHash` for an entity that has the component; the authored numbers are scene data. A Runtime
+checkpoint carries the recoil's running state in a `Recoils` list written only when a recoil exists.
+
+**The feel.** `CameraFeelSystem::Step` (tick) decays the trauma with S16's `CameraFollow::DecayTrauma`, springs the kick back and advances the bob by what `Walk` said. `CameraPresentation::Make` draws it
+onto the copy of the camera, after the 2D rig's fit and shake and before its pixel snap, interpolated by the clock's alpha: the shake turns front, right and up by `CameraFollow::ShakeOffset`'s noise,
+the kick widens the field of view, the bob moves the position along the camera's right and the world up; a part whose offset is zero writes nothing. `PickingCamera` draws the bob and the kick but never
+the shake. None of it is in a hash, a recording or a checkpoint, which is what lets a run recorded with the shake on replay with it off (`test_playeraim`). The camera is interpolated between ticks only
+where a game gives it an `InterpolatedCameraComponent`, at one tick of latency; there is no frame-rate view prediction from the pending mouse movement.
+
 ### 6. Scripting & hot reload
 
 Scripts are looked up by name in `ScriptRegistry`. Built-ins and plugin scripts
