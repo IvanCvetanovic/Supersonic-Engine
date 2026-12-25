@@ -63,7 +63,7 @@ A new component, a system that runs once a tick inside the physics step, a per-t
 - No script ABI calls (spawn, hit poll) and no `EventQueue` events: they ride a later ABI revision.
 - The defaults above, and `pushMass` 0.
 - A trigger is a target like a solid when `hitTriggers` is set (it can stop a shot or cost a pierce); the two exceptions are in step 3.
-- Targets are where this tick's solver left them: a target that moves farther than its size in one tick can be missed (no relative-motion sweep).
+- Targets are where this tick's solver left them: a target that moves farther than its size in one tick can be missed (no relative-motion sweep), and a surface moving toward a shot can find it already inside and stop it with its ricochets unspent (reflecting it needs the surface's motion, so it is not done from the overlap alone, which would also put a shot through a thin wall that had passed its centre).
 
 **Not built**: the continuous flag, substeps, ABI calls, events, surface ids (HP14), turning a projectile to face its velocity, per-target pierce rules, relative-motion sweeps, a broadphase for the casts (HS2): each cast walks every collider.
 

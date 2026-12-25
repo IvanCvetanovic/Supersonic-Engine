@@ -4183,7 +4183,7 @@ The solver integrates a body before it looks for contacts, so a body that begins
 
 **State.** The authored fields are in the scene and prefab (`"Projectile"`, which carries the current velocity); what a flight has made of them (`ticksAlive`, `pierced`, `bounced`, `stopped`, `passed`) is in the state hash and the Runtime checkpoint and not in the scene. A `Gameplay` save of a projectile in flight therefore restarts its counts.
 
-**Not built.** A continuous-collision flag for dynamic bodies (the owner's decision: built if a game asks); a substep count per projectile (the path is one straight sweep a tick, so gravity's drop is integrated once a tick); script ABI calls and events; a sweep against where a moving target was, as against where the solver left it; a broad phase for the casts, each of which walks every collider (HS2).
+**Not built.** A continuous-collision flag for dynamic bodies (the owner's decision: built if a game asks); a substep count per projectile (the path is one straight sweep a tick, so gravity's drop is integrated once a tick); script ABI calls and events; a sweep against where a moving target was, as against where the solver left it (so a target that moves farther than its own size in a tick can be missed, and a surface moving toward a shot, a platform or a door, can find it already inside and stop it, `startsOverlapping`, with its ricochets unspent); a broad phase for the casts, each of which walks every collider (HS2).
 
 ### 7t. Surfaces: what a collider is made of (HP14)
 

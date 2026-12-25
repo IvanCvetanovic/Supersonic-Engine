@@ -514,6 +514,25 @@ static void testRicochets() {
     CHECK(w.projectile(shot).bounced == static_cast<uint32_t>(kProjectileMaxBouncesPerTick) && std::fabs(w.position(shot).x) < 1.0f);
 }
 
+// A STATED LIMIT (ARCHITECTURE.md 7s): the sweep sees the world where the tick's solver left it, so a surface that moved into a ricochet shot finds it already inside, which is a stop however many
+// bounces are left; how the surface moved is not known to the mover. THE CONTROL is the same shot at the same wall standing still.
+static void testAWallThatMovedIntoARicochetStopsIt() {
+    for (const bool moved : {false, true}) {
+        World w;
+        const entt::entity wall = thinWall(w, "Wall", 1.0f);
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.9f, 0.0f, 0.0f), glm::vec3(30.0f, 0.0f, 0.0f));
+        w.projectile(shot).bounceCount = 100;
+        if (moved) w.registry.get<TransformComponent>(wall).position.x = 0.905f;   // the wall came a step toward the shooter before the sweep
+        TransformSystem::UpdateWorldTransforms(w.registry);
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 1);
+        if (w.hits().empty()) continue;
+        CHECK(w.hits().front().startsOverlapping == moved);
+        CHECK_MSG(w.hits().front().outcome == (moved ? ProjectileOutcome::Stopped : ProjectileOutcome::Bounced), moved ? "stopped with its bounces left" : "the control bounces");
+        CHECK(w.projectile(shot).bounced == (moved ? 0u : 1u));
+    }
+}
+
 static void testTiesAndOrderGoByStableId() {
     // Two walls in the very same place: the one with the lower stable id is hit, whichever was made first. THE CONTROL is the same world with the ids the other way round.
     for (const bool secondIsLower : {true, false}) {
@@ -950,6 +969,7 @@ void runTests() {
     testNothingAtAllWithoutAProjectile();
     testPierceThroughSoManyAndNoTargetTwice();
     testRicochets();
+    testAWallThatMovedIntoARicochetStopsIt();
     testTiesAndOrderGoByStableId();
     testTheOwnerIsNotHit();
     testAProjectileDoesNotHitWhatHangsUnderIt();
