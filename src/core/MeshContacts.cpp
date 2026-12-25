@@ -8,8 +8,9 @@ namespace Supersonic::MeshCollision {
 
 namespace {
 
-// How far outside an edge a point's projection may lie and still count as over the face, in world units. It closes the hairline that two
-// triangles' rounding would leave between them.
+// How far from the triangle's outline, outside it, a point's projection may lie and still count as over the face, in world units. It closes the
+// hairline that two triangles' rounding would leave between them. A distance, and not a slack on each edge's half-plane: on a thin triangle the
+// half-planes of the two long edges meet far beyond the tip.
 constexpr float kFaceSlack = 1e-4f;
 // Two contact normals closer than this are one surface.
 constexpr float kSameSurface = 0.99f;
@@ -76,8 +77,7 @@ Closest ClosestOnTriangle(const WorldTriangle& triangle, const glm::vec3& point)
     for (int k = 0; k < 3 && inside; ++k) {
         const glm::vec3& a = triangle.p[static_cast<size_t>(k)];
         const glm::vec3& b = triangle.p[static_cast<size_t>((k + 1) % 3)];
-        const glm::vec3 edge = b - a;
-        inside = glm::dot(glm::cross(edge, projected - a), n) >= -kFaceSlack * std::sqrt(dot2(edge));
+        inside = glm::dot(glm::cross(b - a, projected - a), n) >= 0.0f;
     }
     if (inside) return Closest{projected, 0};
 
@@ -102,6 +102,7 @@ Closest ClosestOnTriangle(const WorldTriangle& triangle, const glm::vec3& point)
             bestDistance = distance;
         }
     }
+    if (dot2(projected - best.point) <= kFaceSlack * kFaceSlack) return Closest{projected, 0};
     return best;
 }
 
@@ -278,9 +279,10 @@ void clip(const Polygon& in, const glm::vec3& point, const glm::vec3& outward, f
     }
 }
 
-// Clips `subject` to the prism over the polygon `reference` seen along `along`: for each of its sides, the part on the inner side. Which way round
-// the reference is wound does not matter: each side's outward normal is turned away from its centre.
-void clipToSides(Polygon& subject, const glm::vec3* reference, int count, const glm::vec3& along) {
+// Clips `subject` to the prism over the polygon `reference` seen along `along`: for each of its sides, the part on the inner side, or within `slack`
+// outside it. Which way round the reference is wound does not matter: each side's outward normal is turned away from its centre. A reference that
+// may be a sliver is given no slack: past its tip, the half-planes of two long sides grown by any amount still enclose a long way of nothing.
+void clipToSides(Polygon& subject, const glm::vec3* reference, int count, const glm::vec3& along, float slack) {
     glm::vec3 centre(0.0f);
     for (int i = 0; i < count; ++i) centre += reference[i];
     centre /= static_cast<float>(count);
@@ -293,7 +295,7 @@ void clipToSides(Polygon& subject, const glm::vec3* reference, int count, const 
         if (!(length2 > 1e-12f)) continue;
         outward /= std::sqrt(length2);
         if (glm::dot(outward, centre - a) > 0.0f) outward = -outward;
-        clip(subject, a, outward, 1e-5f, scratch);
+        clip(subject, a, outward, slack, scratch);
         subject = scratch;
     }
 }
@@ -416,7 +418,7 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
             for (uint32_t i = 0; i < faces[incident].count && polygon.count < kClip; ++i) {
                 polygon.p[static_cast<size_t>(polygon.count++)] = hull.vertices[hull.hull->indices()[faces[incident].first + i]];
             }
-            clipToSides(polygon, triangle.p.data(), 3, up);
+            clipToSides(polygon, triangle.p.data(), 3, up, 0.0f);
             const auto depthOf = [&](const glm::vec3& p) { return glm::dot(triangle.p[0] - p, up); };
             for (int i = 0; i < polygon.count; ++i) {
                 const glm::vec3& p = polygon.p[static_cast<size_t>(i)];
@@ -440,7 +442,7 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
             Polygon polygon;
             polygon.count = 3;
             for (int k = 0; k < 3; ++k) polygon.p[static_cast<size_t>(k)] = triangle.p[static_cast<size_t>(k)];
-            clipToSides(polygon, reference.data(), count, outward);
+            clipToSides(polygon, reference.data(), count, outward, 1e-5f);
             for (int i = 0; i < polygon.count; ++i) {
                 const glm::vec3& p = polygon.p[static_cast<size_t>(i)];
                 push(-outward, p, glm::dot(reference[0] - p, outward));

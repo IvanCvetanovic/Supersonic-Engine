@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A thin triangle of a mesh ends at its tip (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a scene with a `MeshCollider` that has thin triangles)
+Changed:    A point counts as over a triangle's face when it is within 0.1 mm of the triangle. It used to be within 0.1 mm of the far side of each edge's line, which on a thin triangle reaches far past the tip: spheres, capsules and boxes were held there, and casts stopped there, on nothing.
+Affects:    Only meshes with slivers; elsewhere contacts differ by at most that hair at a corner.
+To do:      Nothing.
+Fallout:    none: no hash, recording or bench checksum moves (no recorded scene has a mesh collider).
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` on GCC 13.3; no game suite run.
+
 ### The editor and the debug view show a mesh collider (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Source (a new enumerator); editor only otherwise
 Changed:    `ColliderGeometry::Kind` gains `Mesh` (last), so a game that switches on it gets a compiler warning until it has a case. Debug Draw > Colliders draws a mesh's triangle edges (at most 8,192 lines per mesh), and "Mesh collider tree leaves" (`DebugDrawSettings::meshBvh`) its tree's leaf boxes. The inspector has a Mesh Collider section and menu entry. `MeshColliderCache::lastStep` counts the triangles gathered, the tree nodes visited and the triangles tested by the last physics step.

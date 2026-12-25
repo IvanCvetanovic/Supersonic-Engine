@@ -731,6 +731,56 @@ void testBoxContactsAgreeWithIntersection() {
     CHECK_MSG(facesAloneWrong > 0, "the control: without the edge pairs some separated boxes look like they meet");
 }
 
+// The face test lets a point lie over an edge by a hair. On a thin triangle a slack on each edge's half-plane runs far past the tip, so that a
+// point well beyond it was "over the face": a floor or a wall that is not there, up to a radius wide at the end of a ledge.
+void testASliverHasNoFaceBeyondItsTip() {
+    for (const float height : {2e-5f, 1e-4f, 1e-3f, 1e-2f}) {
+        const std::string name = "height " + std::to_string(height);
+        Soup soup;
+        soup.positions = {{0.0f, 0.0f, 0.0f}, {5.0f, 0.0f, height}, {10.0f, 0.0f, 0.0f}};
+        soup.indices = {0, 1, 2};
+        Level level;
+        build(level, soup, glm::mat4(1.0f), true);
+        MeshCollision::WorldTriangle t;
+        CHECK(MeshCollision::Triangle(level.placed, 0, t));
+
+        const glm::vec3 beyond(10.45f, 0.45f, 0.0f);
+        const MeshCollision::Closest closest = MeshCollision::ClosestOnTriangle(t, beyond);
+        CHECK_MSG(closest.feature != 0, name + ": past the tip is not over the face");
+        CHECK_MSG(std::fabs(glm::length(beyond - closest.point) - std::sqrt(0.45f * 0.45f * 2.0f)) < 1e-3f, name);
+        CHECK_MSG(sphereContacts(level, beyond, 0.5f).count == 0, name + ": and a sphere of 0.5 there, 0.64 from it, touches nothing");
+
+        // Falling past the tip, the sphere meets the tip itself, 0.45 to the side: its centre 0.218 above, not 0.5 as on a face.
+        ShapeSweep::Caster caster;
+        caster.endA = caster.endB = glm::vec3(10.45f, 2.0f, 0.0f);
+        caster.radius = 0.5f;
+        uint32_t triangle = 0;
+        const ShapeSweep::Result fall = MeshCollision::Sweep(level.placed, caster, glm::vec3(0.0f, -2.0f, 0.0f), 1e-4f, triangle);
+        CHECK_MSG(fall.hit && std::fabs((2.0f - 2.0f * fall.t) - std::sqrt(0.25f - 0.45f * 0.45f)) < 1e-2f,
+                  name + ": centre at " + std::to_string(2.0f - 2.0f * fall.t));
+
+        // A box reaching past the tip and a little into the sliver is held on the sliver, and nowhere beyond it.
+        const MeshCollision::Manifold box = boxContacts(level, obbAt({10.3f, 0.45f, 0.0f}, glm::vec3(0.5f), glm::mat3(1.0f)));
+        CHECK_MSG(box.count > 0, name);
+        for (int i = 0; i < box.count; ++i) {
+            const glm::vec3 point = box.points[static_cast<size_t>(i)].point;
+            CHECK_MSG(point.x < 10.001f, name + ": a contact at x " + std::to_string(point.x));
+            CHECK_MSG(std::fabs(box.points[static_cast<size_t>(i)].penetration - 0.05f) < 1e-3f, name);
+        }
+    }
+    // Over the sliver itself the face is still the face, and so is a point a hair outside an edge.
+    Soup soup;
+    soup.positions = {{0.0f, 0.0f, 0.0f}, {5.0f, 0.0f, 0.1f}, {10.0f, 0.0f, 0.0f}};
+    soup.indices = {0, 1, 2};
+    Level level;
+    build(level, soup, glm::mat4(1.0f), true);
+    MeshCollision::WorldTriangle t;
+    CHECK(MeshCollision::Triangle(level.placed, 0, t));
+    CHECK_EQ(MeshCollision::ClosestOnTriangle(t, {5.0f, 0.3f, 0.05f}).feature, 0);
+    CHECK_EQ(MeshCollision::ClosestOnTriangle(t, {4.0f, 0.3f, -5e-5f}).feature, 0);
+    CHECK(MeshCollision::ClosestOnTriangle(t, {4.0f, 0.3f, -5e-4f}).feature != 0);
+}
+
 void testABoxOnAFloorRestsOnItsCorners() {
     Level level;
     build(level, grid(8, 0.7f));
@@ -1933,6 +1983,7 @@ void runTests() {
     testABrokenTreeIsCaught();
     testASecondBuildIsTheSameBytes();
     testClosestPointsAgreeWithSampling();
+    testASliverHasNoFaceBeyondItsTip();
     testRoundContactsAgreeWithSampling();
     testACapsuleTouchesInTheMiddle();
     testACapsuleLyingOnAFloorRestsOnBothEnds();
