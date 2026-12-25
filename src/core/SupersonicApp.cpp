@@ -242,6 +242,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_animationLibrary = std::make_unique<AnimationLibrary>();
     // For a layer that asks where a joint is (SocketSystem::JointWorld): it holds no library of its own.
     m_registry.ctx().insert_or_assign<const AnimationLibrary*>(m_animationLibrary.get());
+    // And for the animators that run on the tick (HP5), which load their rig from the tick.
+    m_registry.ctx().insert_or_assign<AnimationLibrary*>(m_animationLibrary.get());
     m_materialLibrary = std::make_unique<MaterialLibrary>();
 
     // So saving a material from the inspector does not read itself back as an
@@ -753,6 +755,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         debugView.colliders = m_options.debugDrawColliders;
         debugView.joints = m_options.debugDrawJoints;
         debugView.contacts = m_options.debugDrawContacts;
+        debugView.hitboxes = m_options.debugDrawHitboxes;
         m_registry.ctx().insert_or_assign<DebugDrawSettings>(std::move(debugView));
         m_registry.ctx().insert_or_assign<DebugDrawStats>(DebugDrawStats{});
     }
@@ -956,6 +959,7 @@ SupersonicApp::~SupersonicApp() {
     m_window.reset();
     m_audioEngine.reset();
     m_registry.ctx().erase<const AnimationLibrary*>();
+    m_registry.ctx().erase<AnimationLibrary*>();
     m_animationLibrary.reset();
     m_materialLibrary.reset();
 

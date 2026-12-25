@@ -2,6 +2,8 @@
 #include "core/AnimationEvents.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Log.hpp"
 #include "core/SocketSystem.hpp"
@@ -92,7 +94,9 @@ glm::vec4 sampleChannel(const AnimChannel& channel, float time) {
     return glm::mix(channel.values[key], channel.values[key + 1], t);
 }
 
-glm::quat sampleRotation(const AnimChannel& channel, float time) {
+// `deterministic` (HP5) takes AnimationSystem::Nlerp between two linear keys where the frame path takes glm::slerp; every other case
+// is the same arithmetic for both.
+glm::quat sampleRotation(const AnimChannel& channel, float time, bool deterministic) {
     if (channel.times.empty() || channel.values.empty()) {
         return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -114,6 +118,9 @@ glm::quat sampleRotation(const AnimChannel& channel, float time) {
         return glm::normalize(toQuat(channel.values[key]));
     }
 
+    // The tick's sampler takes the chord, renormalised, because the arc needs acos and sin (HP5).
+    if (deterministic) return AnimationSystem::Nlerp(toQuat(channel.values[key]), toQuat(channel.values[key + 1]), t);
+
     // Spherical, not linear: lerping quaternions and renormalising takes the
     // chord rather than the arc, and the joint visibly slows in the middle of
     // every large rotation.
@@ -121,10 +128,9 @@ glm::quat sampleRotation(const AnimChannel& channel, float time) {
                                      toQuat(channel.values[key + 1]), t));
 }
 
-} // namespace
-
-void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& clip, float time,
-                                 std::vector<JointPose>& outPose) {
+// The rest pose, then every channel that drives a marked joint (all of them when `needed` is null).
+void samplePose(const Skeleton& skeleton, const AnimationClip& clip, float time, std::vector<JointPose>& outPose,
+                const std::vector<uint8_t>* needed, bool deterministic) {
     const size_t jointCount = skeleton.joints.size();
 
     // Start from the rest pose: a clip is only required to drive the channels it
@@ -139,6 +145,7 @@ void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& 
     for (const auto& channel : clip.channels) {
         if (channel.joint < 0 || static_cast<size_t>(channel.joint) >= jointCount) continue;
         const auto joint = static_cast<size_t>(channel.joint);
+        if (needed != nullptr && (joint >= needed->size() || (*needed)[joint] == 0)) continue;
 
         switch (channel.path) {
             case AnimPath::Translation:
@@ -148,10 +155,17 @@ void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& 
                 outPose[joint].scale = glm::vec3(sampleChannel(channel, time));
                 break;
             case AnimPath::Rotation:
-                outPose[joint].rotation = sampleRotation(channel, time);
+                outPose[joint].rotation = sampleRotation(channel, time, deterministic);
                 break;
         }
     }
+}
+
+} // namespace
+
+void AnimationSystem::SamplePose(const Skeleton& skeleton, const AnimationClip& clip, float time,
+                                 std::vector<JointPose>& outPose) {
+    samplePose(skeleton, clip, time, outPose, nullptr, false);
 }
 
 void AnimationSystem::BlendPoses(const std::vector<JointPose>& from,
@@ -178,10 +192,42 @@ void AnimationSystem::BlendPoses(const std::vector<JointPose>& from,
 void AnimationSystem::PoseToLocals(const std::vector<JointPose>& pose,
                                    std::vector<glm::mat4>& outLocals) {
     outLocals.resize(pose.size());
-    for (size_t i = 0; i < pose.size(); ++i) {
-        outLocals[i] = glm::translate(glm::mat4(1.0f), pose[i].translation)
-                     * glm::mat4_cast(pose[i].rotation)
-                     * glm::scale(glm::mat4(1.0f), pose[i].scale);
+    for (size_t i = 0; i < pose.size(); ++i) outLocals[i] = LocalFromPose(pose[i]);
+}
+
+glm::mat4 AnimationSystem::LocalFromPose(const JointPose& pose) {
+    return glm::translate(glm::mat4(1.0f), pose.translation) * glm::mat4_cast(pose.rotation) * glm::scale(glm::mat4(1.0f), pose.scale);
+}
+
+glm::quat AnimationSystem::Nlerp(const glm::quat& a, const glm::quat& b, float t) {
+    // Written out, so the order of the operations is this file's and not a library's: it is what makes the result the same bits on
+    // every platform the engine builds for (contraction is off, -ffp-contract=off).
+    const float dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+    const float u = 1.0f - t;
+    const float v = dot < 0.0f ? -t : t;
+    const float w = a.w * u + b.w * v;
+    const float x = a.x * u + b.x * v;
+    const float y = a.y * u + b.y * v;
+    const float z = a.z * u + b.z * v;
+    const float length = std::sqrt(w * w + x * x + y * y + z * z);
+    if (!(length > 1.0e-6f)) return a;
+    return glm::quat(w / length, x / length, y / length, z / length);
+}
+
+void AnimationSystem::SamplePoseDet(const Skeleton& skeleton, const AnimationClip& clip, float time, std::vector<JointPose>& outPose,
+                                    const std::vector<uint8_t>* needed) {
+    samplePose(skeleton, clip, time, outPose, needed, true);
+}
+
+void AnimationSystem::BlendPosesDet(const std::vector<JointPose>& from, const std::vector<JointPose>& to, float weight,
+                                    std::vector<JointPose>& outPose) {
+    const float t = std::clamp(weight, 0.0f, 1.0f);
+    const size_t count = std::min(from.size(), to.size());
+    outPose.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+        outPose[i].translation = glm::mix(from[i].translation, to[i].translation, t);
+        outPose[i].scale = glm::mix(from[i].scale, to[i].scale, t);
+        outPose[i].rotation = Nlerp(from[i].rotation, to[i].rotation, t);
     }
 }
 
@@ -359,8 +405,10 @@ float switchStartTime(const AnimatorComponent& animator, const AnimationClip* in
     return advanceClock(0.0f, phase * incoming->duration, incoming->duration, animator.loop);
 }
 
+} // namespace
+
 // Starts a cross-fade when the requested clip differs from the one playing.
-void BeginTransitionIfClipChanged(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID) {
+void AnimationSystem::BeginTransition(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID) {
     if (animator.clipName == animator.activeClip) return;
 
     const std::string outgoing = animator.activeClip;
@@ -400,6 +448,8 @@ void BeginTransitionIfClipChanged(AnimatorComponent& animator, const AnimationLi
     animator.blendRemaining = animator.blendDuration;
     animator.time = start;
 }
+
+namespace {
 
 // What a pass keeps between frames for the joint overrides (HK2), in the registry's context, made by the first pass that meets one: where each
 // entry's name was found last (for one rig at one generation), and the names a rig does not have, each said once.
@@ -479,6 +529,17 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
     AnimationEvents* events = registry.ctx().find<AnimationEvents>();
     if (events != nullptr) events->skeletal.clear();
 
+    // What the simulated animators' ticks crossed since the last frame (HP5): listed once, even by a frame that moves no time.
+    if (SimAnimationEvents* ticked = registry.ctx().find<SimAnimationEvents>()) {
+        for (AnimationEvent& event : ticked->pending) {
+            // One whose entity went since (a death, a level change) is nobody's to hear.
+            if (registry.valid(event.entity)) pushSkeletal(registry, events, std::move(event));
+        }
+        if (ticked->dropped != 0 && events != nullptr) events->dropped += ticked->dropped;
+        ticked->pending.clear();
+        ticked->dropped = 0;
+    }
+
     if (deltaTime == 0.0f) return;
 
     // Animators whose clock moved, for SimCounts when somebody asked (a flow).
@@ -493,12 +554,14 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
         // A switched-off model's clock does not run: it resumes where it was.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         auto& animator = registry.get<AnimatorComponent>(entity);
+        // A simulated animator's clock is the tick's (HP5).
+        if (animator.simulated) continue;
         const auto& skin = registry.get<SkinnedMeshComponent>(entity);
 
         // Noticed here rather than pushed by whoever assigns the clip, so a
         // change transitions the same way whether it came from the inspector,
         // a script or a scene load.
-        BeginTransitionIfClipChanged(animator, library, skin.skeletonID);
+        BeginTransition(animator, library, skin.skeletonID);
 
         if (!animator.playing) continue;
 
@@ -574,6 +637,10 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
     const bool anyInactive = Activation::Any(registry);
 
+    // Where between the last two ticks the frame is, for the animators on the tick (HP5); 1 (the last tick) without a clock.
+    const SimulationClock* const clock = registry.ctx().find<SimulationClock>();
+    const float alpha = clock != nullptr ? clock->alpha : 1.0f;
+
     // Entries for entities that are gone, or no longer turned, are forgotten (a context lookup when no override was ever met).
     if (OverrideState* state = registry.ctx().find<OverrideState>()) {
         std::erase_if(state->slots, [&](const auto& entry) {
@@ -590,10 +657,16 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         const Skeleton* skeleton = library.GetSkeleton(skin.skeletonID);
         if (!skeleton || skeleton->empty()) continue;
 
-        const AnimationClip* clip = library.FindClip(skin.skeletonID, animator.clipName);
+        // A simulated animator (HP5) is drawn as the simulation has it: the clip its tick is playing (not one asked for since),
+        // sampled with the deterministic sampler, between the last two ticks.
+        const bool onTick = animator.simulated;
+        const SimAnimatorComponent* tickState = onTick ? registry.try_get<SimAnimatorComponent>(entity) : nullptr;
+        const std::string& shown = tickState != nullptr ? animator.activeClip : animator.clipName;
+
+        const AnimationClip* clip = library.FindClip(skin.skeletonID, shown);
         if (!clip) {
-            if (!animator.warnedMissing && !animator.clipName.empty()) {
-                SUPERSONIC_LOG_WARN("AnimationSystem") << "No clip named '" << animator.clipName
+            if (!animator.warnedMissing && !shown.empty()) {
+                SUPERSONIC_LOG_WARN("AnimationSystem") << "No clip named '" << shown
                           << "'; the mesh stays in bind pose." << std::endl;
                 animator.warnedMissing = true;
             }
@@ -601,9 +674,9 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
             if (const auto* turned = registry.try_get<JointOverrideComponent>(entity); turned && turned->count > 0) {
                 OverrideState* state = registry.ctx().find<OverrideState>();
                 if (state == nullptr) state = &registry.ctx().emplace<OverrideState>();
-                if (state->clipless.insert(std::to_string(skin.skeletonID) + "/" + animator.clipName).second) {
+                if (state->clipless.insert(std::to_string(skin.skeletonID) + "/" + shown).second) {
                     SUPERSONIC_LOG_WARN("AnimationSystem") << "A joint override turns nothing: it has no clip to lie over (no clip named '"
-                              << animator.clipName << "')." << std::endl;
+                              << shown << "')." << std::endl;
                 }
             }
             // Bind pose, which is what the identity palette produces.
@@ -612,18 +685,27 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         }
         animator.warnedMissing = false;
 
-        SamplePose(*skeleton, *clip, animator.time, pose);
+        SimAnimationSystem::RenderClock at{animator.time, animator.blendFromTime, animator.blendRemaining};
+        if (tickState != nullptr) {
+            const AnimationClip* fading = animator.blendFromClip.empty() ? nullptr : library.FindClip(skin.skeletonID, animator.blendFromClip);
+            at = SimAnimationSystem::RenderAt(animator, tickState, clip->duration, fading != nullptr ? fading->duration : 0.0f, alpha);
+        }
 
-        if (animator.blendRemaining > 0.0f && animator.blendTotal > 0.0f) {
+        if (onTick) SamplePoseDet(*skeleton, *clip, at.time, pose);
+        else SamplePose(*skeleton, *clip, at.time, pose);
+
+        if (at.remaining > 0.0f && animator.blendTotal > 0.0f) {
             if (const AnimationClip* previous =
                     library.FindClip(skin.skeletonID, animator.blendFromClip)) {
-                SamplePose(*skeleton, *previous, animator.blendFromTime, previousPose);
+                if (onTick) SamplePoseDet(*skeleton, *previous, at.fromTime, previousPose);
+                else SamplePose(*skeleton, *previous, at.fromTime, previousPose);
 
                 // Weight runs 0 to 1 as the remaining time runs down, so the
                 // incoming clip arrives at full strength exactly when the
                 // transition ends.
-                const float weight = 1.0f - (animator.blendRemaining / animator.blendTotal);
-                BlendPoses(previousPose, pose, weight, blended);
+                const float weight = 1.0f - (at.remaining / animator.blendTotal);
+                if (onTick) BlendPosesDet(previousPose, pose, weight, blended);
+                else BlendPoses(previousPose, pose, weight, blended);
                 pose.swap(blended);
             }
         }

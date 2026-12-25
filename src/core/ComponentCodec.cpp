@@ -13,6 +13,7 @@
 #include "core/Components.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -1272,7 +1273,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"BounceCount\": " << projectile->bounceCount << ",\n";
         out << indent << "  \"Restitution\": " << jsonSafe(projectile->restitution, "Projectile Restitution") << ",\n";
         out << indent << "  \"HitTriggers\": " << (projectile->hitTriggers ? "true" : "false") << ",\n";
-        out << indent << "  \"PushMass\": " << jsonSafe(projectile->pushMass, "Projectile PushMass") << "\n";
+        out << indent << "  \"PushMass\": " << jsonSafe(projectile->pushMass, "Projectile PushMass") << (projectile->hitHitboxes ? "," : "") << "\n";
+        if (projectile->hitHitboxes) out << indent << "  \"HitHitboxes\": true\n";
         out << indent << "},\n";
     }
 
@@ -1312,6 +1314,26 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // Hit zones (HP7): authored shapes bound to the rig's joints. Nothing for an entity without the component. Where they are is worked out from the animator and the
+    // transform, so there is no running state to write.
+    if (const auto* set = registry.try_get<HitboxSetComponent>(entity)) {
+        out << indent << "\"HitboxSet\": { \"Hitboxes\": [";
+        for (size_t i = 0; i < set->hitboxes.size(); ++i) {
+            const Hitbox& box = set->hitboxes[i];
+            const char* shape = box.shape == HitboxShape::Sphere ? "Sphere" : (box.shape == HitboxShape::Box ? "Box" : "Capsule");
+            out << (i == 0 ? "\n" : ",\n");
+            out << indent << "  { \"Joint\": \"" << Json::Escape(box.joint) << "\", \"Shape\": \"" << shape << "\", \"Offset\": ";
+            writeVec3(out, box.offset, "Hitbox Offset");
+            out << ", \"Rotation\": ";
+            writeVec3(out, box.rotation, "Hitbox Rotation");
+            out << ", \"Radius\": " << jsonSafe(box.radius, "Hitbox Radius") << ", \"Height\": " << jsonSafe(box.height, "Hitbox Height")
+                << ", \"HalfExtent\": ";
+            writeVec3(out, box.halfExtent, "Hitbox HalfExtent");
+            out << ", \"Group\": " << box.group << ", \"Damage\": " << jsonSafe(box.damage, "Hitbox Damage") << ", \"Layer\": " << box.layer << " }";
+        }
+        out << (set->hitboxes.empty() ? "" : "\n") << (set->hitboxes.empty() ? "" : indent) << "] },\n";
+    }
+
     // The 2D camera rig's authored fields (S16): `CameraFollow` and `Parallax`, in core/CameraRigCodec.cpp. Nothing for an entity that has neither.
     CameraRigCodec::Write(registry, entity, out, indent);
 
@@ -1332,6 +1354,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << indent << "  \"StartPhase\": " << animator->startPhase << ",\n";
         }
         if (animator->keepPhase) out << indent << "  \"KeepPhase\": true,\n";
+        // HP5: only when the animator is on the tick, so every scene that exists keeps its text.
+        if (animator->simulated) out << indent << "  \"Simulated\": true,\n";
         out << indent << "  \"Playing\": " << (animator->playing ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -2363,6 +2387,34 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         projectile.restitution = p["Restitution"].AsFloat(fresh.restitution);
         projectile.hitTriggers = p["HitTriggers"].AsBool(fresh.hitTriggers);
         projectile.pushMass = p["PushMass"].AsFloat(fresh.pushMass);
+        projectile.hitHitboxes = p["HitHitboxes"].AsBool(fresh.hitHitboxes);
+    }
+
+    // Hit zones (HP7). A list a file can make as long as it likes, and every ray walks it: bounded. An unknown shape word is a capsule.
+    if (node.Has("HitboxSet")) {
+        auto& set = registry.emplace_or_replace<HitboxSetComponent>(entity);
+        const auto& list = node["HitboxSet"]["Hitboxes"].AsArray();
+        const size_t count = std::min(list.size(), kMaxHitboxes);
+        if (list.size() > count) {
+            SUPERSONIC_LOG_WARN("ComponentCodec") << "A hitbox set has " << list.size() << " zones; keeping the first " << count << "." << std::endl;
+        }
+        set.hitboxes.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& b = list[i];
+            Hitbox box;
+            box.joint = b["Joint"].AsString("");
+            const std::string shape = b["Shape"].AsString("Capsule");
+            box.shape = shape == "Sphere" ? HitboxShape::Sphere : (shape == "Box" ? HitboxShape::Box : HitboxShape::Capsule);
+            box.offset = readVec3(b["Offset"], box.offset);
+            box.rotation = readVec3(b["Rotation"], box.rotation);
+            box.radius = b["Radius"].AsFloat(box.radius);
+            box.height = b["Height"].AsFloat(box.height);
+            box.halfExtent = readVec3(b["HalfExtent"], box.halfExtent);
+            box.group = asCount(b["Group"].AsNumber(box.group));
+            box.damage = b["Damage"].AsFloat(box.damage);
+            box.layer = asU32(b["Layer"].AsNumber(box.layer));
+            set.hitboxes.push_back(std::move(box));
+        }
     }
 
     // First-person aim and recoil (HP10). A missing key keeps the component's own default.
@@ -2414,6 +2466,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         animator.blendDuration = a["BlendDuration"].AsFloat(0.25f);
         animator.startPhase = a["StartPhase"].AsFloat(0.0f);
         animator.keepPhase = a["KeepPhase"].AsBool(false);
+        animator.simulated = a["Simulated"].AsBool(false);
         animator.playing = a["Playing"].AsBool(true);
     }
 

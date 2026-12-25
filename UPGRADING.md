@@ -92,6 +92,136 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A character pierced through its hit zones is not met again on its mesh collider (HP7 with HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a projectile with `hitHitboxes` and `pierceCount` against a zoned character whose collider is a `MeshColliderComponent`)
+Changed:    A zone hit records no part, so a piercing projectile that had passed a character through its zones met that character's mesh collider as a new target if the zones went away before it was clear of the mesh (a game removing the `HitboxSetComponent` or stopping the animator when its character dies). It is now passed whole, as a capsule or box collider already was.
+Affects:    No game: HP7 and HP11 are new in this release.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_hitboxes` (the new case fails without the change) on GCC 13.3; no game suite run.
+
+### The inspector edits hit zones and can make them from a skeleton (HP7)    the commit that carries this entry, 25 December 2026
+Level:      none (editor only)
+Changed:    Add Component > Hitbox Set, a "Hitbox Set" section (a node per zone: joint, shape, offset, rotation, sizes, group, damage multiplier, layer; Add Zone; Generate from Skeleton, which replaces the list), and "Hit Hitboxes" in the Projectile section.
+Affects:    No game: the editor only.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   `test_hitboxes` drives the real inspector panel with a fake pointer.
+
+### The debug view draws hit zones: `--debug-draw hitboxes` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (a member at the end of `DebugDrawSettings`, `DebugDrawStats` and `DebugDrawPalette`, a member of `LaunchOptions`); Behaviour only for a run that asks
+Changed:    A fifth switch, `hitboxes` (View > Debug Draw > Hit zones, `--debug-draw hitboxes`), draws every zone as the ray query sees it. `--debug-draw all` now includes it, so a `--frames` run with `all` prints one more `[DebugDraw]` row, "Hitbox lines" (0 for a world without a set).
+Affects:    No game: the flag is a development tool.
+To do:      Nothing.
+Fallout:    none. No picture without the switch moves; with `all`, the `[DebugDraw]` block has one more row.
+Migrator:   none.
+Switch:     name the other words instead of `all`.
+Verified:   `test_hitboxes`, `test_debugdraw`, `test_launchoptions`; the smoke scene rendered on lavapipe with the switch.
+
+### Capsules generated from a skeleton: `HitboxSystem::GenerateFromSkeleton` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (a new function)
+Changed:    One capsule per bone of a rig, from parent to child joint in the bind pose, bound to the parent: radius a fifth of the bone's length, group 0, multiplier 1. A leaf joint (a head, usually) gets none.
+Affects:    No game.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_hitboxes`.
+
+### A projectile can meet a character's hit zones: `ProjectileComponent::hitHitboxes` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new members of `ProjectileComponent` and `ProjectileHit`; `ProjectileSystem.hpp` includes `HitboxSystem.hpp`) and Data (a new optional key); Behaviour only for a projectile with the flag
+Changed:    `ProjectileComponent::hitHitboxes` (default false, scene key `"HitHitboxes": true` of the Projectile object, written only when set). A projectile that has it is swept against every `HitboxSetComponent` zone its `layerMask` sees, posed once per tick (this tick's transforms, the last tick's pose); a character with such a zone is hit through its zones only, its own collider left out. The nearest of zones and colliders wins, ties by stable id; owner, self and what was passed are refused as for colliders, and a pierced character is passed whole. `ProjectileHit` gains `hitbox` (`kNoHitbox` for a collider), `group` (0) and `damage` (1).
+Affects:    No game: nothing sets the flag. A game that fills a `ProjectileHit` or `ProjectileComponent` by aggregate initialisation gets the defaults for the new members.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a projectile without the flag sweeps as before.
+Migrator:   none.
+Switch:     leave the flag off.
+Verified:   `test_hitboxes`, `test_projectiles`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### The last 64 ticks of the hit zones: `HitboxSystem::History` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new types and functions)
+Changed:    The tick records every zone at the end of its `commands` step (`HitboxSystem::Record`, held ticks too) into a ring of the last 64 ticks in the registry's context, each zone with its entity's stable id. It is emptied by a scene load, an undo, a Stop or a rewind. It is not state: not hashed, not checkpointed, and nothing in the engine reads it.
+Affects:    No game: a registry that never had a set gets no context entry.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_hitboxes`, `test_simdriver`, `tools/verify-tick-steps.sh`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### Where a skeleton's hit zones are, and a ray against them: `HitboxSystem` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new functions)
+Changed:    `HitboxSystem::Gather` and `Shapes` place a `HitboxSetComponent`'s zones at the joints of a simulated animator as of its last tick (nothing for a frame-clocked one, a switched-off entity or a joint the rig lacks), and `RaycastHitboxes` / `RaycastHitboxesAll` answer a ray with the zone's entity, index, group, damage multiplier, point, normal, distance and surface, exactly against spheres, capsules and boxes. Ties go by distance, then the entity's stable id, then the zone's index. Of a `QueryFilter` the zones read `layerMask`, `ignore` (with everything under it) and `hitFromInside`.
+Affects:    No game: nothing calls them unless asked.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_hitboxes`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### A list of hit zones bound to joints: `HitboxSetComponent` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new header) and Data (a new optional scene object); no existing value changes
+Changed:    New `core/HitboxSystem.hpp` with `Hitbox` and `HitboxSetComponent`: spheres, capsules and boxes bound by name to joints of an entity's rig, with a hit group, a damage multiplier and a layer. A scene or prefab may carry a `"HitboxSet"` object (at most 256 zones). A Runtime checkpoint keeps the component with the scene. Nothing is hashed. What reads the zones is in the HP7 entries above.
+Affects:    No game: nothing has the component. A game with a type of its own called `Hitbox`, `HitboxSetComponent` or `HitboxShape` inside `namespace Supersonic` now clashes with the engine's.
+To do:      Nothing.
+Fallout:    none. No pinned value moves; a scene without the component is written byte for byte as before.
+Migrator:   none.
+Switch:     none (do not add the component).
+Verified:   `test_hitboxes`, `test_checkpoint`, `test_assetwatcher`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### A simulated animator is in the state hash (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a world with an animator marked `simulated`)
+Changed:    `StateHash::Compute` folds, for an animator marked `simulated`, the clip names, clocks, fade, switches, its tick count and anchor, and a digest of the rig's content, its events left out (`AnimationLibrary::DigestOf`, new), loaded on demand so a cold run hashes as a warm one and a headless run as a windowed one. A frame-clocked animator stays out of the hash.
+Affects:    No game: nothing sets the flag.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a world without a simulated animator hashes as it did (`test_determinism` and every recorded checkpoint unchanged).
+Migrator:   none.
+Switch:     leave the flag off.
+Verified:   `test_simanimation`, `test_determinism`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### A tick can ask where a simulated animator's joint is, and it is drawn between ticks (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new functions of `SimAnimationSystem`: `JointModelMatrices`, `JointWorld`, `RenderAt`); Behaviour only for an animator marked `simulated`
+Changed:    `SimAnimationSystem::JointModelMatrices` and `JointWorld` pose only the asked joints (and their parents) of a simulated animator as of its last tick, with `SamplePoseDet`: the same answer on every machine and headless, so a tick may act on it (`SocketSystem::JointWorld` stays the picture's). `AnimationSystem::EvaluatePoses` draws a simulated animator `SimulationClock::alpha` of the way between the last two ticks, as interpolated transforms are drawn; a paused, held or scrubbed one is drawn where it is.
+Affects:    No game.
+To do:      Nothing.
+Fallout:    none. No picture of a world without a simulated animator moves.
+Migrator:   none.
+Switch:     none (the flag).
+Verified:   `test_simanimation`, `test_skeletal`, `test_blending`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### A simulated animator runs on the tick, is saved, and is loaded headless (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for an animator marked `simulated`), Compile (new header), Data (a Runtime checkpoint of a world with one has a new list)
+Changed:    New `core/SimAnimator.hpp` (`SimAnimatorComponent`, `SimAnimationSystem::Tick`/`Hold`). An animator marked `"Simulated": true` is moved in the tick's `sprites` step, by the rules of the frame path (a clip change and its cross-fade, the start phase, the finish), with its clock worked out from a count of ticks instead of summed; the frame's `AnimationSystem::Advance` leaves it alone and lists the events its ticks crossed; a key or a finish is reached when the time the animator holds reaches it, and is told once however often the count starts again (a `speed` written every tick, a pause, a loop switched); it is posed with `SamplePoseDet`. Both hosts publish `AnimationLibrary*` in the registry's context (`SimulationHost` had no animation library before), so a headless run loads the rig and runs it. A Runtime checkpoint carries it in an optional list `SimAnimators`, written only when there is one; an older engine reads such a slot and drops the list. `AnimationSystem::BeginTransition` is new (the frame path's rule, shared).
+Affects:    No game: neither live game names skeletal animation as far as the survey says, and nothing sets the flag. A game with a type of its own called `SimAnimatorComponent`, `SimAnimationSystem` or `SimAnimationEvents` inside `namespace Supersonic` now clashes.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a world without a simulated animator runs, hashes and saves as it did.
+Migrator:   none.
+Switch:     leave the flag off.
+Verified:   `test_simanimation`, `test_simdriver`, `test_checkpoint`, `test_skeletal`, `test_blending`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### An animator can be marked to run on the tick: `AnimatorComponent::simulated` (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Data (a new optional scene key), Compile (a new member of `AnimatorComponent`)
+Changed:    `AnimatorComponent` gains `simulated` (default false), the scene key `"Simulated": true` of the Animator object (written only when set), and a checkbox in the Inspector. What it changes is in the HP5 entries above.
+Affects:    No game: neither live game uses skeletal animation as far as the survey says, and nothing sets the flag.
+To do:      Nothing.
+Fallout:    none. A scene without the key is written byte for byte as before.
+Migrator:   none.
+Switch:     leave the flag off.
+Verified:   `test_simanimation`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
+### A sampler for skeletal poses that uses no libm: `AnimationSystem::SamplePoseDet` (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new static functions of `AnimationSystem`: `SamplePoseDet`, `BlendPosesDet`, `Nlerp`, `LocalFromPose`)
+Changed:    Beside `SamplePose` and `BlendPoses` there is a deterministic pair for poses that are part of the simulation: a linear rotation key, and a cross-fade, are a normalised lerp instead of `glm::slerp` (no acos or sin), and the pose can be limited to marked joints. Step, cubic spline, translation and scale are bit for bit the frame path's. The frame path itself is unchanged.
+Affects:    No game: nothing calls them unless asked (the next HP5 entries do, for animators that opt in).
+To do:      Nothing.
+Fallout:    none. No picture, hash, replay or file format moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_simanimation`, `test_skeletal`, `test_blending`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### A hull that grazes a mesh triangle is pushed no further than it is in (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a convex hull or a box against a `MeshCollider`)
 Changed:    The contacts that "A hull that meets a triangle of a mesh is always told so" (below) makes from the part of a triangle inside a hull were as deep as the chosen axis's overlap. Where the seam filter had put the triangle's normal in place of the least axis, that is everything the hull has behind the triangle's plane, wherever it is: a box leaning over a step, 9 mm into the riser, was told it was 0.67 m into it and shoved. The depth is now how far along the axis the hull has to go to leave the triangle.

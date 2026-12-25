@@ -282,6 +282,9 @@ set_tests_properties(test_activation PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)
+# HP5: skeletal animation on the tick, the deterministic sampler and its hash, checkpoint and replay. WORKING_DIRECTORY: its cases
+# load assets/models/bender.gltf (the list below).
+add_engine_test(test_simanimation)
 add_engine_test(test_particles)
 # Emitters (X6): the spawn origin in world space, shapes and directions, the per-emitter seed, bursts, play control, the Edit-mode preview.
 add_engine_test(test_emitters)
@@ -340,6 +343,10 @@ target_sources(test_assert PRIVATE assert_mode_on.cpp assert_mode_off.cpp)
 add_engine_test(test_projectiles)
 # WORKING_DIRECTORY: its last case loads tests/smoke/projectiles.scene, which resolves against the repository root.
 set_tests_properties(test_projectiles PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Hit zones that follow a skeleton (HP7, core/HitboxSystem.hpp): the zones in the world, the ray query and its tie order, the history, projectiles,
+# generation from a skeleton, the editor, and a headless run. WORKING_DIRECTORY: its cases load assets and tests/smoke scenes.
+add_engine_test(test_hitboxes)
+set_tests_properties(test_hitboxes PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # Surface types (HP14): the id on a collider, what carries it, the table and its editor. CPU only, no device.
 add_engine_test(test_surfaces)
 # The state hash broken down to entity and field (HS17), its dump, the ring of recent ticks and the replay's divergence hook.
@@ -656,6 +663,7 @@ set_tests_properties(
     test_gltf       # assets/models/monument.gltf
     test_blending   # assets/models/bender.gltf
     test_skeletal   # assets/models/bender.gltf
+    test_simanimation # assets/models/bender.gltf
     test_activation # assets/models/bender.gltf, the rig the switched-off model case drives
     test_audio      # the shipped ambient clip
     test_convexhull # assets/models/monument.gltf, for the hull cache

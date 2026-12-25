@@ -11,6 +11,7 @@
 namespace Supersonic {
 
 class Frustum;
+struct AnimatorComponent;
 
 // Skeletal animation: clock, pose evaluation and palette packing.
 //
@@ -36,8 +37,14 @@ public:
     // an undo cannot lose the rig.
     static void SyncSkeletons(entt::registry& registry, AnimationLibrary& library);
 
+    // Starts a cross-fade when the clip asked for differs from the one playing (and records it as playing): the one rule for the
+    // frame path's Advance and the tick's (HP5).
+    static void BeginTransition(AnimatorComponent& animator, const AnimationLibrary& library, uint32_t skeletonID);
+
     // Advances the clock only. Separate from EvaluatePoses because the editor
-    // must be able to scrub a pose without gameplay running.
+    // must be able to scrub a pose without gameplay running. An animator marked
+    // `simulated` is the tick's (SimAnimationSystem) and is left alone here; the
+    // events its ticks crossed are listed with this frame's (HP5).
     static void Advance(entt::registry& registry, const AnimationLibrary& library, float deltaTime);
 
     // Samples each animator's clip and composes the joint matrices. Also widens
@@ -83,6 +90,25 @@ public:
 
     static void PoseToLocals(const std::vector<JointPose>& pose,
                              std::vector<glm::mat4>& outLocals);
+
+    // One joint's local matrix: translate * rotate * scale. What PoseToLocals makes of every entry.
+    static glm::mat4 LocalFromPose(const JointPose& pose);
+
+    // THE DETERMINISTIC SAMPLER (HP5), for animators on the simulation tick. The key search, step and cubic spline are SamplePose's
+    // and translations and scales come out bit for bit the same; a LINEAR rotation key is a normalised lerp (Nlerp below) where
+    // SamplePose takes glm::slerp, whose acos and sin are the C library's and differ between platforms. So a rotation between two
+    // keys is up to a fraction of a degree off the arc's constant speed (under a degree for keys 90 degrees apart) and exact at
+    // every key. `needed`, when given (one entry per joint), limits the work to the marked joints; the others keep the rest pose.
+    static void SamplePoseDet(const Skeleton& skeleton, const AnimationClip& clip, float time, std::vector<JointPose>& outPose,
+                              const std::vector<uint8_t>* needed = nullptr);
+
+    // BlendPoses without libm: the same lerp of translations and scales, Nlerp of rotations.
+    static void BlendPosesDet(const std::vector<JointPose>& from, const std::vector<JointPose>& to, float weight,
+                              std::vector<JointPose>& outPose);
+
+    // a * (1 - t) + b * t, with b negated when the two are more than a right angle apart as four-vectors (the short way round,
+    // q and -q being one orientation), then normalised. + - * / and sqrt only, so the same bits everywhere. `a` if the sum vanishes.
+    static glm::quat Nlerp(const glm::quat& a, const glm::quat& b, float t);
 
     // Composes local transforms into model-space joint matrices, applying the
     // inverse bind. One forward pass, which is only correct because the skeleton

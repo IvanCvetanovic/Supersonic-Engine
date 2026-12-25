@@ -172,14 +172,15 @@ struct LaunchOptions {
     // nothing the validation layers do not.
     bool debugLabels = false;
 
-    // --debug-draw <colliders,joints,contacts|all>: draw the physics world over the picture (core/DebugDraw.hpp): the shape every
-    // collider collides as, joint anchors and hinge limits, and the last tick's contacts. A comma list of those three words, or
+    // --debug-draw <colliders,joints,contacts,hitboxes|all>: draw the physics world over the picture (core/DebugDraw.hpp): the shape every
+    // collider collides as, joint anchors and hinge limits, the last tick's contacts, and the hit zones bound to skeletons (HP7). A comma list of those four words, or
     // `all`; given more than once the lists add up. Each is a switch of DebugDrawSettings, which the app puts in the registry's
     // context from these and which the editor's View menu can change. A --frames run with any on prints a [DebugDraw] block.
     // Off, nothing is drawn, nothing is printed and no cost is paid.
     bool debugDrawColliders = false;
     bool debugDrawJoints = false;
     bool debugDrawContacts = false;
+    bool debugDrawHitboxes = false;
 
     // --present <p>[,<q>]: the present mode to start with (auto, vsync, adaptive, uncapped; core/PresentChoice.hpp), and with a
     // second word the mode to switch to ONCE in the middle of the run, which is how a script exercises a swapchain rebuild

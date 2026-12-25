@@ -639,7 +639,12 @@ static void testTheDebugDrawFlagNamesWhatToDraw() {
 
     const auto all = parse({"--debug-draw", "all"});
     CHECK_MSG(all.ok, all.error);
-    CHECK(all.debugDrawColliders && all.debugDrawJoints && all.debugDrawContacts);
+    CHECK(all.debugDrawColliders && all.debugDrawJoints && all.debugDrawContacts && all.debugDrawHitboxes);
+
+    const auto zones = parse({"--debug-draw", "hitboxes"});
+    CHECK_MSG(zones.ok, zones.error);
+    CHECK_MSG(zones.debugDrawHitboxes && !zones.debugDrawColliders && !zones.debugDrawJoints && !zones.debugDrawContacts && !plain.debugDrawHitboxes,
+              "the hit zones alone (HP7)");
 
     const auto contacts = parse({"--debug-draw", "contacts"});
     CHECK_MSG(contacts.ok, contacts.error);

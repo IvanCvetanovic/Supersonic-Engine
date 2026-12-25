@@ -2150,6 +2150,11 @@ struct AnimatorComponent {
     bool loop{true};
     bool playing{true};
 
+    // Advance this animator on the simulation TICK instead of on the frame (HP5, core/SimAnimator.hpp): its clock, cross-fade and
+    // pose are then simulation state (hashed, checkpointed, replayed, computed without libm), and it can be asked for a joint on
+    // the tick. Off by default: an animator that is not marked behaves exactly as it always did.
+    bool simulated{false};
+
     // How long a change of clip takes to cross-fade. Zero snaps, which is what
     // the engine used to do unconditionally: a character switching from idle to
     // run jumped between two unrelated poses in a single frame.

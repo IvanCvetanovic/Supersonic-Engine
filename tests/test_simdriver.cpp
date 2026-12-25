@@ -6966,6 +6966,7 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
          "else if (setsUpBindings || ScriptRegistry::Get().PluginScriptCount() == 0) m_hotReload.LoadInPlace(plugin);", "the built-in scripts, then the plugin IN PLACE at the shared path (not again by a host beside one that has its scripts in the registry)"},
         {"Input::IgnoreLiveDevices(true); Input::SetWindowFocused(false);", "answer as a hidden window does: no live devices, no focus"},
         {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
+        {"m_registry.ctx().insert_or_assign<AnimationLibrary*>(&m_animationLibrary);", "the rigs for the animators that run on the tick (HP5)"},
         {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
         {"AssetDatabase::Instance().Scan(\"assets\")", "the asset scan, before the first scene is read"},
         {"m_startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;", "the scene the run starts in"},
@@ -6991,10 +6992,12 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
     };
     CHECK_MSG(countOf(ctor, "m_driver.PublishContext(") == 1 && countOf(ctor, "LoadStartupWorld(") == 1 && countOf(ctor, "EntityIds::Attach(") == 1 && countOf(ctor, "LoadInPlace(") == 1,
               "one call each of PublishContext, LoadStartupWorld, EntityIds::Attach and LoadInPlace");
-    // NOT DONE, each of them: no workers, no demo scene, no audio, no animation or material library, no counters, no time-travel recorder, no watcher, no watching of the plugin,
-    // no ctx pointer of the renderer's or the window's, nothing published but the driver's two.
-    for (const char* absent : {"JobSystem::Initialize", "initECS", "AudioEngine", "AudioSystem::Attach", "AnimationLibrary", "MaterialLibrary", "SimCounts", "TimeTravelDebugger", "AssetWatcher",
-                               "WatchPlugin", ".Poll(", "ReloadNow", "insert_or_assign", "emplace<", "MeshRegistry", "TextureRegistry", "WindowControl", "ScreenOverlay", "SelfCheck"}) {
+    // NOT DONE, each of them: no workers, no demo scene, no audio, no frame-clock animation, no material library, no counters, no time-travel recorder, no watcher, no watching of
+    // the plugin, no ctx pointer of the renderer's or the window's. Published: the driver's two, and (HP5) the rig library the simulated animators' tick reads.
+    CHECK_MSG(countOf(hostSource, "insert_or_assign") == 1 && countOf(hostSource, "insert_or_assign<AnimationLibrary*>(") == 1,
+              "one thing is published beside the driver's two, and it is the rig library");
+    for (const char* absent : {"JobSystem::Initialize", "initECS", "AudioEngine", "AudioSystem::Attach", "AnimationSystem", "MaterialLibrary", "SimCounts", "TimeTravelDebugger", "AssetWatcher",
+                               "WatchPlugin", ".Poll(", "ReloadNow", "emplace<", "MeshRegistry", "TextureRegistry", "WindowControl", "ScreenOverlay", "SelfCheck"}) {
         CHECK_MSG(hostSource.find(absent) == std::string::npos, std::string("`") + absent + "` is not in SimulationHost.cpp: it is something a host with no window does not do");
     }
 
@@ -7004,7 +7007,7 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
     const std::string dtor = textBetween(hostSource, "SimulationHost::~SimulationHost() {", "SimulationHost::Detach()");
     CHECK_MSG(dtor.rfind(squeezed("SimulationHost::~SimulationHost() { try { Detach(); } catch (const std::exception& error) { "), 0) == 0 &&
                   dtor.find(squeezed("} catch (...) { ")) != std::string::npos &&
-                  dtor.find(squeezed("} m_registry.clear(); m_registry.ctx().erase<ContactTracker*>(); m_registry.ctx().erase<SceneManager*>(); }")) != std::string::npos &&
+                  dtor.find(squeezed("} m_registry.clear(); m_registry.ctx().erase<ContactTracker*>(); m_registry.ctx().erase<SceneManager*>(); m_registry.ctx().erase<AnimationLibrary*>(); }")) != std::string::npos &&
                   dtor.find("m_layers.Clear") == std::string::npos,
               "the destructor detaches inside a try, then clears the registry, then erases the two pointers\n    got: " + dtor);
     const std::string detach = textBetween(hostSource, "void SimulationHost::Detach() {", "void SimulationHost::PushLayer(");

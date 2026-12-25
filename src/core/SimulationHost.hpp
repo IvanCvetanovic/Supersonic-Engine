@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AnimationLibrary.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/HotReloadEngine.hpp"
@@ -52,11 +53,13 @@ public:
 // testLargeMeshIsIdenticalWithAndWithoutWorkers (16,384 vertices, eight dispatch groups, a pool of four against none). Corpus line K21 and
 // testTheHullColliderLoadsTheSameHeadless do NOT hold it: their model has 48 vertices, which is ONE group of the 2048 Dispatch is given, and one group runs inline even with a pool
 // up; they hold that a hull collider loaded inside a tick works in a host with no pool), builds no demo scene (initECS is the editor's), opens no audio
-// engine and installs no AudioSystem hook, builds no animation or material library, keeps no SimCounts, no time-travel recorder and no asset watcher, calls
+// engine and installs no AudioSystem hook, builds no material library (the animation library it publishes is read only by the animators marked `simulated`, whose tick is in the
+// driver, HP5: the frame's animation system never runs here), keeps no SimCounts, no time-travel recorder and no asset watcher, calls
 // HotReloadEngine::Poll never, runs no self-check, and publishes no ctx pointer the renderer or the window owns (MeshRegistry*, TextureRegistry*, UIImageStore*, WindowControl*,
 // RenderScaleControl*, ScreenOverlay*, WorldShapes*, the render stats and the GPU timings): a layer must `find<>` them, as both live games' layers do in the sites sampled, and
-// one that dereferences one unguarded in OnFixedUpdate would crash here. The script ABI's animation block reads as absent (`playClip` does nothing, `isPlayingClip` answers 0), since the
-// AnimatorComponent it reads is made by the per-frame animation system, and StateHash folds no animator: a script that branches on it and writes hashed state drifts here only.
+// one that dereferences one unguarded in OnFixedUpdate would crash here. The script ABI's animation block reads as absent for a skinned mesh whose scene wrote no `Animator` (`playClip`
+// does nothing, `isPlayingClip` answers 0), since that one is made by the per-frame animation system; a frame-clocked animator the scene did write does not move here and is in no
+// hash, so a script that branches on it and writes hashed state drifts here only. One marked `simulated` runs on the tick here as in a window and is hashed (HP5).
 //
 // A SECOND HOST (S26, step 1; it was "one live host at a time, temporarily" until then). Input is process-global (core/Input.cpp's statics: 42 of them, read at 309 sites), so two
 // live hosts have ONE set of devices and ONE set of bindings between them. That is harmless for a host whose every tick is FED (a TickInputProvider: a queue the network fills, a
@@ -159,6 +162,8 @@ private:
     HotReloadEngine m_hotReload;
     PlayMode m_playMode;
     GameManifest m_manifest;
+    // The rigs of the animators that run on the tick (HP5), read on the CPU: published as `AnimationLibrary*`, before the registry that holds the pointer.
+    AnimationLibrary m_animationLibrary;
     entt::registry m_registry;
     LayerStack m_layers;
     bool m_detached{false};

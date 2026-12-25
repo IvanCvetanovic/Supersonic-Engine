@@ -787,6 +787,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                     ImGui::MenuItem("Colliders", nullptr, &debugDraw->colliders);
                     ImGui::MenuItem("Joints", nullptr, &debugDraw->joints);
                     ImGui::MenuItem("Contacts (last tick)", nullptr, &debugDraw->contacts);
+                    ImGui::MenuItem("Hit zones", nullptr, &debugDraw->hitboxes);
                     ImGui::Separator();
                     ImGui::MenuItem("Through geometry", nullptr, &debugDraw->throughGeometry);
                     ImGui::MenuItem("Mesh collider tree leaves", nullptr, &debugDraw->meshBvh);

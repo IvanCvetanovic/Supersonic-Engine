@@ -5,6 +5,8 @@
 
 #include "TestHarness.hpp"
 
+#include "core/AnimationLibrary.hpp"
+#include "core/AnimationSystem.hpp"
 #include "core/AudioClipInfo.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
@@ -13,6 +15,7 @@
 #include "core/EventQueue.hpp"
 #include "core/GlobalState.hpp"
 #include "core/HeightfieldCache.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PlayerAim.hpp"
@@ -21,6 +24,7 @@
 #include "core/RecordingSession.hpp"
 #include "core/SceneLoadInfo.hpp"
 #include "core/SceneMembership.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateBreakdown.hpp"
 #include "core/StateHash.hpp"
@@ -1492,6 +1496,105 @@ void testTheDumpAtATick() {
     }
 }
 
+// ---- the animator on the tick (HP5) and the hit zones that follow it (HP7) --------------------------------------
+
+// One walker of the bender on the tick, ticked until both clocks hold something. Kept out of the pinned worlds, which must not change.
+struct Ticked {
+    AnimationLibrary library;
+    entt::registry registry;
+    entt::entity walker{entt::null};
+    Ticked() {
+        registry.ctx().insert_or_assign<AnimationLibrary*>(&library);
+        EntityIds::Attach(registry);
+        walker = registry.create();
+        EntityIds::Assign(registry, walker);
+        addName(registry, walker, "Walker");
+        registry.emplace<TransformComponent>(walker);
+        registry.emplace<MeshComponent>(walker).filePath = "assets/models/bender.gltf";
+        auto& animator = registry.emplace<AnimatorComponent>(walker);
+        animator.clipName = "Bend";
+        animator.simulated = true;
+        AnimationSystem::SyncSkeletons(registry, library);
+        for (int i = 0; i < 5; ++i) SimAnimationSystem::Tick(registry, 0.017f);
+        animator.blendFromClip = "Bend";
+        animator.blendFromTime = 0.25f;
+        animator.blendRemaining = 0.125f;
+        animator.blendTotal = 0.5f;
+    }
+    AnimatorComponent& animator() { return registry.get<AnimatorComponent>(walker); }
+    SimAnimatorComponent& clock() { return registry.get<SimAnimatorComponent>(walker); }
+};
+
+void testTheAnimatorOnTheTickIsNamed() {
+    StateHash::ClearContributors();
+    Ticked original;
+    CHECK(original.registry.all_of<SimAnimatorComponent>(original.walker));
+    checkAddsUp(original.registry, "a simulated animator");
+    const StateHash::StateBreakdown before = StateHash::Breakdown(original.registry);
+    CHECK_EQ(StateHash::HashTick(original.registry, 3, 4, true).total, before.total);
+
+    // Hit zones are authored data a query reads, not state: they are in no hash (HP7), so none in the breakdown either.
+    Ticked zoned;
+    zoned.registry.emplace<HitboxSetComponent>(zoned.walker).hitboxes.push_back(Hitbox{});
+    CHECK_EQ(StateHash::Compute(zoned.registry), before.total);
+    checkAddsUp(zoned.registry, "a simulated animator with hit zones");
+
+    using Change = std::function<void(Ticked&)>;
+    const std::vector<std::pair<std::string, Change>> table = {
+        {"Animator.clipName", [](Ticked& t) { t.animator().clipName = "Bent"; }},
+        {"Animator.activeClip", [](Ticked& t) { t.animator().activeClip = "Bent"; }},
+        {"Animator.blendFromClip", [](Ticked& t) { t.animator().blendFromClip = "Bent"; }},
+        {"Animator.time", [](Ticked& t) { t.animator().time += 0.5f; }},
+        {"Animator.speed", [](Ticked& t) { t.animator().speed += 1.0f; }},
+        {"Animator.blendFromTime", [](Ticked& t) { t.animator().blendFromTime += 0.5f; }},
+        {"Animator.blendRemaining", [](Ticked& t) { t.animator().blendRemaining += 0.5f; }},
+        {"Animator.blendTotal", [](Ticked& t) { t.animator().blendTotal += 0.5f; }},
+        {"Animator.loop", [](Ticked& t) { t.animator().loop = !t.animator().loop; }},
+        {"Animator.playing", [](Ticked& t) { t.animator().playing = !t.animator().playing; }},
+        {"Animator.finished", [](Ticked& t) { t.animator().finished = !t.animator().finished; }},
+        {"SimAnimator.ticks", [](Ticked& t) { ++t.clock().ticks; }},
+        {"SimAnimator.anchorTime", [](Ticked& t) { t.clock().anchorTime += 0.5f; }},
+        {"SimAnimator.anchorFromTime", [](Ticked& t) { t.clock().anchorFromTime += 0.5f; }},
+        {"SimAnimator.anchorRemaining", [](Ticked& t) { t.clock().anchorRemaining += 0.5f; }},
+        {"SimAnimator.anchorSpeed", [](Ticked& t) { t.clock().anchorSpeed += 0.5f; }},
+        {"SimAnimator.anchorDelta", [](Ticked& t) { t.clock().anchorDelta += 0.5f; }},
+        {"SimAnimator.lastTime", [](Ticked& t) { t.clock().lastTime += 0.5f; }},
+        {"SimAnimator.lastFromTime", [](Ticked& t) { t.clock().lastFromTime += 0.5f; }},
+        {"SimAnimator.lastRemaining", [](Ticked& t) { t.clock().lastRemaining += 0.5f; }},
+        {"SimAnimator.anchorLoop", [](Ticked& t) { t.clock().anchorLoop = !t.clock().anchorLoop; }},
+    };
+    std::set<std::string> covered{"SimAnimator.rigDigest"};
+    for (const auto& [path, change] : table) {
+        Ticked other;
+        CHECK_EQ(StateHash::Compute(other.registry), before.total);
+        change(other);
+        checkAddsUp(other.registry, path);
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, StateHash::Breakdown(other.registry));
+        CHECK_MSG(found.name == "Walker" && found.fields.size() == 1 && found.fields[0].path == path,
+                  path + " is named: " + StateHash::DescribeDivergence(before, StateHash::Breakdown(other.registry)));
+        covered.insert(path);
+    }
+    // Another rig: the digest of its content, not its path, is what is named.
+    {
+        Ticked other;
+        const uint32_t bender = other.library.Acquire("assets/models/bender.gltf");
+        std::vector<AnimationClip> clips = *other.library.GetClips(bender);
+        CHECK(!clips.empty() && !clips[0].channels.empty() && !clips[0].channels[0].values.empty());
+        clips[0].channels[0].values.back().x += 0.25f;
+        other.library.Insert("changed", *other.library.GetSkeleton(bender), clips);
+        other.registry.get<MeshComponent>(other.walker).filePath = "changed";
+        const StateHash::Divergence found = StateHash::FirstDivergence(before, StateHash::Breakdown(other.registry));
+        CHECK_MSG(found.fields.size() == 1 && found.fields[0].path == "SimAnimator.rigDigest",
+                  StateHash::DescribeDivergence(before, StateHash::Breakdown(other.registry)));
+    }
+    // And every field the walker folds for its animator is one the table names, the string lengths beside their strings aside.
+    for (const StateHash::Field& field : before.entities.front().fields) {
+        const bool animator = field.path.rfind("Animator.", 0) == 0 || field.path.rfind("SimAnimator.", 0) == 0;
+        const bool length = field.path.size() > 5 && field.path.compare(field.path.size() - 5, 5, "Bytes") == 0;
+        if (animator && field.mixed && !length) CHECK_MSG(covered.count(field.path) == 1, "no change names " + field.path);
+    }
+}
+
 void runTests() {
     testComputeIsWhatItWasBeforeTheBreakdown();
     testTheBreakdownAddsUpToCompute();
@@ -1513,6 +1616,7 @@ void runTests() {
     testTheDumpAtATick();
     testATermOnOneSideOnly();
     testTheRingComparesTheChunks();
+    testTheAnimatorOnTheTickIsNamed();
 }
 
 } // namespace

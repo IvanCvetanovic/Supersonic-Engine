@@ -139,7 +139,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-115 suites. Rather than repeat the list here - the copy that used to
+117 suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -377,7 +377,7 @@ regions nest is counted by `test_gpupass`, not by a validated run. Neither chang
     --debug-draw colliders,joints,contacts --screenshot shot.png
 ```
 
-`--debug-draw <list>` takes `colliders`, `joints` and `contacts` in a comma list, or `all` (repeated, the lists add up; an empty or unknown
+`--debug-draw <list>` takes `colliders`, `joints`, `contacts` and `hitboxes` (HP7: the zones bound to skeletons) in a comma list, or `all` (repeated, the lists add up; an empty or unknown
 word is refused with the flag's name). Each is a switch of `DebugDrawSettings` (`core/DebugDraw.hpp`), which lives in the registry's context
 and is bound to the editor's View > Debug Draw menu: a view option, in no scene and in no hash. Colliders are drawn by what the solver collides
 as (the colour is the class: level geometry, awake, asleep, kinematic, trigger, joint, contact; the owner chooses the palette) and by default
@@ -573,12 +573,12 @@ line (`ok`, `folder`, `files`, `bytes`, `skipped`, `notes`), the reason for a fa
 ```
 
 `--headless` runs the simulation through a `SimulationHost` (`core/SimulationHost.hpp`) instead of a `SupersonicApp`: the same tick, the same frame phases
-(`SimulationDriver::RunFrame`), the same startup, with no window, swapchain, renderer, editor, audio, job system, animation or particles. It implies
+(`SimulationDriver::RunFrame`), the same startup, with no window, swapchain, renderer, editor, audio, job system, frame-clock animation or particles (an animator marked `"Simulated": true` does run, on the tick, HP5). It implies
 `--fixed-step` 1/60 unless a step is given, needs `--frames <n>` or `--replay <file>` (nobody is there to close a window), `--record` needs `--frames`, and
 `--window WxH` is accepted and is the virtual view a layer's `ViewportInfo` reports. It is refused, naming both flags, beside `--hidden`, `--fullscreen`,
 `--windowed`, `--screenshot`, `--screenshot-ui`, `--screenshot-every`, `--vulkan-1-0`, `--compact-scene`, `--shadow-maps`, `--shadow-casters`, `--gpu-timers`, `--debug-labels`,
 `--debug-draw`, `--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused by the parser (`SupersonicEngine`'s `main` runs the import on a line that parses and exits, so `--headless --import-assets` with no `--frames` or `--replay` is the usage error, exit 2; `SupersonicHeadless` refuses it with exit 2, since it runs a scene). It prints no `[Profiler]`, `[Counts]`,
-`[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its animators and particles do not run, so its exact counts would
+`[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its frame-clock animators and particles do not run, so its exact counts would
 not hold).
 
 What it prints and returns, which a script can rely on: the replay session's own lines first (`Replay reproduced N of M recorded tick(s) ...`, `Replay diverged at

@@ -5,6 +5,7 @@
 #include "core/Application.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Input.hpp"
@@ -19,6 +20,7 @@
 #include "core/RecordingSession.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
@@ -249,9 +251,12 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             SUPERSONIC_PROFILE(Sprites);
             SpriteAnimationSystem::Update(m_p.registry, gameTick);
             TweenSystem::Update(m_p.registry, gameTick);
+            // HP5: the animators marked `simulated`, on the tick.
+            SimAnimationSystem::Tick(m_p.registry, gameTick);
             AnimationFeedback::DispatchSprite(m_p.registry, clock.tick);
         } else {
             SpriteEvents::Clear(m_p.registry);
+            SimAnimationSystem::Hold(m_p.registry);
         }
 
         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());
@@ -349,6 +354,10 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             // does nothing for a registry with no rig, and reads the recording's own ViewportInfo, never CameraComponent::aspect. Not a step of its own: a
             // statement of this one's block, which ARCHITECTURE.md 8f says in the `commands` row.
             if (tickPlan.runScripts) CameraFollowSystem::Update(m_p.registry, gameTick);
+            // HIT ZONES' HISTORY (HP7, core/HitboxSystem.hpp): where every zone is at the end of this tick's moves, for a rewind to read. After the
+            // commands above, so a character a script spawned or destroyed is in or out of it. Every tick, a held one too; a registry that never had
+            // a set pays one lookup. Also a statement of this block and not a step.
+            HitboxSystem::Record(m_p.registry, clock.tick);
         }
 
         // The tick's events end HERE, after the last thing that can emit: the commands just

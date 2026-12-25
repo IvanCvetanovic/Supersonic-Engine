@@ -78,6 +78,7 @@ bool AnimationLibrary::Reload(const std::string& filePath) {
     m_entries[id].clips = std::move(scene.clips);
     ClipEvents::Load(filePath, m_entries[id].clips);
     ++m_entries[id].generation;
+    m_entries[id].digested = false;
 
     SUPERSONIC_LOG_INFO("AnimationLibrary") << "Reloaded rig from " << filePath << " ("
               << m_entries[id].skeleton.joints.size() << " joints, "
@@ -101,6 +102,75 @@ uint32_t AnimationLibrary::Insert(const std::string& key, Skeleton skeleton, std
 uint32_t AnimationLibrary::GenerationOf(uint32_t id) const {
     if (id >= m_entries.size()) return 0;
     return m_entries[id].generation;
+}
+
+namespace {
+
+// FNV-1a over values spelled one at a time: no struct is hashed as bytes, so padding and layout are not in it.
+struct Digest {
+    uint64_t hash{0xcbf29ce484222325ull};
+    void bytes(const void* data, size_t size) {
+        const auto* at = static_cast<const unsigned char*>(data);
+        for (size_t i = 0; i < size; ++i) hash = (hash ^ at[i]) * 0x100000001b3ull;
+    }
+    void u(uint64_t value) { bytes(&value, sizeof value); }
+    void f(float value) { bytes(&value, sizeof value); }
+    void text(const std::string& value) {
+        u(value.size());
+        bytes(value.data(), value.size());
+    }
+    void v3(const glm::vec3& v) { f(v.x); f(v.y); f(v.z); }
+    void m4(const glm::mat4& m) {
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) f(m[c][r]);
+        }
+    }
+};
+
+} // namespace
+
+uint64_t AnimationLibrary::DigestOf(uint32_t id) const {
+    if (id >= m_entries.size()) return 0;
+    const Entry& entry = m_entries[id];
+    if (entry.digested) return entry.digest;
+
+    Digest d;
+    d.u(entry.skeleton.joints.size());
+    for (const Joint& joint : entry.skeleton.joints) {
+        d.text(joint.name);
+        d.u(static_cast<uint64_t>(static_cast<int64_t>(joint.parent)));
+        d.m4(joint.inverseBind);
+        d.v3(joint.restTranslation);
+        d.f(joint.restRotation.x);
+        d.f(joint.restRotation.y);
+        d.f(joint.restRotation.z);
+        d.f(joint.restRotation.w);
+        d.v3(joint.restScale);
+        d.m4(joint.preTransform);
+    }
+    d.u(entry.clips.size());
+    for (const AnimationClip& clip : entry.clips) {
+        d.text(clip.name);
+        d.f(clip.duration);
+        d.u(clip.channels.size());
+        for (const AnimChannel& channel : clip.channels) {
+            d.u(static_cast<uint64_t>(static_cast<int64_t>(channel.joint)));
+            d.u(static_cast<uint64_t>(channel.path));
+            d.u(static_cast<uint64_t>(channel.interpolation));
+            d.u(channel.times.size());
+            for (const float time : channel.times) d.f(time);
+            d.u(channel.values.size());
+            for (const glm::vec4& value : channel.values) {
+                d.f(value.x);
+                d.f(value.y);
+                d.f(value.z);
+                d.f(value.w);
+            }
+        }
+    }
+    entry.digest = d.hash;
+    entry.digested = true;
+    return entry.digest;
 }
 
 const Skeleton* AnimationLibrary::GetSkeleton(uint32_t id) const {

@@ -68,7 +68,11 @@ struct DebugDrawSettings {
     // A contact's arrow is 0.25 plus its penetration times this long.
     float contactScale{1.0f};
 
-    bool Any() const { return colliders || joints || contacts; }
+    // HP7: the hit zones bound to skeletons (core/HitboxSystem.hpp), the shapes its ray query sees. Last, so that the members before it
+    // keep their places.
+    bool hitboxes{false};
+
+    bool Any() const { return colliders || joints || contacts || hitboxes; }
 };
 
 // What the last emission drew, in lines (both lists), and what it could not fit. Written by the app after each emission and
@@ -83,8 +87,10 @@ struct DebugDrawStats {
     uint32_t scriptLines{0};
     // Vertices THIS emission asked for and WorldShapes refused because the buffer was full.
     uint32_t droppedVertices{0};
+    // HP7: the lines of the hit zones.
+    uint32_t hitboxLines{0};
 
-    uint32_t TotalLines() const { return colliderLines + jointLines + contactLines + scriptLines; }
+    uint32_t TotalLines() const { return colliderLines + jointLines + contactLines + scriptLines + hitboxLines; }
 };
 
 // The colour of each class. Display-intent values, every channel at or below 0.8: under LinearHdr a shape's colour is linear
@@ -100,6 +106,7 @@ struct DebugDrawPalette {
     glm::vec4 joint{0.22f, 0.74f, 0.76f, 1.0f};
     glm::vec4 jointBroken{0.80f, 0.16f, 0.16f, 1.0f};   // broken, and the far end of a Distance joint's strain
     glm::vec4 contact{0.80f, 0.24f, 0.62f, 1.0f};
+    glm::vec4 hitbox{0.55f, 0.24f, 0.80f, 1.0f};        // a hit zone (HP7)
 };
 
 // The last tick's contacts, kept for the view.

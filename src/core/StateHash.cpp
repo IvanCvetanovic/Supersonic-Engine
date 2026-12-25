@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/GlobalState.hpp"
 #include "core/CameraFollow.hpp"
@@ -14,6 +15,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateBreakdown.hpp"
 #include "core/TimeControl.hpp"
@@ -116,6 +118,7 @@ constexpr uint64_t kProjectileDomain = 0x50524f4a45435449ull;   // "PROJECTI": a
 constexpr uint64_t kPlayerAimDomain = 0x504c415941494d21ull;    // "PLAYAIM!": a first-person aim (HP10)
 constexpr uint64_t kRecoilDomain = 0x5245434f494c2121ull;       // "RECOIL!!": its recoil offset (HP10)
 constexpr uint64_t kMeshColliderDomain = 0x4d455348434f4c4cull; // "MESHCOLL": the triangles a mesh collider is built from (HP11)
+constexpr uint64_t kSimAnimatorDomain = 0x53494d414e494d21ull;   // "SIMANIM!": an animator that runs on the tick (HP5)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -463,6 +466,9 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     // HP11: the same.
     const auto* meshColliderStorage = registry.storage<MeshColliderComponent>();
     const bool anyMeshCollider = meshColliderStorage != nullptr && !meshColliderStorage->empty();
+    // HP5: and the same, for a world with no animator at all.
+    const auto* animatorStorage = registry.storage<AnimatorComponent>();
+    const bool anyAnimator = animatorStorage != nullptr && !animatorStorage->empty();
 
     // Each component's storage, looked up ONCE: try_get on the registry looks it up by type on every call, which this walk would do a dozen
     // times for every entity.
@@ -481,6 +487,9 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<GroupsComponent> groupSets{registry};
     const Column<HeightfieldColliderComponent> terrains{registry};
     const Column<MeshColliderComponent> meshColliders{registry};
+    const Column<AnimatorComponent> animators{registry};
+    const Column<SimAnimatorComponent> simAnimators{registry};
+    const Column<MeshComponent> meshes{registry};
     const Column<IdComponent> identities{registry};
 
     for (auto entity : registry.view<entt::entity>()) {
@@ -826,6 +835,48 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 chain.marker("MeshCollider", kMeshColliderDomain);
                 chain.u8("MeshCollider.built", digest.ok ? 1u : 0u);
                 chain.u64("MeshCollider.contentHash", digest.contentHash);
+            }
+        }
+
+        // AN ANIMATOR THAT RUNS ON THE TICK (AnimatorComponent::simulated, core/SimAnimator.hpp, card HP5), folded only for one that is: an animator on the frame clock is presentation
+        // and contributes nothing, as before. What the tick writes and a later tick reads: the clip asked for, the one playing and the one fading out, the clocks, the fade, the
+        // switches, and the tick count with its anchor. Not the authored blend and start-phase numbers (their effect is in the clocks once a switch happens) and not the picture's
+        // step. The rig is folded by its CONTENT, decoded on demand as a heightmap's is, so a run that replays against a changed file diverges and a cold cache hashes as a warm one.
+        if (anyAnimator) {
+            if (const auto* animator = animators.of(entity); animator != nullptr && animator->simulated) {
+                chain.marker("SimAnimator", kSimAnimatorDomain);
+                const auto clip = [&](const char* field, const std::string& name) {
+                    chain.u64([&] { return std::string(field) + "Bytes"; }, name.size());
+                    chain.put(field, FieldType::Text, name.data(), name.size());
+                };
+                clip("Animator.clipName", animator->clipName);
+                clip("Animator.activeClip", animator->activeClip);
+                clip("Animator.blendFromClip", animator->blendFromClip);
+                chain.f32("Animator.time", animator->time);
+                chain.f32("Animator.speed", animator->speed);
+                chain.f32("Animator.blendFromTime", animator->blendFromTime);
+                chain.f32("Animator.blendRemaining", animator->blendRemaining);
+                chain.f32("Animator.blendTotal", animator->blendTotal);
+                chain.u8("Animator.loop", animator->loop ? 1u : 0u);
+                chain.u8("Animator.playing", animator->playing ? 1u : 0u);
+                chain.u8("Animator.finished", animator->finished ? 1u : 0u);
+                if (const auto* clock = simAnimators.of(entity)) {
+                    chain.u64("SimAnimator.ticks", clock->ticks);
+                    chain.f32("SimAnimator.anchorTime", clock->anchorTime);
+                    chain.f32("SimAnimator.anchorFromTime", clock->anchorFromTime);
+                    chain.f32("SimAnimator.anchorRemaining", clock->anchorRemaining);
+                    chain.f32("SimAnimator.anchorSpeed", clock->anchorSpeed);
+                    chain.f32("SimAnimator.anchorDelta", clock->anchorDelta);
+                    chain.f32("SimAnimator.lastTime", clock->lastTime);
+                    chain.f32("SimAnimator.lastFromTime", clock->lastFromTime);
+                    chain.f32("SimAnimator.lastRemaining", clock->lastRemaining);
+                    chain.u8("SimAnimator.anchorLoop", clock->anchorLoop ? 1u : 0u);
+                }
+                uint64_t digest = 0;
+                const auto* mesh = meshes.of(entity);
+                AnimationLibrary* const* library = registry.ctx().find<AnimationLibrary*>();
+                if (mesh != nullptr && library != nullptr && *library != nullptr) digest = (*library)->DigestOf((*library)->Acquire(mesh->filePath));
+                chain.u64("SimAnimator.rigDigest", digest);
             }
         }
 
