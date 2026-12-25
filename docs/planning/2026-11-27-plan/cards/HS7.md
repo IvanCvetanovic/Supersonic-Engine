@@ -140,4 +140,7 @@ Found by review after the closing commit, each written as a test first and seen 
 - **A slot in a thin wall.** The spiral of `NavNearestFree` takes the lower column or row first, so a slot inside a wall could send its member to the far
   side of it, to walk round it, or stand `Stuck` against a closed one. A cell just as near that the leader can walk to straight is now taken instead.
   `kFormationPin` moved with it, 14329845502060357789 to 657677819654489692 (only slots whose first pick the leader could not walk to are changed).
+- **A path searched every tick.** The path's end (the aim, which leads the slot by `v*v/(2a)`) was compared with the slot, so once the lead passed
+  `repathCells` every member on a path searched every tick (62% of member-ticks at acceleration 4) and its stuck window never ran. It is now compared
+  with the aim point. `kFormationPin` 657677819654489692 to 1281429488758248297.
 

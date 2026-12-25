@@ -699,6 +699,43 @@ void testASlotInAThinWallStaysOnItsSide() {
     }
 }
 
+// A member walking round something on a path keeps it until the point it is aimed at has gone some way from the path's end: not every tick, however far
+// ahead of its slot the aim is (a heavy unit's lead is long, v*v/2a). A search each tick would also start the stuck window again each tick.
+void testAHeavyMembersPathIsNotSearchedEveryTick() {
+    for (const float acceleration : {16.0f, 4.0f}) {
+        Ground ground(60, 60, false);
+        for (uint32_t y = 2; y < 60; y += 4) {
+            for (uint32_t x = 2; x < 60; x += 4) ground.wall(x, y);
+        }
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 12; ++i) {
+            units.push_back(makeUnit(registry, 8.5f + 2.0f * static_cast<float>(i % 4), 8.5f + 2.0f * static_cast<float>(i / 4)));
+            NavAgentComponent& agent = registry.get<NavAgentComponent>(units.back());
+            agent.maxSpeed = 8.0f;
+            agent.maxAcceleration = acceleration;
+        }
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(FormationShape::Box, 3.0f));
+        CHECK(store.Move(group, {50.5f, 0.0f, 48.5f}));
+        uint32_t onPath = 0;
+        uint32_t searched = 0;
+        for (int i = 0; i < 60 * 15; ++i) {
+            store.Update(registry, ground.world, kTick);
+            for (const entt::entity unit : units) {
+                const NavAgentComponent::State& state = registry.get<NavAgentComponent>(unit).state;
+                if (state.goal != NavAgentComponent::Goal::Path) continue;
+                ++onPath;
+                if (state.windowTicks == 0u) ++searched;   // a path just handed over
+            }
+            NavAgentSystem::Update(registry, ground.world, kTick);
+        }
+        const std::string name = "acceleration " + std::to_string(acceleration);
+        CHECK_MSG(onPath > 300u, name + ": " + std::to_string(onPath) + " member-ticks on a path, too few to tell");
+        CHECK_MSG(searched * 10u < onPath, name + ": " + std::to_string(searched) + " of " + std::to_string(onPath) + " member-ticks started a new path");
+    }
+}
+
 // Two slots that a wall pushes into one cell: their members share the place and crowd round it, so the one further off than its arrive radius is not
 // sent in again, and the group says it has arrived.
 void testMembersSharingAPlaceSettle() {
@@ -1475,7 +1512,7 @@ Soaked soak(bool backwards, int slowedAt = -1) {
 
 // The long run's snapshots folded (FNV-1a), read on GCC 13.3, Linux x64: the value the same run must give on another compiler or CPU. It moves only when
 // formations, the movement or the flow fields move.
-constexpr uint64_t kFormationPin = 657677819654489692ull;
+constexpr uint64_t kFormationPin = 1281429488758248297ull;
 
 uint64_t folded(const std::vector<std::string>& states) {
     uint64_t hash = 14695981039346656037ull;
@@ -1572,6 +1609,7 @@ static void runTests() {
     testAGroupGoesThroughAGap();
     testABlockedSlotMovesToTheNearestOpenCell();
     testASlotInAThinWallStaysOnItsSide();
+    testAHeavyMembersPathIsNotSearchedEveryTick();
     testMembersSharingAPlaceSettle();
     testAGoalNothingReachesIsStuck();
     testAWallBuiltOnTheLeadersPathIsFoundOut();

@@ -388,8 +388,8 @@ glm::vec2 moveLeader(Formation& formation, const NavAgentWorld& world, const Pac
 // Sends a member to `target`: nothing when it has it already and is on its way or there. A member that has come to rest further from it than its
 // arrive radius (it went past a slot that stopped at once, or was pushed) is sent back, unless another member shares the place (they arrive as a crowd
 // round it).
-bool command(entt::registry& registry, entt::entity entity, FormationMember& member, const NavAgentWorld& world, const glm::vec2& slot,
-             const glm::vec2& target, bool shared, const NavCostMap* walls, const FormationSettings& settings, bool leaderThere) {
+bool command(entt::registry& registry, entt::entity entity, FormationMember& member, const NavAgentWorld& world, const glm::vec2& target,
+             bool shared, const NavCostMap* walls, const FormationSettings& settings, bool leaderThere) {
     const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
     const NavAgentComponent::State& state = agent.state;
     const glm::vec3 to = inWorld(world.bounds, target);
@@ -404,10 +404,11 @@ bool command(entt::registry& registry, entt::entity entity, FormationMember& mem
         if (astray) NavAgentSystem::MoveTo(registry, entity, to);
         else NavAgentSystem::Retarget(registry, entity, to);
     } else {
-        // Round something: a path to the slot, searched again only when the slot has gone some way from its end, or the unit has given up.
+        // Round something: a path to the point it is aimed at, searched again only when that point has gone some way from the path's end, or the unit has
+        // given up. (Not the slot: the aim leads it by v*v/2a, which for a heavy unit is further than the path is let go.)
         const bool onPath = member.issued && state.goal == NavAgentComponent::Goal::Path && state.status == NavAgentComponent::Status::Moving;
         const float far = std::max(0.0f, settings.repathCells) * world.bounds.cellSize;
-        if (onPath && lengthOf(planar(world.bounds.plane, state.target) - slot) <= far) return false;
+        if (onPath && lengthOf(planar(world.bounds.plane, state.target) - target) <= far) return false;
         NavRoute route = NavSystem::FindRoute(*world.grid, world.bounds, registry.get<TransformComponent>(entity).position, to);
         if (route.found) {
             route.waypoints.back() = to;
@@ -467,7 +468,7 @@ void follow(entt::registry& registry, Formation& formation, const std::vector<en
         const auto range = std::equal_range(places.begin(), places.end(), placeOf(aims[i].target));
         const bool shared = range.second - range.first > 1;
         const NavAgentComponent::Status status = agent.state.status;
-        if (command(registry, entity, formation.members[i], world, aims[i].slot, aims[i].target, shared, wallsFor(world, agent.sizeClass), settings,
+        if (command(registry, entity, formation.members[i], world, aims[i].target, shared, wallsFor(world, agent.sizeClass), settings,
                     formation.leaderThere)) {
             sent = true;
         }

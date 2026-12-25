@@ -60,7 +60,7 @@ struct FormationSettings {
     float reassignAngle{0.78539816f};   // radians the heading turns before slots are given out again
     float speedFraction{0.85f};         // of the slowest member's top speed the leader goes at
     float turnRate{2.5f};               // radians a second the leader's heading turns; 0 is at once
-    float repathCells{2.0f};            // a member walking round something searches again when its slot is this far from its path's end
+    float repathCells{2.0f};            // a member walking round something searches again when the point it is aimed at is this far from its path's end
 };
 
 struct FormationMember {
