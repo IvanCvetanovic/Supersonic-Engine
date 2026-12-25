@@ -70,4 +70,36 @@ glm::vec3 SpreadCone(const glm::vec3& forward, float halfAngle, float u1, float 
 
 } // namespace PlayerAim
 
+// What a game's layer calls in OnFixedUpdate. Every function is a no-op, false or untouched for an entity without the
+// components it needs. Activation is honoured: a switched-off entity is not stepped.
+class PlayerAimSystem {
+public:
+    // One tick for every active entity with a PlayerAimComponent. It reads this tick's mouse movement
+    // (Input::TickMouseDelta) and the axes LookX and LookY (LookY +1 is up), turns the aim, keeps the pitch inside the
+    // limit, springs the recoil offset back over `dt` seconds (0 or less leaves it), and mirrors the result into the
+    // camera. It gates on nothing else: not on the cursor mode, which a recording does not hold, and not on time control,
+    // which the layer that calls it decides.
+    static void Update(entt::registry& registry, float dt);
+
+    // Turns an aim by angles in radians, right and up positive; the pitch is clamped and the yaw wrapped. A part that is
+    // not finite is ignored. For an aim that does not read input: an AI, a cutscene, a test.
+    static void Look(PlayerAimComponent& aim, float yawRight, float pitchUp);
+
+    // A shot's kick: adds to the recoil offset (up and right positive), counts a shot and restarts the quiet count. False
+    // for an entity without both a PlayerAimComponent and a RecoilComponent.
+    static bool Kick(entt::registry& registry, entt::entity entity, float pitchUp, float yawRight);
+
+    // Where a shot goes now: the aim plus the recoil offset, its pitch clamped to the limit. False without an aim.
+    static bool Direction(const entt::registry& registry, entt::entity entity, glm::vec3& out);
+
+    // A direction uniformly inside the cone of `halfAngle` radians about Direction, from the simulation stream "aim.spread"
+    // salted by the entity (core/RandomService.hpp). ALWAYS two draws, whatever the angle. False without an aim, and then
+    // nothing is drawn.
+    static bool Spread(entt::registry& registry, entt::entity entity, float halfAngle, glm::vec3& out);
+
+    // Writes the aim plus the recoil into the entity's CameraComponent (yaw and pitch in degrees, the vectors with DetMath),
+    // when the aim drives it. Update and Kick call it.
+    static void MirrorCamera(entt::registry& registry, entt::entity entity);
+};
+
 } // namespace Supersonic

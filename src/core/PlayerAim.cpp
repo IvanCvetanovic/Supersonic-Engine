@@ -3,7 +3,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
+#include "core/Input.hpp"
+#include "core/RandomService.hpp"
 
 namespace Supersonic::PlayerAim {
 
@@ -98,3 +103,107 @@ glm::vec3 SpreadCone(const glm::vec3& forward, float halfAngle, float u1, float 
 }
 
 } // namespace Supersonic::PlayerAim
+
+namespace Supersonic {
+
+namespace {
+
+constexpr float kDegreesPerRadian = 57.2957795130823208768f;
+
+// The aim plus the recoil offset, the pitch inside the aim's own limit: what a shot goes along and what the camera shows.
+void combined(const PlayerAimComponent& aim, const RecoilComponent* recoil, float& yaw, float& pitch) {
+    yaw = aim.yaw + (recoil != nullptr ? recoil->yaw : 0.0f);
+    const float limit = PlayerAim::PitchLimit(aim.pitchLimit);
+    pitch = glm::clamp(aim.pitch + (recoil != nullptr ? recoil->pitch : 0.0f), -limit, limit);
+}
+
+} // namespace
+
+void PlayerAimSystem::Update(entt::registry& registry, float dt) {
+    const glm::vec2 mouse = Input::TickMouseDelta();
+    const float lookX = Input::GetAxis("LookX");
+    const float lookY = Input::GetAxis("LookY");
+    const bool anyOff = Activation::Any(registry);
+
+    for (auto [entity, aim] : registry.view<PlayerAimComponent>().each()) {
+        if (anyOff && !Activation::IsActive(registry, entity)) continue;
+        float right = 0.0f;
+        float up = 0.0f;
+        if (aim.readsInput) {
+            // The mouse is a movement (pixels, whatever the tick's length); a stick is a rate (radians a second). Screen y grows downwards.
+            const float stick = dt > 0.0f ? aim.stickRate * dt : 0.0f;
+            right = mouse.x * aim.mouseSensitivity + lookX * stick;
+            up = -mouse.y * aim.mouseSensitivity + lookY * stick;
+            if (aim.invertPitch) up = -up;
+        }
+        Look(aim, right, up);
+
+        if (auto* recoil = registry.try_get<RecoilComponent>(entity); recoil != nullptr && dt > 0.0f) {
+            PlayerAim::SpringStep(recoil->pitch, recoil->pitchVelocity, recoil->recovery, dt);
+            PlayerAim::SpringStep(recoil->yaw, recoil->yawVelocity, recoil->recovery, dt);
+            if (recoil->quietTicks < recoil->resetTicks) ++recoil->quietTicks;
+            if (recoil->quietTicks >= recoil->resetTicks) recoil->shots = 0;
+        }
+        MirrorCamera(registry, entity);
+    }
+}
+
+void PlayerAimSystem::Look(PlayerAimComponent& aim, float yawRight, float pitchUp) {
+    if (std::isfinite(yawRight)) aim.yaw = PlayerAim::WrapAngle(aim.yaw + yawRight);
+    if (std::isfinite(pitchUp)) aim.pitch += pitchUp;
+    if (!std::isfinite(aim.pitch)) aim.pitch = 0.0f;
+    const float limit = PlayerAim::PitchLimit(aim.pitchLimit);
+    aim.pitch = glm::clamp(aim.pitch, -limit, limit);
+}
+
+bool PlayerAimSystem::Kick(entt::registry& registry, entt::entity entity, float pitchUp, float yawRight) {
+    if (!registry.valid(entity) || !registry.all_of<PlayerAimComponent, RecoilComponent>(entity)) return false;
+    auto& recoil = registry.get<RecoilComponent>(entity);
+    // Half a turn is past any recoil there is, and keeps a sum of kicks from ever becoming a number a checkpoint refuses.
+    if (std::isfinite(pitchUp)) recoil.pitch = glm::clamp(recoil.pitch + pitchUp, -PlayerAim::kPi, PlayerAim::kPi);
+    if (std::isfinite(yawRight)) recoil.yaw = glm::clamp(recoil.yaw + yawRight, -PlayerAim::kPi, PlayerAim::kPi);
+    ++recoil.shots;
+    recoil.quietTicks = 0;
+    MirrorCamera(registry, entity);
+    return true;
+}
+
+bool PlayerAimSystem::Direction(const entt::registry& registry, entt::entity entity, glm::vec3& out) {
+    if (!registry.valid(entity)) return false;
+    const auto* aim = registry.try_get<PlayerAimComponent>(entity);
+    if (aim == nullptr) return false;
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    combined(*aim, registry.try_get<RecoilComponent>(entity), yaw, pitch);
+    out = PlayerAim::Forward(yaw, pitch);
+    return true;
+}
+
+bool PlayerAimSystem::Spread(entt::registry& registry, entt::entity entity, float halfAngle, glm::vec3& out) {
+    glm::vec3 forward(0.0f);
+    if (!Direction(registry, entity, forward)) return false;
+    EntityIds::AssignIfInUse(registry, entity);
+    RandomStream& stream = RandomService::Get(registry).Stream("aim.spread", RandomService::EntitySalt(registry, entity));
+    const float u1 = stream.Unit();
+    const float u2 = stream.Unit();
+    out = PlayerAim::SpreadCone(forward, halfAngle, u1, u2);
+    return true;
+}
+
+void PlayerAimSystem::MirrorCamera(entt::registry& registry, entt::entity entity) {
+    if (!registry.valid(entity)) return;
+    const auto* aim = registry.try_get<PlayerAimComponent>(entity);
+    auto* camera = registry.try_get<CameraComponent>(entity);
+    if (aim == nullptr || camera == nullptr || !aim->driveCamera) return;
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    combined(*aim, registry.try_get<RecoilComponent>(entity), yaw, pitch);
+    camera->yaw = yaw * kDegreesPerRadian;
+    camera->pitch = pitch * kDegreesPerRadian;
+    // Not CameraComponent::updateCameraVectors: that is libm, and a game may aim through these.
+    camera->front = PlayerAim::Forward(yaw, pitch);
+    camera->right = glm::normalize(glm::cross(camera->front, camera->worldUp));
+    camera->up = glm::normalize(glm::cross(camera->right, camera->front));
+}
+
+} // namespace Supersonic

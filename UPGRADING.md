@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### `PlayerAimSystem`: the tick's look, recoil and spread (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new class in `core/PlayerAim.hpp`)
+Changed:    `PlayerAimSystem::Update(registry, dt)` turns each active aim by the tick's mouse movement (`Input::TickMouseDelta`) and the `LookX` / `LookY` axes, springs the recoil offset back and writes the camera (degrees, and vectors built with `DetMath`, not by `CameraComponent::updateCameraVectors`). `Look`, `Kick`, `Direction`, `Spread` (two draws of the simulation stream `"aim.spread"`, keyed per entity) and `MirrorCamera` are the rest. Nothing in the engine calls any of them: a game's layer does, in `OnFixedUpdate`.
+Affects:    A game that uses the camera fly controls on the same entity: the fly controls turn the camera every frame and `Update` writes it every tick, so turn one of them off.
+To do:      Call `Update` from the game's layer; `Kick` when a shot leaves.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3; no game suite run.
+
 ### A `PlayerAimComponent` and a `RecoilComponent`, and what a scene, the hash and a checkpoint say of them (HP10)    the commit that carries this entry, 25 December 2026
 Level:      Data (new optional keys, one new checkpoint list); Compile (new components); no existing value changes
 Changed:    `core/PlayerAim.hpp` adds `PlayerAimComponent` (yaw and pitch in radians, sensitivity, stick rate, pitch limit, flags) and `RecoilComponent` (a spring's omega, the ticks after which the shot count restarts, and a running offset). A scene writes `"PlayerAim"` and `"Recoil"` (authored fields; the aim's yaw and pitch are what the tick left) only for an entity that has them. The state hash folds yaw and pitch, and the recoil's running state, only for such an entity, so no pinned value moves. A Runtime checkpoint adds a `"Recoils"` list only when a recoil exists, so every other checkpoint keeps its bytes; a checkpoint with one is refused by an older engine. Nothing in the engine steps them yet.

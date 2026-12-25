@@ -10,6 +10,8 @@
 #include "core/EcsUtils.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/Activation.hpp"
+#include "core/RandomService.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/PlayerAim.hpp"
@@ -26,6 +28,7 @@
 #include <filesystem>
 #include <limits>
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 namespace fs = std::filesystem;
@@ -483,6 +486,201 @@ static void testARuntimeSlotBringsTheAimAndTheRecoilBack() {
     restProcess();
 }
 
+// ---- the tick's system -------------------------------------------------------------------------------------------------------------
+
+// One tick's input, fed as a replay feeds it: what the system reads is exactly what a recording holds.
+struct FedTick {
+    FedTick(const glm::vec2& mouse, float lookX, float lookY) {
+        Input::TickInput input;
+        input.mouseDelta = mouse;
+        input.axes = {{"LookX", lookX}, {"LookY", lookY}};
+        Input::BeginReplayedTick(input);
+    }
+    ~FedTick() { Input::EndReplayedTick(); }
+    FedTick(const FedTick&) = delete;
+    FedTick& operator=(const FedTick&) = delete;
+};
+
+constexpr float kTick = 1.0f / 60.0f;
+
+void step(entt::registry& registry, const glm::vec2& mouse, float lookX = 0.0f, float lookY = 0.0f, float dt = kTick) {
+    const FedTick fed(mouse, lookX, lookY);
+    PlayerAimSystem::Update(registry, dt);
+}
+
+struct AimWorld {
+    entt::registry registry;
+    entt::entity eye{entt::null};
+    AimWorld() {
+        EntityIds::Attach(registry);
+        eye = makeEye(registry);
+        registry.emplace<PlayerAimComponent>(eye);
+    }
+    PlayerAimComponent& aim() { return registry.get<PlayerAimComponent>(eye); }
+    CameraComponent& camera() { return registry.get<CameraComponent>(eye); }
+};
+
+static void testTheTickTurnsTheAimByTheMouseAndTheAxes() {
+    AimWorld w;
+    step(w.registry, glm::vec2(10.0f, -5.0f), 0.5f, 1.0f);
+    const float sensitivity = w.aim().mouseSensitivity;
+    const float rate = w.aim().stickRate;
+    CHECK(std::fabs(w.aim().yaw - (-kPi / 2.0f + 10.0f * sensitivity + 0.5f * rate * kTick)) < 1e-6f);
+    CHECK(std::fabs(w.aim().pitch - (5.0f * sensitivity + 1.0f * rate * kTick)) < 1e-6f);
+    // The camera is what the aim says, degrees and vectors, and it keeps its own position.
+    CHECK(std::fabs(w.camera().yaw - w.aim().yaw * 57.29577951308232f) < 1e-4f);
+    CHECK(std::fabs(w.camera().pitch - w.aim().pitch * 57.29577951308232f) < 1e-4f);
+    CHECK(sameBits(w.camera().front, PlayerAim::Forward(w.aim().yaw, w.aim().pitch)));
+    CHECK(std::fabs(glm::dot(w.camera().front, w.camera().right)) < 1e-6f && w.camera().right.y == 0.0f);
+    CHECK(w.camera().up.y > 0.9f);
+    CHECK(w.camera().position == CameraComponent{}.position);
+
+    // CONTROL: a tick with no movement turns nothing.
+    const uint32_t yaw = bits(w.aim().yaw);
+    const uint32_t pitch = bits(w.aim().pitch);
+    step(w.registry, glm::vec2(0.0f));
+    CHECK(bits(w.aim().yaw) == yaw && bits(w.aim().pitch) == pitch);
+
+    w.aim().invertPitch = true;
+    const float before = w.aim().pitch;
+    step(w.registry, glm::vec2(0.0f, -5.0f), 0.0f, 0.5f);
+    CHECK(std::fabs(w.aim().pitch - (before - 5.0f * sensitivity - 0.5f * rate * kTick)) < 1e-6f);
+    w.aim().invertPitch = false;
+
+    // Past the limit, and round the turn.
+    step(w.registry, glm::vec2(0.0f, -100000.0f));
+    CHECK(bits(w.aim().pitch) == bits(PlayerAim::PitchLimit(w.aim().pitchLimit)));
+    CHECK(w.camera().pitch < 89.1f);
+    step(w.registry, glm::vec2(0.0f, 100000.0f));
+    CHECK(bits(w.aim().pitch) == bits(-PlayerAim::PitchLimit(w.aim().pitchLimit)));
+    step(w.registry, glm::vec2(5000.0f, 0.0f));
+    CHECK(w.aim().yaw >= -kPi && w.aim().yaw < kPi);
+
+    // A movement that is not a number turns nothing and leaves a camera that is finite.
+    const uint32_t keptYaw = bits(w.aim().yaw);
+    const uint32_t keptPitch = bits(w.aim().pitch);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    step(w.registry, glm::vec2(nan, std::numeric_limits<float>::infinity()), nan, nan);
+    CHECK(bits(w.aim().yaw) == keptYaw && bits(w.aim().pitch) == keptPitch);
+    CHECK(std::isfinite(w.camera().front.x) && std::isfinite(w.camera().front.y) && std::isfinite(w.camera().front.z));
+}
+
+static void testWhatDoesNotTurn() {
+    AimWorld w;
+    w.aim().readsInput = false;
+    step(w.registry, glm::vec2(50.0f, 50.0f), 1.0f, 1.0f);
+    CHECK(bits(w.aim().yaw) == bits(PlayerAimComponent{}.yaw) && w.aim().pitch == 0.0f);
+    PlayerAimSystem::Look(w.aim(), 0.25f, -0.5f);
+    CHECK(std::fabs(w.aim().yaw - (-kPi / 2.0f + 0.25f)) < 1e-6f && std::fabs(w.aim().pitch + 0.5f) < 1e-6f);
+    w.aim().readsInput = true;
+
+    Activation::SetActive(w.registry, w.eye, false);
+    const uint32_t yaw = bits(w.aim().yaw);
+    step(w.registry, glm::vec2(50.0f, 0.0f));
+    CHECK(bits(w.aim().yaw) == yaw);
+    Activation::SetActive(w.registry, w.eye, true);
+
+    w.aim().driveCamera = false;
+    const glm::vec3 front = w.camera().front;
+    const float cameraYaw = w.camera().yaw;
+    step(w.registry, glm::vec2(50.0f, 0.0f));
+    CHECK(bits(w.aim().yaw) != yaw);
+    CHECK(sameBits(w.camera().front, front) && w.camera().yaw == cameraYaw);
+}
+
+static void testAKickIsAnOffsetThatSpringsBack() {
+    AimWorld w;
+    CHECK(!PlayerAimSystem::Kick(w.registry, w.eye, 0.1f, 0.0f));   // no RecoilComponent
+    auto& recoil = w.registry.emplace<RecoilComponent>(w.eye);
+    recoil.resetTicks = 3;
+    w.aim().pitch = 0.1f;
+    const uint32_t aimYaw = bits(w.aim().yaw);
+    const uint32_t aimPitch = bits(w.aim().pitch);
+    CHECK(PlayerAimSystem::Kick(w.registry, w.eye, 0.02f, -0.01f));
+    CHECK(recoil.pitch == 0.02f && recoil.yaw == -0.01f && recoil.shots == 1u && recoil.quietTicks == 0u);
+    // The offset is apart from the aim: the player's own yaw and pitch are what they were.
+    CHECK(bits(w.aim().yaw) == aimYaw && bits(w.aim().pitch) == aimPitch);
+    glm::vec3 direction(0.0f);
+    CHECK(PlayerAimSystem::Direction(w.registry, w.eye, direction));
+    CHECK(sameBits(direction, PlayerAim::Forward(w.aim().yaw - 0.01f, w.aim().pitch + 0.02f)));
+    CHECK(sameBits(w.camera().front, direction));
+    CHECK(PlayerAimSystem::Kick(w.registry, w.eye, 0.02f, 0.0f));
+    CHECK(recoil.shots == 2u && std::fabs(recoil.pitch - 0.04f) < 1e-7f);
+
+    // The tick is the spring, step for step, and the shot count starts again after resetTicks quiet ticks.
+    float pitch = recoil.pitch, pitchVelocity = recoil.pitchVelocity, yaw = recoil.yaw, yawVelocity = recoil.yawVelocity;
+    for (int tick = 1; tick <= 5; ++tick) {
+        step(w.registry, glm::vec2(0.0f));
+        PlayerAim::SpringStep(pitch, pitchVelocity, recoil.recovery, kTick);
+        PlayerAim::SpringStep(yaw, yawVelocity, recoil.recovery, kTick);
+        CHECK(bits(recoil.pitch) == bits(pitch) && bits(recoil.yaw) == bits(yaw) && bits(recoil.pitchVelocity) == bits(pitchVelocity) &&
+              bits(recoil.yawVelocity) == bits(yawVelocity));
+        CHECK(recoil.shots == (tick < 3 ? 2u : 0u));
+    }
+    CHECK(recoil.pitch < 0.04f && recoil.pitch > 0.0f);
+    CHECK(recoil.quietTicks == 3u);
+
+    // No time, no recovery and no count.
+    const float kept = recoil.pitch;
+    step(w.registry, glm::vec2(0.0f), 0.0f, 0.0f, 0.0f);
+    CHECK(recoil.pitch == kept && recoil.quietTicks == 3u);
+
+    // The drawn and shot direction never passes the pitch limit, however hard the kick.
+    CHECK(PlayerAimSystem::Kick(w.registry, w.eye, 10.0f, 0.0f));
+    CHECK(PlayerAimSystem::Direction(w.registry, w.eye, direction));
+    CHECK(sameBits(direction, PlayerAim::Forward(w.aim().yaw + recoil.yaw, PlayerAim::PitchLimit(w.aim().pitchLimit))));
+    CHECK(w.camera().pitch < 89.1f);
+    glm::vec3 untouched(1.0f, 2.0f, 3.0f);
+    CHECK(!PlayerAimSystem::Direction(w.registry, entt::null, untouched) && untouched == glm::vec3(1.0f, 2.0f, 3.0f));
+}
+
+static void testTheSpreadComesFromTheSimulationStream() {
+    const float half = 0.1f;
+    AimWorld a;
+    AimWorld b;
+    AimWorld other;
+    RandomService::Get(other.registry).Reseed(5);
+    std::vector<glm::vec3> fromA, fromB, fromOther;
+    for (int i = 0; i < 20; ++i) {
+        glm::vec3 d(0.0f);
+        CHECK(PlayerAimSystem::Spread(a.registry, a.eye, half, d));
+        fromA.push_back(d);
+        CHECK(PlayerAimSystem::Spread(b.registry, b.eye, half, d));
+        fromB.push_back(d);
+        CHECK(PlayerAimSystem::Spread(other.registry, other.eye, half, d));
+        fromOther.push_back(d);
+    }
+    glm::vec3 aimed(0.0f);
+    PlayerAimSystem::Direction(a.registry, a.eye, aimed);
+    bool inside = true, same = true, differsFromOther = false, moves = false;
+    for (size_t i = 0; i < fromA.size(); ++i) {
+        inside = inside && angleBetween(aimed, fromA[i]) <= static_cast<double>(half) + 1e-6;
+        same = same && sameBits(fromA[i], fromB[i]);
+        differsFromOther = differsFromOther || !sameBits(fromA[i], fromOther[i]);
+        moves = moves || !sameBits(fromA[i], fromA[0]);
+    }
+    CHECK(inside);
+    CHECK(same);
+    CHECK(moves);
+    CHECK_MSG(differsFromOther, "control: another run seed gives other directions");
+
+    // Two draws whatever the angle, so what the angle is does not move the stream: after a shot of no spread, the next is the
+    // same as after a shot of some.
+    AimWorld still;
+    AimWorld wide;
+    glm::vec3 first(0.0f), second(0.0f), third(0.0f);
+    PlayerAimSystem::Spread(still.registry, still.eye, 0.0f, first);
+    PlayerAimSystem::Spread(still.registry, still.eye, half, second);
+    PlayerAimSystem::Spread(wide.registry, wide.eye, half, first);
+    PlayerAimSystem::Spread(wide.registry, wide.eye, half, third);
+    CHECK(sameBits(second, third));
+
+    AimWorld bare;
+    bare.registry.remove<PlayerAimComponent>(bare.eye);
+    glm::vec3 untouched(1.0f, 2.0f, 3.0f);
+    CHECK(!PlayerAimSystem::Spread(bare.registry, bare.eye, half, untouched) && untouched == glm::vec3(1.0f, 2.0f, 3.0f));
+}
+
 static void runTests() {
     testTheForwardTableIsReproducedBitForBit();
     testForwardIsTheCamerasConvention();
@@ -494,6 +692,10 @@ static void runTests() {
     testTheComponentsRoundTripAScene();
     testTheHashSeesTheAimAndTheRecoil();
     testARuntimeSlotBringsTheAimAndTheRecoilBack();
+    testTheTickTurnsTheAimByTheMouseAndTheAxes();
+    testWhatDoesNotTurn();
+    testAKickIsAnOffsetThatSpringsBack();
+    testTheSpreadComesFromTheSimulationStream();
 }
 
 TEST_MAIN("test_playeraim", 60)
