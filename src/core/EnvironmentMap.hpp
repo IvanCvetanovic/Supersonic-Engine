@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -73,14 +75,33 @@ private:
 
 namespace EnvironmentMap {
 
+// The convolutions' constants: public, because the key of the disk cache is made of them (core/EnvironmentCache.hpp).
+inline constexpr uint32_t kPrefilterSamples = 128;
+inline constexpr float kIrradianceStep = 0.025f;
+
+// How the rows of a convolution are computed: on the calling thread, or in groups on the job system's workers (S21 A2). Every row is computed by the one
+// function either way, so both give the same bytes. A call from inside a job is safe (it waits for its own groups only, never for the whole pool), and
+// without a pool the groups run inline.
+struct Rows {
+    bool parallel = false;
+    // Asked before every row; a convolution that finds it set stops there and answers false, leaving what it was writing unfinished.
+    const std::atomic<bool>* cancel = nullptr;
+};
+
 // A Radiance .hdr, which is what an HDRI actually ships as.
 //
 // Six PNG faces would sidestep the parser and cannot hold a value above one,
 // which is most of the point - so the eighty lines are paid rather than
 // avoided. Both the flat and the run-length encodings are read, because
 // essentially every file in the wild is the latter.
+// `cancel`, when set, is asked before every scanline: a set flag ends the read with the error "cancelled".
 bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
-                  uint32_t& outWidth, uint32_t& outHeight, std::string& outError);
+                  uint32_t& outWidth, uint32_t& outHeight, std::string& outError, const std::atomic<bool>* cancel = nullptr);
+
+// The same reader over bytes already in memory, for a caller that has hashed them and must decode exactly those (the disk cache: a file edited between the two
+// would otherwise store one picture's cubes under another's key). `name` is only what the messages say the bytes are.
+bool LoadRadianceBytes(std::string_view bytes, const std::string& name, std::vector<glm::vec3>& outPixels,
+                       uint32_t& outWidth, uint32_t& outHeight, std::string& outError, const std::atomic<bool>* cancel = nullptr);
 
 // An equirectangular panorama, which is how an HDRI is stored, onto the six
 // faces of a cube, which is how a shader can sample it in one instruction.
@@ -95,7 +116,7 @@ bool FromEquirectangular(const std::vector<glm::vec3>& pixels, uint32_t width, u
 // one - so the answer is that same constant, to the last bit the sampling
 // allows. A botched solid angle or a normalisation off by pi shows up as a
 // number that is not the one that went in.
-bool Irradiance(const Cubemap& source, uint32_t faceSize, Cubemap& out);
+bool Irradiance(const Cubemap& source, uint32_t faceSize, Cubemap& out, const Rows& rows = Rows{});
 
 // The specular half: one cubemap per roughness, GGX-importance-sampled.
 //
@@ -105,7 +126,7 @@ bool Irradiance(const Cubemap& source, uint32_t faceSize, Cubemap& out);
 // "does it look plausible" lives, and it is bracketed by two things that do
 // not.
 bool Prefilter(const Cubemap& source, uint32_t baseSize, uint32_t levels,
-               std::vector<Cubemap>& out);
+               std::vector<Cubemap>& out, const Rows& rows = Rows{});
 
 // A cubemap of one colour, which is the fixture the tests above need and the
 // baseline the renderer is checked against: with the scene's sky and ground

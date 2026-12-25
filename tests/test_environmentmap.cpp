@@ -27,9 +27,12 @@
 // tolerance, beside test_gpupass's).
 
 #include "core/EnvironmentMap.hpp"
+#include "core/JobSystem.hpp"
 #include "TestHarness.hpp"
 
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <cstdio>
 #include <filesystem>
@@ -487,6 +490,121 @@ void testAnHdrBecomesACubemap() {
     CHECK_MSG(wrong == 0, "a constant panorama is a constant cube");
 }
 
+// --- the convolution on workers (S21 A2) ----------------------------------
+
+// Something that is not the same anywhere: a gradient, a pattern of texels and one very bright one. A constant source would let a row written to
+// the wrong place, or computed from the wrong face, give the same bytes.
+Cubemap unevenSource(uint32_t size) {
+    Cubemap source;
+    source.Create(size);
+    for (uint32_t face = 0; face < Cubemap::kFaceCount; ++face) {
+        for (uint32_t y = 0; y < size; ++y) {
+            for (uint32_t x = 0; x < size; ++x) {
+                source.At(face, x, y) = glm::vec3(0.1f * static_cast<float>(face + 1) + 0.013f * static_cast<float>(x), 0.029f * static_cast<float>(y),
+                                                  0.2f * static_cast<float>((x * 7u + y * 13u + face * 5u) % 11u));
+            }
+        }
+    }
+    source.At(Cubemap::PositiveY, size / 3, size / 2) = glm::vec3(60.0f, 55.0f, 40.0f);   // the sun
+    return source;
+}
+
+bool sameBytes(const Cubemap& a, const Cubemap& b) {
+    return a.size() == b.size() && a.pixels().size() == b.pixels().size() &&
+           std::memcmp(a.pixels().data(), b.pixels().data(), a.pixels().size() * sizeof(glm::vec3)) == 0;
+}
+
+bool sameBytes(const std::vector<Cubemap>& a, const std::vector<Cubemap>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t level = 0; level < a.size(); ++level) {
+        if (!sameBytes(a[level], b[level])) return false;
+    }
+    return true;
+}
+
+void testTheRowsOnWorkersGiveTheBytesTheSerialLoopGives() {
+    const Cubemap source = unevenSource(16);
+    Cubemap serialIrradiance;
+    std::vector<Cubemap> serialLevels;
+    CHECK(EnvironmentMap::Irradiance(source, 8, serialIrradiance));
+    CHECK(EnvironmentMap::Prefilter(source, 32, 4, serialLevels));
+
+    // Without a pool Dispatch runs inline and this case would prove nothing, so the pool and its size are checked.
+    JobSystem::Initialize(3);
+    CHECK_EQ(JobSystem::ThreadCount(), 3u);
+    EnvironmentMap::Rows onWorkers;
+    onWorkers.parallel = true;
+    Cubemap irradiance;
+    std::vector<Cubemap> levels;
+    CHECK(EnvironmentMap::Irradiance(source, 8, irradiance, onWorkers));
+    CHECK(EnvironmentMap::Prefilter(source, 32, 4, levels, onWorkers));
+    JobSystem::Shutdown();
+
+    CHECK_MSG(sameBytes(serialIrradiance, irradiance), "the irradiance convolved on three workers is the serial one, byte for byte");
+    CHECK_MSG(sameBytes(serialLevels, levels), "and so is every level of the prefiltered chain");
+
+    // The control: a comparator that could not see one texel would say the above of anything.
+    std::vector<Cubemap> oneTexelOff = serialLevels;
+    CHECK(oneTexelOff.size() == 4u);
+    if (oneTexelOff.size() == 4u) oneTexelOff[2].At(Cubemap::NegativeZ, 1, 3).g += 0.001f;
+    CHECK_MSG(!sameBytes(serialLevels, oneTexelOff), "control: one texel changed is seen");
+    Cubemap otherIrradiance = serialIrradiance;
+    otherIrradiance.At(Cubemap::NegativeX, 0, 0).r += 0.001f;
+    CHECK_MSG(!sameBytes(serialIrradiance, otherIrradiance), "control: one irradiance texel changed is seen");
+}
+
+void testASetCancelFlagStopsAConvolution() {
+    const Cubemap source = unevenSource(8);
+    std::atomic<bool> cancel{true};
+    for (const bool parallel : {false, true}) {
+        if (parallel) JobSystem::Initialize(3);
+        EnvironmentMap::Rows rows;
+        rows.parallel = parallel;
+        rows.cancel = &cancel;
+        Cubemap irradiance;
+        std::vector<Cubemap> levels;
+        CHECK_MSG(!EnvironmentMap::Irradiance(source, 4, irradiance, rows), parallel ? "cancelled on workers: irradiance not done" : "cancelled: irradiance not done");
+        CHECK_MSG(!EnvironmentMap::Prefilter(source, 8, 3, levels, rows), parallel ? "cancelled on workers: prefilter not done" : "cancelled: prefilter not done");
+        // The control: the same call with the flag clear is done, so it is the flag that stopped it.
+        cancel = false;
+        CHECK(EnvironmentMap::Irradiance(source, 4, irradiance, rows));
+        CHECK(EnvironmentMap::Prefilter(source, 8, 3, levels, rows));
+        cancel = true;
+        if (parallel) JobSystem::Shutdown();
+    }
+}
+
+std::string readBytes(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+void testReadingFromMemoryGivesWhatReadingTheFileGives() {
+    const unsigned char texel[4] = {200, 90, 30, 131};
+    for (const bool encoded : {false, true}) {
+        const std::string path = writeRadiance(encoded ? "mem_rle.hdr" : "mem_flat.hdr", 16, 8, texel, encoded);
+        std::vector<glm::vec3> fromFile;
+        std::vector<glm::vec3> fromMemory;
+        uint32_t width = 0, height = 0, memoryWidth = 0, memoryHeight = 0;
+        std::string error;
+        CHECK_MSG(EnvironmentMap::LoadRadiance(path, fromFile, width, height, error), error);
+        const std::string bytes = readBytes(path);
+        CHECK_MSG(EnvironmentMap::LoadRadianceBytes(bytes, path, fromMemory, memoryWidth, memoryHeight, error), error);
+        CHECK_MSG(width == memoryWidth && height == memoryHeight && fromFile.size() == fromMemory.size() && !fromFile.empty() &&
+                      std::memcmp(fromFile.data(), fromMemory.data(), fromFile.size() * sizeof(glm::vec3)) == 0,
+                  encoded ? "the run-length form reads the same from memory" : "and so does the flat one");
+
+        // A file cut short refuses the same way from memory, naming what it was given.
+        const std::string cut = bytes.substr(0, bytes.size() - 5);
+        CHECK_MSG(!EnvironmentMap::LoadRadianceBytes(cut, path, fromMemory, memoryWidth, memoryHeight, error) && fromMemory.empty() &&
+                      error.find(path) != std::string::npos && error.find("scanline") != std::string::npos,
+                  "bytes cut short are refused, and leave no pixels: " + error);
+        std::atomic<bool> cancel{true};
+        CHECK_MSG(!EnvironmentMap::LoadRadianceBytes(bytes, path, fromMemory, memoryWidth, memoryHeight, error, &cancel) && fromMemory.empty(),
+                  "a set cancel flag stops the read");
+    }
+}
+
 void testNonsenseSizesAreRefused() {
     Cubemap map;
     CHECK(!map.Create(0));
@@ -527,10 +645,14 @@ void runTests() {
     testAHeaderThatClaimsMorePixelsThanTheFileHoldsIsRefused();
     testNonsenseSizesAreRefused();
 
+    testTheRowsOnWorkersGiveTheBytesTheSerialLoopGives();
+    testASetCancelFlagStopsAConvolution();
+    testReadingFromMemoryGivesWhatReadingTheFileGives();
+
     std::error_code ec;
     fs::remove_all(scratchRoot(), ec);
 }
 
 } // namespace
 
-TEST_MAIN("test_environmentmap", 54)
+TEST_MAIN("test_environmentmap", 82)

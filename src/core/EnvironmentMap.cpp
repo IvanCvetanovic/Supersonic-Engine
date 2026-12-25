@@ -1,12 +1,17 @@
 #include "core/EnvironmentMap.hpp"
 
+#include "core/JobSystem.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <istream>
+#include <optional>
 #include <sstream>
+#include <streambuf>
 
 namespace Supersonic {
 
@@ -165,7 +170,7 @@ glm::vec3 decodeRgbe(const unsigned char rgbe[4]) {
                      static_cast<float>(rgbe[2]) * scale);
 }
 
-bool readScanline(std::ifstream& file, uint32_t width, std::vector<unsigned char>& row) {
+bool readScanline(std::istream& file, uint32_t width, std::vector<unsigned char>& row) {
     row.assign(static_cast<size_t>(width) * 4, 0);
 
     unsigned char header[4];
@@ -259,20 +264,20 @@ float radicalInverse(uint32_t bits) {
     return static_cast<float>(bits) * 2.3283064365386963e-10f;
 }
 
-} // namespace
-
-bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
-                  uint32_t& outWidth, uint32_t& outHeight, std::string& outError) {
-    outPixels.clear();
-    outWidth = 0;
-    outHeight = 0;
-
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
-        outError = "cannot open " + path;
-        return false;
+// An istream over bytes it does not copy, for the reader below.
+class MemoryBuffer : public std::streambuf {
+public:
+    explicit MemoryBuffer(std::string_view bytes) {
+        char* begin = const_cast<char*>(bytes.data());   // only read: a get area is what a streambuf is read from
+        setg(begin, begin, begin + bytes.size());
     }
+};
 
+bool cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
+
+// The Radiance reader, over any stream. `bytes` is the size of what is being read, when it is known.
+bool parseRadiance(std::istream& file, const std::string& path, std::optional<uint64_t> bytes, std::vector<glm::vec3>& outPixels,
+                   uint32_t& outWidth, uint32_t& outHeight, std::string& outError, const std::atomic<bool>* cancel) {
     std::string line;
     if (!std::getline(file, line) || line.rfind("#?", 0) != 0) {
         outError = path + " is not a Radiance file (no #? on the first line)";
@@ -324,8 +329,6 @@ bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
     // an uncompressed scanline is four, so a file claiming more than thirty-two a
     // byte cannot be telling the truth - and is refused without a byte allocated.
     const uint64_t texels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-    std::error_code sizeError;
-    const uint64_t fileBytes = std::filesystem::file_size(path, sizeError);
     if (width > kMaxRadianceSide || height > kMaxRadianceSide || texels > kMaxRadianceTexels) {
         outError = path + " declares " + std::to_string(width) + " x " + std::to_string(height) +
                    " texels, more than the " + std::to_string(kMaxRadianceSide) + " a side (" +
@@ -333,9 +336,9 @@ bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
         outPixels.clear();
         return false;
     }
-    if (!sizeError && texels > fileBytes * 32) {
+    if (bytes && texels > *bytes * 32) {
         outError = path + " declares " + std::to_string(texels) + " texels but is only " +
-                   std::to_string(fileBytes) + " bytes, which cannot hold that many";
+                   std::to_string(*bytes) + " bytes, which cannot hold that many";
         outPixels.clear();
         return false;
     }
@@ -346,6 +349,11 @@ bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
 
     std::vector<unsigned char> row;
     for (uint32_t y = 0; y < outHeight; ++y) {
+        if (cancelled(cancel)) {
+            outError = "cancelled";
+            outPixels.clear();
+            return false;
+        }
         if (!readScanline(file, outWidth, row)) {
             outError = path + " ends part way through scanline " + std::to_string(y);
             outPixels.clear();
@@ -360,6 +368,150 @@ bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
         }
     }
     return true;
+}
+
+// One row of one face of the irradiance map. The one function both the serial and the parallel loop call.
+void irradianceRow(const Cubemap& source, uint32_t face, uint32_t y, Cubemap& out) {
+    const uint32_t faceSize = out.size();
+    for (uint32_t x = 0; x < faceSize; ++x) {
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(faceSize);
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(faceSize);
+        const glm::vec3 normal = Cubemap::FaceToDirection(face, u, v);
+
+        glm::vec3 right(0.0f);
+        glm::vec3 up(0.0f);
+        frameAbout(normal, right, up);
+
+        glm::vec3 total(0.0f);
+        uint32_t samples = 0;
+
+        for (float phi = 0.0f; phi < 2.0f * kPi; phi += kIrradianceStep) {
+            for (float theta = 0.0f; theta < 0.5f * kPi; theta += kIrradianceStep) {
+                const float sinTheta = std::sin(theta);
+                const float cosTheta = std::cos(theta);
+
+                const glm::vec3 tangent(sinTheta * std::cos(phi),
+                                        sinTheta * std::sin(phi), cosTheta);
+                const glm::vec3 direction =
+                    right * tangent.x + up * tangent.y + normal * tangent.z;
+
+                // cos for the projected area, sin for the solid angle of
+                // the ring. Drop either and a constant environment does
+                // not come back as itself, which is what the test looks
+                // for.
+                total += source.Sample(direction) * cosTheta * sinTheta;
+                ++samples;
+            }
+        }
+
+        out.At(face, x, y) =
+            samples > 0 ? total * (kPi / static_cast<float>(samples)) : glm::vec3(0.0f);
+    }
+}
+
+// One row of one face of one level of the prefiltered chain, the same way.
+void prefilterRow(const Cubemap& source, float roughness, uint32_t face, uint32_t y, Cubemap& mip) {
+    const uint32_t size = mip.size();
+    for (uint32_t x = 0; x < size; ++x) {
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(size);
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(size);
+        const glm::vec3 normal = Cubemap::FaceToDirection(face, u, v);
+
+        if (roughness == 0.0f) {
+            // Not an approximation of the loop below - it is what
+            // the loop converges to, exactly. At zero roughness the
+            // GGX lobe is a delta: importanceSampleGgx returns the
+            // normal for every sample, so the reflected direction is
+            // the normal for every sample, and a weighted average of
+            // one value is that value. The loop was spending 128
+            // samples to arrive back where it started.
+            //
+            // This is the level the SKY reads, so it is also the
+            // level whose cost decides how large the chain can be.
+            mip.At(face, x, y) = source.Sample(normal);
+            continue;
+        }
+
+        // The usual approximation: the view direction is the normal,
+        // so the reflection is too. It is what makes a single
+        // prefiltered map serve every viewing angle, and the cost is
+        // that grazing reflections lose their stretch.
+        const glm::vec3 view = normal;
+
+        glm::vec3 total(0.0f);
+        float weight = 0.0f;
+
+        for (uint32_t i = 0; i < kPrefilterSamples; ++i) {
+            const float u1 =
+                static_cast<float>(i) / static_cast<float>(kPrefilterSamples);
+            const float u2 = radicalInverse(i);
+
+            const glm::vec3 half = importanceSampleGgx(u1, u2, normal, roughness);
+            const glm::vec3 light =
+                glm::normalize(half * (2.0f * glm::dot(view, half)) - view);
+
+            const float cosLight = glm::dot(normal, light);
+            if (cosLight <= 0.0f) continue;
+
+            total += source.Sample(light) * cosLight;
+            weight += cosLight;
+        }
+
+        mip.At(face, x, y) =
+            weight > 0.0f ? total / weight : source.Sample(normal);
+    }
+}
+
+// Calls `row(face, y)` for every row of the six faces of a cube `size` a side, serially or in groups on the workers. False when cancelled. The rows
+// write their own texels and read only the source, so the order and the thread a row runs on cannot change what it writes.
+template <typename Row>
+bool forEachRow(uint32_t size, const Rows& rows, const Row& row) {
+    const uint32_t count = size * Cubemap::kFaceCount;
+    if (!rows.parallel) {
+        for (uint32_t i = 0; i < count; ++i) {
+            if (cancelled(rows.cancel)) return false;
+            row(i / size, i % size);
+        }
+        return !cancelled(rows.cancel);
+    }
+    // At most one group fewer than there are workers, so that a frame's own dispatches are not all behind a convolution's.
+    const uint32_t threads = JobSystem::ThreadCount();
+    const uint32_t groups = threads > 2 ? threads - 1 : 1;
+    const uint32_t groupSize = (count + groups - 1) / groups;
+    // Waits for THIS dispatch only: the global JobSystem::Wait, from inside a job, would wait for the job it is in.
+    JobSystem::Dispatch(count, groupSize, [&](JobSystem::JobArgs args) {
+        if (!cancelled(rows.cancel)) row(args.jobIndex / size, args.jobIndex % size);
+    }).Wait();
+    return !cancelled(rows.cancel);
+}
+
+} // namespace
+
+bool LoadRadiance(const std::string& path, std::vector<glm::vec3>& outPixels,
+                  uint32_t& outWidth, uint32_t& outHeight, std::string& outError, const std::atomic<bool>* cancel) {
+    outPixels.clear();
+    outWidth = 0;
+    outHeight = 0;
+
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) {
+        outError = "cannot open " + path;
+        return false;
+    }
+    std::error_code sizeError;
+    const uint64_t fileBytes = std::filesystem::file_size(path, sizeError);
+    return parseRadiance(file, path, sizeError ? std::nullopt : std::optional<uint64_t>(fileBytes), outPixels, outWidth, outHeight, outError, cancel);
+}
+
+bool LoadRadianceBytes(std::string_view bytes, const std::string& name, std::vector<glm::vec3>& outPixels,
+                       uint32_t& outWidth, uint32_t& outHeight, std::string& outError, const std::atomic<bool>* cancel) {
+    outPixels.clear();
+    outWidth = 0;
+    outHeight = 0;
+
+    MemoryBuffer buffer(bytes);
+    std::istream stream(&buffer);
+    return parseRadiance(stream, name, static_cast<uint64_t>(bytes.size()), outPixels, outWidth, outHeight, outError, cancel);
 }
 
 bool FromEquirectangular(const std::vector<glm::vec3>& pixels, uint32_t width, uint32_t height,
@@ -396,62 +548,20 @@ bool FromEquirectangular(const std::vector<glm::vec3>& pixels, uint32_t width, u
     return true;
 }
 
-bool Irradiance(const Cubemap& source, uint32_t faceSize, Cubemap& out) {
+bool Irradiance(const Cubemap& source, uint32_t faceSize, Cubemap& out, const Rows& rows) {
     if (!source.valid() || faceSize == 0) return false;
     if (!out.Create(faceSize)) return false;
 
-    // Coarse on purpose. The output is a handful of texels a side - a diffuse
-    // response has no detail in it - and the integral below is the expensive
+    // Coarse on purpose (kIrradianceStep). The output is a handful of texels a side -
+    // a diffuse response has no detail in it - and the integral is the expensive
     // part of the whole feature.
-    constexpr float kStep = 0.025f;
-
-    for (uint32_t face = 0; face < Cubemap::kFaceCount; ++face) {
-        for (uint32_t y = 0; y < faceSize; ++y) {
-            for (uint32_t x = 0; x < faceSize; ++x) {
-                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(faceSize);
-                const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(faceSize);
-                const glm::vec3 normal = Cubemap::FaceToDirection(face, u, v);
-
-                glm::vec3 right(0.0f);
-                glm::vec3 up(0.0f);
-                frameAbout(normal, right, up);
-
-                glm::vec3 total(0.0f);
-                uint32_t samples = 0;
-
-                for (float phi = 0.0f; phi < 2.0f * kPi; phi += kStep) {
-                    for (float theta = 0.0f; theta < 0.5f * kPi; theta += kStep) {
-                        const float sinTheta = std::sin(theta);
-                        const float cosTheta = std::cos(theta);
-
-                        const glm::vec3 tangent(sinTheta * std::cos(phi),
-                                                sinTheta * std::sin(phi), cosTheta);
-                        const glm::vec3 direction =
-                            right * tangent.x + up * tangent.y + normal * tangent.z;
-
-                        // cos for the projected area, sin for the solid angle of
-                        // the ring. Drop either and a constant environment does
-                        // not come back as itself, which is what the test looks
-                        // for.
-                        total += source.Sample(direction) * cosTheta * sinTheta;
-                        ++samples;
-                    }
-                }
-
-                out.At(face, x, y) =
-                    samples > 0 ? total * (kPi / static_cast<float>(samples)) : glm::vec3(0.0f);
-            }
-        }
-    }
-    return true;
+    return forEachRow(faceSize, rows, [&](uint32_t face, uint32_t y) { irradianceRow(source, face, y, out); });
 }
 
 bool Prefilter(const Cubemap& source, uint32_t baseSize, uint32_t levels,
-               std::vector<Cubemap>& out) {
+               std::vector<Cubemap>& out, const Rows& rows) {
     out.clear();
     if (!source.valid() || baseSize == 0 || levels == 0) return false;
-
-    constexpr uint32_t kSamples = 128;
 
     for (uint32_t level = 0; level < levels; ++level) {
         const uint32_t size = std::max(baseSize >> level, 1u);
@@ -460,59 +570,7 @@ bool Prefilter(const Cubemap& source, uint32_t baseSize, uint32_t levels,
 
         Cubemap mip;
         if (!mip.Create(size)) return false;
-
-        for (uint32_t face = 0; face < Cubemap::kFaceCount; ++face) {
-            for (uint32_t y = 0; y < size; ++y) {
-                for (uint32_t x = 0; x < size; ++x) {
-                    const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(size);
-                    const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(size);
-                    const glm::vec3 normal = Cubemap::FaceToDirection(face, u, v);
-
-                    if (roughness == 0.0f) {
-                        // Not an approximation of the loop below - it is what
-                        // the loop converges to, exactly. At zero roughness the
-                        // GGX lobe is a delta: importanceSampleGgx returns the
-                        // normal for every sample, so the reflected direction is
-                        // the normal for every sample, and a weighted average of
-                        // one value is that value. The loop was spending 128
-                        // samples to arrive back where it started.
-                        //
-                        // This is the level the SKY reads, so it is also the
-                        // level whose cost decides how large the chain can be.
-                        mip.At(face, x, y) = source.Sample(normal);
-                        continue;
-                    }
-
-                    // The usual approximation: the view direction is the normal,
-                    // so the reflection is too. It is what makes a single
-                    // prefiltered map serve every viewing angle, and the cost is
-                    // that grazing reflections lose their stretch.
-                    const glm::vec3 view = normal;
-
-                    glm::vec3 total(0.0f);
-                    float weight = 0.0f;
-
-                    for (uint32_t i = 0; i < kSamples; ++i) {
-                        const float u1 =
-                            static_cast<float>(i) / static_cast<float>(kSamples);
-                        const float u2 = radicalInverse(i);
-
-                        const glm::vec3 half = importanceSampleGgx(u1, u2, normal, roughness);
-                        const glm::vec3 light =
-                            glm::normalize(half * (2.0f * glm::dot(view, half)) - view);
-
-                        const float cosLight = glm::dot(normal, light);
-                        if (cosLight <= 0.0f) continue;
-
-                        total += source.Sample(light) * cosLight;
-                        weight += cosLight;
-                    }
-
-                    mip.At(face, x, y) =
-                        weight > 0.0f ? total / weight : source.Sample(normal);
-                }
-            }
-        }
+        if (!forEachRow(size, rows, [&](uint32_t face, uint32_t y) { prefilterRow(source, roughness, face, y, mip); })) return false;
         out.push_back(std::move(mip));
     }
     return true;
