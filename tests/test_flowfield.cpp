@@ -8,6 +8,7 @@
 #include "NavFixtures.hpp"
 
 #include "core/FlowField.hpp"
+#include "core/FlowFieldCache.hpp"
 #include "core/NavCostMap.hpp"
 #include "core/NavGrid.hpp"
 
@@ -598,6 +599,249 @@ void testACellDirectionBecomesAWorldDirectionOnEitherPlane() {
     }
 }
 
+// --- the cache --------------------------------------------------------------
+
+std::vector<uint32_t> truthOf(const NavCostMap& map, const Goals& goals) { return relaxed(map, goals); }
+
+// False for no field, so a case fails and does not crash.
+bool holds(const std::shared_ptr<const FlowField>& field, const std::vector<uint32_t>& truth) {
+    return field && distancesOf(*field) == truth;
+}
+
+// A seeded map with the goal cells of the cache cases open: a goal drawn onto a wall would make a field of nothing.
+NavCostMap mapOf(uint32_t width, uint32_t height, uint64_t seed) {
+    NavCostMap map = seededMap({seed, width, height, 15, 20, 7, 0});
+    for (const NavCell open : {NavCell{0, 0}, NavCell{23, 17}, NavCell{12, 9}, NavCell{4, 14}, NavCell{2, 2}, NavCell{9, 9}}) {
+        map.SetCost(open.x, open.y, NavCostMap::kNormal);
+    }
+    return map;
+}
+
+// A map that differs from `map` at one open cell far from the origin, so the fields differ.
+NavCostMap walled(const NavCostMap& map) {
+    NavCostMap changed = map;
+    for (uint32_t x = 3; x < changed.Width(); ++x) changed.SetCost(x, changed.Height() / 2, NavCostMap::kBlocked);
+    return changed;
+}
+
+const Goals kWest{NavCell{0, 0}};
+const Goals kEast{NavCell{23, 17}};
+const Goals kMid{NavCell{12, 9}, NavCell{4, 14}};
+
+FlowFieldCache::Config capacityOf(uint32_t capacity) {
+    FlowFieldCache::Config config;
+    config.capacity = capacity;
+    return config;
+}
+
+void testANewRequestIsPendingUntilStepsFinishIt() {
+    const NavCostMap map = mapOf(24, 18, 41);
+    FlowFieldCache cache;
+    FlowFieldCache::Result first = cache.Request(map, kWest, 1);
+    CHECK_MSG(!first.field && !first.current, "nothing until it is built");
+    CHECK_EQ(cache.Size(), 1u);
+    CHECK_EQ(cache.Pending(), 1u);
+    CHECK_EQ(cache.Step(0), 0u);
+    CHECK_EQ(cache.Step(10), 10u);
+    CHECK_MSG(!cache.Request(map, kWest, 2).field && cache.Pending() == 1, "still building");
+    CHECK_MSG(cache.Step(0xFFFFFFFFu) > 100, "the rest");
+    CHECK_EQ(cache.Pending(), 0u);
+    const FlowFieldCache::Result done = cache.Request(map, kWest, 3);
+    CHECK_MSG(done.field && done.current && done.field->Complete(), "complete and of this map");
+    CHECK_MSG(holds(done.field, truthOf(map, kWest)), "and it is the field");
+    CHECK_EQ(cache.Step(100), 0u);
+}
+
+void testAKeyIsTheGoalSetAndTheClass() {
+    const NavCostMap map = mapOf(24, 18, 42);
+    FlowFieldCache cache;
+    cache.Request(map, {NavCell{2, 2}, NavCell{9, 9}}, 1);
+    cache.Request(map, {NavCell{9, 9}, NavCell{2, 2}, NavCell{9, 9}}, 1);
+    CHECK_MSG(cache.Size() == 1, "one set in any order, once each");
+    cache.Request(map, {NavCell{2, 2}}, 1);
+    CHECK_EQ(cache.Size(), 2u);
+    cache.Request(map, {NavCell{2, 2}, NavCell{9, 9}}, 1, 1);
+    CHECK_MSG(cache.Size() == 3, "another agent class is another field");
+    cache.Request(map, {}, 1);
+    CHECK_EQ(cache.Size(), 4u);
+    cache.Step(0xFFFFFFFFu);
+    const FlowFieldCache::Result none = cache.Request(map, {}, 2);
+    CHECK_MSG(none.field && none.field->DistanceAt(5, 5) == NavCostMap::kUnreachable, "no goals is a field with nothing");
+}
+
+void testAStaleFieldIsReadWhileItsReplacementIsBuilt() {
+    const NavCostMap map = mapOf(24, 18, 43);
+    const NavCostMap changed = walled(map);
+    CHECK_MSG(truthOf(map, kWest) != truthOf(changed, kWest), "the change matters to this field");
+    FlowFieldCache cache;
+    cache.Request(map, kWest, 1);
+    cache.Step(0xFFFFFFFFu);
+    const auto old = cache.Request(map, kWest, 2).field;
+    const FlowFieldCache::Result stale = cache.Request(changed, kWest, 3);
+    CHECK_MSG(stale.field == old && !stale.current, "the old one, marked stale");
+    CHECK_EQ(cache.Pending(), 1u);
+    CHECK_MSG(cache.Find(changed, kWest).field == old && !cache.Find(changed, kWest).current, "Find says the same");
+    cache.Step(0xFFFFFFFFu);
+    const FlowFieldCache::Result fresh = cache.Request(changed, kWest, 4);
+    CHECK_MSG(fresh.current && fresh.field != old, "a new one");
+    CHECK_MSG(holds(fresh.field, truthOf(changed, kWest)), "of the new costs");
+    CHECK_MSG(holds(old, truthOf(map, kWest)), "and the old one still reads what it read");
+}
+
+void testAStartedBuildFinishesOnTheCostsItBeganWith() {
+    const NavCostMap map = mapOf(24, 18, 44);
+    const NavCostMap changed = walled(map);
+    FlowFieldCache cache;
+    cache.Request(map, kWest, 1);
+    CHECK_EQ(cache.Step(3), 3u);
+    cache.Request(changed, kWest, 2);   // the map moves under it
+    CHECK_EQ(cache.Pending(), 1u);
+    cache.Step(0xFFFFFFFFu);
+    const FlowFieldCache::Result first = cache.Request(changed, kWest, 3);
+    CHECK_MSG(!first.current && holds(first.field, truthOf(map, kWest)), "finished on the old costs");
+    CHECK_MSG(cache.Pending() == 1, "and the next one is queued");
+    cache.Step(0xFFFFFFFFu);
+    CHECK(holds(cache.Request(changed, kWest, 4).field, truthOf(changed, kWest)));
+
+    // A map that changes every tick, with a budget that takes several ticks a field, still delivers fields.
+    FlowFieldCache busy;
+    NavCostMap moving = mapOf(24, 18, 45);
+    int delivered = 0;
+    for (uint64_t tick = 1; tick <= 200; ++tick) {
+        moving.SetCost(tick % 2 == 0 ? 5 : 6, 5, static_cast<uint16_t>(1 + tick % 3));
+        delivered += busy.Request(moving, kWest, tick).field ? 1 : 0;
+        busy.Step(40);
+    }
+    CHECK_MSG(delivered > 100, std::to_string(delivered));
+}
+
+void testAnUnstartedBuildTakesTheNewestCosts() {
+    const NavCostMap map = mapOf(24, 18, 46);
+    const NavCostMap changed = walled(map);
+    FlowFieldCache cache;
+    cache.Request(map, kWest, 1);
+    cache.Request(changed, kWest, 2);   // before any Step
+    cache.Step(0xFFFFFFFFu);
+    const FlowFieldCache::Result done = cache.Request(changed, kWest, 3);
+    CHECK_MSG(done.current && holds(done.field, truthOf(changed, kWest)), "built of the newest costs");
+}
+
+void testAMapChangedBackCancelsTheRebuild() {
+    const NavCostMap map = mapOf(24, 18, 47);
+    const NavCostMap changed = walled(map);
+    FlowFieldCache cache;
+    cache.Request(map, kWest, 1);
+    cache.Step(0xFFFFFFFFu);
+    cache.Request(changed, kWest, 2);
+    cache.Step(5);
+    CHECK_EQ(cache.Pending(), 1u);
+    const FlowFieldCache::Result back = cache.Request(map, kWest, 3);
+    CHECK_MSG(back.current && cache.Pending() == 0, "nothing to rebuild");
+}
+
+void testAMapOfAnotherSizeDropsTheFields() {
+    FlowFieldCache cache;
+    const NavCostMap small = mapOf(24, 18, 48);
+    cache.Request(small, kWest, 1);
+    cache.Step(0xFFFFFFFFu);
+    const NavCostMap big = mapOf(30, 20, 48);
+    const FlowFieldCache::Result after = cache.Request(big, kWest, 2);
+    CHECK_MSG(!after.field, "a field of another size is no use");
+    cache.Step(0xFFFFFFFFu);
+    const FlowFieldCache::Result fresh = cache.Request(big, kWest, 3);
+    CHECK_MSG(fresh.field && fresh.field->Width() == 30, "built again");
+}
+
+void testBuildOrderIsTheTickThenTheKey() {
+    const NavCostMap map = mapOf(24, 18, 49);
+    FlowFieldCache forwards;
+    forwards.Request(map, kWest, 1);
+    forwards.Request(map, kMid, 1);
+    FlowFieldCache backwards;
+    backwards.Request(map, kMid, 1);
+    backwards.Request(map, kWest, 1);
+    for (int tick = 0; tick < 4; ++tick) {
+        forwards.Step(150);
+        backwards.Step(150);
+        CHECK_MSG(forwards.Hash() == backwards.Hash(), "the order of requests in a tick does not matter");
+    }
+    CHECK_MSG(forwards.Hash() != 0 && forwards.Pending() > 0, "still building after four");
+
+    // An older request is built first: kWest sorts before kEast by key, and kEast was asked for a tick earlier.
+    FlowFieldCache older;
+    older.Request(map, kEast, 1);
+    older.Request(map, kWest, 2);
+    older.Step(50);
+    older.Step(0xFFFFFFFFu - 1);
+    CHECK_EQ(older.Pending(), 0u);
+    FlowFieldCache first;
+    first.Request(map, kEast, 1);
+    first.Request(map, kWest, 2);
+    const uint32_t eastCells = solved(map, kEast).Reached();
+    first.Step(eastCells);
+    CHECK_MSG(first.Find(map, kEast).field && !first.Find(map, kWest).field, "the older one finished first");
+}
+
+void testEvictionDropsTheLeastRecentlyAskedFor() {
+    const NavCostMap map = mapOf(24, 18, 50);
+    FlowFieldCache cache(capacityOf(2));
+    cache.Request(map, kWest, 1);
+    cache.Request(map, kEast, 2);
+    cache.Step(0xFFFFFFFFu);
+    cache.Request(map, kWest, 3);      // kWest is now the more recent
+    cache.Request(map, kMid, 4);
+    CHECK_MSG(cache.Size() == 3, "nothing is dropped until Step");
+    cache.Step(1);
+    CHECK_EQ(cache.Size(), 2u);
+    CHECK_MSG(cache.Find(map, kWest).field && !cache.Find(map, kEast).field, "kEast went, the least recently asked for");
+
+    // Everything asked for in the latest tick stays, however far over the cap.
+    FlowFieldCache greedy(capacityOf(1));
+    greedy.Request(map, kWest, 7);
+    greedy.Request(map, kEast, 7);
+    greedy.Request(map, kMid, 7);
+    greedy.Step(0xFFFFFFFFu);
+    CHECK_EQ(greedy.Size(), 3u);
+    greedy.Request(map, kMid, 8);
+    greedy.Step(1);
+    CHECK_EQ(greedy.Size(), 1u);
+    CHECK(greedy.Find(map, kMid).field != nullptr);
+
+    // Ties go to the smaller key: (0,0) sorts before (23,17) and both were asked for at tick 1.
+    FlowFieldCache tied(capacityOf(1));
+    tied.Request(map, kEast, 1);
+    tied.Request(map, kWest, 1);
+    tied.Step(0xFFFFFFFFu);
+    tied.Request(map, kMid, 2);
+    tied.Step(1);
+    CHECK_EQ(tied.Size(), 1u);
+    CHECK_MSG(tied.Find(map, kMid).field == nullptr && tied.Find(map, kEast).field == nullptr &&
+                  tied.Find(map, kWest).field == nullptr,
+              "both of tick 1 went, the one of tick 2 is building");
+}
+
+void testTheHashSeesProgressAndOnlyProgress() {
+    const NavCostMap map = mapOf(24, 18, 51);
+    const auto run = [&](uint32_t budget) {
+        FlowFieldCache cache;
+        cache.Request(map, kWest, 1);
+        cache.Step(budget);
+        return cache;
+    };
+    CHECK_MSG(run(40).Hash() == run(40).Hash(), "equal histories, equal hashes");
+    CHECK_MSG(run(40).Hash() != run(41).Hash(), "control: one cell further is another state");
+    FlowFieldCache cache = run(40);
+    const uint64_t before = cache.Hash();
+    cache.Find(map, kWest);
+    cache.Find(map, kEast);
+    CHECK_MSG(cache.Hash() == before, "Find changes nothing");
+    cache.Request(map, kWest, 2);
+    CHECK_MSG(cache.Hash() != before, "a request is remembered: eviction reads it");
+    cache.Clear();
+    CHECK_EQ(cache.Size(), 0u);
+    CHECK_EQ(cache.Hash(), FlowFieldCache().Hash());
+}
+
 void runTests() {
     testAFreshMapIsOpenGroundAndOutsideIsWall();
     testAResizeThatCannotBeHeldKeepsTheMap();
@@ -616,6 +860,16 @@ void runTests() {
     testTheDirectionIsNothingWhereFlowIsNothing();
     testTheDirectionNeverLeadsAwayOrIntoAWall();
     testACellDirectionBecomesAWorldDirectionOnEitherPlane();
+    testANewRequestIsPendingUntilStepsFinishIt();
+    testAKeyIsTheGoalSetAndTheClass();
+    testAStaleFieldIsReadWhileItsReplacementIsBuilt();
+    testAStartedBuildFinishesOnTheCostsItBeganWith();
+    testAnUnstartedBuildTakesTheNewestCosts();
+    testAMapChangedBackCancelsTheRebuild();
+    testAMapOfAnotherSizeDropsTheFields();
+    testBuildOrderIsTheTickThenTheKey();
+    testEvictionDropsTheLeastRecentlyAskedFor();
+    testTheHashSeesProgressAndOnlyProgress();
 }
 
 } // namespace
