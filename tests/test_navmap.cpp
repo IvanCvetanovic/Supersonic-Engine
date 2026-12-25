@@ -921,6 +921,121 @@ void testEnoughSamplesAreTakenNotToStepOverTheGround() {
     CHECK_MSG(stampFresh(trench, bounds, 4, 1, huge) == 1, "capped at sixteen, which is still enough here");
 }
 
+// The lattice a cell is read in is anchored at the nav grid and the terrain's samples at the terrain: with an offset between the
+// two, no lattice point may fall on a sample. The samples are not stepped over for that.
+void testASampleBetweenTheLatticePointsIsNotSteppedOver() {
+    const Heightfield pit = makeField(9, 9, [](uint32_t x, uint32_t z) { return x == 4 && z == 4 ? -10.0f : 0.0f; });
+    const auto at = [&](float origin, const NavTerrainOptions& options, NavGrid* out = nullptr) {
+        NavBounds bounds;
+        bounds.origin = glm::vec3(origin, 0.0f, origin);
+        return stampFresh(pit, bounds, 8, 8, options, glm::mat4(1.0f), out);
+    };
+    CHECK_MSG(at(-4.5f, waterAt(-6000)) == 4, "lined up, the four cells that meet at the pit");
+    // The pit is at local (-0.5, -0.5), in the middle of a cell half a unit off.
+    NavGrid middle;
+    CHECK_MSG(at(-4.0f, waterAt(-6000), &middle) == 1 && middle.Blocked(3, 3), "the one cell that holds it:" + picture(middle.CostMap()));
+    // A quarter off: below -6 m reaches 0.4 around the pit, into the cell and two of its neighbours, not the diagonal one.
+    NavGrid quarter;
+    CHECK_MSG(at(-4.25f, waterAt(-6000), &quarter) == 3 && quarter.Blocked(3, 3) && quarter.Blocked(4, 3) && quarter.Blocked(3, 4),
+              "the cells with ground under the water:" + picture(quarter.CostMap()));
+    CHECK_MSG(at(-4.5f, slopeLimit(8000)) == 4, "the walls rise ten in one");
+    CHECK_MSG(at(-4.0f, slopeLimit(8000)) == 7, "every cell that holds some of a wall");
+    NavTerrainOptions coarse = waterAt(-6000);
+    coarse.samplesPerCell = 1;
+    CHECK_MSG(at(-4.0f, coarse) == 0, "a caller who asks for one square a cell gets it: the control");
+}
+
+// The oracle: what the solver collides under a cell that is wholly on the terrain, read point by point through HeightAt and
+// TriangleAt, on any offset between the two grids, any cell size and the four quarter turns.
+void testACellOnTheTerrainIsJudgedByWhatTheSolverCollides() {
+    struct Turn {
+        glm::vec3 x, z;   // where the local x and z axes point
+    };
+    const Turn turns[] = { { { 1, 0, 0 }, { 0, 0, 1 } }, { { 0, 0, -1 }, { 1, 0, 0 } }, { { -1, 0, 0 }, { 0, 0, -1 } },
+                           { { 0, 0, 1 }, { -1, 0, 0 } } };
+    constexpr float kLimit = 1.5f;     // gradients of heights 0, -1 and -2 are 0, 1, 1.41, 2, 2.24 and 2.83
+    constexpr float kWater = -1.1f;    // and no point at a quarter of a unit is within 0.1 of it
+    uint32_t compared = 0;
+    uint32_t wrong = 0;
+    uint32_t stopped = 0;
+    uint32_t missed = 0;       // points the oracle asked about and found no terrain under
+    std::string first;
+    SplitMix64 rng{ 77 };
+    for (int run = 0; run < 96; ++run) {
+        const Heightfield field = makeField(11, 9, [&rng](uint32_t, uint32_t) {
+            const uint32_t draw = static_cast<uint32_t>(rng.below(12));
+            return draw == 0 ? -2.0f : draw == 1 ? -1.0f : 0.0f;
+        });
+        const Turn& turn = turns[run % 4];
+        const float cellSize = run % 3 == 0 ? 1.0f : run % 3 == 1 ? 1.5f : 2.5f;
+        const bool slopes = run % 2 == 0;
+        glm::mat4 world(1.0f);
+        world[0] = glm::vec4(turn.x, 0.0f);
+        world[2] = glm::vec4(turn.z, 0.0f);
+        NavBounds bounds;
+        bounds.cellSize = cellSize;
+        bounds.origin = glm::vec3(-8.0f + 0.25f * static_cast<float>(rng.below(8)), 0.0f,
+                                  -8.0f + 0.25f * static_cast<float>(rng.below(8)));
+        NavGrid grid = openGrid(12, 12);
+        NavSystem::StampHeightfield(bounds, field, world, grid, slopes ? slopeLimit(1500) : waterAt(-1100));
+
+        const auto local = [&](float wx, float wz) {
+            const glm::vec3 p(wx, 0.0f, wz);
+            return glm::vec2(glm::dot(p, turn.x), glm::dot(p, turn.z));
+        };
+        for (uint32_t y = 0; y < 12; ++y) {
+            for (uint32_t x = 0; x < 12; ++x) {
+                const float x0 = bounds.origin.x + static_cast<float>(x) * cellSize;
+                const float z0 = bounds.origin.z + static_cast<float>(y) * cellSize;
+                const glm::vec2 a = local(x0, z0);
+                const glm::vec2 b = local(x0 + cellSize, z0 + cellSize);
+                if (std::min(a.x, b.x) < -5.5f || std::max(a.x, b.x) > 4.5f || std::min(a.y, b.y) < -4.5f ||
+                    std::max(a.y, b.y) > 3.5f) {
+                    continue;   // not wholly on the terrain
+                }
+                bool wanted = false;
+                if (slopes) {
+                    // Inside every piece of the cell: sixteenths of a unit, off every terrain edge.
+                    for (float dz = 0.023f; dz < cellSize; dz += 0.0625f) {
+                        for (float dx = 0.037f; dx < cellSize; dx += 0.0625f) {
+                            const glm::vec2 p = local(x0 + dx, z0 + dz);
+                            glm::vec3 corners[3];
+                            glm::vec3 normal(0.0f, 1.0f, 0.0f);
+                            missed += !field.TriangleAt(p.x, p.y, corners, normal);
+                            wanted = wanted || std::hypot(normal.x, normal.z) / normal.y > kLimit;
+                        }
+                    }
+                } else {
+                    // The lowest point of the cell is a terrain vertex or a crossing with its edge, all on quarters.
+                    const int quarters = static_cast<int>(cellSize * 4.0f + 0.5f);
+                    for (int j = 0; j <= quarters; ++j) {
+                        for (int i = 0; i <= quarters; ++i) {
+                            const glm::vec2 p = local(x0 + std::clamp(0.25f * static_cast<float>(i), 0.001f, cellSize - 0.001f),
+                                                      z0 + std::clamp(0.25f * static_cast<float>(j), 0.001f, cellSize - 0.001f));
+                            float height = 0.0f;
+                            missed += !field.HeightAt(p.x, p.y, height);
+                            wanted = wanted || height < kWater;
+                        }
+                    }
+                }
+                ++compared;
+                stopped += wanted;
+                if (grid.Blocked(x, y) != wanted) {
+                    if (wrong == 0) {
+                        first = "run " + std::to_string(run) + " cell " + std::to_string(x) + ", " + std::to_string(y) +
+                                (wanted ? " is open" : " is blocked") + picture(grid.CostMap());
+                    }
+                    ++wrong;
+                }
+            }
+        }
+    }
+    CHECK_EQ(missed, 0u);
+    CHECK_MSG(compared > 2000 && stopped > 200 && stopped + 200 < compared,
+              "a mix of both: " + std::to_string(stopped) + " of " + std::to_string(compared));
+    CHECK_MSG(wrong == 0, std::to_string(wrong) + " of " + std::to_string(compared) + " differ, first " + first);
+}
+
 // The normals of the terrain's own triangles, as the solver gives them, at each nav cell of an aligned grid.
 struct ByNormals {
     uint32_t blocked{0};
@@ -1100,6 +1215,8 @@ void runTests() {
     testATiltedTerrainIsRefused();
     testCellsOffTheTerrainAreLeftAlone();
     testEnoughSamplesAreTakenNotToStepOverTheGround();
+    testASampleBetweenTheLatticePointsIsNotSteppedOver();
+    testACellOnTheTerrainIsJudgedByWhatTheSolverCollides();
     testTheSlopeTestAgreesWithTheTerrainsNormals();
     testTheRegistryStampsWhatTheSolverWouldCollide();
     testThePinnedClassMaps();

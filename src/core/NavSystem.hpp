@@ -69,8 +69,9 @@ struct NavTerrainOptions {
     uint32_t slopeLimitThousandths{kNoSlopeLimit};
     // Ground BELOW this world height, in whole millimetres, cannot be walked. A point exactly at it can.
     int32_t waterLevelMm{kNoWater};
-    // How many squares a nav cell's side is read in. 0 takes enough that no terrain sample is stepped over
-    // (ceil(cellSize / terrain spacing)); either way at most 16.
+    // How a cell is read. 0: a cell wholly on the terrain is judged by the terrain's own triangles, so that no sample is stepped
+    // over, and a cell only partly on it in ceil(cellSize / terrain spacing) squares a side. A number: every cell in that many
+    // squares a side, which can step over a sample between their corners. Either way at most 16 squares a side.
     uint32_t samplesPerCell{0};
     // Terrains on a layer sharing no bit with this are skipped by StampHeightfields; all ones is no filter.
     uint32_t layerMask{0xFFFFFFFFu};
@@ -144,10 +145,13 @@ public:
     // columns, its LARGEST column length as the one scale), and it must be upright: a tilted or mirrored terrain stamps nothing
     // and says so in the log. It only ever blocks, and returns how many cells it blocked (a cell already a wall is not counted).
     //
-    // Each nav cell is read in k x k squares (samplesPerCell), the heights read once at their corners and quantised to whole
-    // millimetres, and a square is cut in two triangles as the terrain mesh cuts its cells; only triangles wholly on the terrain
-    // are judged, so a cell off the terrain, or touching it only at an edge, is left as it is. Where the nav grid lines up with
-    // an unrotated terrain the triangles judged are the ones the solver collides. Integers from there on.
+    // Heights are quantised to whole millimetres and slopes compared in integers. With samplesPerCell 0, a cell wholly on the
+    // terrain is judged by the triangles the solver collides that share some of it (more than an edge or a point), whatever the
+    // offset, cell size or turn of the grid against the terrain: one too steep stops it, and so does one with ground below the
+    // water inside the cell. A cell only partly on the terrain, and every cell when samplesPerCell is a number, is read in k x k
+    // squares instead, the heights read once at their corners, each square cut in two as the terrain mesh cuts its cells; only
+    // triangles wholly on the terrain are judged, so a cell off the terrain, or touching it only at an edge, is left as it is,
+    // and a sample between the corners of such a cell can be stepped over.
     //
     // An XY grid stamps nothing: a terrain is a ground plane.
     static uint32_t StampHeightfield(const NavBounds& bounds, const Heightfield& field, const glm::mat4& world, NavGrid& grid,
