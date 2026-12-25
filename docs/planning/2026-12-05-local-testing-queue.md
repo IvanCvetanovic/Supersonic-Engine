@@ -1286,6 +1286,10 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP10: turn the fly camera off on an aimed camera? | As built: no; the authored flag is left alone and the inspector warns. Other way: `Attach` switches `flyControlsEnabled` off. | HP10 card |
 | HP10: the look between ticks at high frame rates | As built: nothing new; `InterpolatedCameraComponent` when a game wants it (one tick of latency). Other way: a view prediction from the pending mouse movement each frame. | HP10 card, BK.HP10.04 |
 | HP10: the defaults | As built: 0.12 degrees a pixel, 180 degrees a second on a stick, pitch 89 degrees; recoil recovery 12, reset 15 ticks; shake 0.05 rad at 18, decay 1.5; bob 0.05 by 0.03 over 1.6 units. Rotation only (no roll, no positional shake). Other way: other numbers, before a game saves a scene that leaves them out. | HP10 card, BK.HP10.03 |
+| HP11: is a mesh collider one-sided by default? | As built: yes, as terrain and as other engines' mesh colliders; `doubleSided` changes it. A ray hits either face. Other way: two-sided by default. | HP11 card |
+| HP11: may a mesh move? | As built: static only; a Rigid Body moves the entity but the mesh gives nothing a velocity. Other way: kinematic meshes that carry and push, a follow-up. | HP11 card |
+| HP11: the budgets | As built: 262,144 triangles per mesh, refused above; no per-scene ceiling, only counts; weld tolerance 1e-5 local units; up to 4 contact points a pair. Other way: a per-scene ceiling, or a per-component weld tolerance. | HP11 card, BK.HP11.04 |
+| HP11: does a trigger mesh report a body wholly inside it? | As built: no, a mesh is a surface and has no inside. Other way: a closed mesh as a volume, which needs an inside test and a closedness check. | HP11 card |
 
 ## 6. What the cloud already ran
 
@@ -3637,3 +3641,14 @@ Card: [HP10.md](2026-11-27-plan/cards/HP10.md). No sample game calls the aim yet
 | [ ] | one laptop | person | BK.HP10.02: the editor: on a camera add Player Aim, Recoil and Camera Feel from Add Component; turn Fly Controls on and off; save, reopen, undo | The view does not jump when Player Aim is added; the section warns while Fly Controls are on; the three sections keep their values through save and reopen |
 | [ ] | one laptop with a gamepad | person | BK.HP10.03: a game layer that calls `PlayerAimSystem::Update`, `Kick` on fire and `CameraFeelSystem` (as `test_playeraim`'s shooter): look with the mouse and a stick, fire, walk | Mouse and stick turn the expected way (up is up, `invertPitch` flips it); the recoil rises and settles; the shake, the field of view kick and the bob read well at the defaults, or give the numbers that do |
 | [ ] | one laptop at 120 Hz or more | person | BK.HP10.04: the same at a 60 Hz tick, the camera with and without an `InterpolatedCameraComponent` | Without it the look steps at 60 Hz, with it one tick of latency: say which is acceptable (owner decision in Section 5) |
+
+#### HP11, the triangle-mesh collider (branch `cloud/bk-shoot2`)
+
+Card: [HP11.md](2026-11-27-plan/cards/HP11.md). `tests/smoke/meshcollider.scene` is a floor, four steps and walls as one mesh, with a ball, two boxes and a capsule on it.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP11.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_meshcollider`, `test_queries`, `test_shapecast`, `test_raycast`, `test_character`, `test_projectiles`, `test_debugdraw`, `test_collideredit` | No warning, 0 failures; `test_meshcollider` 16811 checks. A tree or a contact that differs from GCC's is a finding about floating point, never a value to move |
+| [ ] | PC and a laptop | agent | BK.HP11.02: from the repository root, `SupersonicHeadless --scene tests/smoke/meshcollider.scene --frames 240 --record mesh.replay` on one, `--replay mesh.replay` on the other | `Replay reproduced 240 of 240`. The cloud's result line (GCC 13.3, x64) ends `hash=a63e134df13761f0`: record the machines' own and say whether they equal it |
+| [ ] | one laptop | person | BK.HP11.03: the editor on `tests/smoke/meshcollider.scene`: View > Debug Draw > Colliders, then "Mesh collider tree leaves"; Play; add a Mesh Collider to another entity from Add Component, drop a model on it | The level's triangles are outlined once each and the leaf boxes hold them; the ball rolls down the steps and nothing sinks or jitters; the section reads well and says what a Rigid Body does |
+| [ ] | one laptop | person | BK.HP11.04: a real level of a game (a room with stairs, a slope with a curb) as a mesh collider, walked with `PlatformerDemo`'s character or a game's own controller, and a few boxes dropped in corners | No catch on a seam, stairs are climbed within the step height, a box rests in a corner without creeping; say the triangle count and whether the step time is acceptable |
