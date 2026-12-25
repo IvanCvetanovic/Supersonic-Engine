@@ -5,8 +5,12 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Formations.hpp"
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -22,6 +26,38 @@ namespace {
 
 const float kNan = std::numeric_limits<float>::quiet_NaN();
 const float kInf = std::numeric_limits<float>::infinity();
+constexpr float kTick = 1.0f / 60.0f;
+constexpr float kQuarterTurn = 1.57079632679f;
+
+// A unit with an agent, at (x, z), turned by `yaw`; its id is the next one.
+entt::entity makeUnit(entt::registry& registry, float x, float z, float yaw = 0.0f, bool assign = true) {
+    EntityIds::Attach(registry);
+    const entt::entity e = registry.create();
+    TransformComponent& transform = registry.emplace<TransformComponent>(e);
+    transform.position = glm::vec3(x, 0.0f, z);
+    transform.rotation = glm::vec3(0.0f, yaw, 0.0f);
+    registry.emplace<NavAgentComponent>(e);
+    if (assign) EntityIds::Assign(registry, e);
+    return e;
+}
+
+EntityIds::Id idOf(const entt::registry& registry, entt::entity e) { return EntityIds::Of(registry, e); }
+
+// A deterministic jitter in [-1, 1).
+float jitter(uint32_t& seed) {
+    seed = seed * 1103515245u + 12345u;
+    return static_cast<float>((seed >> 16) % 2001u) / 1000.0f - 1.0f;
+}
+
+// The slot each unit holds, by entity; -1 when it is in no group.
+int slotOf(const FormationStore& store, const entt::registry& registry, uint32_t group, entt::entity e) {
+    const Formation* formation = store.Find(group);
+    if (formation == nullptr) return -1;
+    for (const FormationMember& member : formation->members) {
+        if (member.unit == idOf(registry, e)) return static_cast<int>(member.slot);
+    }
+    return -1;
+}
 
 std::string text(const glm::vec2& v) { return "(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ")"; }
 
@@ -150,6 +186,254 @@ void testRightIsAViewersRight() {
     CHECK_MSG(glm::length(turned - glm::vec2(0.0f, 1.0f)) < 1e-5f, text(turned));
 }
 
+// ---- groups and who is in them -----------------------------------------------------------------------------------------------------------
+
+void testFormingAGroup() {
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 4; ++i) units.push_back(makeUnit(registry, static_cast<float>(i), 0.0f, 0.0f, false));
+    const entt::entity bare = registry.create();
+    registry.emplace<TransformComponent>(bare);
+    std::vector<entt::entity> list = {units[2], bare, units[0], units[3], units[1], units[0]};   // out of order, a stranger and a repeat
+
+    FormationStore store;
+    const uint32_t group = store.Form(registry, list, shaped(FormationShape::Line, 2.0f));
+    CHECK(group == 1);
+    const Formation* formation = store.Find(group);
+    CHECK(formation != nullptr);
+    if (formation == nullptr) return;
+    CHECK_MSG(formation->members.size() == 4, std::to_string(formation->members.size()));
+    for (size_t i = 0; i < formation->members.size(); ++i) {
+        CHECK(formation->members[i].unit != EntityIds::kNone);
+        CHECK(i == 0 || formation->members[i - 1].unit < formation->members[i].unit);
+    }
+    for (const entt::entity unit : units) CHECK(store.GroupOf(idOf(registry, unit)) == group);
+    CHECK(store.GroupOf(idOf(registry, bare)) == 0);
+    CHECK(store.Size() == 1);
+
+    // A unit is in one group: two of them go to a new one, and an empty group is forgotten.
+    const std::vector<entt::entity> two = {units[0], units[1]};
+    const uint32_t second = store.Form(registry, two, shaped(FormationShape::Column, 2.0f));
+    CHECK(second == 2);
+    CHECK(store.Find(group)->members.size() == 2);
+    CHECK(store.GroupOf(idOf(registry, units[0])) == second);
+    CHECK(store.Form(registry, std::vector<entt::entity>{units[2], units[3]}, shaped(FormationShape::Line, 2.0f)) == 3);
+    CHECK(store.Find(group) == nullptr);
+    CHECK_MSG((store.Groups() == std::vector<uint32_t>{2, 3}), std::to_string(store.Groups().size()));
+
+    // Ids are never given again.
+    CHECK(store.Disband(3));
+    CHECK(!store.Disband(3));
+    CHECK(store.Form(registry, std::vector<entt::entity>{units[2]}, shaped(FormationShape::Line, 2.0f)) == 4);
+    store.Clear();
+    CHECK(store.Size() == 0 && store.GroupOf(idOf(registry, units[0])) == 0);
+    CHECK(store.Form(registry, two, shaped(FormationShape::Line, 2.0f)) == 5);
+}
+
+void testWhatCannotBeFormed() {
+    entt::registry registry;
+    const entt::entity one = makeUnit(registry, 0.0f, 0.0f);
+    const entt::entity two = makeUnit(registry, 1.0f, 0.0f);
+    FormationStore store;
+    const uint32_t group = store.Form(registry, std::vector<entt::entity>{one, two}, shaped(FormationShape::Line, 2.0f));
+    CHECK(group != 0);
+    const entt::entity stranger = registry.create();
+    CHECK(store.Form(registry, std::vector<entt::entity>{}, shaped(FormationShape::Line, 2.0f)) == 0);
+    CHECK(store.Form(registry, std::vector<entt::entity>{stranger}, shaped(FormationShape::Line, 2.0f)) == 0);
+    CHECK(store.Form(registry, std::vector<entt::entity>{one}, shaped(FormationShape::Line, -1.0f)) == 0);
+    CHECK(store.GroupOf(idOf(registry, one)) == group);   // a refusal moved nobody
+    entt::registry crowded;
+    std::vector<entt::entity> many;
+    for (size_t i = 0; i <= FormationStore::kMaxMembers; ++i) many.push_back(makeUnit(crowded, static_cast<float>(i), 0.0f));
+    FormationStore big;
+    CHECK(big.Form(crowded, many, shaped(FormationShape::Box, 1.0f)) == 0);
+    many.pop_back();
+    CHECK(big.Form(crowded, many, shaped(FormationShape::Box, 1.0f)) == 1);
+}
+
+void testWhereTheLeaderStands() {
+    entt::registry registry;
+    const entt::entity first = makeUnit(registry, 2.0f, 6.0f, kQuarterTurn);
+    const entt::entity second = makeUnit(registry, 4.0f, 2.0f, 0.0f);
+    FormationStore store;
+    const uint32_t group = store.Form(registry, std::vector<entt::entity>{second, first}, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    const Formation* formation = store.Find(group);
+    CHECK_MSG(glm::length(formation->leader - glm::vec2(3.0f, 4.0f)) < 1e-5f, text(formation->leader));
+    CHECK_MSG(glm::length(formation->heading - glm::vec2(1.0f, 0.0f)) < 1e-5f, text(formation->heading));   // the lower id's way
+    CHECK(formation->status == FormationStatus::Holding);
+}
+
+void testAGroupLosesWhoIsGone() {
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 4; ++i) units.push_back(makeUnit(registry, static_cast<float>(2 * i), 0.0f));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    const EntityIds::Id dead = idOf(registry, units[0]);
+    registry.destroy(units[0]);
+    Activation::SetActive(registry, units[1], false);
+    registry.remove<NavAgentComponent>(units[2]);
+    store.Update(registry, world, kTick);
+    CHECK_MSG(store.Find(group)->members.size() == 1, std::to_string(store.Find(group)->members.size()));
+    CHECK(store.GroupOf(dead) == 0 && store.GroupOf(idOf(registry, units[1])) == 0 && store.GroupOf(idOf(registry, units[3])) == group);
+    CHECK(store.Find(group)->members[0].slot == 0);
+    CHECK(store.Release(idOf(registry, units[3])));
+    CHECK(!store.Release(idOf(registry, units[3])));
+    CHECK(store.Find(group) == nullptr);
+}
+
+// ---- who takes which slot ------------------------------------------------------------------------------------------------------------------
+
+void testASmallGroupTakesTheNearest() {
+    entt::registry registry;
+    // Facing +Z, a line's first slot is on the leader's +X side (a viewer's left of +Z is +X).
+    const entt::entity a = makeUnit(registry, -2.0f, 0.0f);
+    const entt::entity b = makeUnit(registry, 2.0f, 0.0f);
+    const entt::entity c = makeUnit(registry, 0.0f, 0.0f);
+    FormationStore store;
+    const uint32_t group = store.Form(registry, std::vector<entt::entity>{a, b, c}, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    CHECK_MSG(slotOf(store, registry, group, a) == 2 && slotOf(store, registry, group, b) == 0 && slotOf(store, registry, group, c) == 1,
+              std::to_string(slotOf(store, registry, group, a)) + " " + std::to_string(slotOf(store, registry, group, b)) + " " +
+                  std::to_string(slotOf(store, registry, group, c)));
+}
+
+void testATieGoesToTheLowerId() {
+    entt::registry registry;
+    // The later entity gets the earlier id, so that handle order and id order differ.
+    const entt::entity late = makeUnit(registry, 0.0f, 1.0f, 0.0f, false);
+    const entt::entity early = makeUnit(registry, 0.0f, -1.0f, 0.0f, false);
+    EntityIds::Assign(registry, early);
+    EntityIds::Assign(registry, late);
+    FormationStore store;
+    const uint32_t group = store.Form(registry, std::vector<entt::entity>{late, early}, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    CHECK_MSG(slotOf(store, registry, group, early) == 0 && slotOf(store, registry, group, late) == 1,
+              std::to_string(slotOf(store, registry, group, early)) + " " + std::to_string(slotOf(store, registry, group, late)));
+}
+
+// Where a member stands relative to its leader, (right, forward), by the formation's own heading.
+glm::vec2 local(const Formation& formation, const entt::registry& registry, entt::entity e) {
+    const glm::vec3 at = registry.get<TransformComponent>(e).position;
+    const glm::vec2 from = glm::vec2(at.x, at.z) - formation.leader;
+    const glm::vec2 right(-formation.heading.y, formation.heading.x);
+    return {glm::dot(from, right), glm::dot(from, formation.heading)};
+}
+
+// The oracle of the large groups: no pair of units whose slots are in another order than they stand in, rank before file. Returns the pairs that cross.
+int crossings(const FormationStore& store, const entt::registry& registry, uint32_t group, const std::vector<entt::entity>& units) {
+    const Formation& formation = *store.Find(group);
+    const std::vector<FormationSlot> slots = FormationSlots(formation.shape, static_cast<uint32_t>(formation.members.size()));
+    int bad = 0;
+    for (const entt::entity a : units) {
+        for (const entt::entity b : units) {
+            const FormationSlot& sa = slots[static_cast<size_t>(slotOf(store, registry, group, a))];
+            const FormationSlot& sb = slots[static_cast<size_t>(slotOf(store, registry, group, b))];
+            const glm::vec2 pa = local(formation, registry, a);
+            const glm::vec2 pb = local(formation, registry, b);
+            if (sa.rank < sb.rank && pa.y < pb.y - 1e-4f) ++bad;                                       // behind, in an earlier rank
+            if (sa.rank == sb.rank && sa.offset.x < sb.offset.x && pa.x > pb.x + 1e-4f) ++bad;           // left to right in the wrong order
+        }
+    }
+    return bad;
+}
+
+void testALargeGroupDoesNotCross() {
+    for (const FormationShape shape : {FormationShape::Line, FormationShape::Box, FormationShape::Wedge, FormationShape::Column}) {
+        entt::registry registry;
+        uint32_t seed = 7u + static_cast<uint32_t>(shape);
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 40; ++i) units.push_back(makeUnit(registry, 30.0f * jitter(seed), 30.0f * jitter(seed)));
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(shape, 1.5f, shape == FormationShape::Column ? 2u : 0u));
+        NavAgentWorld world;
+        store.Update(registry, world, kTick);
+        std::vector<int> seen(40, 0);
+        for (const entt::entity unit : units) {
+            const int slot = slotOf(store, registry, group, unit);
+            CHECK(slot >= 0 && slot < 40);
+            if (slot >= 0) ++seen[static_cast<size_t>(slot)];
+        }
+        CHECK(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+        const int bad = crossings(store, registry, group, units);
+        CHECK_MSG(bad == 0, "shape " + std::to_string(static_cast<int>(shape)) + ": " + std::to_string(bad) + " pairs cross");
+    }
+}
+
+// The control of the oracle above: the nearest-first rule of a small group does cross on the same 40 units, so crossings() can count.
+void testTheCrossingOracleCanFail() {
+    entt::registry registry;
+    uint32_t seed = 7u + static_cast<uint32_t>(FormationShape::Line);
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 40; ++i) units.push_back(makeUnit(registry, 30.0f * jitter(seed), 30.0f * jitter(seed)));
+    FormationSettings nearest;
+    nearest.smallGroup = 1000;
+    FormationStore store(nearest);
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 1.5f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    CHECK(crossings(store, registry, group, units) > 0);
+}
+
+void testALargeCircleGoesRoundInOrder() {
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    uint32_t seed = 99u;
+    // 30 units scattered about a ring of radius 8, the leader in their middle.
+    for (int i = 0; i < 30; ++i) {
+        // The first one stands just before the front, on the wrap of the angle.
+        const float angle = 6.2831853f * (static_cast<float>(i) + (i == 0 ? -0.25f : 0.3f * jitter(seed))) / 30.0f;
+        // Clockwise from +Z as a viewer above sees it, which is toward -X.
+        units.push_back(makeUnit(registry, -8.0f * std::sin(angle), 8.0f * std::cos(angle)));
+    }
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Circle, 1.5f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    const Formation& formation = *store.Find(group);
+    // Clockwise from the front (a viewer's right is -X of +Z), the slots must go round with the units: each unit's slot angle is near its own.
+    int wrong = 0;
+    for (const entt::entity unit : units) {
+        const glm::vec2 at = local(formation, registry, unit);
+        const float own = std::atan2(at.x, at.y);
+        const float slot = 6.2831853f * static_cast<float>(slotOf(store, registry, group, unit)) / 30.0f;
+        float apart = own - slot;
+        while (apart > 3.14159265f) apart -= 6.2831853f;
+        while (apart < -3.14159265f) apart += 6.2831853f;
+        if (std::fabs(apart) > 0.15f) ++wrong;   // a sector is 0.21
+    }
+    CHECK_MSG(wrong == 0, std::to_string(wrong) + " of 30 units are sent round the ring");
+}
+
+void testSlotsAreKeptUntilTheGroupChanges() {
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 4; ++i) units.push_back(makeUnit(registry, static_cast<float>(3 - 2 * i), 0.0f));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    std::vector<int> first;
+    for (const entt::entity unit : units) first.push_back(slotOf(store, registry, group, unit));
+    CHECK_MSG((first == std::vector<int>{0, 1, 2, 3}), "the units start where their slots are");
+    // Two swap places: they keep their slots, and nobody else moves slot.
+    std::swap(registry.get<TransformComponent>(units[0]).position, registry.get<TransformComponent>(units[3]).position);
+    for (int i = 0; i < 5; ++i) store.Update(registry, world, kTick);
+    for (size_t i = 0; i < units.size(); ++i) CHECK(slotOf(store, registry, group, units[i]) == first[i]);
+    // A new shape gives them out again, by where they stand now.
+    CHECK(store.SetShape(group, shaped(FormationShape::Line, 2.5f)));
+    store.Update(registry, world, kTick);
+    CHECK(slotOf(store, registry, group, units[0]) == 3 && slotOf(store, registry, group, units[3]) == 0);
+    CHECK(!store.SetShape(group, shaped(FormationShape::Line, 0.0f)));
+    CHECK(!store.SetShape(group + 1, shaped(FormationShape::Line, 1.0f)));
+}
+
 } // namespace
 
 static void runTests() {
@@ -158,6 +442,16 @@ static void runTests() {
     testWhatIsNotAShape();
     testTheTableComparisonCanFail();
     testRightIsAViewersRight();
+    testFormingAGroup();
+    testWhatCannotBeFormed();
+    testWhereTheLeaderStands();
+    testAGroupLosesWhoIsGone();
+    testASmallGroupTakesTheNearest();
+    testATieGoesToTheLowerId();
+    testALargeGroupDoesNotCross();
+    testTheCrossingOracleCanFail();
+    testALargeCircleGoesRoundInOrder();
+    testSlotsAreKeptUntilTheGroupChanges();
 }
 
 TEST_MAIN("test_formations", 1)
