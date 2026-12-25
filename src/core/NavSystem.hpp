@@ -56,6 +56,15 @@ struct NavStampOptions {
     // that names its own source uses it; one that names none is the entity's own mesh; one that cannot be built (a
     // missing file, a flat sheet) stamps nothing and is not an error.
     ConvexHullCache* hulls{nullptr};
+
+    // TRIANGLE-MESH COLLIDERS (MeshColliderComponent) are stamped by default, as boxes and spheres are, and this is the one
+    // thing they need that a box does not: which of their triangles are GROUND. A triangle that faces up (up being the axis the
+    // grid does not lie in; either way when the collider is double-sided) and whose rise over run is at most this many
+    // thousandths is what a unit walks on and never blocks; every other triangle does. 1036 is 46 degrees, the
+    // CharacterController's default floor angle, so that an exact 45 degree tile is ground; 1000 is 45 degrees and 577 is 30, as
+    // NavTerrainOptions counts it.
+    static constexpr uint32_t kDefaultMeshSlopeThousandths = 1036;
+    uint32_t meshSlopeLimitThousandths{kDefaultMeshSlopeThousandths};
 };
 
 // What StampHeightfield may be told (HS4). With the defaults nothing is too steep and nothing is under water, so nothing is
@@ -132,10 +141,18 @@ public:
     // TRIGGERS ARE SKIPPED, whatever the shape. A trigger volume exists to be
     // walked into. So is an inactive entity (core/Activation.hpp).
     //
-    // A TRIANGLE-MESH COLLIDER (MeshColliderComponent, HP11) STAMPS NOTHING, with
-    // any options: its triangles are not read here or by StampHeightfields, so a
-    // level whose walls are one mesh leaves the grid open and a game blocks those
-    // cells itself (boxes, NavObstacles or SetCost).
+    // A TRIANGLE-MESH COLLIDER (MeshColliderComponent, HP11) is read triangle by
+    // triangle, with the same layer mask, height window (each face cut to it),
+    // trigger and activation rules. What is different is forced by a mesh being a
+    // surface: a triangle that is ground (faces up and no steeper than
+    // options.meshSlopeLimitThousandths) never blocks, and every other one blocks
+    // each cell its footprint crosses, cells being [x, x + 1) in cell units (a
+    // wall has no thickness, so no cell centre is ever inside it). A flat face at
+    // head height that faces up (a table top) is ground to this rule, its sides
+    // are not; a closed shape wider than two cells leaves enclosed cells open,
+    // which no path reaches, unless its bottom face is in the window. A mesh on an
+    // entity with another collider is not read, as the solver does not collide it.
+    // The mesh is loaded through the registry's MeshColliderCache.
     //
     // Additive: it blocks cells and never clears one, so several calls compose
     // and the caller decides when to start again with Fill. Returns how many

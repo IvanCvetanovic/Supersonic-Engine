@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A navigation grid is stamped from triangle-mesh colliders (HP11 with S24)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a world with a `MeshColliderComponent` and a game that calls `NavSystem::StampColliders`); Compile (a member at the end of `NavStampOptions`)
+Changed:    `StampColliders` read no mesh collider, so a level whose walls are one mesh left the grid open. It now stamps them by default, as it does boxes and spheres: a triangle that faces up and is no steeper than `NavStampOptions::meshSlopeLimitThousandths` (1036, 46 degrees) is ground and never blocks, every other one blocks the cells its footprint crosses, under the same layer mask, height window and trigger and activation rules. A mesh on an entity with another collider is not read, as the solver does not collide it.
+Affects:    No game: neither has a mesh collider.
+To do:      Nothing. A game that blocked a mesh's cells itself blocks them twice, which changes nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none (move the mesh's collider to a layer the mask does not name to leave it out).
+Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.3; no game suite run.
+
 ### A character pierced through its hit zones is not met again on its mesh collider (HP7 with HP11)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a projectile with `hitHitboxes` and `pierceCount` against a zoned character whose collider is a `MeshColliderComponent`)
 Changed:    A zone hit records no part, so a piercing projectile that had passed a character through its zones met that character's mesh collider as a new target if the zones went away before it was clear of the mesh (a game removing the `HitboxSetComponent` or stopping the animator when its character dies). It is now passed whole, as a capsule or box collider already was.
