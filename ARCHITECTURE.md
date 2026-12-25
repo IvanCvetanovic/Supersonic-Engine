@@ -795,13 +795,20 @@ is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
 the weight map as DATA into binding 0 and soils A to D as colour into bindings
 1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
 (bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
-cleared and no cut-out; the set repeats, and the shadow caster is solid. The
-arithmetic is `core/SoilBlend.hpp`: the weight map's channels divided by their
-sum (nothing painted is soil A), read half a texel inside, each soil at the
-mesh UV times the scale. The emissive map, the overlay and the gloss are not
-used on such a surface. `shader.frag` does not sample it yet (batch W6-1):
-`kSoilBlendSampled` says so, and until then the sync hands nothing over and a
-surface with the block draws with its own maps.
+cleared and no cut-out; the set repeats, and the shadow caster is solid.
+`shader.frag`'s `soilAlbedo` is `core/SoilBlend.hpp` on the GPU: the weight
+map's channels divided by their sum (nothing painted is soil A), each soil read
+at the mesh UV times the scale, the mix taking the albedo map's place before the
+vertex colour and the tint, on the compact scene set too. The weight map is read
+at its BASE level, half a texel inside: the clamp that stops the repeating
+sampler bleeding one edge into the other is a base-level half texel, so a smaller
+level would bleed again, and a weight map with many more texels than the ground
+covers can shimmer seen from far. There is no normal map and no ORM on such a
+surface (its own normal, roughness, metallic and AO constants), and the emissive
+map, the overlay and the gloss are not used. `test_materials` holds the shader
+to the record and `test_gpupass` the picture to the twin
+(`PushConstantData::kSoilBlendSampled`): shader blobs built before batch W6-1
+do not know the bit and draw the slots as ordinary maps.
 
 The gloss map is `MaterialComponent::glossTexturePath`, sampled as **data** by
 the 2D sprite path's highlight alone (below): white when unnamed, so a specular

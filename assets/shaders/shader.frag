@@ -38,7 +38,8 @@ layout(set = 0, binding = 3) uniform samplerCube pointShadowMaps[POINT_SHADOW_CA
 layout(set = 0, binding = 4) uniform sampler2DArray spotShadowMaps;
 
 // Set 1: per-material. Rebound per draw, which is what gives each entity its
-// own texture instead of every object sampling one global checkerboard.
+// own texture instead of every object sampling one global checkerboard. A soil
+// blend (FLAG_SOIL_BLEND) takes all five: the weight map and soils A to D.
 layout(set = 1, binding = 0) uniform sampler2D albedoMap;
 // Tangent-space normal map. Materials without one sample a 1x1 flat
 // (0.5, 0.5, 1.0) texture, so no branch is needed here.
@@ -120,6 +121,10 @@ const int FLAG_LIGHT_SHADOWS_2D = 1 << 7;
 // slot holds its emissive map (MaterialComponent::emissiveTexturePath), and read
 // only by the lit path's emission.
 const int FLAG_EMISSIVE_MAP = 1 << 28;
+// Must match PushConstantData::kSoilBlend. Set on a lit surface whose five map
+// slots hold a soil blend (soilAlbedo below), in place of its own maps, with the
+// soil scale as a float's bits in skinJointCount (such a draw is not skinned).
+const int FLAG_SOIL_BLEND = 1 << 29;
 const int LIGHT_MASK_SHIFT   = 20;
 const uint LIGHT_MASK_BITS   = 0xFFu;
 
@@ -215,6 +220,26 @@ layout(std430, set = 0, binding = 10) readonly buffer UvTransformBuffer {
 vec2 transformedUV(vec2 uv) {
     UvTransform t = uvBuffer.transforms[(instances[fragInstance].flags >> UV_SLOT_SHIFT) & UV_SLOT_MASK];
     return mat2(t.axes.x, t.axes.y, t.axes.z, t.axes.w) * uv + t.offset.xy;
+}
+
+// The albedo of blended soils (MaterialComponent::soilBlend), core/SoilBlend.hpp
+// on the GPU: binding 0 is the weight map, read as data, whose red, green, blue
+// and alpha are the shares of the soils at bindings 1 to 4 (a negative share
+// counts as nothing, the rest are divided by their sum, and nothing painted is
+// the first soil), each soil read at the mesh's own UV times the scale.
+vec4 soilAlbedo() {
+    // The set has one sampler and it repeats for the soils' sake, so the weight
+    // map is read half a texel inside, or its far edge would bleed into the near
+    // one. It is read at level 0, because a smaller level's half texel is wider
+    // than that: a weight map with many more texels than the ground has pixels
+    // can shimmer seen from far.
+    vec2 halfTexel = 0.5 / vec2(textureSize(albedoMap, 0));
+    vec4 shares = max(textureLod(albedoMap, clamp(fragTexCoord, halfTexel, 1.0 - halfTexel), 0.0), vec4(0.0));
+    float sum = shares.r + shares.g + shares.b + shares.a;
+    shares = sum > 0.0 ? shares / sum : vec4(1.0, 0.0, 0.0, 0.0);
+    vec2 soilUv = fragTexCoord * intBitsToFloat(instances[fragInstance].skinJointCount);
+    return texture(normalMap, soilUv) * shares.r + texture(ormMap, soilUv) * shares.g
+         + texture(overlayMap, soilUv) * shares.b + texture(glossMap, soilUv) * shares.a;
 }
 
 const float PI = 3.14159265359;
@@ -724,7 +749,10 @@ void main() {
     // transformedUV above for why it is computed once rather than three times.
     vec2 uv = transformedUV(fragTexCoord);
 
-    vec4 albedoTex = texture(albedoMap, uv);
+    // Blended soils take the albedo map's place, the weight map in its slot and
+    // all: the lit path and the compact set's unlit exit both draw the mix.
+    bool soil = (instances[fragInstance].flags & FLAG_SOIL_BLEND) != 0;
+    vec4 albedoTex = soil ? soilAlbedo() : texture(albedoMap, uv);
 
     // Alpha cutout, before anything is shaded.
     //
@@ -795,7 +823,9 @@ void main() {
     // The floor on roughness stays where it was and stays LAST, after the
     // multiply: a GGX lobe at zero roughness is a division by zero, and a map
     // is now a second way to arrive there.
-    vec3 orm = texture(ormMap, uv).rgb;
+    // Blended soils hold no ORM and no normal map (those slots are soils): the
+    // neutral texel, and the mesh's own normal below.
+    vec3 orm = soil ? vec3(1.0) : texture(ormMap, uv).rgb;
 
     float roughness = clamp(instances[fragInstance].material.x * orm.g, 0.02, 1.0);
     float metallic  = clamp(instances[fragInstance].material.y * orm.b, 0.0, 1.0);
@@ -817,13 +847,15 @@ void main() {
     // triangle does not preserve orthogonality, and a skewed basis tilts the
     // mapped normal.
     vec3 N = normalize(fragNormal);
-    vec3 T = normalize(fragTangent - N * dot(N, fragTangent));
-    vec3 B = normalize(fragBitangent);
-    mat3 TBN = mat3(T, B, N);
+    if (!soil) {
+        vec3 T = normalize(fragTangent - N * dot(N, fragTangent));
+        vec3 B = normalize(fragBitangent);
+        mat3 TBN = mat3(T, B, N);
 
-    // Unpack from [0,1] to [-1,1] and rotate into world space.
-    vec3 sampledNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
-    N = normalize(TBN * sampledNormal);
+        // Unpack from [0,1] to [-1,1] and rotate into world space.
+        vec3 sampledNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
+        N = normalize(TBN * sampledNormal);
+    }
 
     vec3 V = normalize(ubo.cameraPosition.xyz - fragWorldPos);
     vec3 F0 = mix(vec3(0.04), albedo, metallic);

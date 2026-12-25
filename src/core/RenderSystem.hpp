@@ -639,12 +639,6 @@ public:
     // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned.
     static bool UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned);
 
-    // Whether shader.frag reads the soil blend's slots, which is what the sync asks before it hands them over: PushConstantData::kSoilBlendSampled unless
-    // the registry's context holds one of these, which is how a suite runs the resolve and the record before the blobs of batch W6-1 exist.
-    struct SoilSampling {
-        bool sampled{PushConstantData::kSoilBlendSampled};
-    };
-
     // The 128 bytes one draw writes into the instance buffer: the model matrix,
     // the probe, the material (or its defaults), an imported surface when
     // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's

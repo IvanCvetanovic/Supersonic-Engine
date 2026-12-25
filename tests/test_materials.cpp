@@ -2970,12 +2970,15 @@ static void testASoilBlendIsOneBitOfTheRecordAndItsScale() {
 
 // As the emissive map's: the record says the soils are there before the shader can read them, and this holds the constant to the text of the file.
 static void testTheShaderSideOfTheSoilBlend() {
-    const std::string frag = withoutComments("assets/shaders/shader.frag");
-    const bool declared = frag.find("FLAG_SOIL_BLEND") != std::string::npos;
-    CHECK_MSG(declared == PushConstantData::kSoilBlendSampled, "kSoilBlendSampled says whether shader.frag samples the soil blend");
-    if (declared) {
-        CHECK_MSG(squeezed(frag).find("const int FLAG_SOIL_BLEND = 1 << 29;") != std::string::npos, "and at the same bit");
-    }
+    const std::string frag = squeezed(withoutComments("assets/shaders/shader.frag"));
+    CHECK_MSG(PushConstantData::kSoilBlendSampled, "shader.frag samples the soil blend");
+    CHECK_MSG(frag.find("const int FLAG_SOIL_BLEND = 1 << 29;") != std::string::npos, "and reads the switch at the record's bit");
+    CHECK_MSG(frag.find("vec4 albedoTex = soil ? soilAlbedo() : texture(albedoMap, uv);") != std::string::npos, "taking the albedo map's place on every exit");
+    CHECK_MSG(frag.find("textureLod(albedoMap, clamp(fragTexCoord, halfTexel, 1.0 - halfTexel), 0.0)") != std::string::npos,
+              "with the weight map read at its base level, half a texel inside");
+    CHECK_MSG(frag.find("intBitsToFloat(instances[fragInstance].skinJointCount)") != std::string::npos, "and the scale the record carries");
+    CHECK_MSG(frag.find("vec3 orm = soil ? vec3(1.0) : texture(ormMap, uv).rgb;") != std::string::npos && frag.find("if (!soil) {") != std::string::npos,
+              "reading no ORM and no normal map from the slots that hold soils");
 }
 
 static void testASoilBlendSurvivesASaveAndLoad() {

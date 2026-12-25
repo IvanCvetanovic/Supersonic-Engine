@@ -1080,8 +1080,8 @@ struct MaterialComponent {
     // overlay, gloss and the emissive map are ignored (the slots are taken), and so is the UV transform: the weight map is read at the mesh's own UV and
     // each soil at that UV times `scale`. A map saved without an alpha channel reads alpha 1 everywhere, which is a full share of soil D: paint D's share
     // into the alpha channel. A missing weight map file is white (an even mix of the four), a missing soil file the checkerboard, an unnamed soil white.
-    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. The shader samples it from shader batch W6-1
-    // (PushConstantData::kSoilBlendSampled): until then a surface with the block draws with its own maps, exactly as if it were off.
+    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. shader.frag samples it (core/SoilBlend.hpp is its
+    // CPU twin): the weight map at level 0, half a texel inside, so a map with many more texels than the ground has pixels can shimmer seen from far.
     struct SoilBlend {
         bool enabled{false};
         std::string weightMapPath;

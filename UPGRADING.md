@@ -2135,6 +2135,16 @@ Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.
 **Switch:** the type is opt-in.
 **Verified:** `test_spline` (analytic lengths, golden samples made by `tools/spline_ref.py` and held by `tools/check.sh docs`), on GCC 13.3, Release, Werror.
 
+### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
+Changed:    `shader.frag` draws a surface with the block on as the blend `core/SoilBlend.hpp` states: the weight map's red, green, blue and alpha as the shares of soils A to D, each soil at the mesh UV times `Scale`, the mix taking the albedo map's place before the vertex colour and the tint, on the compact scene set too, with the surface's own normal and its roughness, metallic and AO constants. The weight map is read at its base level, half a texel inside. `PushConstantData::kSoilBlendSampled` is true, the editor no longer says the block is not sampled, and `RenderSystem::SoilSampling` (the switch that let a suite run the sync before the shader) is removed.
+Affects:    a material with `SoilBlend.Enabled` and a `WeightMap`: it draws the soils and ignores its own albedo, normal, ORM, overlay, gloss and emissive maps, where it drew its own maps before. A material without the block, a sprite, an unlit or skinned draw, a surface-shader draw and a section of a mesh with several surfaces are unaffected. The C++ and the shader blobs go together: with the engine's C++ of this entry and blobs built before batch W6-1, a surface with the block draws the soil slots as ordinary maps (soil A as its normal map, soil B as its ORM) and looks wrong.
+To do:      ship `frag.spv` and `frag_compact.spv` built from this source. A game that code-sets `RenderSystem::SoilSampling` removes that line.
+Fallout:    a game's picture goldens of a scene with a soil blend move. The fifteen pictures the engine's fixtures and reference scenes had before draw byte for byte as before, on the full and the compact scene set (scratch blobs on lavapipe).
+Migrator:   none.
+Switch:     `"Enabled": false` in the block.
+Verified:   `test_gpupass` (the picture against the CPU twin, seen failing with the older blobs), `test_materials`, `test_device`, the `ground_soils` fixture, with scratch blobs (not the pinned compiler's); no validation or synchronization-validation messages. Game suites not run.
+
 ### HK12, step 2: a lit material's emissive map is sampled    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the picture of a lit material that names an `EmissiveTexture`), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
 Changed:    `shader.frag` multiplies the emission (colour x strength) of a lit material that names a map by that map's texel, at the surface's UV (tiling and offset included). `PushConstantData::kEmissiveMapSampled` is true, and the editor's "Emissive Map" box now turns a black emission white at strength 1 on the first map chosen (a colour or strength already chosen is kept); it no longer says the map is not sampled.

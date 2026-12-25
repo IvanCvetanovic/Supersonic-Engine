@@ -942,9 +942,6 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         }
     }
 
-    const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
-    const bool soilSampled = sampling ? sampling->sampled : PushConstantData::kSoilBlendSampled;
-
     auto view = registry.view<RenderableComponent>();
     for (auto entity : view) {
         auto& renderable = view.get<RenderableComponent>(entity);
@@ -1071,9 +1068,8 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
             renderable.surfaceShaderID = surfaces->Resolve(materialComponent->surfaceShaderPath, variant);
         }
 
-        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps; where the shader does not sample it yet
-        // (SoilSampling) the block is not there, and the maps below are the ones a material without it gets.
-        renderable.soilBlended = materialComponent && soilSampled && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
+        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps.
+        renderable.soilBlended = materialComponent && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
 
         // Both texture paths used to be fields nothing read.
         if (const auto* material = materialComponent; material && renderable.soilBlended) {

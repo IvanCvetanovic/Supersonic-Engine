@@ -252,9 +252,9 @@ struct PushConstantData {
 
     // A lit surface whose five map slots hold a soil blend (HK11): binding 0 the weight map, 1 to 4 the soils, and `skinJointCount` the soil scale as a
     // float's bits (a draw that is skinned never blends soils, so the field is free, as it is for kBakedEye2D). HK11's optional detail map would take 30.
-    // The record says it only when the shader reads it: kSoilBlendSampled, which test_materials holds to shader.frag, as it does the emissive switch above.
+    // kSoilBlendSampled says whether shader.frag samples the soils, and test_materials holds it to the file, as it does the emissive switch above.
     static constexpr int32_t kSoilBlend = 1 << 29;
-    static constexpr bool kSoilBlendSampled = false;
+    static constexpr bool kSoilBlendSampled = true;
 
     // The low byte is switches; the twelve bits above it are a UV transform
     // slot. The packing itself, and the reasons for its shape, are in
