@@ -1,0 +1,44 @@
+{
+  "Version": 3,
+  "Scene": "ground_soils",
+  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [0, 5.5, 5.5], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {"FOV": 50, "NearPlane": 0.1, "FarPlane": 100, "Position": [0, 5.5, 5.5], "Yaw": -90, "Pitch": -45, "IsPrimary": true, "FlyControls": false},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Sun",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Light": {"Type": 0, "Direction": [0.45, 0.8, 0.4], "Color": [1, 0.97, 0.9], "Ambient": [0.12, 0.13, 0.16], "AmbientGround": [0.08, 0.07, 0.06], "Intensity": 2.0, "Range": 25, "InnerAngle": 0.35, "OuterAngle": 0.52, "CastsShadow": true},
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Ground",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [9, 1, 9]},
+      "Mesh": {"Primitive": "Plane", "Path": ""},
+      "Material": {"Albedo": [1, 1, 1, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "SoilBlend": {"Enabled": true, "WeightMap": "tests/fixtures/soil_weights.png", "SoilA": "tests/fixtures/soil_grass.png", "SoilB": "tests/fixtures/soil_dirt.png", "SoilC": "tests/fixtures/soil_sand.png", "SoilD": "tests/fixtures/soil_rock.png", "Scale": 6}, "OcclusionStrength": 1, "Roughness": 0.85, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Block",
+      "Transform": {"Position": [-1.6, 0.6, -0.8], "Rotation": [0, 0.6, 0], "Scale": [1.2, 1.2, 1.2]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {"Albedo": [0.6, 0.6, 0.62, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.6, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
+      "Renderable": {"Visible": true, "CastsShadow": true},
+      "HasRenderable": true
+    }
+  ]
+}

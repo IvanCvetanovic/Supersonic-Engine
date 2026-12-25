@@ -60,6 +60,7 @@
 #include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "core/SoilBlend.hpp"
 #include "core/LightSelection.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SurfaceClock.hpp"
@@ -3649,6 +3650,193 @@ void testAnEmissiveMapGlowsWhereItsTextureSays(DeviceFixture& f, FrameHarness& h
     fs::remove(map, ec);
 }
 
+// --- the soil blend (HK11) ------------------------------------------------------------------------------------------------------------
+
+// A picture of `width` x `height` RGBA texels, row 0 the top: what one of the test's maps holds, and how the sampler reads it, bilinear and repeating
+// (a colour texture is decoded to linear before the filter, a data texture is not).
+struct Texels {
+    uint32_t width{1};
+    uint32_t height{1};
+    std::vector<uint8_t> rgba;
+
+    glm::vec4 Sample(const glm::vec2& uv, bool colour) const {
+        const glm::vec2 at = uv * glm::vec2(static_cast<float>(width), static_cast<float>(height)) - glm::vec2(0.5f);
+        const glm::vec2 low = glm::floor(at);
+        const glm::vec2 frac = at - low;
+        const auto texel = [&](int x, int y) {
+            const int w = static_cast<int>(width);
+            const int hgt = static_cast<int>(height);
+            const size_t i = 4 * static_cast<size_t>(((y % hgt + hgt) % hgt) * w + ((x % w + w) % w));
+            glm::vec4 value;
+            for (int c = 0; c < 4; ++c) value[c] = static_cast<float>(rgba[i + static_cast<size_t>(c)]) / 255.0f;
+            if (colour) {
+                for (int c = 0; c < 3; ++c) value[c] = linearOfSrgbByte(rgba[i + static_cast<size_t>(c)]);
+            }
+            return value;
+        };
+        const int x = static_cast<int>(low.x);
+        const int y = static_cast<int>(low.y);
+        const glm::vec4 top = glm::mix(texel(x, y), texel(x + 1, y), frac.x);
+        const glm::vec4 bottom = glm::mix(texel(x, y + 1), texel(x + 1, y + 1), frac.x);
+        return glm::mix(top, bottom, frac.y);
+    }
+};
+
+Texels oneColour(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) { return Texels{1, 1, {r, g, b, a}}; }
+
+// A lit surface whose soil blend is on holds, at every pixel, the weight map's shares of the four soils (core/SoilBlend.hpp, the CPU twin) as its albedo,
+// times the material's tint, lit like any other surface: a 64 x 64 quad over the 64 x 64 picture, one mesh UV to a pixel, in the HDR scene image. The
+// lighting is measured rather than assumed: the same surface with no map and a black, then a white, tint gives what a pixel holds at an albedo of nothing
+// and of one (the lit sum is linear in the albedo: the diffuse terms scale with it and the specular ones do not read it at metallic 0), and the blend's
+// pixel must be that line at the twin's albedo, within 1/255 of a texel. Every filtered read of these maps falls on a whole 64th of a texel, which a sampler's
+// subtexel precision holds exactly, so what is left is its rounding. The light comes straight along the quad's normal and the sky and ground are one
+// colour, so that the tilt the neutral normal map gives the two references (128 is not quite zero) does not show; a soil read as a normal map, or as an
+// ORM map, moves a pixel far more than the tolerance. On the compact scene set, which draws a lit surface unlit, the references are black and one and the
+// same check holds the mix itself. Needs the scene shader of HK11 step 3 (shader batch W6-1).
+void testASoilBlendIsTheWeightsTimesTheSoils(FrameHarness& h) {
+    const auto lightTheScene = [&]() {
+        h.ResetScene();
+        linearScene(h.Registry());
+        const entt::entity sun = h.Registry().create();
+        h.Registry().emplace<TransformComponent>(sun);
+        LightComponent& light = h.Registry().emplace<LightComponent>(sun);
+        light.direction = glm::vec3(0.0f, 0.0f, 1.0f);
+        light.color = glm::vec3(1.0f);
+        light.intensity = 1.0f;
+        light.ambient = glm::vec3(0.25f);
+        light.ambientGround = glm::vec3(0.25f);
+        light.castsShadow = false;
+    };
+    const auto surface = [](const glm::vec3& tint) {
+        MaterialComponent material;
+        material.albedoColor = glm::vec4(tint, 1.0f);
+        material.roughness = 0.6f;
+        material.metallic = 0.0f;
+        return material;
+    };
+    const auto render = [&](const MaterialComponent& material) {
+        lightTheScene();
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(kOrthoHeight), material);
+        h.Render(sceneCamera());
+        return h.SceneHdr();
+    };
+
+    const ImageF none = render(surface(glm::vec3(0.0f)));
+    const ImageF full = render(surface(glm::vec3(1.0f)));
+
+    const std::array<Texels, 4> flat = {oneColour(200, 40, 40), oneColour(40, 200, 40), oneColour(40, 40, 200), oneColour(190, 190, 60)};
+    // A quadrant each of the map: A top left, B top right, C bottom left, D bottom right, the corners of the picture pure and its middle an even mix.
+    const Texels quadrants{2, 2, {255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255}};
+    // Four texels wide and two high, A to D along the top and back along the bottom: the half texel is each axis's own.
+    const Texels wide{4, 2, {255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255,
+                             0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0}};
+    // One texel each, so no filter is between the map and the sum: shares that add to more than one and to less, and nothing painted at all.
+    const Texels over = oneColour(255, 255, 255, 255);
+    const Texels under = oneColour(64, 0, 64, 0);
+    const Texels nothing = oneColour(0, 0, 0, 0);
+    const Texels faint = oneColour(10, 20, 30, 40);
+    // Soil A in two by two texels, two dark and two light, for the repeat.
+    std::array<Texels, 4> checkered = flat;
+    checkered[0] = Texels{2, 2, {40, 40, 40, 255, 220, 220, 220, 255, 220, 220, 220, 255, 40, 40, 40, 255}};
+    // Columns 1 and 2 of every four are soil A, 0 and 3 are soil B: a pixel of the picture is four columns wide and its centre falls between columns 1 and 2,
+    // so the base level reads soil A everywhere, where a minified read of a smaller level would read half of each.
+    Texels fine{256, 256, std::vector<uint8_t>(256 * 256 * 4, 0)};
+    for (size_t y = 0; y < 256; ++y) {
+        for (size_t x = 0; x < 256; ++x) {
+            const size_t i = 4 * (y * 256 + x);
+            fine.rgba[i + ((x % 4 == 1 || x % 4 == 2) ? 0 : 1)] = 255;
+        }
+    }
+
+    struct Case {
+        const char* name;
+        const Texels* weights;
+        const std::array<Texels, 4>* soils;
+        float scale;
+        glm::vec3 tint;
+    };
+    const Case cases[] = {
+        {"pure corners and an even mix", &quadrants, &flat, 1.0f, glm::vec3(1.0f)},
+        {"a tint multiplies the mix", &quadrants, &flat, 1.0f, glm::vec3(0.5f, 1.0f, 0.25f)},
+        {"the half texel is each axis's own", &wide, &flat, 1.0f, glm::vec3(1.0f)},
+        {"shares over one are divided by their sum", &over, &flat, 1.0f, glm::vec3(1.0f)},
+        {"shares under one are divided by their sum", &under, &flat, 1.0f, glm::vec3(1.0f)},
+        {"nothing painted is the first soil", &nothing, &flat, 1.0f, glm::vec3(1.0f)},
+        {"a faint texel is a full share", &faint, &flat, 1.0f, glm::vec3(1.0f)},
+        {"each soil repeats Scale times", &quadrants, &checkered, 4.0f, glm::vec3(1.0f)},
+        {"the weight map is read at its base level", &fine, &flat, 1.0f, glm::vec3(1.0f)},
+    };
+
+    for (const Case& test : cases) {
+        std::vector<fs::path> files = {writeTexels("soilweights", test.weights->width, test.weights->height, test.weights->rgba)};
+        for (const Texels& soil : *test.soils) files.push_back(writeTexels("soil", soil.width, soil.height, soil.rgba));
+
+        MaterialComponent material = surface(test.tint);
+        material.soilBlend.enabled = true;
+        material.soilBlend.weightMapPath = files[0].generic_string();
+        material.soilBlend.soilAPath = files[1].generic_string();
+        material.soilBlend.soilBPath = files[2].generic_string();
+        material.soilBlend.soilCPath = files[3].generic_string();
+        material.soilBlend.soilDPath = files[4].generic_string();
+        material.soilBlend.scale = test.scale;
+        const ImageF image = render(material);
+
+        const auto expectedAlbedo = [&](uint32_t x, uint32_t y) {
+            const glm::vec2 meshUv((static_cast<float>(x) + 0.5f) / static_cast<float>(kSize), (static_cast<float>(y) + 0.5f) / static_cast<float>(kSize));
+            const glm::ivec2 mapSize(static_cast<int>(test.weights->width), static_cast<int>(test.weights->height));
+            const glm::vec4 shares = SoilBlendMath::Weights(test.weights->Sample(SoilBlendMath::WeightUv(meshUv, mapSize), false));
+            const glm::vec2 soilUv = SoilBlendMath::SoilUv(meshUv, test.scale);
+            const std::array<Texels, 4>& soils = *test.soils;
+            return glm::vec3(SoilBlendMath::Mix(shares, soils[0].Sample(soilUv, true), soils[1].Sample(soilUv, true), soils[2].Sample(soilUv, true),
+                                                soils[3].Sample(soilUv, true))) *
+                   test.tint;
+        };
+
+        float worst = 0.0f;
+        uint32_t worstX = 0;
+        uint32_t worstY = 0;
+        for (uint32_t y = 0; y < kSize; ++y) {
+            for (uint32_t x = 0; x < kSize; ++x) {
+                const glm::vec3 albedo = expectedAlbedo(x, y);
+                for (int c = 0; c < 3; ++c) {
+                    const auto channel = static_cast<uint32_t>(c);
+                    // What an albedo of one adds to a pixel: the difference in albedo a pixel's difference is measured in.
+                    const float perAlbedo = full.At(x, y, channel) - none.At(x, y, channel);
+                    const float want = none.At(x, y, channel) + albedo[c] * perAlbedo;
+                    const float off = std::fabs(image.At(x, y, channel) - want) / std::max(perAlbedo, 0.05f);
+                    if (!(off <= worst)) {
+                        worst = off;
+                        worstX = x;
+                        worstY = y;
+                    }
+                }
+            }
+        }
+        const glm::vec3 at = expectedAlbedo(worstX, worstY);
+        const float tolerance = 1.0f / 255.0f;
+        std::printf("  soil blend, %s: worst difference %.5f of an albedo (tolerance %.5f)\n", test.name, worst, tolerance);
+        CHECK_MSG(worst <= tolerance, std::string("soil blend, ") + test.name + ": worst difference " + std::to_string(worst) + " at (" +
+                                          std::to_string(worstX) + ", " + std::to_string(worstY) + "), the picture reads (" +
+                                          std::to_string(image.At(worstX, worstY, 0)) + ", " + std::to_string(image.At(worstX, worstY, 1)) + ", " +
+                                          std::to_string(image.At(worstX, worstY, 2)) + ") where the twin's albedo (" + std::to_string(at.x) + ", " +
+                                          std::to_string(at.y) + ", " + std::to_string(at.z) + ") gives (" +
+                                          std::to_string(none.At(worstX, worstY, 0) + at.x * (full.At(worstX, worstY, 0) - none.At(worstX, worstY, 0))) + ", " +
+                                          std::to_string(none.At(worstX, worstY, 1) + at.y * (full.At(worstX, worstY, 1) - none.At(worstX, worstY, 1))) + ", " +
+                                          std::to_string(none.At(worstX, worstY, 2) + at.z * (full.At(worstX, worstY, 2) - none.At(worstX, worstY, 2))) + ")");
+
+        // The control: the same material with the block switched off is the surface of its own maps (none here: white, times the tint).
+        if (&test == &cases[0]) {
+            material.soilBlend.enabled = false;
+            const ImageF off = render(material);
+            CHECK_MSG(DiffImages(off, full, 1.0e-4).differing == 0, "with the block off the surface is its own maps, not the soils");
+            CHECK_MSG(DiffImages(image, full, 0.05).differing > kSize * kSize / 2, "and the blended picture is not that picture");
+        }
+
+        std::error_code ec;
+        for (const fs::path& file : files) fs::remove(file, ec);
+    }
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -5321,6 +5509,7 @@ int main() {
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
             guarded("emissive map", [&] { testAnEmissiveMapGlowsWhereItsTextureSays(f, h); });
+            guarded("soil blend", [&] { testASoilBlendIsTheWeightsTimesTheSoils(h); });
             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
             // After the surface shaders, whose test counts the pipelines built for them: this one builds its own.
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(f, h); });

@@ -102,6 +102,12 @@
       "frames": 12,
       "window": "640x360",
       "size": [640, 360]
+    },
+    "ground_soils": {
+      "md5": "b8ec72d8753693a1a89f7e3f9b02f358",
+      "frames": 12,
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }
