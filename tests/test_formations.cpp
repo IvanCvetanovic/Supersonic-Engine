@@ -6,27 +6,43 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/Application.hpp"
 #include "core/Commands.hpp"
 #include "core/Components.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityIds.hpp"
 #include "core/FlowFieldCache.hpp"
 #include "core/Formations.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/NavClearance.hpp"
 #include "core/NavGrid.hpp"
 #include "core/OrderSystem.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/StateHash.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <filesystem>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <span>
+#include <set>
 #include <string>
 #include <vector>
 
 using namespace Supersonic;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -867,6 +883,448 @@ void testAGamesCommandMakesAFormation() {
     CHECK(store.GroupOf(ids[0]) == 0 && store.Find(group)->members.size() == 5);
 }
 
+// ---- the groups as bytes, the hash and the checkpoint --------------------------------------------------------------------------------------
+
+// Every part of the state: several shapes (a custom one), a group on the way along a path, a broken one, one that holds.
+struct Scene3 {
+    Ground ground{40, 40, false};
+    entt::registry registry;
+    FormationStore store;
+    std::vector<entt::entity> units;
+    uint32_t moving{0};
+    uint32_t broken{0};
+    uint32_t holding{0};
+    Scene3() {
+        for (uint32_t x = 0; x < 40; ++x) {
+            if (x < 18 || x > 20) ground.wall(x, 20);
+        }
+        for (int i = 0; i < 12; ++i) units.push_back(makeUnit(registry, 3.0f + static_cast<float>(2 * (i % 4)), 3.0f + static_cast<float>(2 * (i / 4))));
+        FormationTemplate triangle = shaped(FormationShape::Custom, 0.0f);
+        triangle.offsets = {{0.0f, 1.0f}, {-1.0f, -1.0f}, {1.0f, -1.0f}, {0.0f, -2.0f}};
+        moving = store.Form(registry, std::span<const entt::entity>(units.data(), 4), triangle);
+        broken = store.Form(registry, std::span<const entt::entity>(units.data() + 4, 4), shaped(FormationShape::Wedge, 1.5f));
+        holding = store.Form(registry, std::span<const entt::entity>(units.data() + 8, 4), shaped(FormationShape::Box, 1.5f, 2));
+        CHECK(moving != 0 && broken != 0 && holding != 0);
+        CHECK(store.Move(moving, {10.5f, 0.0f, 32.5f}));
+        CHECK(store.Move(broken, {30.5f, 0.0f, 10.5f}));
+        for (int i = 0; i < 60; ++i) step(registry, store, ground.world);
+        CHECK(store.Break(broken));
+    }
+};
+
+// Every field of two groups, one by one.
+bool sameGroup(const Formation& a, const Formation& b) {
+    bool same = a.id == b.id && a.shape.shape == b.shape.shape && a.shape.spacing == b.shape.spacing && a.shape.columns == b.shape.columns && a.shape.offsets == b.shape.offsets &&
+                a.leader == b.leader && a.heading == b.heading && a.assignedHeading == b.assignedHeading && a.status == b.status && a.goal == b.goal && a.hasGoal == b.hasGoal &&
+                a.placed == b.placed && a.reassign == b.reassign && a.snapHeading == b.snapHeading && a.leaderThere == b.leaderThere && a.route == b.route && a.cursor == b.cursor &&
+                a.members.size() == b.members.size();
+    for (size_t i = 0; same && i < a.members.size(); ++i) {
+        const FormationMember& m = a.members[i];
+        const FormationMember& n = b.members[i];
+        same = m.unit == n.unit && m.slot == n.slot && m.issued == n.issued && m.issuedGoal == n.issuedGoal && m.issuedTarget == n.issuedTarget;
+    }
+    return same;
+}
+
+void testTheBytesGoBothWays() {
+    Scene3 scene;
+    const std::string bytes = scene.store.Encode();
+    CHECK(bytes.size() > 200);
+    CHECK_MSG(scene.store.Find(scene.moving)->route.size() > 1, "the moving group has no path to carry");
+    FormationStore other;
+    CHECK(other.Decode(bytes));
+    CHECK(other.Encode() == bytes);
+    CHECK(other.Size() == 3);
+    for (const uint32_t group : {scene.moving, scene.broken, scene.holding}) {
+        CHECK_MSG(other.Find(group) != nullptr && sameGroup(*scene.store.Find(group), *other.Find(group)), "group " + std::to_string(group) + " is not the one that was written");
+    }
+    CHECK(other.GroupOf(idOf(scene.registry, scene.units[0])) == scene.moving);
+    CHECK(other.Find(scene.broken) != nullptr && other.Find(scene.broken)->status == FormationStatus::Broken);
+    // The next group after a restore has the number it would have had.
+    const entt::entity extra = makeUnit(scene.registry, 1.0f, 1.0f);
+    const uint32_t next = scene.store.Form(scene.registry, std::vector<entt::entity>{extra}, shaped(FormationShape::Line, 1.0f));
+    FormationStore third;
+    CHECK(third.Decode(bytes));
+    CHECK(third.Form(scene.registry, std::vector<entt::entity>{extra}, shaped(FormationShape::Line, 1.0f)) == next);
+
+    // An empty store round-trips too, and replaces what was there.
+    FormationStore empty;
+    CHECK(third.Decode(empty.Encode()));
+    CHECK(third.Size() == 0);
+}
+
+void testBytesThatAreNotGroupsAreRefused() {
+    Scene3 scene;
+    const std::string bytes = scene.store.Encode();
+    FormationStore victim;
+    CHECK(victim.Form(scene.registry, std::vector<entt::entity>{scene.units[0]}, shaped(FormationShape::Line, 1.0f)) != 0);
+    const std::string before = victim.Encode();
+
+    int accepted = 0;
+    for (size_t length = 0; length < bytes.size(); ++length) {
+        if (victim.Decode(std::string_view(bytes.data(), length))) ++accepted;
+    }
+    CHECK_MSG(accepted == 0, std::to_string(accepted) + " truncations accepted");
+    CHECK(!victim.Decode(bytes + std::string(1, '\0')));
+    CHECK(victim.Encode() == before);
+
+    // Each byte changed: refused and the store untouched, or accepted and exactly what was given, and the next tick runs.
+    int refused = 0;
+    int kept = 0;
+    for (size_t at = 0; at < bytes.size(); ++at) {
+        std::string changed = bytes;
+        changed[at] = static_cast<char>(changed[at] ^ 0x81);
+        FormationStore probe;
+        CHECK(probe.Decode(before));
+        if (probe.Decode(changed)) {
+            ++kept;
+            CHECK_MSG(probe.Encode() == changed, "byte " + std::to_string(at) + " is not carried as it was given");
+        } else {
+            ++refused;
+            CHECK_MSG(probe.Encode() == before, "byte " + std::to_string(at) + " was refused and the store changed");
+        }
+    }
+    CHECK_MSG(refused > 40 && kept > 40, std::to_string(refused) + " refused, " + std::to_string(kept) + " accepted");
+
+    // Two members holding one slot: the first group's first two, whose slots are at bytes 70 and 96 (header 9, group 49, member 26).
+    const Formation& first = *scene.store.Find(scene.moving);
+    CHECK(!first.reassign);
+    std::string twice = bytes;
+    CHECK(static_cast<uint8_t>(twice[70]) == first.members[0].slot && static_cast<uint8_t>(twice[96]) == first.members[1].slot);
+    twice.replace(96, 4, bytes.substr(70, 4));
+    CHECK(!victim.Decode(twice));
+    CHECK(victim.Encode() == before);
+
+    // A number that is not finite, in the leader's place.
+    const glm::vec2 leader = scene.store.Find(scene.moving)->leader;
+    std::string needle(4, '\0');
+    const uint32_t bits = std::bit_cast<uint32_t>(leader.x);
+    for (int i = 0; i < 4; ++i) needle[static_cast<size_t>(i)] = static_cast<char>((bits >> (8 * i)) & 0xffu);
+    const size_t at = bytes.find(needle);
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    std::string broken = bytes;
+    broken.replace(at, 4, std::string("\x00\x00\xc0\x7f", 4));
+    CHECK(!victim.Decode(broken));
+    CHECK(victim.Encode() == before);
+}
+
+void testTheStateHashHoldsTheFormations() {
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    CHECK(FormationStore::RegisterContributor("game.formations"));
+    CHECK(!FormationStore::RegisterContributor("game.formations"));
+    Scene3 one;
+    Scene3 two;
+    const std::uint64_t unpublished = StateHash::Compute(one.registry);
+    FormationStore::Publish(one.registry, "game.formations", &one.store);
+    FormationStore::Publish(two.registry, "game.formations", &two.store);
+    CHECK(StateHash::Compute(one.registry) != unpublished);
+    CHECK(StateHash::Compute(one.registry) == StateHash::Compute(two.registry));
+    const std::uint64_t before = StateHash::Compute(two.registry);
+    CHECK(two.store.SetShape(two.holding, shaped(FormationShape::Line, 1.5f)));
+    CHECK(StateHash::Compute(two.registry) != before);
+    FormationStore::Publish(one.registry, "game.formations", nullptr);
+    CHECK(StateHash::Compute(one.registry) == unpublished);
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+// A game with formations over a wall with a gap: two groups that move, break, take orders of their own and reform, at the same ticks in any run.
+struct FormationGame final : EngineLayer {
+    FormationStore* store{nullptr};
+    NavGrid grid;
+    NavAgentWorld world;
+    uint32_t first{0};
+
+    FormationGame() {
+        CHECK(grid.Resize(40, 40));
+        for (uint32_t x = 0; x < 40; ++x) {
+            if (x < 18 || x > 20) grid.SetCost(x, 20, NavGrid::kBlocked);
+        }
+        world.grid = &grid;
+    }
+    const char* Name() const override { return "Formations"; }
+    void OnAttach(entt::registry& registry) override { FormationStore::Publish(registry, "game.formations", store); }
+    void OnDetach(entt::registry& registry) override { FormationStore::Publish(registry, "game.formations", nullptr); }
+    void OnSceneChanged(entt::registry&) override { store->Clear(); }
+    void OnFixedUpdate(entt::registry& registry, float dt) override {
+        const auto* clock = registry.ctx().find<const SimulationClock>();
+        const uint64_t tick = clock != nullptr ? clock->tick : 0u;
+        std::vector<entt::entity> units;
+        for (const entt::entity e : registry.view<const TagComponent>()) {
+            if (registry.get<const TagComponent>(e).tag == "Unit") units.push_back(e);
+        }
+        std::sort(units.begin(), units.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
+        if (tick == 1 && units.size() >= 12) {
+            const std::span<const entt::entity> all(units);
+            const uint32_t a = store->Form(registry, all.first(6), shaped(FormationShape::Box, 1.5f));
+            const uint32_t b = store->Form(registry, all.subspan(6, 6), shaped(FormationShape::Wedge, 1.5f));
+            store->Move(a, {10.5f, 0.0f, 32.5f});
+            store->Move(b, {30.5f, 0.0f, 8.5f});
+        }
+        if (tick == 90) {
+            store->Break(2);
+            for (size_t i = 6; i < units.size(); ++i) NavAgentSystem::MoveTo(registry, units[i], {25.0f, 0.0f, 3.0f + static_cast<float>(i)});
+        }
+        if (tick == 200) store->Reform(2);
+        if (tick == 240) store->SetShape(1, shaped(FormationShape::Circle, 1.5f));
+        store->Update(registry, world, dt);
+        NavAgentSystem::Update(registry, world, dt);
+    }
+};
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+LaunchOptions headlessOptions(const std::filesystem::path& scene) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = 100000;
+    options.fixedDelta = 1.0f / 60.0f;
+    return options;
+}
+
+std::filesystem::path scratch(const std::string& name) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("ss_hs7_formations_" + name);
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::create_directories(folder, ec);
+    return folder;
+}
+
+struct Trail {
+    std::vector<std::uint64_t> hashes;   // at the save (or after the restoring frame), then after each frame
+    std::string block;
+};
+
+// `saveAt` frames, a slot, then `frames` more; or, with `restore`, a fresh run that restores the slot at the end of its first frame.
+Trail runGame(const std::filesystem::path& scene, const std::filesystem::path& folder, int saveAt, int frames, sg::SnapshotMode mode, bool restore) {
+    restProcess();
+    Trail trail;
+    {
+        FormationStore store;
+        SimulationHost host(headlessOptions(scene));
+        auto layer = std::make_unique<FormationGame>();
+        layer->store = &store;
+        host.PushLayer(std::move(layer));
+        if (restore) {
+            sg::RestoreOptions options;
+            options.mode = mode;
+            options.recover = false;
+            const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "checkpoint", options);
+            CHECK_MSG(restored.queued, restored.error);
+            host.RunFrames(1);
+        } else {
+            host.RunFrames(saveAt);
+            CHECK_MSG(store.Size() == 2, "the game made no groups");
+            sg::WriteOptions options;
+            options.mode = mode;
+            options.slot.name = "checkpoint";
+            options.slot.savedAt = 1798000000.0;
+            const sg::WriteResult written = sg::Write(folder, "checkpoint", host.Registry(), options);
+            CHECK_MSG(written.ok, written.error);
+        }
+        trail.hashes.push_back(host.Hash());
+        for (int i = 0; i < frames; ++i) {
+            host.RunFrames(1);
+            trail.hashes.push_back(host.Hash());
+        }
+        std::string why;
+        trail.block = RuntimeState::Capture(host.Registry(), why);
+        CHECK_MSG(why.empty(), why);
+    }
+    restProcess();
+    return trail;
+}
+
+int differing(const Trail& a, const Trail& b, size_t from) {
+    int count = a.hashes.size() == b.hashes.size() ? 0 : 1000000;
+    for (size_t i = from; i < std::min(a.hashes.size(), b.hashes.size()); ++i) count += a.hashes[i] != b.hashes[i] ? 1 : 0;
+    return count;
+}
+
+// A checkpoint taken in the middle of a move and of a break resumes tick for tick; a gameplay save, which does not carry formations, does not.
+void testACheckpointResumesTheFormations() {
+    StateHash::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+    RuntimeState::ClearContributors();
+    CHECK(FormationStore::RegisterContributor("game.formations"));
+
+    const std::filesystem::path root = scratch("resume");
+    const std::filesystem::path world = root / "world.scene";
+    const std::filesystem::path start = root / "start.scene";
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        for (int i = 0; i < 12; ++i) {
+            const entt::entity e = makeUnit(registry, 3.0f + static_cast<float>(2 * (i % 6)), 4.0f + static_cast<float>(2 * (i / 6)));
+            registry.emplace<TagComponent>(e, TagComponent{"Unit"});
+        }
+        CHECK(SceneSerializer::Serialize(registry, world.string()).ok);
+        entt::registry empty;
+        EntityIds::Attach(empty);
+        CHECK(SceneSerializer::Serialize(empty, start.string()).ok);
+    }
+
+    for (const int saveAt : {45, 130, 230}) {
+        const std::string label = "saved at " + std::to_string(saveAt);
+        const Trail original = runGame(world, root / "slot", saveAt, 150, sg::SnapshotMode::Runtime, false);
+        const Trail restored = runGame(start, root / "slot", saveAt, 150, sg::SnapshotMode::Runtime, true);
+        CHECK_MSG(differing(original, restored, 1) == 0, label + ": " + std::to_string(differing(original, restored, 1)) + " hashes differ");
+        CHECK_MSG(original.block == restored.block, label + ": the block at the end differs");
+
+        const Trail before = runGame(world, root / "gameplay", saveAt, 150, sg::SnapshotMode::Gameplay, false);
+        const Trail after = runGame(start, root / "gameplay", saveAt, 150, sg::SnapshotMode::Gameplay, true);
+        CHECK_MSG(differing(before, after, 1) > 0, label + ": the Gameplay control brought the formations back");
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    StateHash::ClearContributors();
+    RuntimeState::ClearContributors();
+    StateHash::RegisterExtendedCoverage();
+}
+
+// ---- a long run ------------------------------------------------------------------------------------------------------------------------------
+
+struct Soaked {
+    std::vector<std::string> states;   // every 200 ticks: the store's bytes and every unit's place, to the bit
+    int inWall{0};
+    int broken{0};     // an invariant that did not hold
+    int formed{0};
+    int arrived{0};
+};
+
+// 48 units on a 48 x 48 map with walls, told a random thing every 40 ticks for 10,000 ticks: forming, moving, breaking, reforming, reshaping, taking a unit
+// out, disbanding, and orders of the game's own. `backwards` creates the entities in the opposite order, so the registry walks them differently.
+// `slowedAt` makes every unit a hundredth slower from that tick: the control of the comparison.
+Soaked soak(bool backwards, int slowedAt = -1) {
+    constexpr int kUnits = 48;
+    Ground ground(48, 48, true);
+    for (uint32_t x = 0; x < 48; ++x) {
+        if (x < 10 || (x > 13 && x < 34) || x > 37) ground.wall(x, 24);
+    }
+    for (uint32_t y = 6; y < 16; ++y) ground.wall(30, y);
+    entt::registry registry;
+    std::vector<entt::entity> units(static_cast<size_t>(kUnits), entt::entity{entt::null});
+    for (int i = 0; i < kUnits; ++i) {
+        const int at = backwards ? kUnits - 1 - i : i;
+        units[static_cast<size_t>(at)] = makeUnit(registry, 2.5f + static_cast<float>(at % 12), 2.5f + static_cast<float>(at / 12), 0.0f, false);
+        registry.get<NavAgentComponent>(units[static_cast<size_t>(at)]).maxSpeed = 3.0f + static_cast<float>(at % 3);
+    }
+    for (const entt::entity unit : units) EntityIds::Assign(registry, unit);
+
+    FormationStore store;
+    Soaked soaked;
+    uint32_t seed = 2024u;
+    const auto pick = [&seed](int n) {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<int>((seed >> 16) % static_cast<uint32_t>(n));
+    };
+    const auto openCell = [&]() {
+        for (;;) {
+            const uint32_t x = static_cast<uint32_t>(pick(44)) + 2u;
+            const uint32_t y = static_cast<uint32_t>(pick(44)) + 2u;
+            if (!ground.grid.Blocked(x, y)) return glm::vec3(static_cast<float>(x) + 0.5f, 0.0f, static_cast<float>(y) + 0.5f);
+        }
+    };
+    for (int tick = 0; tick < 10000; ++tick) {
+        if (tick % 40 == 0) {
+            const std::vector<uint32_t> groups = store.Groups();
+            const uint32_t group = groups.empty() ? 0 : groups[static_cast<size_t>(pick(static_cast<int>(groups.size())))];
+            const int what = groups.size() < 3 ? 0 : pick(9);
+            if (what == 0) {
+                std::vector<entt::entity> taken;
+                const int from = pick(kUnits);
+                const int count = 4 + pick(12);
+                for (int i = 0; i < count; ++i) taken.push_back(units[static_cast<size_t>((from + i) % kUnits)]);
+                const FormationShape shape = static_cast<FormationShape>(pick(5));
+                const uint32_t made = store.Form(registry, taken, shaped(shape, 1.0f + 0.25f * static_cast<float>(pick(4))));
+                if (made != 0) {
+                    ++soaked.formed;
+                    store.Move(made, openCell());
+                }
+            } else if (what <= 2) {
+                store.Move(group, openCell());
+            } else if (what == 3) {
+                store.Break(group);
+            } else if (what == 4) {
+                store.Reform(group);
+            } else if (what == 5) {
+                store.SetShape(group, shaped(static_cast<FormationShape>(pick(5)), 1.5f));
+            } else if (what == 6) {
+                store.Release(idOf(registry, units[static_cast<size_t>(pick(kUnits))]));
+            } else if (what == 7) {
+                NavAgentSystem::MoveTo(registry, units[static_cast<size_t>(pick(kUnits))], openCell());
+            } else if (pick(2) == 0) {
+                store.Disband(group);
+            } else {
+                store.Stop(group);
+            }
+        }
+        if (tick == slowedAt) {
+            for (const entt::entity unit : units) registry.get<NavAgentComponent>(unit).maxSpeed *= 0.99f;
+        }
+        step(registry, store, ground.world);
+        soaked.inWall += inWalls(registry, ground, units);
+        for (const uint32_t id : store.Groups()) {
+            if (store.Find(id)->status == FormationStatus::Arrived) ++soaked.arrived;
+        }
+        if (tick % 200 == 199) {
+            std::set<EntityIds::Id> seen;
+            for (const uint32_t id : store.Groups()) {
+                const Formation& group = *store.Find(id);
+                std::set<uint32_t> slots;
+                for (const FormationMember& member : group.members) {
+                    if (!seen.insert(member.unit).second || store.GroupOf(member.unit) != id) ++soaked.broken;
+                    slots.insert(member.slot);
+                }
+                if (!group.reassign && (slots.size() != group.members.size() || *slots.rbegin() + 1u != group.members.size())) ++soaked.broken;
+                if (!std::isfinite(group.leader.x) || !std::isfinite(group.leader.y)) ++soaked.broken;
+            }
+            std::string state = store.Encode();
+            for (const entt::entity unit : units) {
+                const glm::vec3 at = registry.get<TransformComponent>(unit).position;
+                if (!std::isfinite(at.x) || !std::isfinite(at.z)) ++soaked.broken;
+                state += std::to_string(std::bit_cast<uint32_t>(at.x)) + "," + std::to_string(std::bit_cast<uint32_t>(at.z)) + ";";
+            }
+            soaked.states.push_back(std::move(state));
+        }
+    }
+    return soaked;
+}
+
+void testALongRunIsTheSameRun() {
+    const Soaked once = soak(false);
+    const Soaked again = soak(false);
+    const Soaked backwards = soak(true);
+    CHECK(once.states.size() == 50);
+    CHECK_MSG(once.formed >= 10 && once.arrived > 100, std::to_string(once.formed) + " groups formed, " + std::to_string(once.arrived) + " group-ticks arrived");
+    CHECK_MSG(once.broken == 0, std::to_string(once.broken) + " invariants broken");
+    CHECK_MSG(once.inWall == 0, std::to_string(once.inWall) + " unit-ticks in a wall");
+    int moved = 0;
+    for (size_t i = 0; i < once.states.size(); ++i) {
+        CHECK_MSG(i < again.states.size() && once.states[i] == again.states[i], "the second run differs at tick " + std::to_string(200 * i + 199));
+        CHECK_MSG(i < backwards.states.size() && once.states[i] == backwards.states[i], "the run with the entities made backwards differs at tick " + std::to_string(200 * i + 199));
+        if (i > 0 && once.states[i] != once.states[i - 1]) ++moved;
+    }
+    CHECK_MSG(moved > 40, std::to_string(moved) + " of 49 snapshots differ from the one before: the run stood still");
+    const Soaked slowed = soak(false, 5000);
+    CHECK_MSG(slowed.states.size() == 50 && slowed.states[24] == once.states[24] && slowed.states[25] != once.states[25], "units a hundredth slower are not seen by the comparison");
+}
+
 } // namespace
 
 static void runTests() {
@@ -898,6 +1356,11 @@ static void runTests() {
     testAUnitOrderedElsewhereLeaves();
     testStopHoldsWhereTheLeaderIs();
     testAGamesCommandMakesAFormation();
+    testTheBytesGoBothWays();
+    testBytesThatAreNotGroupsAreRefused();
+    testTheStateHashHoldsTheFormations();
+    testACheckpointResumesTheFormations();
+    testALongRunIsTheSameRun();
 }
 
 TEST_MAIN("test_formations", 1)

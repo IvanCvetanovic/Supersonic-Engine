@@ -129,6 +129,17 @@ public:
     size_t Size() const { return m_groups.size(); }
     void Clear();                                 // every group; ids are not reused
 
+    // The groups as bytes (little-endian, the floats as their bits), and the read of them back: what a restored checkpoint and the state hash carry.
+    // False, and the store unchanged, for bytes that are not the groups of a store of this version.
+    std::string Encode() const;
+    bool Decode(std::string_view bytes);
+
+    // The store under `name` in this registry (null withdraws it), for the contributors below to find.
+    static void Publish(entt::registry& registry, const std::string& name, FormationStore* store);
+    // The state hash (StateHash) and runtime checkpoints (RuntimeState) under one name. False when the name is taken. A gameplay save and a scene do not
+    // carry formations.
+    static bool RegisterContributor(const std::string& name);
+
 private:
     Formation* find(uint32_t group);
     void leave(EntityIds::Id unit);

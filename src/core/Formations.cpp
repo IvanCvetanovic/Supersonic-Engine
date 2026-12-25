@@ -1,6 +1,7 @@
 #include "core/Formations.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <numeric>
@@ -15,6 +16,8 @@
 #include "core/NavClearance.hpp"
 #include "core/NavGrid.hpp"
 #include "core/NavSystem.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/StateHash.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/Steering.hpp"
 
@@ -699,6 +702,248 @@ void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world
         }
         follow(registry, formation, entities, world, velocity, m_settings, dt);
     }
+}
+
+// ---- bytes, the hash and the checkpoint --------------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr uint8_t kBytesVersion = 1;
+
+struct Writer {
+    std::string out;
+    void u8(uint8_t v) { out.push_back(static_cast<char>(v)); }
+    void flag(bool v) { u8(v ? 1 : 0); }
+    void u32(uint32_t v) {
+        for (int i = 0; i < 4; ++i) u8(static_cast<uint8_t>(v >> (8 * i)));
+    }
+    void u64(uint64_t v) {
+        for (int i = 0; i < 8; ++i) u8(static_cast<uint8_t>(v >> (8 * i)));
+    }
+    void f32(float v) { u32(std::bit_cast<uint32_t>(v)); }
+    void vec2(const glm::vec2& v) {
+        f32(v.x);
+        f32(v.y);
+    }
+    void vec3(const glm::vec3& v) {
+        f32(v.x);
+        f32(v.y);
+        f32(v.z);
+    }
+};
+
+// Reads what Writer wrote; `ok` goes false, and stays false, at the first thing that is not there or is not allowed.
+struct Reader {
+    std::string_view in;
+    size_t at{0};
+    bool ok{true};
+
+    size_t left() const { return in.size() - at; }
+    uint8_t u8() {
+        if (!ok || left() < 1) {
+            ok = false;
+            return 0;
+        }
+        return static_cast<uint8_t>(in[at++]);
+    }
+    // 0 to `most`.
+    uint8_t byte(uint8_t most) {
+        const uint8_t v = u8();
+        ok = ok && v <= most;
+        return ok ? v : 0;
+    }
+    bool flag() { return byte(1) != 0; }
+    uint32_t u32() {
+        uint32_t v = 0;
+        for (int i = 0; i < 4; ++i) v |= static_cast<uint32_t>(u8()) << (8 * i);
+        return v;
+    }
+    uint64_t u64() {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(u8()) << (8 * i);
+        return v;
+    }
+    float f32() { return std::bit_cast<float>(u32()); }
+    float finite() {
+        const float v = f32();
+        ok = ok && std::isfinite(v);
+        return v;
+    }
+    glm::vec2 vec2() {
+        const float x = finite();
+        const float y = finite();
+        return {x, y};
+    }
+    glm::vec3 vec3() {
+        const float x = finite();
+        const float y = finite();
+        const float z = finite();
+        return {x, y, z};
+    }
+    // A count of things of `bytes` bytes each at least, no more than `most` and no more than are there.
+    uint32_t count(size_t bytes, size_t most) {
+        const uint32_t n = u32();
+        ok = ok && n <= most && n <= left() / bytes;
+        return ok ? n : 0;
+    }
+};
+
+struct PublishedFormations {
+    std::map<std::string, FormationStore*> stores;
+};
+
+FormationStore* publishedStore(const entt::registry& registry, const std::string& name) {
+    const auto* directory = registry.ctx().find<PublishedFormations>();
+    if (directory == nullptr) return nullptr;
+    const auto found = directory->stores.find(name);
+    return found == directory->stores.end() ? nullptr : found->second;
+}
+
+} // namespace
+
+std::string FormationStore::Encode() const {
+    Writer w;
+    w.u8(kBytesVersion);
+    w.u32(m_next);
+    w.u32(static_cast<uint32_t>(m_groups.size()));
+    for (const auto& [id, group] : m_groups) {
+        w.u32(id);
+        w.u8(static_cast<uint8_t>(group.shape.shape));
+        w.f32(group.shape.spacing);
+        w.u32(group.shape.columns);
+        w.u32(static_cast<uint32_t>(group.shape.offsets.size()));
+        // Offsets a shape does not read may be anything, so they go as they are.
+        for (const glm::vec2& offset : group.shape.offsets) w.vec2(offset);
+        w.u32(static_cast<uint32_t>(group.members.size()));
+        for (const FormationMember& member : group.members) {
+            w.u64(member.unit);
+            w.u32(member.slot);
+            w.flag(member.issued);
+            w.u8(static_cast<uint8_t>(member.issuedGoal));
+            w.vec3(member.issuedTarget);
+        }
+        w.vec2(group.leader);
+        w.vec2(group.heading);
+        w.vec2(group.assignedHeading);
+        w.u8(static_cast<uint8_t>(group.status));
+        w.vec3(group.goal);
+        w.flag(group.hasGoal);
+        w.flag(group.placed);
+        w.flag(group.reassign);
+        w.flag(group.snapHeading);
+        w.flag(group.leaderThere);
+        w.u32(static_cast<uint32_t>(group.route.size()));
+        for (const glm::vec3& point : group.route) w.vec3(point);
+        w.u32(group.cursor);
+    }
+    return std::move(w.out);
+}
+
+bool FormationStore::Decode(std::string_view bytes) {
+    Reader r{bytes};
+    if (r.u8() != kBytesVersion) return false;
+    const uint32_t next = r.u32();
+    const uint32_t groups = r.count(1, kMaxGroups);
+    std::map<uint32_t, Formation> read;
+    std::set<EntityIds::Id> units;
+    uint32_t last = 0;
+    for (uint32_t g = 0; r.ok && g < groups; ++g) {
+        Formation group;
+        group.id = r.u32();
+        r.ok = r.ok && group.id > last && group.id < next;
+        last = group.id;
+        group.shape.shape = static_cast<FormationShape>(r.byte(static_cast<uint8_t>(FormationShape::Custom)));
+        group.shape.spacing = r.f32();
+        group.shape.columns = r.u32();
+        const uint32_t offsets = r.count(8, bytes.size());
+        group.shape.offsets.reserve(offsets);
+        for (uint32_t i = 0; i < offsets; ++i) {
+            const float x = r.f32();
+            const float y = r.f32();
+            group.shape.offsets.emplace_back(x, y);
+        }
+        const uint32_t members = r.count(26, kMaxMembers);
+        r.ok = r.ok && members > 0;
+        EntityIds::Id before = EntityIds::kNone;
+        for (uint32_t i = 0; r.ok && i < members; ++i) {
+            FormationMember member;
+            member.unit = r.u64();
+            member.slot = r.u32();
+            member.issued = r.flag();
+            member.issuedGoal = static_cast<NavAgentComponent::Goal>(r.byte(static_cast<uint8_t>(NavAgentComponent::Goal::Flow)));
+            member.issuedTarget = r.vec3();
+            r.ok = r.ok && member.unit > before && units.insert(member.unit).second && member.slot < kMaxMembers;
+            before = member.unit;
+            group.members.push_back(member);
+        }
+        group.leader = r.vec2();
+        group.heading = r.vec2();
+        group.assignedHeading = r.vec2();
+        group.status = static_cast<FormationStatus>(r.byte(static_cast<uint8_t>(FormationStatus::Broken)));
+        group.goal = r.vec3();
+        group.hasGoal = r.flag();
+        group.placed = r.flag();
+        group.reassign = r.flag();
+        group.snapHeading = r.flag();
+        group.leaderThere = r.flag();
+        const uint32_t points = r.count(12, bytes.size());
+        group.route.reserve(points);
+        for (uint32_t i = 0; i < points; ++i) group.route.push_back(r.vec3());
+        group.cursor = r.u32();
+        if (!r.ok) break;
+        r.ok = group.cursor <= group.route.size() &&
+               FormationSlots(group.shape, static_cast<uint32_t>(group.members.size())).size() == group.members.size();
+        // Slots once given out are each a different one of the group's.
+        if (r.ok && !group.reassign) {
+            std::vector<bool> taken(group.members.size(), false);
+            for (const FormationMember& member : group.members) {
+                r.ok = r.ok && member.slot < taken.size() && !taken[member.slot];
+                if (r.ok) taken[member.slot] = true;
+            }
+        }
+        if (r.ok) read.emplace(group.id, std::move(group));
+    }
+    if (!r.ok || next == 0 || r.left() != 0) return false;
+    m_groups = std::move(read);
+    m_next = next;
+    return true;
+}
+
+void FormationStore::Publish(entt::registry& registry, const std::string& name, FormationStore* store) {
+    auto* directory = registry.ctx().find<PublishedFormations>();
+    if (store == nullptr) {
+        if (directory != nullptr) directory->stores.erase(name);
+        return;
+    }
+    if (directory == nullptr) directory = &registry.ctx().emplace<PublishedFormations>();
+    directory->stores[name] = store;
+}
+
+bool FormationStore::RegisterContributor(const std::string& name) {
+    // A name with no store published folds nothing, so a game can register once at start-up.
+    if (!StateHash::RegisterContributor(name, [name](const entt::registry& registry, StateHash::Mixer& out) {
+            if (const FormationStore* store = publishedStore(registry, name)) {
+                const std::string bytes = store->Encode();
+                out.Bytes(bytes.data(), bytes.size());
+            }
+        })) {
+        return false;
+    }
+    RuntimeState::RegisterContributor(
+        name,
+        [name](const entt::registry& registry) {
+            const FormationStore* store = publishedStore(registry, name);
+            return store != nullptr ? store->Encode() : std::string();
+        },
+        [name](entt::registry& registry, const std::string& bytes) {
+            FormationStore* store = publishedStore(registry, name);
+            if (bytes.empty()) {
+                if (store != nullptr) store->Clear();
+                return true;
+            }
+            return store != nullptr && store->Decode(bytes);
+        });
+    return true;
 }
 
 } // namespace Supersonic
