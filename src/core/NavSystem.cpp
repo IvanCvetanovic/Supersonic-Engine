@@ -316,9 +316,10 @@ uint32_t NavSystem::StampHeightfield(const NavBounds& bounds, const Heightfield&
     }
     const float scale = largest > 1e-6f ? largest : 1.0f;
 
-    // Upright: up is up, and the two ground axes are level and square to one another, so the transpose takes a world point back.
+    // Upright: up is up, the two ground axes are level and square to one another, so the transpose takes a world point back, and
+    // the three are right-handed: a mirror in the ground plane passes the other tests and cuts every cell along the other diagonal.
     const bool upright = axes[1].y >= 1.0f - 1e-6f && std::fabs(axes[0].y) <= 1e-3f && std::fabs(axes[2].y) <= 1e-3f &&
-                         std::fabs(glm::dot(axes[0], axes[2])) <= 1e-3f;
+                         std::fabs(glm::dot(axes[0], axes[2])) <= 1e-3f && glm::dot(glm::cross(axes[0], axes[1]), axes[2]) > 0.0f;
     if (!upright) {
         SUPERSONIC_LOG_WARN("NavSystem") << "a terrain that is tilted, mirrored or sheared is not stamped: only an upright one is.";
         return 0;

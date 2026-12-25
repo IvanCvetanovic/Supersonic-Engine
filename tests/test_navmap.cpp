@@ -866,6 +866,17 @@ void testATiltedTerrainIsRefused() {
     glm::mat4 mirrored(1.0f);
     mirrored[1][1] = -1.0f;
     CHECK(stampFresh(flat, alignedBounds(5, 5), 4, 4, waterAt(100000), mirrored) == 0);
+    // Mirrored in the ground plane the columns are still level and square to one another, and the surface is another one.
+    for (const glm::vec3 scale : { glm::vec3(-1.0f, 1.0f, 1.0f), glm::vec3(1.0f, 1.0f, -1.0f) }) {
+        const glm::mat4 across = glm::scale(glm::mat4(1.0f), scale);
+        CHECK_MSG(stampFresh(flat, alignedBounds(5, 5), 4, 4, waterAt(100000), across) == 0,
+                  "mirrored by " + std::to_string(scale.x) + ", " + std::to_string(scale.z));
+    }
+    // Both at once is half a turn and no mirror.
+    NavBounds turned = alignedBounds(5, 5);
+    turned.origin = glm::vec3(-1.5f, 0.0f, -1.5f);
+    CHECK_MSG(stampFresh(flat, turned, 4, 4, waterAt(100000), glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, -1.0f))) == 16,
+              "half a turn is upright ground");
     NavBounds flat2d = alignedBounds(5, 5);
     flat2d.plane = NavBounds::Plane::XY;
     CHECK_MSG(stampFresh(flat, flat2d, 4, 4, waterAt(100000)) == 0, "an XY grid has no ground");
