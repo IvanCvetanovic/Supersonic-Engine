@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <utility>
 
 #include "core/NavNeighbours.hpp"
@@ -213,6 +214,64 @@ glm::ivec2 FlowStepAt(const NavCostMap::Cost* costs, const uint32_t* distances, 
     }
 
     return best;
+}
+
+glm::vec2 FlowField::FlowDirection(uint32_t x, uint32_t y) const {
+    if (!m_complete || !m_costs) return glm::vec2(0.0f);
+    return FlowDirectionAt(m_costs->Costs().data(), m_distances.data(), Width(), Height(), x, y);
+}
+
+glm::vec2 FlowDirectionAt(const NavCostMap::Cost* costs, const uint32_t* distances, uint32_t width, uint32_t height, uint32_t x,
+                          uint32_t y) {
+    if (x >= width || y >= height) return glm::vec2(0.0f);
+    const uint32_t here = distances[static_cast<size_t>(y) * width + x];
+    if (here == NavCostMap::kUnreachable || here == 0) return glm::vec2(0.0f);
+
+    const auto open = [&](int dx, int dy) {
+        const int64_t cx = static_cast<int64_t>(x) + dx;
+        const int64_t cy = static_cast<int64_t>(y) + dy;
+        if (cx < 0 || cy < 0 || cx >= width || cy >= height) return false;
+        return costs[static_cast<size_t>(cy) * width + static_cast<size_t>(cx)] != NavCostMap::kBlocked;
+    };
+    // Whether a unit at (x, y) may step there: open, reached, and for a diagonal not past a wall's corner.
+    const auto enterable = [&](int dx, int dy) {
+        if (!open(dx, dy)) return false;
+        if (dx != 0 && dy != 0 && (!open(dx, 0) || !open(0, dy))) return false;
+        return distances[static_cast<size_t>(static_cast<int64_t>(y) + dy) * width +
+                         static_cast<size_t>(static_cast<int64_t>(x) + dx)] != NavCostMap::kUnreachable;
+    };
+    // A neighbour that cannot be entered counts as this cell, so it pulls neither way.
+    const auto value = [&](int dx, int dy) -> int64_t {
+        if (!enterable(dx, dy)) return here;
+        return distances[static_cast<size_t>(static_cast<int64_t>(y) + dy) * width +
+                         static_cast<size_t>(static_cast<int64_t>(x) + dx)];
+    };
+
+    // Positive is downhill to the right and to the next row.
+    int64_t gx = (value(-1, -1) - value(1, -1)) + 2 * (value(-1, 0) - value(1, 0)) + (value(-1, 1) - value(1, 1));
+    int64_t gy = (value(-1, -1) - value(-1, 1)) + 2 * (value(0, -1) - value(0, 1)) + (value(1, -1) - value(1, 1));
+
+    // Slide along a wall, not into it.
+    if (gx != 0 && !enterable(gx > 0 ? 1 : -1, 0)) gx = 0;
+    if (gy != 0 && !enterable(0, gy > 0 ? 1 : -1)) gy = 0;
+
+    // The first cell a walk from the middle enters is across the side of the longer component, or the corner when they are
+    // equal. It has to be open and closer, or the angle is thrown away for the eight-way step.
+    const int64_t ax = gx < 0 ? -gx : gx;
+    const int64_t ay = gy < 0 ? -gy : gy;
+    const int ex = ax >= ay ? (gx > 0) - (gx < 0) : 0;
+    const int ey = ay >= ax ? (gy > 0) - (gy < 0) : 0;
+    if ((ex == 0 && ey == 0) || !enterable(ex, ey) || value(ex, ey) >= here) {
+        const glm::ivec2 step = FlowStepAt(costs, distances, width, height, x, y);
+        gx = step.x;
+        gy = step.y;
+        if (gx == 0 && gy == 0) return glm::vec2(0.0f);
+    }
+
+    const double fx = static_cast<double>(gx);
+    const double fy = static_cast<double>(gy);
+    const double length = std::sqrt(fx * fx + fy * fy);
+    return glm::vec2(static_cast<float>(fx / length), static_cast<float>(fy / length));
 }
 
 } // namespace Supersonic

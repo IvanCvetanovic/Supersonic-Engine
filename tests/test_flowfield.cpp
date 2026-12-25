@@ -12,6 +12,7 @@
 #include "core/NavGrid.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -417,6 +418,186 @@ void testAFieldOfNothingIsCompleteAndUnreachable() {
     CHECK_MSG(unsized.Complete() && unsized.DistanceAt(0, 0) == NavCostMap::kUnreachable, "no map is no ground");
 }
 
+// --- the glided direction ----------------------------------------------------
+
+std::string vec(const glm::vec2& v) { return "(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ")"; }
+
+bool near(const glm::vec2& a, const glm::vec2& b) { return std::fabs(a.x - b.x) < 1e-6f && std::fabs(a.y - b.y) < 1e-6f; }
+
+glm::vec2 unit(int x, int y) {
+    const double length = std::sqrt(static_cast<double>(x) * x + static_cast<double>(y) * y);
+    return glm::vec2(static_cast<float>(x / length), static_cast<float>(y / length));
+}
+
+// Whether a unit at (x, y) may step by (dx, dy): inside, open, reached, and no diagonal past a wall's corner.
+bool mayEnter(const FlowField& field, int x, int y, int dx, int dy) {
+    const NavCostMap& map = *field.Costs();
+    const uint32_t nx = static_cast<uint32_t>(x + dx);
+    const uint32_t ny = static_cast<uint32_t>(y + dy);
+    if (x + dx < 0 || y + dy < 0 || !map.Contains(nx, ny) || map.Blocked(nx, ny)) return false;
+    if (dx != 0 && dy != 0 &&
+        (map.Blocked(nx, static_cast<uint32_t>(y)) || map.Blocked(static_cast<uint32_t>(x), ny))) {
+        return false;
+    }
+    return field.DistanceAt(nx, ny) != NavCostMap::kUnreachable;
+}
+
+// What the header promises of a direction at (x, y), in words; "" when it holds. The first cell a walk from the middle enters is
+// across the side the longer component points at, or the corner when they are equal.
+std::string broken(const FlowField& field, int x, int y, const glm::vec2& d) {
+    if (std::fabs(std::sqrt(d.x * d.x + d.y * d.y) - 1.0f) > 1e-5f) return "not a unit vector " + vec(d);
+    const int sx = d.x > 0.0f ? 1 : (d.x < 0.0f ? -1 : 0);
+    const int sy = d.y > 0.0f ? 1 : (d.y < 0.0f ? -1 : 0);
+    if (sx != 0 && !mayEnter(field, x, y, sx, 0)) return "a component into what cannot be entered " + vec(d);
+    if (sy != 0 && !mayEnter(field, x, y, 0, sy)) return "a component into what cannot be entered " + vec(d);
+    const float ax = std::fabs(d.x);
+    const float ay = std::fabs(d.y);
+    const int ex = ax >= ay ? sx : 0;
+    const int ey = ay >= ax ? sy : 0;
+    if (!mayEnter(field, x, y, ex, ey)) return "the first cell entered cannot be entered " + vec(d);
+    if (field.DistanceAt(static_cast<uint32_t>(x + ex), static_cast<uint32_t>(y + ey)) >=
+        field.DistanceAt(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) {
+        return "the first cell entered is no closer " + vec(d);
+    }
+    return "";
+}
+
+// The gradient with neither rule: what the property check must be able to refuse.
+glm::vec2 rawGradient(const FlowField& field, int x, int y) {
+    const int64_t here = field.DistanceAt(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+    const auto v = [&](int dx, int dy) -> int64_t {
+        return mayEnter(field, x, y, dx, dy) ? field.DistanceAt(static_cast<uint32_t>(x + dx), static_cast<uint32_t>(y + dy))
+                                             : here;
+    };
+    const int64_t gx = (v(-1, -1) - v(1, -1)) + 2 * (v(-1, 0) - v(1, 0)) + (v(-1, 1) - v(1, 1));
+    const int64_t gy = (v(-1, -1) - v(-1, 1)) + 2 * (v(0, -1) - v(0, 1)) + (v(1, -1) - v(1, 1));
+    const double length = std::sqrt(static_cast<double>(gx) * gx + static_cast<double>(gy) * gy);
+    if (length == 0.0) return glm::vec2(0.0f);
+    return glm::vec2(static_cast<float>(gx / length), static_cast<float>(gy / length));
+}
+
+// The hand numbers. On open ground the distances are 10 * the longer offset + 4 * the shorter, and the Sobel difference of that
+// is (80, 32) wherever the goal is further across than down, so the direction is 21.8 degrees off the axis.
+void testTheDirectionGlidesAtTheFieldsAngle() {
+    NavCostMap map;
+    map.Resize(41, 41);
+    const FlowField field = solved(map, {NavCell{20, 20}});
+    const struct { uint32_t x, y; int gx, gy; } cases[] = {
+        {10, 17, 80, 32},    // ten across, three down
+        {10, 23, 80, -32},   // and three up
+        {30, 17, -80, 32},
+        {17, 10, 32, 80},    // three across, ten down
+        {10, 20, 1, 0},      // due east
+        {20, 30, 0, -1},     // due north (row 0 at the top)
+        {10, 10, 1, 1},      // exactly diagonal
+        {30, 30, -1, -1},
+    };
+    for (const auto& c : cases) {
+        const glm::vec2 d = field.FlowDirection(c.x, c.y);
+        CHECK_MSG(near(d, unit(c.gx, c.gy)),
+                  "from (" + std::to_string(c.x) + ", " + std::to_string(c.y) + ") got " + vec(d) + ", expected " + vec(unit(c.gx, c.gy)));
+    }
+    // Most cells of open ground head somewhere that is not one of the eight ways, which is what "glide" means.
+    int glides = 0;
+    int cells = 0;
+    for (uint32_t y = 0; y < 41; ++y) {
+        for (uint32_t x = 0; x < 41; ++x) {
+            const glm::vec2 d = field.FlowDirection(x, y);
+            if (d == glm::vec2(0.0f)) continue;
+            ++cells;
+            const bool eight = std::fabs(d.x) < 1e-6f || std::fabs(d.y) < 1e-6f || std::fabs(std::fabs(d.x) - std::fabs(d.y)) < 1e-6f;
+            glides += eight ? 0 : 1;
+        }
+    }
+    CHECK_MSG(cells == 41 * 41 - 1 && glides > cells / 2, std::to_string(glides) + " of " + std::to_string(cells));
+}
+
+void testTheDirectionIsNothingWhereFlowIsNothing() {
+    NavCostMap map;
+    map.Resize(5, 3);
+    map.SetCost(2, 0, NavCostMap::kBlocked);
+    map.SetCost(2, 1, NavCostMap::kBlocked);
+    map.SetCost(2, 2, NavCostMap::kBlocked);
+    const FlowField field = solved(map, {NavCell{0, 0}});
+    CHECK_MSG(field.FlowDirection(0, 0) == glm::vec2(0.0f), "the goal");
+    CHECK_MSG(field.FlowDirection(2, 1) == glm::vec2(0.0f), "a wall");
+    CHECK_MSG(field.FlowDirection(4, 1) == glm::vec2(0.0f), "nothing reaches it");
+    CHECK_MSG(field.FlowDirection(9, 9) == glm::vec2(0.0f), "outside");
+    CHECK_MSG(field.FlowDirection(1, 2) != glm::vec2(0.0f), "and elsewhere it points somewhere");
+    FlowField half;
+    half.Begin(frozen(map), {NavCell{0, 0}});
+    half.Step(2);
+    CHECK_MSG(!half.Complete() && half.FlowDirection(1, 2) == glm::vec2(0.0f), "half-built");
+}
+
+void testTheDirectionNeverLeadsAwayOrIntoAWall() {
+    std::vector<std::pair<NavCostMap, Goals>> scenes;
+    for (const Seeded& spec : kSeeded) {
+        const NavCostMap map = seededMap(spec);
+        SplitMix64 rng(spec.seed * 77u);
+        scenes.emplace_back(map, drawGoals(rng, spec.width, spec.height, spec.goals));
+    }
+    // A wall with its gap at the bottom, and a corridor: where the raw gradient leans into walls.
+    scenes.emplace_back(navfix::FromPicture({"....#.....", "....#.....", "....#..#..", "....#..#..", ".......#..", "..##.....#", ".........."}).CostMap(),
+                        Goals{NavCell{9, 0}});
+    scenes.emplace_back(navfix::FromPicture({"..........", "##########", ".........."}).CostMap(), Goals{NavCell{9, 2}, NavCell{5, 0}});
+
+    size_t checked = 0;
+    size_t rawBroken = 0;
+    size_t fellBack = 0;
+    for (const auto& [map, goals] : scenes) {
+        const FlowField field = solved(map, goals);
+        for (uint32_t y = 0; y < field.Height(); ++y) {
+            for (uint32_t x = 0; x < field.Width(); ++x) {
+                const uint32_t distance = field.DistanceAt(x, y);
+                const glm::vec2 d = field.FlowDirection(x, y);
+                if (distance == NavCostMap::kUnreachable || distance == 0) {
+                    CHECK_MSG(d == glm::vec2(0.0f), "nothing to head to");
+                    continue;
+                }
+                ++checked;
+                const int ix = static_cast<int>(x);
+                const int iy = static_cast<int>(y);
+                const std::string why = broken(field, ix, iy, d);
+                CHECK_MSG(why.empty(), "at (" + std::to_string(x) + ", " + std::to_string(y) + "): " + why);
+                rawBroken += broken(field, ix, iy, rawGradient(field, ix, iy)).empty() ? 0 : 1;
+                const glm::ivec2 flow = field.FlowAt(x, y);
+                fellBack += near(d, unit(flow.x, flow.y)) ? 1 : 0;
+
+                // And it arrives: follow the cell each direction enters until a goal.
+                uint32_t cx = x;
+                uint32_t cy = y;
+                size_t steps = 0;
+                while (field.DistanceAt(cx, cy) != 0 && steps <= map.CellCount()) {
+                    const glm::vec2 way = field.FlowDirection(cx, cy);
+                    const float ax = std::fabs(way.x);
+                    const float ay = std::fabs(way.y);
+                    if (ax >= ay) cx += way.x > 0.0f ? 1u : ~0u;
+                    if (ay >= ax) cy += way.y > 0.0f ? 1u : ~0u;
+                    ++steps;
+                }
+                CHECK_MSG(field.DistanceAt(cx, cy) == 0, "a walk from a reachable cell reaches a goal");
+            }
+        }
+    }
+    CHECK_MSG(checked > 2500, std::to_string(checked));
+    CHECK_MSG(rawBroken > 20, "control: the gradient without its rules breaks the property: " + std::to_string(rawBroken));
+    CHECK_MSG(fellBack < checked, "and it is not simply the eight-way step: " + std::to_string(fellBack));
+}
+
+void testACellDirectionBecomesAWorldDirectionOnEitherPlane() {
+    NavBounds flat;
+    flat.plane = NavBounds::Plane::XZ;
+    NavBounds upright;
+    upright.plane = NavBounds::Plane::XY;
+    CHECK(flat.Direction(glm::vec2(0.6f, 0.8f)) == glm::vec3(0.6f, 0.0f, 0.8f));
+    CHECK(upright.Direction(glm::vec2(0.6f, 0.8f)) == glm::vec3(0.6f, -0.8f, 0.0f));
+    for (const NavBounds& bounds : {flat, upright}) {
+        const glm::vec3 oneRow = bounds.CellCenter(3, 5) - bounds.CellCenter(3, 4);
+        CHECK_MSG(bounds.Direction(glm::vec2(0.0f, 1.0f)) == oneRow, "a row down is a row down in the world");
+    }
+}
+
 void runTests() {
     testAFreshMapIsOpenGroundAndOutsideIsWall();
     testAResizeThatCannotBeHeldKeepsTheMap();
@@ -431,6 +612,10 @@ void runTests() {
     testOneBigStepAndManySmallOnesAreTheSameField();
     testAHalfBuiltFieldFlowsNowhere();
     testAFieldOfNothingIsCompleteAndUnreachable();
+    testTheDirectionGlidesAtTheFieldsAngle();
+    testTheDirectionIsNothingWhereFlowIsNothing();
+    testTheDirectionNeverLeadsAwayOrIntoAWall();
+    testACellDirectionBecomesAWorldDirectionOnEitherPlane();
 }
 
 } // namespace

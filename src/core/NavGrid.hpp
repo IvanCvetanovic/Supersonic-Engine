@@ -352,6 +352,10 @@ struct NavBounds {
     // walking to it is walking to.
     glm::vec3 CellCenter(uint32_t x, uint32_t y) const;
 
+    // A direction in the grid's own axes (x to the next column, y to the next row, as FlowField::FlowDirection gives it) as a
+    // direction in the world, the plane's normal zero. In the XY plane the rows count DOWN, so y is negated there.
+    glm::vec3 Direction(const glm::vec2& cellDirection) const;
+
     // The middles of a list of cells, in order: what a path (or a smoothed
     // one) is as a list of places to walk to.
     std::vector<glm::vec3> CellCenters(const std::vector<NavGrid::Cell>& cells) const;

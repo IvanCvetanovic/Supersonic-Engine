@@ -377,6 +377,12 @@ glm::vec3 NavBounds::CellCenter(uint32_t x, uint32_t y) const {
     return origin + glm::vec3(across, 0.0f, along);
 }
 
+glm::vec3 NavBounds::Direction(const glm::vec2& cellDirection) const {
+    // The same mapping CellCenter uses, without the origin and the scale: in the XY plane a row down is -y.
+    if (plane == Plane::XY) return glm::vec3(cellDirection.x, -cellDirection.y, 0.0f);
+    return glm::vec3(cellDirection.x, 0.0f, cellDirection.y);
+}
+
 std::vector<glm::vec3> NavBounds::CellCenters(const std::vector<NavGrid::Cell>& cells) const {
     std::vector<glm::vec3> centers;
     centers.reserve(cells.size());
