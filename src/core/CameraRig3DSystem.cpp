@@ -345,9 +345,7 @@ bool rtsGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
         turn(rig, axisOf("LookX") * rate + dragged().x * rig.mouseSensitivity, 0.0f);
         zoom(rig, Input::TickScroll() * rig.zoomStep + axisOf("LookY") * rig.panSpeed * s.dt);
         const glm::vec2 pan = panOf(s, rig) * (rig.panSpeed * s.dt);
-        float sine = 0.0f, cosine = 1.0f;
-        DetMath::sincos(glm::radians(state.yaw), sine, cosine);
-        state.pivot += glm::vec3(cosine, 0.0f, sine) * pan.y + glm::vec3(-sine, 0.0f, cosine) * pan.x;
+        state.pivot += CameraRig3D::GroundPan(state.yaw, pan);
     }
     if (rig.useBounds) state.pivot = CameraRig3D::ClampFocus(state.pivot, rig.boundsMin, rig.boundsMax);
     if (!finite(state.pivot)) return false;

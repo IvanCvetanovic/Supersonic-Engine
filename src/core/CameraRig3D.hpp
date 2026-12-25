@@ -167,6 +167,9 @@ CameraRigPose Blend(const CameraRigPose& from, const CameraRigPose& to, float we
 // The way the pointer at the edge of a view of `size` pixels pans: x to the right, y forward (up the screen), each -1, 0 or 1. Outside the view, nothing.
 glm::vec2 EdgePan(const glm::vec2& pointer, const glm::vec2& size, float margin);
 
+// A pan given in the view's ground axes (x right, y forward) at a yaw in degrees, as a world offset on the ground (HS19 shares it with the RTS rig).
+glm::vec3 GroundPan(float yawDegrees, const glm::vec2& pan);
+
 // The focus held inside the bounds on x and z (a pair that is the wrong way round, or not numbers, holds nothing).
 glm::vec3 ClampFocus(const glm::vec3& focus, const glm::vec2& boundsMin, const glm::vec2& boundsMax);
 

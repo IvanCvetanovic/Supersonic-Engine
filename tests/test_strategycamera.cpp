@@ -7,6 +7,7 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/CameraRig3D.hpp"
 #include "core/Components.hpp"
 #include "core/Heightfield.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -353,6 +354,23 @@ void testHeightUnder() {
     CHECK_MSG(doubled && std::fabs(*doubled - (-3.0f + 2.5f)) < 1e-4f, "one scale, the largest, on every axis");
 }
 
+// ---- the shared ground axes -------------------------------------------------------------------------------------------------------------------------------------
+
+void testGroundPanFollowsTheYaw() {
+    // At yaw -90 forward is -Z and right is +X.
+    CHECK(gap(CameraRig3D::GroundPan(-90.0f, {0.0f, 2.0f}), {0.0f, 0.0f, -2.0f}) < 1e-6f);
+    CHECK(gap(CameraRig3D::GroundPan(-90.0f, {2.0f, 0.0f}), {2.0f, 0.0f, 0.0f}) < 1e-6f);
+    CHECK(gap(CameraRig3D::GroundPan(0.0f, {0.0f, 1.0f}), {1.0f, 0.0f, 0.0f}) < 1e-6f);
+    CHECK(gap(CameraRig3D::GroundPan(0.0f, {1.0f, 0.0f}), {0.0f, 0.0f, 1.0f}) < 1e-6f);
+    // Forward is the camera's own forward laid on the ground, at any pitch.
+    for (const float yaw : {-90.0f, -12.5f, 33.0f, 140.0f}) {
+        const glm::vec3 forward = CameraRig3D::Forward(yaw, -50.0f);
+        const glm::vec3 level = glm::normalize(glm::vec3(forward.x, 0.0f, forward.z));
+        CHECK(gap(CameraRig3D::GroundPan(yaw, {0.0f, 1.0f}), level) < 1e-5f);
+        CHECK(std::fabs(glm::dot(CameraRig3D::GroundPan(yaw, {1.0f, 0.0f}), level)) < 1e-6f);
+    }
+}
+
 void runTests() {
     testHandWorkedHits();
     testAPickComingInAtTheFarEdge();
@@ -361,6 +379,7 @@ void runTests() {
     testWhatThePickSkips();
     testGroundPoint();
     testHeightUnder();
+    testGroundPanFollowsTheYaw();
 }
 
 }   // namespace
