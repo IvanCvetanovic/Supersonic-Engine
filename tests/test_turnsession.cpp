@@ -1527,4 +1527,4 @@ void runTests() {
     fourPeersOverTheWorstLinkStayOneForTenThousandTicks();
 }
 
-TEST_MAIN("test_turnsession", 3850)
+TEST_MAIN("test_turnsession", 4000)

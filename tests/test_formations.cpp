@@ -1738,4 +1738,4 @@ static void runTests() {
     testTwoFormationsWithACrowd();
 }
 
-TEST_MAIN("test_formations", 3900)
+TEST_MAIN("test_formations", 4100)

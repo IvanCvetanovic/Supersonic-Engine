@@ -3891,7 +3891,7 @@ Card: [HS10.md](2026-11-27-plan/cards/HS10.md). Nothing in the engine calls the 
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS10.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_orders`, `test_navagent`, `test_checkpoint`, `test_assetwatcher`, `test_statebreakdown`, `test_replay`, `test_determinism`, `test_simdriver` | No warning, 0 failures; `test_orders` 748 checks. It pins the hash of a 300-tick match of eight units (`899a501ae74debc0`, GCC 13.3, x86-64): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | PC | agent | BK.HS10.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_orders`, `test_navagent`, `test_checkpoint`, `test_assetwatcher`, `test_statebreakdown`, `test_replay`, `test_determinism`, `test_simdriver` | No warning, 0 failures; `test_orders` 808 checks. It pins the hash of a 300-tick match of eight units (`899a501ae74debc0`, GCC 13.3, x86-64): another value on MSVC is a finding about floating point to report, never a value to move |
 | [ ] | a laptop, then the other | agent | BK.HS10.02: a Release build on each, `test_orders` | 0 failures and the same pinned hash on both machines (a lockstep game across two machines rests on it) |
 | [ ] | one laptop | person | BK.HS10.03: the editor: an entity with a Nav Agent, Add Component > Owner; change Player and Team, save, reopen, undo, redo; then a scene that carries an `OrderQueue` (a gameplay save of a match) opened and selected | The Owner section edits and comes back as saved; the Order Queue section lists each order with its point and Clear empties it and stops the unit |
 
@@ -3901,7 +3901,7 @@ Card: [HS16.md](2026-11-27-plan/cards/HS16.md). Nothing in the engine calls the 
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS16.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_turnsession`, `test_netwire`, `test_netlink`, `test_netsock`, `test_netproof`, `test_orders`, `test_simdriver` | No warning, 0 failures; `test_turnsession` about 3,898 checks (floor 3,850) |
+| [ ] | PC | agent | BK.HS16.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_turnsession`, `test_netwire`, `test_netlink`, `test_netsock`, `test_netproof`, `test_orders`, `test_simdriver` | No warning, 0 failures; `test_turnsession` about 4,066 checks (floor 4,000) |
 | [ ] | a laptop, then the other | agent | BK.HS16.02: a Release build on each, `test_turnsession` | 0 failures on both |
 | [ ] | two machines | person | BK.HS16.03: when a game (or a small host program) runs a `TurnSession` over `UdpTransport`: a match between the two laptops on the LAN, then over a phone hotspot, with a pause, a speed change, and one laptop's network cable pulled | Both show the same match; the pulled one is named as awaited, and with a drop time set the other goes on without it; no desync |
 
@@ -3911,6 +3911,6 @@ Card: [HS7.md](2026-11-27-plan/cards/HS7.md). Nothing in the engine calls the ne
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS7.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_formations`, `test_navagent`, `test_crowd`, `test_orders` | No warning, 0 failures; `test_formations` about 3,972 checks (floor 3,900). A failing pin (`kFormationPin`) is a finding to record, not a value to re-pin |
+| [ ] | PC | agent | BK.HS7.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_formations`, `test_navagent`, `test_crowd`, `test_orders` | No warning, 0 failures; `test_formations` about 4,193 checks (floor 4,100). A failing pin (`kFormationPin`) is a finding to record, not a value to re-pin |
 | [ ] | a laptop, then the other | agent | BK.HS7.02: a Release build on each, `test_formations` | 0 failures on both, the pin included |
 | [ ] | a laptop | person | BK.HS7.03: when a game (or a small host) shows units in formation: each shape on the move, a corner, a gap in a wall, a break and a reform, with and without a crowd | They keep their places and turn with the way they go; no unit jitters at rest or runs ahead and back; a gap makes them file through and form up again |

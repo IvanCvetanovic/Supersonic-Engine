@@ -152,3 +152,4 @@ Found by review after the closing commit, each written as a test first and seen 
   `Moving` until they are there, and `Arrived` at once when nobody has to move. `kFormationPin` 1281429488758248297 to 5735455111742410541 (the long run
   reshapes groups that have arrived).
 
+After these fixes `test_formations` has 4,193 checks (floor 4,100); BK.HS7.01 and the tracker say so.
