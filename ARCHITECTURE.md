@@ -4298,6 +4298,43 @@ never writes over a file the table was not read from (`SurfaceLibrary::CanSave`)
 or could not be read, or one put there after it was found missing, would be replaced by an empty or a
 partial table, so Add and Save are off in the inspector until it is fixed or removed and reloaded.
 
+### 7v. Curves and paths: splines and path followers (HU8)
+
+A curve is a value (`core/Spline.hpp`): a list of points read as a polyline, a uniform Catmull-Rom spline, a
+chain of cubic Beziers (anchor, two controls, anchor, ...) or a Hermite curve (point, tangent, point, tangent,
+...). `SplinePath::Build` measures it once with 32 chords a segment; a distance is turned into a parameter
+inside its chord and the curve itself is evaluated there, so a sampled point is on the curve and the speed
+within a chord varies by as much as the curve's own parameter speed does over a thirty-second of a segment
+(a few per cent on a strongly bunched Bezier). A list with no segment, or whose length overflows a float, is an
+empty path; zero-length stretches and repeated points are stepped over; a list is cut at 4,096 points. The
+arithmetic is IEEE `+ - * /` and square roots, so it gives the same bits on every machine, and
+`tools/spline_ref.py` transcribes it to make the golden samples `test_spline` holds.
+
+`SplineComponent` (`core/SplineComponents.hpp`) is a curve in an entity's local frame: moving, turning or scaling
+the entity moves the curve (a Hermite tangent is a vector, so a move leaves it alone). `PathFollowerComponent`
+moves its entity along a path: its `route` (world points) if it has one, else the spline of the entity `spline`
+names, else its parent's; never its own. `PathFollowerSystem::Update` runs once a tick in the `physics` step,
+after the moving platforms, so a hit-stop, a pause or a smaller time scale (fewer ticks) slows or stops it with the rest of the world, and a held tick stops it. It is two passes (compute,
+then write) so that the order of the entities does not show. A kinematic body is moved by
+`PhysicsSystem::MoveKinematic`, so a crate on it is carried; a static or bodiless entity has its Transform written
+(in its parent's frame); a dynamic body is left to the solver with one warning. `Loop` that crosses the seam of an
+open path teleports (and snaps the interpolation); `PingPong` turns round; `Once` stops and says `finished`.
+`facing` turns the entity about Y (`Yaw`: local +Z along the travel) or Z (`Angle2D`: local +X), by `DetMath`.
+
+The follower's state (distance, direction, finished) and what a script may write (speed, mode, facing, the
+spline it names, its route) are in the state hash and in the scene, so a save brings a walking unit back where
+it was and `Distance` doubles as a start offset. The curve is authored and is not hashed. Unlike
+`MovingPlatformComponent`, whose progress is not serialised, a follower's is.
+
+A game feeds a navigation path to a follower with `PathFollowerSystem::FollowRoute(registry, unit,
+route.waypoints, speed, options)`: the unit's own position is put first (`fromEntity`), `offset` lifts the cells'
+middles to the unit's half height, and the route is walked as a polyline. There is no script ABI block for it:
+a script writes the component's fields, and a game calls the native function.
+
+With the Path tool (`P`) the editor draws the selected curve (or the path a selected follower walks) and drags its
+points, controls and tangents (`editor/SplineEdit.cpp` is the arithmetic, `editor/SplineGizmo.cpp` the ImGui layer).
+Nothing draws a curve in a game.
+
 ### 8. Concurrency
 
 The engine is single-threaded by default and parallel in three places. `JobSystem`
@@ -5244,7 +5281,7 @@ with `input-latch` counted as its two statements, and the frame's five around th
 | `input-phase` | `RecordingSession::Step` | Writes this tick's input down, or feeds a recording back and compares its checkpoints. It returns false for a replay that has run out of ticks, and that is the tick's FIRST exit (`break`): after `contacts-clear`, `interp-begin` and `input-latch`, before `plan`, so an abandoned tick is never charged to the pacer. Since S19 it is handed the RUN's tick (`clock.runTick`), which a scene load does not restart, and not the scene's (`clock.tick`): a replay that crossed a load is indexed, checkpointed and ended by the number of ticks it has run (section 8e). | `if (!m_p.recording.Step(m_p.registry, clock.runTick)) break;` |
 | `plan` | `TickPacer::BeginTick` | The dial's tick begins: it marks the tick as running and returns what the tick runs (`TimeControl::TickPlan`: physics, sprites, contacts, scripts, `held`). The plan is the dial as the tick began, so a hold asked for during tick k takes effect on tick k+1. | `m_p.pacer.BeginTick();` |
 | `events-begin` | `EventQueue::BeginTick` | Moves the pending events to the list this tick's layers and scripts read, sorted by a total key, and makes `Emit` legal. After `input-phase` (the checkpoint must see what the last tick left pending); a held tick delivers nothing and keeps what is pending. | `EventQueue::BeginTick(m_p.registry, tickPlan.held);` |
-| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (the tick shared out at the scene's `solver.stepHz`, §7a, READ HERE, every tick, right before the solver and not once a frame: at the default 60 Hz a 20 Hz tick runs three 1/60 substeps and a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts` (the last waits for `contacts-fold`), and EVERY substep appends the pairs the solver saw coming (`outApproaching`, S1) to `m_approaching`, which this step clears (inside its own block, so no statement of the tick's loop is a step of its own for it). Not run when the plan holds the world, and the step's contact lists are then cleared. **S35's `MovingPlatformSystem::Update(registry, gameTick)` is the first statement of this step's block** (once per tick, before the substeps, `MoveKinematic`'s `dt` the game tick: 7m, 7q), so a held tick moves no platform and the step list stays twenty; it is not a step of its own and the check reads no row for it. **HP1's `ProjectileSystem::Update(registry, gameTick)` is the last statement of the block** (once per tick, after the substeps, so a layer reads this tick's hits; a held tick moves no projectile and clears the hit list: 7t), likewise not a step of its own. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);` |
+| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (the tick shared out at the scene's `solver.stepHz`, §7a, READ HERE, every tick, right before the solver and not once a frame: at the default 60 Hz a 20 Hz tick runs three 1/60 substeps and a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts` (the last waits for `contacts-fold`), and EVERY substep appends the pairs the solver saw coming (`outApproaching`, S1) to `m_approaching`, which this step clears (inside its own block, so no statement of the tick's loop is a step of its own for it). Not run when the plan holds the world, and the step's contact lists are then cleared. **S35's `MovingPlatformSystem::Update(registry, gameTick)` is the first statement of this step's block** (once per tick, before the substeps, `MoveKinematic`'s `dt` the game tick: 7m, 7q), so a held tick moves no platform and the step list stays twenty; it is not a step of its own and the check reads no row for it. **HU8's `PathFollowerSystem::Update(registry, gameTick)` runs right after it** (the same: once per tick, before the substeps, a held tick moves no follower: 7v). **HP1's `ProjectileSystem::Update(registry, gameTick)` is the last statement of the block** (once per tick, after the substeps, so a layer reads this tick's hits; a held tick moves no projectile and clears the hit list: 7t), likewise not a step of its own. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);` |
 | `clock` | `SimulationClock` | `++clock.tick`, advanced once per tick and never from the frame delta, and a held tick is counted again as held (the world's own time does not advance for it). Since S19 the same step counts `++clock.runTick` between the two: the RUN's tick, which the scene loader carries across every kind of load where it installs a fresh clock (`tick` starts again, by design), counted for a held tick too, and in no hash and no file; it is what the recording session is indexed by. | `++clock.tick;`, `++clock.runTick;` and `if (tickPlan.held) ++clock.heldTicks;` |
 | `sprites` | `SpriteAnimationSystem::Update` | Sprite flipbooks on the tick, before the layers, so a game that reads a sprite's frame in its own `FixedUpdate` reads this tick's. Since S18 the same block does two more things: `SpriteEvents::Collect` runs just BEFORE the flipbooks (the cells the step they are about to take enters, read from the state they are about to advance, so the tick's list is complete when the flipbooks have run) and `TweenSystem::Update` just after them, so a tween is held with the world and read the same way; a held tick clears the sprite event list (8g). Since S27 the block ends with `AnimationFeedback::DispatchSprite`, which acts on the tick's sprite events named `cue:` (a sound cue request) or `fx:` (an effect spawn queued for the `commands` step, 8h). | `SpriteAnimationSystem::Update(m_p.registry, gameTick);` |
 | `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are, and `debug-contacts` and `tracker` read the list this step completes, so they stand after it. Since S1 this step, `debug-contacts` and `tracker` stand ABOVE `layers` (they were below it, and a layer read the previous tick's events while a script read this one's). | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |

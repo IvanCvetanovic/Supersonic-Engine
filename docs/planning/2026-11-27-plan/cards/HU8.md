@@ -65,3 +65,18 @@ Backlog (unplaced) | lane: cloud | 2-3 person-weeks (guess, the row's) | depends
 **Not built**
 
 Script ABI; handles for a follower's `route` (it is runtime data); debug draw of paths in the `--debug-draw` view; speed profiles or easing along a path; banking or an up vector along a curve; camera rails (HU7, HU18 use the sampler); centripetal Catmull-Rom; a surface or patch type.
+
+## As built
+
+Built in seven commits on `cloud/bk-world`: the card, the value types (step 2), the components and codec (step 3), the system, tick and hash (step 4), the routes (step 5), the editor (step 6) and this documentation (step 7).
+
+What changed against the design above:
+
+- **A distance is turned into a parameter inside its chord and the curve is evaluated there**, so a sample is on the curve. The first tolerance written for the distance test (0.01 of the step) was wrong: a chord interpolates the parameter linearly, and the measured spread on the test's curve is 0.0126 at a step of 0.5, so the bound is 1/16 of the step with the reason beside it in the test. No code changed for it.
+- **The editor's handles** are points (squares) and controls and tangent tips (circles). A dragged Bezier anchor takes its two controls with it, including the last point of a closed chain for the first anchor, as the card said; a tangent is drawn a third of its length from its point and a drag of it counts three times.
+- **A spline reference is renumbered by an additive load** through `SceneSwitch::ForEachReference`; inside a prefab instance it is not (`EntityRef`s are not renumbered there), which is why the parent's spline is the fallback.
+- **The inspector** lists the first 256 points of a long spline; removing a Path Follower zeroes a kinematic body's velocity (as removing a Moving Platform does), unless a platform still drives the body.
+
+What holds it: `test_spline` (golden samples and follower steps from `tools/spline_ref.py`, checked by `tools/check.sh docs`; a demo scene with a crate carried by a lift; a replay; a changed scene that diverges at tick 60; a Runtime save mid-walk; the hash; the editor's arithmetic and one headless ImGui frame of the gizmo). Mutants that the suite kills: a follower that writes the Transform instead of `MoveKinematic`, no `* 3` on a tangent drag, a click that writes, the wrong points removed from a Bezier, a tangent drawn at full length, a gizmo that offers handles in Play, one that follows the selection to another spline, one that lights under a floating panel, and a reference that the additive load does not visit.
+
+Not held by any suite: the inspector sections and Add Component entries (nothing drives the inspector here), the toolbar button and the menu item, the P key being read by the editor (the rule it feeds is held), and what the tool looks and feels like on a real window: the local testing queue has them (BK.HU8.03 to BK.HU8.05). No script ABI block: the ABI stays 14.16.
