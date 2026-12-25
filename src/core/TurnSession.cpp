@@ -235,6 +235,7 @@ TurnSession::TurnSession(Net::Transport& transport, const Net::NetTimeSource& ti
     m_delay = c.delayTurns;
     Net::LockstepConfig link = c.link;
     link.inputDelayTicks = 0;   // the delay is in turns, and is the session's
+    link.silenceMicros = c.dropAfterMicros;
     m_link = std::make_unique<Net::LockstepSession>(transport, time, m_queue, link, [this](uint64_t tick, const std::vector<std::vector<uint8_t>>& payloads) {
         compose(tick, payloads);
         return Input::TickInput{};
@@ -268,7 +269,7 @@ bool TurnSession::beginTick(entt::registry& registry, uint64_t runTick) {
     }
     const uint64_t turn = TurnOf(runTick);
     const bool first = (runTick - start) % m_config.ticksPerTurn == 0;
-    if (m_desync.found && turn >= m_desync.foundAtTurn) {
+    if (m_link->Removed() || (m_desync.found && turn >= m_desync.foundAtTurn)) {
         m_waiting = TurnWaiting{};
         return false;
     }
@@ -286,12 +287,15 @@ uint32_t TurnSession::missingFor(uint64_t turn) const {
     uint32_t missing = 0;
     for (uint8_t slot = 0; slot < m_config.link.playerCount; ++slot) {
         const uint64_t said = slot == m_config.link.localSlot ? m_link->NextLocalTick() : m_link->NextNeeded(slot);
-        if (said < end && !m_link->DroppedFrom(slot)) missing |= uint32_t{1} << slot;
+        // Nothing is awaited from a dropped player past its cut.
+        const std::optional<uint64_t> cut = m_link->DroppedFrom(slot);
+        if (said < (cut ? std::min(end, *cut) : end)) missing |= uint32_t{1} << slot;
     }
     return missing;
 }
 
 std::string TurnSession::StatusLine() const {
+    if (Removed()) return "this player was removed from the match";
     if (m_desync.found) {
         return "turn " + std::to_string(m_desync.foundAtTurn) + ": the players' states differ at turn " + std::to_string(m_desync.turn) + " (tick " + std::to_string(m_desync.tick) +
                "), the match is stopped";
@@ -320,6 +324,12 @@ void TurnSession::assemble(uint64_t turn) {
     const std::vector<std::vector<std::vector<uint8_t>>>& ticks = m_chunks[turn];
     Turn assembled;
     for (uint8_t slot = 0; slot < m_config.link.playerCount; ++slot) {
+        // A dropped player says nothing from the turn its cut is in; that turn carries the Drop, which every peer makes for itself.
+        const std::optional<uint64_t> cut = m_link->DroppedFrom(slot);
+        if (cut && TurnOf(*cut) <= turn) {
+            if (TurnOf(*cut) == turn) assembled.commands.push_back(MakeDropCommand(slot, static_cast<DropPolicy>(m_link->DroppedPolicy(slot))));
+            continue;
+        }
         std::vector<std::vector<uint8_t>> chunks;
         for (const auto& payloads : ticks) chunks.push_back(payloads.empty() ? std::vector<uint8_t>{} : payloads[slot]);
         TurnPacket packet;
@@ -487,7 +497,13 @@ void TurnSession::Pump(uint64_t runTick) {
     m_link->Pump(runTick);
     flush();
     m_link->Flush();
-    if (m_waiting.waiting) m_waiting.missingSlots = missingFor(m_waiting.turn);
+    if (!m_waiting.waiting) return;
+    m_waiting.missingSlots = missingFor(m_waiting.turn);
+    // The host gives up on a player the run waits for that has been quiet too long.
+    if (m_config.dropAfterMicros == 0 || m_config.link.localSlot != 0) return;
+    const uint32_t gone = m_waiting.missingSlots & m_link->Report().silentSlots;
+    for (uint8_t slot = 1; slot < m_config.link.playerCount; ++slot)
+        if ((gone & (uint32_t{1} << slot)) != 0) RequestDrop(slot, m_config.dropPolicy);
 }
 
 } // namespace Supersonic

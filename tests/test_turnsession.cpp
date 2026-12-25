@@ -1186,6 +1186,117 @@ void testWithoutTheExchangeNothingStopsADifference() {
     CHECK_MSG(match.firstDifference({0, 1}, 400) == 204, "the peers differ from the turn after the change: " + std::to_string(match.firstDifference({0, 1}, 400)));
 }
 
+// ---- a player who goes silent --------------------------------------------------------------------------------------------------
+
+glm::vec3 positionOf(Match& match, int slot, EntityIds::Id id) {
+    entt::registry& registry = match.at(slot).host->Registry();
+    const entt::entity e = EntityIds::Find(registry, id);
+    return e == entt::null ? glm::vec3(0.0f) : registry.get<TransformComponent>(e).position;
+}
+
+struct Dropped {
+    uint64_t hash{0};
+    glm::vec3 unit{0.0f};
+    Seen seen;
+};
+
+Dropped aSilentPlayerIsDroppedByItsTime(DropPolicy policy, const char* name) {
+    MatchSetup setup = setupOf(3, "wifi");
+    setup.config.dropAfterMicros = 500000;
+    setup.config.dropPolicy = policy;
+    Match match(name, setup);
+    match.bot = movingBot;
+    CHECK(match.runTo(180));
+    match.at(2).dead = true;
+    for (int i = 0; i < 3; ++i) match.at(2).cut->blocked.insert(match.at(i).cut->LocalAddress());
+    CHECK_MSG(match.runTo(720, 2000), "the others go on");
+    CHECK_MSG(match.firstDifference({0, 1}, 720) == ~uint64_t{0}, "alike after the drop: " + std::to_string(match.firstDifference({0, 1}, 720)));
+    CHECK(match.executed(0, 720) == match.executed(1, 720));
+
+    Dropped out;
+    for (int i = 0; i < 2; ++i) {
+        CHECK_MSG(IsPlayerDropped(match.at(i).host->Registry(), 2), "it is in the state");
+        CHECK(IsPlayerAi(match.at(i).host->Registry(), 2) == (policy == DropPolicy::Ai));
+    }
+    size_t drops = 0;
+    for (const auto& [tick, c] : match.at(0).seen->executed) {
+        if (tick >= 720 || c.type != static_cast<uint8_t>(SessionCommand::Drop)) continue;
+        ++drops;
+        CHECK_EQ(c.point.x, 2);
+        CHECK(c.point.y == static_cast<int32_t>(policy));
+        CHECK_MSG(tick % 6 == 0 && tick > 150, "at a turn's first tick, after it went quiet: " + std::to_string(tick));
+    }
+    CHECK_EQ(drops, 1u);
+    CHECK_MSG(match.at(0).turns->Link().DroppedFrom(2).has_value() && !match.at(0).turns->Waiting().waiting, "nothing is awaited from it");
+    CHECK_MSG(match.at(0).longestWait >= 20 && match.at(0).longestWait < 80, "they waited for about the time allowed: " + std::to_string(match.at(0).longestWait) + " frames");
+
+    // The match, drop included, is its command log.
+    match.at(0).log->Finish(match.at(0).host->Registry());
+    const Replayed replay = replayOf(match, match.at(0).log->Log());
+    CHECK_MSG(replay.reproduced, "diverged at " + std::to_string(replay.divergedAt) + " " + replay.why);
+    CHECK(IsPlayerDropped(replay.host->Registry(), 2));
+
+    out.hash = match.at(0).seen->hashes.at(714);
+    out.unit = positionOf(match, 0, match.ids[2][0]);
+    return out;
+}
+
+void testTheHostCanDropAPlayerAndTheDroppedOneIsTold() {
+    Match match("told", setupOf(3, "wifi"));
+    match.bot = movingBot;
+    CHECK(match.runTo(120));
+    CHECK_MSG(!match.at(1).turns->RequestDrop(2, DropPolicy::Remove), "only the host drops");
+    CHECK(match.at(0).turns->RequestDrop(2, DropPolicy::Remove));
+    CHECK(match.runTo(120, 10));
+    for (int i = 0; i < 400 && !match.at(2).turns->Removed(); ++i) match.frame();
+    CHECK(match.at(2).turns->Removed());
+    CHECK_MSG(match.at(2).turns->StatusLine().find("removed") != std::string::npos, match.at(2).turns->StatusLine());
+    // From the moment it is told, it runs no tick.
+    const uint64_t stopped = match.at(2).host->Tick();
+    for (int i = 0; i < 400; ++i) match.frame();
+    CHECK_EQ(match.at(2).host->Tick(), stopped);
+    CHECK(match.at(0).host->Tick() > stopped + 200);
+    CHECK_MSG(match.firstDifference({0, 1}, 480) == ~uint64_t{0}, "alike after the drop");
+    const std::optional<uint64_t> cut = match.at(0).turns->Link().DroppedFrom(2);
+    CHECK(cut.has_value());
+    CHECK_MSG(match.firstDifference({0, 2}, std::min(stopped, cut.value_or(0))) == ~uint64_t{0}, "the removed one was alike up to the cut");
+}
+
+void testNoPlayerIsDroppedUnlessSilentForTheTimeAllowed() {
+    // No time allowed set: the others stand and wait.
+    {
+        Match match("noauto", setupOf(3, "lan"));
+        match.bot = movingBot;
+        CHECK(match.runTo(120));
+        match.at(2).dead = true;
+        for (int i = 0; i < 300; ++i) match.frame();
+        CHECK(match.at(0).host->Tick() < 200 && match.at(0).turns->Waiting().waiting);
+        CHECK(!match.at(0).turns->Link().DroppedFrom(2));
+    }
+    // A player who is quiet for less than the time allowed, and a slow one whose packets still come, stay.
+    {
+        MatchSetup setup = setupOf(3, "lan");
+        setup.config.dropAfterMicros = 500000;
+        Match match("brief", setup);
+        match.bot = movingBot;
+        CHECK(match.runTo(120));
+        for (int i = 0; i < 3; ++i) match.at(2).cut->blocked.insert(match.at(i).cut->LocalAddress());
+        for (int i = 0; i < 20; ++i) match.frame();   // 340 ms
+        match.at(2).cut->blocked.clear();
+        CHECK(match.runTo(300));
+        for (int i = 0; i < 1000; ++i) {
+            if (i % 8 == 0) match.frame();             // nobody runs for 136 ms at a time
+            else {
+                match.time.Advance(17000);
+                for (auto& p : match.peers) p->link->Pump();
+            }
+        }
+        CHECK(!match.at(0).turns->Link().DroppedFrom(2) && !match.at(0).turns->Link().DroppedFrom(1));
+        CHECK(!IsPlayerDropped(match.at(0).host->Registry(), 2));
+        CHECK(match.firstDifference({0, 1, 2}, 300) == ~uint64_t{0});
+    }
+}
+
 void runTests() {
     aSilentPlayerIsDroppedForEveryoneAtOneTick(1);
     aSilentPlayerIsDroppedForEveryoneAtOneTick(0);
@@ -1213,6 +1324,12 @@ void runTests() {
     testAStateThatDiffersStopsEveryPeerAtOneTurnAndSaysWhat();
     testWithoutTheExchangeNothingStopsADifference();
     testAPeerWhoseHashIsNotOursStopsTheMatch();
+    const Dropped removed = aSilentPlayerIsDroppedByItsTime(DropPolicy::Remove, "drop_remove");
+    const Dropped ai = aSilentPlayerIsDroppedByItsTime(DropPolicy::Ai, "drop_ai");
+    CHECK_MSG(removed.hash != ai.hash, "the policy is part of the state");
+    CHECK_MSG(ai.unit != removed.unit, "and the game played the units of a player left to it");
+    testTheHostCanDropAPlayerAndTheDroppedOneIsTold();
+    testNoPlayerIsDroppedUnlessSilentForTheTimeAllowed();
 }
 
 TEST_MAIN("test_turnsession", 1)

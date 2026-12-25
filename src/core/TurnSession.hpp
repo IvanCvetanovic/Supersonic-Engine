@@ -115,6 +115,10 @@ struct TurnConfig {
     // Every `checkTurns` turns each peer hashes its state (StateHash::Compute) at the turn's first tick and says it with a later turn; when the hashes of one turn differ, every peer stops at the
     // same turn. 0: no check. The same on every peer (a session's term).
     uint32_t checkTurns{10};
+    // A player the run has waited for and not heard from for this long is dropped by the host, with `dropPolicy` (0: only by RequestDrop, and everyone waits). The time is counted from when the
+    // session was made, so make it when every player is ready to run. Read by the host alone.
+    uint64_t dropAfterMicros{0};
+    DropPolicy dropPolicy{DropPolicy::Remove};
     // Where this peer writes what it had (StateHash::Dump of the turn that differed) when the peers disagree; empty writes nothing. Setting it keeps the breakdown of the last few checked turns.
     std::string desyncDumpPath;
 };
@@ -179,6 +183,10 @@ public:
     // The host's only: the turns between saying and doing, for everyone, from the turn that carries it out.
     bool SetDelay(uint32_t turns) { return Submit(MakeDelayCommand(0, turns)); }
     uint32_t DelayTurns() const { return m_delay; }
+    // The host's only: drop `slot` (Net::LockstepSession::RequestDrop). Every peer carries out the Drop command at the same turn and awaits nothing more from it.
+    bool RequestDrop(uint8_t slot, DropPolicy policy) { return Valid() && m_link->RequestDrop(slot, static_cast<uint8_t>(policy)); }
+    // This player was dropped: its run is over.
+    bool Removed() const { return Valid() && m_link->Removed(); }
 
     uint64_t TurnOf(uint64_t tick) const;
     const TurnWaiting& Waiting() const { return m_waiting; }
