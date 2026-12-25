@@ -129,6 +129,11 @@ public:
     // A wall of the game's own (a tile map), `height` metres above the ground; 0 takes it away. False off the grid or with no store.
     static bool SetWall(entt::registry& registry, uint32_t x, uint32_t y, float height);
 
+    // The ground under each cell's middle from the heightfield terrains the solver would collide with as ground (not a trigger, on a layer of `layerMask`, switched on, no box,
+    // capsule or sphere of its own, upright), the highest where several cover a cell, 0 where none does. XZ only. Call it after a load and when a terrain changes: every watcher
+    // looks again on its turn. Returns how many cells have terrain under them; 0 with no store.
+    static uint32_t StampTerrain(entt::registry& registry, uint32_t layerMask = 0xFFFFFFFFu);
+
     // One step: the blockers, the watchers and each team's list of what it sees. Nothing with no store.
     static void Update(entt::registry& registry);
 

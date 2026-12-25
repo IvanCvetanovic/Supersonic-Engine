@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Heightfield terrain is the ground of the vision grid (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: one function
+Changed:    `VisionSystem::StampTerrain(registry, layerMask)` writes each cell's ground from the heightfield colliders under its middle (the highest wins; XZ only), so hills block sight.
+Affects:    Nothing that does not call it.
+To do:      Nothing. A game with terrain calls it after a load and after a terrain changes.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (every cell against the collision field, two terrains, a scale, what is not ground, hills that hide).
+
 ### A Runtime save carries the vision store (HS12)    the commit that carries this entry, 25 December 2026
 Level:      Additive: one member of the Runtime block, only when the store exists
 Changed:    `RuntimeState` writes "Vision" (the store's bytes: configuration, layers, walls, watchers and their bits, blockers, what each team saw) and restores it; a block whose member does not read is refused.

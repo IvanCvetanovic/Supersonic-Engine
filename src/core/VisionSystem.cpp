@@ -7,6 +7,9 @@
 
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
+#include "core/Heightfield.hpp"
+#include "core/HeightfieldCache.hpp"
+#include "core/Log.hpp"
 #include "core/SpatialIndex.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
@@ -453,6 +456,71 @@ bool VisionSystem::SetWall(entt::registry& registry, uint32_t x, uint32_t y, flo
     rebuild(state->m_grid, state->m_walls, state->m_blockers, rect);
     markStale(state->m_watchers, rect);
     return true;
+}
+
+uint32_t VisionSystem::StampTerrain(entt::registry& registry, uint32_t layerMask) {
+    VisionState* state = registry.ctx().find<VisionState>();
+    if (state == nullptr) return 0;
+    const VisionConfig& config = state->m_config;
+    if (config.bounds.plane != NavBounds::Plane::XZ) return 0;
+    const double cell = config.bounds.cellSize;
+    std::vector<int32_t> ground(state->m_grid.CellCount(), 0);
+    std::vector<bool> covered(state->m_grid.CellCount(), false);
+    const bool anyInactive = Activation::Any(registry);
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    for (auto [entity, transform, terrain] : registry.view<const TransformComponent, const HeightfieldColliderComponent>().each()) {
+        if (terrain.isTrigger || (layerMask != 0xFFFFFFFFu && (terrain.layer & layerMask) == 0u)) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        // The solver collides such an entity as the box, capsule or sphere it also has.
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent>(entity)) continue;
+        const Heightfield* field = cache.Read(terrain);
+        if (field == nullptr) continue;
+        // The terrain's place, as the solver and NavSystem::StampHeightfield read it: translation, the columns' directions, the largest column length for all three axes.
+        const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+        const glm::vec3 origin(world[3]);
+        glm::vec3 axes[3];
+        float largest = 0.0f;
+        for (int axis = 0; axis < 3; ++axis) {
+            const glm::vec3 column(world[axis]);
+            const float length = glm::length(column);
+            axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+            largest = std::max(largest, length);
+        }
+        const float scale = largest > 1e-6f ? largest : 1.0f;
+        const bool upright = axes[1].y >= 1.0f - 1e-6f && std::fabs(axes[0].y) <= 1e-3f && std::fabs(axes[2].y) <= 1e-3f &&
+                             std::fabs(glm::dot(axes[0], axes[2])) <= 1e-3f && glm::dot(glm::cross(axes[0], axes[1]), axes[2]) > 0.0f;
+        if (!upright) {
+            SUPERSONIC_LOG_WARN("VisionSystem") << "a terrain that is tilted, mirrored or sheared is not stamped: only an upright one is.";
+            continue;
+        }
+        size_t i = 0;
+        for (uint32_t y = 0; y < config.height; ++y) {
+            for (uint32_t x = 0; x < config.width; ++x, ++i) {
+                const glm::vec3 delta(static_cast<float>(config.bounds.origin.x + (x + 0.5) * cell) - origin.x, 0.0f,
+                                      static_cast<float>(config.bounds.origin.z + (y + 0.5) * cell) - origin.z);
+                const float localX = glm::dot(delta, axes[0]) / scale;
+                const float localZ = glm::dot(delta, axes[2]) / scale;
+                float height = 0.0f;
+                if (!field->HeightAt(localX, localZ, height)) continue;
+                const int32_t mm = millimetres(origin.y + scale * (axes[0].y * localX + axes[1].y * height + axes[2].y * localZ));
+                ground[i] = covered[i] ? std::max(ground[i], mm) : mm;
+                covered[i] = true;
+            }
+        }
+    }
+    const uint64_t before = state->m_grid.GroundDigest();
+    uint32_t under = 0;
+    size_t i = 0;
+    for (uint32_t y = 0; y < config.height; ++y) {
+        for (uint32_t x = 0; x < config.width; ++x, ++i) {
+            state->m_grid.SetGround(static_cast<int32_t>(x), static_cast<int32_t>(y), ground[i]);
+            under += covered[i] ? 1 : 0;
+        }
+    }
+    if (state->m_grid.GroundDigest() != before) {
+        markStale(state->m_watchers, VisionRect{0, 0, static_cast<int32_t>(config.width) - 1, static_cast<int32_t>(config.height) - 1});
+    }
+    return under;
 }
 
 void VisionSystem::Update(entt::registry& registry) {

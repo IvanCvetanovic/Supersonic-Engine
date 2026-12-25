@@ -7,6 +7,8 @@
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Heightfield.hpp"
+#include "core/HeightfieldCache.hpp"
 #include "core/NavGrid.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SpatialIndex.hpp"
@@ -1084,6 +1086,133 @@ static void testTheStoreAsBytes() {
     CHECK(read.ToBytes() == before);
 }
 
+static entt::entity terrain(entt::registry& registry, const glm::vec3& position, float heightScale, uint32_t width = 17, uint32_t depth = 13) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = position;
+    HeightfieldColliderComponent collider;
+    collider.width = width;
+    collider.depth = depth;
+    collider.heightScale = heightScale;
+    registry.emplace<HeightfieldColliderComponent>(e, collider);
+    EntityIds::Assign(registry, e);
+    return e;
+}
+
+// What a cell's ground should be: the terrain's own surface under the cell's middle, asked of the collision field directly; 0 where there is no surface.
+static int32_t expectedGround(entt::registry& registry, entt::entity e, int x, int y, bool& covered) {
+    const auto& transform = registry.get<TransformComponent>(e);
+    const Heightfield* field = HeightfieldCache::For(registry).Read(registry.get<HeightfieldColliderComponent>(e));
+    const float scale = transform.scale.x;
+    const float localX = (static_cast<float>(x) + 0.5f - transform.position.x) / scale;
+    const float localZ = (static_cast<float>(y) + 0.5f - transform.position.z) / scale;
+    float height = 0.0f;
+    covered = field != nullptr && field->HeightAt(localX, localZ, height);
+    return covered ? static_cast<int32_t>(std::floor(double(transform.position.y + scale * height) * 1000.0 + 0.5)) : 0;
+}
+
+static void testTheTerrainIsTheGround() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(32, 24, 1)));
+    const entt::entity low = terrain(registry, glm::vec3(10.0f, 0.5f, 8.0f), 6.0f);
+    CHECK(VisionSystem::StampTerrain(registry) > 100);
+    const VisionState* state = VisionSystem::Find(registry);
+    int wrong = 0;
+    int raised = 0;
+    for (int y = 0; y < 24; ++y)
+        for (int x = 0; x < 32; ++x) {
+            bool covered = false;
+            const int32_t want = expectedGround(registry, low, x, y, covered);
+            wrong += state->Grid().GroundAt(x, y) != want;
+            raised += want > 1000;
+        }
+    CHECK_EQ(wrong, 0);
+    CHECK_MSG(raised > 40, "control: the terrain is not flat: " + std::to_string(raised));
+
+    // A scale, and a second terrain over the first: the highest wins.
+    registry.get<TransformComponent>(low).scale = glm::vec3(2.0f);
+    const entt::entity high = terrain(registry, glm::vec3(20.0f, 3.0f, 10.0f), 2.0f, 9, 9);
+    CHECK(VisionSystem::StampTerrain(registry) > 200);
+    state = VisionSystem::Find(registry);
+    int both = 0;
+    wrong = 0;
+    for (int y = 0; y < 24; ++y)
+        for (int x = 0; x < 32; ++x) {
+            bool a = false;
+            bool b = false;
+            const int32_t first = expectedGround(registry, low, x, y, a);
+            const int32_t second = expectedGround(registry, high, x, y, b);
+            const int32_t want = a && b ? std::max(first, second) : (a ? first : second);
+            both += a && b;
+            wrong += state->Grid().GroundAt(x, y) != want;
+        }
+    CHECK_EQ(wrong, 0);
+    CHECK_MSG(both > 20, "the two overlap: " + std::to_string(both));
+
+    // What the solver does not collide as ground is not ground: the grid is flat again.
+    registry.destroy(high);
+    const auto flat = [&] {
+        const uint32_t under = VisionSystem::StampTerrain(registry);
+        const VisionState* now = VisionSystem::Find(registry);
+        int nonzero = 0;
+        for (int y = 0; y < 24; ++y)
+            for (int x = 0; x < 32; ++x) nonzero += now->Grid().GroundAt(x, y) != 0;
+        return under == 0 && nonzero == 0;
+    };
+    registry.get<HeightfieldColliderComponent>(low).isTrigger = true;
+    CHECK_MSG(flat(), "a trigger");
+    registry.get<HeightfieldColliderComponent>(low).isTrigger = false;
+    CHECK_EQ(VisionSystem::StampTerrain(registry, ~registry.get<HeightfieldColliderComponent>(low).layer), uint32_t{0});
+    Activation::SetActive(registry, low, false);
+    CHECK_MSG(flat(), "switched off");
+    Activation::SetActive(registry, low, true);
+    registry.emplace<SphereColliderComponent>(low);
+    CHECK_MSG(flat(), "an entity with a sphere is a sphere");
+    registry.remove<SphereColliderComponent>(low);
+    registry.get<TransformComponent>(low).rotation = glm::vec3(0.4f, 0.0f, 0.0f);
+    CHECK_MSG(flat(), "a tilted terrain is not stamped");
+    registry.get<TransformComponent>(low).rotation = glm::vec3(0.0f);
+    CHECK_MSG(!flat(), "control: and level again it is");
+
+    entt::registry plane;
+    VisionConfig xy = config();
+    xy.bounds.plane = NavBounds::Plane::XY;
+    CHECK(VisionSystem::Configure(plane, xy));
+    terrain(plane, glm::vec3(10.0f, 0.0f, 8.0f), 6.0f);
+    CHECK_MSG(VisionSystem::StampTerrain(plane) == 0, "a top-down 2D game has no heights");
+    entt::registry none;
+    CHECK(VisionSystem::StampTerrain(none) == 0);
+}
+
+// Hills hide what flat ground showed, and the watchers that were already there look again.
+static void testHillsHide() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(VisionSystem::Configure(registry, config(32, 24, 1)));
+    unit(registry, at(4, 8), 0, 24.0f, 1.0f);
+    VisionSystem::Update(registry);
+    const auto visible = [&] {
+        int n = 0;
+        for (int y = 0; y < 24; ++y)
+            for (int x = 0; x < 32; ++x) n += VisionSystem::IsVisible(registry, 0, x, y);
+        return n;
+    };
+    const int before = visible();
+    const uint64_t flatHash = StateHash::Compute(registry);
+    terrain(registry, glm::vec3(10.0f, 0.0f, 8.0f), 9.0f, 21, 17);
+    CHECK(VisionSystem::StampTerrain(registry) > 0);
+    CHECK_MSG(StateHash::Compute(registry) != flatHash, "the ground is state");
+    CHECK_EQ(visible(), before);   // until the update
+    VisionSystem::Update(registry);
+    CHECK_MSG(visible() < before - 20, "hills hide: " + std::to_string(visible()) + " of " + std::to_string(before));
+    VisionState read;
+    CHECK(read.FromBytes(VisionSystem::Find(registry)->ToBytes()));
+    int differing = 0;
+    for (int y = 0; y < 24; ++y)
+        for (int x = 0; x < 32; ++x) differing += read.Grid().GroundAt(x, y) != VisionSystem::Find(registry)->Grid().GroundAt(x, y);
+    CHECK_EQ(differing, 0);
+}
+
 namespace {
 
 void runTests() {
@@ -1107,6 +1236,8 @@ void runTests() {
     testTheHash();
     testAReplacingLoadRemovesTheStore();
     testWhatAnObserverCanSee();
+    testTheTerrainIsTheGround();
+    testHillsHide();
     testTheStoreAsBytes();
     testTheComponentsAreSaved();
     testTheInspectorShowsVisionAndBlocker();
