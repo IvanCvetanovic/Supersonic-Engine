@@ -623,7 +623,8 @@ bool InputStdString(const char* label, std::string& value) {
                             &ResizeStdString, &value);
 }
 
-// HU4: the key of a label, button or field in the game's string tables, the values of its placeholders, and what that shows now.
+// HU4: the key of a label, button or field in the game's string tables, the values of its placeholders, and what that shows now. `id` differs between the three
+// components: an entity may hold more than one of them, and their headers push no id of their own.
 void drawTextKey(const entt::registry& registry, const char* id, std::string& key, std::vector<TextArg>& args) {
     ImGui::PushID(id);
     InputStdString("Text Key", key);
@@ -2918,7 +2919,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Text", buffer, sizeof(buffer))) {
                 text.text = buffer;
             }
-            drawTextKey(registry, "textKey", text.textKey, text.args);
+            drawTextKey(registry, "textKey##text", text.textKey, text.args);
 
             drawAnchorCombo("Anchor", text.anchor);
             ImGui::DragFloat2("Offset", glm::value_ptr(text.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3156,7 +3157,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Label", buffer, sizeof(buffer))) {
                 button.label = buffer;
             }
-            drawTextKey(registry, "textKey", button.textKey, button.args);
+            drawTextKey(registry, "textKey##button", button.textKey, button.args);
 
             drawAnchorCombo("Anchor##button", button.anchor);
             ImGui::DragFloat2("Offset##button", glm::value_ptr(button.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3232,7 +3233,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Placeholder", buffer, sizeof(buffer))) {
                 field.placeholder = buffer;
             }
-            drawTextKey(registry, "textKey", field.textKey, field.args);
+            drawTextKey(registry, "textKey##field", field.textKey, field.args);
 
             drawAnchorCombo("Anchor##field", field.anchor);
             ImGui::DragFloat2("Offset##field", glm::value_ptr(field.offset), 1.0f, -4000.0f, 4000.0f);
