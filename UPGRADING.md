@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Formations: slot shapes for groups of units, core/Formations (HS7)    the HS7 commits, 25 December 2026
+Level:      Build and Compile (additive: a new header `core/Formations.hpp` and a suite)
+Changed:    New `core/Formations.hpp`: the shapes (line, column, box, wedge, circle and a game's own offsets) as `FormationSlots`, and where a slot is in the world. Nothing calls any of it unless a game does.
+Affects:    No game.
+To do:      Nothing. A game that already has its own `Supersonic::FormationShape`, `FormationTemplate`, `FormationSlot` or `FormationStore` would have to rename them; neither live game does.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_formations` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
+
 ### A lockstep game in turns of commands: `TurnSession` (HS16)    the HS16 commits, 25 December 2026
 Level:      Build and Compile (additive: a new class in `core/TurnSession.hpp`)
 Changed:    New `TurnSession` over `Net::LockstepSession`: `ticksPerTurn` run ticks are a turn (default 6), each player says in turn T what it wants done in turn T + `delayTurns` (default 2) with `Submit`, its `Provider()` (the host's input) refuses a turn's first tick until every player's turn has arrived (`Waiting()` and `StatusLine()` say who is awaited), and the game's layer gets that turn's commands, in (player, sequence) order, from `Due` at the turn's first tick. A turn packet is up to `ticksPerTurn * 255 - 64` bytes of commands, cut into one piece per tick. `TurnConfig::seed` (the host's) is said in turn 0 and reseeds `RandomService` on every peer before anything is drawn; `Pause`, `Resume`, `SetSpeed` and `SetDelay` are commands and take effect at the same tick on every peer. A match's command log plays back in a lone host. Every `TurnConfig::checkTurns` turns (default 10) each peer hashes its state at the turn's first tick and says it with a later turn; when the hashes of one turn differ every peer stops at the same turn, `Desync()` says which turn and what each had, and each writes its `StateHash::Dump` to `desyncDumpPath` if one is set. A player the others wait for and have not heard from for `dropAfterMicros` (0, the default: never) is dropped by the host with `dropPolicy` (`Remove` or `Ai`, which the game reads with `IsPlayerDropped` / `IsPlayerAi`), or by `RequestDrop`; every peer carries out the `Drop` command at the same turn, and the dropped player's `Removed()` turns true. `SessionTerms` (scene path, content hash from `HashFile`, `EngineVersion()`, the game's settings hash, turn length, delay, check interval, drop policy) hashes to one number for `HandshakeConfig::worldHash`, so a joiner whose terms differ is turned away.
