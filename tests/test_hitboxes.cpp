@@ -11,6 +11,7 @@
 #include "core/Components.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/WorldShapes.hpp"
+#include "editor/InspectorPanel.hpp"
 #include "core/EntityIds.hpp"
 #include "core/HeadlessRun.hpp"
 #include "core/HitboxSystem.hpp"
@@ -26,6 +27,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include <cmath>
 #include <cstdint>
@@ -856,6 +859,105 @@ void testTheDebugViewDrawsTheZones() {
     CHECK(DebugDraw::FormatDebugDrawBlock({sample}, colliders).find("Hitbox") == std::string::npos);
 }
 
+// ---- the inspector ---------------------------------------------------------------------------------------------------------------------
+
+// The inspector's sections, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; the way test_projectiles does it). A widget is
+// found by its ImGui id: the window's, then the entity, then the label.
+struct InspectorFrames {
+    InspectorFrames(entt::registry& registry, entt::entity entity, AnimationLibrary* library) : registry(registry), entity(entity) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+        panel.SetAnimationLibrary(library);
+        for (int i = 0; i < 3; ++i) frame();
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    bool pointAt(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            ImGui::GetIO().AddMousePosEvent(30.0f, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    void click() {
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+void testTheInspectorEditsTheZones() {
+    // No section without the component.
+    {
+        Rig rig;
+        const entt::entity plain = makeNamed(rig.registry, "Plain", glm::vec3(0.0f));
+        InspectorFrames inspector(rig.registry, plain, rig.library.get());
+        CHECK(!inspector.pointAt("Add Zone##hitbox") && !inspector.pointAt("Generate from Skeleton##hitbox"));
+    }
+    // The button adds a zone with the component's defaults, and the generator fills the list from the skeleton the entity wears.
+    {
+        Rig rig;
+        const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), {});
+        rig.registry.emplace<SkinnedMeshComponent>(hero).skeletonID = rig.library->Acquire(kRig);
+        InspectorFrames inspector(rig.registry, hero, rig.library.get());
+        const bool add = inspector.pointAt("Add Zone##hitbox");
+        CHECK_MSG(add, "the section draws");
+        if (!add) return;
+        inspector.click();
+        const auto& zones = rig.registry.get<HitboxSetComponent>(hero).hitboxes;
+        CHECK(zones.size() == 1 && zones[0].shape == HitboxShape::Capsule && zones[0].damage == 1.0f);
+
+        const bool generate = inspector.pointAt("Generate from Skeleton##hitbox");
+        CHECK(generate);
+        if (!generate) return;
+        inspector.click();
+        const std::vector<Hitbox> expected = HitboxSystem::GenerateFromSkeleton(*rig.library->GetSkeleton(rig.library->Acquire(kRig)));
+        CHECK_MSG(expected.size() == 2 && zones.size() == expected.size() && zones[0].joint == "j0" && zones[1].joint == "j1",
+                  std::to_string(zones.size()));
+        // The list's own widgets exist: one Remove button per zone, inside that zone's id.
+        CHECK(inspector.pointAt("Zone 0##hitbox"));
+    }
+    // Without a skeleton there is nothing to generate from, and the button does nothing.
+    {
+        Rig rig;
+        const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+        InspectorFrames inspector(rig.registry, hero, rig.library.get());
+        if (inspector.pointAt("Generate from Skeleton##hitbox")) inspector.click();
+        CHECK(rig.registry.get<HitboxSetComponent>(hero).hitboxes.size() == 1);
+    }
+    // And the projectile's box for it.
+    {
+        Rig rig;
+        const entt::entity bullet = shot(rig, glm::vec3(0.0f), false);
+        InspectorFrames inspector(rig.registry, bullet, rig.library.get());
+        const bool found = inspector.pointAt("Hit Hitboxes##projectile");
+        CHECK(found);
+        if (found) inspector.click();
+        CHECK(rig.registry.get<ProjectileComponent>(bullet).hitHitboxes);
+    }
+}
+
 // ---- the run ----------------------------------------------------------------------------------------------------------------------------
 
 void restProcess() {
@@ -928,6 +1030,7 @@ void runTests() {
     testTheSwitchIsWrittenOnlyWhenSet();
     testCapsulesGeneratedFromASkeleton();
     testTheDebugViewDrawsTheZones();
+    testTheInspectorEditsTheZones();
 }
 
 TEST_MAIN("test_hitboxes", 1)

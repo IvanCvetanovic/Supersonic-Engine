@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The inspector edits hit zones and can make them from a skeleton (HP7)    the commit that carries this entry, 25 December 2026
+Level:      none (editor only)
+Changed:    Add Component > Hitbox Set, a "Hitbox Set" section (a node per zone: joint, shape, offset, rotation, sizes, group, damage multiplier, layer; Add Zone; Generate from Skeleton, which replaces the list), and "Hit Hitboxes" in the Projectile section.
+Affects:    No game: the editor only.
+To do:      Nothing.
+Fallout:    none
+Migrator:   none
+Switch:     none
+Verified:   `test_hitboxes` drives the real inspector panel with a fake pointer.
+
 ### The debug view draws hit zones: `--debug-draw hitboxes` (HP7)    the commit that carries this entry, 25 December 2026
 Level:      Compile (a member at the end of `DebugDrawSettings`, `DebugDrawStats` and `DebugDrawPalette`, a member of `LaunchOptions`); Behaviour only for a run that asks
 Changed:    A fifth switch, `hitboxes` (View > Debug Draw > Hit zones, `--debug-draw hitboxes`), draws every zone as the ray query sees it. `--debug-draw all` now includes it, so a `--frames` run with `all` prints one more `[DebugDraw]` row, "Hitbox lines" (0 for a world without a set).

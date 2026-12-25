@@ -7,6 +7,7 @@
 #include "core/Activation.hpp"
 #include "core/HeightmapImage.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -2422,10 +2423,97 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragScalar("Bounces##projectile", ImGuiDataType_U32, &projectile.bounceCount, 0.1f, &noLimit, &mostCount, "%u");
             ImGui::DragFloat("Restitution##projectile", &projectile.restitution, 0.01f, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::Checkbox("Hit Triggers##projectile", &projectile.hitTriggers);
+            ImGui::Checkbox("Hit Hitboxes##projectile", &projectile.hitHitboxes);
+            ImGui::TextDisabled("Meets the hit zones of the characters that have them (Hitbox Set), not their collider.");
             ImGui::DragFloat("Push Mass##projectile", &projectile.pushMass, 0.01f, 0.0f, 1.0e6f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::TextDisabled("Flown %u ticks, pierced %u, bounced %u%s.", projectile.ticksAlive, projectile.pierced, projectile.bounced, projectile.stopped ? ", stopped" : "");
         }
     }
+
+    // 7h. HitboxSetComponent (HP7): shapes that follow the joints of this entity's skeleton. A list, like the moving platform's.
+    if (registry.all_of<HitboxSetComponent>(entity)) {
+        if (removableHeader<HitboxSetComponent>("Hitbox Set", registry, entity)) {
+            auto& set = registry.get<HitboxSetComponent>(entity);
+            const Skeleton* skeleton = nullptr;
+            if (const auto* skin = registry.try_get<SkinnedMeshComponent>(entity); skin != nullptr && m_animationLibrary) {
+                skeleton = m_animationLibrary->GetSkeleton(skin->skeletonID);
+            }
+            if (const auto* animator = registry.try_get<AnimatorComponent>(entity); animator == nullptr || !animator->simulated) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "These need an Animator that is Simulated: without one the tick has no pose, and there are no zones.");
+            }
+            ImGui::TextDisabled("Shapes on joints: what a ray or a projectile meets. They are not colliders and nothing bumps into them.");
+
+            static const char* kShapes[] = {"Sphere", "Capsule", "Box"};
+            int remove = -1;
+            for (size_t i = 0; i < set.hitboxes.size(); ++i) {
+                Hitbox& zone = set.hitboxes[i];
+                // The node pushes its own id, so the widgets of two zones never share one.
+                const std::string header = "Zone " + std::to_string(i) + "##hitbox";
+                const bool shown = ImGui::TreeNode(header.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s, %s", zone.joint.empty() ? "(no joint)" : zone.joint.c_str(), kShapes[static_cast<int>(zone.shape)]);
+                if (!shown) continue;
+
+                if (skeleton != nullptr && !skeleton->joints.empty()) {
+                    if (ImGui::BeginCombo("Joint", zone.joint.empty() ? "(none)" : zone.joint.c_str())) {
+                        for (size_t j = 0; j < skeleton->joints.size(); ++j) {
+                            const SocketSystem::JointChoice choice = SocketSystem::DescribeJoint(*skeleton, j);
+                            const std::string label = choice.label + "##joint" + std::to_string(j);
+                            const bool selected = choice.targetable && zone.joint == skeleton->joints[j].name;
+                            if (ImGui::Selectable(label.c_str(), selected, choice.targetable ? 0 : ImGuiSelectableFlags_Disabled) && choice.targetable) {
+                                zone.joint = skeleton->joints[j].name;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    if (SocketSystem::FindJoint(*skeleton, zone.joint) < 0) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), "'%s' is not a joint of this skeleton: this zone is not there.", zone.joint.c_str());
+                    }
+                } else {
+                    InputStdString("Joint", zone.joint);
+                }
+                int shape = static_cast<int>(zone.shape);
+                if (ImGui::Combo("Shape", &shape, kShapes, IM_ARRAYSIZE(kShapes))) zone.shape = static_cast<HitboxShape>(shape);
+                ImGui::DragFloat3("Offset", &zone.offset.x, 0.01f);
+                // Written back only when edited, for the reason the Transform's rotation is.
+                glm::vec3 degrees = glm::degrees(zone.rotation);
+                if (ImGui::DragFloat3("Rotation", &degrees.x, 1.0f)) zone.rotation = glm::radians(degrees);
+                if (zone.shape == HitboxShape::Box) {
+                    ImGui::DragFloat3("Half Extent", &zone.halfExtent.x, 0.005f, 0.001f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                } else {
+                    ImGui::DragFloat("Radius", &zone.radius, 0.005f, 0.001f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    if (zone.shape == HitboxShape::Capsule) {
+                        ImGui::DragFloat("Height", &zone.height, 0.005f, 0.001f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    }
+                }
+                ImGui::InputScalar("Group", ImGuiDataType_U32, &zone.group);
+                ImGui::DragFloat("Damage Multiplier", &zone.damage, 0.05f, 0.0f, 1000.0f);
+                ImGui::InputScalar("Layer", ImGuiDataType_U32, &zone.layer, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+                if (ImGui::SmallButton("Remove Zone")) remove = static_cast<int>(i);
+                ImGui::TreePop();
+            }
+            if (remove >= 0) set.hitboxes.erase(set.hitboxes.begin() + remove);
+
+            ImGui::BeginDisabled(set.hitboxes.size() >= kMaxHitboxes);
+            if (ImGui::Button("Add Zone##hitbox")) {
+                Hitbox zone;
+                if (skeleton != nullptr && !skeleton->joints.empty()) zone.joint = skeleton->joints.front().name;
+                set.hitboxes.push_back(zone);
+            }
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(skeleton == nullptr);
+            if (ImGui::Button("Generate from Skeleton##hitbox")) {
+                // A skeleton with no bone to make a zone of leaves the list as it is.
+                std::vector<Hitbox> made = HitboxSystem::GenerateFromSkeleton(*skeleton);
+                if (!made.empty()) set.hitboxes = std::move(made);
+                else SUPERSONIC_LOG_WARN("Inspector") << "No hit zone could be made of this skeleton's bones; the list is left as it is." << std::endl;
+            }
+            ImGui::EndDisabled();
+            ImGui::TextDisabled("Generate replaces the list: a capsule on each bone, to be tuned.");
+        }
+    }
+
+    ImGui::Spacing();
 
     // 8. LightComponent
     if (registry.all_of<LightComponent>(entity)) {
@@ -3386,6 +3474,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<ProjectileComponent>(entity) && ImGui::MenuItem("Projectile")) {
             registry.emplace<ProjectileComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<HitboxSetComponent>(entity) && ImGui::MenuItem("Hitbox Set")) {
+            registry.emplace<HitboxSetComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<LightComponent>(entity) && ImGui::MenuItem("Directional Light")) {
