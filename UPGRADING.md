@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Ragdoll definitions: `core/Ragdoll.hpp` (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive (new types and functions; nothing calls them yet)
+Changed:    A new header, `core/Ragdoll.hpp`: a `RagdollDefinition` (bones with a capsule or box, a mass and the joint's limits, parents first), `Ragdoll::Generate` from a skeleton's rest pose, and `Ragdoll::ToJson` and `Ragdoll::Parse` for its `.json` file (`"Version": 1`).
+Affects:    Nothing.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ragdoll`, with a control that stubs both functions and fails; no game suite run.
+
 ### A cone-twist joint: `JointComponent::Type::ConeTwist` (HP8)    the commit that carries this entry, 25 December 2026
 Level:      Data (a new joint type value, appended), Compile (one new enumerator)
 Changed:    `JointComponent::Type` gains `ConeTwist` = 4 (`Joints::Type::ConeTwist`): a point joint whose bone `axis` must stay inside a cone of half angle `swingLimit` (a new field, radians, 45 degrees) round `connectedAxis`, and whose turn about the bone must stay within `minAngle` and `maxAngle`. `useLimit` turns both on and `useSpring` (with a `springFrequency` above 0) makes both soft. A scene file says it as joint `"Type": 4` and writes `"SwingLimit"` for that type alone; an engine that does not know the type reads it as a point joint.

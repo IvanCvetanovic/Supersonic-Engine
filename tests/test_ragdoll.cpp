@@ -5,6 +5,8 @@
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/Joints.hpp"
+#include "core/Ragdoll.hpp"
+#include "core/Skeleton.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
@@ -261,6 +263,179 @@ void testTheCodecCarriesAConeTwist() {
     CHECK(text.find("SwingLimit") != std::string::npos);
 }
 
+
+// ---- a humanoid ------------------------------------------------------------------------------------------------------------------
+
+struct JointAt {
+    const char* name;
+    int parent;
+    glm::vec3 at;  // where it is in the rest pose, model space
+};
+
+// A figure 1.96 high, arms out along x, facing +z. The rest rotations are all identity, so a joint's local translation is its offset from its parent.
+const std::vector<JointAt>& humanoidJoints() {
+    static const std::vector<JointAt> joints = {
+        {"hips", -1, {0.0f, 1.0f, 0.0f}},       {"spine", 0, {0.0f, 1.2f, 0.0f}},      {"chest", 1, {0.0f, 1.4f, 0.0f}},
+        {"neck", 2, {0.0f, 1.6f, 0.0f}},        {"head", 3, {0.0f, 1.76f, 0.0f}},      {"headTop", 4, {0.0f, 1.98f, 0.0f}},
+        {"shoulder.L", 2, {0.06f, 1.55f, 0.0f}}, {"arm.L", 6, {0.2f, 1.55f, 0.0f}},    {"forearm.L", 7, {0.5f, 1.55f, 0.0f}},
+        {"hand.L", 8, {0.76f, 1.55f, 0.0f}},    {"finger.L", 9, {0.84f, 1.55f, 0.0f}}, {"shoulder.R", 2, {-0.06f, 1.55f, 0.0f}},
+        {"arm.R", 11, {-0.2f, 1.55f, 0.0f}},    {"forearm.R", 12, {-0.5f, 1.55f, 0.0f}}, {"hand.R", 13, {-0.76f, 1.55f, 0.0f}},
+        {"finger.R", 14, {-0.84f, 1.55f, 0.0f}}, {"thigh.L", 0, {0.1f, 0.95f, 0.0f}},  {"shin.L", 16, {0.1f, 0.52f, 0.0f}},
+        {"foot.L", 17, {0.1f, 0.08f, 0.0f}},    {"toe.L", 18, {0.1f, 0.02f, 0.17f}},   {"thigh.R", 0, {-0.1f, 0.95f, 0.0f}},
+        {"shin.R", 20, {-0.1f, 0.52f, 0.0f}},   {"foot.R", 21, {-0.1f, 0.08f, 0.0f}},  {"toe.R", 22, {-0.1f, 0.02f, 0.17f}},
+    };
+    return joints;
+}
+
+// The same figure, or the same one authored in centimetres under an armature node scaled by a hundredth.
+Skeleton humanoid(float unit = 1.0f) {
+    Skeleton skeleton;
+    const std::vector<JointAt>& joints = humanoidJoints();
+    for (const JointAt& at : joints) {
+        Joint joint;
+        joint.name = at.name;
+        joint.parent = at.parent;
+        const glm::vec3 from = at.parent >= 0 ? joints[static_cast<std::size_t>(at.parent)].at : glm::vec3(0.0f);
+        joint.restTranslation = (at.at - from) / unit;
+        if (at.parent < 0 && unit != 1.0f) joint.preTransform = glm::scale(glm::mat4(1.0f), glm::vec3(unit));
+        skeleton.joints.push_back(joint);
+    }
+    // The inverse of each rest matrix, as a loader would give it.
+    const std::vector<glm::mat4> rest = Ragdoll::RestMatrices(skeleton);
+    for (std::size_t i = 0; i < skeleton.joints.size(); ++i) skeleton.joints[i].inverseBind = glm::inverse(rest[i]);
+    return skeleton;
+}
+
+const RagdollBone* boneOf(const RagdollDefinition& definition, const std::string& joint) {
+    for (const RagdollBone& bone : definition.bones) {
+        if (bone.joint == joint) return &bone;
+    }
+    return nullptr;
+}
+
+// ---- the definition --------------------------------------------------------------------------------------------------------------
+
+void testTheRestMatricesAreThePoseThePictureComposes() {
+    const Skeleton skeleton = humanoid();
+    const std::vector<glm::mat4> rest = Ragdoll::RestMatrices(skeleton);
+    CHECK_EQ(rest.size(), skeleton.joints.size());
+    for (std::size_t i = 0; i < rest.size(); ++i) CHECK(glm::length(glm::vec3(rest[i][3]) - humanoidJoints()[i].at) < 1.0e-4f);
+}
+
+void testTheBonesOfAHumanoid() {
+    const RagdollDefinition definition = Ragdoll::Generate(humanoid());
+    std::vector<std::string> names;
+    for (const RagdollBone& bone : definition.bones) names.push_back(bone.joint + "<" + bone.parent);
+    const std::vector<std::string> expected = {"hips<",           "spine<hips",      "chest<spine",   "neck<chest",        "head<neck",
+                                               "arm.L<chest",     "forearm.L<arm.L", "arm.R<chest",   "forearm.R<arm.R",   "thigh.L<hips",
+                                               "shin.L<thigh.L",  "foot.L<shin.L",   "thigh.R<hips",  "shin.R<thigh.R",    "foot.R<shin.R"};
+    std::string got;
+    for (const std::string& name : names) got += name + " ";
+    CHECK_MSG(names == expected, "the bones and their parents: " + got);
+    CHECK_EQ(definition.bones.size(), 15u);
+
+    // One child: a capsule along the segment. Several: a box round them.
+    const RagdollBone* thigh = boneOf(definition, "thigh.L");
+    CHECK(thigh != nullptr && thigh->shape == RagdollShape::Capsule);
+    if (thigh != nullptr) {
+        CHECK_MSG(std::fabs(thigh->height - 0.43f) < 1.0e-4f, "height " + std::to_string(thigh->height));
+        CHECK_MSG(std::fabs(thigh->radius - 0.18f * 0.43f) < 1.0e-4f, "radius " + std::to_string(thigh->radius));
+        CHECK(glm::length(thigh->offset - glm::vec3(0.0f, -0.215f, 0.0f)) < 1.0e-4f);
+        CHECK_MSG(glm::length(thigh->rotation * glm::vec3(0.0f, 1.0f, 0.0f) - glm::vec3(0.0f, -1.0f, 0.0f)) < 1.0e-4f, "its +Y runs down the thigh");
+    }
+    const RagdollBone* hips = boneOf(definition, "hips");
+    CHECK(hips != nullptr && hips->shape == RagdollShape::Box);
+    if (hips != nullptr) {
+        CHECK_MSG(std::fabs(hips->size.x - 0.2f) < 1.0e-4f && std::fabs(hips->size.y - 0.25f) < 1.0e-4f, "hips size " + std::to_string(hips->size.x));
+        CHECK_MSG(std::fabs(hips->size.z - 0.196f) < 1.0e-4f, "padded out in z: " + std::to_string(hips->size.z));
+        CHECK(glm::length(hips->offset - glm::vec3(0.0f, 0.075f, 0.0f)) < 1.0e-4f);
+    }
+    float mass = 0.0f;
+    for (const RagdollBone& bone : definition.bones) {
+        CHECK(bone.mass > 0.0f);
+        mass += bone.mass;
+    }
+    CHECK_MSG(std::fabs(mass - 70.0f) < 0.01f, "the masses sum to the total: " + std::to_string(mass));
+    const RagdollBone* foot = boneOf(definition, "foot.L");
+    CHECK(thigh != nullptr && foot != nullptr && thigh->mass > foot->mass);
+
+    // CONTROL: a lower threshold gives the hands and the shoulders bodies of their own, and a cap keeps the root and the longest.
+    RagdollGenerateOptions fine;
+    fine.minBoneFraction = 0.03f;
+    const RagdollDefinition more = Ragdoll::Generate(humanoid(), fine);
+    CHECK(boneOf(more, "hand.L") != nullptr && boneOf(more, "shoulder.R") != nullptr);
+    CHECK(boneOf(definition, "hand.L") == nullptr);
+    RagdollGenerateOptions few;
+    few.maxBones = 5;
+    const RagdollDefinition capped = Ragdoll::Generate(humanoid(), few);
+    CHECK_EQ(capped.bones.size(), 5u);
+    CHECK(!capped.bones.empty() && capped.bones[0].joint == "hips");
+    CHECK_MSG(boneOf(capped, "shin.L") != nullptr && boneOf(capped, "thigh.R") != nullptr, "the longest are kept");
+    for (std::size_t i = 1; i < capped.bones.size(); ++i) CHECK(!capped.bones[i].parent.empty());
+
+    // A rig with nothing long enough in it has no bones.
+    Skeleton dot;
+    dot.joints.resize(1);
+    dot.joints[0].name = "root";
+    CHECK(Ragdoll::Generate(dot).bones.empty());
+    CHECK(Ragdoll::Generate(Skeleton{}).bones.empty());
+}
+
+void testARigInCentimetresMakesTheSameDefinition() {
+    const RagdollDefinition metres = Ragdoll::Generate(humanoid());
+    const RagdollDefinition centimetres = Ragdoll::Generate(humanoid(0.01f));
+    CHECK_EQ(centimetres.bones.size(), metres.bones.size());
+    for (std::size_t i = 0; i < metres.bones.size() && i < centimetres.bones.size(); ++i) {
+        CHECK(centimetres.bones[i].joint == metres.bones[i].joint);
+        CHECK(glm::length(centimetres.bones[i].offset - metres.bones[i].offset) < 1.0e-4f);
+        CHECK(std::fabs(centimetres.bones[i].radius - metres.bones[i].radius) < 1.0e-4f);
+    }
+}
+
+void testTheDefinitionRoundTripsThroughItsFile() {
+    const RagdollDefinition definition = Ragdoll::Generate(humanoid());
+    const std::string text = Ragdoll::ToJson(definition);
+    RagdollDefinition back;
+    std::string error;
+    CHECK_MSG(Ragdoll::Parse(text, back, error), error);
+    CHECK_EQ(back.bones.size(), definition.bones.size());
+    for (std::size_t i = 0; i < back.bones.size() && i < definition.bones.size(); ++i) {
+        const RagdollBone& a = back.bones[i];
+        const RagdollBone& b = definition.bones[i];
+        CHECK(a.joint == b.joint && a.parent == b.parent && a.shape == b.shape);
+        CHECK(a.radius == b.radius && a.height == b.height && a.size == b.size && a.offset == b.offset && a.mass == b.mass);
+        CHECK(std::fabs(glm::dot(a.rotation, b.rotation)) > 0.999999f);
+        CHECK(a.swingDegrees == b.swingDegrees && a.twistMinDegrees == b.twistMinDegrees && a.twistMaxDegrees == b.twistMaxDegrees);
+    }
+    CHECK(Ragdoll::ToJson(back) == text);
+}
+
+void testABrokenDefinitionIsRefusedWithAReason() {
+    const auto refused = [](const std::string& text, const std::string& part) {
+        RagdollDefinition out;
+        out.bones.resize(3);
+        std::string error;
+        const bool parsed = Ragdoll::Parse(text, out, error);
+        CHECK_MSG(!parsed && error.find(part) != std::string::npos, "expected a refusal naming '" + part + "', got: " + (parsed ? "parsed" : error));
+        CHECK_MSG(out.bones.size() == 3u, "and what was there is kept");
+    };
+    const std::string head = R"({"Version": 1, "Bones": [)";
+    const std::string root = R"({"Joint": "a", "Shape": "Capsule", "Radius": 0.1, "Height": 0.4, "Mass": 1})";
+    refused("{", "");
+    refused(R"({"Version": 2, "Bones": []})", "Version");
+    refused(R"({"Version": 1})", "Bones");
+    refused(head + "]}", "Bones");
+    refused(head + root + R"(, {"Joint": "b", "Parent": "nobody", "Shape": "Capsule", "Radius": 0.1, "Height": 0.4, "Mass": 1}]})", "Parent");
+    refused(head + root + R"(, {"Joint": "a", "Parent": "a", "Shape": "Capsule", "Radius": 0.1, "Height": 0.4, "Mass": 1}]})", "twice");
+    refused(head + root + R"(, {"Joint": "b", "Shape": "Capsule", "Radius": 0.1, "Height": 0.4, "Mass": 1}]})", "Parent");
+    refused(head + R"({"Joint": "a", "Shape": "Ball", "Radius": 0.1, "Height": 0.4, "Mass": 1}]})", "Shape");
+    refused(head + R"({"Joint": "a", "Shape": "Capsule", "Radius": -0.1, "Height": 0.4, "Mass": 1}]})", "Radius");
+    refused(head + R"({"Joint": "a", "Shape": "Box", "Size": [1, 0, 1], "Mass": 1}]})", "Size");
+    refused(head + R"({"Joint": "a", "Shape": "Box", "Size": [1, 1, 1], "Mass": 0}]})", "Mass");
+    refused(head + R"({"Joint": "a", "Shape": "Box", "Size": [1, 1, 1], "Mass": 1, "SwingDegrees": 200}]})", "SwingDegrees");
+    refused(head + R"({"Joint": "a", "Shape": "Box", "Size": [1, 1, 1], "Mass": 1, "TwistMinDegrees": 20, "TwistMaxDegrees": -20}]})", "Twist");
+}
+
 } // namespace
 
 static void runTests() {
@@ -270,6 +445,11 @@ static void runTests() {
     testASpunBoneStopsAtTheTwistLimit();
     testASoftLimitYieldsAndAHardOneDoesNot();
     testTheCodecCarriesAConeTwist();
+    testTheRestMatricesAreThePoseThePictureComposes();
+    testTheBonesOfAHumanoid();
+    testARigInCentimetresMakesTheSameDefinition();
+    testTheDefinitionRoundTripsThroughItsFile();
+    testABrokenDefinitionIsRefusedWithAReason();
 }
 
 TEST_MAIN("test_ragdoll", 20)
