@@ -7,7 +7,9 @@
 #include "core/Activation.hpp"
 #include "core/HeightmapImage.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
+#include "core/CameraFeel.hpp"
 #include "core/PersistOnLoad.hpp"
+#include "core/PlayerAim.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RenderSettings.hpp"
@@ -2427,6 +2429,61 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 7h. First-person aim, recoil and camera feel (HP10)
+    if (registry.all_of<PlayerAimComponent>(entity)) {
+        if (removableHeader<PlayerAimComponent>("Player Aim", registry, entity)) {
+            auto& aim = registry.get<PlayerAimComponent>(entity);
+            const auto* camera = registry.try_get<CameraComponent>(entity);
+            if (camera == nullptr) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No Camera on this entity: the aim turns nothing on screen.");
+            } else if (aim.driveCamera && camera->flyControlsEnabled) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Fly Controls turn this camera too: switch them off in the Camera section.");
+            }
+            float yaw = glm::degrees(aim.yaw);
+            float pitch = glm::degrees(aim.pitch);
+            if (ImGui::DragFloat("Yaw##aim", &yaw, 0.5f)) PlayerAimSystem::Look(aim, glm::radians(yaw) - aim.yaw, 0.0f);
+            if (ImGui::DragFloat("Pitch##aim", &pitch, 0.5f, -89.9f, 89.9f)) PlayerAimSystem::Look(aim, 0.0f, glm::radians(pitch) - aim.pitch);
+            float sensitivity = glm::degrees(aim.mouseSensitivity);
+            if (ImGui::DragFloat("Degrees per Pixel##aim", &sensitivity, 0.002f, 0.0f, 5.0f, "%.3f")) aim.mouseSensitivity = glm::radians(sensitivity);
+            float rate = glm::degrees(aim.stickRate);
+            if (ImGui::DragFloat("Stick Degrees per Second##aim", &rate, 1.0f, 0.0f, 1440.0f)) aim.stickRate = glm::radians(rate);
+            float limit = glm::degrees(aim.pitchLimit);
+            if (ImGui::DragFloat("Pitch Limit##aim", &limit, 0.5f, 0.0f, 89.9f)) aim.pitchLimit = glm::radians(limit);
+            ImGui::Checkbox("Invert Pitch##aim", &aim.invertPitch);
+            ImGui::Checkbox("Reads Input##aim", &aim.readsInput);
+            ImGui::Checkbox("Drive Camera##aim", &aim.driveCamera);
+            ImGui::TextDisabled("Turned once per game tick, when the game calls PlayerAimSystem::Update.");
+        }
+    }
+    if (registry.all_of<RecoilComponent>(entity)) {
+        if (removableHeader<RecoilComponent>("Recoil", registry, entity)) {
+            auto& recoil = registry.get<RecoilComponent>(entity);
+            ImGui::DragFloat("Recovery##recoil", &recoil.recovery, 0.25f, 0.0f, 100.0f);
+            ImGui::TextDisabled("The spring back, per second. 0 keeps the kick.");
+            const uint32_t fewest = 0, most = 100000;
+            ImGui::DragScalar("Reset Ticks##recoil", ImGuiDataType_U32, &recoil.resetTicks, 1.0f, &fewest, &most, "%u");
+            ImGui::TextDisabled("Offset %.2f up, %.2f right (degrees), %u shot(s).", glm::degrees(recoil.pitch), glm::degrees(recoil.yaw), recoil.shots);
+        }
+    }
+    if (registry.all_of<CameraFeelComponent>(entity)) {
+        if (removableHeader<CameraFeelComponent>("Camera Feel", registry, entity)) {
+            auto& feel = registry.get<CameraFeelComponent>(entity);
+            if (!registry.all_of<CameraComponent>(entity)) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No Camera on this entity: nothing is drawn with it.");
+            float angle = glm::degrees(feel.shakeMaxAngle);
+            if (ImGui::DragFloat("Shake Degrees##feel", &angle, 0.05f, 0.0f, 30.0f)) feel.shakeMaxAngle = glm::radians(angle);
+            ImGui::DragFloat("Shake Frequency##feel", &feel.shakeFrequency, 0.25f, 0.0f, 100.0f);
+            const uint32_t lowest = 0, highest = 0xFFFFFFFFu;
+            ImGui::DragScalar("Shake Seed##feel", ImGuiDataType_U32, &feel.shakeSeed, 1.0f, &lowest, &highest, "%u");
+            ImGui::DragFloat("Trauma Decay##feel", &feel.traumaDecay, 0.05f, 0.0f, 100.0f);
+            ImGui::DragFloat("FOV Recovery##feel", &feel.fovRecovery, 0.25f, 0.0f, 100.0f);
+            ImGui::DragFloat("Bob Height##feel", &feel.bobHeight, 0.005f, 0.0f, 10.0f, "%.3f");
+            ImGui::DragFloat("Bob Width##feel", &feel.bobWidth, 0.005f, 0.0f, 10.0f, "%.3f");
+            ImGui::DragFloat("Bob Stride##feel", &feel.bobStride, 0.05f, 0.01f, 100.0f);
+            ImGui::DragFloat("Bob Fade##feel", &feel.bobFade, 0.25f, 0.0f, 100.0f);
+            ImGui::TextDisabled("Drawn only: the game aims and simulates without it.");
+        }
+    }
+
     // 8. LightComponent
     if (registry.all_of<LightComponent>(entity)) {
         if (removableHeader<LightComponent>("Light", registry, entity)) {
@@ -3384,6 +3441,19 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<ProjectileComponent>(entity) && ImGui::MenuItem("Projectile")) {
             registry.emplace<ProjectileComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<PlayerAimComponent>(entity) && ImGui::MenuItem("Player Aim")) {
+            // Looking where the camera looks, so adding it does not turn the view (HP10).
+            PlayerAimSystem::Attach(registry, entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<PlayerAimComponent>(entity) && !registry.all_of<RecoilComponent>(entity) && ImGui::MenuItem("Recoil")) {
+            registry.emplace<RecoilComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<CameraComponent>(entity) && !registry.all_of<CameraFeelComponent>(entity) && ImGui::MenuItem("Camera Feel")) {
+            registry.emplace<CameraFeelComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<LightComponent>(entity) && ImGui::MenuItem("Directional Light")) {

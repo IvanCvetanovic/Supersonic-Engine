@@ -568,6 +568,32 @@ static void testTheTickTurnsTheAimByTheMouseAndTheAxes() {
     CHECK(std::isfinite(w.camera().front.x) && std::isfinite(w.camera().front.y) && std::isfinite(w.camera().front.z));
 }
 
+static void testAddingAnAimDoesNotTurnTheView() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity eye = makeEye(registry);
+    auto& camera = registry.get<CameraComponent>(eye);
+    camera.yaw = 725.0f;   // five degrees past two whole turns
+    camera.pitch = -20.0f;
+    camera.updateCameraVectors();
+    const glm::vec3 front = camera.front;
+    PlayerAimComponent& aim = PlayerAimSystem::Attach(registry, eye);
+    CHECK(std::fabs(aim.yaw - 5.0f * kPi / 180.0f) < 1e-4f);
+    CHECK(std::fabs(aim.pitch + 20.0f * kPi / 180.0f) < 1e-6f);
+    step(registry, glm::vec2(0.0f));
+    CHECK(angleBetween(front, registry.get<CameraComponent>(eye).front) < 1e-5);
+    // A second Attach keeps what the aim has become.
+    registry.get<PlayerAimComponent>(eye).yaw = 1.0f;
+    CHECK(PlayerAimSystem::Attach(registry, eye).yaw == 1.0f);
+    // Past the limit, and with no camera.
+    const entt::entity steep = makeEye(registry);
+    registry.get<CameraComponent>(steep).pitch = 100.0f;
+    CHECK(bits(PlayerAimSystem::Attach(registry, steep).pitch) == bits(PlayerAim::PitchLimit(PlayerAimComponent{}.pitchLimit)));
+    const entt::entity bare = registry.create();
+    const PlayerAimComponent& plain = PlayerAimSystem::Attach(registry, bare);
+    CHECK(bits(plain.yaw) == bits(PlayerAimComponent{}.yaw) && plain.pitch == 0.0f);
+}
+
 static void testWhatDoesNotTurn() {
     AimWorld w;
     w.aim().readsInput = false;
@@ -928,6 +954,7 @@ static void runTests() {
     testTheHashSeesTheAimAndTheRecoil();
     testARuntimeSlotBringsTheAimAndTheRecoilBack();
     testTheTickTurnsTheAimByTheMouseAndTheAxes();
+    testAddingAnAimDoesNotTurnTheView();
     testWhatDoesNotTurn();
     testAKickIsAnOffsetThatSpringsBack();
     testTheSpreadComesFromTheSimulationStream();

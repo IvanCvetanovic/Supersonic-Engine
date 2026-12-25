@@ -74,6 +74,10 @@ glm::vec3 SpreadCone(const glm::vec3& forward, float halfAngle, float u1, float 
 // components it needs. Activation is honoured: a switched-off entity is not stepped.
 class PlayerAimSystem {
 public:
+    // The entity's PlayerAimComponent, added when it has none, looking where its camera looks now (so that adding one does
+    // not turn the view).
+    static PlayerAimComponent& Attach(entt::registry& registry, entt::entity entity);
+
     // One tick for every active entity with a PlayerAimComponent. It reads this tick's mouse movement
     // (Input::TickMouseDelta) and the axes LookX and LookY (LookY +1 is up), turns the aim, keeps the pitch inside the
     // limit, springs the recoil offset back over `dt` seconds (0 or less leaves it), and mirrors the result into the

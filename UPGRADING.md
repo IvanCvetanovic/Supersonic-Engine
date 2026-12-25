@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The inspector's Player Aim, Recoil and Camera Feel sections, and `PlayerAimSystem::Attach` (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Compile (one new static function); the editor gains three sections and three Add Component entries
+Changed:    `Attach(registry, entity)` adds a `PlayerAimComponent` looking where the entity's camera looks now, so adding one does not turn the view; the editor's "Player Aim" entry uses it. The Player Aim section warns when the camera's fly controls are also on.
+Affects:    Nothing that runs.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim` on GCC 13.3; the sections themselves not seen on a screen.
+
 ### `CameraFeelComponent`: shake, field of view kick and view bob, drawn only (HP10)    the commit that carries this entry, 25 December 2026
 Level:      Data (new optional key `"CameraFeel"`); Compile (new component and system, `core/CameraFeel.hpp`)
 Changed:    `CameraFeelSystem::Step` (the tick), `AddTrauma`, `AddFovKick`, `Walk`, `Present`. `CameraPresentation::Make` now draws a `CameraFeelComponent` onto the camera copy (after the 2D rig's steps, before the pixel snap), and `PickingCamera` draws its bob and kick but not its shake. A camera without the component, or with every offset at 0, is drawn bit for bit as before. The feel is in no state hash, no recording and no checkpoint; a scene writes the authored numbers only.

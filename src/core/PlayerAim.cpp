@@ -119,6 +119,17 @@ void combined(const PlayerAimComponent& aim, const RecoilComponent* recoil, floa
 
 } // namespace
 
+PlayerAimComponent& PlayerAimSystem::Attach(entt::registry& registry, entt::entity entity) {
+    if (auto* aim = registry.try_get<PlayerAimComponent>(entity)) return *aim;
+    auto& aim = registry.emplace<PlayerAimComponent>(entity);
+    if (const auto* camera = registry.try_get<CameraComponent>(entity)) {
+        aim.yaw = PlayerAim::WrapAngle(camera->yaw / kDegreesPerRadian);
+        aim.pitch = camera->pitch / kDegreesPerRadian;
+        Look(aim, 0.0f, 0.0f);   // the pitch limit
+    }
+    return aim;
+}
+
 void PlayerAimSystem::Update(entt::registry& registry, float dt) {
     const glm::vec2 mouse = Input::TickMouseDelta();
     const float lookX = Input::GetAxis("LookX");
