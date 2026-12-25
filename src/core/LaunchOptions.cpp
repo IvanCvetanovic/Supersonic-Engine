@@ -181,6 +181,8 @@ const char* LaunchOptions::Usage() {
            "  --language <tag|pseudo>  show the game's string tables in this language (de, pt-BR), or\n"
            "                  pseudo-localised English, over the system's and the saved choice; a headless\n"
            "                  run draws nothing and ignores it\n"
+           "  --check-strings <folder>  check the string tables of that folder against the scenes and\n"
+           "                  prefabs under assets/, print what is wrong, then exit 0, 1 or 2 (unreadable)\n"
            "  --log-level <spec>  take only log lines at this level or above: trace, info, warn or\n"
            "                  error, or Category=level, comma separated (default everything);\n"
            "                  SUPERSONIC_LOG_LEVEL is the same without the flag\n"
@@ -444,6 +446,8 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
                        });
             };
             if (!value(options.language) || !tagged(options.language)) return fail("--language needs a tag such as de or pt-BR, or pseudo");
+        } else if (arg == "--check-strings") {
+            if (!value(options.checkStrings) || options.checkStrings.empty()) return fail("--check-strings needs a folder");
         } else if (arg == "--log-level") {
             if (!value(options.logLevel) || options.logLevel.empty()) return fail("--log-level needs a spec, e.g. warn or info,Vulkan=trace");
             Log::LevelSpec spec;

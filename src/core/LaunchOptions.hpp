@@ -212,6 +212,9 @@ struct LaunchOptions {
     // --language <tag|pseudo> (HU4): the language this run shows its strings in, over the system's and the player's saved choice; "pseudo" is pseudo-localised
     // English (core/Localisation.hpp). Empty is not given. A headless run accepts it and draws nothing.
     std::string language;
+    // --check-strings <folder> (HU4): check the string tables of that folder against the scenes and prefabs under assets/ (core/StringCheck.hpp) and exit 0, 1 or
+    // 2, with no window. Empty is not given.
+    std::string checkStrings;
 
     // --user-data <dir>: where the player's files (settings, controls, saves) live for this run INSTEAD of the platform's folder, with the game's own folder name still
     // appended (platform/ExecutablePath.hpp, SetUserDataRoot). Made absolute against the working directory at the moment of parsing, which is before anything moves it.

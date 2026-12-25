@@ -1109,9 +1109,9 @@ static void testTheFontsFlagNamesATableForOneRun() {
     CHECK_MSG(std::string(LaunchOptions::Usage()).find("--fonts <path>") != std::string::npos, "the usage text names the flag");
 }
 
-static void testTheLanguageFlagIsReadAsWritten() {
+static void testTheLanguageFlagAndTheStringCheckAreReadAsWritten() {
     // --language <tag|pseudo> (HU4): the language this run shows its strings in, over the system's and the player's choice.
-    CHECK_MSG(parse({}).language.empty(), "not given unless asked for");
+    CHECK_MSG(parse({}).language.empty() && parse({}).checkStrings.empty(), "neither is given unless asked for");
     const auto given = parse({"--language", "pt-BR"});
     CHECK_MSG(given.ok && given.language == "pt-BR", "read as written: " + given.error);
     const auto pseudo = parse({"--language", "pseudo", "--scene", "a.scene", "--frames", "5"});
@@ -1124,8 +1124,13 @@ static void testTheLanguageFlagIsReadAsWritten() {
     const auto headless = parse({"--headless", "--frames", "3", "--language", "de"});
     CHECK_MSG(headless.ok && headless.language == "de", "a headless run takes it: " + headless.error);
 
+    // --check-strings <folder> (HU4): the missing-key check, which runs no game.
+    const auto check = parse({"--check-strings", "assets/lang"});
+    CHECK_MSG(check.ok && check.checkStrings == "assets/lang", "the folder is read: " + check.error);
+    CHECK_MSG(!parse({"--check-strings"}).ok, "a trailing --check-strings is refused");
+
     const std::string usage = LaunchOptions::Usage();
-    CHECK_MSG(usage.find("--language <tag|pseudo>") != std::string::npos, "the usage names the flag");
+    CHECK_MSG(usage.find("--language <tag|pseudo>") != std::string::npos && usage.find("--check-strings <folder>") != std::string::npos, "the usage names both");
 }
 
 static void testHeadlessIsOffUnlessAskedForAndImpliesAFixedStep() {
@@ -1658,7 +1663,7 @@ static void runTests() {
     testTheCursorModeFlagNamesTheStartingRequest();
 
     testTheFontsFlagNamesATableForOneRun();
-    testTheLanguageFlagIsReadAsWritten();
+    testTheLanguageFlagAndTheStringCheckAreReadAsWritten();
 
     testHiddenIsOffUnlessAskedFor();
     testNoAudioIsOffUnlessAskedForAndComposesWithTheOthers();

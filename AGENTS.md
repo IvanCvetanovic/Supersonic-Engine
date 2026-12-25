@@ -523,6 +523,17 @@ A game's own executable built as a console program - a port's - is launched
 the same way.
 
 ```bash
+# Text from the game's string tables (HU4): assets/lang/<language>.json, else the game manifest's "Strings" folder.
+./build/Debug/SupersonicEngine.exe --scene assets/scenes/MainScene.scene --language pseudo
+./build/Debug/SupersonicEngine.exe --check-strings assets/lang      # 0, 1 (problems) or 2 (cannot read); no window
+```
+
+`--language <tag|pseudo>` shows the tables in that language (or pseudo-localised English) over the system's language and the player's saved one; without it a run
+that reads live input takes the system's (`core/Locale.hpp`) and a `--hidden` or `--replay` run takes English, so a capture does not depend on the machine.
+`--check-strings <folder>` holds the tables of a folder against the `TextKey`s of `assets/scenes` and `assets/prefabs` (missing, unknown, placeholder and plural
+findings fail; a key nothing shows is a note). A headless run draws nothing and loads no table.
+
+```bash
 # What the sound did: an [Audio] block at the end of a --frames run (backend, voices, master peak and RMS, mix time, stream counters).
 ./build/Debug/SupersonicEngine.exe --hidden --frames 600 --fixed-step --scene assets/scenes/MainScene.scene --audio-stats
 ```

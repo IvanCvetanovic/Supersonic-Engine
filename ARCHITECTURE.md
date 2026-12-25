@@ -6119,6 +6119,23 @@ works whether or not navigation is on and does not show the ring: focus is live 
 ignore a text field, an image, a shape, a stack, a toggle and a slider without a word). `UIScaleSettings` and `UINavigationSettings` live in the registry context, in no scene and no snapshot, so `PlayMode::Play` remembers what they were and `Stop` gives them back (what a script set during
 Play is not the editor's afterwards). `plugins/sample_scripts` holds `SettingsMenuScript`, a settings menu (a volume slider, a mute toggle and a UI-scale slider) written as one script.
 
+#### Text from string tables (HU4)
+
+A `UITextComponent`, a `UIButtonComponent` and a `UITextFieldComponent` carry, beside their literal, a `textKey` and `args` (`core/TextArg.hpp`). With no key, or
+no `Localisation` in the registry context, the literal is drawn and nothing is allocated; with both, the string of the key is what layout, hit areas and drawing use
+(a field's key translates its placeholder; what a player typed is never looked up). A UI click is recorded in a replay by the button's id and not by a position, and
+the three components are in no `StateHash` domain, so the language of a run changes neither.
+
+The tables are one JSON file per language (`{"language": "de", "strings": {"key": "text", "other": {"one": "...", "other": "..."}}}`, `core/StringTable.hpp`). A key
+is opaque. Lookup follows the tag, its language subtag, `en`, then shows the key itself; `{name}` and `{1}` are placeholders and `{{`, `}}` braces; a plural string
+picks its form by the argument `count` (else the first) under the CLDR rule of the language the string was found in (`core/PluralRules.hpp`, cardinals only). The
+current language is `--language`, else the player's saved one (`PlayerSettings::Apply`), else, on a run that reads live input, the system's
+(`Locale::SystemLanguages`: Windows' preferred UI languages, the POSIX environment elsewhere, nothing on Android and iOS), else English; `pseudo` accents and
+lengthens English to find clipped layouts. The app loads the manifest's `"Strings"` folder, else the game's `assets/lang/` folder when its `en.json` is in this format (a game's own
+JSON there is left alone), and the packager carries it. A headless run draws nothing and loads none. `--check-strings <folder>` (`core/StringCheck.hpp`) reports
+keys a scene or prefab names that no table has, keys a language lacks, lost or invented placeholders, missing plural forms (not the exact-million `many` of es, fr,
+it and pt) and, as a note, keys nothing names. Fonts, shaping, direction and CJK line breaking are HU5's.
+
 ### 11. Audio
 
 `AudioEngine` is one class with four compile-time bodies. The preprocessor in

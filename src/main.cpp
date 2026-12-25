@@ -1,3 +1,4 @@
+#include "core/StringCheck.hpp"
 #include "core/Assert.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/MaterialLibrary.hpp"
@@ -111,6 +112,14 @@ int main(int argc, char** argv) {
                   << Supersonic::LaunchOptions::Usage();
         // 2 when --headless is among the arguments, else 1 as ever: a refused headless command line must not read like a diverged replay.
         return Supersonic::LaunchOptions::UsageErrorExit(argc, argv);
+    }
+
+    // --check-strings (HU4): reads the tables, the scenes and the prefabs and prints what is wrong. No window, no device.
+    if (!options.checkStrings.empty()) {
+        const Supersonic::StringCheck::Report report = Supersonic::StringCheck::Check(options.checkStrings, {"assets/scenes", "assets/prefabs"});
+        std::cout << Supersonic::StringCheck::Describe(report);
+        if (!report.ran) return 2;
+        return report.Failed() ? 1 : EXIT_SUCCESS;
     }
 
     // Before any window, any Vulkan device and any scene: this writes sidecars

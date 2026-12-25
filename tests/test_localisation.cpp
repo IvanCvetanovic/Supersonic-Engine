@@ -12,6 +12,7 @@
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/SimulationHost.hpp"
+#include "core/StringCheck.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Locale.hpp"
 #include "core/Localisation.hpp"
@@ -716,6 +717,76 @@ static void testAStackMakesRoomForTheLongerString() {
     CHECK_NEAR(belowAt(), english);
 }
 
+// ============================================ The checker ==============================================================================
+
+namespace {
+
+void put(const fs::path& path, const std::string& text) {
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+}
+
+// Each finding as "<kind> <language> <key> <detail>", sorted, so that a case says the whole set it expects.
+std::vector<std::string> findingsOf(const StringCheck::Report& report) {
+    std::vector<std::string> out;
+    for (const StringCheck::Finding& finding : report.findings) {
+        out.push_back(std::string(StringCheck::KindName(finding.kind)) + " " + (finding.language.empty() ? "-" : finding.language) + " " + finding.key +
+                      (finding.detail.empty() ? "" : " " + finding.detail));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::string lines(const std::vector<std::string>& values) {
+    std::string out;
+    for (const std::string& value : values) out += "\n      " + value;
+    return out;
+}
+
+} // namespace
+
+static void testTheCheckerFindsWhatIsPlantedAndNothingElse() {
+    const fs::path root = scratch("check");
+    put(root / "lang" / "en.json", R"({"language": "en", "strings": {"menu.play": "Play", "hud.score": "Score {score}",
+        "hud.lives": {"one": "One life", "other": "{count} lives"}, "orphan": "Nobody shows this"}})");
+    put(root / "lang" / "ru.json", R"({"language": "ru", "strings": {"hud.score": "Счёт {points}",
+        "hud.lives": {"one": "{count} жизнь", "other": "{count} жизни"}, "ru.only": "Только"}})");
+    // Spanish has "many" for exact millions; a table without it is not asked for it.
+    put(root / "lang" / "es.json", R"({"language": "es", "strings": {"menu.play": "Jugar", "hud.score": "Puntos {score}",
+        "hud.lives": {"one": "Una vida", "other": "{count} vidas"}, "orphan": "x"}})");
+    put(root / "scenes" / "a.scene", R"({"Entities": [{"UIButton": {"TextKey": "menu.play"}}, {"UIText": {"TextKey": "hud.score"}}]})");
+    put(root / "prefabs" / "b.prefab", R"({"Entities": [{"UIText": {"TextKey": "hud.lives"}}, {"UIText": {"TextKey": "nowhere"}}]})");
+    put(root / "scenes" / "notes.txt", "not a scene");
+
+    const StringCheck::Report report = StringCheck::Check((root / "lang").string(), {(root / "scenes").string(), (root / "prefabs").string()});
+    CHECK_MSG(report.ran, report.error);
+    CHECK(report.Failed());
+    const std::vector<std::string> expected{
+        "missing en ru.only", "missing es ru.only", "missing ru menu.play", "missing ru orphan",
+        "placeholders ru hud.score lacks {score}, adds {points}",
+        "plural ru hud.lives few many",
+        "unknown - nowhere b.prefab",
+        "unused - orphan", "unused - ru.only"};
+    CHECK_MSG(findingsOf(report) == expected, lines(findingsOf(report)));
+
+    // Unused keys alone are a note, not a failure: a script may name them.
+    const fs::path clean = scratch("check_clean");
+    put(clean / "lang" / "en.json", R"({"language": "en", "strings": {"menu.play": "Play", "from.a.script": "x"}})");
+    put(clean / "lang" / "ja.json", R"({"language": "ja", "strings": {"menu.play": "プレイ", "from.a.script": "y"}})");
+    put(clean / "scenes" / "a.scene", R"({"Entities": [{"UIButton": {"TextKey": "menu.play"}}]})");
+    const StringCheck::Report fine = StringCheck::Check((clean / "lang").string(), {(clean / "scenes").string(), (clean / "no_prefabs").string()});
+    CHECK_MSG(fine.ran && !fine.Failed(), fine.error + lines(findingsOf(fine)));
+    CHECK_MSG(findingsOf(fine) == std::vector<std::string>{"unused - from.a.script"}, lines(findingsOf(fine)));
+
+    // What cannot be read is not a pass.
+    const StringCheck::Report absent = StringCheck::Check((clean / "nowhere").string(), {});
+    CHECK_MSG(!absent.ran && absent.error.find("nowhere") != std::string::npos, absent.error);
+    put(clean / "scenes" / "broken.scene", "{");
+    const StringCheck::Report broken = StringCheck::Check((clean / "lang").string(), {(clean / "scenes").string()});
+    CHECK_MSG(!broken.ran && broken.error.find("broken.scene") != std::string::npos, broken.error);
+}
+
 static void runTests() {
     testTheLanguageSubtagIsWhatStandsBeforeTheFirstSeparator();
     testAPosixNameMakesATag();
@@ -738,6 +809,7 @@ static void runTests() {
     testAComponentWithNoKeySavesWhatItAlwaysDid();
     testAKeyedElementDrawsTheCurrentLanguagesString();
     testAStackMakesRoomForTheLongerString();
+    testTheCheckerFindsWhatIsPlantedAndNothingElse();
 }
 
 TEST_MAIN("test_localisation", 280)
