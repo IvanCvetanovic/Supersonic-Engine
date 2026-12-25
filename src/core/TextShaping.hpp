@@ -43,6 +43,8 @@ char32_t ClosingBracketOf(char32_t opening);
 char32_t OpeningBracketOf(char32_t closing);
 // Whether a line may break on either side of it (kana, ideographs, full-width forms), before kinsoku has its say.
 bool BreaksAnywhere(char32_t code);
+// Whether it only directs how others are drawn (the marks of direction, ZWJ, ZWNJ, ZWSP, BOM): ReorderLine leaves these out, and they take no room.
+bool DirectsOthers(char32_t code);
 
 // Asks a font whether it has a glyph for a code point. An empty one has every glyph.
 using GlyphTest = std::function<bool(char32_t)>;

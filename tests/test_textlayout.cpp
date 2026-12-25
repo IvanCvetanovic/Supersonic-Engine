@@ -7,9 +7,11 @@
 #include "TestHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/TextShaping.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UIFonts.hpp"
 #include "core/UISystem.hpp"
+#include "core/UIText.hpp"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -210,8 +212,215 @@ static void testALabelThatNeedsNoneOfItDrawsWhatItAlwaysDrew() {
     UIFonts::Reset();
 }
 
+// --- the layout, over a face that is easy to add up --------------------------------------------------------------------------------------------------------
+
+namespace {
+
+using UIText::Align;
+using UIText::Direction;
+using UIText::Overflow;
+
+// A face where a Japanese or Chinese character is one pixel size wide, a combining mark a quarter and everything else half; `without` is a code point it has no glyph for.
+UIText::Metrics fixedMetrics(char32_t without = 0) {
+    UIText::Metrics metrics;
+    metrics.advance = [](char32_t c, float size) {
+        if (TextShaping::BidiClassOf(c) == TextShaping::BidiClass::NSM) return size * 0.25f;
+        return TextShaping::BreaksAnywhere(c) ? size : size * 0.5f;
+    };
+    metrics.hasGlyph = [without](char32_t c) { return c != without; };
+    return metrics;
+}
+
+UIText::Style style(float wrap = 0.0f, float maxWidth = 0.0f, Overflow overflow = Overflow::Visible, int maxLines = 0) {
+    UIText::Style s;
+    s.size = 20.0f;
+    s.wrapWidth = wrap;
+    s.maxWidth = maxWidth;
+    s.overflow = overflow;
+    s.maxLines = maxLines;
+    return s;
+}
+
+std::vector<std::string> linesOf(const UIText::Result& result) {
+    std::vector<std::string> out;
+    for (const UIText::Line& line : result.lines) out.push_back(line.text);
+    return out;
+}
+
+std::string shown(const std::vector<std::string>& lines) {
+    std::string out;
+    for (const std::string& line : lines) out += "[" + line + "]";
+    return out;
+}
+
+void checkLines(const std::string& text, const UIText::Style& how, const std::vector<std::string>& want, const char* what) {
+    const std::vector<std::string> got = linesOf(UIText::Layout(text, how, fixedMetrics()));
+    CHECK_MSG(got == want, std::string(what) + ": " + shown(got) + " and not " + shown(want));
+}
+
+std::string utf8(const std::u32string& text) { return TextShaping::EncodeUtf8(text); }
+
+} // namespace
+
+static void testLinesBreakAtBlanksAndHyphens() {
+    checkLines("aaa bbb ccc", style(70.0f), {"aaa bbb", "ccc"}, "greedy at the blanks");
+    checkLines("aaa bbb ccc", style(200.0f), {"aaa bbb ccc"}, "CONTROL: a wider limit is one line");
+    checkLines("aaa    bbb", style(40.0f), {"aaa", "bbb"}, "the blanks at the break are left out");
+    checkLines("  aaa\n  b", style(200.0f), {"  aaa", "  b"}, "blanks written after a newline stay");
+    checkLines("well-known fact", style(60.0f), {"well-", "known", "fact"}, "after a hyphen");
+    checkLines("ab -555", style(40.0f), {"ab", "-555"}, "not after a minus sign");
+    checkLines("ab word !", style(70.0f), {"ab", "word !"}, "a '!' does not start a line, even after a blank");
+    checkLines("aaaa\xE2\x80\x8B" "bbbb", style(40.0f), {"aaaa", "bbbb"}, "at a zero width space, which is not drawn");
+    checkLines("aaa\xC2\xA0" "bbb", style(40.0f), {"aaa\xC2\xA0", "bbb"}, "a no-break space is not a break (the word is broken for length)");
+    checkLines("abcdefghij", style(40.0f), {"abcd", "efgh", "ij"}, "a word longer than the line is broken");
+    checkLines(utf8(U"abc\u0301de"), style(32.0f), {"ab", utf8(U"c\u0301d"), "e"}, "a mark stays with its letter");
+    checkLines("", style(40.0f), {""}, "no text is one empty line");
+    checkLines("a\n", style(40.0f), {"a"}, "a newline at the end adds no line");
+    checkLines("a\n\nb", style(40.0f), {"a", "", "b"}, "an empty line between is kept");
+
+    const UIText::Result measured = UIText::Layout("aaa bbb ccc", style(70.0f), fixedMetrics());
+    CHECK(measured.width == 70.0f && measured.height() == 40.0f && measured.size == 20.0f && !measured.truncated && measured.clipWidth == 0.0f);
+    CHECK(measured.lines.size() == 2 && measured.lines[0].width == 70.0f && measured.lines[1].width == 30.0f);
+}
+
+static void testJapaneseBreaksAndKinsoku() {
+    checkLines(utf8(U"\u3042\u3042\u3042\u3042\u3042\u3044"), style(80.0f), {utf8(U"\u3042\u3042\u3042\u3042"), utf8(U"\u3042\u3044")}, "between any two kana");
+    checkLines(utf8(U"\u3042\u3042\u3042\u3042\u3002\u3044"), style(80.0f), {utf8(U"\u3042\u3042\u3042"), utf8(U"\u3042\u3002\u3044")},
+               "a full stop does not start a line");
+    checkLines(utf8(U"\u3042\u3042\u3042\u300C\u3044\u3044\u300D"), style(80.0f), {utf8(U"\u3042\u3042\u3042"), utf8(U"\u300C\u3044\u3044\u300D")},
+               "an opening bracket does not end one");
+    checkLines(utf8(U"\u3042\u3042\u3042\u3083\u30FC"), style(80.0f), {utf8(U"\u3042\u3042"), utf8(U"\u3042\u3083\u30FC")}, "nor a small kana or a long mark start one");
+    checkLines("abc" + utf8(U"\u65E5\u672C"), style(40.0f), {"abc", utf8(U"\u65E5\u672C")}, "between Latin and kanji");
+    checkLines(utf8(U"\u3042\u3042\u3042\u3042\u3002"), style(200.0f), {utf8(U"\u3042\u3042\u3042\u3042\u3002")}, "CONTROL: a wider limit is one line");
+    CHECK(UIText::MayNotStartALine(U'\u3001') && UIText::MayNotStartALine(U')') && !UIText::MayNotStartALine(U'\u300C') && !UIText::MayNotStartALine(U'a'));
+    CHECK(UIText::MayNotEndALine(U'\u300C') && UIText::MayNotEndALine(U'(') && !UIText::MayNotEndALine(U'\u3001') && !UIText::MayNotEndALine(U'a'));
+}
+
+static void testTheLineLimitAndTheEllipsis() {
+    const std::string dots = "\xE2\x80\xA6";
+    UIText::Result cut = UIText::Layout("aaa bbb ccc", style(30.0f, 0.0f, Overflow::Visible, 2), fixedMetrics());
+    CHECK_MSG((linesOf(cut) == std::vector<std::string>{"aaa", "bbb"}) && cut.truncated, "visible: the lines past the limit are left out: " + shown(linesOf(cut)));
+
+    cut = UIText::Layout("aaa bbb ccc", style(30.0f, 0.0f, Overflow::Ellipsis, 2), fixedMetrics());
+    CHECK_MSG((linesOf(cut) == std::vector<std::string>{"aaa", "bb" + dots}) && cut.truncated && cut.width <= 30.0f,
+              "ellipsis: the last line makes room for the mark: " + shown(linesOf(cut)));
+    cut = UIText::Layout("aaa bbb ccc", style(30.0f, 0.0f, Overflow::Ellipsis, 2), fixedMetrics(0x2026));
+    CHECK_MSG((linesOf(cut) == std::vector<std::string>{"aaa", "..."}) && cut.width <= 30.0f, "three dots where the face has no U+2026: " + shown(linesOf(cut)));
+
+    cut = UIText::Layout("Hello world", style(0.0f, 60.0f, Overflow::Ellipsis), fixedMetrics());
+    CHECK_MSG((linesOf(cut) == std::vector<std::string>{"Hello" + dots}) && cut.width == 60.0f && cut.truncated && cut.clipWidth == 0.0f,
+              "one line cut at the width, no blank before the mark: " + shown(linesOf(cut)));
+    cut = UIText::Layout(utf8(U"abc\u0301de"), style(0.0f, 40.0f, Overflow::Ellipsis), fixedMetrics());
+    CHECK_MSG((linesOf(cut) == std::vector<std::string>{"ab" + dots}), "a letter is cut with its mark, never the mark alone: " + shown(linesOf(cut)));
+    cut = UIText::Layout("Hello", style(0.0f, 60.0f, Overflow::Ellipsis), fixedMetrics());
+    CHECK_MSG((linesOf(cut) == std::vector<std::string>{"Hello"}) && !cut.truncated, "CONTROL: text that fits is not marked");
+
+    cut = UIText::Layout("Hello world", style(0.0f, 60.0f, Overflow::Clip), fixedMetrics());
+    CHECK_MSG((linesOf(cut) == std::vector<std::string>{"Hello world"}) && cut.clipWidth == 60.0f && cut.width == 60.0f, "clip: the text whole, to be clipped at the width");
+    cut = UIText::Layout("Hello world", style(0.0f, 60.0f), fixedMetrics());
+    CHECK_MSG(cut.width == 110.0f && cut.clipWidth == 0.0f && !cut.truncated, "visible: a line wider than the limit is left as it is");
+}
+
+static void testShrinkToFit() {
+    const std::string dots = "\xE2\x80\xA6";
+    UIText::Result fit = UIText::Layout("Hello world", style(0.0f, 88.0f, Overflow::ShrinkToFit), fixedMetrics());
+    CHECK_MSG(fit.size == 16.0f && !fit.truncated && fit.width == 88.0f && (linesOf(fit) == std::vector<std::string>{"Hello world"}),
+              "made small enough: " + std::to_string(fit.size));
+    fit = UIText::Layout("Hello world", style(0.0f, 200.0f, Overflow::ShrinkToFit), fixedMetrics());
+    CHECK_MSG(fit.size == 20.0f && !fit.truncated, "CONTROL: text that fits keeps its size");
+    fit = UIText::Layout("Hello world", style(0.0f, 20.0f, Overflow::ShrinkToFit), fixedMetrics());
+    CHECK_MSG(fit.size == 10.0f && fit.truncated && (linesOf(fit) == std::vector<std::string>{"Hel" + dots}),
+              "no smaller than half, then the ellipsis: " + std::to_string(fit.size) + " " + shown(linesOf(fit)));
+    UIText::Style quarter = style(0.0f, 20.0f, Overflow::ShrinkToFit);
+    quarter.minScale = 0.25f;
+    CHECK(UIText::Layout("Hello world", quarter, fixedMetrics()).size == 5.0f);
+    fit = UIText::Layout("abcdefgh", style(60.0f, 0.0f, Overflow::ShrinkToFit), fixedMetrics());
+    CHECK_MSG(fit.size == 15.0f && fit.lines.size() == 1, "smaller rather than breaking a word: " + std::to_string(fit.size));
+    fit = UIText::Layout("aaaa bbbb cccc", style(60.0f, 0.0f, Overflow::ShrinkToFit, 2), fixedMetrics());
+    CHECK_MSG(fit.size == 13.0f && (linesOf(fit) == std::vector<std::string>{"aaaa bbbb", "cccc"}) && !fit.truncated,
+              "smaller to stay within the lines: " + std::to_string(fit.size) + " " + shown(linesOf(fit)));
+}
+
+static void testAlignmentAndDirection() {
+    const auto xs = [](Align align, bool rtlCanvas = false) {
+        UIText::Style how = style();
+        how.align = align;
+        how.canvasRightToLeft = rtlCanvas;
+        std::vector<float> out;
+        for (const UIText::Line& line : UIText::Layout("a\nbbbb", how, fixedMetrics()).lines) out.push_back(line.x);
+        return out;
+    };
+    CHECK((xs(Align::Start) == std::vector<float>{0.0f, 0.0f}));
+    CHECK((xs(Align::Left) == std::vector<float>{0.0f, 0.0f}));
+    CHECK((xs(Align::Center) == std::vector<float>{15.0f, 0.0f}));
+    CHECK((xs(Align::Right) == std::vector<float>{30.0f, 0.0f}));
+    CHECK((xs(Align::End) == std::vector<float>{30.0f, 0.0f}));
+    CHECK_MSG((xs(Align::Start, true) == std::vector<float>{30.0f, 0.0f}), "in a right-to-left canvas the start is the right");
+    CHECK_MSG((xs(Align::End, true) == std::vector<float>{0.0f, 0.0f}), "and the end the left");
+    CHECK_MSG((xs(Align::Left, true) == std::vector<float>{0.0f, 0.0f}), "left is left");
+
+    // Hebrew: two lines of a right-to-left paragraph sit on the right; lines stay in the order written.
+    const UIText::Result hebrew = UIText::Layout(utf8(U"\u05D0\u05D1\n\u05D0"), style(), fixedMetrics());
+    CHECK_MSG((linesOf(hebrew) == std::vector<std::string>{utf8(U"\u05D1\u05D0"), utf8(U"\u05D0")}) && hebrew.lines[0].x == 0.0f && hebrew.lines[1].x == 10.0f,
+              "reordered and on the right: " + shown(linesOf(hebrew)));
+    checkLines(utf8(U"\u05D0\u05D0 \u05D1\u05D1"), style(30.0f), {utf8(U"\u05D0\u05D0"), utf8(U"\u05D1\u05D1")}, "a right-to-left wrap keeps the order of the lines");
+    checkLines(utf8(U"\u05D0\u05D1 abc"), style(200.0f), {"abc " + utf8(U"\u05D1\u05D0")}, "Latin inside it");
+    checkLines(utf8(U"\u05D0\u05D1\u05D2\u05D3\u05D4"), style(0.0f, 30.0f, Overflow::Ellipsis), {"\xE2\x80\xA6" + utf8(U"\u05D1\u05D0")},
+               "the mark is at the end of the text, on the left");
+    checkLines(utf8(U"\u0628\u0628"), style(), {utf8(U"\uFE90\uFE91")}, "Arabic is joined");
+
+    UIText::Style asIs = style();
+    asIs.direction = Direction::AsIs;
+    checkLines(utf8(U"\u0628\u0628"), asIs, {utf8(U"\u0628\u0628")}, "AsIs leaves the text as it is");
+    UIText::Style forced = style();
+    forced.direction = Direction::RightToLeft;
+    checkLines("abc!", forced, {"!abc"}, "forced right to left");
+    UIText::Style fallback = style();
+    fallback.canvasRightToLeft = true;
+    checkLines("123 !", fallback, {"! 123"}, "text with nothing strong takes the canvas's direction");
+    fallback.hyphenJoinsNumbers = true;
+    checkLines(utf8(U"\u0628 1-2"), fallback, {utf8(U"1-2 \uFE8F")}, "the hyphen option reaches the reorder");
+}
+
+static void testWhichLabelsNeedTheLayout() {
+    const auto needs = [](const std::string& text, const UIText::Style& how) { return UIText::NeedsLayout(text, how); };
+    CHECK(!needs("Start game", style()));
+    CHECK(!needs("A long sentence that wraps", style(100.0f)));
+    CHECK(!needs("two\nlines", style()));
+    CHECK(!needs(utf8(U"\u65E5\u672C"), style()));                                        // Japanese with nothing to wrap
+    CHECK(!needs("Caf\xC3\xA9", style(0.0f, 100.0f)));                                     // a width but nothing to do when it passes
+    CHECK(needs(utf8(U"\u65E5\u672C"), style(100.0f)));                                    // Japanese to wrap
+    CHECK(needs(utf8(U"\u05D0"), style()) && needs(utf8(U"\u0628"), style()) && needs("a\xE2\x80\x8F", style()));
+    CHECK(needs("x", style(0.0f, 0.0f, Overflow::Visible, 1)));                             // a line limit
+    CHECK(needs("x", style(0.0f, 100.0f, Overflow::Ellipsis)) && needs("x", style(100.0f, 0.0f, Overflow::Clip)));
+    CHECK(!needs("x", style(0.0f, 0.0f, Overflow::Ellipsis)));                               // nothing to pass
+    UIText::Style how = style();
+    how.align = Align::Center;
+    CHECK(needs("x", how));
+    how.align = Align::Left;
+    CHECK(!needs("x", how));
+    how = style();
+    how.direction = Direction::RightToLeft;
+    CHECK(needs("x", how));
+    how.direction = Direction::AsIs;
+    CHECK(!needs(utf8(U"\u05D0"), how));
+    CHECK(needs(utf8(U"\u65E5"), [&] { UIText::Style s = how; s.wrapWidth = 50.0f; return s; }()));
+    how = style();
+    how.canvasRightToLeft = true;
+    CHECK(!needs("x", how));                                                              // one line: the alignment changes nothing
+    CHECK(needs("x\ny", how));
+    how.wrapWidth = 100.0f;
+    CHECK(needs("x y", how));
+}
+
 static void runTests() {
     testALabelThatNeedsNoneOfItDrawsWhatItAlwaysDrew();
+    testLinesBreakAtBlanksAndHyphens();
+    testJapaneseBreaksAndKinsoku();
+    testTheLineLimitAndTheEllipsis();
+    testShrinkToFit();
+    testAlignmentAndDirection();
+    testWhichLabelsNeedTheLayout();
 }
 
 TEST_MAIN("test_textlayout", 10)

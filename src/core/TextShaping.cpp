@@ -197,6 +197,10 @@ std::u32string ShapeArabic(std::u32string_view logical, const GlyphTest& hasGlyp
     return out;
 }
 
+bool DirectsOthers(char32_t c) {
+    return c == 0x061C || (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF;
+}
+
 // --- the order characters are drawn in -----------------------------------------------------------------------------------------------------------------------
 
 namespace {
@@ -358,11 +362,6 @@ void resetSeparators(std::u32string_view text, std::vector<uint8_t>& level, uint
     }
 }
 
-// A character that only directs others and is never drawn.
-bool isDirecting(char32_t c) {
-    return c == 0x061C || (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF;
-}
-
 } // namespace
 
 Levels ResolveLevels(std::u32string_view paragraph, Direction direction, Direction fallback, bool hyphenJoinsNumbers) {
@@ -432,7 +431,7 @@ std::u32string ReorderLine(std::u32string_view line, const uint8_t* levels, uint
             i = end;
         }
     }
-    order.erase(std::remove_if(order.begin(), order.end(), [&line](size_t i) { return isDirecting(line[i]); }), order.end());
+    order.erase(std::remove_if(order.begin(), order.end(), [&line](size_t i) { return DirectsOthers(line[i]); }), order.end());
 
     // L3: in a right-to-left run the reversal put the marks before their letter; put each letter back in front of its marks (marks with no letter go back in order).
     const auto isMarkAt = [&](size_t k) { return (level[order[k]] & 1u) != 0 && BidiClassOf(line[order[k]]) == BidiClass::NSM; };
