@@ -7,15 +7,19 @@
 #include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
+#include "core/Application.hpp"
 #include "core/CharacterController.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Input.hpp"
 #include "core/InverseKinematics.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SceneSwitch.hpp"
 #include "core/SimAnimator.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/SocketSystem.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 #include "editor/InspectorPanel.hpp"
@@ -582,6 +586,15 @@ void testFeetStandOnStepsAndInPits() {
     CHECK_MSG(std::fabs(wall.footY(3) - 0.05f) < 1.0e-3f, std::to_string(wall.footY(3)));
     CHECK_MSG(std::fabs(wall.footY(6) - 0.05f) < 1.0e-3f, std::to_string(wall.footY(6)));
 
+    // A joint name the rig does not have is said once, for the hips as for a foot, and the rest still works.
+    Stand named(0.2f, 0.0f, false);
+    auto& wrong = named.scene.registry.emplace<FootIKComponent>(named.model) = bipedFeet();
+    wrong.hips = "no such joint";
+    named.scene.draw();
+    CHECK(named.scene.registry.get<FootIKComponent>(named.model).warned);
+    CHECK(std::fabs(named.footY(3) - 0.25f) < 1.0e-3f);
+    CHECK(!step.scene.registry.get<FootIKComponent>(step.model).warned);
+
     // Half the weight goes half way.
     Stand half(0.2f, 0.0f, false);
     half.scene.registry.emplace<FootIKComponent>(half.model) = bipedFeet();
@@ -821,6 +834,51 @@ void testTheInspectorShowsTheThreeComponentsAndWritesNothing() {
     CHECK(SceneSerializer::SerializeToString(scene.registry) == before);
 }
 
+// The scene a person looks at (tests/smoke/rootmotion_ik.scene): a bender moved by its clip's root, whose upper bone looks at a cube.
+void testTheSmokeSceneMovesAndLooks() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Application::ClearQuitRequest();
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = "tests/smoke/rootmotion_ik.scene";
+    options.maxFrames = 100000;
+    options.fixedDelta = 1.0f / 60.0f;
+    SimulationHost host(options);
+    entt::registry& registry = host.Registry();
+    host.RunFrames(75);   // past the root's step at one second
+    const entt::entity bender = registry.view<IKComponent, RootMotionComponent>().front();
+    CHECK(bender != entt::null);
+    if (bender == entt::null) return;
+    CHECK_MSG(std::fabs(registry.get<TransformComponent>(bender).position.y - 0.25f) < 1.0e-3f,
+              std::to_string(registry.get<TransformComponent>(bender).position.y));
+    AnimationLibrary** published = registry.ctx().find<AnimationLibrary*>();
+    CHECK(published != nullptr && *published != nullptr);
+    if (published == nullptr || *published == nullptr) return;
+    AnimationLibrary& library = **published;
+    registry.emplace_or_replace<SkinnedMeshComponent>(bender).skeletonID =
+        library.Acquire(registry.get<MeshComponent>(bender).filePath);
+    const Skeleton* skeleton = library.GetSkeleton(registry.get<SkinnedMeshComponent>(bender).skeletonID);
+    CHECK(skeleton != nullptr);
+    if (skeleton == nullptr) return;
+    const auto upperAxis = [&] {
+        AnimationSystem::EvaluatePoses(registry, library);
+        const auto& skin = registry.get<SkinnedMeshComponent>(bender);
+        const int upper = SocketSystem::FindJoint(*skeleton, "Upper");
+        const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, bender) *
+                                AnimationSystem::JointModelMatrix(*skeleton, skin.jointMatrices, static_cast<std::size_t>(upper));
+        const entt::entity target = registry.get<IKComponent>(bender).chains.front().target.Resolve(registry);
+        CHECK(target != entt::null);
+        return angleBetween(glm::mat3(world) * glm::vec3(0.0f, 1.0f, 0.0f),
+                            glm::vec3(TransformSystem::CurrentWorldMatrix(registry, target)[3]) - glm::vec3(world[3]));
+    };
+    CHECK_MSG(upperAxis() < 1.0e-2f, std::to_string(upperAxis()));
+    // CONTROL: without the chain the upper bone does not look at the cube.
+    registry.get<IKComponent>(bender).chains.front().weight = 0.0f;
+    CHECK_MSG(upperAxis() > 0.1f, std::to_string(upperAxis()));
+    Application::ClearQuitRequest();
+}
+
 void runTests() {
     testModelOfIsThePoseWalkedUp();
     testTheHandReachesItsTargets();
@@ -840,6 +898,7 @@ void runTests() {
     testTheTicksJointsAreTheAnimatedOnes();
     testTheComponentsAreSavedWithTheirScene();
     testTheInspectorShowsTheThreeComponentsAndWritesNothing();
+    testTheSmokeSceneMovesAndLooks();
 }
 
 } // namespace

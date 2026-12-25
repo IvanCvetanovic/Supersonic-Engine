@@ -63,3 +63,24 @@ Two halves that must not meet. **Root motion** is simulation: a clip's root disp
 - IK has no smoothing, no foot-normal alignment, no retargeting and no script ABI (a script moves the target entity).
 
 **Not built**: root motion for graphs or frame-clocked animators, retargeting, a foot's alignment to the slope, IK smoothing over time, chains longer than two bones (FABRIK), a script ABI.
+
+## As built
+
+Commits on `cloud/bk-anim2`: `06cb3ea` (this card), `6adbf8d` (the baked clip), `6a8672a` (the system on the tick), `a7f435c` (the solvers), `ccafdd3` (IK in the picture), `83e6955` (the inspector), and the closing commit. No script ABI block was added: the ABI stays 14.17. No pinned replay value, checksum or corpus trace moved (every headless pin of `tools/check.sh` was reproduced, plain and packaged, with their controls, and the 120 non-device suites pass; four of them end Skipped by their own lines here).
+
+**Root motion** (`core/RootMotion.hpp`)
+- As designed: the baked table, motions composed as `M(t0)^-1 * M(d)^laps * M(t1)`, the cross-fade mix, the body rule, the pose in place for both samplers (the fading clip too), the hash domain, the storage row, the optional `RootMotions` list, the scene-switch reference.
+- The design did not say it, and the code says it: with `Vertical` on a character body the clip's height ADDS to the built-in gravity.
+- A dynamic rigid body is never moved; a kinematic one is moved with `MoveKinematic`, so what stands on it is carried.
+- The system adds nothing to the tick's list: it runs inside `sprites`, after `SimAnimationSystem::Tick`.
+
+**Inverse kinematics** (`core/InverseKinematics.hpp`)
+- As designed, in `finishPose` after the joint overrides. A ray that begins inside a collider passes it (`hitFromInside` off), so a wall taller than `Max Step` is no step and the foot goes by what is under it. A leg is left as the clip posed it when the hips stayed and its ground is the clip's floor. The world ground plane is not a collider and no ray meets it.
+- `tests/smoke/rootmotion_ik.scene` was added for the laptops (not in the design): a bar moved by its root that looks at a cube, beside a plain bar. Its look on the cloud's software device was checked by eye once, which is no substitute for BK.HP6.03.
+
+**Tests and controls**
+- `test_rootmotion`: 451 checks, floor 440. Five mutants of the system (the body never moved, no pivot, the pose never stripped, no mirror sign, no cross-fade weight) were each caught.
+- `test_ik`: 1078 checks, floor 1050. Ten mutants of the solvers were run: nine caught (the end joint not restored, the conjugation backwards, the pole ignored, the other side, the weight ignored, the clamp in the wrong unit, a tip that is not below the joint, the angle by the arc sine, no floor on the reach); taking out the upper clamp of the reach changes nothing, because past the reach only the direction is read. Eight mutants of the component pass were each caught: a ray from inside counting, the character's own body as ground, any slope as ground, the hips not lowered, no warning for a wrong hips name (caught by a check added for it), no cap on the chains, no foot weight, a switched-off target followed.
+- The determinism oracle holds: ninety ticks of a walking character hash the same with foot IK and a chain on it as without, the drawn palettes differ, and a walk at another speed changes the hash.
+
+**Not built**: as listed above. Also not tested: clicking the three Add Component entries (the sections they add are drawn headlessly), MSVC, and anything on a real GPU.

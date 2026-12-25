@@ -800,3 +800,4 @@ add_engine_test(test_rootmotion)
 # Its headless case loads assets/models/bender.gltf.
 set_tests_properties(test_rootmotion PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_ik)
+set_tests_properties(test_ik PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
