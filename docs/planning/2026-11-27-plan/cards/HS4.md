@@ -53,7 +53,7 @@ A real map needs units of different sizes, buildings that appear and disappear, 
 
 ## As built (25 December 2026, branch `cloud/bk-nav`)
 
-- `core/NavClearance.{hpp,cpp}` (`NavWallDistances`, `NavCanPlace`, `NavNearestFree`, `NavClearance`), `core/NavObstacles.{hpp,cpp}`, `NavFootprint` in `core/NavCostMap.hpp`, `NavTerrainOptions` and `NavSystem::StampHeightfield`, `StampHeightfields`, `PublishObstacles`, `PublishedObstacles`, and `tests/test_navmap.cpp` (the 113th suite, 20,711 checks). Nothing in the engine calls any of it. No component, no script ABI, no file format, no tick step.
+- `core/NavClearance.{hpp,cpp}` (`NavWallDistances`, `NavCanPlace`, `NavNearestFree`, `NavClearance`), `core/NavObstacles.{hpp,cpp}`, `NavFootprint` in `core/NavCostMap.hpp`, `NavTerrainOptions` and `NavSystem::StampHeightfield`, `StampHeightfields`, `PublishObstacles`, `PublishedObstacles`, and `tests/test_navmap.cpp` (the 113th suite, 20,946 checks). Nothing in the engine calls any of it. No component, no script ABI, no file format, no tick step.
 - Commits: `09a1748` the card; `2eb9039` size classes (suite registered, counts); `05e11e7` placement queries; `1db8dfd` obstacles and publishing; `6883ff5` terrain; `6fab999` the turned-terrain case; and the closing commit (this section, ARCHITECTURE 12c, the tracker, the queue rows).
 
 **Where it differs from the design above**
@@ -72,6 +72,8 @@ A real map needs units of different sizes, buildings that appear and disappear, 
 | 1,024 | 11 ms | 17 ms | 207 ms |
 
 A terrain is stamped once at load. A class map is remade when the map's content changes, so a game with three classes and a building placed on a 1,024 map pays about one transform and three passes, some tens of milliseconds, on the tick the building lands; incremental erosion is the next step if a game needs it.
+
+**After review** (`a2f8c0e`, `c487a5f`, `f763e05`, `357800b`; each shown by a failing case first). A terrain mirrored in X or Z was stamped: refused now by the handedness of its axes. The sample lattice was anchored at the nav grid, so an offset from the terrain's vertices stepped over pits and steep walls, and a quarter turn judged the other diagonal: a cell wholly on the terrain is now judged by the terrain's own triangles clipped to it unless `samplesPerCell` is named, held by an oracle from `HeightAt` and `TriangleAt` over offsets, cell sizes and quarter turns (exact and made with sines). A cell only partly on the terrain is still read in whole squares, so a sample at the terrain's border between their corners can be stepped over. An aligned stamp costs what it did; a quarter of a unit off the lattice a 1,024 map took 410 ms against 163 ms aligned (256: 29 against 18 ms), the price of judging every triangle that can stop a unit. `NavNearestFree` walked every ring's whole length past the edges (8 s on 65,536 by 16); it is bounded by the map's cells now and can say how many it asked about. 8 planted defects in the new read: all fail `test_navmap`.
 
 **Not built.** Hierarchical pathfinding, a navmesh (the row refuses both), incremental field repair, incremental erosion, a slope cost, a script ABI block, a footprint made from a world box, obstacles in a runtime save, a `NavGrid` path of a class (copy the class map's costs into a grid), a bench in `tools/bench`.
 

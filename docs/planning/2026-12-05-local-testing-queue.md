@@ -1289,7 +1289,7 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS4: does `CanPlace` leave a lane around a building? | As built: it asks for the class given: radius 0 is the footprint alone, radius `2r + 1` keeps units of radius r passing between it and a wall. Other way: a margin argument of its own. | [HS4](2026-11-27-plan/cards/HS4.md) |
 | HS4: the nearest free cell | As built: a fixed spiral (rings, sides' middles first), and free does not mean reachable. Other way: nearest by path cost, which is a search. | [HS4](2026-11-27-plan/cards/HS4.md) |
 | HS4: taking a building away | As built: the cost saved from before the first obstacle returns, so the static world is written first. Other way: recompose the map from the static layer and every obstacle. | [HS4](2026-11-27-plan/cards/HS4.md) |
-| HS4: which terrain blocks a cell | As built: any triangle wholly on the terrain that is steeper than the limit or has a corner under water; cells off the terrain are left; only an upright terrain and an XZ grid. Other way: a share of the cell, a slope cost instead of a wall, or tilted terrains. | [HS4](2026-11-27-plan/cards/HS4.md) |
+| HS4: which terrain blocks a cell | As built: a cell wholly on the terrain is blocked by any triangle sharing some of it that is too steep, or by ground under the water inside it; a cell only partly on it, by a whole square of it; cells off the terrain are left; only an upright terrain and an XZ grid. Other way: a share of the cell, a slope cost instead of a wall, or tilted terrains. | [HS4](2026-11-27-plan/cards/HS4.md) |
 | HS4: hierarchical pathfinding and a navmesh | Both stay out, as the row says, and the 1,048,576-cell cap stays. Other way: a row of their own when a game needs bigger maps. | [HS4](2026-11-27-plan/cards/HS4.md) |
 
 ## 6. What the cloud already ran
@@ -3629,7 +3629,7 @@ Card: [HS4.md](2026-11-27-plan/cards/HS4.md). Size classes, dynamic obstacles, t
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HS4.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navmap`, `test_nav`, `test_flowfield`, `test_determinism`, `test_heightfield`, `test_heightmap` | No warning, 0 failures; `test_navmap` 20,711 checks. It pins a fold of class maps (13752641732286126303) and of a terrain stamp (4840626328574191645) read under GCC 13.3: another value on MSVC is a finding about floating point in the terrain read, never a value to adjust |
+| [ ] | PC | agent | BK.HS4.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navmap`, `test_nav`, `test_flowfield`, `test_determinism`, `test_heightfield`, `test_heightmap` | No warning, 0 failures; `test_navmap` 20,946 checks. It pins a fold of class maps (13752641732286126303) and of a terrain stamp (4840626328574191645) read under GCC 13.3: another value on MSVC is a finding about floating point in the terrain read, never a value to adjust |
 
 #### HP1, fast projectiles (branch `cloud/bk-shooter`)
 
