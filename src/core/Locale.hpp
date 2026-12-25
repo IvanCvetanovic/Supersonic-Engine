@@ -16,6 +16,9 @@ std::string LanguageOf(std::string_view tag);
 // Whether `tag` is written right to left (HU5): by its script subtag when it has one (Arab, Hebr, Syrc, Thaa, Nkoo, Adlm, Rohg), else by its language.
 bool IsRightToLeft(std::string_view tag);
 
+// `tag` as two spellings of one tag compare: lowercased, with '_' written '-' ("pt_BR" and "pt-br" are one).
+std::string Folded(std::string_view tag);
+
 // A tag made of a POSIX locale name: the language lowercased, the territory uppercased, joined by '-'. "pt_BR.UTF-8" is "pt-BR", "sr_RS@latin" is "sr-RS".
 // "" for "C", "POSIX", an empty name and a name with no two or three letter language in it.
 std::string TagOf(std::string_view posixName);
@@ -30,7 +33,7 @@ std::vector<std::string> FromWindowsList(std::u16string_view list);
 // The system's preferred languages, most wanted first. Empty where there is nothing to ask (Android and iOS: their queries are not built).
 std::vector<std::string> SystemLanguages();
 
-// Which of `supported` to show: `saved` when the list has it, else the first of `system` that it has, else "en". A tag matches whole (case ignored) before it
+// Which of `supported` to show: `saved` when the list has it, else the first of `system` that it has, else "en". A tag matches whole (Folded) before it
 // matches by its language subtag; the answer is spelt as `supported` spells it.
 std::string Pick(const std::vector<std::string>& supported, const std::optional<std::string>& saved, const std::vector<std::string>& system);
 

@@ -14,12 +14,6 @@ namespace Supersonic {
 
 namespace {
 
-std::string lowered(std::string_view text) {
-    std::string out(text);
-    std::transform(out.begin(), out.end(), out.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-    return out;
-}
-
 bool isTag(const std::string& tag) {
     if (tag.empty() || tag.size() > 32) return false;
     return std::all_of(tag.begin(), tag.end(),
@@ -105,7 +99,7 @@ bool StringTable::Add(std::string_view json, std::string& error) {
         return false;
     }
     const std::string tag = root["language"].AsString("");
-    if (m_languages.count(lowered(tag)) != 0) {
+    if (m_languages.count(Locale::Folded(tag)) != 0) {
         error = "there is already a table of " + tag;
         return false;
     }
@@ -124,7 +118,7 @@ bool StringTable::Add(std::string_view json, std::string& error) {
         if (!readEntry(key, strings[key], entry, error)) return false;
         language.entries.emplace(key, std::move(entry));
     }
-    m_languages.emplace(lowered(tag), std::move(language));
+    m_languages.emplace(Locale::Folded(tag), std::move(language));
     return true;
 }
 
@@ -162,12 +156,12 @@ std::vector<std::string> StringTable::Languages() const {
 }
 
 const StringTable::Entries* StringTable::Of(std::string_view language) const {
-    const auto found = m_languages.find(lowered(language));
+    const auto found = m_languages.find(Locale::Folded(language));
     return found != m_languages.end() ? &found->second.entries : nullptr;
 }
 
 const StringTable::Entry* StringTable::Find(std::string_view language, std::string_view key, std::string* foundIn) const {
-    const std::string whole = lowered(language);
+    const std::string whole = Locale::Folded(language);
     const std::string subtag = Locale::LanguageOf(language);
     for (const std::string* at : {&whole, &subtag}) {
         const auto found = m_languages.find(*at);
@@ -188,7 +182,7 @@ const StringTable::Entry* StringTable::Find(std::string_view language, std::stri
 std::optional<std::string> StringTable::Template(std::string_view language, std::string_view key, const std::vector<TextArg>& args) const {
     std::string foundIn;
     const Entry* entry = Find(language, key, &foundIn);
-    const std::string wanted = lowered(language);
+    const std::string wanted = Locale::Folded(language);
     if (entry == nullptr || Locale::LanguageOf(foundIn) != Locale::LanguageOf(wanted)) {
         if (m_missing.emplace(wanted, std::string(key)).second) {
             SUPERSONIC_LOG_WARN("Localisation") << "No \"" << key << "\" in the " << wanted << " strings; "

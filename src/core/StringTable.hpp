@@ -43,7 +43,7 @@ public:
     std::vector<std::string> Languages() const;
     bool Empty() const { return m_languages.empty(); }
 
-    // The strings of exactly that language (case ignored), nullptr when there is no table of it.
+    // The strings of exactly that language (tags compared as Locale::Folded), nullptr when there is no table of it.
     const Entries* Of(std::string_view language) const;
 
     // The entry for `key` along the chain. `foundIn` (when not null) receives the tag of the table that has it.
@@ -72,7 +72,7 @@ private:
         std::string tag;   // as the file states it
         Entries entries;
     };
-    std::map<std::string, Language, std::less<>> m_languages;   // by the tag lowercased
+    std::map<std::string, Language, std::less<>> m_languages;   // by the tag Folded
     mutable std::set<std::pair<std::string, std::string>> m_missing;
 };
 

@@ -440,6 +440,29 @@ static void testLocalisationKeepsTheLanguageATableAnswers() {
     CHECK(localisation.Pinned());
 }
 
+// --language, a saved setting and a table's "language" may all write a region with '_' where the system writes '-': one tag, or pt_PT would miss the table of pt-PT and
+// quietly show the first Portuguese there is.
+static void testAnUnderscoreAndAHyphenSpellOneTag() {
+    SAME(Locale::Pick({"en", "pt-BR", "pt-PT"}, std::string("pt_PT"), {}), "pt-PT");
+    SAME(Locale::Pick({"en", "pt-BR", "pt-PT"}, std::nullopt, {"pt_pt"}), "pt-PT");
+    SAME(Locale::Pick({"en", "pt_BR", "pt_PT"}, std::nullopt, {"pt-PT"}), "pt_PT");
+
+    Localisation localisation;
+    std::string error;
+    CHECK_MSG(localisation.Table().Add(R"({"language": "en", "strings": {"k": "EN"}})", error), error);
+    CHECK_MSG(localisation.Table().Add(R"({"language": "pt_BR", "strings": {"k": "BR"}})", error), error);
+    CHECK_MSG(localisation.Table().Add(R"({"language": "pt_PT", "strings": {"k": "PT"}})", error), error);
+    CHECK(localisation.SetLanguage("pt-PT"));
+    SAME(localisation.Language(), "pt_PT");
+    SAME(localisation.Text("k", {}), "PT");
+    CHECK(localisation.SetLanguage("pt_BR"));
+    SAME(localisation.Text("k", {}), "BR");
+    SAME(localisation.Table().Text("PT-pt", "k", {}), "PT");
+    CHECK(localisation.Table().Of("pt-br") != nullptr);
+    CHECK_MSG(!localisation.Table().Add(R"({"language": "pt-PT", "strings": {}})", error) && error.find("already") != std::string::npos,
+              "one language, two spellings: " + error);
+}
+
 static void testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders() {
     SAME(PseudoText("Spielen"), "[Spíéléñ ~~]");
     SAME(PseudoText("Score: {score}"), "[Sçóré: {score} ~~]");
@@ -959,6 +982,7 @@ static void runTests() {
     testAFolderOfTables();
     testABrokenEnglishTableIsSaidAndNotTakenForNoTables();
     testLocalisationKeepsTheLanguageATableAnswers();
+    testAnUnderscoreAndAHyphenSpellOneTag();
     testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders();
     testKeysAndArgumentsGoIntoASceneAndComeBack();
     testAComponentWithNoKeySavesWhatItAlwaysDid();

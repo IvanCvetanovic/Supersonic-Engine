@@ -37,9 +37,9 @@ void addOnce(std::vector<std::string>& list, std::string tag) {
 
 // The first of `supported` that `wanted` names: the whole tag first, then the language subtag.
 const std::string* match(const std::vector<std::string>& supported, const std::string& wanted) {
-    const std::string whole = lowered(wanted);
+    const std::string whole = Folded(wanted);
     for (const std::string& have : supported) {
-        if (lowered(have) == whole) return &have;
+        if (Folded(have) == whole) return &have;
     }
     const std::string language = LanguageOf(wanted);
     if (language.empty()) return nullptr;
@@ -69,6 +69,12 @@ bool IsRightToLeft(std::string_view tag) {
         if (language == rightToLeft) return true;
     }
     return false;
+}
+
+std::string Folded(std::string_view tag) {
+    std::string out = lowered(tag);
+    std::replace(out.begin(), out.end(), '_', '-');
+    return out;
 }
 
 std::string LanguageOf(std::string_view tag) {
