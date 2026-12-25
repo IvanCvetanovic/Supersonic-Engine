@@ -626,7 +626,7 @@ static void testTheTwoPerformanceFlagsAreOffUnlessAsked() {
 }
 
 static void testTheDebugDrawFlagNamesWhatToDraw() {
-    // --debug-draw <colliders,joints,contacts|all>: the physics debug view (core/DebugDraw.hpp). Off in every ordinary run; three
+    // --debug-draw <colliders,joints,contacts,hitboxes|all>: the physics debug view (core/DebugDraw.hpp). Off in every ordinary run; four
     // switches, named in a comma list; and a list nobody can read is refused with the flag's name rather than drawn as "nothing".
     const auto plain = parse({"--frames", "60"});
     CHECK(plain.ok);
@@ -1200,8 +1200,9 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--audio-stats", {"--audio-stats"}},
         {"--debug-labels", {"--debug-labels"}},
         {"--debug-draw", {"--debug-draw", "contacts"}},
-        {"--debug-draw", {"--debug-draw", "colliders"}},   // each of the three switches alone is a reason, not only the last one tested
+        {"--debug-draw", {"--debug-draw", "colliders"}},   // each of the four switches alone is a reason, not only the last one tested
         {"--debug-draw", {"--debug-draw", "joints"}},
+        {"--debug-draw", {"--debug-draw", "hitboxes"}},
         {"--debug-draw", {"--debug-draw", "all"}},
         {"--present", {"--present", "vsync"}},
         {"--present", {"--present", "vsync,uncapped"}},   // a switch asks for --frames of 6 and the run has 5: the message must still be about --headless

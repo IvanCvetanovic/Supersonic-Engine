@@ -47,7 +47,8 @@ namespace Supersonic {
 //    The outline is right for a uniform scale and along the largest axis; the rest is the solver's inconsistency, not the
 //    drawing's, and is left for the card that touches that rule. test_debugdraw holds the sideways extent where the two agree.
 
-// What to draw, and how. The three switches are --debug-draw and the editor's View menu; the rest are knobs.
+// What to draw, and how. The four switches (colliders, joints, contacts and hitboxes) are --debug-draw and the editor's View menu; the
+// rest are knobs.
 struct DebugDrawSettings {
     bool colliders{false};
     bool joints{false};
@@ -198,8 +199,8 @@ bool HingeFrameOf(const entt::registry& registry, entt::entity joint, HingeFrame
 glm::vec4 DistanceStrainColour(float length, float distance, const DebugDrawPalette& palette);
 
 // The [DebugDraw] block a --frames run prints for the classes that were on: "[DebugDraw] Lines per frame over N frame(s),
-// median and worst:" and a row ("  Collider lines: <median> (worst <worst>)") for each of colliders, joints and contacts
-// that was on (zero shown: a view that drew nothing says so), a "  Dropped vertices" row if any frame dropped any, and, with the
+// median and worst:" and a row ("  Collider lines: <median> (worst <worst>)") for each of colliders, joints, contacts and
+// hitboxes that was on (zero shown: a view that drew nothing says so), a "  Dropped vertices" row if any frame dropped any, and, with the
 // contacts on, "  Frames with contact lines: N of M". Empty when no class was on or there are no frames. A pure function of
 // its inputs, which is the whole reason it is here and not in the app.
 std::string FormatDebugDrawBlock(const std::vector<DebugDrawStats>& frames, const DebugDrawSettings& settings);
