@@ -20,7 +20,9 @@
 #include <glm/glm.hpp>
 
 #include "core/SurfaceId.hpp"
+#include "core/TextArg.hpp"
 #include "core/UICanvas.hpp"
+#include "core/UIText.hpp"
 #include "core/DetMath.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -2987,11 +2989,26 @@ struct UITextComponent {
     // room, which is the thing a fixed box cannot do.
     float wrapWidth{0.0f};
 
+    // What happens when the text does not fit, and which way it reads (HU5, core/UIText.hpp). The defaults draw a label of Latin or unwrapped Japanese as before;
+    // Arabic and Hebrew are joined and read right to left, and Japanese wraps between its characters. `maxWidth` and `maxLines` bound what `overflow` acts on;
+    // `paragraphAlign` places the lines within the block (Start follows the text's direction); `direction` AsIs draws the string as it is stored.
+    UIText::Overflow overflow{UIText::Overflow::Visible};
+    int maxLines{0};
+    float maxWidth{0.0f};
+    float minFontScale{0.5f};
+    UIText::Align paragraphAlign{UIText::Align::Start};
+    UIText::Direction direction{UIText::Direction::Auto};
+
     // A drop shadow behind the glyphs. White text over a bright sky is
     // unreadable without one, and every HUD ends up wanting it.
     bool shadow{true};
 
     bool visible{true};
+
+    // Localisation (HU4): when `textKey` is not empty and the registry has a Localisation (core/Localisation.hpp), the label draws that key's string in the current
+    // language, with `args` put into its placeholders, in place of `text`. Empty (the default) or no Localisation: `text`, exactly as before. Presentation only.
+    std::string textKey;
+    std::vector<TextArg> args;
 };
 
 // A rectangle: a backdrop, a bar, a crosshair, a menu panel.
@@ -3210,6 +3227,12 @@ struct UIButtonComponent {
     // Pictures for the states (S14), in place of the colour fill; empty is the colour fill.
     UIStateSkin skin;
 
+    // A caption wider than the button less 10 units a side (HU5): Visible runs out of it, as before; the others cut, mark or shrink it.
+    UIText::Overflow overflow{UIText::Overflow::Visible};
+
+    // Which way the caption reads, as UITextComponent::direction (HU5): AsIs draws the string as it is stored.
+    UIText::Direction direction{UIText::Direction::Auto};
+
     bool visible{true};
 
     // A disabled button still draws - greyed - because a menu item that
@@ -3246,6 +3269,10 @@ struct UIButtonComponent {
     // restored from a snapshot would fire on the first tick after loading.
     bool clickPending{false};
     bool clickedThisTick{false};
+
+    // As UITextComponent::textKey and args (HU4), for the caption: `label` is what draws when the key is empty.
+    std::string textKey;
+    std::vector<TextArg> args;
 };
 
 // A field: somewhere a player can type their name.
@@ -3313,6 +3340,13 @@ struct UITextFieldComponent {
 
     // Byte offset of the caret into `text`, always on a character boundary.
     int caret{0};
+
+    // As UITextComponent::textKey and args (HU4), for the PLACEHOLDER only: `text` is what the player typed and is never translated.
+    std::string textKey;
+    std::vector<TextArg> args;
+
+    // As UITextComponent::direction (HU5), for the PLACEHOLDER only: what was typed is always drawn as stored.
+    UIText::Direction direction{UIText::Direction::Auto};
 };
 
 // A toggle (S14): a box, a mark and a label that flips when it is clicked. Group 0 is a CHECKBOX (it flips alone); a group above zero is a RADIO group: checking one
@@ -3332,6 +3366,9 @@ struct UIToggleComponent {
     float fontSize{26.0f};
     // The label's face (core/UIFonts.hpp); empty is the ImGui default font.
     std::string font;
+
+    // Which way the label reads, as UITextComponent::direction (HU5): AsIs draws the string as it is stored.
+    UIText::Direction direction{UIText::Direction::Auto};
 
     bool checked{false};
 

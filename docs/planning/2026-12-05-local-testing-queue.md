@@ -1357,6 +1357,20 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS5: who rebuilds the flow fields after a Runtime restore? | As built: the game clears its `FlowFieldCache` and builds the fields its units follow before the first tick; a run restored without that does not continue bit for bit on a `FlowTo` order. Other way: the engine saves the cache's requests, or builds a restored field to the end on first use. | [HS5](2026-11-27-plan/cards/HS5.md) |
 | HS6: walls keep a unit's middle out, not its radius | As built: HS5's rule (the size class keeps a big unit off a wall). Other way: erode by the radius, or put the radius into the wall half-planes. | [HS6](2026-11-27-plan/cards/HS6.md) |
 | HS6: who is not avoided, and who cannot opt out | As built: units HS5 does not move (parent, dynamic body, switched off) are not in the crowd; every unit HS5 moves avoids when the world has a crowd. Other way: a per-unit flag, or obstacles for the others. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HU4: which `assets/lang/` files are the engine's | As built: the manifest's `"Strings"` folder, else `assets/lang/` only when its `en.json` is an object with `"language"` and `"strings"` (or cannot be read and names both, which is then said as a broken table); a game's own JSON there is left alone. Other way: load only what the manifest names. | HU4 card, BK.HU4.02 |
+| HU4: the exact-million `many` of es, fr, it and pt | As built: the rule answers it, as CLDR does, and `--check-strings` does not ask a table for the form. Other way: ask for it, or drop the category. | HU4 card |
+| HU4: `pt` and `pt-PT` | As built: one rule (zero and one are `one`). Other way: European Portuguese's own (only one is `one`). | HU4 card |
+| HU4: a language with no rule | As built: the English rule. Other way: `other` only. | HU4 card |
+| HU4: the language of a run that reads no live input | As built: English, so a capture or a replay does not depend on the machine. Other way: the system's, as an interactive run. | HU4 card, BK.HU4.02 |
+| HU4: a game whose named strings folder does not load | As built: it stops at startup, as for its fonts; the editor logs and draws the literals. Other way: draw the literals and go on. | HU4 card |
+| HU4: what `setText` does to a key | As built: a label's and a button's key is taken back; a field's `setText` writes what the player typed and leaves its placeholder's key. Other way: take that key too. | HU4 card |
+| HU4: tables in a headless run | As built: none, as with fonts, so a layer in `SupersonicHeadless` finds no `Localisation`. Other way: load them in `SimulationHost` too. | HU4 card |
+| HU5: what a label's `direction` defaults to | As built: `Auto`, so Arabic is joined and reordered without asking; a string shaped or ordered by hand sets `AsIs`. Neither game draws through `UITextComponent`. Other way: `AsIs` by default, shaping opted into. | HU5 card, BK.HU5.02 |
+| HU5: lam-alef across harakat | As built: it ligates (Unicode makes the ligature mandatory) and the marks follow it; FriBidi does not. Other way: only when the two letters touch. | HU5 card |
+| HU5: a hyphen between numbers | As built: an option, off (`UIDirectionSettings::hyphenJoinsNumbers`), for Magic Portals' `1-2`. Other way: on for every right-to-left HUD, or by the manifest. | HU5 card |
+| HU5: explicit bidi controls | As built: embeddings, overrides and isolates are ignored. Other way: the whole algorithm (X1-X10). | HU5 card |
+| HU5: what a right-to-left HUD mirrors | As built: the whole screen-space canvas; not world labels, not pictures, not a text field's typed text or placeholder (left-aligned in its box); `Align::Left` and `Right` stay physical and `Start`/`End` follow. Other way: a per-element opt-out, mirrored pictures, right-aligned fields with a mirrored caret. | HU5 card, BK.HU5.03 |
+| HU5: scripts that are not shaped | As built: Persian and Urdu letters come with the Arabic forms, Hebrew gets the order only (no niqqud placement), no Indic or Thai, no font added for any. Other way: a shaping library (HarfBuzz), or per-script tables. | HU5 card, BK.HU5.04 |
 
 ## 6. What the cloud already ran
 
@@ -3819,3 +3833,26 @@ Card: [HS6.md](2026-11-27-plan/cards/HS6.md). A game opts a `CrowdStore` into `N
 | [ ] | both laptops | agent | BK.HS6.02: a Release build, `test_crowd` | 0 failures, the same pinned hash (the check runs it with no pool, one worker and three) |
 | [ ] | one laptop | agent | BK.HS6.03: `cmake -DSUPERSONIC_BUILD_BENCHMARKS=ON`, `crowd_bench`, on a machine doing nothing else | No `MISMATCH` line and exit 0; report the two columns of microseconds a unit at 2,000 and 5,000 units (the cloud's loaded 4-core box: about 1.2 store, 1.7 system) and the pooled ones |
 | [ ] | one laptop | person | BK.HS6.04: a layer that owns a `CrowdStore` beside its `NavAgentWorld` and sends two groups across each other, a crowd to one point and a group through a gap, watched in the editor or a game window | Units pass each other smoothly, do not jitter or stack, stay out of walls; say whether standing units should be pushed and turn, whether too many give up in a queue, and whether 10 neighbours and a 1.5 s horizon look right |
+
+#### HU4, localisation (branch `cloud/bk-ui`)
+
+Card: [HU4.md](2026-11-27-plan/cards/HU4.md). The tables are made by hand for the rows below: `assets/lang/en.json` as `{"language": "en", "strings": {"menu.play": "Play", "hud.lives": {"one": "{count} life", "other": "{count} lives"}}}`, and a `de.json` beside it with German strings.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU4.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_localisation`, `test_scriptabi`, `test_scripts`, `test_launchoptions`, `test_gameruntime`, `test_savegame`, `test_packaging`, `test_undo` | No warning, 0 failures |
+| [ ] | PC and a laptop | person | BK.HU4.02: with the two tables above, run `SupersonicEngine --frames 30` from the project root with the system's display language set to German (Windows) or `LANG=de_DE.UTF-8` (Linux), then with `--language pseudo` and `--language ja` | The log line says `Strings: 2 language(s) from assets/lang, showing de`, then `pseudo`, then `There is no string table for --language ja; English is shown` |
+| [ ] | one laptop | person | BK.HU4.03: the editor on a scene with a HUD label and button: set their Text Key in the inspector, give `hud.lives` an argument `count`, then restart with `--language pseudo`; add a label with `wrapWidth` inside a stack | The "Shows:" line follows the key and the arguments; pseudo text is bracketed, accented and longer, and nothing is clipped or overlaps that should not; save, reopen and undo keep the keys |
+| [ ] | one laptop | agent | BK.HU4.04: `SupersonicEngine --check-strings assets/lang` in a project that has a table, a missing key and a lost placeholder | Exit 1 with one line each, naming the language; 0 once they are right; 2 for a folder that is not there |
+
+#### HU5, Arabic and Japanese text layout (branch `cloud/bk-ui`)
+
+Card: [HU5.md](2026-11-27-plan/cards/HU5.md). Arabic and Japanese are drawn with the fixture faces (`--fonts tests/fixtures/ui/fonts.json`, faces `arabic` and `japanese`); Hebrew needs a font of your own added to a font table.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HU5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_textlayout`, `test_textshaping`, `test_uiinput`, `test_uinav`, `test_uilayer`, `test_gameruntime`, `test_launchoptions`, `test_packaging` | No warning, 0 failures; `test_textshaping` may say NOT CHECKED (no FriBidi) and be Skipped |
+| [ ] | one laptop | person | BK.HU5.02: `SupersonicEngine --frames 600 --fonts tests/fixtures/ui/fonts.json --scene tests/fixtures/ui/ui_text.scene`, and in the editor a label with face `arabic` holding Arabic words, a number and brackets, and a wrapped Japanese sentence with `japanese` | Arabic is joined and reads right to left with the digits in their own order; no Japanese line starts with a full stop or a closing bracket; to someone who reads the language it looks right |
+| [ ] | one laptop | person | BK.HU5.03: a HUD with a label, buttons in a row, a toggle, a slider, a filled bar and a stack, run with `--ui-direction rtl`, used with the mouse and with a pad | Everything is mirrored, clicks land where the pictures are, the slider drags and steps the way it looks, focus moves the way the stick is pushed; Stop in the editor leaves it as it was |
+| [ ] | one laptop | person | BK.HU5.04: a Hebrew sentence with a Latin name, numbers and punctuation in a face that has Hebrew | Read by someone who reads Hebrew: the words and punctuation are where they expect |
+| [ ] | one laptop | person | BK.HU5.05: the editor's new fields on a label (Overflow, Max Width, Max Lines, Smallest Scale, Paragraph Align, Direction), on a button (Caption Overflow, Caption Direction), on a toggle (Label Direction) and on a text field (Placeholder Direction) with long text | Each does what it says; undo, save and reopen keep them |

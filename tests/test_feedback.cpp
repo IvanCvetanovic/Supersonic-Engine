@@ -1915,6 +1915,72 @@ void testTheInspectorsRetryLoadClearsTheFailureAndMakesTheCueBeReadAgain() {
     CHECK_MSG(!audio.failedToLoad && SoundCueLibrary::For(rig.registry).Count() == 1u, "Retry on a clip clears the flag and leaves the cue library alone");
 }
 
+// A HUD Text, a HUD Button and a HUD Text Field on one entity each have a Text Key box, argument boxes and buttons of the same labels (HU4). Sharing an ImGui id, a
+// click into one box writes its text over another component's, and a button answers for the first one only. Nothing here knows the panel's ids: the panel is swept and
+// ImGui's own count of items with the hovered id says whether two share one, and every text box is entered and left without typing.
+void testTheHudComponentsOfOneEntityShareNoWidgetIdAndLeavingABoxChangesNothing() {
+    InspectorRig rig;
+    rig.registry.emplace<UITextComponent>(rig.entity);
+    rig.registry.emplace<UIButtonComponent>(rig.entity);
+    rig.registry.emplace<UITextFieldComponent>(rig.entity);
+    auto& label = rig.registry.get<UITextComponent>(rig.entity);
+    auto& button = rig.registry.get<UIButtonComponent>(rig.entity);
+    auto& field = rig.registry.get<UITextFieldComponent>(rig.entity);
+    label.textKey = "label.key";
+    label.args = {{"who", "label"}};
+    button.textKey = "button.key.longer";
+    button.args = {{"whom", "the button"}};
+    field.textKey = "f";
+    field.args = {{"n", "field"}};
+    const auto held = [&] {
+        std::string out;
+        for (const auto* part : {&label.textKey, &button.textKey, &field.textKey}) out += *part + "|";
+        for (const auto* args : {&label.args, &button.args, &field.args}) {
+            for (const TextArg& arg : *args) out += arg.name + "=" + arg.value + ";";
+            out += "|";
+        }
+        return out;
+    };
+    rig.frames(3);
+
+    ImGuiIO& io = ImGui::GetIO();
+    std::vector<ImVec2> boxes;   // one point in each text box of the panel
+    std::string shared;          // the rows on which two widgets had one id
+    for (const float x : {60.0f, 330.0f, 637.0f}) {
+        ImGuiID previous = 0;
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            io.AddMousePosEvent(x, y);
+            rig.frames(2);
+            const ImGuiID id = ImGui::GetCurrentContext()->HoveredId;
+            if (id != 0 && ImGui::GetCurrentContext()->HoveredIdPreviousFrameItemCount > 1) {
+                shared += " (" + std::to_string(static_cast<int>(x)) + "," + std::to_string(static_cast<int>(y)) + ")";
+            }
+            if (id != 0 && id != previous && ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput) boxes.emplace_back(x, y);
+            previous = id;
+        }
+    }
+    CHECK_MSG(shared.empty(), "no two widgets of the panel share an ImGui id; shared at (x,y):" + shared);
+    CHECK_MSG(boxes.size() >= 12u, "(premise: the sweep found the text boxes, " + std::to_string(boxes.size()) + ")");
+
+    const std::string before = held();
+    for (const ImVec2& box : boxes) {
+        io.AddMousePosEvent(box.x, box.y);
+        rig.frames(2);
+        rig.click();
+        io.AddMousePosEvent(1250.0f, 3990.0f);
+        rig.frame();
+        rig.click();
+        rig.frames(2);
+        const std::string now = held();
+        if (now != before) {
+            CHECK_MSG(false, "entering the box at (" + std::to_string(static_cast<int>(box.x)) + "," + std::to_string(static_cast<int>(box.y)) +
+                                 ") and leaving it changed " + before + " into " + now);
+            return;
+        }
+    }
+    CHECK_MSG(held() == before, "entering and leaving every text box changed nothing");
+}
+
 // ---- an effect's lifetime through the real driver, at several frame cadences ---------------------------------------------
 //
 // Everything above runs ScriptEngine::Update by hand. This is the tick as the driver runs it (SimulationHost: the same SimulationDriver::RunFrame the app's frame is
@@ -3181,6 +3247,7 @@ void runTests() {
     testAnEditedCueFileIsHeardAfterReloadClipAndARetryReadsAFileThatAppeared();
     testTheInspectorsCueFieldIsAppliedOnEnterOrWhenLeftAndNotAtEveryKey();
     testTheInspectorsRetryLoadClearsTheFailureAndMakesTheCueBeReadAgain();
+    testTheHudComponentsOfOneEntityShareNoWidgetIdAndLeavingABoxChangesNothing();
     testATimedEffectEndsOnTheSameTickAndHashesTheSameAtEveryFrameCadence();
     testARenamedCueFileIsFollowedByTheSourcesThatNameIt();
     testScaleCountRoundsHalfUpHasAFloorOfOneAndReadsNonsenseAsNoScale();

@@ -1,3 +1,4 @@
+#include "core/Localisation.hpp"
 #include "core/PlayerSettings.hpp"
 
 #include "core/AudioEngine.hpp"
@@ -783,6 +784,14 @@ ApplyReport PlayerSettings::Apply(const Targets& targets) const {
         }
     }
 
+    // The saved language (HU4), for a game that has string tables; one with none keeps the report it had before there were any.
+    if (language && targets.localisation != nullptr) {
+        Localisation& strings = *targets.localisation;
+        if (strings.Pinned()) skippedItem("Language", "--language chose the language of this run");
+        else if (strings.SetLanguage(*language)) requested("Language", strings.Language());
+        else skippedItem("Language", "there is no string table for " + *language);
+    }
+
     if (controls && targets.applyControls) {
         std::string why;
         if (ImportPlayerControls(*controls, why)) requested("Controls", "the player's changes over the authored map");
@@ -797,6 +806,7 @@ ApplyReport PlayerSettings::Apply(entt::registry& registry) const {
     if (auto* const* scale = registry.ctx().find<RenderScaleControl*>()) targets.renderScale = *scale;
     if (auto* const* engine = registry.ctx().find<AudioEngine*>()) targets.audio = *engine;   // through the interface: no symbol of AudioEngine.cpp (AudioLedger.cpp)
     if (auto* const* shadows = registry.ctx().find<ShadowQualityControl*>()) targets.shadowQuality = *shadows;
+    targets.localisation = registry.ctx().find<Localisation>();
     if (uiScale) {
         auto* settings = registry.ctx().find<UICanvas::UIScaleSettings>();
         if (settings == nullptr) settings = &registry.ctx().emplace<UICanvas::UIScaleSettings>();

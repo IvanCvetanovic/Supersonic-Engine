@@ -804,3 +804,20 @@ set_tests_properties(test_navagent PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SR
 # Local avoidance and the crowd store (HS6, core/CrowdAvoidance.hpp). CPU only, no device. WORKING_DIRECTORY: its replay case loads the built-in input bindings from the repository.
 add_engine_test(test_crowd)
 set_tests_properties(test_crowd PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# Localisation (HU4): the system language query, plural rules, string tables, the keys on UI components and what draws them, the script calls, the loading of a
+# game's tables and the checker. No device and no window.
+add_engine_test(test_localisation)
+# WORKING_DIRECTORY: it reads the repository's scenes and writes under the temporary directory.
+set_tests_properties(test_localisation PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# What the canvas does with a label's characters (HU5): the layout of core/UIText.hpp and what is drawn, measured and hit with it. No device and no window.
+add_engine_test(test_textlayout)
+# WORKING_DIRECTORY: its fixture faces (tests/fixtures/ui) resolve against the repository root.
+set_tests_properties(test_textlayout PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
+# The characters between a label's string and its glyphs (HU5): UTF-8, Arabic joining, the bidirectional order. It loads libfribidi with dlopen, where a machine has
+# it, as an oracle and never links it; without it those cases are NOT CHECKED and the suite is Skipped (SKIP_RETURN_CODE 77).
+add_engine_test(test_textshaping)
+target_link_libraries(test_textshaping PRIVATE ${CMAKE_DL_LIBS})
+set_tests_properties(test_textshaping PROPERTIES SKIP_RETURN_CODE 77)

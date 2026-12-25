@@ -1,5 +1,8 @@
 #include "core/UICanvas.hpp"
 
+#include "core/Locale.hpp"
+#include "core/Localisation.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -76,6 +79,29 @@ float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings) {
 float ScaleOf(const entt::registry& registry, const UIRect& gameRect) {
     const UIScaleSettings* settings = registry.ctx().find<UIScaleSettings>();
     return settings != nullptr ? ScaleFor(gameRect.size(), *settings) : ScaleFor(gameRect.size());
+}
+
+std::optional<UIDirectionSettings::Direction> DirectionNamed(std::string_view word) {
+    if (word == "ltr") return UIDirectionSettings::Direction::LeftToRight;
+    if (word == "rtl") return UIDirectionSettings::Direction::RightToLeft;
+    if (word == "language") return UIDirectionSettings::Direction::FollowLanguage;
+    return std::nullopt;
+}
+
+UIFlow FlowOf(const entt::registry& registry) {
+    const auto* settings = registry.ctx().find<UIDirectionSettings>();
+    if (settings == nullptr) return {};
+    UIFlow flow{settings->direction == UIDirectionSettings::Direction::RightToLeft, settings->hyphenJoinsNumbers};
+    if (settings->direction == UIDirectionSettings::Direction::FollowLanguage) {
+        const Localisation* strings = registry.ctx().find<Localisation>();
+        flow.rightToLeft = strings != nullptr && Locale::IsRightToLeft(strings->Language());
+    }
+    return flow;
+}
+
+UIRect Mirrored(const UIRect& rect, const UIRect& screen) {
+    const float twiceTheMiddle = screen.min.x + screen.max.x;
+    return UIRect{glm::vec2(twiceTheMiddle - rect.max.x, rect.min.y), glm::vec2(twiceTheMiddle - rect.min.x, rect.max.y)};
 }
 
 bool HudVisible(const entt::registry& registry) {

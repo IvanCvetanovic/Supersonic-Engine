@@ -69,6 +69,7 @@ class AudioVoiceControl;
 class WindowControl;
 class ShadowQualityControl;
 struct GameManifest;
+class Localisation;
 namespace UICanvas { struct UIScaleSettings; }
 
 // What a load or a parse found, for a log line and for a test.
@@ -196,6 +197,7 @@ struct PlayerSettings {
         UICanvas::UIScaleSettings* uiScale{nullptr};
         AudioVoiceControl* audio{nullptr};
         ShadowQualityControl* shadowQuality{nullptr};
+        Localisation* localisation{nullptr};   // HU4: nullptr (a game with no string tables) says nothing about the language
         bool applyControls{true};
         float volumeRampSeconds{0.1f};   // AudioVoiceControl::SetGroupGain's ramp; before the first frame it applies at once
     };

@@ -1,4 +1,5 @@
 #include "editor/InspectorPanel.hpp"
+#include "core/Localisation.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/NineSliceSystem.hpp"
@@ -543,6 +544,13 @@ bool drawImagePathField(const char* label, std::string& path) {
     return changed;
 }
 
+// HU5: which way a string reads (core/UIText.hpp Direction), for a label, a caption or a placeholder.
+void drawDirectionCombo(const char* label, UIText::Direction& direction) {
+    static const char* const names[] = {"Auto", "Left To Right", "Right To Left", "As Stored"};
+    int picked = static_cast<int>(direction);
+    if (ImGui::Combo(label, &picked, names, IM_ARRAYSIZE(names))) direction = static_cast<UIText::Direction>(picked);
+}
+
 // The face a UI label, button or field is drawn in (core/UIFonts.hpp): "(default)" is the empty name, and a name the table does not define is kept and shown
 // as such rather than silently rewritten, because the scene may be authored against a table this run was not given (--fonts, or a game's manifest).
 bool drawFontCombo(const char* label, std::string& font) {
@@ -631,6 +639,39 @@ int ResizeStdString(ImGuiInputTextCallbackData* data) {
 bool InputStdString(const char* label, std::string& value) {
     return ImGui::InputText(label, value.data(), value.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
                             &ResizeStdString, &value);
+}
+
+// HU4: the key of a label, button or field in the game's string tables, the values of its placeholders, and what that shows now. `id` differs between the three
+// components: an entity may hold more than one of them, and their headers push no id of their own.
+void drawTextKey(const entt::registry& registry, const char* id, std::string& key, std::vector<TextArg>& args) {
+    ImGui::PushID(id);
+    InputStdString("Text Key", key);
+    if (!key.empty()) {
+        int remove = -1;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.3f);
+            InputStdString("##name", args[i].name);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+            InputStdString("##value", args[i].value);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) remove = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (remove >= 0) args.erase(args.begin() + remove);
+        if (ImGui::SmallButton("Add argument")) args.push_back({});
+
+        const Localisation* strings = registry.ctx().find<Localisation>();
+        // Find first: Text would log every prefix typed as a missing key.
+        const std::string shown = strings == nullptr ? std::string("No string tables are loaded: the literal is shown.")
+                                  : strings->Table().Find(strings->Language(), key) == nullptr ? std::string("No table has this key: the key is shown.")
+                                  : "Shows: " + strings->Text(key, args);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", shown.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopID();
 }
 
 // The inspector's side of ComponentFields: one ImGui widget per field type. A
@@ -3078,6 +3119,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Text", buffer, sizeof(buffer))) {
                 text.text = buffer;
             }
+            drawTextKey(registry, "textKey##text", text.textKey, text.args);
 
             drawAnchorCombo("Anchor", text.anchor);
             ImGui::DragFloat2("Offset", glm::value_ptr(text.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3090,6 +3132,17 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                       "label the height the wrap decides."
                                     : "Zero is one line, however long. Set a width for a "
                                       "briefing, a tooltip or anything with sentences in it.");
+            // HU5 (core/UIText.hpp): what does not fit, and which way it reads.
+            const char* overflowNames[] = {"Visible", "Clip", "Ellipsis", "Shrink To Fit"};
+            int overflow = static_cast<int>(text.overflow);
+            if (ImGui::Combo("Overflow", &overflow, overflowNames, IM_ARRAYSIZE(overflowNames))) text.overflow = static_cast<UIText::Overflow>(overflow);
+            ImGui::DragFloat("Max Width", &text.maxWidth, 1.0f, 0.0f, 4000.0f);
+            ImGui::DragInt("Max Lines", &text.maxLines, 0.1f, 0, 100);
+            if (text.overflow == UIText::Overflow::ShrinkToFit) ImGui::DragFloat("Smallest Scale", &text.minFontScale, 0.01f, 0.1f, 1.0f);
+            const char* paragraphNames[] = {"Start", "Left", "Center", "Right", "End"};
+            int paragraph = static_cast<int>(text.paragraphAlign);
+            if (ImGui::Combo("Paragraph Align", &paragraph, paragraphNames, IM_ARRAYSIZE(paragraphNames))) text.paragraphAlign = static_cast<UIText::Align>(paragraph);
+            drawDirectionCombo("Direction", text.direction);
             ImGui::Checkbox("World Space", &text.worldSpace);
             ImGui::TextDisabled("Follows the entity's point in the world (a name plate, a damage "
                                 "number) instead of hanging from a screen edge.");
@@ -3302,6 +3355,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Label", buffer, sizeof(buffer))) {
                 button.label = buffer;
             }
+            drawTextKey(registry, "textKey##button", button.textKey, button.args);
 
             drawAnchorCombo("Anchor##button", button.anchor);
             ImGui::DragFloat2("Offset##button", glm::value_ptr(button.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3309,6 +3363,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Font Size##button", &button.fontSize, 0.5f, 4.0f, 300.0f);
             drawFontCombo("Font##button", button.font);
             ImGui::DragFloat("Corner Radius##button", &button.cornerRadius, 0.5f, 0.0f, 64.0f);
+            // HU5: a caption wider than the button less ten units a side.
+            const char* captionOverflow[] = {"Visible", "Clip", "Ellipsis", "Shrink To Fit"};
+            int buttonOverflow = static_cast<int>(button.overflow);
+            if (ImGui::Combo("Caption Overflow##button", &buttonOverflow, captionOverflow, IM_ARRAYSIZE(captionOverflow))) button.overflow = static_cast<UIText::Overflow>(buttonOverflow);
+            drawDirectionCombo("Caption Direction##button", button.direction);
 
             ImGui::ColorEdit4("Normal", glm::value_ptr(button.color));
             ImGui::ColorEdit4("Hovered", glm::value_ptr(button.hoverColor));
@@ -3373,6 +3432,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (ImGui::InputText("Placeholder", buffer, sizeof(buffer))) {
                 field.placeholder = buffer;
             }
+            drawTextKey(registry, "textKey##field", field.textKey, field.args);
+            drawDirectionCombo("Placeholder Direction##field", field.direction);
 
             drawAnchorCombo("Anchor##field", field.anchor);
             ImGui::DragFloat2("Offset##field", glm::value_ptr(field.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3427,6 +3488,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat2("Size##toggle", glm::value_ptr(toggle.size), 1.0f, 8.0f, 4000.0f);
             ImGui::DragFloat("Font Size##toggle", &toggle.fontSize, 0.5f, 4.0f, 300.0f);
             drawFontCombo("Font##toggle", toggle.font);
+            drawDirectionCombo("Label Direction##toggle", toggle.direction);
 
             ImGui::ColorEdit4("Box##toggle", glm::value_ptr(toggle.boxColor));
             ImGui::ColorEdit4("Hovered##toggle", glm::value_ptr(toggle.hoverColor));

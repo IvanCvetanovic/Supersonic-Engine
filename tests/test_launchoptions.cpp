@@ -1114,6 +1114,43 @@ static void testTheFontsFlagNamesATableForOneRun() {
     CHECK_MSG(std::string(LaunchOptions::Usage()).find("--fonts <path>") != std::string::npos, "the usage text names the flag");
 }
 
+static void testTheLanguageFlagAndTheStringCheckAreReadAsWritten() {
+    // --language <tag|pseudo> (HU4): the language this run shows its strings in, over the system's and the player's choice.
+    CHECK_MSG(parse({}).language.empty() && parse({}).checkStrings.empty(), "neither is given unless asked for");
+    const auto given = parse({"--language", "pt-BR"});
+    CHECK_MSG(given.ok && given.language == "pt-BR", "read as written: " + given.error);
+    const auto pseudo = parse({"--language", "pseudo", "--scene", "a.scene", "--frames", "5"});
+    CHECK_MSG(pseudo.ok && pseudo.language == "pseudo" && pseudo.scenePath == "a.scene", "pseudo is a language like any other: " + pseudo.error);
+    for (const std::vector<const char*>& bad : {std::vector<const char*>{"--language"}, std::vector<const char*>{"--language", ""},
+                                              std::vector<const char*>{"--language", "../de"}, std::vector<const char*>{"--language", "d e"}}) {
+        const auto refused = parseVector(bad);
+        CHECK_MSG(!refused.ok && refused.error.find("--language") != std::string::npos, "refused by name: " + refused.error);
+    }
+    const auto headless = parse({"--headless", "--frames", "3", "--language", "de"});
+    CHECK_MSG(headless.ok && headless.language == "de", "a headless run takes it: " + headless.error);
+
+    // --check-strings <folder> (HU4): the missing-key check, which runs no game.
+    const auto check = parse({"--check-strings", "assets/lang"});
+    CHECK_MSG(check.ok && check.checkStrings == "assets/lang", "the folder is read: " + check.error);
+    CHECK_MSG(!parse({"--check-strings"}).ok, "a trailing --check-strings is refused");
+
+    const std::string usage = LaunchOptions::Usage();
+    CHECK_MSG(usage.find("--language <tag|pseudo>") != std::string::npos && usage.find("--check-strings <folder>") != std::string::npos, "the usage names both");
+
+    // --ui-direction <ltr|rtl|language> (HU5): which way this run's HUD reads.
+    CHECK(parse({}).uiDirection.empty());
+    for (const char* word : {"ltr", "rtl", "language"}) {
+        const auto read = parse({"--ui-direction", word});
+        CHECK_MSG(read.ok && read.uiDirection == word, std::string(word) + ": " + read.error);
+    }
+    for (const std::vector<const char*>& bad : {std::vector<const char*>{"--ui-direction"}, std::vector<const char*>{"--ui-direction", "RTL"},
+                                              std::vector<const char*>{"--ui-direction", "auto"}}) {
+        const auto refused = parseVector(bad);
+        CHECK_MSG(!refused.ok && refused.error.find("--ui-direction") != std::string::npos, "refused by name: " + refused.error);
+    }
+    CHECK(std::string(LaunchOptions::Usage()).find("--ui-direction <ltr|rtl|language>") != std::string::npos);
+}
+
 static void testHeadlessIsOffUnlessAskedForAndImpliesAFixedStep() {
     CHECK_MSG(!parse({"--frames", "5", "--hidden"}).headless, "no run is headless unless it says so");
     CHECK_MSG(!LaunchOptions{}.headless, "and a default LaunchOptions is not");
@@ -1672,6 +1709,7 @@ static void runTests() {
     testTheCursorModeFlagNamesTheStartingRequest();
 
     testTheFontsFlagNamesATableForOneRun();
+    testTheLanguageFlagAndTheStringCheckAreReadAsWritten();
 
     testHiddenIsOffUnlessAskedFor();
     testNoAudioIsOffUnlessAskedForAndComposesWithTheOthers();

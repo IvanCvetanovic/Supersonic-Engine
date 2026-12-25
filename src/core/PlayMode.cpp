@@ -69,6 +69,8 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     const auto* scale = registry.ctx().find<UICanvas::UIScaleSettings>();
     m_navigationBefore = navigation != nullptr ? std::optional<UICanvas::UINavigationSettings>(*navigation) : std::nullopt;
     m_scaleBefore = scale != nullptr ? std::optional<UICanvas::UIScaleSettings>(*scale) : std::nullopt;
+    const auto* direction = registry.ctx().find<UICanvas::UIDirectionSettings>();
+    m_directionBefore = direction != nullptr ? std::optional<UICanvas::UIDirectionSettings>(*direction) : std::nullopt;
     const auto* hud = registry.ctx().find<UICanvas::UIHudSettings>();
     m_hudBefore = hud != nullptr ? std::optional<UICanvas::UIHudSettings>(*hud) : std::nullopt;
 
@@ -121,10 +123,13 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
     else registry.ctx().erase<UICanvas::UINavigationSettings>();
     if (m_scaleBefore) registry.ctx().insert_or_assign(*m_scaleBefore);
     else registry.ctx().erase<UICanvas::UIScaleSettings>();
+    if (m_directionBefore) registry.ctx().insert_or_assign(*m_directionBefore);
+    else registry.ctx().erase<UICanvas::UIDirectionSettings>();
     if (m_hudBefore) registry.ctx().insert_or_assign(*m_hudBefore);
     else registry.ctx().erase<UICanvas::UIHudSettings>();
     m_navigationBefore.reset();
     m_scaleBefore.reset();
+    m_directionBefore.reset();
     m_hudBefore.reset();
 
     if (!result.ok) {

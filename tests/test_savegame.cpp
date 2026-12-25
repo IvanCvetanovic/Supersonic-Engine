@@ -61,6 +61,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/Localisation.hpp"
 #include "core/PlayerSettings.hpp"
 #include "core/InputRecording.hpp"
 #include "core/RandomService.hpp"
@@ -984,6 +985,42 @@ static void testSaveKeepsABackupAndNeverBacksUpAFileThatDoesNotRead() {
 }
 
 // ============================================ Apply ============================================================================
+
+// HU4: the saved language is applied to the string tables, when there are tables to apply it to, and not against --language.
+static void testApplyAsksTheStringsForTheSavedLanguage() {
+    PlayerSettings s;
+    s.language = "de-AT";
+    CHECK_MSG(s.Apply(PlayerSettings::Targets{}).items.empty(), "a game with no tables: nothing is said about the language, as before");
+
+    Localisation localisation;
+    std::string error;
+    CHECK_MSG(localisation.Table().Add(R"({"language": "en", "strings": {"a": "A"}})", error), error);
+    CHECK_MSG(localisation.Table().Add(R"({"language": "de", "strings": {"a": "Ä"}})", error), error);
+    PlayerSettings::Targets targets;
+    targets.localisation = &localisation;
+    ApplyReport report = s.Apply(targets);
+    CHECK_MSG(localisation.Language() == "de" && report.Requested("Language") && contains(detailOf(report, "Language"), "de"), detailOf(report, "Language"));
+
+    s.language = "ja";
+    report = s.Apply(targets);
+    CHECK_MSG(localisation.Language() == "de" && !report.Requested("Language") && contains(detailOf(report, "Language"), "ja"), detailOf(report, "Language"));
+
+    localisation.Pin();
+    s.language = "en";
+    report = s.Apply(targets);
+    CHECK_MSG(localisation.Language() == "de" && !report.Requested("Language") && contains(detailOf(report, "Language"), "--language"), detailOf(report, "Language"));
+
+    s.language.reset();
+    CHECK_MSG(s.Apply(targets).items.empty(), "nothing stated, nothing asked");
+
+    // Through the registry's context, as a game calls it.
+    entt::registry registry;
+    Localisation& inContext = registry.ctx().emplace<Localisation>();
+    CHECK_MSG(inContext.Table().Add(R"({"language": "de", "strings": {"a": "Ä"}})", error), error);
+    s.language = "de";
+    CHECK(s.Apply(registry).Requested("Language"));
+    CHECK(inContext.Language() == "de");
+}
 
 static void testApplyAsksTheWindowForWhatIsStated() {
     PlayerSettings s;
@@ -4856,6 +4893,7 @@ static void runTests() {
     testARefusedPrimaryIsMovedAsideAndTheBackupRead();
     testAnOversizeSettingsFileIsNeverCutAndIsKeptBeforeASaveReplacesIt();
     testSaveKeepsABackupAndNeverBacksUpAFileThatDoesNotRead();
+    testApplyAsksTheStringsForTheSavedLanguage();
     testApplyAsksTheWindowForWhatIsStated();
     testApplyAsksTheRenderScaleTheUiScaleAndTheVolumes();
     testApplyToTheManifestSetsWhatExistsBeforeTheWindowDoes();

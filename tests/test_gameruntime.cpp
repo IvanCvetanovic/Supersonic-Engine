@@ -361,6 +361,62 @@ static void testAWindowedGameGetsTheManifestItAlwaysDid() {
     CHECK_MSG(text == expected, "a windowed game's manifest is unchanged: " + text);
 }
 
+static void testAManifestNamesAStringsFolderOnlyWhenItHasOneAndTheRunPicksItByTheRules() {
+    // The "Strings" key of game.manifest (HU4): written only when set, so every manifest written before it serialises byte for byte as it did.
+    GameManifest plain;
+    plain.isGame = true;
+    plain.title = "Plain";
+    CHECK_MSG(GameRuntime::Serialize(plain).find("Strings") == std::string::npos, "a manifest with no folder has no key: " + GameRuntime::Serialize(plain));
+    CHECK_MSG(GameRuntime::Parse(GameRuntime::Serialize(plain)).strings.empty(), "and reads back with none");
+    GameManifest shipped = plain;
+    shipped.strings = "assets/text \"ui\"";
+    const std::string shippedText = GameRuntime::Serialize(shipped);
+    CHECK_MSG(shippedText.find("\"Strings\": \"assets/text \\\"ui\\\"\"") != std::string::npos, "written under \"Strings\", escaped: " + shippedText);
+    CHECK_MSG(GameRuntime::Parse(shippedText).strings == shipped.strings, "and read back as it was");
+    CHECK_MSG(GameRuntime::Parse("{\"Game\": true, \"Strings\": 7}").strings.empty(), "a key of the wrong type is no folder, not a crash");
+
+    // Which folder a run loads: the manifest's key (beside the executable first), else assets/lang when its en.json is there AND is one of the engine's tables.
+    const auto there = [](std::vector<std::string> paths) {
+        return std::function<bool(const std::string&)>([paths](const std::string& path) { return std::find(paths.begin(), paths.end(), path) != paths.end(); });
+    };
+    const auto tables = [](bool engines) { return std::function<bool(const std::string&)>([engines](const std::string&) { return engines; }); };
+    GameManifest none;
+    CHECK_MSG(GameRuntime::ResolveStringsFolder(none, "", there({}), tables(true)).empty(), "no key and no en.json is no folder");
+    CHECK_MSG(GameRuntime::ResolveStringsFolder(none, "", there({"assets/lang/en.json"}), tables(true)) == "assets/lang", "the convention");
+    CHECK_MSG(GameRuntime::ResolveStringsFolder(none, "", there({"assets/lang/en.json"}), tables(false)).empty(), "a game's own file of that name is not ours");
+    GameManifest keyed;
+    keyed.strings = "text";
+    CHECK_MSG(GameRuntime::ResolveStringsFolder(keyed, "", there({"assets/lang/en.json", "text"}), tables(true)) == "text", "the key beats the convention");
+    CHECK_MSG(GameRuntime::ResolveStringsFolder(keyed, "/opt/game", there({"/opt/game/text"}), tables(true)) == "/opt/game/text", "beside the executable first");
+    CHECK_MSG(GameRuntime::ResolveStringsFolder(keyed, "/opt/game", there({}), tables(true)) == "text",
+              "a named folder that is nowhere comes back as written, so the load that fails names it");
+}
+
+static void testAManifestNamesTheUiDirectionOnlyWhenItHasOneAndTheFlagWins() {
+    // The "UIDirection" key of game.manifest (HU5): written only when set, so every manifest written before it serialises byte for byte as it did.
+    GameManifest plain;
+    plain.isGame = true;
+    plain.title = "Plain";
+    CHECK_MSG(GameRuntime::Serialize(plain).find("UIDirection") == std::string::npos, "a manifest with no direction has no key: " + GameRuntime::Serialize(plain));
+    CHECK(GameRuntime::Parse(GameRuntime::Serialize(plain)).uiDirection.empty());
+    for (const char* word : {"ltr", "rtl", "language"}) {
+        GameManifest shipped = plain;
+        shipped.uiDirection = word;
+        const std::string text = GameRuntime::Serialize(shipped);
+        CHECK_MSG(text.find(std::string("\"UIDirection\": \"") + word + "\"") != std::string::npos, text);
+        CHECK_MSG(GameRuntime::Parse(text).uiDirection == word, "read back as it was: " + text);
+    }
+    CHECK_MSG(GameRuntime::Parse("{\"Game\": true, \"UIDirection\": \"upwards\"}").uiDirection.empty(), "a word it does not know is not set");
+    CHECK(GameRuntime::Parse("{\"Game\": true, \"UIDirection\": true}").uiDirection.empty());
+
+    GameManifest keyed;
+    keyed.uiDirection = "rtl";
+    CHECK(GameRuntime::ResolveUIDirection(plain, "").empty());
+    CHECK(GameRuntime::ResolveUIDirection(keyed, "") == "rtl");
+    CHECK_MSG(GameRuntime::ResolveUIDirection(keyed, "ltr") == "ltr", "the flag wins");
+    CHECK(GameRuntime::ResolveUIDirection(plain, "language") == "language");
+}
+
 static void testAManifestNamesAFontTableOnlyWhenItHasOneAndTheRunPicksItByTheRules() {
     // The "Fonts" key of game.manifest (S13): written only when set, so every manifest written before it serialises byte for byte as it did.
     GameManifest plain;
@@ -4697,6 +4753,8 @@ static void runTests() {
     testTheFrameLimitStartsAsTheRulesSayAndAGameCannotSlowACapture();
     testHidingAConfinedPointerLeavesItAlone();
     testAManifestNamesAFontTableOnlyWhenItHasOneAndTheRunPicksItByTheRules();
+    testAManifestNamesAStringsFolderOnlyWhenItHasOneAndTheRunPicksItByTheRules();
+    testAManifestNamesTheUiDirectionOnlyWhenItHasOneAndTheFlagWins();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();
 

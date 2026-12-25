@@ -4,6 +4,7 @@
 
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
+#include "core/Localisation.hpp"
 #include "core/Log.hpp"
 #include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
@@ -16,6 +17,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -81,6 +83,101 @@ ImVec2 textExtent(ImFont* face, float sizePixels, float wrapPixels, const char* 
     return face->CalcTextSizeA(sizePixels, FLT_MAX, wrapPixels, text);
 }
 
+// --- the labels core/UIText.hpp lays out (HU5) -------------------------------------------------------------------------------------------------------------------
+//
+// Most labels need none of it (UIText::NeedsLayout) and are measured and drawn by the two ImGui calls above and AddText, exactly as before. The rest are laid out from the
+// face's own advances and drawn line by line, and the size the layout reports is what is measured, so the stack, MeasureText and the draw agree for those too.
+
+UIText::Metrics metricsOf(ImFont* face) {
+    UIText::Metrics metrics;
+    metrics.advance = [face](char32_t code, float size) {
+        ImFontBaked* baked = face->GetFontBaked(size);
+        // ImWchar is 16 bits: a code point past it has no glyph, and is measured as the replacement it is drawn as.
+        const ImWchar glyph = code > 0xFFFF ? static_cast<ImWchar>(0xFFFD) : static_cast<ImWchar>(code);
+        return baked->GetCharAdvance(glyph) * (size / baked->Size);   // the scale CalcTextSizeA applies
+    };
+    metrics.hasGlyph = [face](char32_t code) { return code <= 0xFFFF && face->IsGlyphInFont(static_cast<ImWchar>(code)); };
+    return metrics;
+}
+
+struct FittedText {
+    std::optional<UIText::Result> laid;   // empty: ImGui's own measure and draw
+    glm::vec2 size{0.0f};
+    float fontSize{0.0f};
+    float wrap{0.0f};
+};
+
+// `centreLines` centres the lines of a laid-out block (a button's caption); it changes nothing about which labels are laid out.
+FittedText fitText(ImFont* face, const std::string& text, UIText::Style style, bool centreLines = false) {
+    FittedText out;
+    out.fontSize = style.size;
+    out.wrap = style.wrapWidth;
+    if (style.size >= 1.0f && UIText::NeedsLayout(text, style)) {
+        if (centreLines) style.align = UIText::Align::Center;
+        out.laid = UIText::Layout(text, style, metricsOf(face));
+        out.size = glm::vec2(out.laid->width, out.laid->height());
+        out.fontSize = out.laid->size;
+    } else {
+        const ImVec2 measured = textExtent(face, style.size, style.wrapWidth, text.c_str());
+        out.size = glm::vec2(measured.x, measured.y);
+    }
+    return out;
+}
+
+// Draws what fitText measured, with its top left corner at `at`; `drop` above 0 draws a shadow of `shadowColor` that far down and right first.
+void drawFitted(ImDrawList* draw, ImFont* face, const FittedText& fitted, const std::string& text, const glm::vec2& at, ImU32 color, float drop = 0.0f,
+                ImU32 shadowColor = 0) {
+    const auto pass = [&](const glm::vec2& corner, ImU32 ink) {
+        if (!fitted.laid) {
+            // THE SAME WRAP THE MEASUREMENT USED, and the shadow's too. Three places have to agree about where the lines break: a draw that wrapped where the
+            // measurement did not would overflow the box the stack reserved for it, and a shadow that wrapped differently from its own glyphs would read as two
+            // overlapping paragraphs.
+            draw->AddText(face, fitted.fontSize, toVec(corner), ink, text.c_str(), nullptr, fitted.wrap);
+            return;
+        }
+        const UIText::Result& result = *fitted.laid;
+        for (size_t i = 0; i < result.lines.size(); ++i) {
+            const UIText::Line& line = result.lines[i];
+            draw->AddText(face, result.size, ImVec2(corner.x + line.x, corner.y + result.size * static_cast<float>(i)), ink, line.text.c_str());
+        }
+    };
+    const bool clipped = fitted.laid && fitted.laid->clipWidth > 0.0f;
+    if (clipped) {
+        // Only the width is being cut: the room above and below is for the glyphs that reach past a line's height.
+        const float spare = fitted.laid->size * 0.25f;
+        draw->PushClipRect(ImVec2(at.x, at.y - spare), ImVec2(at.x + fitted.laid->clipWidth + drop, at.y + fitted.laid->height() + spare + drop), true);
+    }
+    if (drop > 0.0f) pass(at + glm::vec2(drop), shadowColor);
+    pass(at, color);
+    if (clipped) draw->PopClipRect();
+}
+
+UIText::Style labelStyle(const UITextComponent& text, float scale, const UICanvas::UIFlow& flow) {
+    UIText::Style style;
+    style.size = text.fontSize * scale;
+    // Scaled, because a width is authored at the reference height like every other size here. A wrap width in raw pixels would break at a different word on every
+    // display, which is the bug the whole authored-units convention exists to prevent.
+    style.wrapWidth = text.wrapWidth * scale;
+    style.maxWidth = text.maxWidth * scale;
+    style.maxLines = text.maxLines;
+    style.overflow = text.overflow;
+    style.minScale = text.minFontScale;
+    style.align = text.paragraphAlign;
+    style.direction = text.direction;
+    style.canvasRightToLeft = flow.rightToLeft;
+    style.hyphenJoinsNumbers = flow.hyphenJoinsNumbers;
+    return style;
+}
+
+// A caption, a toggle's caption or a placeholder: one string at a size, read from its first strong letter.
+UIText::Style captionStyle(float size, const UICanvas::UIFlow& flow) {
+    UIText::Style style;
+    style.size = size;
+    style.canvasRightToLeft = flow.rightToLeft;
+    style.hyphenJoinsNumbers = flow.hyphenJoinsNumbers;
+    return style;
+}
+
 // A refused MeasureText says why once per reason and then keeps quiet: a layer that asks every frame must not fill the log.
 void refuseMeasure(const std::string& why) {
     static std::set<std::string> said;
@@ -103,7 +200,8 @@ UIRect placedRect(const UICanvas::StackedLayout& stacked, entt::entity entity, U
                   const glm::vec2& offset, const glm::vec2& size, const UIRect& gameRect,
                   float scale) {
     if (const auto it = stacked.rects.find(entity); it != stacked.rects.end()) return it->second;
-    return UICanvas::Place(anchor, offset * scale, size * scale, gameRect);
+    const UIRect own = UICanvas::Place(anchor, offset * scale, size * scale, gameRect);
+    return stacked.mirrored ? UICanvas::Mirrored(own, gameRect) : own;   // HU5: a stack's rectangles were reflected already
 }
 
 // Confines a draw to an element's inherited clip for as long as it is drawing.
@@ -333,6 +431,14 @@ void resolveClips(entt::registry& registry, const UIRect& gameRect, float scale,
     }
 }
 
+// What an element shows (HU4): its literal, or the string of its key in the registry's Localisation (a game with no string tables has none). `scratch` holds a looked-up
+// string; the literal path builds nothing. Layout, hit areas and drawing all come through here, so that what is drawn is what was measured.
+const std::string& shownText(const Localisation* strings, const std::string& literal, const std::string& key, const std::vector<TextArg>& args, std::string& scratch) {
+    if (strings == nullptr || key.empty()) return literal;
+    scratch = strings->Text(key, args);
+    return scratch;
+}
+
 // Runs every stack and records where each child ended up.
 //
 // Measuring is why this lives here rather than in UICanvas: a label's size is
@@ -358,12 +464,18 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     // stack would draw it.
     const bool anyInactive = Activation::Any(registry);
 
+    // HU5: what the direction settings and the language amount to. The stacks are laid out left to right and reflected once, at the end.
+    const UICanvas::UIFlow flow = UICanvas::FlowOf(registry);
+
     // Nothing to lay out and nothing to clip is nothing to do, said here
     // before the hierarchy is walked. The child map below is of EVERY parented
     // entity in the scene, the 3D ones included - a map node and a vector per
     // parent, per frame - and a scene with no stack and no clipping panel
     // built it to hand to a pass that returned without reading it.
-    if (!anyStacks && !anyPanelClips(registry) && !anyInactive) return stacked;
+    if (!anyStacks && !anyPanelClips(registry) && !anyInactive) {
+        stacked.mirrored = flow.rightToLeft;
+        return stacked;
+    }
 
     // Children by parent, gathered ONCE and needed by both halves below.
     std::unordered_map<entt::entity, std::vector<entt::entity>> childrenOf;
@@ -396,9 +508,12 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
         // hierarchy rather than by any stack, so a scene that confines a
         // column of absolutely-positioned rows - which is what a scrolling
         // list without a stack is - has to reach the pass below.
+        stacked.mirrored = flow.rightToLeft;
         resolveClips(registry, gameRect, scale, childrenOf, stacked);
         return stacked;
     }
+
+    const Localisation* const strings = registry.ctx().find<Localisation>();
 
     // What one element measures, in authored units.
     //
@@ -432,8 +547,8 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
             // the answer to the wrap rather than something the author knows
             // in advance, so a stack that measured it unwrapped would reserve
             // one line and let the rest print over whatever came next.
-            const ImVec2 measured = textExtent(faceOr(text->font, font), text->fontSize * scale, text->wrapWidth * scale, text->text.c_str());
-            out = glm::vec2(measured.x, measured.y) / scale;
+            std::string scratch;
+            out = fitText(faceOr(text->font, font), shownText(strings, text->text, text->textKey, text->args, scratch), labelStyle(*text, scale, flow)).size / scale;
             return true;
         }
         if (const auto* panel = registry.try_get<UIPanelComponent>(entity)) {
@@ -598,6 +713,12 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
         place(stackEntity, stack, gameRect, 0);
     }
 
+    // RIGHT TO LEFT (HU5): the finished layout is reflected as a whole, and before any clipping is decided from it.
+    if (flow.rightToLeft) {
+        for (auto& [entity, rect] : stacked.rects) rect = UICanvas::Mirrored(rect, gameRect);
+        stacked.mirrored = true;
+    }
+
     // LAST, because a clipping panel placed by a stack has no rectangle until
     // the stacks have run.
     resolveClips(registry, gameRect, scale, childrenOf, stacked);
@@ -647,8 +768,9 @@ std::optional<glm::vec2> MeasureText(const entt::registry& registry, const std::
         refuseMeasure("the face '" + faceName + "' is defined and not built");
         return std::nullopt;
     }
-    const ImVec2 extent = textExtent(faceOr(faceName, ImGui::GetFont()), pixelSize, wrapWidthPixels, text.c_str());
-    return glm::vec2(extent.x, extent.y);
+    UIText::Style style = captionStyle(pixelSize, UICanvas::FlowOf(registry));
+    style.wrapWidth = wrapWidthPixels;
+    return fitText(faceOr(faceName, ImGui::GetFont()), text, style).size;
 }
 
 bool ResolvePointerOwner(entt::registry& registry, ImFont* font, const glm::vec2& pointerPosition,
@@ -706,11 +828,14 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     const float scale = UICanvas::ScaleOf(registry, gameRect);
 
     ImFont* font = ImGui::GetFont();
+    const Localisation* const strings = registry.ctx().find<Localisation>();
+    std::string scratch;
 
     // Layout BEFORE input, and input before drawing. A stacked button has to
     // be hit-tested against where the stack put it, and drawn there too - all
     // three from one answer.
     const UICanvas::StackedLayout stacked = layoutStacksImpl(registry, gameRect, font, scale);
+    const UICanvas::UIFlow flow = UICanvas::FlowOf(registry);   // HU5: which way captions read, and whether widgets are mirrored (stacked.mirrored)
 
     // Before drawing, so a button drawn this frame reflects the pointer this
     // frame rather than lagging it by one.
@@ -752,6 +877,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             // point, which is what a circle centre and a line start are.
             origin = UICanvas::Place(shape.anchor, shape.offset * scale, glm::vec2(0.0f),
                                      gameRect).min;
+            if (stacked.mirrored) origin.x = UICanvas::Mirrored(UIRect{origin, origin}, gameRect).min.x;
         }
 
         const ImU32 color = toColor(shape.color);
@@ -786,7 +912,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                 }
                 tip = glm::vec2(projected) + shape.offset * scale;
             } else {
-                tip = origin + glm::vec2(shape.endpoint) * scale;
+                glm::vec2 along = glm::vec2(shape.endpoint) * scale;
+                if (stacked.mirrored) along.x = -along.x;   // HU5: a screen line runs the other way; a world one ends where the world puts it
+                tip = origin + along;
             }
             draw->AddLine(toVec(origin), toVec(tip), color, thickness);
             break;
@@ -889,7 +1017,8 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                                 toColor(panel.trackColor), rounding);
         }
 
-        const UIRect filled = UICanvas::FillHorizontal(rect, panel.fill);
+        UIRect filled = UICanvas::FillHorizontal(rect, panel.fill);
+        if (stacked.mirrored) filled = UICanvas::Mirrored(filled, rect);   // HU5: a bar fills from its right
         if (filled.size().x >= 1.0f) {
             // The fill keeps the panel's rounding, but a bar at 20% would
             // otherwise round its right edge in mid-air. Rounding only the left
@@ -897,7 +1026,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             // rather than a floating pill.
             const bool full = filled.size().x >= rect.size().x - 0.5f;
             const ImDrawFlags corners = full ? ImDrawFlags_RoundCornersAll
-                                             : ImDrawFlags_RoundCornersLeft;
+                                             : stacked.mirrored ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersLeft;
             draw->AddRectFilled(toVec(filled.min), toVec(filled.max),
                                 toColor(panel.color), rounding, corners);
         }
@@ -938,21 +1067,25 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                                 button.cornerRadius * scale);
         }
 
-        if (!button.label.empty()) {
+        if (const std::string& caption = shownText(strings, button.label, button.textKey, button.args, scratch); !caption.empty()) {
             const float size = button.fontSize * scale;
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
-                const ImVec2 measured = textExtent(face, size, 0.0f, button.label.c_str());
+                UIText::Style style = captionStyle(size, flow);
+                style.direction = button.direction;
+                if (button.overflow != UIText::Overflow::Visible) {
+                    style.overflow = button.overflow;
+                    style.maxWidth = std::max(1.0f, rect.size().x - 20.0f * scale);   // a margin of ten units a side
+                }
+                const FittedText fitted = fitText(face, caption, style, true);
                 // Centred on the button rather than placed by anchor: a label
                 // is part of the button, not an element in its own right.
                 const glm::vec2 centre = (rect.min + rect.max) * 0.5f;
-                const ImVec2 origin(centre.x - measured.x * 0.5f,
-                                    centre.y - measured.y * 0.5f);
 
                 glm::vec4 textColor = button.textColor;
                 if (!button.enabled) textColor.a *= 0.45f;
 
-                draw->AddText(face, size, origin, toColor(textColor), button.label.c_str());
+                drawFitted(draw, face, fitted, caption, centre - fitted.size * 0.5f, toColor(textColor));
             }
         }
     }
@@ -967,9 +1100,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const UIRect rect = placedRect(stacked, entity, toggle.anchor, toggle.offset, toggle.size, gameRect, scale);
         const float dim = toggle.enabled ? 1.0f : 0.45f;
 
-        // The box is a square the rectangle's height (or its width, when that is less) at the left edge; the label sits to the right of it.
+        // The box is a square the rectangle's height (or its width, when that is less) at the left edge; the label sits to the right of it. Right to left, the box is at
+        // the right edge and the label to its left (HU5).
         const float side = std::min(rect.size().x, rect.size().y);
-        const UIRect box{rect.min, rect.min + glm::vec2(side)};
+        const UIRect leftBox{rect.min, rect.min + glm::vec2(side)};
+        const UIRect box = stacked.mirrored ? UICanvas::Mirrored(leftBox, rect) : leftBox;
         const glm::vec2 centre = (box.min + box.max) * 0.5f;
 
         if (side >= 1.0f) {
@@ -1001,9 +1136,12 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const float size = toggle.fontSize * scale;
         if (!toggle.label.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
-            const ImVec2 measured = textExtent(face, size, 0.0f, toggle.label.c_str());
-            const ImVec2 origin(box.max.x + 10.0f * scale, (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f);
-            draw->AddText(face, size, origin, toColor(withAlpha(toggle.textColor, dim)), toggle.label.c_str());
+            UIText::Style style = captionStyle(size, flow);
+            style.direction = toggle.direction;
+            const FittedText fitted = fitText(face, toggle.label, style);
+            const float left = stacked.mirrored ? box.min.x - 10.0f * scale - fitted.size.x : box.max.x + 10.0f * scale;
+            const glm::vec2 origin(left, (rect.min.y + rect.max.y) * 0.5f - fitted.size.y * 0.5f);
+            drawFitted(draw, face, fitted, toggle.label, origin, toColor(withAlpha(toggle.textColor, dim)));
         }
     }
 
@@ -1015,7 +1153,13 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 
         const UIRect rect = placedRect(stacked, entity, slider.anchor, slider.offset, slider.size, gameRect, scale);
         const UICanvas::UISliderRange range{slider.minValue, slider.maxValue, slider.step, slider.horizontal};
-        const UICanvas::UISliderGeometry parts = UICanvas::SliderGeometry(range, slider.value, rect);
+        UICanvas::UISliderGeometry parts = UICanvas::SliderGeometry(range, slider.value, rect);
+        const bool fromTheRight = stacked.mirrored && slider.horizontal;   // HU5: the minimum is at the right
+        if (fromTheRight) {
+            parts.handle = UICanvas::Mirrored(parts.handle, rect);
+            parts.track = UICanvas::Mirrored(parts.track, rect);
+            parts.fill = UICanvas::Mirrored(parts.fill, rect);
+        }
         const float dim = slider.enabled ? 1.0f : 0.45f;
         const glm::vec4 white(1.0f, 1.0f, 1.0f, dim);
 
@@ -1034,7 +1178,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             const float part = trackLength > 0.0f ? std::min(1.0f, fillLength / trackLength) : 0.0f;
             glm::vec2 uvMin(0.0f);
             glm::vec2 uvMax(1.0f);
-            if (slider.horizontal) uvMax.x = part; else uvMin.y = 1.0f - part;
+            if (fromTheRight) uvMin.x = 1.0f - part; else if (slider.horizontal) uvMax.x = part; else uvMin.y = 1.0f - part;
             if (!drawPicture(registry, draw, slider.fillImage, parts.fill, UIImageComponent::Border{}, glm::vec2(0.0f), scale, white, uvMin, uvMax)) {
                 draw->AddRectFilled(toVec(parts.fill.min), toVec(parts.fill.max), toColor(withAlpha(slider.fillColor, dim)), rounding);
             }
@@ -1074,20 +1218,21 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // never once a character has been typed, or a name would read as a
         // suggestion.
         const bool empty = field.text.empty();
-        const std::string& shown = empty ? field.placeholder : field.text;
+        const std::string& shown = empty ? shownText(strings, field.placeholder, field.textKey, field.args, scratch) : field.text;
 
         const float padding = 10.0f * scale;
         ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
-        const ImVec2 measured = textExtent(face, size, 0.0f, shown.c_str());
-        const float baseline = (rect.min.y + rect.max.y) * 0.5f - measured.y * 0.5f;
+        // The placeholder is shaped like any caption; what was typed is drawn as stored, because the caret is counted in the order it was typed (HU5).
+        UIText::Style style = captionStyle(size, flow);
+        style.direction = empty ? field.direction : UIText::Direction::AsIs;
+        const FittedText fitted = fitText(face, shown, style);
+        const float baseline = (rect.min.y + rect.max.y) * 0.5f - fitted.size.y * 0.5f;
         const ImVec2 origin(rect.min.x + padding, baseline);
 
         if (!shown.empty()) {
             draw->PushClipRect(ImVec2(rect.min.x + padding * 0.5f, rect.min.y),
                                ImVec2(rect.max.x - padding * 0.5f, rect.max.y), true);
-            draw->AddText(face, size, origin,
-                          toColor(empty ? field.placeholderColor : field.textColor),
-                          shown.c_str());
+            drawFitted(draw, face, fitted, shown, glm::vec2(origin.x, origin.y), toColor(empty ? field.placeholderColor : field.textColor));
             draw->PopClipRect();
         }
 
@@ -1114,8 +1259,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     for (const entt::entity entity : elements.texts) {
         auto& text = registry.get<UITextComponent>(entity);
         ++visits;
-        if (!text.visible || text.text.empty() || stacked.Hidden(entity) ||
-            stacked.Clipped(entity)) continue;
+        if (!text.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+        const std::string& shown = shownText(strings, text.text, text.textKey, text.args, scratch);
+        if (shown.empty()) continue;
         const ClipScope clip(draw, stacked, entity);
 
         const float size = text.fontSize * scale;
@@ -1124,14 +1270,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // Measured before placing: a right-anchored label has to know its own
         // width to put its right edge where it belongs - and a wrapped one has
         // to know its own HEIGHT, which is what the wrap decides.
-        //
-        // Scaled, because the width is authored at the reference height like
-        // every other size here. A wrap width in raw pixels would break at a
-        // different word on every display, which is the bug the whole authored-
-        // units convention exists to prevent.
-        const float wrap = text.wrapWidth * scale;
         ImFont* face = faceOr(text.font, font);
-        const ImVec2 measured = textExtent(face, size, wrap, text.text.c_str());
+        const FittedText fitted = fitText(face, shown, labelStyle(text, scale, flow));
+        const glm::vec2 measured = fitted.size;
 
         UIRect rect;
         if (text.worldSpace) {
@@ -1154,35 +1295,23 @@ void Render(entt::registry& registry, const UIRect& gameRect,
                 left = screen.x - measured.x;
             }
             rect.min = glm::vec2(left, screen.y - measured.y * 0.5f) + text.offset * scale;
-            rect.max = rect.min + glm::vec2(measured.x, measured.y);
+            rect.max = rect.min + measured;
         } else {
             if (const auto it = stacked.rects.find(entity); it != stacked.rects.end()) {
                 // The stack decided where; the measurement decided how big.
                 rect.min = it->second.min;
-                rect.max = rect.min + glm::vec2(measured.x, measured.y);
+                rect.max = rect.min + measured;
             } else {
                 rect = UICanvas::PlaceMeasured(text.anchor, text.offset * scale,
-                                               glm::vec2(measured.x, measured.y), gameRect);
+                                               measured, gameRect);
+                if (stacked.mirrored) rect = UICanvas::Mirrored(rect, gameRect);
             }
         }
 
-        if (text.shadow) {
-            // Offset by a fraction of the size rather than a fixed pixel, so
-            // the shadow stays proportional at every resolution. White text
-            // over a bright sky is unreadable without it.
-            const float drop = std::max(1.0f, size * 0.06f);
-            draw->AddText(face, size, ImVec2(rect.min.x + drop, rect.min.y + drop),
-                          IM_COL32(0, 0, 0, static_cast<int>(text.color.a * 160.0f)),
-                          text.text.c_str(), nullptr, wrap);
-        }
-
-        // THE SAME WRAP THE MEASUREMENT USED, and the shadow's too. Three
-        // places have to agree about where the lines break: a draw that
-        // wrapped where the measurement did not would overflow the box the
-        // stack reserved for it, and a shadow that wrapped differently from
-        // its own glyphs would read as two overlapping paragraphs.
-        draw->AddText(face, size, toVec(rect.min), toColor(text.color), text.text.c_str(),
-                      nullptr, wrap);
+        // The shadow is offset by a fraction of the size rather than a fixed pixel, so it stays proportional at every resolution. White text over a bright sky is
+        // unreadable without it.
+        const float drop = text.shadow ? std::max(1.0f, fitted.fontSize * 0.06f) : 0.0f;
+        drawFitted(draw, face, fitted, shown, rect.min, toColor(text.color), drop, IM_COL32(0, 0, 0, static_cast<int>(text.color.a * 160.0f)));
     }
 
     // The focus ring (S14, stage 4): an outline stood off the focused element, on ITS layer and after everything else on it, so a menu's ring is over the menu and under

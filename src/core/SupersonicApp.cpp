@@ -1,3 +1,5 @@
+#include "core/Localisation.hpp"
+#include "core/Locale.hpp"
 #include "core/SupersonicApp.hpp"
 #include "core/CameraPresentation.hpp"
 #include "core/RunReport.hpp"
@@ -10,6 +12,7 @@
 #include "core/FrameTiming.hpp"
 #include "core/ScriptPluginPath.hpp"
 #include "core/StartupWorld.hpp"
+#include "core/UICanvas.hpp"
 #include "core/UIFonts.hpp"
 #include "core/UIImageFiles.hpp"
 
@@ -222,6 +225,48 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
                 SUPERSONIC_LOG_ERROR("SupersonicApp") << "UI fonts (" << table << "): " << problem << " - those labels use the default font." << std::endl;
             }
         }
+    }
+
+    // THE STRING TABLES (HU4), from the manifest's "Strings" folder, else assets/lang when its en.json is one of the engine's tables (GameRuntime::ResolveStringsFolder).
+    // The language is --language, else on a run that reads live input the system's, else English: a --hidden capture and a replay do not depend on the machine. A game
+    // whose tables cannot be read stops, as it does for its fonts; the editor logs it and draws the literals.
+    {
+        const std::string folder = GameRuntime::ResolveStringsFolder(
+            m_manifest, AssetRoot().generic_string(),
+            [](const std::string& path) {
+                std::error_code probe;
+                return std::filesystem::exists(path, probe);
+            },
+            [](const std::string& path) { return StringTable::IsTableFile(path); });
+        if (!folder.empty()) {
+            Localisation strings;
+            std::string problem;
+            if (!strings.Table().LoadFolder(folder, problem)) {
+                if (m_manifest.isGame) throw std::runtime_error("string tables (" + folder + "): " + problem);
+                SUPERSONIC_LOG_ERROR("SupersonicApp") << "String tables (" << folder << "): " << problem << " - the literals are drawn." << std::endl;
+            } else {
+                if (m_options.language == "pseudo") {
+                    strings.SetPseudo(true);
+                    strings.Pin();
+                } else if (!m_options.language.empty()) {
+                    if (!strings.SetLanguage(m_options.language)) {
+                        SUPERSONIC_LOG_WARN("SupersonicApp") << "There is no string table for --language " << m_options.language << "; English is shown." << std::endl;
+                    }
+                    strings.Pin();
+                } else if (!m_options.hidden && m_options.replayPath.empty()) {
+                    strings.SetLanguage(Locale::Pick(strings.Table().Languages(), std::nullopt, Locale::SystemLanguages()));
+                }
+                SUPERSONIC_LOG_INFO("SupersonicApp") << "Strings: " << strings.Table().Languages().size() << " language(s) from " << folder << ", showing "
+                                                     << (strings.Pseudo() ? std::string("pseudo") : strings.Language()) << "." << std::endl;
+                m_registry.ctx().emplace<Localisation>(std::move(strings));
+            }
+        }
+    }
+
+    // WHICH WAY THE HUD READS (HU5): --ui-direction, else the manifest's "UIDirection". With neither, nothing is published and the HUD reads left to right; a game
+    // may still publish UICanvas::UIDirectionSettings itself.
+    if (const auto way = UICanvas::DirectionNamed(GameRuntime::ResolveUIDirection(m_manifest, m_options.uiDirection))) {
+        m_registry.ctx().emplace<UICanvas::UIDirectionSettings>(UICanvas::UIDirectionSettings{*way, false});
     }
 
     // Workers come up before anything that might dispatch to them: mesh

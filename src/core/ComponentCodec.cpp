@@ -256,6 +256,45 @@ ListenerSpace readListenerSpace(const Json::Value& value) {
     return ListenerSpace::Spatial3D;
 }
 
+// "TextKey" and "Args" of a UI label, button or field (HU4). Written only when set, so a scene from before them saves byte for byte; `Args` is a list of
+// [name, value] pairs, because the place of a pair is the number a `{1}` placeholder asks for.
+// HU5 (core/UIText.hpp): the words a scene is written with for how a label overflows, lines up and reads. A word this build does not know is the default.
+constexpr const char* kOverflowWords[] = {"Visible", "Clip", "Ellipsis", "ShrinkToFit"};
+constexpr const char* kAlignWords[] = {"Start", "Left", "Center", "Right", "End"};
+constexpr const char* kDirectionWords[] = {"Auto", "LeftToRight", "RightToLeft", "AsIs"};
+
+template <typename E, size_t N>
+E readWord(const Json::Value& value, const char* const (&words)[N], E fallback) {
+    const std::string word = value.AsString("");
+    for (size_t i = 0; i < N; ++i) {
+        if (word == words[i]) return static_cast<E>(i);
+    }
+    return fallback;
+}
+
+void writeTextKey(std::ostream& out, const std::string& indent, const std::string& key, const std::vector<TextArg>& args) {
+    if (!key.empty()) out << indent << "  \"TextKey\": \"" << Json::Escape(key) << "\",\n";
+    if (args.empty()) return;
+    out << indent << "  \"Args\": [";
+    for (size_t i = 0; i < args.size(); ++i) {
+        out << (i > 0 ? ", " : "") << "[\"" << Json::Escape(args[i].name) << "\", \"" << Json::Escape(args[i].value) << "\"]";
+    }
+    out << "],\n";
+}
+
+// The pairs of strings of an "Args" list; anything else in it is passed over.
+std::vector<TextArg> readArgs(const Json::Value& node) {
+    std::vector<TextArg> out;
+    if (!node.IsArray()) return out;
+    for (const Json::Value& pair : node.AsArray()) {
+        if (!pair.IsArray() || pair.AsArray().size() != 2) continue;
+        const Json::Value& name = pair.AsArray()[0];
+        const Json::Value& value = pair.AsArray()[1];
+        if (name.IsString() && value.IsString()) out.push_back({name.AsString(), value.AsString()});
+    }
+    return out;
+}
+
 glm::vec4 readVec4(const Json::Value& value, const glm::vec4& fallback) {
     const auto& arr = value.AsArray();
     if (arr.size() != 4) return fallback;
@@ -818,7 +857,15 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (text->worldSpace) {
             out << indent << "  \"WorldSpace\": true,\n";
         }
+        // HU5's, only when set, so every scene written before them saves byte for byte.
+        if (text->overflow != UIText::Overflow::Visible) out << indent << "  \"Overflow\": \"" << kOverflowWords[static_cast<size_t>(text->overflow)] << "\",\n";
+        if (text->maxLines != 0) out << indent << "  \"MaxLines\": " << text->maxLines << ",\n";
+        if (text->maxWidth != 0.0f) out << indent << "  \"MaxWidth\": " << text->maxWidth << ",\n";
+        if (text->minFontScale != 0.5f) out << indent << "  \"MinFontScale\": " << text->minFontScale << ",\n";
+        if (text->paragraphAlign != UIText::Align::Start) out << indent << "  \"ParagraphAlign\": \"" << kAlignWords[static_cast<size_t>(text->paragraphAlign)] << "\",\n";
+        if (text->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(text->direction)] << "\",\n";
         out << indent << "  \"Shadow\": " << (text->shadow ? "true" : "false") << ",\n";
+        writeTextKey(out, indent, text->textKey, text->args);
         out << indent << "  \"Visible\": " << (text->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -851,6 +898,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
              << button->disabledColor.z << ", " << button->disabledColor.w << "],\n";
         out << indent << "  \"TextColor\": [" << button->textColor.x << ", " << button->textColor.y << ", "
              << button->textColor.z << ", " << button->textColor.w << "],\n";
+        if (button->overflow != UIText::Overflow::Visible) out << indent << "  \"Overflow\": \"" << kOverflowWords[static_cast<size_t>(button->overflow)] << "\",\n";
+        if (button->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(button->direction)] << "\",\n";
         out << indent << "  \"Enabled\": " << (button->enabled ? "true" : "false") << ",\n";
         if (!button->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14: written only when it is not the default, so a scene that never mentions it saves byte for byte
         if (button->skin.any()) {
@@ -869,6 +918,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << inner << "  \"TextureSize\": [" << jsonSafe(skin.textureSize.x, "UIButton.skin") << ", " << jsonSafe(skin.textureSize.y, "UIButton.skin") << "]\n";
             out << indent << "  },\n";
         }
+        writeTextKey(out, indent, button->textKey, button->args);
         out << indent << "  \"Visible\": " << (button->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -907,6 +957,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
              << field->placeholderColor.w << "],\n";
         out << indent << "  \"Enabled\": " << (field->enabled ? "true" : "false") << ",\n";
         if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
+        if (field->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(field->direction)] << "\",\n";
+        writeTextKey(out, indent, field->textKey, field->args);
         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -922,6 +974,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Size\": [" << jsonSafe(toggle->size.x, "UIToggle") << ", " << jsonSafe(toggle->size.y, "UIToggle") << "],\n";
         out << indent << "  \"FontSize\": " << jsonSafe(toggle->fontSize, "UIToggle") << ",\n";
         if (!toggle->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(toggle->font) << "\",\n";
+        if (toggle->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(toggle->direction)] << "\",\n";
         out << indent << "  \"Checked\": " << (toggle->checked ? "true" : "false") << ",\n";
         if (toggle->group != 0) out << indent << "  \"Group\": " << toggle->group << ",\n";
         out << indent << "  \"BoxColor\": [" << jsonSafe(toggle->boxColor.x, "UIToggle") << ", " << jsonSafe(toggle->boxColor.y, "UIToggle") << ", " << jsonSafe(toggle->boxColor.z, "UIToggle") << ", " << jsonSafe(toggle->boxColor.w, "UIToggle") << "],\n";
@@ -1936,6 +1989,15 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         // Absent is screen-space, which is what every scene written before the key existed was loaded as.
         text.worldSpace = t["WorldSpace"].AsBool(false);
         text.shadow = t["Shadow"].AsBool(true);
+        // HU5. Absent is the default, which draws as a scene without the key always did.
+        text.overflow = readWord(t["Overflow"], kOverflowWords, UIText::Overflow::Visible);
+        text.maxLines = std::max(0, static_cast<int>(t["MaxLines"].AsFloat(0.0f)));
+        text.maxWidth = t["MaxWidth"].AsFloat(0.0f);
+        text.minFontScale = t["MinFontScale"].AsFloat(0.5f);
+        text.paragraphAlign = readWord(t["ParagraphAlign"], kAlignWords, UIText::Align::Start);
+        text.direction = readWord(t["Direction"], kDirectionWords, UIText::Direction::Auto);
+        text.textKey = t["TextKey"].AsString("");
+        text.args = readArgs(t["Args"]);
         text.visible = t["Visible"].AsBool(true);
     }
 
@@ -1954,6 +2016,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.pressColor = readVec4(b["PressColor"], button.pressColor);
         button.disabledColor = readVec4(b["DisabledColor"], button.disabledColor);
         button.textColor = readVec4(b["TextColor"], button.textColor);
+        button.overflow = readWord(b["Overflow"], kOverflowWords, UIText::Overflow::Visible);
+        button.direction = readWord(b["Direction"], kDirectionWords, UIText::Direction::Auto);
         button.enabled = b["Enabled"].AsBool(true);
         button.blocksGame = b["BlocksGame"].AsBool(true);
         if (b.Has("Skin")) {   // S14: absent is no skin, the colour fill every scene before it was drawn with
@@ -1972,6 +2036,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             }
             button.skin.textureSize = readVec2(sk["TextureSize"], glm::vec2(0.0f));
         }
+        button.textKey = b["TextKey"].AsString("");
+        button.args = readArgs(b["Args"]);
         button.visible = b["Visible"].AsBool(true);
     }
 
@@ -1995,6 +2061,9 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.placeholderColor = readVec4(f["PlaceholderColor"], field.placeholderColor);
         field.enabled = f["Enabled"].AsBool(true);
         field.blocksGame = f["BlocksGame"].AsBool(true);
+        field.textKey = f["TextKey"].AsString("");
+        field.args = readArgs(f["Args"]);
+        field.direction = readWord(f["Direction"], kDirectionWords, UIText::Direction::Auto);
         field.visible = f["Visible"].AsBool(true);
 
         // The caret follows the text rather than being restored: a scene that
@@ -2013,6 +2082,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         toggle.size = readVec2(t["Size"], toggle.size);
         toggle.fontSize = t["FontSize"].AsFloat(26.0f);
         toggle.font = t["Font"].AsString("");
+        toggle.direction = readWord(t["Direction"], kDirectionWords, UIText::Direction::Auto);
         toggle.checked = t["Checked"].AsBool(false);
         toggle.group = asI32(t["Group"].AsFloat(0.0f));
         toggle.boxColor = readVec4(t["BoxColor"], toggle.boxColor);
