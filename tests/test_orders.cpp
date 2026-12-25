@@ -5,6 +5,11 @@
 
 #include "TestHarness.hpp"
 
+#include "editor/InspectorPanel.hpp"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
 #include "core/Application.hpp"
 #include "core/CommandRecording.hpp"
 #include "core/Commands.hpp"
@@ -1501,6 +1506,76 @@ void testACheckpointBringsTheHandedTargetBack() {
     fs::remove_all(root, ec);
 }
 
+// ---- the inspector -----------------------------------------------------------------------------------------------------------------
+
+// The inspector's sections, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; tests/test_navagent.cpp).
+struct InspectorFrames {
+    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    // Points at the widget with this label, sweeping down the panel; false when no row is it.
+    bool pointAt(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            ImGui::GetIO().AddMousePosEvent(30.0f, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    void click() {
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+void testTheInspectorShowsTheOwnerAndTheQueue() {
+    for (const bool has : {true, false}) {
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f}, has ? 2 : 0);
+        Arena arena(16, 16);
+        if (has) {
+            arena.tick(registry, {moveTo(2, 1, {EntityIds::Of(registry, unit)}, 8.5f, 8.5f),
+                                  moveTo(2, 2, {EntityIds::Of(registry, unit)}, 2.5f, 8.5f, kCommandQueue)});
+        }
+        InspectorFrames inspector(registry, unit);
+        for (int i = 0; i < 3; ++i) inspector.frame();
+        const bool owner = inspector.pointAt("Player##owner");
+        CHECK_MSG(owner == has, has ? "the owner section draws" : "no owner section without the component");
+        CHECK_MSG(inspector.pointAt("Team##owner") == has, "and the team");
+        const bool clear = inspector.pointAt("Clear##orderqueue");
+        CHECK_MSG(clear == has, has ? "the queue section draws" : "no queue section without a queue");
+        if (!clear || !has) continue;
+        CHECK_EQ(registry.get<OrderQueueComponent>(unit).count, 2u);
+        inspector.click();
+        CHECK_EQ(registry.get<OrderQueueComponent>(unit).count, 0u);
+        CHECK(registry.get<NavAgentComponent>(unit).state.goal == NavAgentComponent::Goal::None);
+    }
+}
+
 } // namespace
 
 void runTests() {
@@ -1533,6 +1608,7 @@ void runTests() {
     testASessionKeepsItsRules();
     testTheMatchInLockstep();
     testAMatchRecordsAndReplays();
+    testTheInspectorShowsTheOwnerAndTheQueue();
 }
 
 TEST_MAIN("test_orders", 1)
