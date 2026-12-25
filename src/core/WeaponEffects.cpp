@@ -6,6 +6,7 @@
 
 #include "core/AnimationFeedback.hpp"
 #include "core/Components.hpp"
+#include "core/Decals.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
@@ -59,6 +60,13 @@ entt::entity Impact(entt::registry& simulation, const ImpactSite& site) {
     if (!finite3(site.point)) return entt::null;
     // Copied: the table is read through a reference that a later load may move.
     const SurfaceEntry entry = site.table.empty() ? SurfaceLibrary::Lookup(simulation, site.surface) : EffectsWorld::For(simulation).Table(site.table).Table().Get(site.surface);
+    DecalSite hole;
+    hole.point = site.point;
+    hole.normal = site.normal;
+    hole.on = site.on;
+    hole.counter = site.counter;
+    hole.key = site.key;
+    Decals::SpawnForSurface(simulation, entry, hole);   // nothing for an entry with no decal
     if (!entry.impactCue.empty()) pushCue(simulation, entry.impactCue, site.point, site.counter, site.key);
     if (entry.impactEffect.empty()) return entt::null;
     const glm::vec3 rotation = RotationFromUp(site.normal);
@@ -88,6 +96,7 @@ void AfterProjectiles(entt::registry& simulation, std::uint64_t tick) {
         site.point = hit.point;
         site.normal = hit.normal;
         site.surface = hit.surface;
+        site.on = hit.other;
         site.counter = tick;
         site.key = RandomService::EntitySalt(simulation, hit.projectile);
         site.table = feedback->surfaceTable;

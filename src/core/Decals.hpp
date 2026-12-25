@@ -26,8 +26,11 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/MaterialLibrary.hpp"
+#include "core/PhysicsSystem.hpp"
 
 namespace Supersonic {
+
+struct SurfaceEntry;
 
 // What a decal is asked to be. A size of 0 and a lifetime or fade not given are the pool's settings.
 struct DecalSpawn {
@@ -137,7 +140,23 @@ private:
     std::uint64_t m_generation{0};
 };
 
+// A hit, for the helpers that read the surface table: where, the normal out of it, what it lies on, and what draws the roll (a tick and who).
+struct DecalSite {
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    entt::entity on{entt::null};
+    std::uint64_t counter{0};
+    std::uint64_t key{0};
+};
+
 namespace Decals {
+
+// The surface entry's `decal` at `site`: at its DecalSize and DecalTicks where they are set and the pool's otherwise, turned by a roll drawn from the presentation stream (no simulation
+// stream is read). False, with nothing made and no pool, for an entry with no decal.
+bool SpawnForSurface(entt::registry& simulation, const SurfaceEntry& entry, const DecalSite& site);
+
+// For a hitscan game: the decal of the game's surface table's entry for what `hit` struck, on the entity it struck. Nothing for a miss, a trigger or a ray that began inside.
+bool SpawnForHit(entt::registry& simulation, const PhysicsSystem::RayHit& hit, std::uint64_t counter, std::uint64_t key);
 
 // The unit Quad mesh's matrix for a decal: its +Z `normal` out of the surface, its centre `offset` along it from `point`, `size` square, turned `roll` radians about the normal. With no
 // roll its +X is level (across the world's +Y) and its +Y up the surface; on a floor or a ceiling +X is the world's. Nothing for a normal or size that is not above 0, or a number that is

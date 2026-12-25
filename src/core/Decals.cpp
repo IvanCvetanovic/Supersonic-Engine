@@ -4,7 +4,11 @@
 #include <cmath>
 
 #include "core/Activation.hpp"
+#include "core/HitboxSystem.hpp"
+#include "core/PresentationRandom.hpp"
+#include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/SurfaceTable.hpp"
 #include "core/TransformSystem.hpp"
 
 namespace Supersonic {
@@ -33,6 +37,31 @@ Surface surfaceOf(const entt::registry& registry, entt::entity on, EntityIds::Id
     if (!registry.valid(on)) return Surface::Gone;
     if (id != EntityIds::kNone && EntityIds::Of(registry, on) != id) return Surface::Gone;
     return Activation::IsActive(registry, on) ? Surface::Here : Surface::Hidden;
+}
+
+// The stream of the rolls in PresentationRandom (any constant: it keeps them apart from the sounds' and the effects').
+constexpr std::uint64_t kRollStream = 0x48503464u;   // "HP4d"
+
+// A flat quad cannot follow a skin. What has one, or has one below it (a character whose capsule is its root and whose mesh is a child), or has hit zones (which only a character has), takes
+// no decal. Only the animated are walked up, which is a few entities: nothing else is read.
+bool carriesASkin(const entt::registry& registry, entt::entity on) {
+    if (registry.any_of<SkinnedMeshComponent, AnimatorComponent, HitboxSetComponent>(on)) return true;
+    const auto under = [&registry, on](entt::entity entity) {
+        for (int depth = 0; depth < 64; ++depth) {   // bounded: a malformed hierarchy may loop
+            const auto* link = registry.try_get<HierarchyComponent>(entity);
+            if (link == nullptr || !registry.valid(link->parent)) return false;
+            entity = link->parent;
+            if (entity == on) return true;
+        }
+        return false;
+    };
+    for (const entt::entity entity : registry.view<const HierarchyComponent, const AnimatorComponent>()) {
+        if (under(entity)) return true;
+    }
+    for (const entt::entity entity : registry.view<const HierarchyComponent, const SkinnedMeshComponent>()) {
+        if (under(entity)) return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -89,8 +118,7 @@ bool DecalPool::Spawn(entt::registry& simulation, const DecalSpawn& spawn) {
     refresh(simulation);
     if (settings.capacity == 0) return false;
     if (spawn.on != entt::null) {
-        if (!simulation.valid(spawn.on)) return false;
-        if (simulation.any_of<SkinnedMeshComponent, AnimatorComponent>(spawn.on)) return false;
+        if (!simulation.valid(spawn.on) || carriesASkin(simulation, spawn.on)) return false;
     }
     const float size = spawn.size == 0.0f ? settings.size : spawn.size;
     const std::optional<glm::mat4> where = Decals::Placement(spawn.point, spawn.normal, size, spawn.roll, settings.offset);
@@ -168,6 +196,34 @@ void DecalPool::Gather(const entt::registry& simulation, std::vector<DecalDraw>&
 }
 
 namespace Decals {
+
+bool SpawnForSurface(entt::registry& simulation, const SurfaceEntry& entry, const DecalSite& site) {
+    if (entry.decal.empty()) return false;
+    DecalPool& pool = DecalPool::For(simulation);
+    DecalSpawn spawn;
+    spawn.material = entry.decal;
+    spawn.point = site.point;
+    spawn.normal = site.normal;
+    spawn.on = site.on;
+    spawn.size = entry.decalSize;
+    if (entry.decalTicks != 0u) spawn.lifetimeTicks = entry.decalTicks;
+    // Drawn from the site and the pool's count of spawns, so two hits of one tick by one shooter turn two ways and a replayed history turns the same way again.
+    const std::uint64_t draw = PresentationRandom::Draw(PresentationRandom::Key(kRollStream, site.counter, site.key, pool.Spawned()), 0);
+    spawn.roll = RandomService::UnitFloat(draw) * 6.2831853f;
+    return pool.Spawn(simulation, spawn);
+}
+
+bool SpawnForHit(entt::registry& simulation, const PhysicsSystem::RayHit& hit, std::uint64_t counter, std::uint64_t key) {
+    if (!hit.hit || hit.isTrigger || hit.startsInside) return false;
+    const SurfaceEntry entry = SurfaceLibrary::Lookup(simulation, hit.surface);   // copied: a later load may move the table
+    DecalSite site;
+    site.point = hit.point;
+    site.normal = hit.normal;
+    site.on = hit.entity;
+    site.counter = counter;
+    site.key = key;
+    return SpawnForSurface(simulation, entry, site);
+}
 
 std::optional<glm::mat4> Placement(const glm::vec3& point, const glm::vec3& normal, float size, float roll, float offset) {
     const float length = glm::length(normal);

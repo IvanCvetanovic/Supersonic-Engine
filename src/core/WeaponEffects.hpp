@@ -20,7 +20,7 @@ namespace Supersonic {
 struct WeaponFeedbackComponent {
     std::string muzzlePrefab;            // played where and as the shot leaves, on its first tick; "" is none
     std::string surfaceTable;            // the table its hits read; "" is the game's own (SurfaceLibrary)
-    bool impacts{true};                  // whether a hit plays the surface's effect and cue
+    bool impacts{true};                  // whether a hit plays the surface's effect and cue and leaves its decal
 };
 
 namespace WeaponEffects {
@@ -35,13 +35,15 @@ struct ImpactSite {
     std::uint64_t counter{0};                // the cue's variation: a tick (or any count the caller keeps)
     std::uint64_t key{0};                    // and who made it (RandomService::EntitySalt of the shooter or the projectile)
     std::string table;                       // "" is the game's own surface table
+    entt::entity on{entt::null};             // what was struck: the decal rides it (HP4). null: the decal stays in the world
 };
 
 // A flash: `prefab` in the effects world at `position`, +Y along `direction`. entt::null for no prefab or one that cannot be had.
 entt::entity Muzzle(entt::registry& simulation, const std::string& prefab, const glm::vec3& position, const glm::vec3& direction);
 
 // What the surface table says for `site.surface` (the entry, else the table's entry 0, else the built-in default, which says nothing): its `impactEffect` in the effects world at the
-// point with +Y along the normal, and its `impactCue` on the presentation cue queue. A point that is not finite does neither. The effect's root, or entt::null.
+// point with +Y along the normal, its `impactCue` on the presentation cue queue, and its `decal` in the decal pool (core/Decals.hpp) on `site.on`. A point that is not finite does none of
+// them. The effect's root, or entt::null.
 entt::entity Impact(entt::registry& simulation, const ImpactSite& site);
 
 // The tick's two calls, around ProjectileSystem::Update: the flash of every projectile with a WeaponFeedbackComponent that the mover is about to move for the first time (a tick of

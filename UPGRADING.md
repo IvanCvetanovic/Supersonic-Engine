@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A hit leaves the decal its surface names, and a surface may size it (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour changes only for a surface table that names a `Decal`; a file format grows by two optional keys
+Changed:    `WeaponEffects::Impact` spawns the entry's `decal` in the decal pool, on `ImpactSite::on` (new, last), and `AfterProjectiles` sets it to what the projectile struck, so a `WeaponFeedbackComponent` with `impacts` on leaves a hole. A `.surfaces` entry may give `DecalSize` (metres) and `DecalTicks`; both are written only when set. `Decals::SpawnForSurface` and `SpawnForHit` (a hitscan `RayHit`) are new. The pool also refuses an entity with hit zones, or with a skinned or animated one below it. The surface inspector drags the two numbers.
+Affects:    A game whose surface table already named a decal material and uses `WeaponFeedbackComponent` now sees it. No picture, hash or recording of a game without one moves.
+To do:      Nothing. Clear an entry's `Decal` to keep a hit bare.
+Fallout:    none. No pinned value moves.
+Migrator:   none: a table without the keys is read as it was, and written byte for byte as it was.
+Switch:     none needed.
+Verified:   `test_decals` (the helpers), `test_weaponfx` (a hit through the mover and through `Impact`, what gets none, the state hash unchanged, a headless run), `test_surfaces` (the keys, strict reading, the round trip, the inspector), with mutation controls. No game suite run.
+
 ### Decals are drawn: blended, depth-biased quads, a `[Counts]` row (HP4)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour only for a game that spawns a decal; source-compatible API additions
 Changed:    The renderer draws each live decal of `DecalPool` as a quad with the depth bias of `groundBias`, in the blended pass, in sort layer -1 (`DecalSettings::sortLayer`), first in that layer and among themselves in spawn order, culled by the frustum, lit by the reflection probe of what it lies on. `RenderSystem` gained `DecalRecord` and `AppendDecalDraws`, `TransparentDraw` a last field `decal`, `Stats` a last field `decalsDrawn` (printed as `Decals` in `[Counts]` when a frame had one). `SyncResources` resolves the decal materials' maps.

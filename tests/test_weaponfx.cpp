@@ -6,6 +6,8 @@
 #include "TestHarness.hpp"
 
 #include "core/Beam.hpp"
+#include "core/Decals.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/Effects.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/SceneManager.hpp"
@@ -604,11 +606,23 @@ std::filesystem::path weaponFolder() {
     return folder;
 }
 
-std::string writeSurfaces(const std::string& stem, const std::string& effect, const std::string& cue) {
+std::string writeSurfaces(const std::string& stem, const std::string& effect, const std::string& cue, const std::string& decal = {}) {
     const std::filesystem::path path = weaponFolder() / (stem + ".surfaces");
     std::ofstream(path, std::ios::binary | std::ios::trunc)
-        << "{\"Version\": 1, \"Surfaces\": [{\"Id\": 1, \"Name\": \"metal\", \"ImpactEffect\": \"" << effect << "\", \"ImpactCue\": \"" << cue << "\"}]}\n";
+        << "{\"Version\": 1, \"Surfaces\": [{\"Id\": 1, \"Name\": \"metal\", \"ImpactEffect\": \"" << effect << "\", \"ImpactCue\": \"" << cue << "\", \"Decal\": \"" << decal << "\"}]}\n";
     return path.generic_string();
+}
+
+std::string writeHoleMaterial() {
+    const std::filesystem::path path = weaponFolder() / "hole.material";
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << "{\"Version\": 2, \"Material\": \"hole\", \"Albedo\": [0.1, 0.1, 0.1, 1.0]}\n";
+    return path.generic_string();
+}
+
+std::vector<DecalDraw> decalsOf(const entt::registry& registry) {
+    std::vector<DecalDraw> out;
+    if (const DecalPool* pool = DecalPool::Find(registry)) pool->Gather(registry, out);
+    return out;
 }
 
 entt::entity place(entt::registry& registry, const char* name, const glm::vec3& position) {
@@ -759,7 +773,7 @@ void testAHitPlaysTheSurfacesEffectAndItsCue() {
 
 void testTheGlueMovesNoHashAndTouchesNoSimulationStream() {
     const std::string impact = writeEffectPrefab("impact", 5.0f);
-    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue");
+    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue", writeHoleMaterial());
     const auto run = [&](bool glue) {
         entt::registry sim;
         EntityIds::Attach(sim);
@@ -776,7 +790,7 @@ void testTheGlueMovesNoHashAndTouchesNoSimulationStream() {
             ScriptEngine::ApplyPendingCommands(sim);
             hashes.push_back(StateHash::Compute(sim));
         }
-        const bool made = EffectsWorld::Find(sim) != nullptr && EffectsWorld::Find(sim)->Live() > 0;
+        const bool made = EffectsWorld::Find(sim) != nullptr && EffectsWorld::Find(sim)->Live() > 0 && decalsOf(sim).size() == 1;
         return std::make_pair(hashes, made);
     };
     const auto without = run(false);
@@ -790,7 +804,7 @@ void testTheGlueMovesNoHashAndTouchesNoSimulationStream() {
 void testTheTickCallsTheGlue() {
     const std::string flash = writeEffectPrefab("flash", 30.0f);
     const std::string impact = writeEffectPrefab("impact", 30.0f);
-    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue");
+    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue", writeHoleMaterial());
     const auto sceneWith = [&](bool feedback) {
         entt::registry sim;
         EntityIds::Attach(sim);
@@ -815,7 +829,79 @@ void testTheTickCallsTheGlue() {
         host.RunFrames(3);
         const size_t made = EffectsWorld::Find(host.Registry()) != nullptr ? EffectsWorld::Find(host.Registry())->Live() : 0;
         CHECK_EQ(made, feedback ? size_t{2} : size_t{0});   // the flash and the hit
+        CHECK_EQ(decalsOf(host.Registry()).size(), feedback ? size_t{1} : size_t{0});
     }
+}
+
+// ---- the decal of a hit (HP4) ----------------------------------------------------------------------------------------------------
+
+void testAHitLeavesADecalOnWhatItStruck() {
+    const std::string impact = writeEffectPrefab("impact", 5.0f);
+    const std::string hole = writeHoleMaterial();
+    const std::string table = writeSurfaces("holes", impact, "sounds/ping.cue", hole);
+    const std::string bare = writeSurfaces("bare", "", "", hole);        // a decal is enough: no effect and no cue
+    const std::string none = writeSurfaces("none", impact, "sounds/ping.cue");
+
+    const auto fire = [&](const std::string& shotTable, bool impacts, bool feedback, bool trigger, bool zones) {
+        entt::registry* sim = new entt::registry;
+        EntityIds::Attach(*sim);
+        const entt::entity wall = metalWall(*sim, {1.0f, 0.0f, 0.0f});
+        if (trigger) sim->get<BoxColliderComponent>(wall).isTrigger = true;
+        if (zones) sim->emplace<HitboxSetComponent>(wall);
+        const entt::entity shot = bullet(*sim, {0.0f, 0.0f, 0.0f}, {600.0f, 0.0f, 0.0f});
+        if (trigger) sim->get<ProjectileComponent>(shot).hitTriggers = true;
+        if (feedback) {
+            auto& f = sim->emplace<WeaponFeedbackComponent>(shot);
+            f.impacts = impacts;
+            f.surfaceTable = shotTable;
+        }
+        shootingTick(*sim, 7);
+        return std::unique_ptr<entt::registry>(sim);
+    };
+
+    for (const std::string& one : {table, bare}) {
+        const auto sim = fire(one, true, true, false, false);
+        const std::vector<DecalDraw> draws = decalsOf(*sim);
+        CHECK_MSG(draws.size() == 1, one);
+        if (draws.size() != 1) continue;
+        const glm::vec3 at = glm::vec3(draws[0].model[3]);
+        CHECK_MSG(std::fabs(at.x - 0.898f) < 0.001f && std::fabs(at.y) < 0.03f && std::fabs(at.z) < 0.03f, "on the wall's face, off it by the offset: " + std::to_string(at.x));
+        CHECK(glm::length(glm::normalize(glm::vec3(draws[0].model[2])) - glm::vec3(-1.0f, 0.0f, 0.0f)) < 1e-3f);
+        const bool rides = sim->valid(draws[0].on) && sim->get<TagComponent>(draws[0].on).tag == "Wall";
+        CHECK_MSG(rides, "it rides what was struck");
+        if (!rides) continue;
+        // The wall moves and the hole goes with it.
+        sim->get<TransformComponent>(draws[0].on).position.y = 2.0f;
+        const std::vector<DecalDraw> moved = decalsOf(*sim);
+        CHECK(moved.size() == 1 && std::fabs(glm::vec3(moved[0].model[3]).y - (at.y + 2.0f)) < 1e-4f);
+    }
+    // No pool at all for a table with no decal (the control), and none for a shot that asks for no impacts, one with no feedback, one that met a trigger, and a surface with hit zones.
+    CHECK(DecalPool::Find(*fire(none, true, true, false, false)) == nullptr);
+    CHECK(decalsOf(*fire(table, false, true, false, false)).empty());
+    CHECK(decalsOf(*fire(table, true, false, false, false)).empty());
+    CHECK(decalsOf(*fire(table, true, true, true, false)).empty());
+    CHECK(decalsOf(*fire(table, true, true, false, true)).empty());
+}
+
+// A hitscan game calls Impact itself: `on` says what the decal sticks to.
+void testImpactLeavesADecalForAHitscanGame() {
+    const std::string hole = writeHoleMaterial();
+    const std::string table = writeSurfaces("hitscan", "", "", hole);
+    entt::registry sim;
+    EntityIds::Attach(sim);
+    const entt::entity wall = metalWall(sim, {1.0f, 0.0f, 0.0f});
+    WeaponEffects::ImpactSite site;
+    site.point = glm::vec3(0.9f, 0.0f, 0.0f);
+    site.normal = glm::vec3(-1.0f, 0.0f, 0.0f);
+    site.surface = 1;
+    site.table = table;
+    WeaponEffects::Impact(sim, site);
+    std::vector<DecalDraw> draws = decalsOf(sim);
+    CHECK_MSG(draws.size() == 1 && draws[0].on == entt::null, "with nothing named it stays in the world");
+    site.on = wall;
+    WeaponEffects::Impact(sim, site);
+    draws = decalsOf(sim);
+    CHECK(draws.size() == 2 && draws[1].on == wall);
 }
 
 // ---- the shipped samples (HP9, step 6) -----------------------------------------------------------------------------------------
@@ -927,10 +1013,12 @@ void runTests() {
     testAHitPlaysTheSurfacesEffectAndItsCue();
     testTheGlueMovesNoHashAndTouchesNoSimulationStream();
     testTheTickCallsTheGlue();
+    testAHitLeavesADecalOnWhatItStruck();
+    testImpactLeavesADecalForAHitscanGame();
     testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe();
     testTheSampleSceneShootsThreeWalls();
 }
 
 } // namespace
 
-TEST_MAIN("test_weaponfx", 232)
+TEST_MAIN("test_weaponfx", 250)

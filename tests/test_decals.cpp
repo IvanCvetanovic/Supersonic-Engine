@@ -8,6 +8,9 @@
 #include "core/Components.hpp"
 #include "core/Decals.hpp"
 #include "core/EntityIds.hpp"
+#include "core/HitboxSystem.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/SurfaceTable.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
@@ -339,6 +342,18 @@ void testNoDecalOnASkinOrAGoneEntity() {
     spawn.on = gone;
     CHECK(!pool.Spawn(registry, spawn));
     CHECK(pool.Live() == 0 && pool.Spawned() == 0);
+    // Nor on what carries a skin further down, or hit zones: a root with its capsule over an animated child is a character.
+    const entt::entity root = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    const entt::entity child = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    registry.emplace<HierarchyComponent>(child).parent = root;
+    registry.emplace<AnimatorComponent>(child);
+    spawn.on = root;
+    CHECK(!pool.Spawn(registry, spawn));
+    const entt::entity zoned = makeEntity(registry, {0.0f, 0.0f, 0.0f});
+    registry.emplace<HitboxSetComponent>(zoned);
+    spawn.on = zoned;
+    CHECK(!pool.Spawn(registry, spawn));
+    CHECK(pool.Live() == 0);
     // The control: the same spawn on a plain entity is made.
     spawn.on = makeEntity(registry, {0.0f, 0.0f, 0.0f});
     CHECK(pool.Spawn(registry, spawn));
@@ -383,6 +398,113 @@ void testADecalShowsItsMaterial() {
     missing.material = writeMaterial("supersonic_decal_broken.material", "{ not json");
     CHECK(!pool.Spawn(registry, missing));
     CHECK(pool.Live() == 2 && pool.Looks().size() == 1);
+}
+
+// --- the surface table --------------------------------------------------------------------------------------------------------------------
+
+void testASurfaceEntrysDecalIsSpawnedAsItSays() {
+    const std::string path = writeMaterial("supersonic_decal_hole.material", R"({"Version": 2, "Material": "hole", "Albedo": [0.1, 0.1, 0.1, 1.0]})");
+    SurfaceEntry entry;
+    entry.name = "metal";
+    entry.decal = path;
+    entry.decalSize = 0.3f;
+    entry.decalTicks = 50;
+
+    entt::registry registry;
+    SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+    DecalSite site;
+    site.point = glm::vec3(1.0f, 0.0f, 0.0f);
+    site.normal = glm::vec3(1.0f, 0.0f, 0.0f);
+    site.counter = 12;
+    site.key = 34;
+    CHECK(Decals::SpawnForSurface(registry, entry, site));
+    std::vector<DecalDraw> draws = gather(registry);
+    CHECK(draws.size() == 1 && test::nearly(glm::length(axis(draws[0].model, 0)), 0.3f));
+    CHECK(draws.size() == 1 && nearVec(apply(draws[0].model, glm::vec3(0.0f)), {1.002f, 0.0f, 0.0f}));
+    CHECK(draws.size() == 1 && nearVec(glm::normalize(axis(draws[0].model, 2)), {1.0f, 0.0f, 0.0f}));
+    clock.tick = 49;
+    CHECK(gather(registry).size() == 1);
+    clock.tick = 50;
+    CHECK(gather(registry).empty());
+
+    // Unset numbers are the pool's.
+    entry.decalSize = 0.0f;
+    entry.decalTicks = 0;
+    entt::registry plainOne;
+    SimulationClock& later = plainOne.ctx().emplace<SimulationClock>();
+    CHECK(Decals::SpawnForSurface(plainOne, entry, site));
+    draws = gather(plainOne);
+    CHECK(draws.size() == 1 && test::nearly(glm::length(axis(draws[0].model, 0)), DecalSettings{}.size));
+    later.tick = DecalSettings{}.lifetimeTicks - 1;
+    CHECK(gather(plainOne).size() == 1);
+    later.tick = DecalSettings{}.lifetimeTicks;
+    CHECK(gather(plainOne).empty());
+
+    // No decal, nothing: not even a pool.
+    entt::registry none;
+    entry.decal.clear();
+    CHECK(!Decals::SpawnForSurface(none, entry, site) && DecalPool::Find(none) == nullptr);
+}
+
+void testTheRollDiffersFromHitToHitAndRepeats() {
+    const std::string path = writeMaterial("supersonic_decal_hole.material", R"({"Version": 2, "Material": "hole"})");
+    SurfaceEntry entry;
+    entry.name = "metal";
+    entry.decal = path;
+    DecalSite site;
+    site.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+    const auto history = [&](std::uint64_t counter, std::uint64_t key) {
+        entt::registry registry;
+        std::vector<glm::mat4> models;
+        for (int i = 0; i < 3; ++i) {
+            site.counter = counter;
+            site.key = key;
+            CHECK(Decals::SpawnForSurface(registry, entry, site));
+        }
+        for (const DecalDraw& d : gather(registry)) models.push_back(d.model);
+        return models;
+    };
+    const std::vector<glm::mat4> one = history(5, 6);
+    const std::vector<glm::mat4> two = history(5, 6);
+    CHECK(one.size() == 3 && two.size() == 3);
+    if (one.size() == 3 && two.size() == 3) {
+        for (int i = 0; i < 3; ++i) CHECK(sameMatrix(one[i], two[i], 0.0f));
+        CHECK_MSG(!sameMatrix(one[0], one[1]) && !sameMatrix(one[1], one[2]), "three hits of one kind turn three ways");
+    }
+    const std::vector<glm::mat4> other = history(6, 6);
+    CHECK(other.size() == 3 && one.size() == 3 && !sameMatrix(one[0], other[0]));
+    const std::vector<glm::mat4> whose = history(5, 7);
+    CHECK(whose.size() == 3 && one.size() == 3 && !sameMatrix(one[0], whose[0]));
+}
+
+void testAHitscanHitReadsTheGamesTable() {
+    const std::string path = writeMaterial("supersonic_decal_hole.material", R"({"Version": 2, "Material": "hole"})");
+    entt::registry registry;
+    SurfaceEntry entry;
+    entry.id = 4;
+    entry.name = "stone";
+    entry.decal = path;
+    CHECK(SurfaceLibrary::For(registry).Table().Set(entry));
+    const entt::entity wall = makeEntity(registry, {2.0f, 0.0f, 0.0f});
+    PhysicsSystem::RayHit hit;
+    hit.entity = wall;
+    hit.point = glm::vec3(1.5f, 0.0f, 0.0f);
+    hit.normal = glm::vec3(-1.0f, 0.0f, 0.0f);
+    hit.surface = 4;
+    CHECK(!Decals::SpawnForHit(registry, hit, 1, 2));   // a miss
+    hit.hit = true;
+    hit.isTrigger = true;
+    CHECK(!Decals::SpawnForHit(registry, hit, 1, 2));
+    hit.isTrigger = false;
+    hit.startsInside = true;
+    CHECK(!Decals::SpawnForHit(registry, hit, 1, 2));
+    hit.startsInside = false;
+    hit.surface = 9;   // nothing in the table says decal for it
+    CHECK(!Decals::SpawnForHit(registry, hit, 1, 2));
+    hit.surface = 4;
+    CHECK(Decals::SpawnForHit(registry, hit, 1, 2));
+    const std::vector<DecalDraw> draws = gather(registry);
+    CHECK(draws.size() == 1 && draws[0].on == wall && nearVec(apply(draws[0].model, glm::vec3(0.0f)), {1.498f, 0.0f, 0.0f}));
 }
 
 // --- what the renderer is handed ---------------------------------------------------------------------------------------------------------
@@ -447,7 +569,10 @@ static void runTests() {
     testAReplacedSceneEmptiesThePoolAndKeepsItsSettings();
     testADecalShowsItsMaterial();
     testADecalsPushRecordCarriesItsColourAndItsMaterial();
+    testASurfaceEntrysDecalIsSpawnedAsItSays();
+    testTheRollDiffersFromHitToHitAndRepeats();
+    testAHitscanHitReadsTheGamesTable();
     testDecalsAreOutsideTheStateHash();
 }
 
-TEST_MAIN("test_decals", 196)
+TEST_MAIN("test_decals", 236)
