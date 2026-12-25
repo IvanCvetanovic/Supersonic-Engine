@@ -344,9 +344,19 @@ static void testEveryFieldOfTheRunningStateMovesTheHash() {
     changes("window remaining", [](auto& s) { s.windowRemaining += 1.0f; });
     changes("repaths", [](auto& s) { s.repaths = 2; });
 
-    // Authored fields are not state: what the tick reads of them shows in the transforms. A world with no unit has nothing of this to fold.
+    // Authored fields are not state: what the tick reads of them shows in the transforms.
     registry.get<NavAgentComponent>(unit).maxSpeed = 99.0f;
     CHECK(StateHash::Compute(registry) == base);
+
+    // A world with no unit has nothing of this to fold, even once it has had one.
+    entt::registry plain;
+    const entt::entity other = plain.create();
+    plain.emplace<TransformComponent>(other);
+    const uint64_t before = StateHash::Compute(plain);
+    plain.emplace<NavAgentComponent>(other);
+    CHECK(StateHash::Compute(plain) != before);
+    plain.remove<NavAgentComponent>(other);
+    CHECK(StateHash::Compute(plain) == before);
 }
 
 static void testACheckpointBringsTheRunningStateBack() {
@@ -1010,6 +1020,84 @@ static void testAStuckPathUnitAsksForAnotherRoute() {
     CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
 }
 
+// A game that orders its units once (when none has an order, so that a restored world is left to its saved orders) and moves them.
+class OrderOnceLayer : public EngineLayer {
+public:
+    OrderOnceLayer() : m_field(12, 10) {
+        for (uint32_t y = 0; y < 9; ++y) m_field.wall(5, y);
+    }
+    const char* Name() const override { return "order once"; }
+    void OnFixedUpdate(entt::registry& registry, float fixedDelta) override {
+        const entt::entity unit = EntityLookup::FindByName(registry, "Unit");
+        if (unit == entt::null) return;
+        if (registry.get<NavAgentComponent>(unit).state.goal == NavAgentComponent::Goal::None) {
+            const glm::vec3 at = registry.get<TransformComponent>(unit).position;
+            const NavRoute route = NavSystem::FindRoute(m_field.grid, m_field.world.bounds, at, {8.5f, 0, 2.5f});
+            NavAgentSystem::FollowPath(registry, unit, route.waypoints);
+        }
+        NavAgentSystem::Update(registry, m_field.world, fixedDelta);
+    }
+
+private:
+    Field m_field;
+};
+
+static void testACheckpointedRunContinuesTheSame() {
+    const fs::path root = scratch("continue");
+    const fs::path world = root / "world.scene";
+    {
+        entt::registry registry;
+        makeUnit(registry, "Unit", {2.5f, 0.0f, 2.5f});
+        CHECK(SceneSerializer::Serialize(registry, world.string()).ok);
+    }
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "checkpoint";
+    write.slot.savedAt = 1798000000.0;
+    const auto unitOf = [](entt::registry& registry) { return EntityLookup::FindByName(registry, "Unit"); };
+
+    uint64_t whole = 0;
+    glm::vec3 wholeAt{0.0f};
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(world));
+        host.PushLayer(std::make_unique<OrderOnceLayer>());
+        host.RunFrames(60);
+        const sg::WriteResult written = sg::Write(root / "slot", "checkpoint", host.Registry(), write);
+        CHECK_MSG(written.ok, written.error);
+        const auto& state = host.Registry().get<NavAgentComponent>(unitOf(host.Registry())).state;
+        CHECK_MSG(state.status == NavAgentComponent::Status::Moving && state.cursor > 0, "saved in the middle of its way");
+        host.RunFrames(60);
+        whole = StateHash::Compute(host.Registry());
+        wholeAt = host.Registry().get<TransformComponent>(unitOf(host.Registry())).position;
+    }
+    for (const bool restored : {true, false}) {
+        restProcess();
+        SimulationHost host(headlessOptions(world));
+        host.PushLayer(std::make_unique<OrderOnceLayer>());
+        if (restored) {
+            sg::RestoreOptions restore;
+            restore.mode = sg::SnapshotMode::Runtime;
+            restore.recover = false;
+            const sg::RestoreResult result = sg::Restore(host.Registry(), root / "slot", "checkpoint", restore);
+            CHECK_MSG(result.queued, result.error);
+        }
+        // The restore is queued and applied on the first frame, which runs its tick on the world it replaces: 61 frames are 60 ticks after the save.
+        host.RunFrames(restored ? 61 : 60);
+        CHECK_EQ(host.Registry().ctx().get<SimulationClock>().tick, uint64_t{restored ? 120u : 60u});
+        const glm::vec3 at = host.Registry().get<TransformComponent>(unitOf(host.Registry())).position;
+        if (restored) {
+            CHECK_EQ(StateHash::Compute(host.Registry()), whole);
+            CHECK(at == wholeAt);
+        } else {
+            CHECK_MSG(at != wholeAt, "the control: 60 ticks from the start are not the 120");
+        }
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // ---- determinism -------------------------------------------------------------------------------------------------------------------
 
 // FNV-1a over the bits of where each unit is and what it is doing, in the order given.
@@ -1410,6 +1498,7 @@ void runTests() {
     testTheSceneKeepsTheAuthoredFieldsAndNotTheRunningState();
     testEveryFieldOfTheRunningStateMovesTheHash();
     testACheckpointBringsTheRunningStateBack();
+    testACheckpointedRunContinuesTheSame();
     testAUnitSpeedsUpAtItsLimit();
     testAUnitTurnsAtItsRateAndSlowsWhileItDoes();
     testAnIdleUnitIsLeftAlone();

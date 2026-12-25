@@ -1317,6 +1317,16 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP7: hit groups as numbers, and what the generator makes | As built: a number the game reads; generated zones are group 0 with multiplier 1, and a joint with no child (a head, a hand) gets none. Other way: named groups and a default head zone. | [HP7](2026-11-27-plan/cards/HP7.md) |
 | HP7: how long the history is, and whether it is state | As built: 64 ticks, not hashed or saved; HP19 will decide whether it needs more. | [HP7](2026-11-27-plan/cards/HP7.md) |
 | HP7: is the query on `HitboxSystem` or `PhysicsSystem`? | As built: `HitboxSystem::RaycastHitboxes`, so that physics does not depend on animation. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HS5: what turns with a unit | As built: yaw only (rotation.y on the XZ plane, rotation.z on XY); no pitch or roll with a slope. Other way: tilt to the ground's normal. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: flyers and naval units | As built: neither; a unit walks a grid and stands on terrain. Other way: a flyer flag that ignores walls and keeps a height, and a water layer. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: do units push or avoid each other? | As built: no; they overlap. Avoidance is HS6, with `Steering::Separate` ready. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: what the turn rate turns | As built: the heading the unit drives along, which slows it while it turns; with rate 0 it turns at once. Other way: turn the picture only and move straight. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: the arrival disc of a crowd | As built: `arriveRadius + 1.2 * radius * sqrt(units already arrived)`, only with nothing between on the grid. Other way: ring slots given out by the order layer (HS10, HS7). | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: when is a unit stuck? | As built: over `stuckSeconds`, neither moved nor shortened its way by `min(0.25 * maxSpeed * stuckSeconds, max(radius, 0.1))`; a path unit of size class 0 re-routes twice, others give up. Other way: a larger class re-routes on its eroded map, or a game is told and decides. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: may a unit walk out of a wall put where it stands? | As built: yes, any way until it is out. Other way: push it to the nearest free cell. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: orders in a gameplay save | As built: not kept (a runtime checkpoint keeps them, a gameplay save and a scene file do not). Other way: keep goals as gameplay data. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: which ground a unit stands on | As built: the highest upright, non-trigger heightfield under it; boxes and meshes are walls in the grid, not ground. Other way: a ground mask, or a ray down onto any collider. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: units with a parent or a dynamic body | As built: skipped. Other way: move them in the parent's frame, or set a velocity on the body and let the solver move it. | [HS5](2026-11-27-plan/cards/HS5.md) |
 
 ## 6. What the cloud already ran
 
@@ -3719,3 +3729,12 @@ Card: [HP7.md](2026-11-27-plan/cards/HP7.md). `tests/smoke/hitboxes.scene` is th
 | [ ] | PC and a laptop | agent | BK.HP7.02: from the repository root, `SupersonicHeadless --scene tests/smoke/hitboxes.scene --frames 600 --record hit.replay` on one, `--replay hit.replay` on the other | `Replay reproduced 600 of 600 recorded tick(s) across 11 checkpoint(s)`. The cloud's result line (GCC 13.3, x64) has `hash=5f4741e061d39586` |
 | [ ] | one laptop | person | BK.HP7.03: the editor on `tests/smoke/hitboxes.scene`: View > Debug Draw > Hit zones, then Play, Pause and Step | The three zones sit on the bar and turn with it, the sphere at the upper joint; the shot comes in from the left and bounces off the sphere; nothing is drawn with the switch off |
 | [ ] | one laptop | person | BK.HP7.04: the editor on a character with a skeleton (a game's own, or `assets/models/bender.gltf`): Add Component > Hitbox Set, Generate from Skeleton, then edit one zone's offset and size, add one on the head, Remove one; undo and redo | A capsule lies along each bone; the edits show in the drawing at once; undo takes back the generate as one step; the section warns when the Animator is not Simulated and when a joint is not in the rig |
+
+#### HS5, agent movement and steering (branch `cloud/bk-crowds`)
+
+Card: [HS5.md](2026-11-27-plan/cards/HS5.md). `NavAgentComponent` units move over a navigation grid. A game orders them from a layer, so no scene moves on its own.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 1,489 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `6856a55443799e82`): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | one laptop | person | BK.HS5.02: a game layer that orders units on a grid with a wall (or `AgentLayer` of `test_navagent` in a scratch program), watched in the editor or a game window; the Nav Agent section in the inspector | Units turn at their rate, brake onto the goal, slide along walls, settle in a disc without jitter and give up rather than push a wall for ever; the section reads well and says what a parent or a Rigid Body does |

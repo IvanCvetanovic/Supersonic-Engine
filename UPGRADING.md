@@ -100,7 +100,7 @@ To do:      Nothing.
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     do not add the component.
-Verified:   `test_navagent`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run, and no person has watched a unit move in the editor.
+Verified:   `test_navagent` (with a replay of a run whose layer orders units, and three pinned traces), `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run, and no person has watched a unit move in the editor.
 
 ### A navigation grid is stamped from triangle-mesh colliders (HP11 with S24)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a world with a `MeshColliderComponent` and a game that calls `NavSystem::StampColliders`); Compile (a member at the end of `NavStampOptions`)

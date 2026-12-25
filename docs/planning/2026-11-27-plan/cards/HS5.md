@@ -70,3 +70,53 @@ Nothing in the engine moves an agent: the navigation classes answer where the wa
 ## Not built
 
 Local avoidance (HS6), formations (HS7), the order and command layer (HS10), a script ABI block, speed by terrain cost, flyers and naval units, a slope limit at movement time (the nav stamp blocks steep ground).
+
+## As built
+
+Built on `cloud/bk-crowds` from `ae6bbcd`, 25 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`.
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `ad2d9ff` | Before the card: an integration gap. `StampColliders` read no triangle-mesh collider, so a level whose walls were one mesh left the grid open. Its own UPGRADING entry. |
+| `d9fe7d1` | This card. |
+| `470a835` | `core/Steering.hpp`: the pure functions, and `test_navagent` (new suite). |
+| `0cd1c69` | `NavAgentComponent`: codec, state hash (domain `NAVAGENT`), runtime checkpoint block `NavAgents`, storage row, header lint list. |
+| `f15e4cb` | `NavAgentSystem`: orders, acceleration, turning, walls, size classes, ground. |
+| `1ac73ef` | Paths, flow fields, arriving in a crowd, stuck and re-route. |
+| `c97d971` | The inspector section and Add Component. |
+| `c5236ab` | Pinned traces, a long run twice, 20 against 60 Hz, a replay. |
+| closing | A resumed checkpoint run, docs, queue rows, tracker, this section. |
+
+### What stands
+
+`NavAgentComponent` and `NavAgentSystem::Update`, `MoveTo`, `FollowPath`, `FlowTo`, `Stop`, `GroundHeight`; `Steering::Limit`, `Seek`, `Arrive`, `Flee`, `Pursue`, `Wander`, `Separate`. A game calls `Update` from a layer; nothing in the engine does, so no tick step is new and no recording moves. No script ABI block was added.
+
+### Where it differs from the design
+
+- `Arrive` brakes as an acceleration-limited unit can (`sqrt((a dt / 2)^2 + 2 a d) - a dt / 2`), not the continuous `sqrt(2 a d)`, which overshot by about 0.1 m at 20 Hz.
+- The group disc also requires a line of sight on the grid to the point, so a unit does not arrive on the far side of a wall from its crowd.
+- A path waypoint is passed within `max(radius, maxSpeed * dt)` of it, or beyond it within a cell, at most two a tick.
+- A field that does not reach is believed only once it is current; a stale one is waited for.
+- A unit faster than 32 substeps can follow (14.4 cells a tick) goes only that far.
+- A size class is clamped to 64.
+- The `WanderStream` helper is `RandomService`'s `nav.wander` stream salted by the unit.
+
+### Seen to fail first, and controls
+
+Each group of tests was run before its code and failed (steering 23 of 48, component a crash then 107-108 checks with failures, movement 164 of 521, goals 33 of 1,014, the inspector 1). Planted defects in `NavAgentSystem.cpp`, each caught by `test_navagent`: the corner rule, the slide, the substeps, the wall check, the turn limit, the acceleration limit, group arrival, its line of sight, the stuck rule, the re-route, counting a wait as stuck, parented units moved, the lower terrain, size classes, the yaw axes, trigger ground, the passed-waypoint clause, the walk out of a wall, the goal inside a wall, believing a stale field. Two of them needed a new test to be caught (a waypoint already passed, a field built before a wall came down). One survives and is equivalent: removing the sort of units by stable id changes nothing observable, because every step reads the state as the tick began and `FlowFieldCache` orders same-tick requests by their key. The sort stays as a guard for a rule that would read another unit's new state.
+
+The oracles have controls: a trace moves with 0.001 m/s more speed, the long run with one changed order, 20 against 60 Hz with a third of the ticks, the replay with faster units (it diverges at tick 60), the resumed run without the restore, the order test with one slower unit.
+
+### Checks run at the tip
+
+`test_navagent` 1,489 checks, 0 failures; with it `test_scenemanager`, `test_sceneload`, `test_assetwatcher`, `test_heightfield`, `test_heightmap`, `test_nav`, `test_flowfield`, `test_navmap`, `test_serialize`, `test_determinism`, `test_replay`, `test_componentfields`, `test_uinav`, `test_simdriver`, `test_savegame` (skipped by its own line: no comma-decimal locale here), `test_checkpoint`, `test_undo`, `test_prefabtree`, `test_activation`, `test_projectiles`, `test_statebreakdown`, `test_fixturescenes`: 23 of 23 passed. `bash tools/check.sh docs` passes. Clang 18.1.3 `-Wall -Wextra -Wpedantic -Werror` syntax check of the new code and suites is clean; its pinned traces were not run under Clang or MSVC. The full gate is run at integration.
+
+### Owner decisions
+
+The list above, plus: yaw only; no flyers or naval units; designed for 20 Hz and checked at 60; the turn rate turns the heading a unit drives along; the arrival disc formula; the stuck rule; a unit may walk out of a wall put where it stands; orders are not in a gameplay save; units stand on the highest heightfield only; parented and dynamic-bodied units are skipped. Each is a row in Section 5 of the [local testing queue](../../2026-12-05-local-testing-queue.md).
+
+### Left
+
+Avoidance (HS6), formations (HS7), the order layer (HS10), a script ABI block, speed by terrain cost, slopes at movement time, ground on the XY plane. BK.HS5.01 and BK.HS5.02 are waiting in the local testing queue.

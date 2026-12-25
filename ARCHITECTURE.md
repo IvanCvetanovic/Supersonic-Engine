@@ -6668,6 +6668,20 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 
 ---
 
+### 12d. Units that move over the grid: agents and steering (HS5)
+
+`NavAgentComponent` (`core/NavAgentSystem.hpp`) is a unit the engine moves itself: no Rigid Body, no physics. It is authored as a radius, a top speed, an acceleration and a turn rate (0 is no limit), an arrive radius, a stuck time (0 is never), a size class (the grid eroded by that radius in cells, `NavClearance`) and three flags (turn to face the way it goes, stand on the terrain, arrive in a crowd). Its running state (orders, velocity, heading, path, progress) is in the state hash and the runtime checkpoint and not in a scene or a gameplay save. `core/Steering.hpp` holds the pure functions under it (seek, arrive, flee, pursue, wander, separate, limit).
+
+**Who calls it.** A game, from a layer's `OnFixedUpdate`, with a `NavAgentWorld` it owns (the grid's `NavBounds`, the `NavGrid`, the class maps and a `FlowFieldCache`); nothing in the engine does, so no tick step is new. After `NavAgentSystem::Update` the game calls the cache's `Step`. Units are gathered in stable-id order, every step is worked out from the state as the tick began, and only then are positions and state written. Skipped: a switched-off unit, one with a parent, one with a non-kinematic Rigid Body, one whose position is not finite.
+
+**Orders.** `MoveTo` (a point), `FollowPath` (a list of places: `NavSystem::FindRoute`'s `waypoints` are one), `FlowTo` (down the field of a crowd's goal cell, one request a tick for each cell and size class; the unit waits while it is built, a goal inside a wall becomes the nearest open cell, and a current field that does not reach means giving up) and `Stop`.
+
+**A tick.** The orders say a velocity (the arrive rule brakes as an acceleration-limited unit can, `sqrt((a*dt/2)^2 + 2*a*d) - a*dt/2`, so that a unit at 20 Hz does not overshoot); the heading turns toward it at the turn rate and the speed is scaled by how much of the way the heading covers; the velocity changes by at most the acceleration. Against the walls a unit moves in substeps of at most 0.45 cells, slides along the axis that is free, does not cut a corner between two walls, does not leave the grid, and, if a wall was put where it stands, may move anywhere until it is out. On the XZ plane a unit that follows the ground stands on the highest upright, non-trigger heightfield under it.
+
+**Arriving, and giving up.** Within its arrive radius a unit has arrived, and stays so until it is ordered again. A unit sent to a point that other units have already arrived at arrives within `arriveRadius + 1.2 * radius * sqrt(k)` of it (k of them) if nothing stands between, which settles a crowd in a disc instead of a fight for one point. Over a window of `stuckSeconds` a unit that has neither moved nor shortened its way by `min(0.25 * maxSpeed * stuckSeconds, max(radius, 0.1))` asks for another route (a path unit of size class 0, twice at most) or gives up (`Stuck`).
+
+**Not in it.** Avoiding each other (that is a separate step over `SpatialGrid`, with `Steering::Separate`), flyers, naval units and ground height on the XY plane. `test_navagent` pins the traces of three runs as GCC 13.3 makes them.
+
 ## Logging and assertions
 
 `core/Log.hpp` is the one place a diagnostic goes: `Submit` takes one lock, writes the line to the console (stdout, or stderr for warnings and errors) as ONE write, to the file sink, and into a bounded ring the editor's Console reads, so the three agree and a line from a job worker never lands inside another one. A level spec (`--log-level`, `SUPERSONIC_LOG_LEVEL`) filters by level and category before all three; there is no `off`. Nothing in `Log` logs or asserts, because a call back into it would wait for its own lock. Logging and asserting are outside the tick's inputs and outside every hash: no run's outcome reads an entry's time or thread.
