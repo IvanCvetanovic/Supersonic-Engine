@@ -6801,7 +6801,7 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 
 **Beside a path follower.** A unit with both a `NavAgentComponent` and a `PathFollowerComponent` (7v) has two writers of one position, the follower in the tick's `physics` step and this system wherever the game calls it, so one gives way. While the follower has a path (`PathFollowerSystem::PathOf` is not empty: its route, or the spline it names), finished or still included, since it writes the position every tick, `NavAgentSystem::Update` leaves the unit alone. Its orders are accepted and kept, its running state and position are not touched, it is not in the crowd (the others do not avoid it) and does not count as arrived at a point, and while an order waits a warning says so, once per unit and scene. A follower with no path moves nothing and takes nothing; remove the component, or clear its route and spline, and the unit carries its order out from where it stands. Which system the tick runs first does not matter.
 
-**Orders.** `MoveTo` (a point), `FollowPath` (a list of places: `NavSystem::FindRoute`'s `waypoints` are one), `FlowTo` (down the field of a crowd's goal cell, one request a tick for each cell and size class; the unit waits while it is built, a goal inside a wall becomes the nearest open cell, and a current field that does not reach means giving up) and `Stop`.
+**Orders.** `MoveTo` (a point), `FollowPath` (a list of places: `NavSystem::FindRoute`'s `waypoints` are one), `FlowTo` (down the field of a crowd's goal cell, one request a tick for each cell and size class; the unit waits while it is built, a goal inside a wall becomes the nearest open cell, and a current field that does not reach means giving up) and `Stop`. `Retarget` moves the point of a straight order without restarting the unit's stuck window (what renews a moving goal every tick, so that a unit pushing at a wall still gives up), and `Walkable` is the unit's own straight-walk test (HS7).
 
 **A path's waypoint** is passed within `max(radius, maxSpeed*dt)` of it, or past it along the next leg within a cell, and only once the next can be walked to from where the unit is (its class's walls, or the grid's where the class's margin holds the unit or the waypoint), or on the waypoint itself (a tenth of a cell); at most two a tick. Until then the unit brakes onto it.
 
@@ -6827,7 +6827,7 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 
 **Cost.** `tools/bench/crowd_bench.cpp` prints microseconds a unit for the store and for the whole system at 2,000 and 5,000 units; on the shared 4-core build box of this card about 1.2 and 1.7 (not a gate, and measured on a loaded machine).
 
-**Not in it.** Formations, avoidance of anything that is not a unit or a blocked cell, priorities between units, a per-unit opt-out, a script ABI block.
+**Not in it.** Avoidance of anything that is not a unit or a blocked cell, priorities between units, a per-unit opt-out, a script ABI block. Formations are 12h.
 
 ### 12f. Telling units what to do: commands, orders and the command log (HS10)
 
@@ -6841,7 +6841,7 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 
 **Lockstep.** The commands are a game's payload bytes (`core/net/LockstepSession.hpp`): each player's commands for a tick encoded into that tick's payload (at most 255 bytes, so a large selection is more than one command, and the rest of a full outbox waits for the next tick), and the compose function decodes every player's with `DecodeFrom(slot, ...)` into a `CommandBuffer` at that tick. The layer takes them out in the tick it runs. `tests/test_orders.cpp` is a match of this kind over a lossy loopback network, hash for hash equal to one host handed both players' commands.
 
-**Not in it.** `follow` and orders that attack a target (the command's `target` field is kept for them), formations, build and production orders, selection, a script ABI block.
+**Not in it.** `follow` and orders that attack a target (the command's `target` field is kept for them), a built-in formation order (a game's own type, 12h), build and production orders, selection, a script ABI block.
 
 ### 12g. A match in turns of commands: the lockstep session layer (HS16)
 
@@ -6856,6 +6856,24 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 **Before the start** `SessionTerms::Hash` (scene path and content, engine version, settings, turn length, delay, check interval, drop policy) is the handshake's `worldHash`: a joiner who differs is turned away.
 
 **Not in it.** A lobby, joining a running match (an observer is a lone host replaying the command log from tick 0, as fast as `SimulationHost::RunFrames` allows), snapshot join, host migration, NAT traversal, relays, dedicated servers, rollback and authentication.
+
+### 12h. Formations (HS7)
+
+`core/Formations.hpp`. A `FormationStore` the game owns holds groups of units that keep places in a shape. It adds no component, owns no unit and nothing in the engine calls it: a game calls `Update(registry, world, dt)` from its layer's `OnFixedUpdate` **before** `NavAgentSystem::Update` with the same `NavAgentWorld`, and then the flow-field cache's `Step` if it has one. A member is a stable id and is in one group at most.
+
+**Shapes.** `Line`, `Column`, `Wedge` (rank r holds r + 1: a filled triangle), `Box` (the smallest square that holds them, or `columns` across), `Circle` (slot 0 at the front, clockwise seen from above) and `Custom` (the game's offsets, in slot order, front first). The engine's shapes are centred on their slots' mean, so the leader is the middle of the group. A slot is (right of, ahead of) the leader and turns with the leader's heading; `FormationSlots` and `FormationSlotPosition` are pure functions.
+
+**The leader** is a point, not a unit. It is put at the members' middle, facing as the lowest-id member faces, and with a goal goes at `speedFraction` (0.85) of the slowest member's top speed (a member that cannot move is not counted), braking onto the goal at the lowest positive acceleration among them. It goes straight where the largest member's size class can walk to the goal; else down the flow field of the goal cell for that class (`world.flows`); else along a path over the grid (`NavSystem::FindRoute`, class 0, searched once). A goal in a wall becomes the nearest open cell (the spiral of `NavNearestFree`), a goal nothing reaches makes the group `Stuck`. A new `Move` turns the heading to the way at once; after that it turns at `turnRate` (2.5 rad/s).
+
+**The members.** Slots are given out when a group is made or changes, and again only when the heading has turned more than `reassignAngle` (45 degrees) since they were. A group of up to `smallGroup` (24): each slot, in order, takes the nearest unit not yet taken. A larger one: units and slots in the order of their projections on the group's axes and paired a rank at a time (a circle: by angle), so that paths do not cross. Every tick each member is sent to its slot: straight (`Retarget`) where the walk is open, else along a path that is searched again only when the slot has moved `repathCells` (2) cells from its end. A moving member is aimed a little ahead of its slot so that it passes it at the leader's speed; a slot in a wall or off the grid is moved to the nearest open cell. A member that comes to rest away from its slot (past one that stopped at once) is sent back.
+
+**Status.** `Holding` (no goal: they form up where they are), `Moving`, `Arrived` (the leader is there and every member has arrived or given up), `Stuck`, `Broken`. `Stop` holds where the leader is; `Break` stops steering the members, who are the game's until `Reform` (the leader is put back in their middle) or a new `Move`: that is break-on-contact, and the game decides what contact is. A member that somebody else orders or stops (`MoveTo`, `Stop`, an order queue) leaves the group, and so does one that is gone, switched off or without an agent; an empty group is forgotten. The formation does not fight the game.
+
+**A command.** There is no built-in command type (12f): a game registers its own, collects the units its handler is given, clears their order queues (`OrderSystem::Clear`), forms them and moves them after `OrderSystem::Update`.
+
+**State.** `Publish(registry, name, &store)` and `FormationStore::RegisterContributor(name)` put the groups in the state hash and in runtime checkpoints (`Encode`/`Decode`, version 1, strictly read). A gameplay save and a scene do not carry them, `FormationSettings` are not state, and a game that replaces its scene calls `Clear`. A restored run resumes bit for bit with straight and path movement; where the leader goes down a flow field the game rebuilds the fields before the first tick (12d). A tick is about n log n in a group's members, plus its path searches; only a small group's slot assignment is quadratic. A group has at most 1024 members.
+
+**Not in it.** A final facing, a leash that slows the leader for stragglers, per-role slots, formations of formations, combat, a built-in order, a script ABI block.
 
 ## Logging and assertions
 

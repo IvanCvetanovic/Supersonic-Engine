@@ -419,14 +419,22 @@ void follow(entt::registry& registry, Formation& formation, const std::vector<en
             if (walls == nullptr || (cellOf(world.bounds, *walls, ahead, cell) && !walls->Blocked(cell.x, cell.y))) out.target = ahead;
         }
     }
+    // The places more than one member is aimed at (a wall pushes several slots into one cell), to the bit, as NavAgentSystem tells them apart.
+    std::vector<std::pair<uint32_t, uint32_t>> places;
+    places.reserve(aims.size());
+    const auto placeOf = [](const glm::vec2& at) { return std::make_pair(std::bit_cast<uint32_t>(at.x), std::bit_cast<uint32_t>(at.y)); };
+    for (const Aim& aim : aims) {
+        if (aim.open) places.push_back(placeOf(aim.target));
+    }
+    std::sort(places.begin(), places.end());
     bool sent = false;
     bool settled = true;
     for (size_t i = 0; i < formation.members.size(); ++i) {
         if (!aims[i].open) continue;
         const entt::entity entity = entities[i];
         const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
-        bool shared = false;
-        for (size_t j = 0; j < aims.size() && !shared; ++j) shared = j != i && aims[j].open && aims[j].target == aims[i].target;
+        const auto range = std::equal_range(places.begin(), places.end(), placeOf(aims[i].target));
+        const bool shared = range.second - range.first > 1;
         const NavAgentComponent::Status status = agent.state.status;
         if (command(registry, entity, formation.members[i], world, aims[i].slot, aims[i].target, shared, wallsFor(world, agent.sizeClass), settings,
                     formation.leaderThere)) {

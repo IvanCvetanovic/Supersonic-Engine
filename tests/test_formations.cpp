@@ -672,6 +672,38 @@ void testABlockedSlotMovesToTheNearestOpenCell() {
     CHECK_MSG(moved == 1, std::to_string(moved) + " targets at (" + std::to_string(center.x) + ", " + std::to_string(center.z) + ")");
 }
 
+// Two slots that a wall pushes into one cell: their members share the place and crowd round it, so the one further off than its arrive radius is not
+// sent in again, and the group says it has arrived.
+void testMembersSharingAPlaceSettle() {
+    Ground ground(20, 20, false);
+    for (uint32_t x = 11; x < 20; ++x) {
+        for (uint32_t y = 0; y < 20; ++y) ground.wall(x, y);
+    }
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 5; ++i) units.push_back(makeUnit(registry, 8.5f + 0.5f * static_cast<float>(i), 9.5f));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 1.5f));
+    for (int i = 0; i < 300; ++i) step(registry, store, ground.world);
+
+    entt::entity second = entt::null;
+    for (const entt::entity a : units) {
+        for (const entt::entity b : units) {
+            if (a != b && registry.get<NavAgentComponent>(a).state.target == registry.get<NavAgentComponent>(b).state.target) second = b;
+        }
+    }
+    CHECK_MSG(second != entt::null, "no two members share a place, so the case is not the one meant");
+    if (second == entt::null) return;
+    // Left where a crowd would leave it: within the disc of the two, past its own arrive radius.
+    const glm::vec3 place = registry.get<NavAgentComponent>(second).state.target;
+    registry.get<TransformComponent>(second).position = place + glm::vec3(0.0f, 0.0f, -0.6f);
+    CHECK(registry.get<NavAgentComponent>(second).state.status == NavAgentComponent::Status::Arrived);
+    CHECK(store.Move(group, {store.Find(group)->leader.x, 0.0f, store.Find(group)->leader.y}));
+    for (int i = 0; i < 30; ++i) step(registry, store, ground.world);
+    CHECK(store.Find(group)->status == FormationStatus::Arrived);
+    CHECK(glm::length(planeOf(registry, second) - glm::vec2(place.x, place.z)) > 0.5f);
+}
+
 // A goal that no way leads to: the group is stuck and stays where it is.
 void testAGoalNothingReachesIsStuck() {
     for (const bool flows : {true, false}) {
@@ -1392,6 +1424,7 @@ static void runTests() {
     testTheHeadingTurns();
     testAGroupGoesThroughAGap();
     testABlockedSlotMovesToTheNearestOpenCell();
+    testMembersSharingAPlaceSettle();
     testAGoalNothingReachesIsStuck();
     testRetargetKeepsTheStuckWindow();
     testWalkableIsTheUnitsWalk();
