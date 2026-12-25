@@ -172,7 +172,7 @@ cards landing on the joined engine, newest group first.
 ### The editor edits splines: the Path tool (HU8)    the commits that carry this entry, 25 December 2026
 
 **Level:** Compile (the editor only). `ViewportTool` gains `Path`, and `ViewportToolRules::AfterKeys` takes a sixth argument for its key, defaulted to false.
-**Changed:** the editor has a third viewport tool (`P`, a toolbar button, a menu item): the points, Bezier controls and Hermite tangents of the selected entity's spline are drawn and dragged on the plane that faces the camera, snapped with the translate step, one undo step per drag, outline only in Play. The inspector has Spline and Path Follower sections and Add Component entries; removing a Path Follower zeroes a kinematic body's velocity as removing a Moving Platform does.
+**Changed:** the editor has a third viewport tool (`P`, a toolbar button, a menu item): the points, Bezier controls and Hermite tangents of the selected entity's spline are drawn and dragged on the plane that faces the camera, snapped with the translate step, one undo step per drag, outline only in Play. On a closed Bezier chain, removing an anchor merges its two segments and keeps three points a segment, and adding a point splits the closing segment so the curve stays as it was. The inspector has Spline and Path Follower sections and Add Component entries; removing a Path Follower zeroes a kinematic body's velocity as removing a Moving Platform does.
 **Affects:** a game or tool that switches over every `ViewportTool` value, or that uses the `P` key in the editor viewport.
 **To do:** nothing for a game that does not extend the editor.
 **Fallout:** none. A packaged game and Play draw no handles.

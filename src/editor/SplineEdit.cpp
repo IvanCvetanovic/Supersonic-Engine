@@ -27,6 +27,11 @@ bool planeHit(const glm::vec3& origin, const glm::vec3& normal, const Ray& ray, 
     return finite3(out);
 }
 
+// How many points of a CLOSED Bezier chain its segments use (three each; the last segment ends on the first point), 0 for any other chain.
+size_t ringOf(const SplineComponent& spline) {
+    return spline.type == SplineType::Bezier && spline.closed ? spline.points.size() / 3 * 3 : 0;
+}
+
 // The unit direction of the last stretch of a list of points, +X when there is none.
 glm::vec3 lastDirection(const glm::vec3& from, const glm::vec3& to) {
     const glm::vec3 d = to - from;
@@ -58,9 +63,10 @@ std::vector<Handle> HandlesFor(const entt::registry& registry, entt::entity enti
             handle.anchor = handle.position;
             if (spline->type == SplineType::Bezier && (i % 3) != 0) {
                 handle.role = Handle::Role::Control;
-                // The first control of a segment belongs to the anchor before it, the second to the one after; a list that stops short of
-                // that one shows the control on the anchor before.
-                const size_t anchor = (i % 3) == 1 ? i - 1 : (i + 1 < points.size() ? i + 1 : i - 2);
+                // The first control of a segment belongs to the anchor before it, the second to the one after (the first point, after the last of a closed chain); a list that
+                // stops short of that one shows the control on the anchor before.
+                const size_t ring = ringOf(*spline);
+                const size_t anchor = (i % 3) == 1 ? i - 1 : (ring != 0 && i == ring - 1 ? 0 : (i + 1 < points.size() ? i + 1 : i - 2));
                 handle.anchor = placed(points[anchor]);
             }
         }
@@ -113,8 +119,8 @@ DragState BeginDrag(const entt::registry& registry, entt::entity entity, const H
         // The one before: the control of the segment that ends here, or the last point of a closed chain for the first anchor.
         if (handle.index > 0) {
             carry(handle.index - 1);
-        } else if (spline->closed && count >= 3 && count % 3 == 0) {
-            carry(count - 1);
+        } else if (const size_t ring = ringOf(*spline); ring != 0) {
+            carry(ring - 1);
         }
         if (handle.index + 1 < count) carry(handle.index + 1);
     }
@@ -180,6 +186,22 @@ bool AddPoint(SplineComponent& spline) {
         points.push_back(glm::vec3(0.0f));
         return true;
     }
+    if (spline.type == SplineType::Bezier && spline.closed) {
+        const size_t ring = ringOf(spline);
+        if (ring == 0) {
+            // Not a segment yet: the point is made a loop on itself, keeping what there is.
+            while (points.size() < 3) points.push_back(points.back() + (points.size() == 1 ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f)));
+            return true;
+        }
+        // One more anchor in the middle of the closing segment (de Casteljau at a half), so that the curve is the same curve.
+        const glm::vec3 p0 = points[ring - 3], p1 = points[ring - 2], p2 = points[ring - 1], p3 = points[0];
+        const glm::vec3 q0 = (p0 + p1) * 0.5f, q1 = (p1 + p2) * 0.5f, q2 = (p2 + p3) * 0.5f;
+        const glm::vec3 r0 = (q0 + q1) * 0.5f, r1 = (q1 + q2) * 0.5f;
+        points[ring - 2] = q0;
+        points[ring - 1] = r0;
+        points.insert(points.begin() + static_cast<std::ptrdiff_t>(ring), {(r0 + r1) * 0.5f, r1, q2});
+        return true;
+    }
     const glm::vec3 last = points.back();
     const glm::vec3 direction = points.size() >= 2 ? lastDirection(points[points.size() - 2], last) : glm::vec3(1.0f, 0.0f, 0.0f);
     if (spline.type == SplineType::Bezier) {
@@ -207,6 +229,21 @@ bool RemovePoint(SplineComponent& spline, size_t index) {
         return erase(index - index % 2, index - index % 2 + 2);
     case SplineType::Bezier: {
         if (points.size() <= 1) return false;
+        if (const size_t ring = ringOf(spline); ring != 0) {
+            if (index >= ring) return erase(index, index + 1);   // beyond the last segment
+            if (ring == 3) {
+                points.resize(1);
+                return true;
+            }
+            // An anchor takes the control on each side of it, so its two segments are one. Before the FIRST anchor is the last point of the ring, and what is left of the first segment's
+            // second control goes to the end so that the list starts with an anchor.
+            const size_t anchor = ((index + 1) / 3 * 3) % ring;
+            if (anchor != 0) return erase(anchor - 1, anchor + 2);
+            erase(ring - 1, ring);
+            erase(0, 2);
+            std::rotate(points.begin(), points.begin() + 1, points.begin() + static_cast<std::ptrdiff_t>(ring - 3));
+            return true;
+        }
         if (points.size() < 4) {
             points.resize(1);
             return true;

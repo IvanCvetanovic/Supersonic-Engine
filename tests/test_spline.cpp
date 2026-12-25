@@ -1489,6 +1489,82 @@ void testTheToolKeys() {
     CHECK(!ViewportToolRules::ClickPicks(false, true, true, ViewportTool::Path, false));
 }
 
+// A CLOSED Bezier chain has three points a segment and no last anchor: the first point ends the last segment.
+void testEditingAClosedBezier() {
+    const auto numbered = [](int count) {
+        SplineComponent spline;
+        spline.type = SplineType::Bezier;
+        spline.closed = true;
+        for (int i = 0; i < count; ++i) spline.points.push_back({static_cast<float>(i), 0.0f, 0.0f});
+        return spline;
+    };
+    const auto is = [](const SplineComponent& spline, const std::vector<int>& xs) {
+        if (spline.points.size() != xs.size()) return false;
+        for (size_t i = 0; i < xs.size(); ++i) {
+            if (spline.points[i].x != static_cast<float>(xs[i])) return false;
+        }
+        return true;
+    };
+    // An anchor in the middle takes the control on each side of it.
+    SplineComponent spline = numbered(9);
+    CHECK(SplineEdit::RemovePoint(spline, 6));
+    CHECK(is(spline, {0, 1, 2, 3, 4, 8}));
+    // The last point is the second control before the FIRST anchor, and the list starts with an anchor afterwards.
+    spline = numbered(9);
+    CHECK(SplineEdit::RemovePoint(spline, 8));
+    CHECK(is(spline, {3, 4, 5, 6, 7, 2}));
+    spline = numbered(9);
+    CHECK(SplineEdit::RemovePoint(spline, 0));
+    CHECK(is(spline, {3, 4, 5, 6, 7, 2}));
+    spline = numbered(6);
+    CHECK(SplineEdit::RemovePoint(spline, 5));
+    CHECK(is(spline, {3, 4, 2}));
+    CHECK(SplineEdit::RemovePoint(spline, 1) && spline.points.size() == 1u);
+    CHECK(!SplineEdit::RemovePoint(spline, 0));
+    // A list that stops short of a segment keeps what is beyond it.
+    spline = numbered(7);
+    CHECK(SplineEdit::RemovePoint(spline, 3));
+    CHECK(is(spline, {0, 1, 5, 6}));
+    spline = numbered(7);
+    CHECK(SplineEdit::RemovePoint(spline, 6));
+    CHECK(is(spline, {0, 1, 2, 3, 4, 5}));
+
+    // Adding splits the closing segment, so the curve is the same curve with one more anchor.
+    SplineComponent ring;
+    ring.type = SplineType::Bezier;
+    ring.closed = true;
+    ring.points = {{0, 0, 0}, {2, 0, 3}, {6, 0, 3}, {8, 0, 0}, {6, 0, -3}, {2, 0, -3}};
+    const SplinePath before = SplinePath::Build(SplineType::Bezier, true, ring.points);
+    CHECK(SplineEdit::AddPoint(ring));
+    CHECK(ring.points.size() == 9u);
+    const SplinePath after = SplinePath::Build(SplineType::Bezier, true, ring.points);
+    CHECK(after.Segments() == 3u);
+    CHECK_MSG(std::fabs(after.Length() - before.Length()) < 0.01f * before.Length(), std::to_string(after.Length()) + " " + std::to_string(before.Length()));
+    CHECK(sameBits(ring.points[0], {0, 0, 0}) && sameBits(ring.points[3], {8, 0, 0}));
+    float worst = 0.0f;
+    for (int i = 0; i < 40; ++i) {
+        const glm::vec3 p = after.SampleByDistance(after.Length() * static_cast<float>(i) / 40.0f);
+        worst = std::max(worst, glm::length(p - before.SampleByDistance(before.ClosestPoint(p).distance)));
+    }
+    CHECK_MSG(worst < 0.02f, std::to_string(worst));
+    // A closed chain begun from nothing grows to a loop and stays whole.
+    SplineComponent fresh = numbered(0);
+    for (int i = 0; i < 4; ++i) CHECK(SplineEdit::AddPoint(fresh));
+    CHECK(fresh.points.size() % 3 == 0 || fresh.points.size() == 1u);
+    CHECK(SplinePath::Build(SplineType::Bezier, true, fresh.points).Segments() == fresh.points.size() / 3);
+
+    // The handle of the last control hangs from the first anchor.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity entity = makeEntity(registry, "Closed");
+    registry.emplace<SplineComponent>(entity, numbered(9));
+    const auto handles = SplineEdit::HandlesFor(registry, entity);
+    CHECK(handles.size() == 9u);
+    if (handles.size() != 9u) return;
+    CHECK(sameBits(handles[8].anchor, {0, 0, 0}));
+    CHECK(sameBits(handles[7].anchor, {6, 0, 0}) && sameBits(handles[5].anchor, {6, 0, 0}));
+}
+
 void testAddingAndRemovingPoints() {
     SplineComponent line;
     line.type = SplineType::Polyline;
@@ -1576,6 +1652,7 @@ static void runTests() {
     testTheEditorFindsAndDragsPoints();
     testBezierAndHermiteHandles();
     testAddingAndRemovingPoints();
+    testEditingAClosedBezier();
     testAnAnchorCarriesItsControls();
     testTheToolKeys();
     testTheGizmoDrawsAndDrags();
