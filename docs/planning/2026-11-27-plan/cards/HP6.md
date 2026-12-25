@@ -79,8 +79,17 @@ Commits on `cloud/bk-anim2`: `06cb3ea` (this card), `6adbf8d` (the baked clip), 
 - `tests/smoke/rootmotion_ik.scene` was added for the laptops (not in the design): a bar moved by its root that looks at a cube, beside a plain bar. Its look on the cloud's software device was checked by eye once, which is no substitute for BK.HP6.03.
 
 **Tests and controls**
-- `test_rootmotion`: 451 checks, floor 440. Five mutants of the system (the body never moved, no pivot, the pose never stripped, no mirror sign, no cross-fade weight) were each caught.
-- `test_ik`: 1078 checks, floor 1050. Ten mutants of the solvers were run: nine caught (the end joint not restored, the conjugation backwards, the pole ignored, the other side, the weight ignored, the clamp in the wrong unit, a tip that is not below the joint, the angle by the arc sine, no floor on the reach); taking out the upper clamp of the reach changes nothing, because past the reach only the direction is read. Eight mutants of the component pass were each caught: a ray from inside counting, the character's own body as ground, any slope as ground, the hips not lowered, no warning for a wrong hips name (caught by a check added for it), no cap on the chains, no foot weight, a switched-off target followed.
+- `test_rootmotion`: 451 checks, floor 440, when built (1341, floor 1300, after the review pass). Five mutants of the system (the body never moved, no pivot, the pose never stripped, no mirror sign, no cross-fade weight) were each caught.
+- `test_ik`: 1078 checks, floor 1050, when built (1146, floor 1130, after the review pass). Ten mutants of the solvers were run: nine caught (the end joint not restored, the conjugation backwards, the pole ignored, the other side, the weight ignored, the clamp in the wrong unit, a tip that is not below the joint, the angle by the arc sine, no floor on the reach); taking out the upper clamp of the reach changes nothing, because past the reach only the direction is read. Eight mutants of the component pass were each caught: a ray from inside counting, the character's own body as ground, any slope as ground, the hips not lowered, no warning for a wrong hips name (caught by a check added for it), no cap on the chains, no foot weight, a switched-off target followed.
 - The determinism oracle holds: ninety ticks of a walking character hash the same with foot IK and a chain on it as without, the drawn palettes differ, and a walk at another speed changes the hash.
 
 **Not built**: as listed above. Also not tested: clicking the three Add Component entries (the sections they add are drawn headlessly), MSVC, and anything on a real GPU.
+
+**Review pass** (`935d491` to `49af1d8`; each defect had a failing test first). What changes from the text above:
+- A kinematic body that root motion stops moving (the clip ends, pauses, switches, `apply` off, switched off) has the velocity it was given taken back, unless a game has written its own since. The given velocity is hashed while it is not zero and is carried by a Runtime checkpoint.
+- A character whose animator root motion does not read (graph-driven, frame-clocked, no rig, a missing joint) is left to the game: no gravity from this system either.
+- A parented kinematic body is moved through its parent's matrix as the tick has it, not the last transform pass's.
+- The turn goes about the world's up however the body's Euler angles are written, and a root tipped more than 60 degrees holds its heading (a roll or somersault is no turn).
+- A rig or model scaled flat on an axis writes no NaN.
+- A chain reaches for what rides a bone socket where the picture has it.
+- Foot IK bends a knee a hair past straight forwards, and `Foot IK` has a `Pole` (zero is the old choice of side, saved only when set).

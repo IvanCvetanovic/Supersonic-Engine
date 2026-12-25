@@ -1711,4 +1711,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("animgraph", 430)
+TEST_MAIN("animgraph", 455)

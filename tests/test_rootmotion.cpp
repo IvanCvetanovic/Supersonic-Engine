@@ -1240,4 +1240,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("rootmotion", 440)
+TEST_MAIN("rootmotion", 1300)
