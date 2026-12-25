@@ -16,8 +16,9 @@
 // arithmetic, and it says by how much and where.
 //
 // Two tiers (tests/GpuHarness.hpp, tests/FrameHarness.hpp): the depth check drives ONE
-// pass of its own on the device and reads the image back; the others render a registry
-// through the real renderer and read the composited picture.
+// pass of its own on the device and reads the image back, and the post chain cases drive
+// BloomPass on an image of their own, held to its CPU twin (renderer/CompositeMath.hpp);
+// the others render a registry through the real renderer and read the composited picture.
 //
 // Every oracle check has a way to fail built into it. A comparison that passes on a
 // picture that is simply blank proves nothing, so each states what its oracle expects
@@ -56,6 +57,7 @@
 #include "core/ScreenOverlay.hpp"
 #include "core/LightSelection.hpp"
 #include "core/SurfaceClock.hpp"
+#include "renderer/CompositeMath.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -1687,6 +1689,215 @@ void testAnHdrValueAboveWhiteReachesTheSceneTarget(DeviceFixture& f, vk::SampleC
                   label + ": an emissive surface of strength 3.0 reads " + std::to_string(lit.At(32, 32, 0)) + "," +
                       std::to_string(lit.At(32, 32, 1)) + "," + std::to_string(lit.At(32, 32, 2)) +
                       " in the scene target");
+    }
+}
+
+// ---- BloomPass on a known picture -------------------------------------------------
+//
+// The post chain driven on its own: an RGBA16F image the test writes, BloomPass over it through a clamped linear sampler at one texel a pixel (so the sample
+// is the texel), and the picture it writes read back and held to the CPU twin of the three shaders (renderer/CompositeMath.hpp). No scene and no renderer are
+// involved, so a later change to the chain is compared with the same arithmetic. A comparison with a UNORM byte is within one level, because a driver may
+// round either way (bloom_composite.frag records one that did), except where the value has no fraction to round.
+
+// The smallest half float that is not below `value` (finite, not negative). HalfToFloat rises with the bit pattern over the positive ones, so a search finds it.
+uint16_t halfAtOrAbove(float value) {
+    uint16_t low = 0, high = 0x7BFF;   // 65504, the largest finite half
+    while (low < high) {
+        const uint16_t mid = static_cast<uint16_t>((low + high) / 2);
+        if (HalfToFloat(mid) < value) low = static_cast<uint16_t>(mid + 1);
+        else high = mid;
+    }
+    return low;
+}
+
+uint16_t halfNearest(float value) {
+    const uint16_t above = halfAtOrAbove(value);
+    if (above == 0) return above;
+    const uint16_t below = static_cast<uint16_t>(above - 1);
+    return HalfToFloat(above) - value <= value - HalfToFloat(below) ? above : below;
+}
+
+// What the image holds: the halves, four a pixel, row 0 on top. The twin is fed these, not the ramp the halves were made from.
+struct KnownPicture {
+    uint32_t width;
+    uint32_t height;
+    std::vector<uint16_t> halves;
+
+    KnownPicture(uint32_t w, uint32_t h) : width(w), height(h), halves(static_cast<size_t>(w) * h * 4, 0) {}
+
+    void Set(uint32_t x, uint32_t y, uint16_t r, uint16_t g, uint16_t b) {
+        const size_t at = (static_cast<size_t>(y) * width + x) * 4;
+        halves[at] = r;
+        halves[at + 1] = g;
+        halves[at + 2] = b;
+        halves[at + 3] = halfAtOrAbove(1.0f);
+    }
+
+    glm::vec3 At(uint32_t x, uint32_t y) const {
+        const size_t at = (static_cast<size_t>(y) * width + x) * 4;
+        return glm::vec3(HalfToFloat(halves[at]), HalfToFloat(halves[at + 1]), HalfToFloat(halves[at + 2]));
+    }
+};
+
+// The picture BloomPass writes over `scene` with `settings`: the scene image uploaded, the chain recorded once, the output image read back.
+Image8 postChainOf(DeviceFixture& f, const KnownPicture& scene, const BloomPass::Settings& settings) {
+    VulkanImage image(*f.device, scene.width, scene.height, vk::Format::eR16G16B16A16Sfloat,
+                      vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst, vk::ImageAspectFlagBits::eColor);
+    image.CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
+    const vk::DeviceSize bytes = scene.halves.size() * sizeof(uint16_t);
+    VulkanBuffer staging(f.device->GetAllocator(), bytes, vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_ONLY);
+    staging.UploadData(scene.halves.data(), bytes);
+    vk::BufferImageCopy region{};
+    region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    region.imageExtent = vk::Extent3D{scene.width, scene.height, 1};
+    VulkanImage::UploadLayeredImage(*f.device, f.pool, staging.GetBuffer(), image.GetImage(), 1, 1, {region});
+
+    BloomPass bloom(*f.device, scene.width, scene.height, image.GetImageView(), image.GetSampler());
+    bloom.SetSettings(settings);
+    OneShot(f, [&](vk::CommandBuffer cmd) { bloom.Record(cmd); });
+    return ToRgba8(ReadImage(f, bloom.GetOutputImage(), BloomPass::kOutputFormat, scene.width, scene.height,
+                             vk::ImageLayout::eShaderReadOnlyOptimal),
+                   scene.width, scene.height);
+}
+
+// What the twin writes over `scene`, with the same bloom under every pixel: Composite(scene, bloom, value), alpha 255.
+Image8 twinOfChain(const KnownPicture& scene, const glm::vec3& bloom, const BloomPass::Settings& settings) {
+    const glm::vec4 value = BloomPass::CompositeValue(settings);
+    Image8 out{scene.width, scene.height, 4, std::vector<uint8_t>(static_cast<size_t>(scene.width) * scene.height * 4, 255)};
+    for (uint32_t y = 0; y < scene.height; ++y) {
+        for (uint32_t x = 0; x < scene.width; ++x) {
+            const glm::vec3 color = CompositeMath::Composite(scene.At(x, y), bloom, value);
+            for (uint32_t c = 0; c < 3; ++c) out.data[(static_cast<size_t>(y) * scene.width + x) * 4 + c] = CompositeMath::ToUnorm8(color[static_cast<int>(c)]);
+        }
+    }
+    return out;
+}
+
+// Settings with no bloom to add, for the cases that hold the composite alone.
+BloomPass::Settings compositeOnly(RenderSettings::SceneEncoding encoding, float exposure = 1.0f) {
+    BloomPass::Settings settings{};
+    settings.intensity = 0.0f;
+    settings.encoding = encoding;
+    settings.exposure = exposure;
+    return settings;
+}
+
+void testTheCompositeAgreesWithItsCpuTwin(DeviceFixture& f) {
+    constexpr uint32_t kSide = 16;   // 256 pixels, one level each
+    KnownPicture radiance(kSide, kSide);   // what a linear scene holds: 0 to 2, 0 to 4 falling, 0 to a quarter (the steep end of the encode)
+    KnownPicture levels(kSide, kSide);     // the smallest half not below k/255, for every k in each channel
+    Image8 exact{kSide, kSide, 4, std::vector<uint8_t>(kSide * kSide * 4, 255)};
+    int truncates = 0;
+    for (uint32_t i = 0; i < kSide * kSide; ++i) {
+        const float t = static_cast<float>(i) / 255.0f;
+        radiance.Set(i % kSide, i / kSide, halfNearest(t * 2.0f), halfNearest((1.0f - t) * 4.0f), halfNearest(t * 0.25f));
+        const uint32_t k[3] = {i, 255u - i, (i * 7u) % 256u};
+        levels.Set(i % kSide, i / kSide, halfAtOrAbove(k[0] / 255.0f), halfAtOrAbove(k[1] / 255.0f), halfAtOrAbove(k[2] / 255.0f));
+        for (uint32_t c = 0; c < 3; ++c) {
+            exact.data[i * 4 + c] = static_cast<uint8_t>(k[c]);
+            // What makes the exact case exact: both ways of converting the float to a byte give k.
+            const float held = levels.At(i % kSide, i / kSide)[static_cast<int>(c)] * 255.0f;
+            if (static_cast<uint32_t>(std::lround(held)) != k[c] || static_cast<uint32_t>(std::floor(held)) != k[c]) ++truncates;
+        }
+    }
+    CHECK_EQ(truncates, 0);
+
+    const auto holds = [&](const char* name, const Image8& picture, const Image8& oracle, double tolerance) {
+        const ImageDiff diff = DiffImages(oracle, picture, tolerance);
+        CHECK_MSG(diff.Identical(), std::string(name) + ": " + diff.Describe());
+        std::printf("  post chain %s: largest difference from the twin %g\n", name, diff.maxDelta);
+    };
+
+    using Encoding = RenderSettings::SceneEncoding;
+    for (const Encoding encoding : {Encoding::LinearHdr, Encoding::LinearNoToneMap}) {
+        const bool tone = encoding == Encoding::LinearHdr;
+        const BloomPass::Settings settings = compositeOnly(encoding);
+        holds(tone ? "LinearHdr ramp" : "LinearNoToneMap ramp", postChainOf(f, radiance, settings), twinOfChain(radiance, glm::vec3(0.0f), settings), 1.0);
+        // The control: the same ramp composited with a tenth more exposure must NOT be the twin's at 1.0, by more than the tolerance it was held to.
+        const ImageDiff control = DiffImages(twinOfChain(radiance, glm::vec3(0.0f), settings),
+                                             postChainOf(f, radiance, compositeOnly(encoding, 1.1f)), 1.0);
+        CHECK_MSG(!control.Identical(), std::string("control: an exposure of 1.1 against the twin at 1.0 differs: ") + control.Describe());
+        std::printf("  post chain control (%s, exposure 1.1 against 1.0): largest difference %g\n", tone ? "LinearHdr" : "LinearNoToneMap",
+                    control.maxDelta);
+    }
+
+    BloomPass::Settings display = compositeOnly(Encoding::DisplayEncoded);
+    holds("DisplayEncoded levels, exact", postChainOf(f, levels, display), exact, 0.0);
+    display.exposure = 0.5f;
+    holds("DisplayEncoded levels at half exposure", postChainOf(f, levels, display), twinOfChain(levels, glm::vec3(0.0f), display), 1.0);
+    display.exposure = 1.0f;
+    display.quantize = RenderSettings::OutputQuantize::Rgb565;
+    holds("DisplayEncoded levels to 5/6/5, exact", postChainOf(f, levels, display), twinOfChain(levels, glm::vec3(0.0f), display), 0.0);
+}
+
+void testTheBloomChainAddsWhatTheTwinSays(DeviceFixture& f) {
+    // A uniform picture stays uniform through both blurs, so the whole chain has a closed form: what the bright pass keeps of it, times the sum of the
+    // blur's weights once for each direction.
+    KnownPicture flat(32, 32);
+    for (uint32_t y = 0; y < flat.height; ++y) {
+        for (uint32_t x = 0; x < flat.width; ++x) {
+            const uint16_t four = halfAtOrAbove(4.0f);
+            flat.Set(x, y, four, four, four);
+        }
+    }
+    BloomPass::Settings settings{};   // the engine's own threshold 1, knee 0.5, intensity 0.55, LinearHdr
+    const float sum = CompositeMath::BlurWeightSum();
+    const glm::vec3 bloom = CompositeMath::BrightPass(flat.At(0, 0), settings.threshold, settings.softKnee) * sum * sum;
+
+    const Image8 picture = postChainOf(f, flat, settings);
+    const ImageDiff diff = DiffImages(twinOfChain(flat, bloom, settings), picture, 2.0);
+    CHECK_MSG(diff.Identical(), "a flat 4.0 blooms as the closed form says: " + diff.Describe());
+    // And the bloom term is what the two tolerances leave room to see: without it the picture is about six levels darker, so a chain that did not run fails.
+    const ImageDiff without = DiffImages(twinOfChain(flat, glm::vec3(0.0f), settings), picture, 2.0);
+    CHECK_MSG(!without.Identical(), "control: the picture is not the one with no bloom: " + without.Describe());
+    std::printf("  post chain bloom: %s from the closed form; without the bloom term the twin is %g levels away\n",
+                describePixel(picture, 16, 16).c_str(), without.maxDelta);
+}
+
+// An edge through the middle of a pixel, drawn at four samples: the scene's resolve averages the radiance BEFORE the composite tone maps it, so a half covered
+// pixel of a white surface is the tone map of 0.5 (155), not the mean of two tone mapped samples (93).
+void testAHalfCoveredEdgeIsResolvedBeforeTheToneMap(DeviceFixture& f) {
+    if (!f.device->GetPhysicalDevice().getProperties().limits.standardSampleLocations) {
+        std::printf("test_gpupass: the resolve before the tone map NOT CHECKED here: this device has no standardSampleLocations, so where its four samples "
+                    "lie is not known\n");
+        return;
+    }
+    // World x = 0.03125 is the centre of pixel column 32, so the quad covers two of that column's four standard samples.
+    const auto draw = [&](FrameHarness& h) {
+        entt::registry& registry = h.Registry();
+        linearScene(registry);
+        registry.ctx().find<RenderSettings>()->bloomIntensity = 0.0f;   // the soft knee would let a 1.0 surface bloom into the column
+        addQuad(registry, glm::vec2(0.03125f - 1.0f, 0.0f), glm::vec2(2.0f, 2.0f), flatColor(glm::vec3(1.0f)));
+        h.Render(sceneCamera());
+    };
+    const glm::vec4 value = BloomPass::CompositeValue(compositeOnly(RenderSettings::SceneEncoding::LinearHdr));
+    const int expected = CompositeMath::ToUnorm8(CompositeMath::Composite(glm::vec3(0.5f), glm::vec3(0.0f), value).x);
+    CHECK_EQ(expected, 155);
+    const auto isExpected = [expected](int read) { return std::abs(read - expected) <= 1; };
+    constexpr uint32_t kColumn = 32, kRow = 32;
+    {
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e4);
+        CHECK_MSG(h.Offscreen().GetSampleCount() == vk::SampleCountFlagBits::e4,
+                  "the device offers four samples (lavapipe and every desktop GPU do)");
+        draw(h);
+        const float scene = h.SceneHdr().At(kColumn, kRow, 0);
+        const Image8 picture = h.Composited();
+        CHECK_MSG(std::fabs(scene - 0.5f) <= 0.01f, "two of four samples covered: the scene texel reads " + std::to_string(scene));
+        CHECK_MSG(isExpected(picture.At(kColumn, kRow, 0)), "and the picture is the tone map of that: " + describePixel(picture, kColumn, kRow));
+        CHECK_MSG(std::abs(static_cast<int>(picture.At(kColumn - 1, kRow, 0)) - 186) <= 1,
+                  "the column inside the edge is white's 186: " + describePixel(picture, kColumn - 1, kRow));
+        CHECK_MSG(picture.At(kColumn + 1, kRow, 0) <= 1, "and the one outside is the background: " + describePixel(picture, kColumn + 1, kRow));
+        std::printf("  resolve 4x: scene %g, picture %d\n", scene, static_cast<int>(picture.At(kColumn, kRow, 0)));
+    }
+    {
+        // The control: at one sample the edge pixel is covered or it is not, so the same expectation cannot hold.
+        FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
+        draw(h);
+        const Image8 picture = h.Composited();
+        const int read = picture.At(kColumn, kRow, 0);
+        CHECK_MSG(!isExpected(read) && (read <= 1 || std::abs(read - 186) <= 1),
+                  "control: at one sample the column is 186 or 0, never the half covered value: " + describePixel(picture, kColumn, kRow));
+        std::printf("  resolve 1x (control): picture %d\n", read);
     }
 }
 
@@ -3739,6 +3950,9 @@ int main() {
         guarded("ui image mips", [&] { testAHudImageWithMipsIsDrawnSmallThroughTheChain(f); });
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
+        guarded("composite against its twin", [&] { testTheCompositeAgreesWithItsCpuTwin(f); });
+        guarded("bloom against its twin", [&] { testTheBloomChainAddsWhatTheTwinSays(f); });
+        guarded("resolve before the tone map", [&] { testAHalfCoveredEdgeIsResolvedBeforeTheToneMap(f); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
@@ -3749,5 +3963,5 @@ int main() {
     });
 
     CheckValidationSilent();
-    return ::test::summary("test_gpupass", 262);
+    return ::test::summary("test_gpupass", 279);
 }
