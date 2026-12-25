@@ -25,6 +25,7 @@
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/InverseKinematics.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/HitboxSystem.hpp"
@@ -511,6 +512,8 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(Light2DShadowsComponent, "Light2DShadows", Carry::Presentation, "a game sets it every frame and nothing saves it"),
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
         SS_STORAGE(RootMotionComponent, "RootMotion", Carry::Scene, ""),
+        SS_STORAGE(IKComponent, "IK", Carry::Scene, ""),
+        SS_STORAGE(FootIKComponent, "FootIK", Carry::Scene, ""),
     };
     return rules;
 }

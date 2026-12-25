@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Inverse kinematics on the drawn pose: `IKComponent` and `FootIKComponent` (HP6)    the commit that carries this entry, 25 December 2026
+Level:      Additive (opt-in; the picture only)
+Changed:    Two components, `IK` and `FootIK` in a scene file (core/InverseKinematics.hpp). `IK` is up to 8 chains: a two-bone limb whose end reaches an entity or a world point (with an optional pole), or one joint that looks or aims at it, clamped. `FootIK` casts a ray down from each foot, lowers the hips by the lowest and solves each leg, so feet stand on steps and slopes (the character's own colliders and surfaces steeper than 60 degrees are passed over). They run in the frame path's pose evaluation, after the joint overrides; the tick's joint queries, a headless host and the state hash never see them. Sockets follow the drawn pose.
+Affects:    Nothing without the components.
+To do:      Nothing. To use them, add the components to an animated entity.
+Fallout:    none.
+Migrator:   none.
+Switch:     do not add the components.
+Verified:   `test_ik`, `test_skeletal`, `test_simanimation`, `test_animgraph`, `test_sceneload`, `test_checkpoint`, `test_assetwatcher`; no game suite run.
+
 ### A simulated animator can move its body by the clip's root: `RootMotionComponent` (HP6)    the commit that carries this entry, 25 December 2026
 Level:      Additive (opt-in; nothing changes without the component)
 Changed:    A new component, `RootMotion` in a scene file (core/RootMotion.hpp). On an entity with a simulated animator playing a clip, the tick takes what the clip's root joint (`Joint`, or the first joint with no parent) does on the ground (and in height with `Vertical`, and in heading unless `Turn` is false), moves the body by it (`Body`, else the hierarchy parent, else the entity) and draws the pose in place. A character controller body is moved by `CharacterController::Move` with built-in gravity (`UseGravity`), so walls, slopes and ledges hold; a kinematic body by `MoveKinematic`; a body with neither by its transform; a dynamic body is left alone with a warning. `Apply` false only answers the motion (`motion`, `turned`). The fall's speed is in the state hash, a Runtime checkpoint and a scene load keeps the pair together. A graph-driven animator and one on the frame clock are left alone (one warning).

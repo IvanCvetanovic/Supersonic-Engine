@@ -3,6 +3,7 @@
 #include "core/AnimationGraphSystem.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
+#include "core/InverseKinematics.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
@@ -565,6 +566,9 @@ void finishPose(entt::registry& registry, const AnimationLibrary& library, entt:
     if (const auto* turned = registry.try_get<JointOverrideComponent>(entity)) {
         applyOverrides(registry, entity, *turned, skeleton, skin.skeletonID, library.GenerationOf(skin.skeletonID), pose);
     }
+
+    // Inverse kinematics (HP6), over the clip and the overrides: a hand on a rail, feet on a step. The picture's alone.
+    if (registry.any_of<IKComponent, FootIKComponent>(entity)) InverseKinematics::Apply(registry, entity, skeleton, pose);
 
     AnimationSystem::PoseToLocals(pose, locals);
     AnimationSystem::ComposePose(skeleton, locals, skin.jointMatrices);

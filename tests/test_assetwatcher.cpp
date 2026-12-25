@@ -1331,6 +1331,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/HitboxSystem.hpp",      // HP7: hit zones bound to joint names, no path
         "src/core/AnimationGraphSystem.hpp",  // HP13: a graph's path
         "src/core/RootMotion.hpp",            // HP6: a joint name and an entity, no path
+        "src/core/InverseKinematics.hpp",     // HP6: joint names and entities, no path
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});

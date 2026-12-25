@@ -17,6 +17,7 @@
 #include "core/ComponentFields.hpp"
 #include "core/Skeleton.hpp"
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 #include <cstddef>
@@ -45,6 +46,7 @@ inline constexpr std::size_t kMaxIKChains = 8;
 
 struct IKComponent {
     std::vector<IKChain> chains;        // solved in order; at most kMaxIKChains are read
+    bool warned{false};                 // one line a mistake
 };
 
 // Feet on the ground the clip did not know about (core/InverseKinematics.cpp): a ray down from each foot, the hips dropped by the lowest
@@ -57,11 +59,20 @@ struct FootIKComponent {
     float maxDrop{0.3f};                // how far down
     std::uint32_t layerMask{0xFFFFFFFFu};
     float weight{1.0f};
+    bool warned{false};                 // one line a mistake
 };
 
 inline constexpr std::size_t kMaxIKFeet = 4;
 
 namespace InverseKinematics {
+
+// What the picture does with an entity's IKComponent and FootIKComponent: the feet first, then the chains in order, on its pose in the
+// model's space, from where the entity, its targets and the ground are when the frame is drawn. Nothing for an entity with neither.
+// The frame path calls it (AnimationSystem::EvaluatePoses); nothing on the tick does.
+void Apply(entt::registry& registry, entt::entity entity, const Skeleton& skeleton, std::vector<JointPose>& pose);
+
+// Moves `joint` by `offset` in the model's space.
+void MoveJoint(const Skeleton& skeleton, std::vector<JointPose>& pose, int joint, const glm::vec3& offset);
 
 // The model-space matrix of a joint of a pose.
 glm::mat4 ModelOf(const Skeleton& skeleton, const std::vector<JointPose>& pose, int joint);

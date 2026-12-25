@@ -18,6 +18,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
+#include "core/InverseKinematics.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -1177,6 +1178,52 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    if (const auto* ik = registry.try_get<IKComponent>(entity)) {
+        // Render-side inverse kinematics (HP6, core/InverseKinematics.hpp). Written only when present, one chain a line, and only what was
+        // changed from a chain's defaults. `Target` is a stable id and left out for a point.
+        const IKChain defaults;
+        out << indent << "\"IK\": [";
+        for (size_t i = 0; i < ik->chains.size() && i < kMaxIKChains; ++i) {
+            const IKChain& chain = ik->chains[i];
+            out << (i > 0 ? ",\n" : "\n") << indent << "  {\"Type\": " << static_cast<int>(chain.type) << ", \"Joint\": \""
+                << Json::Escape(chain.joint) << "\"";
+            if (!chain.tip.empty()) out << ", \"Tip\": \"" << Json::Escape(chain.tip) << "\"";
+            if (chain.target.id != EntityIds::kNone) out << ", \"Target\": " << chain.target.id;
+            if (chain.point != defaults.point) { out << ", \"Point\": "; writeVec3(out, chain.point, "IKChain.point"); }
+            if (chain.pole != defaults.pole) { out << ", \"Pole\": "; writeVec3(out, chain.pole, "IKChain.pole"); }
+            if (chain.axis != defaults.axis) { out << ", \"Axis\": "; writeVec3(out, chain.axis, "IKChain.axis"); }
+            if (chain.weight != defaults.weight) out << ", \"Weight\": " << jsonSafe(chain.weight, "IKChain.weight");
+            if (chain.maxAngleDegrees != defaults.maxAngleDegrees) {
+                out << ", \"MaxAngle\": " << jsonSafe(chain.maxAngleDegrees, "IKChain.maxAngleDegrees");
+            }
+            out << "}";
+        }
+        out << "],\n";
+    }
+
+    if (const auto* feet = registry.try_get<FootIKComponent>(entity)) {
+        const FootIKComponent defaults;
+        const char* separator = "";
+        const auto field = [&](const char* key) -> std::ostream& {
+            out << separator << "\"" << key << "\": ";
+            separator = ", ";
+            return out;
+        };
+        out << indent << "\"FootIK\": {";
+        if (!feet->hips.empty()) field("Hips") << "\"" << Json::Escape(feet->hips) << "\"";
+        if (!feet->feet.empty()) {
+            field("Feet") << "[";
+            for (size_t i = 0; i < feet->feet.size() && i < kMaxIKFeet; ++i) out << (i > 0 ? ", " : "") << "\"" << Json::Escape(feet->feet[i]) << "\"";
+            out << "]";
+        }
+        if (feet->ground != defaults.ground) field("Ground") << jsonSafe(feet->ground, "FootIKComponent.ground");
+        if (feet->maxStep != defaults.maxStep) field("MaxStep") << jsonSafe(feet->maxStep, "FootIKComponent.maxStep");
+        if (feet->maxDrop != defaults.maxDrop) field("MaxDrop") << jsonSafe(feet->maxDrop, "FootIKComponent.maxDrop");
+        if (feet->layerMask != defaults.layerMask) field("Layers") << feet->layerMask;
+        if (feet->weight != defaults.weight) field("Weight") << jsonSafe(feet->weight, "FootIKComponent.weight");
+        out << "},\n";
+    }
+
     if (const auto* motion = registry.try_get<RootMotionComponent>(entity)) {
         // An animated body moved by its clip's root (HP6, core/RootMotion.hpp). Written only when present, and only what was changed from the
         // defaults. `Body` is a stable id and left out for "the hierarchy parent, else this entity"; the vertical speed is running state.
@@ -2287,6 +2334,51 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             attach.offsetPosition = readVec3(b["Position"], glm::vec3(0.0f));
             attach.offsetRotation = readVec3(b["Rotation"], glm::vec3(0.0f));
             attach.offsetScale = readVec3(b["Scale"], glm::vec3(1.0f));
+        }
+    }
+
+    if (node.Has("IK")) {
+        // A value that is not an array is no component; a chain that is not an object is skipped, and no more than kMaxIKChains are read.
+        const auto& list = node["IK"];
+        if (!list.IsArray()) {
+            registry.remove<IKComponent>(entity);
+        } else {
+            auto& ik = registry.emplace_or_replace<IKComponent>(entity);
+            for (const auto& c : list.AsArray()) {
+                if (!c.IsObject() || ik.chains.size() >= kMaxIKChains) continue;
+                IKChain chain;
+                const std::uint32_t type = asU32(c["Type"].AsNumber(0.0));
+                chain.type = type <= static_cast<std::uint32_t>(IKType::Aim) ? static_cast<IKType>(type) : IKType::TwoBone;
+                chain.joint = c["Joint"].AsString();
+                chain.tip = c["Tip"].AsString();
+                chain.target.id = c["Target"].IsNumber() ? asId(c["Target"].AsNumber(0.0)) : EntityIds::kNone;
+                chain.point = readVec3(c["Point"], chain.point);
+                chain.pole = readVec3(c["Pole"], chain.pole);
+                chain.axis = readVec3(c["Axis"], chain.axis);
+                chain.weight = c["Weight"].AsFloat(chain.weight);
+                chain.maxAngleDegrees = c["MaxAngle"].AsFloat(chain.maxAngleDegrees);
+                ik.chains.push_back(std::move(chain));
+            }
+        }
+    }
+
+    if (node.Has("FootIK")) {
+        const auto& f = node["FootIK"];
+        if (!f.IsObject()) {
+            registry.remove<FootIKComponent>(entity);
+        } else {
+            auto& feet = registry.emplace_or_replace<FootIKComponent>(entity);
+            feet.hips = f["Hips"].AsString();
+            if (f["Feet"].IsArray()) {
+                for (const auto& name : f["Feet"].AsArray()) {
+                    if (feet.feet.size() < kMaxIKFeet) feet.feet.push_back(name.AsString());
+                }
+            }
+            feet.ground = f["Ground"].AsFloat(feet.ground);
+            feet.maxStep = f["MaxStep"].AsFloat(feet.maxStep);
+            feet.maxDrop = f["MaxDrop"].AsFloat(feet.maxDrop);
+            if (f["Layers"].IsNumber()) feet.layerMask = asU32(f["Layers"].AsNumber(0.0));
+            feet.weight = f["Weight"].AsFloat(feet.weight);
         }
     }
 

@@ -15,6 +15,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/InverseKinematics.hpp"
 #include "core/RootMotion.hpp"
 
 namespace Supersonic::SceneSwitch {
@@ -106,6 +107,9 @@ void ForEachReference(entt::registry& registry, entt::entity entity, const std::
     if (auto* attach = registry.try_get<BoneAttachComponent>(entity)) visit(attach->skinned);
     if (auto* projectile = registry.try_get<ProjectileComponent>(entity)) visit(projectile->owner);
     if (auto* motion = registry.try_get<RootMotionComponent>(entity)) visit(motion->body);
+    if (auto* ik = registry.try_get<IKComponent>(entity)) {
+        for (IKChain& chain : ik->chains) visit(chain.target);
+    }
 
     ReferenceVisitor visitor(visit);
     for (const ComponentFields::Described& described : ComponentFields::All()) {

@@ -1,10 +1,23 @@
-// HP6: inverse kinematics on a pose (core/InverseKinematics.hpp) - the two-bone limb against analytic targets, targets out of reach, the
-// pole, look-at and aim, under a scaled, turned and mirrored armature.
+// HP6: inverse kinematics (core/InverseKinematics.hpp) - the two-bone limb against analytic targets, targets out of reach, the pole, look-at
+// and aim, under a scaled, turned and mirrored armature; then the components on a drawn pose: chains at points and entities, feet on
+// steps and in pits, and a run whose state hash is the same with and without all of it.
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
+#include "core/CharacterController.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/InverseKinematics.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/RootMotion.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SceneSwitch.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/StateHash.hpp"
+#include "core/TransformSystem.hpp"
 #include "core/Skeleton.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -14,6 +27,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -366,6 +380,381 @@ void testModelOfIsThePoseWalkedUp() {
     }
 }
 
+// ---- the components on a drawn pose ----------------------------------------------------------------------------------------------------
+
+// The arm with a still clip (one channel holding the root where it is).
+Skeleton biped() {
+    Skeleton skeleton;
+    const auto joint = [&skeleton](const std::string& name, int parent, const glm::vec3& at) {
+        Joint j;
+        j.name = name;
+        j.parent = parent;
+        j.restTranslation = at;
+        skeleton.joints.push_back(j);
+    };
+    joint("hips", -1, glm::vec3(0.0f, 1.0f, 0.0f));
+    // Legs a little bent at the knee: 0.5 and 0.5, the foot 0.05 above the floor and 0.2 to the side.
+    joint("leftThigh", 0, glm::vec3(-0.2f, 0.0f, 0.0f));
+    joint("leftShin", 1, glm::vec3(0.0f, -0.475f, 0.156f));
+    joint("leftFoot", 2, glm::vec3(0.0f, -0.475f, -0.156f));
+    joint("rightThigh", 0, glm::vec3(0.2f, 0.0f, 0.0f));
+    joint("rightShin", 4, glm::vec3(0.0f, -0.475f, 0.156f));
+    joint("rightFoot", 5, glm::vec3(0.0f, -0.475f, -0.156f));
+    return skeleton;
+}
+
+AnimationClip still(const std::string& name, int joint, const glm::vec3& at) {
+    AnimationClip clip;
+    clip.name = name;
+    clip.duration = 1.0f;
+    AnimChannel channel;
+    channel.joint = joint;
+    channel.path = AnimPath::Translation;
+    channel.times = {0.0f, 1.0f};
+    channel.values = {glm::vec4(at, 0.0f), glm::vec4(at, 0.0f)};
+    clip.channels.push_back(channel);
+    return clip;
+}
+
+struct Scene {
+    entt::registry registry;
+    std::shared_ptr<AnimationLibrary> library{std::make_shared<AnimationLibrary>()};
+    Scene() {
+        library->Insert("arm", arm(), {still("Still", 0, glm::vec3(0.0f))});
+        library->Insert("biped", biped(), {still("Stand", 0, glm::vec3(0.0f, 1.0f, 0.0f))});
+        registry.ctx().insert_or_assign<AnimationLibrary*>(library.get());
+        EntityIds::Attach(registry);
+    }
+    entt::entity place(const glm::vec3& position, const glm::vec3& rotation = glm::vec3(0.0f), const glm::vec3& scale = glm::vec3(1.0f)) {
+        const entt::entity entity = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(entity);
+        transform.position = position;
+        transform.rotation = rotation;
+        transform.scale = scale;
+        return entity;
+    }
+    entt::entity actor(const std::string& rig, const std::string& clip, const glm::vec3& position,
+                       const glm::vec3& rotation = glm::vec3(0.0f), const glm::vec3& scale = glm::vec3(1.0f)) {
+        const entt::entity entity = place(position, rotation, scale);
+        registry.emplace<MeshComponent>(entity).filePath = rig;
+        registry.emplace<AnimatorComponent>(entity).clipName = clip;
+        registry.emplace<SkinnedMeshComponent>(entity).skeletonID = library->Acquire(rig);
+        return entity;
+    }
+    entt::entity box(const glm::vec3& centre, const glm::vec3& size, const glm::vec3& rotation = glm::vec3(0.0f)) {
+        const entt::entity entity = place(centre, rotation);
+        registry.emplace<BoxColliderComponent>(entity).size = size;
+        return entity;
+    }
+    void draw() { AnimationSystem::EvaluatePoses(registry, *library); }
+    // Where a joint of the drawn pose is in the world.
+    glm::vec3 joint(entt::entity entity, int index) {
+        const auto& skin = registry.get<SkinnedMeshComponent>(entity);
+        const Skeleton* skeleton = library->GetSkeleton(skin.skeletonID);
+        const glm::mat4 model = AnimationSystem::JointModelMatrix(*skeleton, skin.jointMatrices, static_cast<std::size_t>(index));
+        return glm::vec3(TransformSystem::CurrentWorldMatrix(registry, entity) * model[3]);
+    }
+};
+
+IKChain reach(const std::string& joint, const glm::vec3& point) {
+    IKChain chain;
+    chain.joint = joint;
+    chain.point = point;
+    return chain;
+}
+
+void testChainsReachPointsAndEntitiesOnTheDrawnPose() {
+    Scene scene;
+    const entt::entity a = scene.actor("arm", "Still", glm::vec3(3.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.1f, 0.0f), glm::vec3(0.5f));
+    scene.draw();
+    const glm::vec3 animated = scene.joint(a, kHand);
+    const glm::vec3 shoulder = scene.joint(a, kShoulder);
+    const glm::vec3 point = shoulder + glm::vec3(0.3f, -0.4f, 0.3f);
+    CHECK(glm::length(animated - point) > 0.2f);
+    scene.registry.emplace<IKComponent>(a).chains.push_back(reach("hand", point));
+    scene.draw();
+    CHECK_MSG(glm::length(scene.joint(a, kHand) - point) < 1.0e-4f, std::to_string(glm::length(scene.joint(a, kHand) - point)));
+
+    // An entity is followed where it is now; a gone one, a switched-off one and a joint the rig has none of leave the pose.
+    const entt::entity target = scene.place(point + glm::vec3(0.0f, 0.2f, 0.1f));
+    auto& chain = scene.registry.get<IKComponent>(a).chains.front();
+    chain.target.id = EntityIds::Assign(scene.registry, target);
+    scene.draw();
+    CHECK(glm::length(scene.joint(a, kHand) - (point + glm::vec3(0.0f, 0.2f, 0.1f))) < 1.0e-4f);
+    Activation::SetActive(scene.registry, target, false);
+    scene.draw();
+    CHECK(glm::length(scene.joint(a, kHand) - animated) < 1.0e-5f);
+    Activation::SetActive(scene.registry, target, true);
+    scene.registry.destroy(target);
+    scene.draw();
+    CHECK(glm::length(scene.joint(a, kHand) - animated) < 1.0e-5f);
+    chain.target.id = EntityIds::kNone;
+    chain.joint = "no such joint";
+    scene.draw();
+    CHECK(glm::length(scene.joint(a, kHand) - animated) < 1.0e-5f);
+    CHECK(scene.registry.get<IKComponent>(a).warned);
+
+    // A look-at and an aim, and only the first eight chains of the list.
+    chain = reach("elbow", shoulder + glm::vec3(2.0f, 0.0f, 0.0f));
+    chain.type = IKType::LookAt;
+    scene.draw();
+    const Skeleton& skeleton = *scene.library->GetSkeleton(scene.registry.get<SkinnedMeshComponent>(a).skeletonID);
+    const glm::mat4 world = TransformSystem::CurrentWorldMatrix(scene.registry, a);
+    const glm::mat4 elbow = world * AnimationSystem::JointModelMatrix(skeleton, scene.registry.get<SkinnedMeshComponent>(a).jointMatrices, kElbow);
+    CHECK(angleBetween(glm::mat3(elbow) * chain.axis, chain.point - glm::vec3(elbow[3])) < 5.0e-3f);
+    chain.type = IKType::Aim;
+    chain.tip = "finger";
+    scene.draw();
+    CHECK(angleBetween(scene.joint(a, kFinger) - scene.joint(a, kElbow), chain.point - scene.joint(a, kElbow)) < 5.0e-3f);
+
+    auto& list = scene.registry.get<IKComponent>(a).chains;
+    list.assign(kMaxIKChains, reach("no such joint", point));
+    list.push_back(reach("hand", point));
+    scene.draw();
+    CHECK(glm::length(scene.joint(a, kHand) - animated) < 1.0e-5f);
+    list.erase(list.begin());
+    scene.draw();
+    CHECK(glm::length(scene.joint(a, kHand) - point) < 1.0e-4f);
+}
+
+FootIKComponent bipedFeet() {
+    FootIKComponent feet;
+    feet.hips = "hips";
+    feet.feet = {"leftFoot", "rightFoot"};
+    feet.maxStep = 0.3f;
+    feet.maxDrop = 0.3f;
+    return feet;
+}
+
+// A character standing at the origin: a capsule body with the biped as a child at its feet. The ground under each foot is a box of its own.
+struct Stand {
+    Scene scene;
+    entt::entity body{entt::null};
+    entt::entity model{entt::null};
+    float leftTop{0.0f};
+    Stand(float left, float right, bool withFeet = true) : leftTop(left) {
+        body = scene.place(glm::vec3(0.0f, 0.9f, 0.0f));
+        scene.registry.emplace<RigidBodyComponent>(body).isKinematic = true;
+        auto& capsule = scene.registry.emplace<CapsuleColliderComponent>(body);
+        capsule.radius = 0.4f;
+        capsule.height = 1.8f;
+        scene.registry.emplace<CharacterControllerComponent>(body);
+        model = scene.actor("biped", "Stand", glm::vec3(0.0f, -0.9f, 0.0f));
+        scene.registry.emplace<HierarchyComponent>(model).parent = body;
+        scene.box(glm::vec3(-0.2f, left - 0.5f, 0.0f), glm::vec3(0.35f, 1.0f, 2.0f));
+        scene.box(glm::vec3(0.2f, right - 0.5f, 0.0f), glm::vec3(0.35f, 1.0f, 2.0f));
+        if (withFeet) scene.registry.emplace<FootIKComponent>(model) = bipedFeet();
+        scene.draw();
+    }
+    float footY(int joint) { return scene.joint(model, joint).y; }
+    float hipsY() { return scene.joint(model, 0).y; }
+};
+
+void testFeetStandOnStepsAndInPits() {
+    // The clip's feet are 0.05 above the model's floor, the hips at 1.
+    Stand flat(0.0f, 0.0f);
+    CHECK(std::fabs(flat.footY(3) - 0.05f) < 1.0e-4f && std::fabs(flat.footY(6) - 0.05f) < 1.0e-4f);
+    CHECK(std::fabs(flat.hipsY() - 1.0f) < 1.0e-5f);
+
+    Stand step(0.2f, 0.0f);
+    CHECK_MSG(std::fabs(step.footY(3) - 0.25f) < 1.0e-3f, std::to_string(step.footY(3)));
+    CHECK(std::fabs(step.footY(6) - 0.05f) < 1.0e-3f);
+    CHECK(std::fabs(step.hipsY() - 1.0f) < 1.0e-5f);
+    // The foot keeps the clip's orientation.
+    const auto& skin = step.scene.registry.get<SkinnedMeshComponent>(step.model);
+    const glm::mat4 foot = AnimationSystem::JointModelMatrix(biped(), skin.jointMatrices, 3);
+    CHECK(differ(glm::mat3(foot), glm::mat3(1.0f)) < 1.0e-4f);
+
+    Stand pit(0.0f, -0.2f);
+    CHECK_MSG(std::fabs(pit.hipsY() - 0.8f) < 1.0e-3f, std::to_string(pit.hipsY()));
+    CHECK_MSG(std::fabs(pit.footY(6) + 0.15f) < 1.0e-3f, std::to_string(pit.footY(6)));
+    CHECK_MSG(std::fabs(pit.footY(3) - 0.05f) < 1.0e-3f, std::to_string(pit.footY(3)));
+
+    // CONTROL: without it the feet stay where the clip put them.
+    Stand none(0.2f, -0.2f, false);
+    CHECK(std::fabs(none.footY(3) - 0.05f) < 1.0e-5f && std::fabs(none.footY(6) - 0.05f) < 1.0e-5f);
+
+    // Higher than a step is no step, and further than a drop is no ground.
+    Stand wall(0.5f, -0.6f);
+    CHECK_MSG(std::fabs(wall.footY(3) - 0.05f) < 1.0e-3f, std::to_string(wall.footY(3)));
+    CHECK_MSG(std::fabs(wall.footY(6) - 0.05f) < 1.0e-3f, std::to_string(wall.footY(6)));
+
+    // Half the weight goes half way.
+    Stand half(0.2f, 0.0f, false);
+    half.scene.registry.emplace<FootIKComponent>(half.model) = bipedFeet();
+    half.scene.registry.get<FootIKComponent>(half.model).weight = 0.5f;
+    half.scene.draw();
+    CHECK_MSG(std::fabs(half.footY(3) - 0.15f) < 1.0e-3f, std::to_string(half.footY(3)));
+}
+
+void testTheCharactersOwnColliderAndAWallAreNotGround() {
+    // A collider under a foot that belongs to the character (on a child of the model) is not ground.
+    Stand own(0.0f, 0.0f, false);
+    const entt::entity shield = own.scene.place(glm::vec3(-0.2f, 0.0f, 0.0f));
+    own.scene.registry.emplace<SphereColliderComponent>(shield).radius = 0.15f;
+    own.scene.registry.emplace<HierarchyComponent>(shield).parent = own.model;
+    own.scene.registry.emplace<FootIKComponent>(own.model) = bipedFeet();
+    own.scene.draw();
+    CHECK_MSG(std::fabs(own.footY(3) - 0.05f) < 1.0e-3f, std::to_string(own.footY(3)));
+    // CONTROL: the same sphere loose in the world is stepped onto.
+    own.scene.registry.remove<HierarchyComponent>(shield);
+    own.scene.registry.get<TransformComponent>(shield).position = glm::vec3(-0.2f, 0.0f, 0.0f);
+    own.scene.draw();
+    CHECK(own.footY(3) > 0.15f);
+
+    // A surface steeper than 60 degrees is passed over for what is under it.
+    Stand steep(0.0f, 0.0f, false);
+    steep.scene.box(glm::vec3(-0.2f, 0.1f, 0.0f), glm::vec3(0.3f, 0.02f, 0.3f), glm::vec3(glm::radians(75.0f), 0.0f, 0.0f));
+    steep.scene.registry.emplace<FootIKComponent>(steep.model) = bipedFeet();
+    steep.scene.draw();
+    CHECK_MSG(std::fabs(steep.footY(3) - 0.05f) < 1.0e-3f, std::to_string(steep.footY(3)));
+
+    // A slope: each foot on the height of the surface under it.
+    Scene slope;
+    const entt::entity on = slope.actor("biped", "Stand", glm::vec3(0.0f));
+    const float tilt = glm::radians(10.0f);   // about Z: higher towards +X
+    slope.box(glm::vec3(std::sin(tilt) * 0.5f, -std::cos(tilt) * 0.5f, 0.0f), glm::vec3(3.0f, 1.0f, 2.0f), glm::vec3(0.0f, 0.0f, tilt));
+    slope.registry.emplace<FootIKComponent>(on) = bipedFeet();
+    slope.draw();
+    const float rise = 0.2f * std::tan(tilt);
+    CHECK_MSG(std::fabs(slope.joint(on, 3).y - (0.05f - rise)) < 2.0e-3f, std::to_string(slope.joint(on, 3).y));
+    CHECK_MSG(std::fabs(slope.joint(on, 6).y - (0.05f + rise)) < 2.0e-3f, std::to_string(slope.joint(on, 6).y));
+}
+
+// The determinism oracle: the tick's state is the same whether the frame runs IK or not.
+std::uint64_t runWalk(bool withIk, float speed, std::vector<glm::mat4>* drawn) {
+    Scene scene;
+    scene.box(glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    scene.box(glm::vec3(0.0f, 0.05f, 1.0f), glm::vec3(2.0f, 0.1f, 0.5f));
+    const entt::entity body = scene.place(glm::vec3(0.0f, 0.92f, 0.0f));
+    scene.registry.emplace<RigidBodyComponent>(body).isKinematic = true;
+    auto& capsule = scene.registry.emplace<CapsuleColliderComponent>(body);
+    capsule.radius = 0.4f;
+    capsule.height = 1.8f;
+    scene.registry.emplace<CharacterControllerComponent>(body);
+    AnimationClip walk = still("Walk", 0, glm::vec3(0.0f, 1.0f, 0.0f));
+    walk.channels.front().values[1] = glm::vec4(0.0f, 1.0f, speed, 0.0f);
+    scene.library->Insert("walker", biped(), {walk});
+    const entt::entity model = scene.actor("walker", "Walk", glm::vec3(0.0f, -0.9f, 0.0f));
+    scene.registry.get<AnimatorComponent>(model).simulated = true;
+    scene.registry.emplace<HierarchyComponent>(model).parent = body;
+    scene.registry.emplace<RootMotionComponent>(model);
+    if (withIk) {
+        scene.registry.emplace<FootIKComponent>(model) = bipedFeet();
+        const entt::entity target = scene.place(glm::vec3(1.0f, 1.0f, 1.0f));
+        IKChain chain = reach("leftFoot", glm::vec3(0.0f));
+        chain.target.id = EntityIds::Assign(scene.registry, target);
+        scene.registry.emplace<IKComponent>(model).chains.push_back(chain);
+    } else {
+        EntityIds::Assign(scene.registry, scene.place(glm::vec3(1.0f, 1.0f, 1.0f)));
+    }
+    std::uint64_t last = 0;
+    for (int tick = 0; tick < 90; ++tick) {
+        SimAnimationSystem::Tick(scene.registry, 1.0f / 60.0f);
+        RootMotionSystem::Tick(scene.registry, 1.0f / 60.0f);
+        scene.draw();
+        const std::uint64_t hash = StateHash::Compute(scene.registry);
+        last = last * 1099511628211ull + hash;
+    }
+    if (drawn != nullptr) *drawn = scene.registry.get<SkinnedMeshComponent>(model).jointMatrices;
+    return last;
+}
+
+void testTheStateHashIsTheSameWithAndWithoutIK() {
+    std::vector<glm::mat4> with;
+    std::vector<glm::mat4> without;
+    CHECK_EQ(runWalk(true, 1.5f, &with), runWalk(false, 1.5f, &without));
+    // CONTROL: the picture is not the same, and a changed input does change the hash.
+    CHECK(with.size() == without.size() && !with.empty() && std::memcmp(with.data(), without.data(), with.size() * sizeof(glm::mat4)) != 0);
+    CHECK(runWalk(true, 1.5f, nullptr) != runWalk(true, 1.6f, nullptr));
+}
+
+void testTheTicksJointsAreTheAnimatedOnes() {
+    Scene scene;
+    const entt::entity a = scene.actor("arm", "Still", glm::vec3(0.0f));
+    scene.registry.get<AnimatorComponent>(a).simulated = true;
+    SimAnimationSystem::Tick(scene.registry, 1.0f / 60.0f);
+    const std::uint32_t hand = kHand;
+    glm::mat4 before(1.0f);
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(scene.registry, a, &hand, 1, &before), static_cast<std::size_t>(1));
+    scene.registry.emplace<IKComponent>(a).chains.push_back(reach("hand", glm::vec3(0.5f, 1.0f, 0.5f)));
+    scene.draw();
+    glm::mat4 after(1.0f);
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(scene.registry, a, &hand, 1, &after), static_cast<std::size_t>(1));
+    CHECK(std::memcmp(&before, &after, sizeof before) == 0);
+    CHECK(glm::length(scene.joint(a, kHand) - glm::vec3(0.5f, 1.0f, 0.5f)) < 1.0e-4f);   // the picture reached
+}
+
+std::string objectText(const std::string& scene, const std::string& key) {
+    const std::size_t at = scene.find("\"" + key + "\"");
+    if (at == std::string::npos) return "";
+    const std::size_t end = scene.find("\n", at);
+    return scene.substr(at, end - at);
+}
+
+void testTheComponentsAreSavedWithTheirScene() {
+    Scene scene;
+    const entt::entity a = scene.actor("arm", "Still", glm::vec3(0.0f));
+    const entt::entity target = scene.place(glm::vec3(1.0f));
+    auto& ik = scene.registry.emplace<IKComponent>(a);
+    ik.chains.push_back(reach("hand", glm::vec3(1.0f, 2.0f, 3.0f)));
+    IKChain look;
+    look.type = IKType::LookAt;
+    look.joint = "elbow";
+    look.target.id = EntityIds::Assign(scene.registry, target);
+    look.axis = glm::vec3(1.0f, 0.0f, 0.0f);
+    look.weight = 0.5f;
+    look.maxAngleDegrees = 45.0f;
+    ik.chains.push_back(look);
+    IKChain aim;
+    aim.type = IKType::Aim;
+    aim.joint = "shoulder";
+    aim.tip = "finger";
+    aim.pole = glm::vec3(0.0f, 0.0f, -1.0f);
+    ik.chains.push_back(aim);
+    auto& feet = scene.registry.emplace<FootIKComponent>(a);
+    feet.hips = "root";
+    feet.feet = {"hand", "finger"};
+    feet.ground = 0.25f;
+    feet.maxStep = 0.5f;
+    feet.maxDrop = 0.75f;
+    feet.layerMask = 6u;
+    feet.weight = 0.5f;
+
+    const std::string text = SceneSerializer::SerializeToString(scene.registry);
+    entt::registry back;
+    CHECK(SceneSerializer::DeserializeFromString(back, text).ok);
+    int found = 0;
+    for (auto [entity, loaded, foot] : back.view<IKComponent, FootIKComponent>().each()) {
+        ++found;
+        CHECK_EQ(loaded.chains.size(), static_cast<std::size_t>(3));
+        if (loaded.chains.size() != 3) continue;
+        CHECK(loaded.chains[0].type == IKType::TwoBone && loaded.chains[0].joint == "hand" &&
+              loaded.chains[0].point == glm::vec3(1.0f, 2.0f, 3.0f) && loaded.chains[0].weight == 1.0f);
+        CHECK(loaded.chains[1].type == IKType::LookAt && loaded.chains[1].target.id == look.target.id &&
+              loaded.chains[1].axis == glm::vec3(1.0f, 0.0f, 0.0f) && loaded.chains[1].weight == 0.5f &&
+              loaded.chains[1].maxAngleDegrees == 45.0f);
+        CHECK(loaded.chains[2].type == IKType::Aim && loaded.chains[2].tip == "finger" &&
+              loaded.chains[2].pole == glm::vec3(0.0f, 0.0f, -1.0f));
+        CHECK(foot.hips == "root" && foot.feet == feet.feet && foot.ground == 0.25f && foot.maxStep == 0.5f && foot.maxDrop == 0.75f &&
+              foot.layerMask == 6u && foot.weight == 0.5f);
+        std::vector<EntityIds::Id> refs;
+        SceneSwitch::ForEachReference(back, entity, [&refs](EntityRef& reference) {
+            if (reference.id != EntityIds::kNone) refs.push_back(reference.id);
+        });
+        CHECK(refs.size() == 1 && refs.front() == look.target.id);
+    }
+    CHECK_EQ(found, 1);
+    // Defaults are not written, and more chains than are read are not loaded.
+    ik.chains.assign(kMaxIKChains + 3, reach("hand", glm::vec3(0.0f)));
+    feet = FootIKComponent{};
+    const std::string bare = SceneSerializer::SerializeToString(scene.registry);
+    CHECK_MSG(objectText(bare, "FootIK") == "\"FootIK\": {},", objectText(bare, "FootIK"));
+    entt::registry more;
+    CHECK(SceneSerializer::DeserializeFromString(more, bare).ok);
+    for (auto [entity, loaded] : more.view<IKComponent>().each()) CHECK_EQ(loaded.chains.size(), kMaxIKChains);
+}
+
 void runTests() {
     testModelOfIsThePoseWalkedUp();
     testTheHandReachesItsTargets();
@@ -378,6 +767,12 @@ void runTests() {
     testLookAtTurnsAJointToTheTarget();
     testTheClampAndTheWeightHoldTheTurnBack();
     testAimPointsTheLineToTheTip();
+    testChainsReachPointsAndEntitiesOnTheDrawnPose();
+    testFeetStandOnStepsAndInPits();
+    testTheCharactersOwnColliderAndAWallAreNotGround();
+    testTheStateHashIsTheSameWithAndWithoutIK();
+    testTheTicksJointsAreTheAnimatedOnes();
+    testTheComponentsAreSavedWithTheirScene();
 }
 
 } // namespace

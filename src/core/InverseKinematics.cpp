@@ -1,9 +1,17 @@
 #include "core/InverseKinematics.hpp"
 
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/Log.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/TransformSystem.hpp"
+
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 
 namespace Supersonic {
 namespace InverseKinematics {
@@ -66,7 +74,154 @@ bool turnTowards(const Skeleton& skeleton, std::vector<JointPose>& pose, int joi
     return true;
 }
 
+// The joint of that name, or -1.
+int jointNamed(const Skeleton& skeleton, const std::string& name) {
+    for (std::size_t i = 0; i < skeleton.joints.size(); ++i) {
+        if (skeleton.joints[i].name == name) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void warnOnce(bool& warned, const std::string& text) {
+    if (warned) return;
+    warned = true;
+    SUPERSONIC_LOG_WARN("InverseKinematics") << text << std::endl;
+}
+
+// The character an entity is part of: itself or the nearest ancestor that is a body, else itself.
+entt::entity characterOf(const entt::registry& registry, entt::entity entity) {
+    entt::entity walk = entity;
+    for (int link = 0; link < 256 && walk != entt::null && registry.valid(walk); ++link) {
+        if (registry.any_of<CharacterControllerComponent, RigidBodyComponent>(walk)) return walk;
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(walk);
+        walk = hierarchy != nullptr ? hierarchy->parent : entt::entity{entt::null};
+    }
+    return entity;
+}
+
+bool partOf(const entt::registry& registry, entt::entity entity, entt::entity character) {
+    for (int link = 0; link < 256 && entity != entt::null && registry.valid(entity); ++link) {
+        if (entity == character) return true;
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+        entity = hierarchy != nullptr ? hierarchy->parent : entt::entity{entt::null};
+    }
+    return false;
+}
+
+// The steepest ground a foot stands on: 60 degrees from level.
+constexpr float kFlatEnough = 0.5f;
+
+void placeFeet(entt::registry& registry, entt::entity entity, const glm::mat4& world, const glm::mat3& toModel, const Skeleton& skeleton,
+               std::vector<JointPose>& pose, FootIKComponent& feet) {
+    const float weight = std::min(feet.weight, 1.0f);
+    if (!(weight > 0.0f)) return;
+    const float maxStep = std::max(feet.maxStep, 0.0f);
+    const float maxDrop = std::max(feet.maxDrop, 0.0f);
+
+    QueryFilter filter;
+    filter.layerMask = feet.layerMask;
+    // A thing the ray begins inside is higher than a step, so it is no step: the foot goes by what is under it.
+    filter.hitFromInside = false;
+
+    struct Leg {
+        int end{-1};
+        glm::vec3 foot{0.0f};
+        float offset{0.0f};   // world metres up
+    };
+    const entt::entity character = characterOf(registry, entity);
+    std::vector<Leg> legs;
+    std::vector<PhysicsSystem::RayHit> hits;
+    for (std::size_t i = 0; i < feet.feet.size() && i < kMaxIKFeet; ++i) {
+        Leg leg;
+        leg.end = jointNamed(skeleton, feet.feet[i]);
+        if (leg.end < 0) {
+            warnOnce(feet.warned, "Foot IK names a joint the rig does not have: '" + feet.feet[i] + "'.");
+            continue;
+        }
+        leg.foot = placeOf(skeleton, pose, leg.end);
+        // Where the floor the clip was made for is under this foot, and what is there.
+        const glm::vec3 floor = glm::vec3(world * glm::vec4(leg.foot.x, feet.ground, leg.foot.z, 1.0f));
+        hits.clear();
+        PhysicsSystem::RaycastAll(registry, floor + glm::vec3(0.0f, maxStep, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), maxStep + maxDrop + 1.0e-3f,
+                                  filter, hits);
+        for (const PhysicsSystem::RayHit& hit : hits) {
+            if (hit.normal.y < kFlatEnough || partOf(registry, hit.entity, character)) continue;
+            leg.offset = std::clamp(hit.point.y - floor.y, -maxDrop, maxStep) * weight;
+            break;
+        }
+        legs.push_back(leg);
+    }
+
+    // The hips go down by as much as the lowest foot, so that it can reach.
+    float drop = 0.0f;
+    for (const Leg& leg : legs) drop = std::min(drop, leg.offset);
+    const int hips = feet.hips.empty() ? -1 : jointNamed(skeleton, feet.hips);
+    if (hips < 0 && !feet.hips.empty()) warnOnce(feet.warned, "Foot IK names a joint the rig does not have: '" + feet.hips + "'.");
+    const bool lowered = hips >= 0 && drop < -1.0e-5f;
+    if (lowered) MoveJoint(skeleton, pose, hips, toModel * glm::vec3(0.0f, drop, 0.0f));
+
+    for (const Leg& leg : legs) {
+        // A foot on the clip's floor, under hips that stayed, is left as the clip posed it.
+        if (!lowered && std::fabs(leg.offset) <= 1.0e-5f) continue;
+        SolveTwoBone(skeleton, pose, leg.end, leg.foot + toModel * glm::vec3(0.0f, leg.offset, 0.0f), glm::vec3(0.0f), 1.0f);
+    }
+}
+
+void solveChain(entt::registry& registry, const glm::mat4& toModel, const Skeleton& skeleton, std::vector<JointPose>& pose,
+                const IKChain& chain, bool& warned) {
+    const int joint = jointNamed(skeleton, chain.joint);
+    if (joint < 0) {
+        warnOnce(warned, "An IK chain names a joint the rig does not have: '" + chain.joint + "'.");
+        return;
+    }
+    glm::vec3 point = chain.point;
+    if (chain.target.id != EntityIds::kNone) {
+        const entt::entity target = chain.target.Resolve(registry);
+        // A target that is gone or switched off is nothing to reach for.
+        if (target == entt::null || (Activation::Any(registry) && !Activation::IsActive(registry, target))) return;
+        point = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, target)[3]);
+    }
+    const glm::vec3 goal = glm::vec3(toModel * glm::vec4(point, 1.0f));
+    switch (chain.type) {
+    case IKType::TwoBone: SolveTwoBone(skeleton, pose, joint, goal, chain.pole, std::min(chain.weight, 1.0f)); break;
+    case IKType::LookAt: SolveLookAt(skeleton, pose, joint, chain.axis, goal, chain.weight, chain.maxAngleDegrees); break;
+    case IKType::Aim: {
+        const int tip = jointNamed(skeleton, chain.tip);
+        if (tip < 0) {
+            warnOnce(warned, "An aim chain names a tip the rig does not have: '" + chain.tip + "'.");
+            break;
+        }
+        SolveAim(skeleton, pose, joint, tip, goal, chain.weight, chain.maxAngleDegrees);
+        break;
+    }
+    }
+}
+
 } // namespace
+
+void Apply(entt::registry& registry, entt::entity entity, const Skeleton& skeleton, std::vector<JointPose>& pose) {
+    const auto* chains = registry.try_get<IKComponent>(entity);
+    auto* feet = registry.try_get<FootIKComponent>(entity);
+    if (chains == nullptr && feet == nullptr) return;
+    // Where the frame draws it: between two ticks the transform holds the picture's pose.
+    const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+    if (!(std::fabs(glm::determinant(glm::mat3(world))) > 1.0e-12f)) return;
+    const glm::mat4 toModel = glm::inverse(world);
+
+    if (feet != nullptr) placeFeet(registry, entity, world, glm::mat3(toModel), skeleton, pose, *feet);
+    if (chains == nullptr) return;
+    bool warned = chains->warned;
+    for (std::size_t i = 0; i < chains->chains.size() && i < kMaxIKChains; ++i) {
+        solveChain(registry, toModel, skeleton, pose, chains->chains[i], warned);
+    }
+    if (warned && !chains->warned) registry.get<IKComponent>(entity).warned = true;
+}
+
+void MoveJoint(const Skeleton& skeleton, std::vector<JointPose>& pose, int joint, const glm::vec3& offset) {
+    if (!known(skeleton, pose, joint) || !finite(offset)) return;
+    const glm::mat3 frame(frameOf(skeleton, pose, joint));
+    pose[static_cast<std::size_t>(joint)].translation += glm::inverse(frame) * offset;
+}
 
 glm::mat4 ModelOf(const Skeleton& skeleton, const std::vector<JointPose>& pose, int joint) {
     glm::mat4 model(1.0f);
