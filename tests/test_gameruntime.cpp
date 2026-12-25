@@ -3300,7 +3300,7 @@ static void testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun() {
 // cast and one for each spot lamp.
 static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText() {
     CHECK_MSG(GameManifest{}.shadowCasterBudget == (ShadowCasterBudget{2, 2}), "two and two, as every game had");
-    CHECK_EQ(ShadowSettings::kPointCasters, 2u);
+    CHECK_EQ(ShadowSettings::kPointCasters, 4u);  // HK8 step 3
     CHECK_EQ(ShadowSettings::kSpotCasters, 4u);   // HK8 step 2
     CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{}), 18u);
     CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{1, 2}), 12u);
@@ -3310,7 +3310,8 @@ static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManif
 
     CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{0, 0}) == (ShadowCasterBudget{0, 0}));
     CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{1, 2}) == (ShadowCasterBudget{1, 2}));
-    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{2, 4}));
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{3, 4}));
+    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{4000000000u, 5}) == (ShadowCasterBudget{4, 4}));
 
     GameManifest manifest;
     manifest.shadowCasterBudget = ShadowCasterBudget{1, 7};

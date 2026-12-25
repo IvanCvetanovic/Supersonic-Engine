@@ -36,7 +36,7 @@ inline constexpr uint32_t kMaxMapSize = 4096;
 inline constexpr uint32_t kSunLayers = 4;
 
 // How many lamps of each kind can cast at all: PointShadow::kMaxShadowCasters and SpotLight::kMaxShadowCasters, which VulkanRenderer.cpp holds them to.
-inline constexpr uint32_t kPointCasters = 2;
+inline constexpr uint32_t kPointCasters = 4;
 inline constexpr uint32_t kSpotCasters = 4;
 
 // Each number brought to the renderer's capacity.

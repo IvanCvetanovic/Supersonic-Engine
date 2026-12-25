@@ -562,9 +562,11 @@ public:
     // layout declares three simply runs out of sets a third early, hundreds of
     // materials later, in a scene nobody was testing.
     //
-    // Five, with the scene set's kSamplersPerSceneSet, is thirteen samplers
+    // Five, with the scene set's kSamplersPerSceneSet, is fifteen samplers
     // in the fragment stage, under the sixteen maxPerStageDescriptorSamplers
-    // every device guarantees. A sixth map, or a third probe, crosses it.
+    // every device guarantees, and with the scene's depth sixteen sampled
+    // images, which is all of maxPerStageDescriptorSampledImages. A sixth map,
+    // a fifth point shadow cube or a third probe crosses it.
     static constexpr uint32_t kMaterialBindingCount = 5;
     static_assert(kSamplersPerSceneSet + kMaterialBindingCount == kSceneFragmentSamplers, "SceneLimits.hpp counts the layouts");
     static_assert(kSamplersPerSceneSet + kMaterialBindingCount + kSampledImagesPerSceneSet == kSceneFragmentSampledImages,

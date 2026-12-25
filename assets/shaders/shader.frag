@@ -32,6 +32,8 @@ layout(set = 0, binding = 1) uniform sampler2DArray shadowMaps;
 // and the index stopped being uniform - which this device has no feature enabled
 // to permit. Must match PointShadow::kMaxShadowCasters.
 layout(set = 0, binding = 3) uniform samplerCube pointShadowMaps[POINT_SHADOW_CASTERS];
+// The first two lamps' cubes are read by pointShadowFactor, the rest by pointShadowFactorPast.
+#define POINT_SHADOW_HEAD 2
 
 // One layer per shadow-casting spot light. A 2D array rather than an array of
 // samplers, because a spot is one frustum and is sampled exactly like a
@@ -421,15 +423,61 @@ float pointShadowFactor(int slot, vec3 fragToLight, float range, float NdotL) {
     // feature, so the old form was undefined behaviour that validated cleanly
     // and rendered correctly on every desktop driver anyone would try it on.
     //
-    // Cheap at two casters: every cube is written whether or not a light claimed
-    // it, so the unused sample is a read of a valid image. Anybody raising
-    // PointShadow::kMaxShadowCasters past a handful has to revisit this rather
-    // than lengthen the chain.
+    // Cheap at two cubes: every cube is written whether or not a light claimed
+    // it, so the unused sample is a read of a valid image. The third and fourth
+    // lamps have a chain of their own (pointShadowFactorPast) rather than a longer
+    // one here. Anybody raising PointShadow::kMaxShadowCasters past four has to
+    // revisit this, and the sampler count with it (renderer/SceneLimits.hpp).
     float lit = 0.0;
     for (int tap = 0; tap < 5; ++tap) {
         vec3 dir = fragToLight + offsets[tap] * radius;
         float closest = (slot == 0) ? texture(pointShadowMaps[0], dir).r
                                     : texture(pointShadowMaps[1], dir).r;
+        lit += (current - bias <= closest) ? 1.0 : 0.0;
+    }
+    return lit * 0.2;
+}
+
+// The same for a point lamp past the second (slot 2 and up, HK8 step 3), in a function of its own so that the first two are computed and
+// sampled exactly as they were. Its cube is read at level 0 with no implicit derivatives, for the reason spotShadowFactorPast gives. The
+// indices are constants here too, and the slot chooses between the two results.
+float pointShadowFactorPast(int slot, vec3 fragToLight, float range, float NdotL) {
+    // The near plane must match PointShadow::kNearPlane.
+    const float nearPlane = 0.05;
+    float far = max(range, nearPlane * 2.0);
+
+    vec3 magnitude = abs(fragToLight);
+    float major = max(magnitude.x, max(magnitude.y, magnitude.z));
+    if (major <= nearPlane) return 1.0;
+
+    float a = far / (nearPlane - far);
+    float b = (nearPlane * far) / (nearPlane - far);
+    float current = (-a * major + b) / major;
+
+    // Slope-scaled, in the same units as the stored depth. A constant bias is
+    // either useless up close or peels the shadow off contact at a distance,
+    // because projected depth is not linear in world units.
+    float slope = clamp(1.0 - NdotL, 0.0, 1.0);
+    float bias = (0.0015 + 0.006 * slope) * (1.0 - current) * (1.0 - current) * 20.0;
+    bias = clamp(bias, 0.00005, 0.02);
+
+    // Four taps around the direction rather than a full PCF kernel: a cube
+    // lookup is not separable, and the softening this buys is enough at the
+    // resolution these maps run at.
+    const vec3 offsets[5] = vec3[5](
+        vec3( 0.0,  0.0,  0.0),
+        vec3( 1.0,  1.0,  1.0),
+        vec3(-1.0, -1.0,  1.0),
+        vec3( 1.0, -1.0, -1.0),
+        vec3(-1.0,  1.0, -1.0)
+    );
+    float radius = major * 0.006;
+
+    float lit = 0.0;
+    for (int tap = 0; tap < 5; ++tap) {
+        vec3 dir = fragToLight + offsets[tap] * radius;
+        float closest = (slot == POINT_SHADOW_HEAD) ? textureLod(pointShadowMaps[2], dir, 0.0).r
+                                                    : textureLod(pointShadowMaps[3], dir, 0.0).r;
         lit += (current - bias <= closest) ? 1.0 : 0.0;
     }
     return lit * 0.2;
@@ -1008,8 +1056,9 @@ void main() {
         } else if (light.positionOrDirection.w >= 0.5) {
             int slot = int(light.attenuation.y);
             if (slot >= 0 && slot < POINT_SHADOW_CASTERS) {
-                shadow = pointShadowFactor(slot, fragWorldPos - light.positionOrDirection.xyz,
-                                           light.attenuation.x, NdotL);
+                vec3 fromLamp = fragWorldPos - light.positionOrDirection.xyz;
+                shadow = slot < POINT_SHADOW_HEAD ? pointShadowFactor(slot, fromLamp, light.attenuation.x, NdotL)
+                                                  : pointShadowFactorPast(slot, fromLamp, light.attenuation.x, NdotL);
             }
         }
 

@@ -29,8 +29,10 @@ inline constexpr uint32_t kCompactFragmentOutputResources = kCompactFragmentStor
 
 // The fragment stage's samplers and sampled images, set 0 and set 1 together: Vulkan guarantees sixteen of each a stage. A combined image sampler is
 // one of both; the scene's depth (HK6, set 0 binding 14) is a sampled image with no sampler. VulkanPipeline.hpp holds these to the layouts.
-inline constexpr uint32_t kSceneFragmentSamplers = 13;
-inline constexpr uint32_t kSceneFragmentSampledImages = 14;
+// Four of them are the point lamps' cube maps (PointShadow::kMaxShadowCasters): the sampled images are all used, and a fifth cube or a sixteenth of
+// anything else needs a binding given up first.
+inline constexpr uint32_t kSceneFragmentSamplers = 15;
+inline constexpr uint32_t kSceneFragmentSampledImages = 16;
 static_assert(kSceneFragmentSamplers <= 16, "past the sixteen samplers a stage every device guarantees");
 static_assert(kSceneFragmentSampledImages <= 16, "past the sixteen sampled images a stage every device guarantees");
 

@@ -2131,8 +2131,8 @@ static void testTheSceneSetGivesTheDepthASampledImageAndNoSampler() {
         CHECK_EQ(samplers + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSamplers);
         CHECK_EQ(sampledImages + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSampledImages);
     }
-    CHECK_EQ(kSceneFragmentSamplers, uint32_t{13});
-    CHECK_EQ(kSceneFragmentSampledImages, uint32_t{14});
+    CHECK_EQ(kSceneFragmentSamplers, uint32_t{15});        // HK8 step 3: two more cube maps than the thirteen
+    CHECK_EQ(kSceneFragmentSampledImages, uint32_t{16});   // those and the depth: every one the minimum limit has
 }
 
 // A game written before the gloss map asks for a sprite's set by four ids

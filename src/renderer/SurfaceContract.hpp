@@ -38,7 +38,7 @@ inline constexpr const char* kRealClockLane = "surfaceClock.y";
 
 static_assert(sizeof(PushConstantData) == 128, "the record is 128 bytes; the include declares each member of it");
 static_assert(VulkanPipeline::kMaterialBindingCount == 5, "the include declares five material maps");
-static_assert(VulkanPipeline::kSamplersPerSceneSet + VulkanPipeline::kMaterialBindingCount == 13,
-              "thirteen of the sixteen samplers every device has; a custom shader has no more");
+static_assert(VulkanPipeline::kSamplersPerSceneSet + VulkanPipeline::kMaterialBindingCount == 15,
+              "fifteen of the sixteen samplers every device has; a custom shader has no more");
 
 } // namespace Supersonic::SurfaceContract

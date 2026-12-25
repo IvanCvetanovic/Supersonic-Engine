@@ -5842,6 +5842,7 @@ int main() {
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
         guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
         guarded("four spot shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Spot); });
+        guarded("four point shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Point); });
         guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
         guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });

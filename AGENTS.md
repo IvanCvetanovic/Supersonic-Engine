@@ -373,7 +373,7 @@ with the compact scene set of a GPU that allows few storage buffers, on any GPU
 a side (one number: every map), for measuring what a size costs with `--gpu-timers`. It does not stop a game asking for other sizes while it
 runs (`ShadowQualityControl`), so measure with a game that applies no saved ones.
 
-`--shadow-casters <points>[,<spots>]` (HK8) is the manifest's `shadowCasterBudget` for one run, 0 to 2 point lamps and 0 to 4 spot lamps (one number: both kinds): how many
+`--shadow-casters <points>[,<spots>]` (HK8) is the manifest's `shadowCasterBudget` for one run, 0 to 4 of each (one number: both kinds): how many
 point lamps and spot lamps may cast a shadow, a lamp past the number shining without one. The sun's four cascades are not part of it. The lamps'
 maps are made for the number (none: a 16-texel placeholder), so a smaller budget costs less memory and fewer depth passes.
 

@@ -234,7 +234,7 @@ struct GameManifest {
     // game.manifest's text.
     uint32_t lampShadowMapResolution{0};
 
-    // How many point lamps and spot lamps may cast a shadow at once (ShadowCasterBudget; the engine's two and two by default, at most two point and four spot). A weak chip that states {0, 0}
+    // How many point lamps and spot lamps may cast a shadow at once (ShadowCasterBudget; the engine's two and two by default, at most four of each). A weak chip that states {0, 0}
     // draws the sun's shadows alone and saves the lamps' depth passes and, at any size, most of their 56 MiB. Set by a game's main; `--shadow-casters` overrides it for one run,
     // and a running game changes it through ShadowQualityControl. Not read from or written to game.manifest's text.
     ShadowCasterBudget shadowCasterBudget{};

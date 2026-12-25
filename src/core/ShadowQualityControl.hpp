@@ -39,7 +39,7 @@ public:
     // The lamps that may cast at once, as the engine last published them.
     ShadowCasterBudget CurrentBudget() const { return m_budget; }
 
-    // How many point lamps and how many spot lamps may cast a shadow, 0 to 2 (more is 2). A lamp past the number shines without one. Lowering keeps the maps (they are only
+    // How many point lamps and how many spot lamps may cast a shadow, 0 to 4 of each (more is 4). A lamp past the number shines without one. Lowering keeps the maps (they are only
     // as big as the most ever asked for); raising past what they have room for replaces them, which waits for the GPU like a new size. A device that cannot make them keeps the
     // old number and says so in the log.
     void RequestCasterBudget(uint32_t point, uint32_t spot) {

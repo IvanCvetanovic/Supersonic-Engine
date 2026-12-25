@@ -2,8 +2,8 @@
 
 Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [all cards](../README.md); [tracker](../../2026-11-27-plan-tracker.md). The item is in [items-wave-6.md](../items-wave-6.md).
 
-Wave 6, lane w1 | UPGRADING entries: "HK8, step 1", "HK8, step 4" and "HK8, step 2" | Steps 1 and 4 built in the cloud on 24 December 2026 (branch `cloud/w6-frame`); step 2 on 25 December 2026 in shader
-batch W6-1 (branch `cloud/w6-shaders`), GCC 13.3 and lavapipe, with scratch blobs.
+Wave 6, lane w1 | UPGRADING entries: "HK8, step 1", "HK8, step 4", "HK8, step 2" and "HK8, step 3" | Steps 1 and 4 built in the cloud on 24 December 2026 (branch `cloud/w6-frame`); steps 2 and 3 on 25 December 2026 in shader
+batch W6-1 (branch `cloud/w6-shaders`), GCC 13.3 and lavapipe, with scratch blobs. Step 3 is its own commit and may be left out of the batch.
 
 ## Built
 
@@ -38,8 +38,20 @@ The plan's form (one function choosing `spotViewProj[slot]` or `spotViewProjHi[s
 false shadows of the third and fourth lamps (6 pixels of the test's scene); every form that branched round the products drew right and moved one pixel of `spot_shadow` by one level. A function of
 their own, read at level 0, does both: the defaults are identical and the lamps past the second are right.
 
+## Built, step 3: four point lamps
+
+- `PointShadow::kMaxShadowCasters` and `ShadowSettings::kPointCasters` are 4; the default budget stays 2 and 2. `--shadow-casters` takes 0 to 4 of each.
+- Four cube samplers in binding 3. The scene's fragment stage is at 15 of 16 samplers and 16 of 16 sampled images (`SceneLimits.hpp`; `test_materials` reads both counts from the layout). A fifth lamp
+  stops the build: the counts no longer match the layout, and with the constants raised to match, 17 sampled images are past the limit (tried with a five-lamp copy of the headers). That is the end of
+  this design.
+- The shader: `pointShadowFactor`, the first two lamps', is byte for byte what it was. Lamps past the second have `pointShadowFactorPast`, which reads cubes 2 and 3 at constant indices with
+  `textureLod` at level 0.
+- `test_gpupass`: the four-lamp case of step 2 with point lamps (32 passes).
+
 ## Where it differs from the plan
 
+- The plan's four-way constant-index chain is two chains of two, one in each function: a lamp's fragment reads two cubes a tap, as before, where the driver keeps the branch between the
+  functions, and up to four where it does not. What it costs is measured on the owner's hardware (W6.HK8.04).
 - The plan's `slot < 2 ? spotViewProj[slot] : spotViewProjHi[slot - 2]` is a second function instead, and lamps past the second are sampled with no anisotropy (above). A lamp that moves between
   slot 1 and slot 2 changes how soft its shadow's edge is at a grazing angle.
 - "`[Counts]`' out of eighteen wording": `[Counts]` never printed it. The wording was in `Stats`' comment and the editor's statistics line, which now computes it.
@@ -50,7 +62,7 @@ their own, read at level 0, does both: the defaults are identical and the lamps 
 
 ## Not built
 
-- Step 3 (point lamps 3 or 4) at this point. Step 5 is not planned. A point budget over 2 is 2.
+- Step 5 is not planned. More than four lamps of a kind.
 - No blob (the batch's blobs are made on the owner's PC), no ABI, no script access.
 
 ## Verified
@@ -78,12 +90,21 @@ their own, read at level 0, does both: the defaults are identical and the lamps 
 - With the committed blobs: `test_gpupass`'s `four spot shadows` case fails 7 checks and `test_materials` fails on the seven blobs that declare the old block (the other `test_gpupass` failures
   there are HK12's, HK11's and HK7's).
 
+## Verified, step 3
+
+- `test_gpupass`, the four point lamps: as step 2's. Red before the C++ (the budget clamped) and, with the older blobs, on the third and fourth shadows (7 checks); green with the new scratch blobs,
+  also with the validation layers and `VK_LAYER_VALIDATE_SYNC=1` (no message).
+- Controls, each failing the case: the new function reading cubes 0 and 1, and reading cubes 2 and 3 the wrong way round. Not caught: the new cubes sampled with `texture()`, which lavapipe draws
+  the same. `textureLod` is there for the rule, and no test holds it for point lamps.
+- Default identity: as step 2, 18 of 18 identical, and 18 of 18 with `--compact-scene`.
+- `test_materials`, `test_device`, `test_gameruntime`, `test_launchoptions`, `test_shadowcache`, `test_pointshadow`, `test_fixturescenes`, `test_assert` with the new scratch blobs.
+
 ## Local
 
-The rows W6.L10a to e and W6.HK8.01 to 03 in [the local testing queue](../../2026-12-05-local-testing-queue.md):
+The rows W6.L10a to e and W6.HK8.01 to 04 in [the local testing queue](../../2026-12-05-local-testing-queue.md):
 
 - MSVC build with `-DSUPERSONIC_WERROR=ON` and the five suites: no warning, 0 failures.
 - A validation tree on a real driver, plain and `VK_LAYER_VALIDATE_SYNC=1`: no message, no hazard.
 - Shadow cost at budgets 0, 1 and 2 with `--gpu-timers` on the integrated chip, both laptops and the R9700: recorded, never gated; and at four spot lamps once the batch's blobs are built.
 - Eyes on a lamp losing its slot to another at budget 1 (the popping the plan leaves open), and on a budget raised mid-play.
-- Step 2: the batch's blobs from the pinned compiler, the four-spot case on each real driver, and four spot lamps looked at in a window.
+- Steps 2 and 3: the batch's blobs from the pinned compiler, the four-lamp cases on each real driver, four lamps of each kind looked at in a window, and what the third and fourth cost.

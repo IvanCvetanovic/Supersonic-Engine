@@ -31,7 +31,7 @@
 // The first two spot lamps' view-projections are in the middle of the block, where two always were; the rest are appended at its end
 // (SpotLight::kViewProjsInPlace), so that no member a built shader reads has moved.
 #define SPOT_VIEWPROJ_HEAD   2
-#define POINT_SHADOW_CASTERS 2
+#define POINT_SHADOW_CASTERS 4
 
 struct Light {
     vec4 positionOrDirection;   // xyz, w = type (0 = directional, 1 = point, 2 = spot)
