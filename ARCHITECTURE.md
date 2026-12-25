@@ -4178,7 +4178,7 @@ The queries of 7l answer about **colliders** and walk all of them. Units, projec
 thousand of them asking who is near is four million tests a tick before any avoidance or targeting runs. `SpatialGrid` (`src/core/SpatialGrid.hpp`) is a uniform
 grid for that: entries `{stable id, position, radius, 32-bit mask, handle}`, placed like a `NavGrid` (`NavBounds`: corner of cell (0, 0), cell size, XZ or XY plane),
 filed by a counting sort on every `Build`, which replaces everything. `OverlapSphere`, `OverlapBox`, `NearestN`, `RaycastAll` and `CellWalk` (the cells a segment passes
-through, for line of sight over a game's own map) answer from it. `SpatialIndex` (`src/core/SpatialIndex.hpp`) is the registry's way in: it gathers from any range of
+through, for line of sight over a game's own map; a crossing within the float rounding of its two points of a lattice corner counts as through it, so two cell middles of a grid with a cell size of 0.1 walk the same cells as `NavGrid::LineOfSight` looks at) answer from it. `SpatialIndex` (`src/core/SpatialIndex.hpp`) is the registry's way in: it gathers from any range of
 entities a game hands it, asks a callback for each one's `{radius, mask}` (no component is added and nothing is written to a scene), and answers in S3's vocabulary, a
 `QueryFilter` in and entities and `RayHit`s out.
 

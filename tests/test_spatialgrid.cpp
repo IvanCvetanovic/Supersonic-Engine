@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -440,6 +441,84 @@ void cellWalk() {
     CHECK_EQ(y, uint32_t{2});
 
     CHECK_CELLS(walk(SpatialGrid{}, glm::vec3(0.0f), glm::vec3(1.0f)));
+}
+
+// ---- A walk between cell middles against the cells the segment touches ----------------------------------
+//
+// From the definition, in integers: in units of half a cell a middle is (2 x + 1, 2 y + 1) and a cell is the closed square of side
+// two at (2 x, 2 y). A cell is on the walk when the closed segment meets it: their bounding boxes overlap, and its four corners are
+// not all strictly on one side of the line. `closed` off asks for the squares' insides only, which leaves the corner cells out.
+
+std::set<std::pair<int, int>> touchedCells(int ax, int ay, int bx, int by, int side, bool closed) {
+    std::set<std::pair<int, int>> out;
+    const int x0 = 2 * ax + 1, y0 = 2 * ay + 1, x1 = 2 * bx + 1, y1 = 2 * by + 1;
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            if (2 * x + 2 < std::min(x0, x1) || 2 * x > std::max(x0, x1)) continue;
+            if (2 * y + 2 < std::min(y0, y1) || 2 * y > std::max(y0, y1)) continue;
+            int left = 0, right = 0, on = 0;
+            for (int corner = 0; corner < 4; ++corner) {
+                const int cx = 2 * x + 2 * (corner & 1);
+                const int cy = 2 * y + 2 * (corner >> 1);
+                const int cross = (x1 - x0) * (cy - y0) - (y1 - y0) * (cx - x0);
+                left += cross > 0;
+                right += cross < 0;
+                on += cross == 0;
+            }
+            const bool meets = closed ? left < 4 && right < 4 : (left > 0 && right > 0) || (x0 == x1 && y0 == y1 && on < 4);
+            if (meets) out.emplace(x, y);
+        }
+    }
+    return out;
+}
+
+// A cell size or an origin that binary cannot hold puts the middles a last bit off the lattice; a corner is still a corner.
+void cellWalkBetweenMiddles() {
+    struct Placed {
+        float cell;
+        glm::vec3 origin;
+        NavBounds::Plane plane;
+    };
+    const Placed placed[] = {
+        {1.0f, glm::vec3(0.0f), NavBounds::Plane::XZ},
+        {0.1f, glm::vec3(0.0f), NavBounds::Plane::XZ},
+        {0.3f, glm::vec3(0.0f), NavBounds::Plane::XZ},
+        {0.32f, glm::vec3(0.0f), NavBounds::Plane::XZ},
+        {1.6f, glm::vec3(0.0f), NavBounds::Plane::XZ},
+        {1.0f, glm::vec3(-3.3f, 0.0f, 0.7f), NavBounds::Plane::XZ},
+        {0.1f, glm::vec3(-3.3f, 0.0f, 12.1f), NavBounds::Plane::XZ},
+        {1.0f, glm::vec3(1000.3f, 0.0f, -999.7f), NavBounds::Plane::XZ},
+        {0.1f, glm::vec3(-3.3f, 2.2f, 0.0f), NavBounds::Plane::XY},
+    };
+    constexpr int kSide = 12;
+    size_t pairs = 0;
+    size_t withoutCorners = 0;
+    for (const Placed& at : placed) {
+        SpatialGrid grid;
+        grid.Configure(square(kSide, at.cell, at.origin, at.plane));
+        const NavBounds bounds = grid.Configuration().bounds;
+        std::vector<NavGrid::Cell> cells;
+        std::string first;
+        size_t wrong = 0;
+        for (int a = 0; a < kSide * kSide; ++a) {
+            for (int b = 0; b < kSide * kSide; ++b) {
+                const int ax = a % kSide, ay = a / kSide, bx = b % kSide, by = b / kSide;
+                grid.CellWalk(bounds.CellCenter(ax, ay), bounds.CellCenter(bx, by), cells);
+                std::set<std::pair<int, int>> got;
+                for (const NavGrid::Cell& cell : cells) got.emplace(cell.x, cell.y);
+                const bool ends = !cells.empty() && cells.front().x == static_cast<uint32_t>(ax) && cells.front().y == static_cast<uint32_t>(ay) &&
+                                  cells.back().x == static_cast<uint32_t>(bx) && cells.back().y == static_cast<uint32_t>(by);
+                if (!ends || got != touchedCells(ax, ay, bx, by, kSide, true) || got.size() != cells.size()) {
+                    if (wrong++ == 0) first = "(" + std::to_string(ax) + "," + std::to_string(ay) + ") to (" + std::to_string(bx) + "," + std::to_string(by) + ")";
+                }
+                withoutCorners += got != touchedCells(ax, ay, bx, by, kSide, false);
+                ++pairs;
+            }
+        }
+        CHECK_MSG(wrong == 0, "cell " + std::to_string(at.cell) + " at " + std::to_string(at.origin.x) + ": " + std::to_string(wrong) +
+                                  " pairs differ, first " + first);
+    }
+    CHECK_MSG(pairs > 100000 && withoutCorners > 1000, "control: the oracle tells corner cells apart: " + std::to_string(withoutCorners));
 }
 
 // ---- The oracle ----------------------------------------------------------------------------------------
@@ -1252,6 +1331,7 @@ void runTests() {
     nearestN();
     raycastAll();
     cellWalk();
+    cellWalkBetweenMiddles();
     oracle();
     permutations();
     counts();

@@ -343,6 +343,15 @@ void SpatialGrid::CellWalk(const glm::vec3& from, const glm::vec3& to, std::vect
     const Planar a{pa.u / cell, pa.v / cell};
     const double du = pb.u / cell - a.u;
     const double dv = pb.v / cell - a.v;
+    const double length = std::sqrt(du * du + dv * dv);
+
+    // The points came in as floats, so the middle of a cell is a last bit off the lattice whenever the cell size or the origin is
+    // not a binary fraction, and a segment meant to pass through a corner passes a hair beside it. How far that can be, in cells.
+    const bool xy = m_config.bounds.plane == NavBounds::Plane::XY;
+    const glm::vec3& origin = m_config.bounds.origin;
+    const float largest = std::max({std::fabs(from.x), std::fabs(to.x), std::fabs(origin.x), std::fabs(xy ? from.y : from.z),
+                                    std::fabs(xy ? to.y : to.z), std::fabs(xy ? origin.y : origin.z)});
+    const double rounding = 2.0 * static_cast<double>(std::numeric_limits<float>::epsilon()) * static_cast<double>(largest) / cell;
 
     // Liang-Barsky against the grid's rectangle.
     double enter = 0.0;
@@ -378,14 +387,18 @@ void SpatialGrid::CellWalk(const glm::vec3& from, const glm::vec3& to, std::vect
             // Where the segment's parameter crosses the next boundary in each axis.
             const double tx = (static_cast<double>(x < endX ? x + 1u : x) - a.u) / du;
             const double ty = (static_cast<double>(y < endY ? y + 1u : y) - a.v) / dv;
-            if (tx < ty) {
-                x = nextX;
-            } else if (ty < tx) {
-                y = nextY;
-            } else {
+            // A corner when it is within the rounding of the line, and no other boundary of either axis lies between the two
+            // crossings (they are less than half a cell apart along both). Else the nearer one first.
+            const double apart = std::fabs(tx - ty);
+            const bool corner = apart * std::fabs(du * dv) <= rounding * length && apart * std::max(std::fabs(du), std::fabs(dv)) < 0.5;
+            if (corner) {
                 out.push_back(NavGrid::Cell{nextX, y});
                 out.push_back(NavGrid::Cell{x, nextY});
                 x = nextX;
+                y = nextY;
+            } else if (tx < ty) {
+                x = nextX;
+            } else {
                 y = nextY;
             }
         }

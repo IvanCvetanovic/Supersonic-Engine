@@ -147,8 +147,10 @@ public:
 
     // The grid cells the segment from `from` to `to` passes through, in order from `from`, clipped to the
     // grid. A crossing through a corner takes both side cells (the side of the first cell axis first) and
-    // then the diagonal one, as NavGrid::LineOfSight does. A segment along a grid line is in the cells on
-    // the far side of it (floor). Replaces `out`.
+    // then the diagonal one, as NavGrid::LineOfSight does; a crossing within the float rounding of the two
+    // points of a corner counts as through it (two cell middles of a grid whose cell size is 0.1 are not
+    // exactly on the lattice), so at large coordinates a near miss takes the side cells too. A segment along
+    // a grid line is in the cells on the far side of it (floor). Replaces `out`.
     void CellWalk(const glm::vec3& from, const glm::vec3& to, std::vector<NavGrid::Cell>& out) const;
 
 private:
