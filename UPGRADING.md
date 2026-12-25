@@ -94,7 +94,7 @@ cards landing on the joined engine, newest group first.
 
 ### A simulated animator is in the state hash (HP5)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a world with an animator marked `simulated`)
-Changed:    `StateHash::Compute` folds, for an animator marked `simulated`, the clip names, clocks, fade, switches, its tick count and anchor, and a digest of the rig's content (`AnimationLibrary::DigestOf`, new), loaded on demand so a cold run hashes as a warm one and a headless run as a windowed one. A frame-clocked animator stays out of the hash.
+Changed:    `StateHash::Compute` folds, for an animator marked `simulated`, the clip names, clocks, fade, switches, its tick count and anchor, and a digest of the rig's content, its events left out (`AnimationLibrary::DigestOf`, new), loaded on demand so a cold run hashes as a warm one and a headless run as a windowed one. A frame-clocked animator stays out of the hash.
 Affects:    No game: nothing sets the flag.
 To do:      Nothing.
 Fallout:    none. No pinned value moves: a world without a simulated animator hashes as it did (`test_determinism` and every recorded checkpoint unchanged).

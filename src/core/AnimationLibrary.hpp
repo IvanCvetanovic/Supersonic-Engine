@@ -54,9 +54,9 @@ public:
     const Skeleton* GetSkeleton(uint32_t id) const;
     const std::vector<AnimationClip>* GetClips(uint32_t id) const;
 
-    // A 64-bit digest of everything a pose and its events are made from (joints, clips, keys, events), for the state hash of the
-    // animators that run on the tick (HP5): a replay that reads another file disagrees. Worked out once per generation, when first
-    // asked. 0 for an id that is not loaded.
+    // A 64-bit digest of everything a pose is made from (joints, clips, channels, keys), for the state hash of the animators that run
+    // on the tick (HP5): a replay that reads another file disagrees. Not the clips' events, which nothing the simulation computes
+    // reads. Worked out once per generation, when first asked. 0 for an id that is not loaded.
     uint64_t DigestOf(uint32_t id) const;
 
     // Named lookup, falling back to the first clip when the name is empty and to

@@ -123,15 +123,16 @@ void SimAnimationSystem::Tick(entt::registry& registry, float tickSeconds) {
 
     for (auto [entity, animator, mesh] : registry.view<AnimatorComponent, MeshComponent>().each()) {
         if (!animator.simulated) continue;
+        SimAnimatorComponent* state = registry.try_get<SimAnimatorComponent>(entity);
+        // Until this tick moves its clocks there is nothing to draw between.
+        if (state != nullptr) state->stepSeconds = 0.0f;
         // A switched-off model's clock does not run: it resumes where it was.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const std::uint32_t skeleton = library->Acquire(mesh.filePath);
         if (skeleton == AnimationLibrary::kInvalidSkeleton) continue;
 
-        SimAnimatorComponent* state = registry.try_get<SimAnimatorComponent>(entity);
         const bool fresh = state == nullptr;
         if (fresh) state = &registry.emplace<SimAnimatorComponent>(entity);
-        state->stepSeconds = 0.0f;
 
         // The frame path's rule for a change of clip, on the tick.
         const bool switched = animator.clipName != animator.activeClip;

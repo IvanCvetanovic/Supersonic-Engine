@@ -167,11 +167,6 @@ uint64_t AnimationLibrary::DigestOf(uint32_t id) const {
                 d.f(value.w);
             }
         }
-        d.u(clip.events.size());
-        for (const AnimationEventKey& key : clip.events) {
-            d.f(key.time);
-            d.text(key.name);
-        }
     }
     entry.digest = d.hash;
     entry.digested = true;

@@ -399,6 +399,14 @@ void testOnlyAMarkedActiveAnimatorIsTicked() {
     CHECK_MSG(world.registry.get<AnimatorComponent>(plain).time == 0.0f, "not marked, so the frame's");
     CHECK(!world.registry.all_of<SimAnimatorComponent>(plain));
     CHECK_MSG(world.registry.get<AnimatorComponent>(off).time == 0.0f, "switched off");
+    // Switched off after ticking, the picture holds where the clock stopped: it is not drawn between two ticks that no longer move it.
+    SimAnimationSystem::Tick(world.registry, kDt);
+    Activation::SetActive(world.registry, marked, false);
+    SimAnimationSystem::Tick(world.registry, kDt);
+    const auto& stopped = world.registry.get<AnimatorComponent>(marked);
+    const float held = SimAnimationSystem::RenderAt(stopped, world.registry.try_get<SimAnimatorComponent>(marked), 1.0f, 0.0f, 0.0f).time;
+    CHECK_MSG(held == stopped.time, "switched off, drawn where it stopped");
+    Activation::SetActive(world.registry, marked, true);
     // Unmarked again: the tick state goes with the next tick.
     world.registry.get<AnimatorComponent>(marked).simulated = false;
     SimAnimationSystem::Tick(world.registry, kDt);
@@ -777,6 +785,11 @@ void testOnlyASimulatedAnimatorIsHashed() {
     // The rig's content, not its path.
     CHECK_EQ(base, tickedHash(library, "same", true));
     CHECK_MSG(base != tickedHash(library, "changed", true), "a changed key");
+    // Nothing the simulation computes reads an event (a footstep's sidecar): a changed one leaves a recording good.
+    std::vector<AnimationClip> sounding = clips;
+    sounding[0].events = {{0.5f, "step"}};
+    library->Insert("sounding", chain(6), sounding);
+    CHECK_EQ(base, tickedHash(library, "sounding", true));
 }
 
 // ---- a replay, and the two kinds of run -----------------------------------------------------------------------------------------

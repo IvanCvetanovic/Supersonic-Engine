@@ -5610,7 +5610,7 @@ A skeletal animator's clock is the frame's (8g), so nothing a tick does may look
 | Asked in a tick | `SimAnimationSystem::JointModelMatrices` and `JointWorld`: only the asked joints and their parents are sampled; joint overrides (HK2, presentation) are not applied |
 | Drawn | `EvaluatePoses` with the same sampler, `SimulationClock::alpha` of the way between the last two ticks; held, paused or scrubbed, where it is |
 | Events | The keys its ticks crossed are collected on the tick and listed by the next frame in `AnimationEvents::skeletal`, as the frame path's are (presentation: no script is given them) |
-| Hashed | The clip names, clocks, fade, switches, tick count and anchor, and `AnimationLibrary::DigestOf`, a digest of the rig's content (loaded on demand), so a replay against another file diverges |
+| Hashed | The clip names, clocks, fade, switches, tick count and anchor, and `AnimationLibrary::DigestOf`, a digest of the rig's content without its events (loaded on demand), so a replay against another file diverges |
 | Saved | A Runtime checkpoint's optional `SimAnimators` list (tick count, anchor, the clip playing and the fade). A scene file carries only the authored `Animator` block, as before |
 | Headless | `SimulationHost` publishes an `AnimationLibrary*` (the frame's animation system still never runs there) |
 
