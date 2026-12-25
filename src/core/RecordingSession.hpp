@@ -1,15 +1,19 @@
 #pragma once
 
 #include "core/InputRecording.hpp"
+#include "core/StateBreakdown.hpp"
 #include "core/TickInputProvider.hpp"
 
 #include <entt/entity/fwd.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace Supersonic {
 
@@ -36,6 +40,26 @@ public:
         std::string replayPath;   // --replay: a file to play back; empty for none
         std::string recordPath;   // --record: where to write the run; empty for none
     };
+
+    // What a replay found at its first divergence: the tick, the two hashes (both 0 when the reason is a scene load) and, for that
+    // one, the reason in words.
+    struct Divergence {
+        uint64_t tick{0};
+        uint64_t expected{0};
+        uint64_t actual{0};
+        std::string why;
+    };
+
+    // Called once, at the first divergence of a replay, with the world as it stands when the mismatch is found: at the top of the
+    // divergence's tick for a checkpoint, and for a scene load when the run or the recording shows it (card HS17).
+    using DivergenceHook = std::function<void(const entt::registry& registry, const Divergence& divergence)>;
+    void SetDivergenceHook(DivergenceHook hook) { m_divergenceHook = std::move(hook); }
+
+    // --state-dump and --state-dump-tick (card HS17): where to write what the state hash is made of (core/StateBreakdown.hpp), an empty
+    // path for nowhere. With a tick the file is written when the run stands at that tick, in any run (the machine that does not diverge
+    // makes its side this way); without one, at a replay's first divergence. The file holds the ring of the recent ticks' hashes and the
+    // breakdown of the state. Called before the first Step, of any kind of run; while no path is set nothing is hashed for it.
+    void SetStateDump(std::string path, std::optional<uint64_t> tick);
 
     // Open the recording, or the file being replayed, once the scene is loaded.
     //
@@ -137,15 +161,29 @@ private:
     uint64_t m_replayExpectedHash{0};
     uint64_t m_replayActualHash{0};
     std::string m_replayDivergedWhy;
+    DivergenceHook m_divergenceHook;
+
+    // --state-dump (card HS17): the file, the tick it is asked for (none: at the first divergence), the recent ticks' hashes, kept
+    // only while a file is asked for, and whether it has been written.
+    std::string m_dumpPath;
+    std::optional<uint64_t> m_dumpTick;
+    std::optional<StateHash::HashRing> m_dumpRing;
+    bool m_dumped{false};
+
+    // The run stands at `tick`: kept in the ring, and written when it is the tick asked for. Nothing without a file to write.
+    void noteStateAt(const entt::registry& registry, uint64_t tick);
+    // Tells the hook and writes the file asked for at a divergence. Once, for the first one.
+    void reportDivergence(const entt::registry& registry);
+    void writeStateDump(const entt::registry& registry, uint64_t tick, const std::string& headline);
 
     // The first `load` line of the file being replayed that no applied load has matched yet (S19).
     size_t m_nextSceneLoad{0};
 
     // Keeps the FIRST divergence, as the checkpoint compare does, with its reason in words.
-    void divergeOnSceneLoad(uint64_t tick, const std::string& why);
+    void divergeOnSceneLoad(const entt::registry& registry, uint64_t tick, const std::string& why);
 
     // The comparison NoteSceneLoaded and NoteSceneOperation share: `load` is what the run just did, at `tick`.
-    void noteLoadLine(uint64_t tick, const ReplaySceneLoad& load);
+    void noteLoadLine(const entt::registry& registry, uint64_t tick, const ReplaySceneLoad& load);
 
     // A --frames replay that a per-frame pause stopped, and the tick it stopped at (Stalled).
     bool m_replayStalled{false};

@@ -86,6 +86,8 @@ add_engine_test(test_nav)
 add_engine_test(test_spatialgrid)
 # The flow-field service (card HS3): the cost map, fields built a fixed number of cells at a time against a relaxation oracle, the glided direction, the cache's rules and pins.
 add_engine_test(test_flowfield)
+# Size classes, placement queries, dynamic obstacles and terrain on a navigation grid (HS4).
+add_engine_test(test_navmap)
 add_engine_test(test_renderplan)
 add_engine_test(test_sprite)
 # Tween and easing (S18): the 31 curves held to a Python transcription bit for bit (tools/easing_ref.py), the tween step, its targets and refusals, and its place in the state hash.
@@ -336,6 +338,10 @@ add_engine_test(test_projectiles)
 set_tests_properties(test_projectiles PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # Surface types (HP14): the id on a collider, what carries it, the table and its editor. CPU only, no device.
 add_engine_test(test_surfaces)
+# The state hash broken down to entity and field (HS17), its dump, the ring of recent ticks and the replay's divergence hook.
+add_engine_test(test_statebreakdown)
+# WORKING_DIRECTORY: the world it builds reads tests/fixtures/heightmap/ramp16.png, which resolves against the repository root.
+set_tests_properties(test_statebreakdown PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_platform)
 # The programs it runs are CMake's own command mode (S30: platform/Process and core/ScriptBuild), so the suite is told where this CMake is.
 target_compile_definitions(test_platform PRIVATE SUPERSONIC_TEST_CMAKE="${CMAKE_COMMAND}")

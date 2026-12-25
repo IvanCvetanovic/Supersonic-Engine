@@ -139,7 +139,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-111 suites. Rather than repeat the list here - the copy that used to
+113 suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -630,6 +630,17 @@ so the game's own claim is handed the recorded seed back. What is kept is the se
 CLAIMED, taken once on the first recorded tick, not the root a game derived from it.
 `tools/verify-seed-probe.sh` runs the two lines of the app that carry it (see
 "Checking the determinism claim before a push").
+
+```bash
+# A replay that disagrees: what the state is made of, entity by entity and field by field, at its first divergence; then the same
+# tick from the machine that agrees, and a diff of the two (ARCHITECTURE.md 8e, "When a replay disagrees").
+./build/SupersonicHeadless --scene assets/scenes/MainScene.scene --replay run.replay --state-dump there.dump
+./build/SupersonicHeadless --scene assets/scenes/MainScene.scene --replay run.replay --state-dump here.dump --state-dump-tick 120
+```
+
+`--state-dump <path>` (HS17) is refused without `--replay` or `--state-dump-tick <n>`, which would leave nothing to write it;
+`--state-dump-tick` writes it when the run stands at that tick, in any run (record, replay or a plain `--frames` run that plays),
+and is refused without a path. Both work headless and windowed, and without them no output changes.
 
 > **This is about the DEMO SCENE, not about the engine.** Since the pointer
 > joined a recorded tick, a session played with a mouse — Wolf Brigade's taps,

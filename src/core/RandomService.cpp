@@ -186,17 +186,17 @@ void RandomService::PinRunSeed(uint64_t seed) {
 }
 
 void RandomService::FoldInto(StateHash::Mixer& out) const {
-    out.U64(m_rootSeed);
-    out.U64(static_cast<uint64_t>(m_streams.size()));
+    out.Named("rootSeed").U64(m_rootSeed);
+    out.Named("streams").U64(static_cast<uint64_t>(m_streams.size()));
 
     uint64_t total = 0;
     for (const auto& [key, stream] : m_streams) {
-        StateHash::Mixer one(0xcbf29ce484222325ull);
-        one.U64(key);
-        one.U64(stream.State());
+        StateHash::Mixer one = out.Part(0xcbf29ce484222325ull, "stream", key);
+        one.Named("key").U64(key);
+        one.Named("state").U64(stream.State());
         total += one.Value();
     }
-    out.U64(total);
+    out.Named("streamSum").U64(total);
 }
 
 namespace {

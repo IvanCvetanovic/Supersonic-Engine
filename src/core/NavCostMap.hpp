@@ -14,6 +14,18 @@ struct NavCell {
     bool operator==(const NavCell& other) const { return x == other.x && y == other.y; }
 };
 
+// A block of cells, what a building covers: (x, y) is the corner with the smallest column and row, and both sides are cells (HS4).
+struct NavFootprint {
+    uint32_t x{0};
+    uint32_t y{0};
+    uint32_t width{1};
+    uint32_t height{1};
+
+    bool operator==(const NavFootprint& other) const {
+        return x == other.x && y == other.y && width == other.width && height == other.height;
+    }
+};
+
 // The costs of a navigation grid, and nothing that was searched over them.
 //
 // WHY APART FROM THE SEARCH (HS3). A field is an answer to one question ("which way to these goals") about one set of costs, and a

@@ -13,11 +13,14 @@
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/StateBreakdown.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TweenComponent.hpp"
 
 #include <algorithm>
 #include <cstring>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Supersonic::StateHash {
@@ -50,12 +53,6 @@ uint64_t mixFloat(uint64_t hash, float value) {
     return mix(hash, &value, sizeof(value));
 }
 
-uint64_t mixVec3(uint64_t hash, const glm::vec3& v) {
-    hash = mixFloat(hash, v.x);
-    hash = mixFloat(hash, v.y);
-    return mixFloat(hash, v.z);
-}
-
 // The seed every entity's contribution starts from, and the constant an id-bearing entity
 // mixes in ahead of its id. The id is a number in 1 to 2^53 - 1 and an index is a 32-bit
 // one, so without the constant an entity with id 7 and an entity at index 7 would start
@@ -73,14 +70,26 @@ uint64_t stableIdOf(const entt::registry& registry, entt::entity entity) {
 // nothing about where it sits, so the same world hashes the same in a registry whose slots
 // were reused and one whose slots were not. An entity with none keeps the 4-byte index seed
 // byte for byte, which is what every recording and kCanonical were made against.
-uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
-    if (const uint64_t stable = stableIdOf(registry, entity); stable != 0) {
+uint64_t seedFor(const IdComponent* identity, entt::entity entity) {
+    if (const uint64_t stable = identity != nullptr ? identity->value : 0u; stable != 0) {
         const uint64_t hash = mix(kSeed, &kIdSeedDomain, sizeof(kIdSeedDomain));
         return mix(hash, &stable, sizeof(stable));
     }
     const auto index = static_cast<uint32_t>(entt::to_entity(entity));
     return mix(kSeed, &index, sizeof(index));
 }
+
+uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
+    return seedFor(registry.try_get<const IdComponent>(entity), entity);
+}
+
+// One component's storage, looked up once. of() answers as registry.try_get does.
+template <class T>
+struct Column {
+    decltype(std::declval<const entt::registry&>().template storage<T>()) storage;
+    explicit Column(const entt::registry& registry) : storage(registry.template storage<T>()) {}
+    const T* of(entt::entity entity) const { return storage != nullptr && storage->contains(entity) ? &storage->get(entity) : nullptr; }
+};
 
 // Ahead of an entity's group names and of the pending-event fold, so neither can be confused with
 // another term that happens to be the same bytes ("GROUPS" and "EVENTS" in ASCII).
@@ -103,12 +112,138 @@ constexpr uint64_t kLoadedScenesDomain = 0x4c4f414445445343ull; // "LOADEDSC": t
 constexpr uint64_t kHeightmapDomain = 0x4845494748544d50ull;    // "HEIGHTMP": the heightmap file a terrain collider is read from (S25)
 constexpr uint64_t kProjectileDomain = 0x50524f4a45435449ull;   // "PROJECTI": a projectile's running state (HP1)
 
+// "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
+std::string entityText(const entt::registry& registry, entt::entity entity) {
+    const uint64_t stable = stableIdOf(registry, entity);
+    return EntityKeyText(stable != 0, stable != 0 ? stable : static_cast<uint64_t>(entt::to_entity(entity)));
+}
+
+// WHO IS WATCHING THE FOLD (card HS17). The one fold below is told to a watcher, byte by byte and AFTER the byte has gone into the
+// chain, so a watcher can see everything and change nothing, and nothing can be hashed that it does not see. Compute watches with
+// this one, which does nothing; names for fields are built only for a watcher that says kFields, from a lambda that is otherwise
+// never called.
+struct NoWatch {
+    static constexpr bool kFields = false;
+    void beginEntity(const entt::registry&, entt::entity, uint64_t) {}
+    void endEntity(uint64_t) {}
+    void term(const char*) {}                      // the world's term the next bytes belong to
+    void bytes(const void*, size_t) {}             // mixed bytes, for a watcher that does not take fields
+};
+
+// Breakdown's: every field under its entity or its term.
+struct BreakdownWatch {
+    static constexpr bool kFields = true;
+    StateBreakdown out;
+    EntityState entity;
+    bool inEntity{false};
+    const char* termName{""};
+
+    void beginEntity(const entt::registry& registry, entt::entity handle, uint64_t seed) {
+        entity = EntityState{};
+        const uint64_t stable = stableIdOf(registry, handle);
+        entity.hasId = stable != 0;
+        entity.key = stable != 0 ? stable : static_cast<uint64_t>(entt::to_entity(handle));
+        if (const auto* tag = registry.try_get<const TagComponent>(handle)) entity.name = tag->tag;
+        entity.seed = seed;
+        inEntity = true;
+    }
+    void endEntity(uint64_t hash) {
+        entity.hash = hash;
+        out.entities.push_back(std::move(entity));
+        inEntity = false;
+    }
+    void term(const char* name) { termName = name; }
+    void bytes(const void*, size_t) {}
+
+    void field(std::string path, FieldType type, const void* data, size_t size, bool mixed) {
+        Field one{std::move(path), type, size != 0 ? std::string(static_cast<const char*>(data), size) : std::string(), mixed};
+        if (inEntity) {
+            entity.fields.push_back(std::move(one));
+            return;
+        }
+        // A term is made by its first field, so a term whose guard passed and that folded nothing is not listed.
+        if (out.world.empty() || out.world.back().name != termName) out.world.push_back(WorldTerm{termName, {}});
+        out.world.back().fields.push_back(std::move(one));
+    }
+};
+
+// HashTick's: each entity's hash and a hash of each term's bytes, no names.
+struct TickWatch {
+    static constexpr bool kFields = false;
+    std::vector<EntityHash> entities;
+    std::vector<NamedHash> terms;
+    EntityHash entity;
+    bool inEntity{false};
+    const char* termName{""};
+
+    void beginEntity(const entt::registry& registry, entt::entity handle, uint64_t) {
+        const uint64_t stable = stableIdOf(registry, handle);
+        entity = EntityHash{stable != 0, stable != 0 ? stable : static_cast<uint64_t>(entt::to_entity(handle)), 0};
+        inEntity = true;
+    }
+    void endEntity(uint64_t hash) {
+        entity.hash = hash;
+        entities.push_back(entity);
+        inEntity = false;
+    }
+    void term(const char* name) { termName = name; }
+    void bytes(const void* data, size_t size) {
+        if (inEntity) return;
+        if (terms.empty() || terms.back().name != termName) terms.push_back(NamedHash{termName, kSeed});
+        terms.back().hash = mix(terms.back().hash, data, size);
+    }
+};
+
+inline std::string textOf(const char* name) { return name; }
+template <class Make, class = decltype(std::declval<Make&>()())>
+std::string textOf(Make&& make) {
+    return make();
+}
+
+// One chain of the fold. `name` is a string or a lambda that makes one.
+template <class Watch>
+struct Chain {
+    uint64_t hash;
+    Watch& watch;
+
+    template <class Name>
+    void put(Name&& name, FieldType type, const void* data, size_t size) {
+        hash = mix(hash, data, size);
+        if constexpr (Watch::kFields) watch.field(textOf(name), type, data, size, true);
+        else watch.bytes(data, size);
+    }
+    // The 8 bytes that open a component's or a term's part.
+    template <class Name>
+    void marker(Name&& name, const uint64_t& domain) { put(name, FieldType::Marker, &domain, sizeof(domain)); }
+    template <class Name>
+    void f32(Name&& name, const float& value) { put(name, FieldType::F32, &value, sizeof(value)); }
+    template <class Name>
+    void u8(Name&& name, const unsigned char value) { put(name, FieldType::U8, &value, sizeof(value)); }
+    template <class Name>
+    void u32(Name&& name, const uint32_t value) { put(name, FieldType::U32, &value, sizeof(value)); }
+    template <class Name>
+    void i32(Name&& name, const int32_t value) { put(name, FieldType::I32, &value, sizeof(value)); }
+    template <class Name>
+    void u64(Name&& name, const uint64_t value) { put(name, FieldType::U64, &value, sizeof(value)); }
+    // Three floats, x, y and z, as mixVec3 folded them. `name` is the field's, without the axis.
+    void vec3(const char* name, const glm::vec3& v) {
+        f32([&] { return std::string(name) + ".x"; }, v.x);
+        f32([&] { return std::string(name) + ".y"; }, v.y);
+        f32([&] { return std::string(name) + ".z"; }, v.z);
+    }
+    void vec2(const char* name, const glm::vec2& v) {
+        f32([&] { return std::string(name) + ".x"; }, v.x);
+        f32([&] { return std::string(name) + ".y"; }, v.y);
+    }
+};
+
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
 // but a game can write `names` directly, and insertion order is not state: so a component that does
 // not hold the invariant is folded as its normalised copy and not as it stands. Each name goes in
 // with its length, so ("ab", "c") and ("a", "bc") are two different states.
-uint64_t mixGroups(uint64_t hash, const GroupsComponent& groups) {
+template <class Watch>
+void foldGroups(Chain<Watch>& chain, const GroupsComponent& groups) {
     const std::vector<std::string>* names = &groups.names;
     GroupsComponent canonical;
     const bool tidy = std::is_sorted(names->begin(), names->end()) &&
@@ -119,17 +254,15 @@ uint64_t mixGroups(uint64_t hash, const GroupsComponent& groups) {
         canonical.normalise();
         names = &canonical.names;
     }
-    if (names->empty()) return hash;
+    if (names->empty()) return;
 
-    hash = mix(hash, &kGroupsDomain, sizeof(kGroupsDomain));
-    const uint64_t count = names->size();
-    hash = mix(hash, &count, sizeof(count));
-    for (const std::string& name : *names) {
-        const uint64_t length = name.size();
-        hash = mix(hash, &length, sizeof(length));
-        hash = mix(hash, name.data(), name.size());
+    chain.marker("Groups", kGroupsDomain);
+    chain.u64("Groups.count", names->size());
+    for (size_t i = 0; i < names->size(); ++i) {
+        const std::string& name = (*names)[i];
+        chain.u64([&] { return "Groups[" + std::to_string(i) + "].length"; }, name.size());
+        chain.put([&] { return "Groups[" + std::to_string(i) + "].name"; }, FieldType::Text, name.data(), name.size());
     }
-    return hash;
 }
 
 // One pending event as a single value, folded field by field (the record has no padding, and a
@@ -162,19 +295,49 @@ std::vector<Contributor>& contributors() {
 
 // --- Mixer ------------------------------------------------------------------
 
-void Mixer::Bytes(const void* data, size_t bytes) { m_hash = mix(m_hash, data, bytes); }
-void Mixer::Text(std::string_view text) { m_hash = mix(m_hash, text.data(), text.size()); }
-void Mixer::F32(float value) { m_hash = mixFloat(m_hash, value); }
-void Mixer::F64(double value) { m_hash = mix(m_hash, &value, sizeof(value)); }
-void Mixer::I64(int64_t value) { m_hash = mix(m_hash, &value, sizeof(value)); }
-void Mixer::U64(uint64_t value) { m_hash = mix(m_hash, &value, sizeof(value)); }
+void Mixer::write(FieldType type, const void* data, size_t bytes) {
+    m_hash = mix(m_hash, data, bytes);
+    if (m_log != nullptr) {
+        std::string name = m_name != nullptr ? std::string(m_name) : "#" + std::to_string(m_writes);
+        if (m_name != nullptr && m_indexed) name += "[" + std::to_string(m_index) + "]";
+        m_log->push_back(Field{m_prefix + name, type, bytes != 0 ? std::string(static_cast<const char*>(data), bytes) : std::string(), !m_part});
+        ++m_writes;
+    }
+    m_name = nullptr;
+}
+
+Mixer Mixer::Part(uint64_t seed, const char* kind, std::string_view id) const {
+    Mixer one(seed);
+    if (m_log != nullptr) {
+        one.m_log = m_log;
+        one.m_prefix = m_prefix + kind + "[" + std::string(id) + "].";
+        one.m_part = true;
+    }
+    return one;
+}
+
+Mixer Mixer::Part(uint64_t seed, const char* kind, uint64_t id) const {
+    return m_log != nullptr ? Part(seed, kind, std::string_view(std::to_string(id))) : Mixer(seed);
+}
+
+void Mixer::RecordInto(std::vector<Field>* log, std::string prefix) {
+    m_log = log;
+    m_prefix = std::move(prefix);
+}
+
+void Mixer::Bytes(const void* data, size_t bytes) { write(FieldType::Bytes, data, bytes); }
+void Mixer::Text(std::string_view text) { write(FieldType::Text, text.data(), text.size()); }
+void Mixer::F32(float value) { write(FieldType::F32, &value, sizeof(value)); }
+void Mixer::F64(double value) { write(FieldType::F64, &value, sizeof(value)); }
+void Mixer::I64(int64_t value) { write(FieldType::I64, &value, sizeof(value)); }
+void Mixer::U64(uint64_t value) { write(FieldType::U64, &value, sizeof(value)); }
 
 void Mixer::Bool(bool value) {
     // One byte, not sizeof(bool), which is not required to be one and is not the
     // same on every compiler. A padded bool would fold the padding too, and
     // padding is not state.
     const unsigned char byte = value ? 1u : 0u;
-    m_hash = mix(m_hash, &byte, 1);
+    write(FieldType::U8, &byte, 1);
 }
 
 // --- registration -----------------------------------------------------------
@@ -239,7 +402,27 @@ bool RegisterExtendedCoverage() {
 
 std::size_t ContributorCount() { return contributors().size(); }
 
-uint64_t Compute(const entt::registry& registry) {
+namespace {
+
+// A term of the world folded through a Mixer of its own (the random service, the audio ledger, the globals, the loaded scenes): its
+// value is what goes into the chain, and what the Mixer was given is listed behind it, not mixed, for a watcher that takes fields.
+template <class Watch, class Fill>
+void foldMixed(Chain<Watch>& chain, const char* term, const uint64_t& domain, const Fill& fill) {
+    Mixer folded(mix(kSeed, &domain, sizeof(domain)));
+    std::vector<Field> writes;
+    if constexpr (Watch::kFields) folded.RecordInto(&writes, std::string(term) + ".");
+    fill(folded);
+    const uint64_t value = folded.Value();
+    chain.watch.term(term);
+    chain.u64(term, value);
+    if constexpr (Watch::kFields) {
+        for (const Field& write : writes) chain.watch.field(write.path, write.type, write.bytes.data(), write.bytes.size(), false);
+    }
+}
+
+// The whole of what the hash is. Compute, Breakdown and HashTick are this with three watchers.
+template <class Watch>
+uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<ContributorState>* contributed) {
     uint64_t total = 0;
     uint64_t entities = 0;
 
@@ -272,6 +455,22 @@ uint64_t Compute(const entt::registry& registry) {
     // S25: read once as well. A world with no heightfield collider, which is every world that has no terrain, never looks for a source.
     const auto* terrainStorage = registry.storage<HeightfieldColliderComponent>();
     const bool anyTerrain = terrainStorage != nullptr && !terrainStorage->empty();
+
+    // Each component's storage, looked up ONCE: try_get on the registry looks it up by type on every call, which this walk would do a dozen
+    // times for every entity.
+    const Column<TransformComponent> transforms{registry};
+    const Column<RigidBodyComponent> bodies{registry};
+    const Column<CharacterControllerComponent> controllers{registry};
+    const Column<ProjectileComponent> projectiles{registry};
+    const Column<MovingPlatformComponent> platforms{registry};
+    const Column<CameraFollowComponent> rigs{registry};
+    const Column<ScriptComponent> scripts{registry};
+    const Column<SpriteAnimationComponent> sprites{registry};
+    const Column<TweenComponent> tweenSets{registry};
+    const Column<TilemapComponent> tilemaps{registry};
+    const Column<GroupsComponent> groupSets{registry};
+    const Column<HeightfieldColliderComponent> terrains{registry};
+    const Column<IdComponent> identities{registry};
 
     for (auto entity : registry.view<entt::entity>()) {
         // Seeded with the entity, so a value found on a different entity is a
@@ -307,83 +506,82 @@ uint64_t Compute(const entt::registry& registry) {
         // two (a game creating entities by hand in an in-use registry) hashes the
         // id-less ones by index, and for those the defect remains: the engine does not
         // mint behind a game's back, and EntityIds::Assign is the way to close it.
-        uint64_t hash = seedFor(registry, entity);
+        Chain<Watch> chain{seedFor(identities.of(entity), entity), watch};
+        watch.beginEntity(registry, entity, chain.hash);
 
-        if (const auto* transform = registry.try_get<const TransformComponent>(entity)) {
-            hash = mixVec3(hash, transform->position);
-            hash = mixVec3(hash, transform->rotation);
-            hash = mixVec3(hash, transform->scale);
+        if (const auto* transform = transforms.of(entity)) {
+            chain.vec3("Transform.position", transform->position);
+            chain.vec3("Transform.rotation", transform->rotation);
+            chain.vec3("Transform.scale", transform->scale);
         }
 
-        if (const auto* body = registry.try_get<const RigidBodyComponent>(entity)) {
-            hash = mixVec3(hash, body->velocity);
-            hash = mixVec3(hash, body->angularVelocity);
-            hash = mixFloat(hash, body->mass);
+        if (const auto* body = bodies.of(entity)) {
+            chain.vec3("RigidBody.velocity", body->velocity);
+            chain.vec3("RigidBody.angularVelocity", body->angularVelocity);
+            chain.f32("RigidBody.mass", body->mass);
 
             // Sleep is part of the state, not an optimisation detail. A body
             // asleep on one machine and awake on another will diverge on the
             // next thing that touches it.
-            const unsigned char sleeping = body->isSleeping ? 1u : 0u;
-            hash = mix(hash, &sleeping, 1);
-            hash = mixFloat(hash, body->sleepTimer);
+            chain.u8("RigidBody.isSleeping", body->isSleeping ? 1u : 0u);
+            chain.f32("RigidBody.sleepTimer", body->sleepTimer);
 
             // THE THREE OPT-IN FIELDS (S2), folded ONLY when one is not its default, so a body that never set one hashes to the number it always did (kCanonical, every recording).
             // They are state by the rule at the top of StateHash.hpp: game code writes them at run time (a fall multiplier switched on at the apex) and a later tick reads them.
             if (body->gravityScale != 1.0f || body->maxLinearSpeed != 0.0f || body->maxFallSpeed != 0.0f) {
-                hash = mix(hash, &kBodyLimitsDomain, sizeof(kBodyLimitsDomain));
-                hash = mixFloat(hash, body->gravityScale);
-                hash = mixFloat(hash, body->maxLinearSpeed);
-                hash = mixFloat(hash, body->maxFallSpeed);
+                chain.marker("RigidBody.limits", kBodyLimitsDomain);
+                chain.f32("RigidBody.gravityScale", body->gravityScale);
+                chain.f32("RigidBody.maxLinearSpeed", body->maxLinearSpeed);
+                chain.f32("RigidBody.maxFallSpeed", body->maxFallSpeed);
             }
         }
 
         // A CHARACTER CONTROLLER'S STATE (S2), only for an entity that has the component. Everything of State is hashed, not only what the next Move reads, because game code reads
         // grounded and floorVelocity on a later tick (the rule at the top of StateHash.hpp). The authored half (slope limit, skin, step height) is not state. The floor is named by the
         // entity's stable id when it has one and its index otherwise, as an entity's own seed is (an index alone is a slot, and slots are reused); all ones when there is none.
-        if (const auto* controller = registry.try_get<const CharacterControllerComponent>(entity)) {
+        if (const auto* controller = controllers.of(entity)) {
             const auto& state = controller->state;
-            hash = mix(hash, &kCharacterDomain, sizeof(kCharacterDomain));
-            const unsigned char flags[3] = {static_cast<unsigned char>(state.grounded ? 1 : 0), static_cast<unsigned char>(state.onWall ? 1 : 0), static_cast<unsigned char>(state.onCeiling ? 1 : 0)};
-            hash = mix(hash, flags, sizeof(flags));
-            hash = mixVec3(hash, state.floorNormal);
-            hash = mixVec3(hash, state.wallNormal);
-            hash = mixVec3(hash, state.floorVelocity);
-            hash = mixVec3(hash, state.floorLocalPoint);
-            hash = mixVec3(hash, state.floorPosition);
-            hash = mixVec3(hash, state.floorRotation);
-            hash = mixVec3(hash, state.floorScale);
-            hash = mixVec3(hash, state.lastPosition);
+            chain.marker("CharacterController", kCharacterDomain);
+            chain.u8("CharacterController.grounded", state.grounded ? 1u : 0u);
+            chain.u8("CharacterController.onWall", state.onWall ? 1u : 0u);
+            chain.u8("CharacterController.onCeiling", state.onCeiling ? 1u : 0u);
+            chain.vec3("CharacterController.floorNormal", state.floorNormal);
+            chain.vec3("CharacterController.wallNormal", state.wallNormal);
+            chain.vec3("CharacterController.floorVelocity", state.floorVelocity);
+            chain.vec3("CharacterController.floorLocalPoint", state.floorLocalPoint);
+            chain.vec3("CharacterController.floorPosition", state.floorPosition);
+            chain.vec3("CharacterController.floorRotation", state.floorRotation);
+            chain.vec3("CharacterController.floorScale", state.floorScale);
+            chain.vec3("CharacterController.lastPosition", state.lastPosition);
             uint64_t floor = ~0ull;
             if (state.floorEntity != entt::null && registry.valid(state.floorEntity)) {
                 const uint64_t stable = stableIdOf(registry, state.floorEntity);
                 floor = stable != 0 ? (kIdSeedDomain ^ stable) : static_cast<uint64_t>(entt::to_entity(state.floorEntity));
             }
-            hash = mix(hash, &floor, sizeof(floor));
-            const uint32_t since = state.ticksSinceGrounded;
-            hash = mix(hash, &since, sizeof(since));
+            chain.u64("CharacterController.floor", floor);
+            chain.u32("CharacterController.ticksSinceGrounded", state.ticksSinceGrounded);
         }
 
         // A PROJECTILE'S RUNNING STATE (HP1), only for an entity that has the component: the velocity the next tick moves it by, the ticks it has moved, the pierces and bounces it
         // has used and what it has passed through. Its tuning (radius, drag, counts, mask, owner) is authored and no tick writes it; its place is hashed above as any transform's.
         // A scene with none contributes nothing, so no pinned value moves.
-        if (const auto* projectile = registry.try_get<const ProjectileComponent>(entity)) {
-            hash = mix(hash, &kProjectileDomain, sizeof(kProjectileDomain));
-            hash = mixVec3(hash, projectile->velocity);
-            hash = mix(hash, &projectile->ticksAlive, sizeof(projectile->ticksAlive));
-            hash = mix(hash, &projectile->pierced, sizeof(projectile->pierced));
-            hash = mix(hash, &projectile->bounced, sizeof(projectile->bounced));
-            const unsigned char stopped = projectile->stopped ? 1 : 0;
-            hash = mix(hash, &stopped, sizeof(stopped));
-            const uint64_t passedCount = projectile->passed.size();
-            hash = mix(hash, &passedCount, sizeof(passedCount));
-            for (const ProjectileComponent::Passed& past : projectile->passed) {
+        if (const auto* projectile = projectiles.of(entity)) {
+            chain.marker("Projectile", kProjectileDomain);
+            chain.vec3("Projectile.velocity", projectile->velocity);
+            chain.u32("Projectile.ticksAlive", projectile->ticksAlive);
+            chain.u32("Projectile.pierced", projectile->pierced);
+            chain.u32("Projectile.bounced", projectile->bounced);
+            chain.u8("Projectile.stopped", projectile->stopped ? 1 : 0);
+            chain.u64("Projectile.passedCount", projectile->passed.size());
+            for (size_t i = 0; i < projectile->passed.size(); ++i) {
+                const ProjectileComponent::Passed& past = projectile->passed[i];
                 uint64_t target = ~0ull;
                 if (past.entity != entt::null && registry.valid(past.entity)) {
                     const uint64_t stable = stableIdOf(registry, past.entity);
                     target = stable != 0 ? (kIdSeedDomain ^ stable) : static_cast<uint64_t>(entt::to_entity(past.entity));
                 }
-                hash = mix(hash, &target, sizeof(target));
-                hash = mix(hash, &past.part, sizeof(past.part));
+                chain.u64([&] { return "Projectile.passed[" + std::to_string(i) + "].entity"; }, target);
+                chain.u32([&] { return "Projectile.passed[" + std::to_string(i) + "].part"; }, past.part);
             }
         }
 
@@ -391,12 +589,11 @@ uint64_t Compute(const entt::registry& registry) {
         // left, and the next tick reads them, so they are state by the rule at the top of StateHash.hpp. The path, the speed and the pause are authored and are not
         // (the table of a tile collider and a character controller's slope limit are not either); the platform's transform and velocity are hashed above, as any
         // body's. A scene with none contributes nothing, so no pinned value moves.
-        if (const auto* platform = registry.try_get<const MovingPlatformComponent>(entity)) {
-            hash = mix(hash, &kPlatformDomain, sizeof(kPlatformDomain));
-            hash = mix(hash, &platform->segment, sizeof(platform->segment));
-            hash = mixFloat(hash, platform->along);
-            const int32_t waiting = platform->pauseLeft;
-            hash = mix(hash, &waiting, sizeof(waiting));
+        if (const auto* platform = platforms.of(entity)) {
+            chain.marker("MovingPlatform", kPlatformDomain);
+            chain.u32("MovingPlatform.segment", platform->segment);
+            chain.f32("MovingPlatform.along", platform->along);
+            chain.i32("MovingPlatform.pauseLeft", platform->pauseLeft);
         }
 
         // A 2D CAMERA RIG's state (S16, core/CameraFollow.hpp): where the follow had put the camera, how fast it was going, the look-ahead, where the target
@@ -404,24 +601,18 @@ uint64_t Compute(const entt::registry& registry) {
         // the zoom it heads for). A tick writes all of it and the next reads it, so it is state by the rule at the top of StateHash.hpp. What a scene authors and
         // no tick writes (the model, the smoothing, the dead zone, the bounds, the shake and pixel settings) is not, and nothing the renderer makes of it
         // (the shake's offset, the snap, the fit, parallax) ever is. A scene with no rig contributes nothing, so no pinned value moves.
-        if (const auto* rig = registry.try_get<const CameraFollowComponent>(entity)) {
-            hash = mix(hash, &kCameraRigDomain, sizeof(kCameraRigDomain));
-            const uint8_t flags = static_cast<uint8_t>((rig->initialised ? 1u : 0u) | (rig->zoomInitialised ? 2u : 0u) | (rig->hasLastTarget ? 4u : 0u));
-            hash = mix(hash, &flags, sizeof(flags));
-            hash = mixFloat(hash, rig->position.x);
-            hash = mixFloat(hash, rig->position.y);
-            hash = mixFloat(hash, rig->velocity.x);
-            hash = mixFloat(hash, rig->velocity.y);
-            hash = mixFloat(hash, rig->lookAheadValue.x);
-            hash = mixFloat(hash, rig->lookAheadValue.y);
-            hash = mixFloat(hash, rig->lastTarget.x);
-            hash = mixFloat(hash, rig->lastTarget.y);
-            hash = mixFloat(hash, rig->zoom);
-            hash = mixFloat(hash, rig->zoomVelocity);
-            hash = mixFloat(hash, rig->trauma);
-            const uint64_t target = rig->target.id;
-            hash = mix(hash, &target, sizeof(target));
-            hash = mixFloat(hash, rig->zoomTarget);
+        if (const auto* rig = rigs.of(entity)) {
+            chain.marker("CameraFollow", kCameraRigDomain);
+            chain.u8("CameraFollow.flags", static_cast<uint8_t>((rig->initialised ? 1u : 0u) | (rig->zoomInitialised ? 2u : 0u) | (rig->hasLastTarget ? 4u : 0u)));
+            chain.vec2("CameraFollow.position", rig->position);
+            chain.vec2("CameraFollow.velocity", rig->velocity);
+            chain.vec2("CameraFollow.lookAheadValue", rig->lookAheadValue);
+            chain.vec2("CameraFollow.lastTarget", rig->lastTarget);
+            chain.f32("CameraFollow.zoom", rig->zoom);
+            chain.f32("CameraFollow.zoomVelocity", rig->zoomVelocity);
+            chain.f32("CameraFollow.trauma", rig->trauma);
+            chain.u64("CameraFollow.target", rig->target.id);
+            chain.f32("CameraFollow.zoomTarget", rig->zoomTarget);
         }
 
         // WHERE A SCRIPT IS, which is the rule at the top of the header applied
@@ -440,20 +631,22 @@ uint64_t Compute(const entt::registry& registry) {
         // `state` is the order the script wrote its names in, and two runs
         // that wrote the same names in a different order have not agreed -
         // that IS a divergence, and the one case where order is the state.
-        if (const auto* script = registry.try_get<const ScriptComponent>(entity)) {
-            for (const auto& [name, value] : script->state) {
-                hash = mix(hash, name.data(), name.size());
-                hash = mixFloat(hash, value);
+        if (const auto* script = scripts.of(entity)) {
+            for (size_t i = 0; i < script->state.size(); ++i) {
+                const auto& [name, value] = script->state[i];
+                // The name is in the path too, so a difference reads as the script's own word for it.
+                const auto at = [&, &key = name] { return "Script.state[" + std::to_string(i) + ":" + key + "]"; };
+                chain.put([&] { return at() + ".name"; }, FieldType::Text, name.data(), name.size());
+                chain.f32([&] { return at() + ".value"; }, value);
             }
 
             // The script's own clock, and whether it has started. Derived from
             // the simulation clock rather than accumulated, so it reproduces -
             // but it is read by the next tick, so it still has to be in here or
             // a script enabled one tick apart in two runs hashes the same.
-            hash = mixFloat(hash, script->elapsed);
-            hash = mixFloat(hash, script->clockOrigin);
-            const unsigned char started = script->clockStarted ? 1u : 0u;
-            hash = mix(hash, &started, 1);
+            chain.f32("Script.elapsed", script->elapsed);
+            chain.f32("Script.clockOrigin", script->clockOrigin);
+            chain.u8("Script.clockStarted", script->clockStarted ? 1u : 0u);
         }
 
         // WHICH FRAME A FLIPBOOK IS ON, by the same rule that admitted a
@@ -466,11 +659,10 @@ uint64_t Compute(const entt::registry& registry) {
         // divergence. `playing` is in here because a non-looping animation
         // clears it on the tick it finishes, which makes it a tick's output and
         // not a setting.
-        if (const auto* sprite = registry.try_get<const SpriteAnimationComponent>(entity)) {
-            hash = mix(hash, &sprite->frame, sizeof(sprite->frame));
-            hash = mixFloat(hash, sprite->elapsed);
-            const unsigned char playing = sprite->playing ? 1u : 0u;
-            hash = mix(hash, &playing, 1);
+        if (const auto* sprite = sprites.of(entity)) {
+            chain.u32("SpriteAnimation.frame", sprite->frame);
+            chain.f32("SpriteAnimation.elapsed", sprite->elapsed);
+            chain.u8("SpriteAnimation.playing", sprite->playing ? 1u : 0u);
         }
 
         // THE TWEENS OF AN ENTITY THAT HAS ANY (S18). A tween is a tick's output read by the next tick (its elapsed
@@ -478,24 +670,26 @@ uint64_t Compute(const entt::registry& registry) {
         // (which the system removes with the last tween), so a world that never tweens contributes not one byte more
         // than it did. All of it is runtime state - nothing here is authored - so all of it is folded, the name of a
         // state value included: two runs that tween different entries have not agreed.
-        if (const auto* tweens = registry.try_get<const TweenComponent>(entity)) {
-            hash = mix(hash, &kTweenDomain, sizeof(kTweenDomain));
-            hash = mix(hash, &tweens->nextId, sizeof(tweens->nextId));
-            const auto count = static_cast<uint32_t>(tweens->tweens.size());
-            hash = mix(hash, &count, sizeof(count));
-            for (const Tween& tween : tweens->tweens) {
-                hash = mix(hash, &tween.id, sizeof(tween.id));
-                const unsigned char kinds[4] = {static_cast<unsigned char>(tween.target), static_cast<unsigned char>(tween.loop),
-                                                static_cast<unsigned char>(tween.finished ? 1u : 0u), 0u};
-                hash = mix(hash, kinds, sizeof(kinds));
-                hash = mix(hash, &tween.easing, sizeof(tween.easing));
-                for (const float value : tween.from) hash = mixFloat(hash, value);
-                for (const float value : tween.to) hash = mixFloat(hash, value);
-                hash = mixFloat(hash, tween.duration);
-                hash = mixFloat(hash, tween.elapsed);
-                const auto nameBytes = static_cast<uint32_t>(tween.name.size());
-                hash = mix(hash, &nameBytes, sizeof(nameBytes));
-                hash = mix(hash, tween.name.data(), tween.name.size());
+        if (const auto* tweens = tweenSets.of(entity)) {
+            chain.marker("Tween", kTweenDomain);
+            chain.u32("Tween.nextId", tweens->nextId);
+            chain.u32("Tween.count", static_cast<uint32_t>(tweens->tweens.size()));
+            for (size_t i = 0; i < tweens->tweens.size(); ++i) {
+                const Tween& tween = tweens->tweens[i];
+                const auto at = [&](const char* field) { return "Tween[" + std::to_string(i) + "]." + field; };
+                chain.u32([&] { return at("id"); }, tween.id);
+                // Four bytes, the last of them nothing.
+                chain.u8([&] { return at("target"); }, static_cast<unsigned char>(tween.target));
+                chain.u8([&] { return at("loop"); }, static_cast<unsigned char>(tween.loop));
+                chain.u8([&] { return at("finished"); }, static_cast<unsigned char>(tween.finished ? 1u : 0u));
+                chain.u8([&] { return at("reserved"); }, 0u);
+                chain.u32([&] { return at("easing"); }, tween.easing);
+                for (int k = 0; k < 4; ++k) chain.f32([&] { return at("from") + "[" + std::to_string(k) + "]"; }, tween.from[k]);
+                for (int k = 0; k < 4; ++k) chain.f32([&] { return at("to") + "[" + std::to_string(k) + "]"; }, tween.to[k]);
+                chain.f32([&] { return at("duration"); }, tween.duration);
+                chain.f32([&] { return at("elapsed"); }, tween.elapsed);
+                chain.u32([&] { return at("nameBytes"); }, static_cast<uint32_t>(tween.name.size()));
+                chain.put([&] { return at("name"); }, FieldType::Text, tween.name.data(), tween.name.size());
             }
         }
 
@@ -517,18 +711,28 @@ uint64_t Compute(const entt::registry& registry) {
         // must hash alike too: it is the logical content that is state, not
         // the length of the vector holding it. Bounded by the cap, past which
         // nothing allocates or draws and the size already tells the maps apart.
-        if (const auto* tilemap = registry.try_get<const TilemapComponent>(entity)) {
-            hash = mix(hash, &tilemap->width, sizeof(tilemap->width));
-            hash = mix(hash, &tilemap->height, sizeof(tilemap->height));
+        if (const auto* tilemap = tilemaps.of(entity)) {
+            chain.u32("Tilemap.width", tilemap->width);
+            chain.u32("Tilemap.height", tilemap->height);
             // The count is 64-bit, because a map whose size was written directly
             // may be over the cap; what is present is at most the vector's length.
             const uint64_t cellCount = tilemap->cellCount();
-            const size_t present = static_cast<size_t>(
-                tilemap->cells.size() < cellCount ? tilemap->cells.size() : cellCount);
-            if (present > 0) hash = mix(hash, tilemap->cells.data(), present * sizeof(int32_t));
-            if (tilemap->withinCap()) {
-                const int32_t empty = TilemapComponent::kEmpty;
-                for (uint64_t i = present; i < cellCount; ++i) hash = mix(hash, &empty, sizeof(empty));
+            const uint64_t present = tilemap->cells.size() < cellCount ? tilemap->cells.size() : cellCount;
+            // The cells past the vector's end read as empty, and are folded as empties while the map is within the cap.
+            const uint64_t folded = tilemap->withinCap() ? cellCount : present;
+            // In runs of 32 cells, so that a changed tile is named within 32. A run is the same bytes however it is cut.
+            constexpr uint64_t kRun = 32;
+            int32_t padded[kRun];
+            for (uint64_t first = 0; first < folded; first += kRun) {
+                const uint64_t length = folded - first < kRun ? folded - first : kRun;
+                const int32_t* cells = padded;
+                if (first + length <= present) {
+                    cells = tilemap->cells.data() + first;
+                } else {
+                    for (uint64_t i = 0; i < length; ++i) padded[i] = first + i < present ? tilemap->cells[first + i] : TilemapComponent::kEmpty;
+                }
+                chain.put([&] { return "Tilemap.cells[" + std::to_string(first) + ".." + std::to_string(first + length - 1) + "]"; }, FieldType::I32Array, cells,
+                          static_cast<size_t>(length) * sizeof(int32_t));
             }
         }
 
@@ -539,8 +743,8 @@ uint64_t Compute(const entt::registry& registry) {
         // existed before groups - contributes what it always did. TagComponent is NOT here and stays
         // out: the name is authored display data, and hashing it would report a rename as a
         // divergence; a game that renames at run time and looks up by name registers a contributor.
-        if (const auto* groups = registry.try_get<const GroupsComponent>(entity)) {
-            hash = mixGroups(hash, *groups);
+        if (const auto* groups = groupSets.of(entity)) {
+            foldGroups(chain, *groups);
         }
 
         // WHETHER THE ENTITY IS SWITCHED OFF (InactiveComponent), after every other term of its own, by the rule at the top
@@ -551,26 +755,23 @@ uint64_t Compute(const entt::registry& registry) {
         // hashed is the entity's OWN flag. "Inactive in the hierarchy" is a pure function of the flag and the parent links
         // and is not state of its own (HierarchyComponent::parent is not hashed either, which is S6's and X2's to decide).
         if (anyInactive && registry.all_of<InactiveComponent>(entity)) {
-            hash = mix(hash, &kInactiveDomain, sizeof(kInactiveDomain));
-            const unsigned char off = 1u;
-            hash = mix(hash, &off, 1);
+            chain.marker("Inactive", kInactiveDomain);
+            chain.u8("Inactive.value", 1u);
         }
 
         // WHETHER A SCENE SWITCH KEEPS THE ENTITY (PersistOnLoadComponent, core/PersistOnLoad.hpp, card S19), after the flag above and folded the same way: only
         // when the tag is there, so no world that never used it hashes differently. Authored, and state all the same: a script's loadSceneMode and a layer's
         // RequestLoad read it through what survives, so two runs that disagree on which entity is kept have not agreed, and the world each leaves is different.
         if (anyPersist && registry.all_of<PersistOnLoadComponent>(entity)) {
-            hash = mix(hash, &kPersistDomain, sizeof(kPersistDomain));
-            const unsigned char kept = 1u;
-            hash = mix(hash, &kept, 1);
+            chain.marker("Persist", kPersistDomain);
+            chain.u8("Persist.value", 1u);
         }
 
         // THE ADDITIVE SCENE THE ENTITY BELONGS TO (SceneMember, core/SceneMembership.hpp, card X4): folded only when the entity carries one, after the terms above. Runtime
         // only and in no file, and state all the same: which entities an unload takes is a function of it, so two runs that disagree on it have not agreed.
         if (anyMember && registry.all_of<SceneMember>(entity)) {
-            hash = mix(hash, &kSceneMemberDomain, sizeof(kSceneMemberDomain));
-            const uint32_t scene = registry.get<SceneMember>(entity).id;
-            hash = mix(hash, &scene, sizeof(scene));
+            chain.marker("SceneMember", kSceneMemberDomain);
+            chain.u32("SceneMember.scene", registry.get<SceneMember>(entity).id);
         }
 
         // THE HEIGHTMAP FILE A TERRAIN IS READ FROM (HeightfieldColliderComponent::sourcePath, core/HeightfieldCache.hpp, card S25), folded ONLY for an entity whose collider names one, so
@@ -579,12 +780,11 @@ uint64_t Compute(const entt::registry& registry) {
         // run that recorded against one file and a replay that finds another, or none, diverges at the first checkpoint, which is before the first step reads a surface. The authored
         // numbers (scale, thickness, layers) stay unhashed, as every collider's do. The digest decodes on demand through the registry's cache, so the same file hashes alike cold and warm.
         if (anyTerrain) {
-            if (const auto* terrain = registry.try_get<const HeightfieldColliderComponent>(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
+            if (const auto* terrain = terrains.of(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
                 const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, *terrain);
-                hash = mix(hash, &kHeightmapDomain, sizeof(kHeightmapDomain));
-                const unsigned char status = digest.ok ? 1u : 0u;
-                hash = mix(hash, &status, 1);
-                hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));
+                chain.marker("Heightmap", kHeightmapDomain);
+                chain.u8("Heightmap.read", digest.ok ? 1u : 0u);
+                chain.u64("Heightmap.contentHash", digest.contentHash);
             }
         }
 
@@ -592,14 +792,15 @@ uint64_t Compute(const entt::registry& registry) {
         // answer. EnTT iterates in an order that depends on how components
         // were added and removed rather than on the state, and folding the
         // per-entity hashes in sequence would report that as a divergence.
-        total += hash;
+        total += chain.hash;
         ++entities;
+        watch.endEntity(chain.hash);
     }
 
     // The count, so an entity whose contribution happens to be zero, or a pair
     // that cancels, cannot hide. Folded in at the end where the order-
     // independence above is already established.
-    uint64_t hash = mix(total, &entities, sizeof(entities));
+    Chain<Watch> chain{mix(total, &entities, sizeof(entities)), watch};
 
     // WHAT THE NEXT SPAWN WILL BE CALLED. The allocator's counter is read by every spawn, so
     // two worlds with the same entities and a different counter name their next entity
@@ -607,7 +808,8 @@ uint64_t Compute(const entt::registry& registry) {
     // once it is above 1: a registry that is not in use, or is in use and has handed out
     // nothing, hashes byte for byte as it did before ids existed.
     if (const uint64_t next = EntityIds::NextToAllocate(registry); next > 1) {
-        hash = mix(hash, &next, sizeof(next));
+        watch.term("ids");
+        chain.u64("ids.next", next);
     }
 
     // THE WORLD'S OWN SETTINGS, which are not on any entity.
@@ -626,19 +828,17 @@ uint64_t Compute(const entt::registry& registry) {
     // at the top of the header, not an argument for hashing the context
     // wholesale.
     if (const auto* physics = registry.ctx().find<const PhysicsSettings>()) {
-        hash = mixVec3(hash, physics->gravity);
-        const unsigned char ground = physics->hasGroundPlane ? 1u : 0u;
-        hash = mix(hash, &ground, 1);
-        hash = mixFloat(hash, physics->groundPlaneY);
+        watch.term("physics");
+        chain.vec3("physics.gravity", physics->gravity);
+        chain.u8("physics.hasGroundPlane", physics->hasGroundPlane ? 1u : 0u);
+        chain.f32("physics.groundPlaneY", physics->groundPlaneY);
 
         // The two opt-in switches change what a tick computes, so a run with one
         // on is a different simulation from the same scene with it off. Folded in
         // ONLY when on: with both off the hash is byte for byte what it was, which
         // is what every recording and kCanonical were made against.
         if (physics->stableContactOrder || physics->sortedContactExits) {
-            const unsigned char switches = static_cast<unsigned char>(
-                (physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u));
-            hash = mix(hash, &switches, 1);
+            chain.u8("physics.switches", static_cast<unsigned char>((physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u)));
         }
 
         // The solver's tuning numbers (PhysicsSettings::solver) change what every tick computes, so a run under one value and a replay under another
@@ -649,22 +849,20 @@ uint64_t Compute(const entt::registry& registry) {
         const SolverSettings solver = physics->solver.Sanitised();
         if (!solver.IsDefault()) {
             constexpr unsigned char kSolverMarker = 0x53;   // 'S'
-            hash = mix(hash, &kSolverMarker, 1);
-            const int32_t velocityIterations = solver.velocityIterations;
-            const int32_t jointIterations = solver.jointIterations;
-            hash = mix(hash, &velocityIterations, sizeof(velocityIterations));
-            hash = mix(hash, &jointIterations, sizeof(jointIterations));
-            hash = mixFloat(hash, solver.slop);
-            hash = mixFloat(hash, solver.correction);
-            hash = mixFloat(hash, solver.restVelocity);
-            hash = mixFloat(hash, solver.bounceBurial);
-            hash = mixFloat(hash, solver.sleepLinearVelocity);
-            hash = mixFloat(hash, solver.sleepAngularVelocity);
-            hash = mixFloat(hash, solver.sleepTime);
-            hash = mixFloat(hash, solver.sleepWakeDistance);
-            hash = mixFloat(hash, solver.defaultFriction);
-            hash = mixFloat(hash, solver.defaultRestitution);
-            hash = mixFloat(hash, solver.stepHz);
+            chain.u8("physics.solver", kSolverMarker);
+            chain.i32("physics.solver.velocityIterations", solver.velocityIterations);
+            chain.i32("physics.solver.jointIterations", solver.jointIterations);
+            chain.f32("physics.solver.slop", solver.slop);
+            chain.f32("physics.solver.correction", solver.correction);
+            chain.f32("physics.solver.restVelocity", solver.restVelocity);
+            chain.f32("physics.solver.bounceBurial", solver.bounceBurial);
+            chain.f32("physics.solver.sleepLinearVelocity", solver.sleepLinearVelocity);
+            chain.f32("physics.solver.sleepAngularVelocity", solver.sleepAngularVelocity);
+            chain.f32("physics.solver.sleepTime", solver.sleepTime);
+            chain.f32("physics.solver.sleepWakeDistance", solver.sleepWakeDistance);
+            chain.f32("physics.solver.defaultFriction", solver.defaultFriction);
+            chain.f32("physics.solver.defaultRestitution", solver.defaultRestitution);
+            chain.f32("physics.solver.stepHz", solver.stepHz);
         }
     }
 
@@ -698,8 +896,27 @@ uint64_t Compute(const entt::registry& registry) {
         if (!ones.empty()) {
             uint64_t pairTotal = 0;
             for (const uint64_t one : ones) pairTotal += one;
-            hash = mix(hash, &kExceptionsDomain, sizeof(kExceptionsDomain));
-            hash = mix(hash, &pairTotal, sizeof(pairTotal));
+            watch.term("exceptions");
+            chain.marker("exceptions", kExceptionsDomain);
+            chain.u64("exceptions.pairTotal", pairTotal);
+            if constexpr (Watch::kFields) {
+                // Which pairs, for a reader: the two entities of each, the lower name first, each pair once.
+                std::vector<std::string> names;
+                for (const uint64_t key : exceptions->pairs) {
+                    const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+                    const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+                    if (low == high || !registry.valid(low) || !registry.valid(high)) continue;
+                    std::string first = entityText(registry, low);
+                    std::string second = entityText(registry, high);
+                    if (second < first) std::swap(first, second);
+                    names.push_back(first + " " + second);
+                }
+                std::sort(names.begin(), names.end());
+                names.erase(std::unique(names.begin(), names.end()), names.end());
+                for (size_t i = 0; i < names.size(); ++i) {
+                    watch.field("exceptions.pair[" + std::to_string(i) + "]", FieldType::Text, names[i].data(), names[i].size(), false);
+                }
+            }
         }
     }
 
@@ -719,10 +936,11 @@ uint64_t Compute(const entt::registry& registry) {
         const uint32_t holdRemaining = dial != nullptr ? dial->holdTicksRemaining : 0u;
         const uint64_t heldTicks = clock != nullptr ? clock->heldTicks : 0u;
         if (worldHeld != 0 || holdRemaining != 0 || heldTicks != 0) {
-            hash = mix(hash, &kWorldHoldDomain, sizeof(kWorldHoldDomain));
-            hash = mix(hash, &worldHeld, 1);
-            hash = mix(hash, &holdRemaining, sizeof(holdRemaining));
-            hash = mix(hash, &heldTicks, sizeof(heldTicks));
+            watch.term("hold");
+            chain.marker("hold", kWorldHoldDomain);
+            chain.u8("hold.worldHeld", worldHeld);
+            chain.u32("hold.holdTicksRemaining", holdRemaining);
+            chain.u64("hold.heldTicks", heldTicks);
         }
     }
 
@@ -739,10 +957,32 @@ uint64_t Compute(const entt::registry& registry) {
     if (const auto& pending = EventQueue::Pending(registry); !pending.empty()) {
         uint64_t eventTotal = 0;
         for (const EventQueue::Event& event : pending) eventTotal += mixEvent(event);
-        const uint64_t eventCount = pending.size();
-        hash = mix(hash, &kEventsDomain, sizeof(kEventsDomain));
-        hash = mix(hash, &eventTotal, sizeof(eventTotal));
-        hash = mix(hash, &eventCount, sizeof(eventCount));
+        watch.term("events");
+        chain.marker("events", kEventsDomain);
+        chain.u64("events.total", eventTotal);
+        chain.u64("events.count", pending.size());
+        if constexpr (Watch::kFields) {
+            // Each event, for a reader, in an order of their own (the order they were emitted in is not state).
+            std::vector<const EventQueue::Event*> sorted;
+            for (const EventQueue::Event& event : pending) sorted.push_back(&event);
+            std::sort(sorted.begin(), sorted.end(), [](const EventQueue::Event* a, const EventQueue::Event* b) {
+                if (a->name != b->name) return a->name < b->name;
+                if (a->kind != b->kind) return a->kind < b->kind;
+                if (a->source != b->source) return a->source < b->source;
+                if (a->target != b->target) return a->target < b->target;
+                return std::memcmp(a->value, b->value, sizeof(a->value)) < 0;
+            });
+            for (size_t i = 0; i < sorted.size(); ++i) {
+                const EventQueue::Event& event = *sorted[i];
+                const std::string at = "events[" + std::to_string(i) + "].";
+                const auto list = [&](const char* name, FieldType type, const void* data, size_t size) { watch.field(at + name, type, data, size, false); };
+                list("name", FieldType::U32, &event.name, sizeof(event.name));
+                list("kind", FieldType::U32, &event.kind, sizeof(event.kind));
+                list("source", FieldType::U64, &event.source, sizeof(event.source));
+                list("target", FieldType::U64, &event.target, sizeof(event.target));
+                for (int k = 0; k < 4; ++k) watch.field(at + "value[" + std::to_string(k) + "]", FieldType::F32, &event.value[k], sizeof(float), false);
+            }
+        }
     }
 
     // THE RANDOM STREAMS (core/RandomService.hpp): the root seed, how many streams there are and one mixed
@@ -761,10 +1001,7 @@ uint64_t Compute(const entt::registry& registry) {
     // so do the engine's particles, which are per-frame and cosmetic and draw from a stateless keyed hash that
     // never creates a service (core/ParticleSystem.hpp).
     if (const auto* random = registry.ctx().find<const RandomService>(); random != nullptr && random->StreamCount() != 0) {
-        Mixer folded(mix(kSeed, &kRandomDomain, sizeof(kRandomDomain)));
-        random->FoldInto(folded);
-        const uint64_t value = folded.Value();
-        hash = mix(hash, &value, sizeof(value));
+        foldMixed(chain, "random", kRandomDomain, [&](Mixer& out) { random->FoldInto(out); });
     }
 
     // THE AUDIO LEDGER (S11): what the simulation asked of audio and the clock it is answered from, only once a command has been
@@ -773,31 +1010,24 @@ uint64_t Compute(const entt::registry& registry) {
     // as it did before the ledger existed. The fold order stays: the random service, THIS, then the game's contributors. Nothing of
     // the engine's half is in it (core/AudioLedger.hpp).
     if (const auto* ledger = registry.ctx().find<AudioLedger>(); ledger != nullptr && ledger->Active()) {
-        Mixer folded(mix(kSeed, &kAudioLedgerDomain, sizeof(kAudioLedgerDomain)));
-        ledger->FoldInto(folded);
-        const uint64_t value = folded.Value();
-        hash = mix(hash, &value, sizeof(value));
+        foldMixed(chain, "audio", kAudioLedgerDomain, [&](Mixer& out) { ledger->FoldInto(out); });
     }
 
     // THE GLOBALS (S19): the named numbers and strings a level change keeps (core/GlobalState.hpp), only while there are any, guarded like the terms above and for the same reason: a
     // registry that never set one hashes exactly as it did before they existed. After the audio ledger and before the game's contributors, which is the fold order every card shares.
     if (const auto* globals = registry.ctx().find<GlobalState>(); globals != nullptr && !globals->Empty()) {
-        Mixer folded(mix(kSeed, &kGlobalsDomain, sizeof(kGlobalsDomain)));
-        globals->FoldInto(folded);
-        const uint64_t value = folded.Value();
-        hash = mix(hash, &value, sizeof(value));
+        foldMixed(chain, "globals", kGlobalsDomain, [&](Mixer& out) { globals->FoldInto(out); });
     }
 
     // THE ADDITIVE SCENES THAT ARE LOADED (X4): the ids and how many entities each made, in load order, only while any is loaded, guarded like the terms above. The files' paths are
     // not folded: a scene renamed on disk is the same world. After the globals and before the game's contributors, the order every card shares.
     if (const auto* loaded = SceneMembership::Find(registry); loaded != nullptr && !loaded->scenes.empty()) {
-        Mixer folded(mix(kSeed, &kLoadedScenesDomain, sizeof(kLoadedScenesDomain)));
-        for (const AdditiveScene& scene : loaded->scenes) {
-            folded.U64(scene.id);
-            folded.U64(scene.entities);
-        }
-        const uint64_t value = folded.Value();
-        hash = mix(hash, &value, sizeof(value));
+        foldMixed(chain, "scenes", kLoadedScenesDomain, [&](Mixer& out) {
+            for (size_t i = 0; i < loaded->scenes.size(); ++i) {
+                out.Named("id", i).U64(loaded->scenes[i].id);
+                out.Named("entities", i).U64(loaded->scenes[i].entities);
+            }
+        });
     }
 
     // WHAT THE GAME SAYS ITS STATE IS, for the games whose state is not in the
@@ -815,20 +1045,75 @@ uint64_t Compute(const entt::registry& registry) {
         for (const Contributor& contributor : contributors()) {
             Mixer mixer(mix(1469598103934665603ull, contributor.name.data(),
                             contributor.name.size()));
+            std::vector<Field> writes;
+            if constexpr (Watch::kFields) {
+                if (contributed != nullptr) mixer.RecordInto(&writes, std::string());
+            }
             contributor.fn(registry, mixer);
             gameTotal += mixer.Value();
             ++count;
+            if (contributed != nullptr) contributed->push_back(ContributorState{contributor.name, mixer.Value(), std::move(writes)});
         }
 
-        hash = mix(hash, &gameTotal, sizeof(gameTotal));
-        hash = mix(hash, &count, sizeof(count));
+        chain.hash = mix(chain.hash, &gameTotal, sizeof(gameTotal));
+        chain.hash = mix(chain.hash, &count, sizeof(count));
     }
 
     // Guarded on there being any, deliberately. A run with nothing registered
     // has to hash exactly what it hashed before this existed, or every recording
     // ever made stops comparing against the engine that made it - and the whole
     // point of the number is that it survives leaving the process.
-    return hash;
+    return chain.hash;
+}
+
+} // namespace
+
+uint64_t Compute(const entt::registry& registry) {
+    NoWatch watch;
+    return fold(registry, watch, nullptr);
+}
+
+StateBreakdown Breakdown(const entt::registry& registry) {
+    BreakdownWatch watch;
+    std::vector<ContributorState> contributed;
+    watch.out.total = fold(registry, watch, &contributed);
+    // Canonical orders, so that two registries holding one world give one breakdown: the hash adds entities and contributors in any
+    // order, and so must a reader.
+    std::stable_sort(watch.out.entities.begin(), watch.out.entities.end(), [](const EntityState& a, const EntityState& b) {
+        if (a.hasId != b.hasId) return a.hasId;
+        if (a.key != b.key) return a.key < b.key;
+        return a.hash < b.hash;
+    });
+    std::sort(contributed.begin(), contributed.end(), [](const ContributorState& a, const ContributorState& b) { return a.name < b.name; });
+    watch.out.contributors = std::move(contributed);
+    return std::move(watch.out);
+}
+
+TickHashes HashTick(const entt::registry& registry, uint64_t tick, uint32_t chunkSize, bool perEntity) {
+    TickWatch watch;
+    std::vector<ContributorState> contributed;
+    TickHashes out;
+    out.tick = tick;
+    out.total = fold(registry, watch, &contributed);
+    out.chunkSize = chunkSize != 0 ? chunkSize : 1;
+    out.terms = std::move(watch.terms);
+    std::sort(contributed.begin(), contributed.end(), [](const ContributorState& a, const ContributorState& b) { return a.name < b.name; });
+    for (const ContributorState& contributor : contributed) out.contributors.push_back(NamedHash{contributor.name, contributor.value});
+
+    // Breakdown's order, ids first, and then each run of one kind and one chunk is a chunk.
+    std::sort(watch.entities.begin(), watch.entities.end(), [](const EntityHash& a, const EntityHash& b) {
+        if (a.hasId != b.hasId) return a.hasId;
+        if (a.key != b.key) return a.key < b.key;
+        return a.hash < b.hash;
+    });
+    for (const EntityHash& entity : watch.entities) {
+        const uint64_t first = entity.key - entity.key % out.chunkSize;
+        if (out.chunks.empty() || out.chunks.back().hasId != entity.hasId || out.chunks.back().first != first) out.chunks.push_back(ChunkHash{entity.hasId, first, 0, 0});
+        out.chunks.back().hash += entity.hash;
+        ++out.chunks.back().count;
+    }
+    if (perEntity) out.entities = std::move(watch.entities);
+    return out;
 }
 
 } // namespace Supersonic::StateHash

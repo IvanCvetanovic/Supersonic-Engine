@@ -61,6 +61,11 @@ namespace Supersonic {
 // says its state is.
 namespace StateHash {
 
+struct StateBreakdown; // core/StateBreakdown.hpp
+struct TickHashes;
+struct Field;
+enum class FieldType : uint8_t;
+
 // Hashes every simulated entity in the registry.
 //
 // Order-independent by construction. EnTT's iteration order is a property of
@@ -77,6 +82,17 @@ namespace StateHash {
 // has handed out ids, the allocator's counter is folded in as well, because the next
 // spawn reads it. A registry with no ids hashes exactly as it did before they existed.
 uint64_t Compute(const entt::registry& registry);
+
+// WHAT THE NUMBER IS MADE OF (core/StateBreakdown.hpp, card HS17), for when two runs disagree: every entity and every field that
+// went into its hash, every term of the world's own and every contributor. The same fold as Compute, watched, so `total` is
+// Compute's value for the same registry and nothing hashed can be missing. A pure read; it builds a string per field, so it is for
+// diagnosis and not for every tick.
+StateBreakdown Breakdown(const entt::registry& registry);
+
+// The same state, coarse and cheap, for keeping many ticks of it (StateHash::HashRing): a sum of hashes per chunk of `chunkSize`
+// entities (by id, or by slot for those with none), a hash for each world term and contributor, and with `perEntity` each
+// entity's hash. `tick` labels the record.
+TickHashes HashTick(const entt::registry& registry, uint64_t tick, uint32_t chunkSize = 64, bool perEntity = false);
 
 // --- A game's own state -----------------------------------------------------
 //
@@ -123,8 +139,41 @@ public:
 
     uint64_t Value() const { return m_hash; }
 
+    // NAMES THE NEXT WRITE in a breakdown (card HS17), so that a difference reads "score" and not "#3". No hash moves: a name is never
+    // mixed. `name` is used by the next write and must outlive it. Writes of one name are told apart only by their order (the n-th of
+    // one run against the n-th of the other), so give a row of like writes an index.
+    Mixer& Named(const char* name) {
+        m_name = name;
+        m_indexed = false;
+        return *this;
+    }
+    // The same for one of a row of like writes: "name[index]".
+    Mixer& Named(const char* name, uint64_t index) {
+        m_name = name;
+        m_index = index;
+        m_indexed = true;
+        return *this;
+    }
+
+    // A second mixer for one record of a commutative sum, starting from `seed` exactly as Mixer(seed) does: in a breakdown what it is
+    // given is listed under "<kind>[<id>]", beside this one's writes and never as part of them.
+    Mixer Part(uint64_t seed, const char* kind, uint64_t id) const;
+    Mixer Part(uint64_t seed, const char* kind, std::string_view id) const;
+
+    // For Breakdown: every write from here on is also appended to `log`, its name behind `prefix`.
+    void RecordInto(std::vector<Field>* log, std::string prefix);
+
 private:
+    void write(FieldType type, const void* data, size_t bytes);
+
     uint64_t m_hash;
+    std::vector<Field>* m_log{nullptr};
+    std::string m_prefix;
+    const char* m_name{nullptr};
+    uint64_t m_index{0};
+    bool m_indexed{false};
+    uint32_t m_writes{0};
+    bool m_part{false};
 };
 
 // Everything a game wants in the oracle, folded into `out`.

@@ -13,6 +13,8 @@ namespace Supersonic {
 
 class ConvexHullCache;
 class FlowFieldCache;
+class Heightfield;
+class NavObstacles;
 class WorldShapes;
 
 // What StampColliders may be asked beyond "every box and sphere that is not a trigger", all of it off by default:
@@ -54,6 +56,25 @@ struct NavStampOptions {
     // that names its own source uses it; one that names none is the entity's own mesh; one that cannot be built (a
     // missing file, a flat sheet) stamps nothing and is not an error.
     ConvexHullCache* hulls{nullptr};
+};
+
+// What StampHeightfield may be told (HS4). With the defaults nothing is too steep and nothing is under water, so nothing is
+// blocked: a game names the two limits its units have. At namespace scope, as NavStampOptions is.
+struct NavTerrainOptions {
+    static constexpr uint32_t kNoSlopeLimit = 0xFFFFFFFFu;
+    static constexpr int32_t kNoWater = std::numeric_limits<int32_t>::min();
+
+    // Ground STEEPER than this cannot be walked: rise over run in thousandths, so 1000 is 45 degrees and 577 is 30. Exactly at the
+    // limit it can.
+    uint32_t slopeLimitThousandths{kNoSlopeLimit};
+    // Ground BELOW this world height, in whole millimetres, cannot be walked. A point exactly at it can.
+    int32_t waterLevelMm{kNoWater};
+    // How a cell is read. 0: a cell wholly on the terrain is judged by the terrain's own triangles, so that no sample is stepped
+    // over, and a cell only partly on it in ceil(cellSize / terrain spacing) squares a side. A number: every cell in that many
+    // squares a side, which can step over a sample between their corners. Either way at most 16 squares a side.
+    uint32_t samplesPerCell{0};
+    // Terrains on a layer sharing no bit with this are skipped by StampHeightfields; all ones is no filter.
+    uint32_t layerMask{0xFFFFFFFFu};
 };
 
 // A route as a game asks for it: from where a unit stands to where it wants to be, in world positions, with everything the
@@ -117,6 +138,31 @@ public:
     static uint32_t StampColliders(const entt::registry& registry, const NavBounds& bounds,
                                    NavGrid& grid, const NavStampOptions& options = NavStampOptions{});
 
+    // ---- Terrain (HS4) --------------------------------------------------------
+    //
+    // Blocks the cells of an XZ grid over ground a unit cannot stand on: steeper than the slope limit or below the water level
+    // of `options`. The terrain is `field` placed by `world` as the solver places it (translation, the directions of the matrix's
+    // columns, its LARGEST column length as the one scale), and it must be upright: a tilted or mirrored terrain stamps nothing
+    // and says so in the log. It only ever blocks, and returns how many cells it blocked (a cell already a wall is not counted).
+    //
+    // Heights are quantised to whole millimetres and slopes compared in integers. With samplesPerCell 0, a cell wholly on the
+    // terrain is judged by the triangles the solver collides that share some of it (more than an edge or a point), whatever the
+    // offset, cell size or turn of the grid against the terrain: one too steep stops it, and so does one with ground below the
+    // water inside the cell. A cell only partly on the terrain, and every cell when samplesPerCell is a number, is read in k x k
+    // squares instead, the heights read once at their corners, each square cut in two as the terrain mesh cuts its cells; only
+    // triangles wholly on the terrain are judged, so a cell off the terrain, or touching it only at an edge, is left as it is,
+    // and a sample between the corners of such a cell can be stepped over.
+    //
+    // An XY grid stamps nothing: a terrain is a ground plane.
+    static uint32_t StampHeightfield(const NavBounds& bounds, const Heightfield& field, const glm::mat4& world, NavGrid& grid,
+                                     const NavTerrainOptions& options = {});
+
+    // StampHeightfield for every terrain the solver would collide: a heightfield collider with a world transform, no box, capsule
+    // or sphere collider on the same entity, not a trigger, not switched off and on the layer mask. UpdateWorldTransforms first,
+    // as for StampColliders. The grids are read through HeightfieldCache::Read, so nothing is kept that was not there.
+    static uint32_t StampHeightfields(entt::registry& registry, const NavBounds& bounds, NavGrid& grid,
+                                      const NavTerrainOptions& options = {});
+
     // How much of a collider's footprint a cell must contain before the cell
     // counts as blocked... is a question this deliberately does not ask. A cell
     // whose CENTRE is inside the footprint is blocked, which is the cheap and
@@ -163,6 +209,10 @@ public:
     static const NavCostMap* PublishedCostMap(const entt::registry& registry, const std::string& name);
     static void PublishFlowFields(entt::registry& registry, const std::string& name, const FlowFieldCache* cache);
     static const FlowFieldCache* PublishedFlowFields(const entt::registry& registry, const std::string& name);
+
+    // The obstacles standing on a grid (HS4), folded in after the cache (NavObstacles::Hash: what an unstamp will read).
+    static void PublishObstacles(entt::registry& registry, const std::string& name, const NavObstacles* obstacles);
+    static const NavObstacles* PublishedObstacles(const entt::registry& registry, const std::string& name);
 
     // ---- Finding and showing a route -----------------------------------------
     //

@@ -5155,6 +5155,23 @@ beside `ReplayDiverged`), where it used to end as "Replay reproduced X of N" wit
 A replay without `--frames` is a person's to resume and is never failed.
 `tools/verify-replay-stall.sh` runs it for real through `tests/replay_stall_host.cpp`.
 
+**When a replay disagrees (HS17).** A checkpoint says that two runs differ by tick N, in two 64-bit numbers. `StateHash::Breakdown`
+(`core/StateBreakdown.hpp`) says where. It is the same walk as `Compute` with a watcher that is told of every byte after it has been
+mixed, so it lists each entity's hash and fields (`Transform.position.x`), each of the world's terms and each contributor, and
+`Recompose` adds them back to `Compute`'s number: a field that is hashed and not listed cannot exist. Two flags write it to a text file,
+and nothing changes without them:
+
+1. On the machine that disagrees: `--replay run.replay --state-dump there.dump`. The file is written at the first divergence. It holds a
+   ring of the last 600 ticks' hashes (one line per tick and per 64 entities) and the breakdown of the state at that checkpoint.
+2. On the machine that does not, with the tick the first file's headline names: `--replay run.replay --state-dump here.dump
+   --state-dump-tick <n>`. A replay reproduces the run, so this is the other side of the same tick.
+3. `diff here.dump there.dump`. The first ring line that differs names the first bad tick, which may be up to 59 ticks before the
+   checkpoint; dump both sides again with `--state-dump-tick` at that tick, and every line that differs names its entity and field.
+
+In code the same is `RecordingSession::SetDivergenceHook`, `StateHash::FirstDivergence` and `HashRing`. A dump sees exactly what the
+hash sees: what `Compute` leaves out, a dump leaves out. A contributor's writes are numbered (`#3`) unless it names them with
+`StateHash::Mixer::Named`.
+
 ### 8f. The tick's twenty steps, the frame's phases, and three behaviours that depend on the cadence
 
 HU17 moved the tick out of `SupersonicApp::Run` into `SimulationDriver::Simulate` (`src/core/SimulationDriver.cpp`), statement for statement and in the order it had.
@@ -6551,6 +6568,20 @@ reads the mixer, a voice id or a position, by design.
 **In the oracle.** `NavSystem::PublishCostMap` and `PublishFlowFields` sit beside `Publish`, and the contributor of a name folds whatever is published under it (the grid, then the map's `Hash` of size, content and change count, then the cache's `Hash` of its keys, ticks and build progress). A name with only a grid folds what it folded.
 
 **Cost.** A whole field is about 2 to 4 ms at 256 by 256, 10 to 22 ms at 512 by 512 and 42 to 80 ms at 1,024 by 1,024 on the cloud box with another build running (`tools/bench/flowfield_bench.cpp`); 2,000 cells a step is under 1 ms a step. A direction is some tens of nanoseconds (about twice what it was when it was judged from the middle alone). The budget bounds the search and not the tick: a `Request` walks no cells but copies the map once a tick when it has changed (for every key of its class, whatever their number), and the `Step` that first comes to a build begins its search, one walk of the map (`Begun()` counts them). So a map that changes every tick costs one copy a tick however many builds wait: 16 goal sets on 512 by 512 with a cell changed each tick took 0.04 ms a tick of requests (0.14 ms on 1,024 by 1,024) on the cloud box, where beginning every waiting search in `Request` took 0.81 and 3.8 ms. Nothing is threaded: fields are independent, so building them on workers is possible later without changing what they are.
+
+### 12c. What a map is made of: sizes, buildings, terrain and placement (HS4)
+
+Four things that write walls into a map or read one, none of which changes how a map is searched.
+
+**Size classes** (`core/NavClearance.hpp`). A class is a radius in cells and a unit of it needs `2r + 1` cells across. `NavWallDistances` is a two-pass chamfer transform in the search's own integers (10 and 14), the outside of the map counted as wall, and `NavClearance::Map(base, r)` is the map with every cell no farther than `10r + 4` from a wall turned into a wall: at radius 1 the 3 by 3 block, at every radius the passage rule, and a corner rounded by a few parts in a hundred. An open cell keeps its own cost, so mud under a big unit's edge does not slow it. The class maps are cached per radius and remade when the base's content changes (one transform for all of them), and the radius is the `agentClass` a `FlowFieldCache` is asked with, so a change a class cannot see leaves its field current. A goal too close to a wall for the class is a wall in its map: aim at `NavNearestFree` of it.
+
+**Placement.** `NavCanPlace(map, footprint)` and `NavClearance::CanPlace` (the same on a class's map, so it keeps a margin), and `NavNearestFree(map, from, out, maxRing)`, the open cell first in a fixed spiral: rings of growing Chebyshev distance, within a ring the cells nearest the middle of a side first, then row by row. Free is not reachable.
+
+**Obstacles** (`core/NavObstacles.hpp`). A value the game owns beside a grid: `Stamp` blocks a footprint and counts it, keeping each covered cell's cost, `Unstamp` of exactly that footprint puts the cost back where no other covers the cell, and both list the cells whose cost changed in index order. A cost write bumps the map's version, so a `FlowFieldCache` rebuilds under its budget: no field is repaired in place. The static world is written first; a write under a standing obstacle is lost when it leaves. `NavSystem::PublishObstacles` folds `NavObstacles::Hash` (footprints and what is under them) after the cache; an unpublished name folds what it did.
+
+**Terrain.** `NavSystem::StampHeightfield` blocks cells over ground steeper than a slope limit (rise over run in thousandths) or below a water level (millimetres). The terrain is placed as the solver places it and must be upright; heights are quantised to millimetres and a triangle is judged by its gradient in integers (`gx^2 + gz^2` against the limit). Unless the caller names `samplesPerCell`, a nav cell wholly on the terrain is judged by the triangles the solver collides that share some of it (each clipped to the cell, so no offset or turn of the grid hides a sample); a cell only partly on it, and every cell under a named `samplesPerCell`, is read in k x k squares cut like terrain cells, of which the whole ones on the terrain are judged, and a sample between their corners can be stepped over there. `StampHeightfields` walks the registry's terrains, as the solver would collide them. It only blocks, so it goes before the obstacles.
+
+The determinism rule is the grid's: integers once past the heightfield read, no unordered container, no sort of a partial order, no clock. None of this is in a tick by itself; a game calls it, and what it writes is in the grid and, when published, in the oracle.
 
 ---
 

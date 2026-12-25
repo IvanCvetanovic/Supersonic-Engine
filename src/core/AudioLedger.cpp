@@ -481,48 +481,48 @@ static_assert(sizeof(AudioLedger::Entry) == 144,
 #endif
 
 void AudioLedger::FoldInto(StateHash::Mixer& out) const {
-    out.U64(static_cast<uint64_t>(m_next));
-    out.U64(static_cast<uint64_t>(m_entries.size()));
+    out.Named("nextHandle").U64(static_cast<uint64_t>(m_next));
+    out.Named("sounds").U64(static_cast<uint64_t>(m_entries.size()));
 
     // Each entry's whole logical state, on its own and added across entries, so no order the entries are visited in is state.
     uint64_t total = 0;
     for (const Entry& e : m_entries) {
-        StateHash::Mixer one(0xcbf29ce484222325ull);
-        one.U64(e.handle);
-        one.U64(e.frames);
-        one.U64(e.sampleRate);
-        one.Bool(e.loop);
-        one.F64(e.loopStart);
-        one.F64(e.loopEnd);
-        one.F32(e.pitch);
-        one.Bool(e.paused);
-        one.F64(e.elapsed);
-        one.F64(e.delayLeft);
-        one.F32(e.volume);
-        one.Bool(e.fadeActive);
-        one.F32(e.fadeFrom);
-        one.F32(e.fadeTo);
-        one.F64(e.fadeLength);
-        one.F64(e.fadePos);
-        one.Bool(e.stopping);
-        one.F64(e.stopLength);
-        one.F64(e.stopPos);
-        one.Bool(e.stopNow);
-        one.U64(e.group);
-        one.Bool(e.positional);
-        one.F32(e.position.x);
-        one.F32(e.position.y);
-        one.F32(e.position.z);
-        one.Bool(e.finished);
+        StateHash::Mixer one = out.Part(0xcbf29ce484222325ull, "sound", static_cast<uint64_t>(e.handle));
+        one.Named("handle").U64(e.handle);
+        one.Named("frames").U64(e.frames);
+        one.Named("sampleRate").U64(e.sampleRate);
+        one.Named("loop").Bool(e.loop);
+        one.Named("loopStart").F64(e.loopStart);
+        one.Named("loopEnd").F64(e.loopEnd);
+        one.Named("pitch").F32(e.pitch);
+        one.Named("paused").Bool(e.paused);
+        one.Named("elapsed").F64(e.elapsed);
+        one.Named("delayLeft").F64(e.delayLeft);
+        one.Named("volume").F32(e.volume);
+        one.Named("fadeActive").Bool(e.fadeActive);
+        one.Named("fadeFrom").F32(e.fadeFrom);
+        one.Named("fadeTo").F32(e.fadeTo);
+        one.Named("fadeLength").F64(e.fadeLength);
+        one.Named("fadePos").F64(e.fadePos);
+        one.Named("stopping").Bool(e.stopping);
+        one.Named("stopLength").F64(e.stopLength);
+        one.Named("stopPos").F64(e.stopPos);
+        one.Named("stopNow").Bool(e.stopNow);
+        one.Named("group").U64(e.group);
+        one.Named("positional").Bool(e.positional);
+        one.Named("position.x").F32(e.position.x);
+        one.Named("position.y").F32(e.position.y);
+        one.Named("position.z").F32(e.position.z);
+        one.Named("finished").Bool(e.finished);
         total += one.Value();
     }
-    out.U64(total);
+    out.Named("soundSum").U64(total);
 
     // The groups' gains, which a tick set and which nothing in the ledger reads back: they are state all the same (a replay that
     // set another gain is a different run), and a table, so in slot order.
     for (uint8_t g = 0; g < AudioGroups::kSlots; ++g) {
-        out.F32(m_groupTarget[g]);
-        out.F32(m_groupFade[g]);
+        out.Named("groupTarget", g).F32(m_groupTarget[g]);
+        out.Named("groupFade", g).F32(m_groupFade[g]);
     }
 }
 

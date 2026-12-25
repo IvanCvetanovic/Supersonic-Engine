@@ -12,6 +12,10 @@
 #include "core/Components.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/FlowFieldCache.hpp"
+#include "core/Heightfield.hpp"
+#include "core/HeightfieldCache.hpp"
+#include "core/Log.hpp"
+#include "core/NavObstacles.hpp"
 #include "core/StateHash.hpp"
 #include "core/WorldShapes.hpp"
 
@@ -245,6 +249,7 @@ struct PublishedNavGrids {
     std::map<std::string, const NavGrid*> grids;
     std::map<std::string, const NavCostMap*> maps;
     std::map<std::string, const FlowFieldCache*> fields;
+    std::map<std::string, const NavObstacles*> obstacles;
 };
 
 // A name set to a pointer, or withdrawn by null; the directory is made by the first thing published.
@@ -271,6 +276,296 @@ const T* publishedUnder(const entt::registry& registry, std::map<std::string, co
 
 } // namespace
 
+namespace {
+
+// Whether a triangle rising `gx` along one leg and `gz` along the other, both legs `runMm` long, is steeper than `limit`
+// thousandths: gx^2 + gz^2 against (limit * run / 1000)^2, exact in 64 bits. A difference of two clamped heights is at most
+// 2e9 mm, so the sum of squares is at most 8e18 and a right side of 2.9e12 / 1000 squared or more is never exceeded.
+bool steeperThan(int64_t gx, int64_t gz, uint64_t runMm, uint32_t limit) {
+    if (limit == NavTerrainOptions::kNoSlopeLimit) return false;
+    const uint64_t product = static_cast<uint64_t>(limit) * runMm;   // below 2^32 * 1e9
+    if (product >= 2'900'000'000'000ull) return false;
+    const uint64_t whole = product / 1000;
+    const uint64_t rest = product % 1000;
+    // floor((product / 1000)^2), in parts that fit
+    const uint64_t threshold = whole * whole + (2 * whole * rest * 1000 + rest * rest) / 1000000;
+    return static_cast<uint64_t>(gx * gx) + static_cast<uint64_t>(gz * gz) > threshold;
+}
+
+constexpr uint32_t kMaxSamplesPerCell = 16;
+constexpr int64_t kMaxHeightMm = 1'000'000'000;
+// A lattice point within a thousandth of a terrain unit outside the edge is on it: a turned terrain's edge is not exact.
+constexpr float kEdgeSlack = 1e-3f;
+// A nav cell and a terrain triangle that share less than this (in terrain units squared, less for cells smaller than a unit) only
+// touch: a turned or off-by-a-float edge must not make a neighbour out of one.
+constexpr double kTouchingArea = 1e-4;
+
+// The part of a triangle inside a convex quad, both on the ground plane in terrain units: its corners in order into `out` (at
+// most seven), how many returned. The quad's corners turn from x towards z, as a nav cell's do on a terrain that is not mirrored.
+int clipToQuad(const glm::dvec2 (&triangle)[3], const glm::dvec2 (&quad)[4], glm::dvec2 (&out)[8]) {
+    glm::dvec2 in[8];
+    int count = 3;
+    for (int i = 0; i < 3; ++i) out[i] = triangle[i];
+    for (int edge = 0; edge < 4 && count > 0; ++edge) {
+        const glm::dvec2 from = quad[edge];
+        const glm::dvec2 along = quad[(edge + 1) % 4] - from;
+        const auto inside = [&](const glm::dvec2& p) { return along.x * (p.y - from.y) - along.y * (p.x - from.x); };
+        const int before = count;
+        for (int i = 0; i < before; ++i) in[i] = out[i];
+        count = 0;
+        for (int i = 0; i < before; ++i) {
+            const glm::dvec2 a = in[i];
+            const glm::dvec2 b = in[(i + 1) % before];
+            const double da = inside(a);
+            const double db = inside(b);
+            if (da >= 0.0 && count < 8) out[count++] = a;
+            if (((da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0)) && count < 8) out[count++] = a + (b - a) * (da / (da - db));
+        }
+    }
+    return count;
+}
+
+double areaOf(const glm::dvec2* points, int count) {
+    double twice = 0.0;
+    for (int i = 0; i < count; ++i) {
+        const glm::dvec2& a = points[i];
+        const glm::dvec2& b = points[(i + 1) % count];
+        twice += a.x * b.y - b.x * a.y;
+    }
+    return std::fabs(twice) * 0.5;
+}
+
+} // namespace
+
+uint32_t NavSystem::StampHeightfield(const NavBounds& bounds, const Heightfield& field, const glm::mat4& world, NavGrid& grid,
+                                     const NavTerrainOptions& options) {
+    if (bounds.plane != NavBounds::Plane::XZ || !(bounds.cellSize > 0.0f) || !field.valid() || grid.CellCount() == 0) return 0;
+
+    // The terrain's place, as the solver reads it (PhysicsSystem's gather): translation, the columns' directions, and the largest
+    // column length for all three axes.
+    const glm::vec3 origin(world[3]);
+    glm::vec3 axes[3];
+    float largest = 0.0f;
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 column(world[axis]);
+        const float length = glm::length(column);
+        axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+        largest = std::max(largest, length);
+    }
+    const float scale = largest > 1e-6f ? largest : 1.0f;
+
+    // Upright: up is up, the two ground axes are level and square to one another, so the transpose takes a world point back, and
+    // the three are right-handed: a mirror in the ground plane passes the other tests and cuts every cell along the other diagonal.
+    const bool upright = axes[1].y >= 1.0f - 1e-6f && std::fabs(axes[0].y) <= 1e-3f && std::fabs(axes[2].y) <= 1e-3f &&
+                         std::fabs(glm::dot(axes[0], axes[2])) <= 1e-3f && glm::dot(glm::cross(axes[0], axes[1]), axes[2]) > 0.0f;
+    if (!upright) {
+        SUPERSONIC_LOG_WARN("NavSystem") << "a terrain that is tilted, mirrored or sheared is not stamped: only an upright one is.";
+        return 0;
+    }
+
+    const float localMinX = -static_cast<float>(field.width()) * 0.5f;
+    const float localMaxX = static_cast<float>(field.width()) * 0.5f - 1.0f;
+    const float localMinZ = -static_cast<float>(field.depth()) * 0.5f;
+    const float localMaxZ = static_cast<float>(field.depth()) * 0.5f - 1.0f;
+
+    // The cells the terrain can reach, from the box around its four corners.
+    glm::vec2 low(std::numeric_limits<float>::max());
+    glm::vec2 high(std::numeric_limits<float>::lowest());
+    for (const float lx : { localMinX, localMaxX }) {
+        for (const float lz : { localMinZ, localMaxZ }) {
+            const glm::vec3 corner = origin + (axes[0] * lx + axes[2] * lz) * scale;
+            low = glm::min(low, glm::vec2(corner.x, corner.z));
+            high = glm::max(high, glm::vec2(corner.x, corner.z));
+        }
+    }
+    const glm::vec3 center((low.x + high.x) * 0.5f, origin.y, (low.y + high.y) * 0.5f);
+    const glm::vec3 half((high.x - low.x) * 0.5f, 0.0f, (high.y - low.y) * 0.5f);
+    uint32_t minX = 0, minY = 0, maxX = 0, maxY = 0;
+    if (!CellRange(bounds, grid, center, half, minX, minY, maxX, maxY)) return 0;
+
+    // Squares per cell side: enough that no terrain sample is stepped over, unless the caller says.
+    uint32_t squares = options.samplesPerCell;
+    if (squares == 0) {
+        const double wanted = std::ceil(static_cast<double>(bounds.cellSize) / (scale * Heightfield::kCellSize) - 1e-4);
+        squares = wanted >= kMaxSamplesPerCell ? kMaxSamplesPerCell : (wanted > 1.0 ? static_cast<uint32_t>(wanted) : 1u);
+    }
+    squares = std::clamp(squares, 1u, kMaxSamplesPerCell);
+    const float step = bounds.cellSize / static_cast<float>(squares);
+    const double runMillimetres = std::floor(static_cast<double>(bounds.cellSize) * 1000.0 / squares + 0.5);
+    const uint64_t runMm = static_cast<uint64_t>(std::clamp(runMillimetres, 1.0, static_cast<double>(kMaxHeightMm)));
+
+    // A terrain point's world height in whole millimetres; false for a height that is not a number.
+    const auto millimetresOf = [&](float localX, float height, float localZ, int64_t& outMm) {
+        const float worldY = origin.y + scale * (axes[0].y * localX + axes[1].y * height + axes[2].y * localZ);
+        if (std::isnan(worldY)) return false;
+        const double millimetres = std::floor(static_cast<double>(worldY) * 1000.0 + 0.5);
+        outMm = static_cast<int64_t>(
+            std::clamp(millimetres, -static_cast<double>(kMaxHeightMm), static_cast<double>(kMaxHeightMm)));
+        return true;
+    };
+
+    // Where a lattice point is on the terrain, in its own units; false where the terrain is not.
+    const auto placeOf = [&](int64_t latticeX, int64_t latticeZ, float& localX, float& localZ) {
+        const glm::vec3 delta(bounds.origin.x + static_cast<float>(latticeX) * step - origin.x, 0.0f,
+                              bounds.origin.z + static_cast<float>(latticeZ) * step - origin.z);
+        localX = glm::dot(delta, axes[0]) / scale;
+        localZ = glm::dot(delta, axes[2]) / scale;
+        // Written so that a NaN is off the terrain.
+        if (!(localX >= localMinX - kEdgeSlack && localX <= localMaxX + kEdgeSlack)) return false;
+        if (!(localZ >= localMinZ - kEdgeSlack && localZ <= localMaxZ + kEdgeSlack)) return false;
+        localX = std::clamp(localX, localMinX, localMaxX);
+        localZ = std::clamp(localZ, localMinZ, localMaxZ);
+        return true;
+    };
+
+    // The height of one lattice point in whole millimetres, or nothing where the terrain is not.
+    const auto sample = [&](int64_t latticeX, int64_t latticeZ, int64_t& outMm) {
+        float localX = 0.0f;
+        float localZ = 0.0f;
+        float height = 0.0f;
+        return placeOf(latticeX, latticeZ, localX, localZ) && field.HeightAt(localX, localZ, height) &&
+               millimetresOf(localX, height, localZ, outMm);
+    };
+
+    const uint32_t points = squares + 1;
+    std::vector<int64_t> heightsMm(static_cast<size_t>(points) * points);
+    std::vector<uint8_t> present(heightsMm.size());
+    const int64_t waterMm = options.waterLevelMm;
+
+    // Whether one triangle, by the lattice indices of its corners (the first at the right angle), stops a walker: a corner under
+    // water, or a face too steep. A triangle not wholly on the terrain stops nobody.
+    const auto stops = [&](size_t corner, size_t alongX, size_t alongZ) {
+        if (!present[corner] || !present[alongX] || !present[alongZ]) return false;
+        if (heightsMm[corner] < waterMm || heightsMm[alongX] < waterMm || heightsMm[alongZ] < waterMm) return true;
+        return steeperThan(heightsMm[alongX] - heightsMm[corner], heightsMm[alongZ] - heightsMm[corner], runMm,
+                           options.slopeLimitThousandths);
+    };
+
+    // A cell wholly on the terrain, when the caller leaves the sampling to us: the terrain's own triangles that share some of it,
+    // as the solver cuts them. No lattice lines up with them for every offset and turn, so none is used. False in `whole` when the
+    // cell is not wholly on the terrain.
+    const uint64_t terrainRunMm = static_cast<uint64_t>(std::clamp(
+        std::floor(static_cast<double>(scale) * Heightfield::kCellSize * 1000.0 + 0.5), 1.0, static_cast<double>(kMaxHeightMm)));
+    const double cellSide = std::min(1.0, static_cast<double>(bounds.cellSize) / (static_cast<double>(scale) * Heightfield::kCellSize));
+    const double touching = kTouchingArea * cellSide * cellSide;
+    const auto trianglesStop = [&](uint32_t x, uint32_t y, bool& whole) {
+        glm::dvec2 quad[4];
+        glm::vec3 low3(std::numeric_limits<float>::max());
+        glm::vec3 high3(std::numeric_limits<float>::lowest());
+        // Round the cell: the corners in lattice steps of a whole cell.
+        constexpr int kRound[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+        for (int i = 0; i < 4; ++i) {
+            float localX = 0.0f;
+            float localZ = 0.0f;
+            whole = placeOf((static_cast<int64_t>(x) + kRound[i][0]) * squares, (static_cast<int64_t>(y) + kRound[i][1]) * squares,
+                            localX, localZ);
+            if (!whole) return false;
+            quad[i] = glm::dvec2(localX, localZ);
+            low3 = glm::min(low3, glm::vec3(localX, 0.0f, localZ));
+            high3 = glm::max(high3, glm::vec3(localX, 0.0f, localZ));
+        }
+        // The box is drawn in by less than a touching strip is wide, so that a cell on the terrain's own lines looks at no
+        // neighbour.
+        const float inset = static_cast<float>(touching);
+        bool stop = false;
+        field.ForEachTriangle(low3 + glm::vec3(inset), high3 - glm::vec3(inset), [&](const glm::vec3* corners, uint32_t, uint32_t,
+                                                                                  int which) {
+            if (stop) return;
+            // The corner at the right angle and the ones a leg away along x and along z (Heightfield's (TL, BL, TR), (TR, BL, BR)).
+            const glm::vec3& corner = corners[which == 0 ? 0 : 2];
+            const glm::vec3& alongX = corners[which == 0 ? 2 : 1];
+            const glm::vec3& alongZ = corners[which == 0 ? 1 : 0];
+            int64_t cornerMm = 0;
+            int64_t xMm = 0;
+            int64_t zMm = 0;
+            if (!millimetresOf(corner.x, corner.y, corner.z, cornerMm) || !millimetresOf(alongX.x, alongX.y, alongX.z, xMm) ||
+                !millimetresOf(alongZ.x, alongZ.y, alongZ.z, zMm)) {
+                return;
+            }
+            // Most triangles could stop nobody anywhere, and are not clipped.
+            const bool steep = steeperThan(xMm - cornerMm, zMm - cornerMm, terrainRunMm, options.slopeLimitThousandths);
+            if (!steep && std::min({ cornerMm, xMm, zMm }) >= waterMm) return;
+
+            const glm::dvec2 triangle[3] = { { corner.x, corner.z }, { alongX.x, alongX.z }, { alongZ.x, alongZ.z } };
+            glm::dvec2 shared[8];
+            const int count = clipToQuad(triangle, quad, shared);
+            if (count < 3 || areaOf(shared, count) <= touching) return;
+            stop = steep;
+            // The lowest ground the cell shares with a triangle that reaches the water is at a corner of what they share.
+            for (int i = 0; i < count && !stop; ++i) {
+                const double u = (shared[i].x - corner.x) / (static_cast<double>(alongX.x) - corner.x);
+                const double v = (shared[i].y - corner.z) / (static_cast<double>(alongZ.z) - corner.z);
+                const double height = static_cast<double>(cornerMm) + u * static_cast<double>(xMm - cornerMm) +
+                                      v * static_cast<double>(zMm - cornerMm);
+                stop = std::floor(height + 0.5) < static_cast<double>(waterMm);
+            }
+        });
+        return stop;
+    };
+
+    uint32_t blocked = 0;
+    for (uint32_t y = minY; y <= maxY; ++y) {
+        for (uint32_t x = minX; x <= maxX; ++x) {
+            if (grid.Blocked(x, y)) continue;
+            if (options.samplesPerCell == 0) {
+                bool whole = false;
+                const bool stop = trianglesStop(x, y, whole);
+                if (whole) {
+                    if (!stop) continue;
+                    grid.SetCost(x, y, NavGrid::kBlocked);
+                    ++blocked;
+                    continue;
+                }
+            }
+            for (uint32_t b = 0; b < points; ++b) {
+                for (uint32_t a = 0; a < points; ++a) {
+                    const size_t i = static_cast<size_t>(b) * points + a;
+                    heightsMm[i] = 0;
+                    present[i] = sample(static_cast<int64_t>(x) * squares + a, static_cast<int64_t>(y) * squares + b,
+                                        heightsMm[i]);
+                }
+            }
+            bool stop = false;
+            for (uint32_t b = 0; b < squares && !stop; ++b) {
+                for (uint32_t a = 0; a < squares && !stop; ++a) {
+                    const size_t topLeft = static_cast<size_t>(b) * points + a;
+                    const size_t topRight = topLeft + 1;
+                    const size_t bottomLeft = topLeft + points;
+                    const size_t bottomRight = bottomLeft + 1;
+                    // The two triangles of the square, cut as the terrain cuts its cells (TL BL TR and TR BL BR); the second's
+                    // right angle is the bottom right, its legs running back, which changes only the signs of the rises.
+                    stop = stops(topLeft, topRight, bottomLeft) || stops(bottomRight, bottomLeft, topRight);
+                }
+            }
+            if (!stop) continue;
+            grid.SetCost(x, y, NavGrid::kBlocked);
+            ++blocked;
+        }
+    }
+    return blocked;
+}
+
+uint32_t NavSystem::StampHeightfields(entt::registry& registry, const NavBounds& bounds, NavGrid& grid,
+                                      const NavTerrainOptions& options) {
+    const bool filterLayers = options.layerMask != CollisionLayer::kAll;
+    const bool anyInactive = Activation::Any(registry);
+    HeightfieldCache& cache = HeightfieldCache::For(registry);
+    uint32_t blocked = 0;
+    for (auto [entity, world, terrain] :
+         registry.view<const WorldTransformComponent, const HeightfieldColliderComponent>().each()) {
+        if (terrain.isTrigger) continue;
+        if (filterLayers && (terrain.layer & options.layerMask) == 0u) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        // The solver collides such an entity as the box, capsule or sphere it also has.
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent>(entity)) continue;
+        // Read, not Get: a reader keeps nothing, and the grid is used before the next is asked for.
+        const Heightfield* field = cache.Read(terrain);
+        if (!field) continue;
+        blocked += StampHeightfield(bounds, *field, world.matrix, grid, options);
+    }
+    return blocked;
+}
+
 void NavSystem::Publish(entt::registry& registry, const std::string& name, const NavGrid* grid) {
     publishUnder(registry, &PublishedNavGrids::grids, name, grid);
 }
@@ -295,6 +590,14 @@ const FlowFieldCache* NavSystem::PublishedFlowFields(const entt::registry& regis
     return publishedUnder(registry, &PublishedNavGrids::fields, name);
 }
 
+void NavSystem::PublishObstacles(entt::registry& registry, const std::string& name, const NavObstacles* obstacles) {
+    publishUnder(registry, &PublishedNavGrids::obstacles, name, obstacles);
+}
+
+const NavObstacles* NavSystem::PublishedObstacles(const entt::registry& registry, const std::string& name) {
+    return publishedUnder(registry, &PublishedNavGrids::obstacles, name);
+}
+
 bool NavSystem::RegisterContributor(const std::string& name) {
     // The grid's own hash is the contribution: every cost, the goals, and whether the field still matches them. The name seeds
     // the contribution (StateHash does that), so two grids published under two names are two pieces of state. What a name has
@@ -307,6 +610,9 @@ bool NavSystem::RegisterContributor(const std::string& name) {
         if (map) out.U64(map->Hash());
         const FlowFieldCache* cache = NavSystem::PublishedFlowFields(registry, name);
         if (cache) out.U64(cache->Hash());
+        // Last, so that a name with none folds exactly what it did before they were added.
+        const NavObstacles* obstacles = NavSystem::PublishedObstacles(registry, name);
+        if (obstacles) out.U64(obstacles->Hash());
     });
 }
 

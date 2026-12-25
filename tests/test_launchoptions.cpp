@@ -377,6 +377,43 @@ static void testAReplayCanBePinnedAndFramed() {
 }
 
 
+// --- --state-dump and --state-dump-tick (HS17) -----------------------------
+
+static void testTheStateDumpFlags() {
+    const auto none = parse({"--replay", "bug.replay"});
+    CHECK_MSG(none.ok && none.stateDumpPath.empty() && !none.stateDumpTick, "nothing is dumped unless asked");
+
+    // At a replay's first divergence.
+    const auto atDivergence = parse({"--replay", "bug.replay", "--state-dump", "here.dump"});
+    CHECK_MSG(atDivergence.ok && atDivergence.stateDumpPath == "here.dump" && !atDivergence.stateDumpTick, atDivergence.error);
+
+    // At a tick, in any run: the machine that does not diverge records or replays and writes the same tick.
+    const auto atTick = parse({"--record", "a.replay", "--state-dump", "there.dump", "--state-dump-tick", "60"});
+    CHECK_MSG(atTick.ok && atTick.stateDumpTick && *atTick.stateDumpTick == 60, atTick.error);
+    const auto zero = parse({"--frames", "10", "--state-dump-tick", "0", "--state-dump", "zero.dump"});
+    CHECK_MSG(zero.ok && zero.stateDumpTick && *zero.stateDumpTick == 0, "tick zero is a tick: " + zero.error);
+    const auto headless = parse({"--headless", "--scene", "a.scene", "--replay", "f.replay", "--state-dump", "h.dump"});
+    CHECK_MSG(headless.ok, "a run with no window dumps as well: " + headless.error);
+
+    CHECK_MSG(!parse({"--replay", "bug.replay", "--state-dump"}).ok, "a path is not optional");
+    CHECK_MSG(!parse({"--replay", "bug.replay", "--state-dump", ""}).ok, "nor empty");
+    for (const char* bad : {"-1", "+1", "1.5", "1e3", " 1", "1 ", "", "soon", "0x10", "99999999999999999999999"}) {
+        const auto options = parse({"--state-dump", "a.dump", "--state-dump-tick", bad});
+        CHECK_MSG(!options.ok && options.error.find("--state-dump-tick") != std::string::npos, std::string("'") + bad + "' is refused by name: " + options.error);
+    }
+    CHECK_MSG(!parse({"--state-dump", "a.dump", "--state-dump-tick"}).ok, "a tick is not optional");
+
+    // Refused where nothing would ever be written, naming what is missing.
+    const auto noFile = parse({"--replay", "bug.replay", "--state-dump-tick", "4"});
+    CHECK_MSG(!noFile.ok && noFile.error.find("--state-dump ") != std::string::npos, "a tick with no file: " + noFile.error);
+    const auto noOccasion = parse({"--frames", "10", "--state-dump", "a.dump"});
+    CHECK_MSG(!noOccasion.ok && noOccasion.error.find("--replay") != std::string::npos && noOccasion.error.find("--state-dump-tick") != std::string::npos,
+              "a file with no tick and no replay: " + noOccasion.error);
+
+    const std::string usage = LaunchOptions::Usage();
+    CHECK_MSG(usage.find("--state-dump <path>") != std::string::npos && usage.find("--state-dump-tick <n>") != std::string::npos, "the usage text names both");
+}
+
 // --- --window: a size for one run ----------------------------------------
 
 // --shadow-maps SUN[,LAMP] (HK5): the sun's shadow map size and, after a comma, the lamps', for one run; refused by the flag's name outside 16 to 4096.
@@ -1621,6 +1658,7 @@ static void runTests() {
     testHeadlessNeedsFramesOrAReplayAndARecordingNeedsFrames();
     testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEitherOrder();
     testUsageListsHeadlessAndSaysImportAssetsIsNotRefusedBesideIt();
+    testTheStateDumpFlags();
     testAFailedParseOfAHeadlessCommandLineExitsTwoAndAnyOtherOne();
     testASupersonicAppRefusesAHeadlessRunWithASentenceThatSaysWhatToDo();
     testTheVerdictOfAHeadlessRunIsAPureFunctionOfWhatItKnew();
