@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include "TestHarness.hpp"
+#include "core/MeshContacts.hpp"
 #include "core/TriangleMesh.hpp"
 
 using namespace Supersonic;
@@ -350,6 +351,245 @@ void testASecondBuildIsTheSameBytes() {
     CHECK(nudged.contentHash() != first.contentHash());
 }
 
+
+// ---- Contacts with round shapes ---------------------------------------------------------------------------------------------
+
+struct Level {
+    TriangleMesh mesh;
+    MeshCollision::Placed placed;
+};
+
+void build(Level& level, const Soup& soup, const glm::mat4& world = glm::mat4(1.0f), bool doubleSided = false) {
+    CHECK(level.mesh.Build(soup.positions, soup.indices).empty());
+    CHECK(MeshCollision::Place(level.mesh, world, doubleSided, level.placed));
+}
+
+MeshCollision::Manifold sphereContacts(const Level& level, const glm::vec3& centre, float radius, float margin = 0.0f) {
+    MeshCollision::Collector collector;
+    collector.Sphere(level.placed, centre, radius, margin);
+    return collector.Reduce();
+}
+
+MeshCollision::Manifold capsuleContacts(const Level& level, const glm::vec3& a, const glm::vec3& b, float radius, float margin = 0.0f) {
+    MeshCollision::Collector collector;
+    collector.Capsule(level.placed, a, b, radius, margin);
+    return collector.Reduce();
+}
+
+// The distance from a point to a triangle by looking at a grid of points on it: an oracle that shares nothing with the code under test. The
+// answer is at most `spacing` (of the longest edge over the steps) above the true one.
+float sampledDistance(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, int steps) {
+    float best = std::numeric_limits<float>::max();
+    for (int i = 0; i <= steps; ++i) {
+        for (int j = 0; j <= steps - i; ++j) {
+            const float u = static_cast<float>(i) / static_cast<float>(steps);
+            const float v = static_cast<float>(j) / static_cast<float>(steps);
+            const glm::vec3 q = a + (b - a) * u + (c - a) * v;
+            best = std::min(best, glm::length(p - q));
+        }
+    }
+    return best;
+}
+
+float sampledSegmentDistance(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
+    float best = std::numeric_limits<float>::max();
+    for (int s = 0; s <= 60; ++s) {
+        best = std::min(best, sampledDistance(p0 + (p1 - p0) * (static_cast<float>(s) / 60.0f), a, b, c, 60));
+    }
+    return best;
+}
+
+void testClosestPointsAgreeWithSampling() {
+    Lcg rng{21u};
+    for (int i = 0; i < 300; ++i) {
+        MeshCollision::WorldTriangle t;
+        t.p = {rng.point(2.0f), rng.point(2.0f), rng.point(2.0f)};
+        const glm::vec3 cross = glm::cross(t.p[1] - t.p[0], t.p[2] - t.p[0]);
+        if (glm::dot(cross, cross) < 0.01f) continue;
+        t.normal = glm::normalize(cross);
+        const glm::vec3 p = rng.point(3.0f);
+        const MeshCollision::Closest closest = MeshCollision::ClosestOnTriangle(t, p);
+        const float found = glm::length(p - closest.point);
+        const float sampled = sampledDistance(p, t.p[0], t.p[1], t.p[2], 200);
+        CHECK(found <= sampled + 1e-3f);
+        CHECK(found >= sampled - 0.05f);
+    }
+}
+
+// A soup of separate triangles (every edge a boundary), double-sided: the deepest contact of a sphere and of a capsule is the radius less the
+// smallest sampled distance.
+void testRoundContactsAgreeWithSampling() {
+    Lcg rng{5u};
+    const Soup soup = randomSoup(rng, 40, 2.0f, 0.8f);
+    Level level;
+    build(level, soup, glm::mat4(1.0f), true);
+    int touching = 0;
+    for (int i = 0; i < 120; ++i) {
+        const glm::vec3 centre = rng.point(2.5f);
+        const float radius = rng.range(0.1f, 0.6f);
+        const bool capsule = i % 2 == 1;
+        const glm::vec3 half = capsule ? rng.point(0.8f) : glm::vec3(0.0f);
+        float nearest = std::numeric_limits<float>::max();
+        for (const auto& tri : level.mesh.triangles()) {
+            const auto& v = level.mesh.vertices();
+            nearest = std::min(nearest, capsule ? sampledSegmentDistance(centre - half, centre + half, v[tri.v[0]], v[tri.v[1]], v[tri.v[2]])
+                                                : sampledDistance(centre, v[tri.v[0]], v[tri.v[1]], v[tri.v[2]], 60));
+        }
+        if (std::fabs(nearest - radius) < 0.06f) continue;   // too close to call by sampling
+        const MeshCollision::Manifold manifold =
+            capsule ? capsuleContacts(level, centre - half, centre + half, radius) : sphereContacts(level, centre, radius);
+        const bool expected = nearest < radius;
+        CHECK_MSG((manifold.count > 0) == expected, "i " + std::to_string(i) + " nearest " + std::to_string(nearest) + " radius " + std::to_string(radius));
+        if (expected && manifold.count > 0) {
+            ++touching;
+            const float depth = manifold.points[0].penetration;
+            // A segment that crosses a triangle reports the radius plus the depth of its back end, which is more than the radius.
+            if (nearest > 0.05f) CHECK_MSG(std::fabs(depth - (radius - nearest)) < 0.08f, "depth " + std::to_string(depth) + " vs " + std::to_string(radius - nearest));
+            CHECK(std::fabs(glm::length(manifold.points[0].normal) - 1.0f) < 1e-4f);
+        }
+    }
+    CHECK_MSG(touching > 15, "touching " + std::to_string(touching));
+}
+
+void testACapsuleTouchesInTheMiddle() {
+    // A small triangle under the middle of a long capsule: the two end spheres are nowhere near it.
+    Soup soup;
+    soup.positions = {{-0.1f, 0.0f, -0.1f}, {0.0f, 0.0f, 0.1f}, {0.1f, 0.0f, -0.1f}};
+    soup.indices = {0, 1, 2};
+    Level level;
+    build(level, soup);
+    CHECK(sphereContacts(level, {-2.0f, 0.2f, 0.0f}, 0.25f).count == 0);
+    CHECK(sphereContacts(level, {2.0f, 0.2f, 0.0f}, 0.25f).count == 0);
+    const MeshCollision::Manifold manifold = capsuleContacts(level, {-2.0f, 0.2f, 0.0f}, {2.0f, 0.2f, 0.0f}, 0.25f);
+    // Where it comes over the triangle and where it leaves it.
+    CHECK_EQ(manifold.count, 2);
+    for (int p = 0; p < manifold.count; ++p) {
+        CHECK_NEAR(manifold.points[static_cast<size_t>(p)].penetration, 0.05f);
+        CHECK_NEAR(manifold.points[static_cast<size_t>(p)].normal.y, 1.0f);
+    }
+    // And a capsule whose segment goes through a triangle pushes out along its front.
+    const MeshCollision::Manifold through = capsuleContacts(level, {0.0f, -0.3f, 0.0f}, {0.0f, 0.5f, 0.0f}, 0.1f);
+    CHECK_EQ(through.count, 1);
+    CHECK_NEAR(through.points[0].normal.y, 1.0f);
+    CHECK_NEAR(through.points[0].penetration, 0.4f);
+}
+
+void testACapsuleLyingOnAFloorRestsOnBothEnds() {
+    Level level;
+    build(level, grid(4, 1.0f));
+    const MeshCollision::Manifold manifold = capsuleContacts(level, {-1.5f, 0.2f, 0.1f}, {1.5f, 0.2f, 0.1f}, 0.25f);
+    CHECK(manifold.count >= 2);
+    float low = 0.0f;
+    float high = 0.0f;
+    for (int i = 0; i < manifold.count; ++i) {
+        CHECK_NEAR(manifold.points[static_cast<size_t>(i)].normal.y, 1.0f);
+        low = std::min(low, manifold.points[static_cast<size_t>(i)].point.x);
+        high = std::max(high, manifold.points[static_cast<size_t>(i)].point.x);
+    }
+    CHECK(low < -1.4f);
+    CHECK(high > 1.4f);
+}
+
+// ---- Seams, ridges and corners ------------------------------------------------------------------------------------------------
+
+void testSeamsAreInvisibleToASphere() {
+    Level level;
+    build(level, grid(4, 1.0f));
+    Level unfiltered;
+    build(unfiltered, grid(4, 1.0f));
+    unfiltered.placed.filterSeams = false;
+    int slanted = 0;
+    int checked = 0;
+    // Across seams, along them, over diagonals and exactly over corners.
+    for (int i = -30; i <= 30; ++i) {
+        for (int j = -6; j <= 6; ++j) {
+            const glm::vec3 centre(static_cast<float>(i) * 0.05f, 0.3f - 0.001f * static_cast<float>((i + j) & 1), static_cast<float>(j) * 0.25f);
+            const float radius = 0.35f;
+            const MeshCollision::Manifold manifold = sphereContacts(level, centre, radius);
+            ++checked;
+            CHECK(manifold.count >= 1);
+            if (manifold.count < 1) continue;
+            CHECK_NEAR(manifold.points[0].penetration, radius - centre.y);
+            for (int p = 0; p < manifold.count; ++p) {
+                CHECK_MSG(manifold.points[static_cast<size_t>(p)].normal.y > 0.99999f, "slanted at " + std::to_string(centre.x) + "," + std::to_string(centre.z));
+            }
+            const MeshCollision::Manifold raw = sphereContacts(unfiltered, centre, radius);
+            for (int p = 0; p < raw.count; ++p) slanted += raw.points[static_cast<size_t>(p)].normal.y < 0.999f ? 1 : 0;
+        }
+    }
+    CHECK(checked == 61 * 13);
+    CHECK_MSG(slanted > 0, "the control: without the filter a sphere over a seam meets the neighbour's edge at a slant");
+}
+
+void testARidgeKeepsItsEdgeAndAValleyDoesNot() {
+    // The top of a cube (a ridge all round) from outside, and the inside corner of a room.
+    Level block;
+    build(block, cube(1.0f, false));
+    const float diagonal = 0.2f / std::sqrt(2.0f);
+    const MeshCollision::Manifold edge = sphereContacts(block, {1.0f + diagonal, 1.0f + diagonal, 0.0f}, 0.25f);
+    CHECK_EQ(edge.count, 1);
+    CHECK_NEAR(edge.points[0].normal.x, std::sqrt(0.5f));
+    CHECK_NEAR(edge.points[0].normal.y, std::sqrt(0.5f));
+    CHECK_NEAR(edge.points[0].penetration, 0.05f);
+
+    Level room;
+    build(room, cube(1.0f, true));
+    const MeshCollision::Manifold corner = sphereContacts(room, {0.8f, -0.8f, 0.0f}, 0.25f);
+    CHECK_EQ(corner.count, 2);
+    bool floor = false;
+    bool wall = false;
+    for (int p = 0; p < corner.count; ++p) {
+        const glm::vec3 n = corner.points[static_cast<size_t>(p)].normal;
+        floor = floor || n.y > 0.999f;
+        wall = wall || n.x < -0.999f;
+        CHECK_NEAR(corner.points[static_cast<size_t>(p)].penetration, 0.05f);
+    }
+    CHECK(floor && wall);
+}
+
+void testOneSidedAndMirrored() {
+    Level floor;
+    build(floor, grid(2, 2.0f));
+    CHECK_EQ(sphereContacts(floor, {0.3f, -0.1f, 0.3f}, 0.25f).count, 0);
+    Level both;
+    build(both, grid(2, 2.0f), glm::mat4(1.0f), true);
+    const MeshCollision::Manifold under = sphereContacts(both, {0.3f, -0.1f, 0.3f}, 0.25f);
+    CHECK(under.count >= 1);
+    CHECK_NEAR(under.points[0].normal.y, -1.0f);
+
+    // A mirrored scale turns the winding round; the front stays up.
+    Level mirrored;
+    glm::mat4 flip(1.0f);
+    flip[0][0] = -1.0f;
+    build(mirrored, grid(2, 2.0f), flip);
+    CHECK(mirrored.placed.mirrored);
+    const MeshCollision::Manifold above = sphereContacts(mirrored, {0.3f, 0.2f, 0.3f}, 0.25f);
+    CHECK(above.count >= 1);
+    CHECK_NEAR(above.points[0].normal.y, 1.0f);
+    CHECK_EQ(sphereContacts(mirrored, {0.3f, -0.1f, 0.3f}, 0.25f).count, 0);
+
+    // A singular placement is no placement.
+    glm::mat4 flat(1.0f);
+    flat[1][1] = 0.0f;
+    MeshCollision::Placed placed;
+    CHECK(!MeshCollision::Place(floor.mesh, flat, false, placed));
+}
+
+void testAGapIsKeptForTheNearestSurfaceOnly() {
+    Level room;
+    build(room, cube(1.0f, true));
+    // 0.02 short of the floor and 0.05 short of the wall, both within the margin: two speculative points, each with its own gap.
+    const MeshCollision::Manifold corner = sphereContacts(room, {0.7f, -0.73f, 0.0f}, 0.25f, 0.1f);
+    CHECK_EQ(corner.count, 2);
+    CHECK_NEAR(corner.points[0].penetration, -0.02f);
+    CHECK_NEAR(corner.points[1].penetration, -0.05f);
+    // Touching the floor: the wall gap stays (another normal), the floor has no gap points beside its contact.
+    const MeshCollision::Manifold touching = sphereContacts(room, {0.7f, -0.76f, 0.0f}, 0.25f, 0.1f);
+    CHECK_EQ(touching.count, 2);
+    CHECK(touching.points[0].penetration > 0.0f);
+    CHECK_NEAR(touching.points[1].penetration, -0.05f);
+}
+
 void runTests() {
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
@@ -357,6 +597,14 @@ void runTests() {
     testTheTreeAgreesWithBruteForce();
     testABrokenTreeIsCaught();
     testASecondBuildIsTheSameBytes();
+    testClosestPointsAgreeWithSampling();
+    testRoundContactsAgreeWithSampling();
+    testACapsuleTouchesInTheMiddle();
+    testACapsuleLyingOnAFloorRestsOnBothEnds();
+    testSeamsAreInvisibleToASphere();
+    testARidgeKeepsItsEdgeAndAValleyDoesNot();
+    testOneSidedAndMirrored();
+    testAGapIsKeptForTheNearestSurfaceOnly();
 }
 
 } // namespace
