@@ -117,7 +117,7 @@ cards landing on the joined engine, newest group first.
 ### 3D camera rigs: the camera is pulled in by the world (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only for a world with a follow, orbit or RTS rig that wins its camera and has `collision` on.
-**Changed:** such a rig casts a sphere of `collisionRadius` from its pivot to where the camera wants to be and pulls the camera in to the first thing on a `collisionMask` layer, at once; it eases back out with a half-life of `recoverTime`. Triggers are not obstacles, nor are the target, the camera or anything under them, nor a shape the sphere starts inside and is leaving (the floor under an RTS focus). First person and rail have no push-in. One-way platforms are obstacles like any other.
+**Changed:** such a rig casts a sphere of `collisionRadius` from its pivot to where the camera wants to be and pulls the camera in to the first thing on a `collisionMask` layer, at once; it eases back out with a half-life of `recoverTime`. Triggers are not obstacles, nor are the target, the camera or anything under them, nor the character the target is a part of (the nearest ancestor with a character controller, or an ancestor's collider that holds the pivot). A collider the sphere overlaps at the pivot (the floor under an RTS focus, a wall the target brushes) is measured again with a sphere that fits the gap, so it stops the boom only where the boom would really meet it. First person and rail have no push-in. One-way platforms are obstacles like any other.
 **Affects:** a game with invisible collision volumes that should not move the camera: put them on a layer left out of `collisionMask`.
 **To do:** nothing for a game that adds no rig.
 **Fallout:** none.

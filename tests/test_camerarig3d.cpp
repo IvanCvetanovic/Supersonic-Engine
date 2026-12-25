@@ -1268,6 +1268,95 @@ void testAWallPullsTheCameraIn() {
     CHECK(std::fabs(w.cam().position.z - 2.5f) < 0.02f);
 }
 
+// A heightfield the camera's sphere starts inside at the pivot (the target stands on it) is still an obstacle further along the boom.
+void testAPushThroughTheGroundTheTargetStandsOn() {
+    const fs::path folder = scratch("ground");
+    const fs::path file = folder / "hill.r16";
+    const fs::path flat = folder / "flat.r16";
+    for (const bool hill : {true, false}) {
+        std::ofstream out(hill ? file : flat, std::ios::binary);
+        for (int row = 0; row < 64; ++row) {
+            for (int column = 0; column < 64; ++column) {
+                const uint16_t height = hill && row >= 35 ? 0xFFFF : 0;   // a cliff 3 m high beyond z = 3.5
+                out.put(static_cast<char>(height & 0xFF));
+                out.put(static_cast<char>(height >> 8));
+            }
+        }
+    }
+    for (const float above : {0.0f, 0.10f, 0.20f}) {
+        World w;
+        const entt::entity rig = pushRig(w);
+        w.get(rig).lookOffset = {0.0f, above, 0.0f};
+        w.get(rig).offset = {0.0f, 1.0f, 6.0f};
+        const entt::entity ground = makeEntity(w.registry, "Ground", {0, 0, 0});
+        auto& field = w.registry.emplace<HeightfieldColliderComponent>(ground);
+        field.sourcePath = file.string();
+        field.width = 64;
+        field.depth = 64;
+        field.heightScale = 3.0f;
+        w.tick();
+        CHECK_MSG(w.cam().position.z < 3.2f && w.cam().position.z > 0.5f, std::to_string(above) + " " + std::to_string(w.cam().position.z));
+        // CONTROL: on the same ground without the cliff the boom is whole.
+        field.sourcePath = flat.string();
+        for (int i = 0; i < 120; ++i) w.tick();
+        CHECK_MSG(w.cam().position.z > 5.9f, std::to_string(w.cam().position.z));
+    }
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+// A wall beside the boom that the camera's sphere already overlaps does not collapse it: the boom goes along the wall.
+void testAWallBesideTheBoomDoesNotCollapseIt() {
+    for (const float face : {0.30f, 0.24f, 0.20f, 0.05f, 0.012f}) {
+        World w;
+        pushRig(w);
+        box(w, "Wall", {face + 0.25f, 1, 3}, {0.5f, 6, 12});
+        w.tick();
+        CHECK_MSG(gap(w.cam().position, {0, 3, 6}) < 1e-4f, std::to_string(face) + " " + std::to_string(w.cam().position.z));
+    }
+    // CONTROL: the same wall across the boom pushes.
+    World w;
+    pushRig(w);
+    box(w, "Across", {0, 2, 3}, {6, 6, 0.5f});
+    w.tick();
+    CHECK(w.cam().position.z < 2.6f);
+}
+
+// The body the target is a part of is the target's: a head on a character is not blocked by the character's own capsule.
+void testTheCharacterTheTargetIsPartOfDoesNotPush() {
+    for (const bool controller : {false, true}) {
+        World w;
+        const entt::entity rig = pushRig(w);
+        w.heroTransform().position = {0, 1, 0};
+        auto& capsule = w.registry.emplace<CapsuleColliderComponent>(w.hero);
+        capsule.radius = 0.4f;
+        capsule.height = 2.0f;
+        if (controller) w.registry.emplace<CharacterControllerComponent>(w.hero);
+        const entt::entity head = makeEntity(w.registry, "Head", {0, 0.5f, 0});
+        w.registry.emplace<HierarchyComponent>(head).parent = w.hero;
+        w.get(rig).target = ref(w.registry, head);
+        w.get(rig).lookOffset = {0.0f, 0.0f, 0.0f};
+        w.tick();
+        CHECK_MSG(gap(w.cam().position, {0, 3.5f, 6}) < 1e-4f, std::to_string(controller) + " " + std::to_string(w.cam().position.z));
+        // Looking up from behind and below, the boom crosses the capsule: a character's own is passed, a body that only held the pivot is not looked for twice.
+        if (controller) {
+            w.get(rig).offset = {0.0f, -2.0f, 0.4f};
+            w.tick();
+            CHECK_MSG(gap(w.cam().position, {0, -0.5f, 0.4f}) < 1e-4f, std::to_string(w.cam().position.y));
+        }
+    }
+    // CONTROL: an ancestor that is not the target's body (a platform it stands on) still pushes.
+    World w;
+    pushRig(w);
+    const entt::entity platform = makeEntity(w.registry, "Platform", {0, 0, 0});
+    auto& wall = w.registry.emplace<BoxColliderComponent>(platform);
+    wall.center = {0, 2, 3};
+    wall.size = {6, 6, 0.5f};
+    w.registry.emplace<HierarchyComponent>(w.hero).parent = platform;
+    w.tick();
+    CHECK_MSG(w.cam().position.z < 2.6f, std::to_string(w.cam().position.z));
+}
+
 void testWhatPushesTheCameraAndWhatDoesNot() {
     {
         World w;
@@ -1799,6 +1888,9 @@ void runTests() {
     testTheRailAdvances();
     testAWallPullsTheCameraIn();
     testWhatPushesTheCameraAndWhatDoesNot();
+    testAPushThroughTheGroundTheTargetStandsOn();
+    testAWallBesideTheBoomDoesNotCollapseIt();
+    testTheCharacterTheTargetIsPartOfDoesNotPush();
     testWhichModesPushIn();
     testShakeIsPresentationOnly();
     testTheInspectorChangesNothingUntouched();

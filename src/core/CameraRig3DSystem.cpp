@@ -108,19 +108,49 @@ void movePivot(CameraRigState& state, const glm::vec3& goal, float damping, floa
 
 // What the cast goes through, and the direction it goes.
 struct PassThrough {
-    std::vector<entt::entity> entities;   // sorted: the target, the camera and everything under them, and the rig
+    std::vector<entt::entity> entities;   // sorted: the target, the camera and everything under them, the rig and the character the target is part of
     glm::vec3 motion{0.0f};
+    entt::entity only{entt::null};        // when set, a cast against that collider alone
 };
 
-// A start the cast is leaving (the pivot inside the ground it is over, say) is no obstacle: the narrowphase's normal is the way out.
+// A shape the sphere starts inside and is leaving.
 bool passed(const PassThrough& pass, const ShapeCastHit& candidate) { return candidate.startsOverlapping && glm::dot(candidate.normal, pass.motion) > 0.0f; }
 
 bool acceptWhole(void* user, const ShapeCastHit& candidate) {
     const PassThrough& pass = *static_cast<const PassThrough*>(user);
-    return !std::binary_search(pass.entities.begin(), pass.entities.end(), candidate.entity) && !passed(pass, candidate);
+    if (pass.only != entt::null) return candidate.entity == pass.only;
+    return !std::binary_search(pass.entities.begin(), pass.entities.end(), candidate.entity);
 }
 
+// A tile map and a mesh are many surfaces: the cell or triangle that is being left is out, and the rest of the map is still an obstacle.
 bool acceptPartOfMap(void* user, const ShapeCastHit& candidate) { return !passed(*static_cast<const PassThrough*>(user), candidate); }
+
+// How much smaller than the gap to a surface the sphere of a second cast is, and the smallest it gets.
+constexpr float kProbeSkin = 0.005f;
+constexpr float kLeastProbe = 0.01f;
+
+// How far along the boom the camera may go past a collider its sphere starts inside (the sphere is wider than the gap the pivot has to it). A sphere that fits in the gap is cast
+// against that collider alone, so a wall beside the boom does not stop it and ground that rises further on does. A pivot on or under the surface is stopped when the boom goes into
+// it; when the boom leaves it, the sphere starts just outside.
+float fromInside(const Scene& s, const CameraRig3DComponent& rig, const glm::vec3& pivot, const glm::vec3& motion, PassThrough& pass, const QueryFilter& filter,
+                 const ShapeCastOptions& options, const ShapeCastHit& hit) {
+    const float gap = rig.collisionRadius - hit.penetration;   // from the pivot to the surface; less than 0 inside
+    const float least = std::min(kLeastProbe, rig.collisionRadius);
+    float radius = gap - kProbeSkin;
+    glm::vec3 from = pivot;
+    if (radius < least) {
+        const float away = glm::dot(hit.normal, motion);
+        if (!(away > 0.0f || (away == 0.0f && gap > 0.0f))) return 0.0f;
+        radius = least;
+        from = pivot + hit.normal * (least + kProbeSkin - gap);
+    }
+    pass.only = hit.entity;
+    const ShapeCastHit again = PhysicsSystem::ShapeCast(s.registry, PhysicsShape::MakeSphere(from, radius), motion, filter, options);
+    pass.only = entt::null;
+    if (!again.hit || !finite(again.fraction)) return 1.0f;
+    if (again.startsOverlapping) return glm::dot(again.normal, motion) > 0.0f ? 1.0f : 0.0f;
+    return std::clamp(again.fraction, 0.0f, 1.0f);
+}
 
 // Pulls `position` in along the line from `pivot` until the camera's sphere is clear of the world: at once going in, with the rig's half-life going back out.
 void pushIn(const Scene& s, CameraRig3DComponent& rig, const glm::vec3& pivot, glm::vec3& position) {
@@ -133,7 +163,21 @@ void pushIn(const Scene& s, CameraRig3DComponent& rig, const glm::vec3& pivot, g
     PassThrough pass;
     pass.motion = motion;
     const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
-    if (target != entt::null) TransformSystem::CollectSubtree(s.registry, target, pass.entities);
+    if (target != entt::null) {
+        TransformSystem::CollectSubtree(s.registry, target, pass.entities);
+        // The character the target is a part of (a head on a body): the nearest ancestor with a controller, and everything under it.
+        const auto* hierarchy = s.registry.try_get<HierarchyComponent>(target);
+        for (int depth = 0; hierarchy != nullptr && hierarchy->parent != entt::null && s.registry.valid(hierarchy->parent) && depth < 4096; ++depth) {
+            const entt::entity parent = hierarchy->parent;
+            if (s.registry.all_of<CharacterControllerComponent>(parent)) {
+                std::vector<entt::entity> character;
+                TransformSystem::CollectSubtree(s.registry, parent, character);
+                pass.entities.insert(pass.entities.end(), character.begin(), character.end());
+                break;
+            }
+            hierarchy = s.registry.try_get<HierarchyComponent>(parent);
+        }
+    }
     std::vector<entt::entity> under;
     TransformSystem::CollectSubtree(s.registry, s.cameraEntity, under);
     pass.entities.insert(pass.entities.end(), under.begin(), under.end());
@@ -148,8 +192,19 @@ void pushIn(const Scene& s, CameraRig3DComponent& rig, const glm::vec3& pivot, g
     options.accept = &acceptWhole;
     options.acceptPart = &acceptPartOfMap;
     options.acceptUser = &pass;
-    const ShapeCastHit hit = PhysicsSystem::ShapeCast(s.registry, PhysicsShape::MakeSphere(pivot, rig.collisionRadius), motion, filter, options);
-    const float allowed = hit.hit && finite(hit.fraction) ? std::clamp(hit.fraction, 0.0f, 1.0f) : 1.0f;
+    std::vector<ShapeCastHit> hits;   // nearest first: what the sphere starts inside comes first, at 0
+    PhysicsSystem::ShapeCastAll(s.registry, PhysicsShape::MakeSphere(pivot, rig.collisionRadius), motion, filter, options, hits);
+    float allowed = 1.0f;
+    for (const ShapeCastHit& hit : hits) {
+        if (!finite(hit.fraction)) continue;
+        if (!hit.startsOverlapping) {
+            allowed = std::min(allowed, std::clamp(hit.fraction, 0.0f, 1.0f));
+            break;
+        }
+        // A collider of something the target hangs from that holds the pivot is the target's own body.
+        if (target != entt::null && !(hit.penetration < rig.collisionRadius) && TransformSystem::IsDescendantOf(s.registry, target, hit.entity)) continue;
+        allowed = std::min(allowed, fromInside(s, rig, pivot, motion, pass, filter, options, hit));
+    }
     if (allowed < state.boom) {
         state.boom = allowed;
     } else {
