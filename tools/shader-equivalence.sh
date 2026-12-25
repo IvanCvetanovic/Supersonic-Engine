@@ -6,7 +6,7 @@
 # IDENTICAL, NEAR and DIFFERENT mean and what --control and --base-ref are for.
 #
 #   bash tools/shader-equivalence.sh --exe build/SupersonicEngine                  AllPasses (40 frames) and MainScene (120)
-#   bash tools/shader-equivalence.sh --exe build/SupersonicEngine --all --control  all eleven, and the negative control
+#   bash tools/shader-equivalence.sh --exe build/SupersonicEngine --all --control  every entry of tests/fixtures/fixtures.json, and the negative control
 #   bash tools/shader-equivalence.sh --exe build/SupersonicEngine --base-ref <rev> the differential, when the baseline is DIFFERENT
 #
 # Exit 0: every row IDENTICAL or NEAR and every side repeats. 1: not. 2: usage.
