@@ -301,15 +301,15 @@ constexpr float kEdgeSlack = 1e-3f;
 constexpr double kTouchingArea = 1e-4;
 
 // The part of a triangle inside a convex quad, both on the ground plane in terrain units: its corners in order into `out` (at
-// most seven), how many returned. `turn` is the sign of the quad's winding, so that either order of its corners is inside.
-int clipToQuad(const glm::dvec2 (&triangle)[3], const glm::dvec2 (&quad)[4], double turn, glm::dvec2 (&out)[8]) {
+// most seven), how many returned. The quad's corners turn from x towards z, as a nav cell's do on a terrain that is not mirrored.
+int clipToQuad(const glm::dvec2 (&triangle)[3], const glm::dvec2 (&quad)[4], glm::dvec2 (&out)[8]) {
     glm::dvec2 in[8];
     int count = 3;
     for (int i = 0; i < 3; ++i) out[i] = triangle[i];
     for (int edge = 0; edge < 4 && count > 0; ++edge) {
         const glm::dvec2 from = quad[edge];
         const glm::dvec2 along = quad[(edge + 1) % 4] - from;
-        const auto inside = [&](const glm::dvec2& p) { return turn * (along.x * (p.y - from.y) - along.y * (p.x - from.x)); };
+        const auto inside = [&](const glm::dvec2& p) { return along.x * (p.y - from.y) - along.y * (p.x - from.x); };
         const int before = count;
         for (int i = 0; i < before; ++i) in[i] = out[i];
         count = 0;
@@ -464,10 +464,6 @@ uint32_t NavSystem::StampHeightfield(const NavBounds& bounds, const Heightfield&
             low3 = glm::min(low3, glm::vec3(localX, 0.0f, localZ));
             high3 = glm::max(high3, glm::vec3(localX, 0.0f, localZ));
         }
-        const double turn = (quad[1].x - quad[0].x) * (quad[2].y - quad[0].y) - (quad[1].y - quad[0].y) * (quad[2].x - quad[0].x) < 0.0
-                                ? -1.0
-                                : 1.0;
-
         // The box is drawn in by less than a touching strip is wide, so that a cell on the terrain's own lines looks at no
         // neighbour.
         const float inset = static_cast<float>(touching);
@@ -492,7 +488,7 @@ uint32_t NavSystem::StampHeightfield(const NavBounds& bounds, const Heightfield&
 
             const glm::dvec2 triangle[3] = { { corner.x, corner.z }, { alongX.x, alongX.z }, { alongZ.x, alongZ.z } };
             glm::dvec2 shared[8];
-            const int count = clipToQuad(triangle, quad, turn, shared);
+            const int count = clipToQuad(triangle, quad, shared);
             if (count < 3 || areaOf(shared, count) <= touching) return;
             stop = steep;
             // The lowest ground the cell shares with a triangle that reaches the water is at a corner of what they share.

@@ -959,6 +959,10 @@ void testASampleBetweenTheLatticePointsIsNotSteppedOver() {
     NavTerrainOptions coarse = waterAt(-6000);
     coarse.samplesPerCell = 1;
     CHECK_MSG(at(-4.0f, coarse) == 0, "a caller who asks for one square a cell gets it: the control");
+    CHECK_MSG(at(-4.0f, waterAt(-9000)) == 1, "the sample itself is below -9 m");
+    NavTerrainOptions thirds = waterAt(-9000);
+    thirds.samplesPerCell = 3;
+    CHECK_MSG(at(-4.0f, thirds) == 0, "and a caller who asks for three gets three, which step over it");
 }
 
 // The oracle: what the solver collides under a cell that is wholly on the terrain, read point by point through HeightAt and
@@ -988,6 +992,10 @@ void testACellOnTheTerrainIsJudgedByWhatTheSolverCollides() {
         glm::mat4 world(1.0f);
         world[0] = glm::vec4(turn.x, 0.0f);
         world[2] = glm::vec4(turn.z, 0.0f);
+        // Every other set of four turned with sines and cosines, which are not exact: an edge met within a float is still met.
+        if (run % 8 >= 4) {
+            world = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f * static_cast<float>(run % 4)), glm::vec3(0.0f, 1.0f, 0.0f));
+        }
         NavBounds bounds;
         bounds.cellSize = cellSize;
         bounds.origin = glm::vec3(-8.0f + 0.25f * static_cast<float>(rng.below(8)), 0.0f,
