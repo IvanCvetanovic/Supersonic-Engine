@@ -10,7 +10,9 @@
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Input.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/ViewportInfo.hpp"
 
 namespace Supersonic {
 
@@ -114,13 +116,133 @@ bool followGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) 
     return true;
 }
 
+// ---- orbit and RTS: the tick's input ------------------------------------------------------------------------------------------------
+
+// Degrees short of straight up or down a rig may look.
+constexpr float kPitchCeiling = 89.0f;
+
+float axisOf(const char* name) {
+    const float value = Input::GetAxis(name);
+    return finite(value) ? value : 0.0f;
+}
+
+float heldIn(float value, float a, float b) { return std::clamp(value, std::min(a, b), std::max(a, b)); }
+
+float pitchIn(const CameraRig3DComponent& rig, float pitch) {
+    return std::clamp(heldIn(pitch, rig.minPitch, rig.maxPitch), -kPitchCeiling, kPitchCeiling);
+}
+
+float distanceIn(const CameraRig3DComponent& rig, float distance) { return std::max(0.0f, heldIn(distance, rig.minDistance, rig.maxDistance)); }
+
+// The authored angles and distance start the run-time ones, once: a rig switched back to keeps where it was left.
+void startAngles(CameraRig3DComponent& rig) {
+    CameraRigState& state = rig.state;
+    if (state.anglesSet) return;
+    state.yaw = CameraRig3D::ShortestDegrees(0.0f, finite(rig.yaw) ? rig.yaw : -90.0f);
+    state.pitch = pitchIn(rig, finite(rig.pitch) ? rig.pitch : 0.0f);
+    state.distance = distanceIn(rig, finite(rig.distance) ? rig.distance : 0.0f);
+    state.anglesSet = true;
+}
+
+// Degrees to the right and up, the yaw kept within half a turn.
+void turn(CameraRig3DComponent& rig, float right, float up) {
+    CameraRigState& state = rig.state;
+    if (right != 0.0f && finite(right)) state.yaw = CameraRig3D::ShortestDegrees(0.0f, state.yaw + right);
+    if (up != 0.0f && finite(up)) state.pitch = pitchIn(rig, state.pitch + up);
+}
+
+void zoom(CameraRig3DComponent& rig, float closer) {
+    if (closer != 0.0f && finite(closer)) rig.state.distance = distanceIn(rig, rig.state.distance - closer);
+}
+
+// The mouse turns a camera only while the alternative fire button is held: the pointer is the player's the rest of the time.
+glm::vec2 dragged() {
+    if (!Input::IsDown("AltFire")) return glm::vec2(0.0f);
+    const glm::vec2 mouse = Input::TickMouseDelta();
+    return finite(mouse.x) && finite(mouse.y) ? mouse : glm::vec2(0.0f);
+}
+
+// The camera stands `distance` behind `about`, along the way it looks.
+void lookFrom(const Scene& s, const CameraRig3DComponent& rig, const glm::vec3& about, CameraRigPose& goal) {
+    goal.yaw = rig.state.yaw;
+    goal.pitch = rig.state.pitch;
+    goal.position = about - CameraRig3D::Forward(rig.state.yaw, rig.state.pitch) * rig.state.distance;
+    // Zooming an orthographic camera is scaling what it sees with the distance.
+    goal.orthoHeight = rig.distance > 0.0f && finite(rig.distance) ? s.lens.orthoHeight * (rig.state.distance / rig.distance) : s.lens.orthoHeight;
+}
+
+bool orbitGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
+    const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
+    glm::mat4 world(1.0f);
+    if (target == entt::null || !worldOf(s.registry, target, world)) return false;
+    const glm::vec3 pivotGoal = glm::vec3(world[3]) + rig.lookOffset;
+    if (!finite(pivotGoal)) return false;
+    movePivot(rig.state, pivotGoal, rig.damping, s.dt);
+    startAngles(rig);
+    if (rig.readsInput) {
+        const float rate = rig.turnSpeed * s.dt;
+        const glm::vec2 mouse = dragged() * rig.mouseSensitivity;
+        turn(rig, axisOf("LookX") * rate + mouse.x, axisOf("LookY") * rate - mouse.y);
+        zoom(rig, Input::TickScroll() * rig.zoomStep);
+    }
+    lookFrom(s, rig, rig.state.pivot, goal);
+    return true;
+}
+
+// Where an RTS focus starts: at the target, else the rig's own place (when it is not the camera's), else the origin.
+glm::vec3 startFocus(const Scene& s, const CameraRig3DComponent& rig) {
+    glm::mat4 world(1.0f);
+    const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
+    if (target != entt::null && worldOf(s.registry, target, world)) return glm::vec3(world[3]) + rig.lookOffset;
+    if (s.rigEntity != s.cameraEntity && s.registry.all_of<TransformComponent>(s.rigEntity) && worldOf(s.registry, s.rigEntity, world)) {
+        return glm::vec3(world[3]) + rig.lookOffset;
+    }
+    return rig.lookOffset;
+}
+
+// The pan this tick, in the view's ground axes (x right, y forward), no longer than 1.
+glm::vec2 panOf(const Scene& s, const CameraRig3DComponent& rig) {
+    glm::vec2 pan(axisOf("MoveX"), axisOf("MoveY"));
+    const auto* viewport = s.registry.ctx().find<ViewportInfo>();
+    if (rig.edgePan && viewport != nullptr && viewport->pointerOverGame) {
+        const glm::vec2 pointer = Input::MousePosition();
+        if (viewport->Contains(pointer)) pan += CameraRig3D::EdgePan(viewport->ToLocal(pointer), viewport->Size(), rig.edgeMargin);
+    }
+    const float squared = pan.x * pan.x + pan.y * pan.y;
+    if (squared > 1.0f) pan /= std::sqrt(squared);
+    return pan;
+}
+
+bool rtsGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
+    CameraRigState& state = rig.state;
+    if (!state.initialised) {
+        state.pivot = startFocus(s, rig);
+        state.pivotVelocity = glm::vec3(0.0f);
+        state.initialised = true;
+    }
+    startAngles(rig);
+    if (rig.readsInput) {
+        const float rate = rig.turnSpeed * s.dt;
+        turn(rig, axisOf("LookX") * rate + dragged().x * rig.mouseSensitivity, 0.0f);
+        zoom(rig, Input::TickScroll() * rig.zoomStep + axisOf("LookY") * rig.panSpeed * s.dt);
+        const glm::vec2 pan = panOf(s, rig) * (rig.panSpeed * s.dt);
+        float sine = 0.0f, cosine = 1.0f;
+        DetMath::sincos(glm::radians(state.yaw), sine, cosine);
+        state.pivot += glm::vec3(cosine, 0.0f, sine) * pan.y + glm::vec3(-sine, 0.0f, cosine) * pan.x;
+    }
+    if (rig.useBounds) state.pivot = CameraRig3D::ClampFocus(state.pivot, rig.boundsMin, rig.boundsMax);
+    if (!finite(state.pivot)) return false;
+    lookFrom(s, rig, state.pivot, goal);
+    return true;
+}
+
 // ---- the step ------------------------------------------------------------------------------------------------------------------------
 
 bool modeGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
     switch (rig.mode) {
     case CameraRigMode::Follow: return followGoal(s, rig, goal);
-    case CameraRigMode::Orbit:
-    case CameraRigMode::Rts:
+    case CameraRigMode::Orbit: return orbitGoal(s, rig, goal);
+    case CameraRigMode::Rts: return rtsGoal(s, rig, goal);
     case CameraRigMode::FirstPerson:
     case CameraRigMode::Rail: break;
     }
@@ -170,6 +292,18 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     if (first) registry.emplace<RiggedCameraComponent>(cameraEntity, lens);
     bool cut = false;
     if (takingOver) {
+        // An RTS rig may ask for the pointer to stay in the window; the rig that takes over from it gives it back.
+        bool confined = false;
+        for (const entt::entity other : rigs) {
+            if (other == rigEntity) continue;
+            const CameraRig3DComponent& was = registry.get<CameraRig3DComponent>(other);
+            confined = confined || (was.state.live && was.mode == CameraRigMode::Rts && was.confinePointer);
+        }
+        if (rig.mode == CameraRigMode::Rts && rig.confinePointer) {
+            Input::SetCursorMode(CursorMode::Confined);
+        } else if (confined) {
+            Input::SetCursorMode(CursorMode::Normal);
+        }
         for (const entt::entity other : rigs) {
             if (other == rigEntity) continue;
             CameraRigState& old = registry.get<CameraRig3DComponent>(other).state;

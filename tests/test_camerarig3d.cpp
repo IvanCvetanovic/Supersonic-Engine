@@ -22,6 +22,7 @@
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TransformSystem.hpp"
+#include "core/ViewportInfo.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -770,6 +771,244 @@ void testTheDriverStepsTheRig() {
     fs::remove_all(folder, ec);
 }
 
+// ---- orbit and RTS: the tick's input -----------------------------------------------------------------------------------------------
+
+// One tick's input, as a replay feeds it, and a tick of the rigs with it.
+void tickWith(World& w, const Input::TickInput& input) {
+    Input::BeginReplayedTick(input);
+    w.tick();
+    Input::EndReplayedTick();
+}
+
+Input::TickInput axes(float lookX, float lookY, float moveX = 0.0f, float moveY = 0.0f) {
+    Input::TickInput input;
+    input.axes = {{"LookX", lookX}, {"LookY", lookY}, {"MoveX", moveX}, {"MoveY", moveY}};
+    return input;
+}
+
+void testOrbit() {
+    World w;
+    const entt::entity rig = w.rig("Rig");
+    CameraRig3DComponent& r = w.get(rig);
+    r.mode = CameraRigMode::Orbit;
+    r.lookOffset = {0, 1, 0};
+    w.heroTransform().position = {1, 2, 3};
+    w.tick();
+    const glm::vec3 pivot(1, 3, 3);
+    CHECK_MSG(gap(w.cam().position, pivot - cr::Forward(-90.0f, -25.0f) * 8.0f) < 1e-5f, "the authored angles and distance");
+    CHECK(w.cam().yaw == -90.0f && w.cam().pitch == -25.0f && w.cam().position.z > pivot.z && w.cam().position.y > pivot.y);
+    CHECK(sameBits(w.cam().front, cr::Forward(-90.0f, -25.0f)));
+
+    // The sticks turn it at turnSpeed (degrees a second).
+    tickWith(w, axes(1.0f, 0.0f));
+    CHECK(std::fabs(w.cam().yaw - (-88.0f)) < 1e-4f && w.cam().pitch == -25.0f);
+    tickWith(w, axes(0.0f, 1.0f));
+    CHECK(std::fabs(w.cam().pitch - (-23.0f)) < 1e-4f);
+    CHECK_MSG(gap(w.cam().position, pivot - cr::Forward(w.cam().yaw, w.cam().pitch) * 8.0f) < 1e-4f, "around the same pivot");
+
+    // The mouse turns only while AltFire is held; screen y grows downwards.
+    Input::TickInput drag = axes(0.0f, 0.0f);
+    drag.mouseDelta = {10.0f, 5.0f};
+    const float yawBefore = w.cam().yaw;
+    tickWith(w, drag);
+    CHECK_MSG(w.cam().yaw == yawBefore, "CONTROL: no button, no turn");
+    drag.down = {"AltFire"};
+    const float pitchBefore = w.cam().pitch;
+    tickWith(w, drag);
+    CHECK(std::fabs(w.cam().yaw - (yawBefore + 2.0f)) < 1e-4f);
+    CHECK(std::fabs(w.cam().pitch - (pitchBefore - 1.0f)) < 1e-4f);
+
+    // The wheel zooms, and both pitch and distance are held in their ranges.
+    Input::TickInput wheel = axes(0.0f, 0.0f);
+    wheel.scroll = 1.0f;
+    tickWith(w, wheel);
+    CHECK(std::fabs(glm::length(w.cam().position - pivot) - 7.0f) < 1e-4f);
+    wheel.scroll = -100.0f;
+    tickWith(w, wheel);
+    CHECK(std::fabs(glm::length(w.cam().position - pivot) - 40.0f) < 1e-3f);
+    wheel.scroll = 100.0f;
+    tickWith(w, wheel);
+    CHECK(std::fabs(glm::length(w.cam().position - pivot) - 2.0f) < 1e-4f);
+    for (int i = 0; i < 200; ++i) tickWith(w, axes(0.0f, 1.0f));
+    CHECK(std::fabs(w.cam().pitch - 60.0f) < 1e-4f);
+    for (int i = 0; i < 200; ++i) tickWith(w, axes(0.0f, -1.0f));
+    CHECK(std::fabs(w.cam().pitch - (-80.0f)) < 1e-4f);
+    w.get(rig).maxPitch = 200.0f;
+    for (int i = 0; i < 200; ++i) tickWith(w, axes(0.0f, 1.0f));
+    CHECK_MSG(std::fabs(w.cam().pitch - 89.0f) < 1e-4f, "never past straight up");
+    // The yaw stays within a half turn however long it is turned.
+    for (int i = 0; i < 400; ++i) tickWith(w, axes(1.0f, 0.0f));
+    CHECK(w.cam().yaw > -180.0f && w.cam().yaw <= 180.0f);
+
+    // A rig that does not read input keeps what it had.
+    w.get(rig).readsInput = false;
+    const glm::vec3 kept = w.cam().position;
+    drag.scroll = 3.0f;
+    tickWith(w, axes(1.0f, 1.0f));
+    tickWith(w, drag);
+    CHECK_MSG(sameBits(w.cam().position, kept), "CONTROL: readsInput false ignores every input");
+}
+
+void testOrbitZoomsAnOrthographicCamera() {
+    World w;
+    w.cam().projection = CameraComponent::Projection::Orthographic;
+    w.cam().orthoHeight = 10.0f;
+    const entt::entity rig = w.rig("Rig");
+    w.get(rig).mode = CameraRigMode::Orbit;
+    w.tick();
+    CHECK(w.cam().orthoHeight == 10.0f);
+    Input::TickInput wheel = axes(0.0f, 0.0f);
+    wheel.scroll = 4.0f;
+    tickWith(w, wheel);
+    CHECK_MSG(std::fabs(w.cam().orthoHeight - 5.0f) < 1e-4f, std::to_string(w.cam().orthoHeight));
+    tickWith(w, axes(0.0f, 0.0f));
+    CHECK_MSG(std::fabs(w.cam().orthoHeight - 5.0f) < 1e-4f, "scaled from the authored height, not from the last one");
+    const auto* lens = w.registry.try_get<RiggedCameraComponent>(w.camera);
+    CHECK(lens != nullptr && lens->orthoHeight == 10.0f);
+}
+
+struct RtsWorld : World {
+    entt::entity rts{entt::null};
+    RtsWorld() {
+        rts = this->rig("Rts");
+        CameraRig3DComponent& r = get(rts);
+        r.mode = CameraRigMode::Rts;
+        r.lookOffset = {0, 0, 0};
+        r.pitch = -50.0f;
+        r.distance = 10.0f;
+        heroTransform().position = {4, 0, 2};
+        auto& view = registry.ctx().emplace<ViewportInfo>();
+        view.rect.min = {100.0f, 50.0f};
+        view.rect.max = {900.0f, 650.0f};
+        view.pointerOverGame = true;
+    }
+    glm::vec3 focus() { return get(rts).state.pivot; }
+    ViewportInfo& view() { return registry.ctx().get<ViewportInfo>(); }
+};
+
+Input::TickInput pointerAt(const glm::vec2& at) {
+    Input::TickInput input = axes(0.0f, 0.0f);
+    input.mousePosition = at;
+    return input;
+}
+
+void testRtsPansZoomsAndRotates() {
+    RtsWorld w;
+    tickWith(w, pointerAt({500.0f, 350.0f}));
+    CHECK(sameBits(w.focus(), {4, 0, 2}));
+    CHECK(gap(w.cam().position, glm::vec3(4, 0, 2) - cr::Forward(-90.0f, -50.0f) * 10.0f) < 1e-5f);
+    CHECK(w.cam().pitch == -50.0f && w.cam().yaw == -90.0f);
+    // The target moves and the focus stays: an RTS camera is the player's.
+    w.heroTransform().position = {40, 0, 40};
+    tickWith(w, pointerAt({500.0f, 350.0f}));
+    CHECK(sameBits(w.focus(), {4, 0, 2}));
+
+    constexpr float kStep = 12.0f / 60.0f;   // panSpeed for a tick
+    tickWith(w, axes(0.0f, 0.0f, 0.0f, 1.0f));
+    CHECK_MSG(gap(w.focus(), {4, 0, 2 - kStep}) < 1e-5f, "forward is -Z at yaw -90");
+    tickWith(w, axes(0.0f, 0.0f, 1.0f, 0.0f));
+    CHECK(gap(w.focus(), {4 + kStep, 0, 2 - kStep}) < 1e-5f);
+    const glm::vec3 before = w.focus();
+    tickWith(w, axes(0.0f, 0.0f, 1.0f, 1.0f));
+    CHECK_MSG(std::fabs(glm::length(w.focus() - before) - kStep) < 1e-5f, "a diagonal is no faster");
+
+    // The edge of the game view pans too; the middle does not.
+    const glm::vec3 still = w.focus();
+    tickWith(w, pointerAt({500.0f, 350.0f}));
+    CHECK(sameBits(w.focus(), still));
+    tickWith(w, pointerAt({102.0f, 350.0f}));
+    CHECK(gap(w.focus(), still + glm::vec3(-kStep, 0, 0)) < 1e-5f);
+    const glm::vec3 after = w.focus();
+    w.view().pointerOverGame = false;
+    tickWith(w, pointerAt({102.0f, 350.0f}));
+    CHECK_MSG(sameBits(w.focus(), after), "CONTROL: a pointer over a panel does not pan");
+    w.view().pointerOverGame = true;
+    tickWith(w, pointerAt({50.0f, 350.0f}));
+    CHECK_MSG(sameBits(w.focus(), after), "CONTROL: nor one outside the view");
+    w.get(w.rts).edgePan = false;
+    tickWith(w, pointerAt({102.0f, 350.0f}));
+    CHECK_MSG(sameBits(w.focus(), after), "CONTROL: nor with edgePan off");
+
+    // LookX turns the view, and a pan follows it.
+    for (int i = 0; i < 45; ++i) tickWith(w, axes(1.0f, 0.0f));   // 45 ticks of 2 degrees: +90
+    CHECK(std::fabs(w.cam().yaw - 0.0f) < 1e-3f);
+    const glm::vec3 turned = w.focus();
+    tickWith(w, axes(0.0f, 0.0f, 0.0f, 1.0f));
+    CHECK_MSG(gap(w.focus(), turned + glm::vec3(kStep, 0, 0)) < 1e-4f, "forward is now +X");
+    // AltFire drags the yaw with the mouse.
+    Input::TickInput drag = axes(0.0f, 0.0f);
+    drag.down = {"AltFire"};
+    drag.mouseDelta = {-10.0f, 0.0f};
+    const float yaw = w.cam().yaw;
+    tickWith(w, drag);
+    CHECK(std::fabs(w.cam().yaw - (yaw - 2.0f)) < 1e-4f);
+
+    // The wheel and LookY zoom, held in the range.
+    Input::TickInput wheel = axes(0.0f, 0.0f);
+    wheel.scroll = 2.0f;
+    tickWith(w, wheel);
+    CHECK(std::fabs(glm::length(w.cam().position - w.focus()) - 8.0f) < 1e-4f);
+    tickWith(w, axes(0.0f, 1.0f));
+    CHECK_MSG(std::fabs(glm::length(w.cam().position - w.focus()) - (8.0f - kStep)) < 1e-4f, "LookY zooms in at panSpeed");
+    wheel.scroll = -500.0f;
+    tickWith(w, wheel);
+    CHECK(std::fabs(glm::length(w.cam().position - w.focus()) - 40.0f) < 1e-3f);
+}
+
+void testRtsBoundsFocusAndPointer() {
+    RtsWorld w;
+    CameraRig3DComponent& r = w.get(w.rts);
+    r.useBounds = true;
+    r.boundsMin = {0.0f, 0.0f};
+    r.boundsMax = {6.0f, 3.0f};
+    tickWith(w, pointerAt({500.0f, 350.0f}));
+    for (int i = 0; i < 200; ++i) tickWith(w, axes(0.0f, 0.0f, 1.0f, 1.0f));
+    CHECK(gap(w.focus(), {6, 0, 0}) < 1e-5f);
+    for (int i = 0; i < 200; ++i) tickWith(w, axes(0.0f, 0.0f, -1.0f, -1.0f));
+    CHECK(gap(w.focus(), {0, 0, 3}) < 1e-5f);
+    CHECK(CameraRig3DSystem::Focus(w.registry, w.rts, {100, 5, -100}));
+    tickWith(w, pointerAt({500.0f, 350.0f}));
+    CHECK_MSG(gap(w.focus(), {6, 5, 0}) < 1e-5f, "a jump is held in the bounds too, at the height given");
+    CHECK(gap(w.cam().position, w.focus() - cr::Forward(-90.0f, -50.0f) * 10.0f) < 1e-4f);
+    CHECK(!CameraRig3DSystem::Focus(w.registry, w.camera, {0, 0, 0}));
+
+    // readsInput false takes no input at all.
+    r.readsInput = false;
+    r.useBounds = false;
+    const glm::vec3 kept = w.cam().position;
+    Input::TickInput all = pointerAt({102.0f, 52.0f});
+    all.axes = {{"LookX", 1.0f}, {"LookY", 1.0f}, {"MoveX", 1.0f}, {"MoveY", 1.0f}};
+    all.scroll = 3.0f;
+    all.mouseDelta = {9.0f, 9.0f};
+    all.down = {"AltFire"};
+    tickWith(w, all);
+    CHECK(sameBits(w.cam().position, kept));
+}
+
+void testRtsConfinesThePointer() {
+    Input::SetCursorMode(CursorMode::Hidden);
+    {
+        RtsWorld w;
+        tickWith(w, pointerAt({500.0f, 350.0f}));
+        CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Hidden, "CONTROL: a rig that does not ask leaves the pointer alone");
+    }
+    {
+        RtsWorld w;
+        w.get(w.rts).confinePointer = true;
+        tickWith(w, pointerAt({500.0f, 350.0f}));
+        CHECK(Input::RequestedCursorMode() == CursorMode::Confined);
+        Input::SetCursorMode(CursorMode::Hidden);
+        tickWith(w, pointerAt({500.0f, 350.0f}));
+        CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Hidden, "once, on the takeover");
+        const entt::entity other = w.rig("Follow", 5);
+        w.get(other).blendTicks = 0;
+        Input::SetCursorMode(CursorMode::Confined);
+        tickWith(w, pointerAt({500.0f, 350.0f}));
+        CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Normal, "a rig without it that takes over gives the pointer back");
+    }
+    Input::SetCursorMode(CursorMode::Normal);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -788,6 +1027,11 @@ void runTests() {
     testACutSnaps();
     testAnUnriggedCameraKeepsItsBits();
     testTheDriverStepsTheRig();
+    testOrbit();
+    testOrbitZoomsAnOrthographicCamera();
+    testRtsPansZoomsAndRotates();
+    testRtsBoundsFocusAndPointer();
+    testRtsConfinesThePointer();
 }
 
 }   // namespace

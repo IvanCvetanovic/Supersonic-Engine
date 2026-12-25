@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### 3D camera rigs: orbit and RTS modes read the tick's input (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Behaviour, only for a world with a rig in `orbit` or `rts` mode that wins its camera.
+**Changed:** an orbit rig turns with `LookX`/`LookY` at `turnSpeed`, with the mouse while `AltFire` is held, and zooms with the wheel. An RTS rig pans with `MoveX`/`MoveY` and with the pointer at the edge of the game view (only while the pointer is over the game), turns with `LookX` or an `AltFire` drag, zooms with the wheel or `LookY`, keeps its focus in `useBounds`, and with `confinePointer` asks `CursorMode::Confined` when it takes a camera over (a rig without it that takes over from it asks `Normal`). `CameraRig3DSystem::Focus` jumps the focus. A rig that reads input reads the same axes a game reads; a game that uses them too sees them.
+**Affects:** a game that adds such a rig and also uses `AltFire`, the wheel, `MoveX`/`MoveY` or `LookX`/`LookY` for something else: set `readsInput` false.
+**To do:** nothing for a game that adds no rig.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** the component is opt-in, and `ReadsInput` false ignores all input.
+**Verified:** `test_camerarig3d` (turns, zooms, pans, bounds, the pointer mode, and controls with input ignored).
+
 ### 3D camera rigs step in the tick: follow, priorities and blends (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only for a world with a `CameraRig3DComponent`, which no earlier scene has.
