@@ -14,6 +14,7 @@
 #include "core/HitboxSystem.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
@@ -531,6 +532,229 @@ void testTheHistoryKeepsTheLastTicks() {
     CHECK_EQ(HitboxSystem::History(rig.registry)->Size(), std::size_t{1});
 }
 
+// ---- projectiles -----------------------------------------------------------------------------------------------------------------------
+
+constexpr float kTick = 1.0f / 60.0f;
+
+// The chain at rest with a body round it: a capsule collider from y -0.1 to 3.1, radius 0.5.
+entt::entity character(Rig& rig, const std::string& name, const glm::vec3& position, std::vector<Hitbox> zones = chainZones()) {
+    const entt::entity entity = rig.walker(name, position, std::move(zones));
+    CapsuleColliderComponent body;
+    body.radius = 0.5f;
+    body.height = 3.2f;
+    body.center = glm::vec3(0.0f, 1.5f, 0.0f);
+    rig.registry.emplace<CapsuleColliderComponent>(entity, body);
+    return entity;
+}
+
+// 600 m/s along +X is 10 m a tick.
+entt::entity shot(Rig& rig, const glm::vec3& position, bool zones = true) {
+    const entt::entity entity = makeNamed(rig.registry, "Shot", position);
+    ProjectileComponent projectile;
+    projectile.velocity = glm::vec3(600.0f, 0.0f, 0.0f);
+    projectile.gravityScale = 0.0f;
+    projectile.radius = 0.05f;
+    projectile.hitHitboxes = zones;
+    rig.registry.emplace<ProjectileComponent>(entity, projectile);
+    return entity;
+}
+
+std::vector<ProjectileHit> fire(Rig& rig) {
+    ProjectileSystem::Update(rig.registry, kTick);
+    return ProjectileSystem::Hits(rig.registry);
+}
+
+bool isZone(const ProjectileHit& hit, std::uint32_t zone, std::uint32_t group, float damage) {
+    return hit.hitbox == zone && hit.group == group && bits(hit.damage) == bits(damage);
+}
+
+bool isCollider(const ProjectileHit& hit) { return isZone(hit, kNoHitbox, 0, 1.0f); }
+
+void testAProjectileMeetsTheZones() {
+    const glm::vec3 headHigh(-10.0f, 2.5f, 0.0f);
+    {
+        Rig rig;
+        const entt::entity hero = character(rig, "Hero", glm::vec3(0.0f));
+        rig.registry.emplace<PhysicsMaterialComponent>(hero).surface = 5;
+        const entt::entity bullet = shot(rig, headHigh);
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK_EQ(hits.size(), std::size_t{1});
+        if (hits.size() == 1) {
+            const ProjectileHit& hit = hits[0];
+            CHECK_MSG(hit.other == hero && isZone(hit, 0, 1, 4.0f) && hit.outcome == ProjectileOutcome::Stopped, "the head, its group and multiplier");
+            CHECK_MSG(std::abs(hit.fraction - 0.975f) < 1e-4f, "got " + std::to_string(hit.fraction));
+            CHECK_MSG(near3(hit.normal, glm::vec3(-1.0f, 0.0f, 0.0f), 1e-3f) && near3(hit.point, glm::vec3(-0.2f, 2.5f, 0.0f), 1e-3f), text3(hit.normal) + " " + text3(hit.point));
+            CHECK_EQ(hit.surface, SurfaceId{5});
+        }
+        CHECK_MSG(std::abs(rig.registry.get<TransformComponent>(bullet).position.x - (-0.25f - kProjectileSkin)) < 1e-3f, "it stops short of the head");
+    }
+    {   // The control: the same shot by a projectile that does not ask meets the body, and says so.
+        Rig rig;
+        character(rig, "Hero", glm::vec3(0.0f));
+        shot(rig, headHigh, false);
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK(hits.size() == 1 && isCollider(hits[0]) && std::abs(hits[0].fraction - 0.945f) < 1e-4f);
+    }
+    {   // A box zone.
+        Rig rig;
+        character(rig, "Hero", glm::vec3(0.0f));
+        shot(rig, glm::vec3(-10.0f, 0.0f, 0.0f));
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK(hits.size() == 1 && isZone(hits[0], 2, 3, 1.0f) && std::abs(hits[0].fraction - 0.965f) < 1e-4f);
+    }
+    {   // Between the arm and the head the body is, and no zone: a zoned character's own collider is not hit.
+        Rig rig;
+        character(rig, "Hero", glm::vec3(0.0f));
+        shot(rig, glm::vec3(-10.0f, 2.15f, 0.0f));
+        CHECK(fire(rig).empty());
+        Rig without;
+        character(without, "Hero", glm::vec3(0.0f));
+        shot(without, glm::vec3(-10.0f, 2.15f, 0.0f), false);
+        CHECK_MSG(fire(without).size() == 1, "the control: the body is there");
+    }
+    {   // A wall in front is met first.
+        Rig rig;
+        character(rig, "Hero", glm::vec3(0.0f));
+        const entt::entity wall = makeNamed(rig.registry, "Wall", glm::vec3(-2.0f, 0.0f, 0.0f));
+        rig.registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(0.1f, 8.0f, 4.0f);
+        shot(rig, headHigh);
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK(hits.size() == 1 && hits[0].other == wall && isCollider(hits[0]));
+    }
+}
+
+void testZonesAreTargetsAsColliderAre() {
+    {   // A pierce passes a character whole: its other zones do not spend another.
+        Rig rig;
+        const entt::entity a = rig.walker("A", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f, 1), sphereOn("j0", glm::vec3(0.0f), 0.2f, 2)});
+        const entt::entity b = rig.walker("B", glm::vec3(3.0f, 0.0f, 0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f, 3)});
+        const entt::entity bullet = shot(rig, glm::vec3(-5.0f, 0.0f, 0.0f));
+        rig.registry.get<ProjectileComponent>(bullet).pierceCount = 1;
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK_MSG(hits.size() == 2, std::to_string(hits.size()));
+        if (hits.size() == 2) {
+            CHECK(hits[0].other == a && hits[0].hitbox == 0 && hits[0].outcome == ProjectileOutcome::Pierced);
+            CHECK(hits[1].other == b && hits[1].group == 3 && hits[1].outcome == ProjectileOutcome::Stopped);
+        }
+    }
+    {   // A shot that begins inside a zone hits it at once, whichever way it goes.
+        Rig rig;
+        character(rig, "Hero", glm::vec3(0.0f));
+        shot(rig, glm::vec3(0.0f, 2.5f, 0.0f));
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK(hits.size() == 1 && hits[0].startsOverlapping && hits[0].fraction == 0.0f && hits[0].hitbox == 0);
+        Rig box;
+        character(box, "Hero", glm::vec3(0.0f));
+        shot(box, glm::vec3(0.25f, 0.0f, 0.0f));
+        const std::vector<ProjectileHit> inBox = fire(box);
+        CHECK_MSG(inBox.size() == 1 && inBox[0].startsOverlapping && inBox[0].hitbox == 2 && near3(inBox[0].normal, glm::vec3(1.0f, 0.0f, 0.0f), 1e-3f),
+                  inBox.empty() ? std::string("nothing") : text3(inBox[0].normal));
+    }
+    for (const bool under : {false, true}) {   // The owner, and what hangs under it.
+        Rig rig;
+        const entt::entity hero = character(rig, "Hero", glm::vec3(0.0f));
+        entt::entity owner = hero;
+        if (under) {
+            owner = makeNamed(rig.registry, "Gun", glm::vec3(0.0f));
+            TransformSystem::SetParent(rig.registry, hero, owner);
+        }
+        const entt::entity bullet = shot(rig, glm::vec3(-10.0f, 2.5f, 0.0f));
+        rig.registry.get<ProjectileComponent>(bullet).owner.id = EntityIds::Of(rig.registry, owner);
+        CHECK_MSG(fire(rig).empty(), under ? "under the owner" : "the owner");
+    }
+    {   // A ricochet off a zone.
+        Rig rig;
+        character(rig, "Hero", glm::vec3(0.0f));
+        const entt::entity bullet = shot(rig, glm::vec3(-10.0f, 2.5f, 0.0f));
+        rig.registry.get<ProjectileComponent>(bullet).bounceCount = 1;
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK(hits.size() == 1 && hits[0].outcome == ProjectileOutcome::Bounced && hits[0].hitbox == 0);
+        CHECK(rig.registry.get<ProjectileComponent>(bullet).velocity.x < -599.0f);
+    }
+    {   // The thickness of the shot is swept: over the head by 8 cm, a 5 cm shot passes and a 10 cm one does not.
+        for (const float radius : {0.05f, 0.1f}) {
+            Rig rig;
+            character(rig, "Hero", glm::vec3(0.0f));
+            const entt::entity bullet = shot(rig, glm::vec3(-10.0f, 2.78f, 0.0f));
+            rig.registry.get<ProjectileComponent>(bullet).radius = radius;
+            CHECK_EQ(fire(rig).size(), radius > 0.08f ? std::size_t{1} : std::size_t{0});
+        }
+    }
+}
+
+void testWhoseColliderAZonedCharacterKeeps() {
+    {   // No zones at all (the animator is the frame's): the collider stands.
+        Rig rig;
+        const entt::entity hero = character(rig, "Hero", glm::vec3(0.0f));
+        rig.registry.get<AnimatorComponent>(hero).simulated = false;
+        shot(rig, glm::vec3(-10.0f, 2.5f, 0.0f));
+        const std::vector<ProjectileHit> hits = fire(rig);
+        CHECK(hits.size() == 1 && isCollider(hits[0]));
+    }
+    {   // Zones the projectile's mask does not see do not take the collider away.
+        std::vector<Hitbox> zones = chainZones();
+        for (Hitbox& zone : zones) zone.layer = 1u << 4;
+        for (const bool seesThem : {false, true}) {
+            Rig rig;
+            character(rig, "Hero", glm::vec3(0.0f), zones);
+            const entt::entity bullet = shot(rig, glm::vec3(-10.0f, 2.5f, 0.0f));
+            rig.registry.get<ProjectileComponent>(bullet).layerMask = CollisionLayer::kDefault | (seesThem ? 1u << 4 : 0u);
+            const std::vector<ProjectileHit> hits = fire(rig);
+            CHECK(hits.size() == 1 && (seesThem ? hits[0].hitbox == 0 : isCollider(hits[0])));
+        }
+    }
+    {   // A zone and another entity's collider of the same shape at the same place: at one fraction, the smaller stable id, either way round.
+        for (const bool colliderFirst : {false, true}) {
+            Rig rig;
+            entt::entity ball = entt::null;
+            entt::entity hero = entt::null;
+            const auto makeBall = [&] {
+                ball = makeNamed(rig.registry, "Ball", glm::vec3(0.0f));
+                rig.registry.emplace<SphereColliderComponent>(ball).radius = 0.2f;
+            };
+            const auto makeHero = [&] { hero = rig.walker("Hero", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)}); };
+            if (colliderFirst) { makeBall(); makeHero(); } else { makeHero(); makeBall(); }
+            shot(rig, glm::vec3(-5.0f, 0.0f, 0.0f));
+            const std::vector<ProjectileHit> hits = fire(rig);
+            CHECK_MSG(hits.size() == 1 && hits[0].other == (colliderFirst ? ball : hero),
+                      std::string(colliderFirst ? "the collider's id is the smaller" : "the zone's id is the smaller") +
+                          (hits.empty() ? std::string(", nothing met") : ", met " + std::string(hits[0].other == ball ? "the collider" : "the zone")));
+        }
+    }
+    {   // Two zones at one place on two characters: the smaller stable id, whichever was made first.
+        for (const bool reversed : {false, true}) {
+            Rig rig;
+            const entt::entity a = rig.walker("A", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+            const entt::entity b = rig.walker("B", glm::vec3(0.0f), {sphereOn("j0", glm::vec3(0.0f), 0.2f)});
+            if (reversed) {
+                rig.registry.remove<IdComponent>(a);
+                rig.registry.remove<IdComponent>(b);
+                EntityIds::Assign(rig.registry, b);
+                EntityIds::Assign(rig.registry, a);
+            }
+            shot(rig, glm::vec3(-5.0f, 0.0f, 0.0f));
+            const std::vector<ProjectileHit> hits = fire(rig);
+            CHECK(hits.size() == 1 && hits[0].other == (reversed ? b : a));
+        }
+    }
+}
+
+void testTheSwitchIsWrittenOnlyWhenSet() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity bullet = makeNamed(registry, "Shot", glm::vec3(0.0f));
+    registry.emplace<ProjectileComponent>(bullet);
+    CHECK(SceneSerializer::SerializeSnapshot(registry).find("HitHitboxes") == std::string::npos);
+    registry.get<ProjectileComponent>(bullet).hitHitboxes = true;
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    CHECK(text.find("\"HitHitboxes\": true") != std::string::npos);
+    entt::registry loaded;
+    EntityIds::Attach(loaded);
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    const auto* read = loaded.try_get<ProjectileComponent>(byName(loaded, "Shot"));
+    CHECK(read != nullptr && read->hitHitboxes);
+}
+
 // ---- the run ----------------------------------------------------------------------------------------------------------------------------
 
 void restProcess() {
@@ -597,6 +821,10 @@ void runTests() {
     testWhatAQuerySees();
     testTheHistoryKeepsTheLastTicks();
     testTheTickRecordsTheHistory();
+    testAProjectileMeetsTheZones();
+    testZonesAreTargetsAsColliderAre();
+    testWhoseColliderAZonedCharacterKeeps();
+    testTheSwitchIsWrittenOnlyWhenSet();
 }
 
 TEST_MAIN("test_hitboxes", 1)

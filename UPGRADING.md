@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A projectile can meet a character's hit zones: `ProjectileComponent::hitHitboxes` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new members of `ProjectileComponent` and `ProjectileHit`; `ProjectileSystem.hpp` includes `HitboxSystem.hpp`) and Data (a new optional key); Behaviour only for a projectile with the flag
+Changed:    `ProjectileComponent::hitHitboxes` (default false, scene key `"HitHitboxes": true` of the Projectile object, written only when set). A projectile that has it is swept against every `HitboxSetComponent` zone its `layerMask` sees, posed once per tick (this tick's transforms, the last tick's pose); a character with such a zone is hit through its zones only, its own collider left out. The nearest of zones and colliders wins, ties by stable id; owner, self and what was passed are refused as for colliders, and a pierced character is passed whole. `ProjectileHit` gains `hitbox` (`kNoHitbox` for a collider), `group` (0) and `damage` (1).
+Affects:    No game: nothing sets the flag. A game that fills a `ProjectileHit` or `ProjectileComponent` by aggregate initialisation gets the defaults for the new members.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a projectile without the flag sweeps as before.
+Migrator:   none.
+Switch:     leave the flag off.
+Verified:   `test_hitboxes`, `test_projectiles`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### The last 64 ticks of the hit zones: `HitboxSystem::History` (HP7)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new types and functions)
 Changed:    The tick records every zone at the end of its `commands` step (`HitboxSystem::Record`, held ticks too) into a ring of the last 64 ticks in the registry's context, each zone with its entity's stable id. It is emptied by a scene load, an undo, a Stop or a rewind. It is not state: not hashed, not checkpointed, and nothing in the engine reads it.

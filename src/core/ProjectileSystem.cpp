@@ -1,5 +1,8 @@
 #include "core/ProjectileSystem.hpp"
 
+#include "core/CollisionSAT.hpp"
+#include "core/ShapeSweep.hpp"
+
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
@@ -28,10 +31,12 @@ struct Refusal {
     entt::entity self{entt::null};
     entt::entity owner{entt::null};
     const std::vector<ProjectileComponent::Passed>* passed{nullptr};
+    const std::vector<entt::entity>* zoned{nullptr};   // HP7: whose colliders the zones stand in for
 };
 
 bool acceptHit(void* user, const ShapeCastHit& hit) {
     const Refusal& refusal = *static_cast<const Refusal*>(user);
+    if (refusal.zoned != nullptr && std::find(refusal.zoned->begin(), refusal.zoned->end(), hit.entity) != refusal.zoned->end()) return false;
     if (TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.self)) return false;
     if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.owner)) return false;
     for (const ProjectileComponent::Passed& past : *refusal.passed) {
@@ -56,13 +61,123 @@ bool firstHit(entt::registry& registry, const PhysicsShape& shape, const glm::ve
     return true;
 }
 
+// ---- HP7: the hit zones ------------------------------------------------------------------------------------------------------------------
+
+// How far the point is from a zone's surface (negative inside), and the surface's nearest point and outward normal there.
+struct Nearest {
+    float gap{0.0f};
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+};
+
+Nearest nearestOnZone(const HitShape& zone, const glm::vec3& from) {
+    Nearest out;
+    if (zone.shape != HitboxShape::Box) {
+        const glm::vec3 along = zone.endB - zone.endA;
+        const float length2 = glm::dot(along, along);
+        const float at = length2 > 0.0f ? std::clamp(glm::dot(from - zone.endA, along) / length2, 0.0f, 1.0f) : 0.0f;
+        const glm::vec3 spine = zone.endA + along * at;
+        const float distance = glm::length(from - spine);
+        if (distance > 1.0e-6f) out.normal = (from - spine) / distance;
+        out.gap = distance - zone.radius;
+        out.point = spine + out.normal * zone.radius;
+        return out;
+    }
+    const glm::vec3 local = glm::transpose(zone.axes) * (from - zone.centre);
+    const glm::vec3 clamped = glm::clamp(local, -zone.halfExtent, zone.halfExtent);
+    if (clamped != local) {
+        const glm::vec3 onIt = zone.centre + zone.axes * clamped;
+        const float distance = glm::length(from - onIt);
+        out.gap = distance;
+        out.point = onIt;
+        if (distance > 1.0e-6f) out.normal = (from - onIt) / distance;
+        return out;
+    }
+    // Inside: the nearest face.
+    int face = 0;
+    float depth = zone.halfExtent[0] - std::abs(local[0]);
+    for (int axis = 1; axis < 3; ++axis) {
+        const float d = zone.halfExtent[axis] - std::abs(local[axis]);
+        if (d < depth) {
+            depth = d;
+            face = axis;
+        }
+    }
+    const float side = local[face] < 0.0f ? -1.0f : 1.0f;
+    glm::vec3 onIt = local;
+    onIt[face] = side * zone.halfExtent[face];
+    out.gap = -depth;
+    out.point = zone.centre + zone.axes * onIt;
+    out.normal = zone.axes[face] * side;
+    return out;
+}
+
+struct ZoneHit {
+    const HitShape* zone{nullptr};
+    float fraction{0.0f};
+    glm::vec3 point{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    bool startsOverlapping{false};
+};
+
+// The first zone the sphere of `radius` meets on its way from `from` along `motion`: the smallest fraction, and among equals the first in the
+// list, which HitboxSystem::Gather made in (EntityIds::Before, zone index) order. Self, the owner, what hangs under them and what was passed are
+// left out as their colliders are, and a passed character is passed whole.
+ZoneHit firstZone(const std::vector<HitShape>& zones, const glm::vec3& from, const glm::vec3& motion, float radius, uint32_t layerMask,
+                  const Refusal& refusal) {
+    ZoneHit best;
+    for (const HitShape& zone : zones) {
+        if ((layerMask & zone.layer) == 0u) continue;
+        if (TransformSystem::IsDescendantOf(*refusal.registry, zone.entity, refusal.self)) continue;
+        if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, zone.entity, refusal.owner)) continue;
+        const bool passed = std::any_of(refusal.passed->begin(), refusal.passed->end(),
+                                        [&](const ProjectileComponent::Passed& past) { return past.entity == zone.entity; });
+        if (passed) continue;
+
+        ZoneHit found;
+        found.zone = &zone;
+        const Nearest start = nearestOnZone(zone, from);
+        if (start.gap - radius < -kProjectileOverlapDepth) {
+            // Deep in it at the start: met at once, whichever way the shot goes (a sweep that leaves the shape would say nothing).
+            found.startsOverlapping = true;
+            found.point = start.point;
+            found.normal = start.normal;
+        } else {
+            if (!(glm::length(motion) >= 1.0e-8f)) continue;
+            ShapeSweep::Caster caster;
+            caster.endA = caster.endB = from;
+            caster.radius = radius;
+            const glm::vec3 reach = zone.shape == HitboxShape::Box ? glm::vec3(glm::length(zone.halfExtent)) : glm::abs(zone.endB - zone.endA) + zone.radius;
+            const glm::vec3 far = glm::max(glm::abs(from), glm::max(glm::abs(from + motion), glm::abs(zone.centre) + reach));
+            const float tolerance = ShapeSweep::Tolerance(std::max(far.x, std::max(far.y, far.z)));
+            ShapeSweep::Result swept;
+            if (zone.shape == HitboxShape::Box) {
+                CollisionSAT::Obb box;
+                box.centre = zone.centre;
+                box.halfExtent = zone.halfExtent;
+                box.axes = zone.axes;
+                swept = ShapeSweep::SweepObb(caster, motion, box, tolerance);
+            } else {
+                swept = ShapeSweep::SweepRound(caster, motion, zone.endA, zone.endB, zone.radius, tolerance);
+            }
+            if (!swept.hit) continue;
+            found.fraction = swept.t;
+            found.point = swept.point;
+            found.normal = swept.normal;
+        }
+        if (best.zone == nullptr || found.fraction < best.fraction) best = found;
+    }
+    return best;
+}
+
 void queueDestroy(entt::registry& registry, entt::entity entity) {
     ScriptEngine::PendingCommands* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
     if (queue == nullptr) queue = &registry.ctx().emplace<ScriptEngine::PendingCommands>();
     queue->destroys.push_back(entity);
 }
 
-void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravity, float dt, std::vector<ProjectileHit>& hits, std::vector<ShapeCastHit>& scratch) {
+void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravity, float dt, const std::vector<HitShape>& zones, std::vector<ProjectileHit>& hits,
+             std::vector<ShapeCastHit>& scratch) {
     ProjectileComponent& p = registry.get<ProjectileComponent>(self);
     TransformComponent& transform = registry.get<TransformComponent>(self);
 
@@ -85,7 +200,14 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
     filter.ignore = self;
     filter.includeTriggers = p.hitTriggers;
 
-    Refusal refusal{&registry, self, p.owner.Resolve(registry), &p.passed};
+    // HP7: the zones this projectile sees stand in for their characters' colliders.
+    std::vector<entt::entity> zoned;
+    if (p.hitHitboxes) {
+        for (const HitShape& zone : zones) {
+            if ((p.layerMask & zone.layer) != 0u && (zoned.empty() || zoned.back() != zone.entity)) zoned.push_back(zone.entity);
+        }
+    }
+    Refusal refusal{&registry, self, p.owner.Resolve(registry), &p.passed, &zoned};
     ShapeCastOptions options;
     options.initialOverlapDepth = kProjectileOverlapDepth;
     options.accept = &acceptHit;
@@ -102,7 +224,23 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
         shape.kind = PhysicsShape::Kind::Sphere;
         shape.centre = position;
         shape.radius = radius;
-        if (!firstHit(registry, shape, motion, filter, options, scratch, hit)) {
+        bool met = firstHit(registry, shape, motion, filter, options, scratch, hit);
+        // HP7: the nearest of the colliders and the zones; at one fraction, EntityIds::Before.
+        const ZoneHit zone = p.hitHitboxes ? firstZone(zones, position, motion, radius, p.layerMask, refusal) : ZoneHit{};
+        const bool onZone = zone.zone != nullptr &&
+                            (!met || zone.fraction < hit.fraction || (zone.fraction == hit.fraction && EntityIds::Before(registry, zone.zone->entity, hit.entity)));
+        if (onZone) {
+            hit = ShapeCastHit{};
+            hit.entity = zone.zone->entity;
+            hit.fraction = zone.fraction;
+            hit.point = zone.point;
+            hit.normal = zone.normal;
+            hit.startsOverlapping = zone.startsOverlapping;
+            hit.part = kNoPart;
+            hit.surface = PhysicsSystem::SurfaceOf(registry, zone.zone->entity);
+            met = true;
+        }
+        if (!met) {
             position += motion;
             break;
         }
@@ -123,6 +261,11 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
         record.surface = hit.surface;
         record.isTrigger = hit.isTrigger;
         record.startsOverlapping = hit.startsOverlapping;
+        if (onZone) {
+            record.hitbox = zone.zone->index;
+            record.group = zone.zone->group;
+            record.damage = zone.zone->damage;
+        }
 
         // A trigger is no surface. One the shot started inside (a zone round a muzzle or a target) is told of and gone through, spending nothing; nothing reflects off one.
         if (hit.isTrigger && hit.startsOverlapping) {
@@ -204,8 +347,14 @@ void ProjectileSystem::Update(entt::registry& registry, float dt) {
     const PhysicsSettings* settings = registry.ctx().find<const PhysicsSettings>();
     const glm::vec3 gravity = settings != nullptr ? settings->gravity : PhysicsSettings{}.gravity;
 
+    // HP7: the zones, posed once for the tick, and only when a projectile asks: the transforms the solver left, the pose the last tick left.
+    std::vector<HitShape> zones;
+    if (std::any_of(order.begin(), order.end(), [&registry](entt::entity e) { return registry.get<ProjectileComponent>(e).hitHitboxes; })) {
+        HitboxSystem::Gather(registry, zones);
+    }
+
     std::vector<ShapeCastHit> scratch;
-    for (const entt::entity entity : order) moveOne(registry, entity, gravity, dt, list->hits, scratch);
+    for (const entt::entity entity : order) moveOne(registry, entity, gravity, dt, zones, list->hits, scratch);
 }
 
 const std::vector<ProjectileHit>& ProjectileSystem::Hits(const entt::registry& registry) {

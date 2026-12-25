@@ -1259,7 +1259,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"BounceCount\": " << projectile->bounceCount << ",\n";
         out << indent << "  \"Restitution\": " << jsonSafe(projectile->restitution, "Projectile Restitution") << ",\n";
         out << indent << "  \"HitTriggers\": " << (projectile->hitTriggers ? "true" : "false") << ",\n";
-        out << indent << "  \"PushMass\": " << jsonSafe(projectile->pushMass, "Projectile PushMass") << "\n";
+        out << indent << "  \"PushMass\": " << jsonSafe(projectile->pushMass, "Projectile PushMass") << (projectile->hitHitboxes ? "," : "") << "\n";
+        if (projectile->hitHitboxes) out << indent << "  \"HitHitboxes\": true\n";
         out << indent << "},\n";
     }
 
@@ -2325,6 +2326,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         projectile.restitution = p["Restitution"].AsFloat(fresh.restitution);
         projectile.hitTriggers = p["HitTriggers"].AsBool(fresh.hitTriggers);
         projectile.pushMass = p["PushMass"].AsFloat(fresh.pushMass);
+        projectile.hitHitboxes = p["HitHitboxes"].AsBool(fresh.hitHitboxes);
     }
 
     // Hit zones (HP7). A list a file can make as long as it likes, and every ray walks it: bounded. An unknown shape word is a capsule.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ComponentFields.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/SurfaceId.hpp"
 
 #include <entt/entt.hpp>
@@ -40,6 +41,9 @@ struct ProjectileComponent {
     float restitution{1.0f};             // the normal speed it keeps at a bounce
     bool hitTriggers{false};             // triggers are targets too; nothing reflects off one, and one the shot started inside is gone through with no pierce spent
     float pushMass{0.0f};                // kilograms; > 0 and a dynamic body it hits is given an impulse of pushMass x the approach speed, into the body
+    // HP7: meet the HIT ZONES of a character that has them (core/HitboxSystem.hpp) instead of its collider, and say which. Swept against the zones as
+    // the last tick's pose and this tick's transforms leave them. A character with no zone this projectile's layerMask sees keeps its collider.
+    bool hitHitboxes{false};
 
     // ---- running state: not scene data (Stop, load and undo make it new), hashed, carried by a checkpoint ----
     // A target passed through: the entity, and the cell of a tile map (all ones for anything else).
@@ -70,6 +74,10 @@ struct ProjectileHit {
     bool startsOverlapping{false};
     ProjectileOutcome outcome{ProjectileOutcome::Stopped};
     SurfaceId surface{kDefaultSurface}; // what `other` is made of (HP14, core/SurfaceId.hpp)
+    // HP7: the zone of `other` that was met (its index in the set), its group and damage multiplier; kNoHitbox, 0 and 1 for a collider.
+    uint32_t hitbox{kNoHitbox};
+    uint32_t group{0};
+    float damage{1.0f};
 };
 
 // The list of this tick's hits, in the registry context. Read it through ProjectileSystem::Hits.
