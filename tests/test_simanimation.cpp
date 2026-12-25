@@ -8,6 +8,7 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/Skeleton.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -179,12 +180,41 @@ void testTheDeterministicCrossFadeIsANormalisedLerpToo() {
     CHECK_MSG(std::abs(turnAboutZ(frame[0].rotation) - 22.5) < 1e-3, "the frame path's cross-fade is still a slerp");
 }
 
+// ---- the flag in a scene -----------------------------------------------------------------------------------------------------------
+
+void testTheFlagIsWrittenOnlyWhenSetAndReadBack() {
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Walker");
+    registry.emplace<TransformComponent>(entity);
+    auto& animator = registry.emplace<AnimatorComponent>(entity);
+    animator.clipName = "Bend";
+    const std::string unmarked = SceneSerializer::SerializeSnapshot(registry);
+    CHECK_MSG(unmarked.find("Simulated") == std::string::npos, "a scene that does not ask is written as it always was");
+    registry.get<AnimatorComponent>(entity).simulated = true;
+    const std::string marked = SceneSerializer::SerializeSnapshot(registry);
+    CHECK(marked.find("\"Simulated\": true") != std::string::npos);
+
+    for (const auto& [text, expected] : {std::pair<const std::string&, bool>{unmarked, false}, {marked, true}}) {
+        entt::registry back;
+        const SerializationResult loaded = SceneSerializer::DeserializeFromString(back, text);
+        CHECK_MSG(loaded.ok, loaded.message);
+        int animators = 0;
+        for (auto [e, read] : back.view<AnimatorComponent>().each()) {
+            ++animators;
+            CHECK_EQ(read.simulated, expected);
+        }
+        CHECK_EQ(animators, 1);
+    }
+}
+
 void runTests() {
     testLinearRotationIsANormalisedLerp();
     testNlerpTakesTheShortWayRound();
     testTheOtherChannelsMatchTheFramePathToTheBit();
     testOnlyTheNeededJointsAreSampled();
     testTheDeterministicCrossFadeIsANormalisedLerpToo();
+    testTheFlagIsWrittenOnlyWhenSetAndReadBack();
 }
 
 } // namespace

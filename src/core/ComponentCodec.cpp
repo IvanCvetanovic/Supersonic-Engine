@@ -1282,6 +1282,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << indent << "  \"StartPhase\": " << animator->startPhase << ",\n";
         }
         if (animator->keepPhase) out << indent << "  \"KeepPhase\": true,\n";
+        // HP5: only when the animator is on the tick, so every scene that exists keeps its text.
+        if (animator->simulated) out << indent << "  \"Simulated\": true,\n";
         out << indent << "  \"Playing\": " << (animator->playing ? "true" : "false") << "\n";
         out << indent << "},\n";
     }
@@ -2316,6 +2318,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         animator.blendDuration = a["BlendDuration"].AsFloat(0.25f);
         animator.startPhase = a["StartPhase"].AsFloat(0.0f);
         animator.keepPhase = a["KeepPhase"].AsBool(false);
+        animator.simulated = a["Simulated"].AsBool(false);
         animator.playing = a["Playing"].AsBool(true);
     }
 

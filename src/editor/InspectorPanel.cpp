@@ -2580,6 +2580,8 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::SameLine();
             ImGui::Checkbox("Loop", &animator.loop);
             ImGui::DragFloat("Speed", &animator.speed, 0.05f, -4.0f, 4.0f);
+            ImGui::Checkbox("Simulated (on the tick)", &animator.simulated);
+            ImGui::TextDisabled("Its pose is part of the simulation: hashed, saved and replayed.");
             ImGui::DragFloat("Blend", &animator.blendDuration, 0.01f, 0.0f, 2.0f, "%.2f s");
             ImGui::TextDisabled("Cross-fade when the clip changes. 0 snaps.");
             ImGui::DragFloat("Start phase", &animator.startPhase, 0.005f, 0.0f, 1.0f, "%.2f");
