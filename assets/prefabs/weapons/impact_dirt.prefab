@@ -1,0 +1,32 @@
+{
+  "Version": 2,
+  "Tag": "ImpactDirt",
+  "Transform": {
+    "Position": [0, 0, 0],
+    "Rotation": [0, 0, 0],
+    "Scale": [1, 1, 1]
+  },
+  "Script": {
+    "Name": "TimedDestroyScript",
+    "Enabled": true,
+    "Parameters": {"Lifetime": 1.1}
+  },
+  "ParticleEmitter": {
+    "MaxParticles": 16,
+    "EmitRate": 0,
+    "ParticleLifetime": 0.9,
+    "StartColor": [0.42, 0.3, 0.18, 0.9],
+    "EndColor": [0.42, 0.33, 0.24, 0],
+    "VelocityRange": [0, 0, 0],
+    "ParticleSize": 0.45,
+    "Loop": false,
+    "Direction": "spread",
+    "DirectionAxis": [0, 1, 0],
+    "ConeAngle": 45,
+    "SpeedMin": 0.3,
+    "SpeedMax": 1.2,
+    "Bursts": [{"Time": 0, "Count": 8, "Cycles": 1, "Interval": 0.1}],
+    "TexturePath": "assets/textures/weapons/puff.png"
+  },
+  "HasRenderable": false
+}

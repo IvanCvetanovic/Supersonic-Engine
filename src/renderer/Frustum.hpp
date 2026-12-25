@@ -110,6 +110,12 @@ public:
         return glm::cross(RightDirection(), ViewDirection());
     }
 
+    // Whether the projection is orthographic: the left and right planes are then parallel, facing each other (a perspective view's meet at the eye). What faces "the camera" is then the
+    // view direction reversed and not a ray to the camera's position (a beam, HP9).
+    bool IsOrthographic() const {
+        return glm::dot(glm::vec3(m_planes[0]), glm::vec3(m_planes[1])) < -0.999999f;
+    }
+
 private:
     std::array<glm::vec4, 6> m_planes{};
 };

@@ -1,0 +1,12 @@
+{
+  "Version": 2,
+  "Material": "HoleMetal",
+  "Albedo": [1, 1, 1, 1],
+  "Roughness": 0.45,
+  "Metallic": 0.6,
+  "AO": 1,
+  "AlbedoTexture": "assets/textures/weapons/hole_metal.png",
+  "NormalTexture": "",
+  "OrmTexture": "",
+  "OcclusionStrength": 1
+}

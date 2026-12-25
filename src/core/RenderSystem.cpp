@@ -2,14 +2,18 @@
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
 #include "core/AnimationLibrary.hpp"
+#include "core/Beam.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
 #include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/Decals.hpp"
 #include "core/SoilBlend.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <bit>
 #include <cstring>
 #include <limits>
@@ -402,7 +406,11 @@ void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstant
 void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
                                         const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
     particles.clear();
+    AppendParticleDraws(registry, viewPosition, viewDirection, particles);
+}
 
+void RenderSystem::AppendParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
+                                       const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
     // Reserved against every emitter's POOL, not against the live count. A pool
     // is what the emitter has already paid for, so the upper bound is free to
     // read and the alternative is a second pass over the same memory. Twenty
@@ -413,7 +421,7 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
         for (auto entity : registry.view<ParticleEmitterComponent>()) {
             pooled += registry.get<ParticleEmitterComponent>(entity).particles.size();
         }
-        particles.reserve(pooled);
+        particles.reserve(particles.size() + pooled);
     }
 
     const bool anyInactive = Activation::Any(registry);
@@ -458,6 +466,43 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
                 key,
                 uvSlot});
         }
+    }
+}
+
+void RenderSystem::GatherEffectDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
+                                     std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models, const entt::registry* effects) {
+    models.clear();
+    const glm::vec3 viewDirection = frustum.ViewDirection();
+    GatherParticleDraws(registry, viewPosition, viewDirection, draws);
+    if (effects != nullptr) AppendParticleDraws(*effects, viewPosition, viewDirection, draws);
+    AppendBeamDraws(registry, frustum, viewPosition, draws, models);
+    if (effects != nullptr) AppendBeamDraws(*effects, frustum, viewPosition, draws, models);
+}
+
+void RenderSystem::AppendBeamDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
+                                   std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models) {
+    const glm::vec3 viewDirection = frustum.ViewDirection();
+    const bool anyInactive = Activation::Any(registry);
+    for (auto entity : registry.view<BeamComponent>()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        const auto& beam = registry.get<BeamComponent>(entity);
+        const std::optional<Beams::Segment> segment = Beams::SegmentOf(registry, entity);
+        if (!segment) continue;
+        const glm::vec3 middle = 0.5f * (segment->tail + segment->head);
+        const std::optional<glm::mat4> model =
+            Beams::Model(segment->tail, segment->head, beam.width, Beams::ToEye(frustum, viewPosition, middle));
+        if (!model) continue;
+
+        ParticleKey key;
+        key.textured = true;
+        key.textureID = beam.textureID;
+        key.meshID = beam.quadMeshID;
+        key.blend = EquationFor(beam.blend);
+        key.unlit = beam.unlit;
+        ParticleDraw draw{middle, beam.color, 0.0f, glm::dot(middle - viewPosition, viewDirection), static_cast<uint32_t>(draws.size()), key, 0};
+        draw.model = static_cast<int32_t>(models.size());
+        models.push_back(*model);
+        draws.push_back(draw);
     }
 }
 
@@ -777,11 +822,43 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     const bool anyInactive = Activation::Any(registry);
 
     // Textured emitters (HK14): their picture, acquired like a material's albedo, and the unit quad their particles are drawn as. Here because both may upload.
-    for (auto entity : registry.view<ParticleEmitterComponent>()) {
-        ParticleEmitterComponent& emitter = registry.get<ParticleEmitterComponent>(entity);
-        if (emitter.texturePath.empty() || (anyInactive && !Activation::IsActive(registry, entity))) continue;
-        emitter.textureID = textures.Acquire(emitter.texturePath, decodeColour, textures.GetCheckerTexture());
-        emitter.quadMeshID = meshes.Acquire("Quad", "");
+    // Beams (HP9): their picture (white without one) and the same quad. Of the simulation registry and of the effects world's.
+    const auto resolveEffects = [&](entt::registry& source, bool sourceHasInactive) {
+        for (auto entity : source.view<ParticleEmitterComponent>()) {
+            ParticleEmitterComponent& emitter = source.get<ParticleEmitterComponent>(entity);
+            if (emitter.texturePath.empty() || (sourceHasInactive && !Activation::IsActive(source, entity))) continue;
+            emitter.textureID = textures.Acquire(emitter.texturePath, decodeColour, textures.GetCheckerTexture());
+            emitter.quadMeshID = meshes.Acquire("Quad", "");
+        }
+        for (auto entity : source.view<BeamComponent>()) {
+            BeamComponent& beam = source.get<BeamComponent>(entity);
+            if (sourceHasInactive && !Activation::IsActive(source, entity)) continue;
+            beam.textureID = beam.texturePath.empty() ? textures.GetWhiteTexture()
+                                                      : textures.Acquire(beam.texturePath, decodeColour, textures.GetCheckerTexture());
+            beam.quadMeshID = meshes.Acquire("Quad", "");
+        }
+    };
+    resolveEffects(registry, anyInactive);
+    if (EffectsWorld* effects = EffectsWorld::Find(registry)) resolveEffects(effects->Registry(), Activation::Any(effects->Registry()));
+
+    // Decals (HP4): their materials' maps, decoded as a surface's are, and the unit quad they are drawn as.
+    if (DecalPool* decals = DecalPool::Find(registry); decals != nullptr && decals->Live() > 0) {
+        decals->quadMeshID = meshes.Acquire("Quad", "");
+        for (DecalLook& look : decals->Looks()) {
+            if (look.resolved && look.textureGeneration == textureGeneration && look.decodedColour == decodeColour) continue;
+            const MaterialAsset& asset = look.asset;
+            look.albedoTextureID = asset.albedoTexturePath.empty() ? textures.GetWhiteTexture()
+                                                                   : textures.Acquire(asset.albedoTexturePath, decodeColour, textures.GetCheckerTexture());
+            look.normalTextureID = asset.normalTexturePath.empty() ? textures.GetFlatNormalTexture()
+                                                                   : textures.Acquire(asset.normalTexturePath, false, textures.GetFlatNormalTexture());
+            look.ormTextureID = asset.ormTexturePath.empty() ? textures.GetNeutralOrmTexture()
+                                                             : textures.Acquire(asset.ormTexturePath, false, textures.GetNeutralOrmTexture());
+            look.overlayTextureID = textures.GetBlackTexture();
+            look.glossTextureID = textures.GetWhiteTexture();
+            look.textureGeneration = textureGeneration;
+            look.decodedColour = decodeColour;
+            look.resolved = true;
+        }
     }
 
     const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
@@ -1716,6 +1793,65 @@ void RenderSystem::GatherDraws(entt::registry& registry, MeshRegistry& meshes, c
     SortTransparentDraws(transparent);
 }
 
+PushConstantData RenderSystem::DecalRecord(const DecalDraw& draw, const DecalLook& look, int32_t probeIndex) {
+    PushConstantData push{};
+    push.model = draw.model;
+    push.albedoColor = draw.color;
+    push.material = glm::vec4(look.asset.roughness, look.asset.metallic, look.asset.ao, 0.0f);
+    push.emissive = glm::vec4(0.0f, 0.0f, 0.0f, look.asset.occlusionStrength);
+    push.probeIndex = probeIndex;
+    if (draw.unlit) push.flags |= PushConstantData::kUnlit;
+    if (draw.blend == MaterialComponent::BlendMode::Premultiplied) push.flags |= PushConstantData::kPremultiplied;
+    return push;
+}
+
+void RenderSystem::AppendDecalDraws(entt::registry& registry, MeshRegistry& meshes, const Frustum& frustum, Stats& stats,
+                                    std::vector<TransparentDraw>& transparent, std::vector<PushConstantData>& records) {
+    records.clear();
+    DecalPool* pool = DecalPool::Find(registry);
+    if (pool == nullptr) return;
+    pool->Prune(registry);
+    const GpuMesh* quad = meshes.Get(pool->quadMeshID);
+    if (pool->Live() == 0 || !quad || quad->indexCount == 0) return;
+
+    static thread_local std::vector<DecalDraw> draws;
+    pool->Gather(registry, draws);
+    bool added = false;
+    for (const DecalDraw& draw : draws) {
+        const DecalLook& look = pool->Looks()[draw.look];
+        if (!look.resolved) continue;   // made after this frame's sync: drawn from the next
+        glm::vec3 worldMin, worldMax;
+        Frustum::TransformAABB(draw.model, glm::vec3(-0.5f, -0.5f, 0.0f), glm::vec3(0.5f, 0.5f, 0.0f), worldMin, worldMax);
+        if (!frustum.IntersectsAABB(worldMin, worldMax)) continue;
+
+        int32_t probeIndex = 0;
+        if (draw.on != entt::null) {
+            if (const auto* renderable = registry.try_get<RenderableComponent>(draw.on)) probeIndex = renderable->probeSlot;
+        }
+        TransparentDraw blended;
+        blended.mesh = quad;
+        blended.matrix = draw.model;
+        blended.albedoTextureID = look.albedoTextureID;
+        blended.normalTextureID = look.normalTextureID;
+        blended.ormTextureID = look.ormTextureID;
+        blended.overlayTextureID = look.overlayTextureID;
+        blended.glossTextureID = look.glossTextureID;
+        // A depth that is not one: first in its layer, in the order gathered, which is the pool's, so the newest is on top whatever the camera.
+        blended.viewDepth = std::numeric_limits<float>::infinity();
+        blended.gathered = static_cast<uint32_t>(transparent.size());
+        blended.blend = EquationFor(draw.blend);
+        blended.clampToEdge = true;
+        blended.sortLayer = pool->settings.sortLayer;
+        blended.biased = true;
+        blended.decal = static_cast<int32_t>(records.size());
+        records.push_back(DecalRecord(draw, look, probeIndex));
+        transparent.push_back(blended);
+        ++stats.decalsDrawn;
+        added = true;
+    }
+    if (added) SortTransparentDraws(transparent);
+}
+
 RenderSystem::ParticleRecordFit RenderSystem::ParticlesThatFit(size_t gathered, size_t recordsUsed,
                                                                uint32_t maxInstances) {
     const size_t room = recordsUsed >= maxInstances ? 0 : static_cast<size_t>(maxInstances) - recordsUsed;
@@ -1770,11 +1906,6 @@ void RenderSystem::Render(
     // it, sorted back to front. Blending is order-dependent: two overlapping
     // panes drawn in the wrong order composite in the wrong order, and the
     // result is wrong rather than merely differently wrong.
-    // One derivation for both blended sorts below, from the same matrix the
-    // culling used - see Frustum::ViewDirection for why it is taken from the
-    // frustum rather than passed in beside it.
-    const glm::vec3 viewDirection = frustum.ViewDirection();
-
     // A scratch kept between frames: a vector's capacity survives clear(), so a
     // frame that draws what the last one drew allocates nothing. These were fresh
     // vectors every frame, sized by the draw count - eight allocations and frees a
@@ -1824,6 +1955,9 @@ void RenderSystem::Render(
         // The mesh section this draw is, or null for a mesh with one surface -
         // in which case the entity's own material describes it.
         const MeshMaterial* surface{nullptr};
+
+        // A record made already, for a draw that has no entity (a decal, HP4); null for one built from the entity below.
+        const PushConstantData* prebuilt{nullptr};
     };
 
     // Issues a planned pass: binds what each batch says has to be bound,
@@ -1873,8 +2007,9 @@ void RenderSystem::Render(
                 }
             }
 
-            const int32_t slot =
-                record(BuildRecord(registry, item.entity, *item.matrix, item.surface, item.key.surfaceShader));
+            const int32_t slot = record(item.prebuilt != nullptr
+                                            ? *item.prebuilt
+                                            : BuildRecord(registry, item.entity, *item.matrix, item.surface, item.key.surfaceShader));
 
             // The plan stopped at the same capacity `record` enforces, so a
             // refusal here means the two disagree about how full the buffer
@@ -1916,6 +2051,10 @@ void RenderSystem::Render(
     // THE GATHER, which is a function of its own (GatherDraws) so that the step from a renderable to a draw record - the sorting layer and the y rank it hands the two
     // sorts - is something a suite runs rather than a statement nobody checks; both lists come back in the order their passes will record.
     GatherDraws(registry, meshes, frustum, viewPosition, stats, opaque, transparent);
+
+    // The pool's decals join the blended list (HP4). Their records are built here and kept until the passes below have recorded them.
+    static thread_local std::vector<PushConstantData> decalRecords;
+    AppendDecalDraws(registry, meshes, frustum, stats, transparent, decalRecords);
 
     // WHAT MAKES TWO DRAWS ONE DRAW is decided by PlanPass now, over the
     // items gathered here: everything that is not per-instance has to match -
@@ -2136,6 +2275,7 @@ void RenderSystem::Render(
                 item.materialSet = blendedSet;
                 item.entity = draw.entity;
                 item.matrix = &draw.matrix;
+                if (draw.decal >= 0) item.prebuilt = &decalRecords[static_cast<size_t>(draw.decal)];
                 blendedItems.push_back(item);
             }
 
@@ -2177,7 +2317,9 @@ void RenderSystem::Render(
     if (!particleMesh || particleMesh->indexCount == 0) return;
 
     static thread_local std::vector<ParticleDraw> particles;
-    GatherParticleDraws(registry, viewPosition, viewDirection, particles);
+    static thread_local std::vector<glm::mat4> beamModels;
+    const EffectsWorld* effects = EffectsWorld::Find(std::as_const(registry));
+    GatherEffectDraws(registry, frustum, viewPosition, particles, beamModels, effects != nullptr ? &effects->Registry() : nullptr);
 
     if (particles.empty()) return;
 
@@ -2299,8 +2441,10 @@ void RenderSystem::Render(
         for (size_t drawn = run.first; drawn < end; ++drawn) {
             const auto& draw = particles[drawn];
             PushConstantData push{};
-            push.model = run.key.textured ? BillboardModel(draw.position, draw.size, cameraRight, cameraUp)
-                                          : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
+            // A beam has its own matrix (HP9); a particle's is made from where it is and how big it is.
+            push.model = draw.model >= 0      ? beamModels[static_cast<size_t>(draw.model)]
+                         : run.key.textured ? BillboardModel(draw.position, draw.size, cameraRight, cameraUp)
+                                            : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
             push.albedoColor = draw.color;
             push.SetUvSlot(draw.uvSlot);
             if (run.key.unlit) push.flags |= PushConstantData::kUnlit;
@@ -2325,7 +2469,7 @@ void RenderSystem::Render(
             // `record` appends and nothing else records between two particles.
             if (batchCount == 0) batchFirst = slot;
             ++batchCount;
-            ++stats.particlesDrawn;
+            if (draw.model < 0) ++stats.particlesDrawn;   // a beam is not a particle
         }
 
         if (batchCount > 0) {

@@ -15,6 +15,7 @@
 #include "core/EntityIds.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/AssetWatcher.hpp"
+#include "core/Beam.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/SoundCue.hpp"
@@ -40,6 +41,7 @@ namespace Supersonic {
     X(MaterialComponent, materialPath, MaterialComponent, materialPath, Material, Standard, None)                     \
     X(MaterialComponent, surfaceShaderPath, MaterialComponent, surfaceShaderPath, SurfaceShader, Standard, None)     \
     X(ParticleEmitterComponent, texturePath, ParticleEmitterComponent, texturePath, Texture, Standard, Color)         \
+    X(BeamComponent, texturePath, BeamComponent, texturePath, Texture, Standard, Color)                               \
     X(ConvexHullColliderComponent, sourcePath, ConvexHullColliderComponent, sourcePath, Hull, Standard, None)         \
     X(HeightfieldColliderComponent, sourcePath, HeightfieldColliderComponent, sourcePath, Heightmap, Standard, None)  \
     X(MeshColliderComponent, sourcePath, MeshColliderComponent, sourcePath, CollisionMesh, Standard, None)          \
@@ -87,6 +89,7 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"AudioSourceComponent", "finishedCue", "runtime: a copy of cue once its one sound has played"},
     {"AnimatorComponent", "blendFromClip", "a clip NAME inside the animator's own asset, not a file"},
     {"AnimatorComponent", "activeClip", "a clip NAME inside the animator's own asset, not a file"},
+    {"WeaponFeedbackComponent", "muzzlePrefab", "a prefab, which has no asset kind: the Effects world reads it by its path, as Effects::Play's caller does (HP9)"},
 };
 
 bool wants(const AssetRefRow& row, const AssetRefOptions& options) {

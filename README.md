@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-127%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-129%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-127 suites, each a plain executable with no test framework behind it —
+129 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -860,6 +860,8 @@ verified by a screenshot of geometry it never touched.
 | `test_animgraph` | Animation graphs (HP13, `core/AnimationGraph.hpp`): the `.animgraph` asset and its faults by line (syntax, unknown and repeated keys, unknown names, masks on the base layer, unordered blend points), the digest of what a graph says, and a reload that fails keeping the graph that loaded; the blend weights against closed forms, masked layers bit-equal to the base on unmasked joints, additive layers, the state machine (conditions, exit time, triggers, order, no interruption, events), the component saved with its scene and posed on the frame clock, and on the tick stepped, drawn between ticks, asked for joints, hashed (only there), replayed and resumed mid-fade from a Runtime slot; the Inspector's lists and the smoke scene |
 | `test_rootmotion` | Root motion (HP6, `core/RootMotion.hpp`): the baked clip's metres per lap and degrees per lap (a turn of more than half a turn unwrapped), the loop wrap and a clip played backwards, a quarter turn a lap walking a square, the body and the pose in place putting the root where the clip did (also a Z-up armature), height left in the pose unless asked; the component moving a body on the tick (a character stopped by a wall and falling off a ledge), the picture and the joint queries posing the same root, the hash, a checkpoint mid-fall and a headless replay |
 | `test_ik` | Inverse kinematics on a pose (HP6, `core/InverseKinematics.hpp`): the two-bone limb against analytic targets (also under a Z-up armature at a hundredth and a mirrored one), targets out of reach and at the shoulder, a straight arm, the pole, weight, look-at and aim with their clamps; the `IK` and `FootIK` components on a drawn pose (targets, steps, pits, slopes), and a run whose state hash is the same with and without them |
+| `test_weaponfx` | The weapon effects kit (HP9): the beam quad (`core/Beam.hpp`: from tail to head, turned to the eye at any angle, finite when end on, a tracer along its path, a trail that never reaches behind where the projectile was fired), the beam gathered on the particle pass and written to a scene and read back; the effects world (`core/EffectsWorld.hpp`): nothing of it moves the state hash or the scene text (with the control that the same effect in the simulation does), lifetimes, the cap, a replaced scene, seeds, following a target, tracers, and the renderer reading both worlds; a light pulse fading to nothing and the list of effect lights the renderer adds; the glue of `core/WeaponEffects.hpp` (one flash per shot, the surface table's effect and cue at a hit, the tables a shot names, no hash moved, and a headless run that calls it); the shipped weapon samples and sample scene |
+| `test_decals` | Decals (HP4, `core/Decals.hpp`): a decal lies on its surface at any angle and roll; the bounded pool drops its oldest, fades and ends each by world ticks (a hit-stop holds it, a clock turned back drops it), rides what it is on (moved, turned, switched off, destroyed, the handle reused), refuses a skin, is emptied by a replaced scene, reads its material, and leaves the state hash alone |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

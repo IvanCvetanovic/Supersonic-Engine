@@ -446,6 +446,14 @@ void testTheCountsBlockIsTheOldTextAndNamesDroppedDraws() {
     CHECK_MSG(hud.find("  UI element visits: 80 (worst 80)\n") != std::string::npos, hud);
     CHECK_MSG(hud.rfind("  UI element visits") > hud.rfind("  Dropped draws"), "last, so the rows a parser reads keep their places");
 
+    // HP4: the decal quads drawn. Left out with none, and after the HUD's row, last.
+    CHECK_MSG(hud.find("Decals") == std::string::npos, "a run with no decal prints no row");
+    std::vector<RenderSystem::Stats> holed = withHud;
+    for (auto& frame : holed) frame.decalsDrawn = 7;
+    const std::string decals = RunReport::FormatCountsBlock(holed);
+    CHECK_MSG(decals.find("  Decals: 7 (worst 7)\n") != std::string::npos, decals);
+    CHECK_MSG(decals.rfind("  Decals") > decals.rfind("  UI element visits"), "the newest row is the last");
+
     CHECK_MSG(RunReport::FormatCountsBlock({}).empty(), "no samples, no block (the old code printed none either)");
 
     // HK13: the HUD image copies. None, no rows (the four speed scenes draw no UI image, so their counts do not move); some, three rows after "Dropped draws".

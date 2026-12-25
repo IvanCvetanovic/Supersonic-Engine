@@ -34,6 +34,7 @@
 #include "core/AudioSystem.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SoundCue.hpp"
 #include "core/SpriteAnimationSystem.hpp"
@@ -2091,6 +2092,8 @@ void SupersonicApp::Run() {
             AnimationFeedback::DispatchSkeletal(m_registry);
             // With the library, an emitter on a socket spawns at the joint as last frame drew it (HK2).
             { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta, m_animationLibrary.get()); }
+            // The weapon effects (HP9) age, move and follow by the world's delta, as the particles do, and freeze with them. Nothing for a game that plays none.
+            { SUPERSONIC_PROFILE(Particles); EffectsWorld::Advance(m_registry, timeControl.worldDelta, m_animationLibrary.get()); }
 
             // The per-frame half (the layers' OnUpdate, handed the frame's delta), after the engine's own systems and before the
             // world transforms are resolved below - so a layer that moves something has it rendered this frame rather than next.

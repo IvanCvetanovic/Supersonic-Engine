@@ -1,0 +1,32 @@
+{
+  "Version": 2,
+  "Tag": "ImpactConcrete",
+  "Transform": {
+    "Position": [0, 0, 0],
+    "Rotation": [0, 0, 0],
+    "Scale": [1, 1, 1]
+  },
+  "Script": {
+    "Name": "TimedDestroyScript",
+    "Enabled": true,
+    "Parameters": {"Lifetime": 0.9}
+  },
+  "ParticleEmitter": {
+    "MaxParticles": 16,
+    "EmitRate": 0,
+    "ParticleLifetime": 0.7,
+    "StartColor": [0.6, 0.6, 0.62, 0.9],
+    "EndColor": [0.55, 0.55, 0.58, 0],
+    "VelocityRange": [0, 0, 0],
+    "ParticleSize": 0.3,
+    "Loop": false,
+    "Direction": "spread",
+    "DirectionAxis": [0, 1, 0],
+    "ConeAngle": 60,
+    "SpeedMin": 0.5,
+    "SpeedMax": 1.8,
+    "Bursts": [{"Time": 0, "Count": 10, "Cycles": 1, "Interval": 0.1}],
+    "TexturePath": "assets/textures/weapons/puff.png"
+  },
+  "HasRenderable": false
+}

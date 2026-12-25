@@ -12,11 +12,14 @@
 
 #include "core/AnimationGraphSystem.hpp"
 #include "core/AudioLedger.hpp"
+#include "core/Beam.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/CameraRig3D.hpp"
 #include "core/CameraRig3DSystem.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
+#include "core/EffectsWorld.hpp"
+#include "core/WeaponEffects.hpp"
 #include "core/EventQueue.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/Light2D.hpp"
@@ -539,6 +542,9 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(RootMotionComponent, "RootMotion", Carry::Scene, ""),
         SS_STORAGE(IKComponent, "IK", Carry::Scene, ""),
         SS_STORAGE(FootIKComponent, "FootIK", Carry::Scene, ""),
+        SS_STORAGE(BeamComponent, "Beam", Carry::Scene, ""),
+        SS_STORAGE(LightPulseComponent, "LightPulse", Carry::Scene, ""),
+        SS_STORAGE(WeaponFeedbackComponent, "WeaponFeedback", Carry::Scene, ""),
     };
     return rules;
 }

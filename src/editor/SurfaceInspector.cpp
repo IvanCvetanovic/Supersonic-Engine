@@ -98,6 +98,10 @@ bool DrawTable(entt::registry& registry) {
             edit = pathField("Impact Cue##surface", "SUPERSONIC_CUE", edited.impactCue) || edit;
             edit = ImGui::DragFloat("Penetration##surface", &edited.penetration, 0.01f, 0.0f, 1.0e9f) || edit;
             if (edited.penetration < 0.0f) edited.penetration = 0.0f;
+            edit = ImGui::DragFloat("Decal Size##surface", &edited.decalSize, 0.005f, 0.0f, 1.0e9f) || edit;
+            if (edited.decalSize < 0.0f) edited.decalSize = 0.0f;
+            const std::uint32_t none = 0u;
+            edit = ImGui::DragScalar("Decal Ticks##surface", ImGuiDataType_U32, &edited.decalTicks, 5.0f, &none, nullptr, "%u") || edit;
             if (edit) changed = table.Set(edited) || changed;   // a name in use or an empty one is refused and the box goes back
             if (ImGui::Button("Remove##surface")) changed = table.Remove(entry.id) || changed;
             ImGui::TreePop();

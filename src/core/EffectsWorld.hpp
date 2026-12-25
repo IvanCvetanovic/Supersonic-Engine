@@ -1,0 +1,113 @@
+#pragma once
+
+// THE EFFECTS WORLD (HP9): where a weapon's flash, tracer and impact live.
+//
+// Cosmetic effects are in a registry of their own, held by the simulation registry's context, with a list of the live ones. NOTHING THAT HASHES, SAVES, CHECKPOINTS, STEPS PHYSICS OR RUNS
+// SCRIPTS READS IT, so one more spark cannot move a number the simulation computes (a filtered component in the simulation registry would not do that: an effect takes entity slots, and the
+// state hash seeds an entity with no stable id by its slot). Nothing is made for a registry that never asks: a game that uses none of this has no effects world. It is emptied when the scene
+// is replaced (SceneGeneration: a load, an undo, a Stop) and holds at most kMaxEffects effects, dropping the OLDEST when another is asked for.
+//
+// An effect is a prefab instantiated by Effects::Play into the effects registry, so the format, the tree prefabs and the parameters are S27's. What it draws is its particle emitters, its
+// beams (core/Beam.hpp) and its lights; a mesh, a collider, a sound source or a script other than TimedDestroyScript in it does nothing. It ages in seconds of the delta Advance is handed
+// (the app hands it the world's, so a hit-stop, a hold and a pause freeze it as they freeze particles) and ends when its age reaches its root's `Lifetime` parameter (a second without one).
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
+
+#include "core/SurfaceTable.hpp"
+#include "core/Beam.hpp"
+#include "core/Effects.hpp"
+
+namespace Supersonic {
+
+class AnimationLibrary;
+
+// A light in an effect that fades from its authored intensity to nothing over `duration` seconds (a muzzle's or a hit's pulse). Read by the effects world only: a light in the simulation
+// registry is not pulsed.
+struct LightPulseComponent {
+    float duration{0.08f};
+
+    // ---- runtime: the authored intensity, taken the first time the effects world fades it ----
+    float base{-1.0f};
+};
+
+class EffectsWorld {
+public:
+    static constexpr std::size_t kMaxEffects = 256;
+
+    // The effects world of `simulation`, made on first use and emptied when the scene has been replaced since it was made.
+    static EffectsWorld& For(entt::registry& simulation);
+    // The one that is there, or null. Makes nothing. Both see a replaced scene at once: the first empties the world as For does, the second answers null for a world made for a scene that has
+    // been replaced, so what asks and draws never shows the old scene's effects.
+    static EffectsWorld* Find(entt::registry& simulation);
+    static const EffectsWorld* Find(const entt::registry& simulation);
+    // One frame of `deltaTime` seconds of the effects world of `simulation`, if there is one: see advance.
+    static void Advance(entt::registry& simulation, float deltaTime, const AnimationLibrary* library = nullptr);
+
+    EffectsWorld();
+
+    entt::registry& Registry() { return *m_registry; }
+    const entt::registry& Registry() const { return *m_registry; }
+
+    // The prefab at `prefab` as an effect at `position`, turned by `rotation` (Euler radians as a TransformComponent's; null keeps the prefab's own), with S27's `parameters`. Every
+    // emitter whose Seed is 0 gets one from the presentation stream, so two of them do not look alike. Its root, or entt::null (logged) when the prefab cannot be had.
+    entt::entity Play(const std::string& prefab, const glm::vec3& position, const glm::vec3* rotation = nullptr, const Effects::Parameters* parameters = nullptr);
+
+    // A tracer from `from` to `to` at `speed` metres a second, looking like `style` (its width, colour, picture, blend and lighting; its `trail` is the length, 0 the whole way). It ends
+    // when its tail reaches `to` (Beams::TracerSegment). The first frame it is drawn is never past its arrival: a target nearer than a frame's travel gets one frame with its last stretch
+    // ending there. entt::null for a path that is not one: a speed not above 0, an end equal to the start, or one of those numbers or the trail not finite.
+    entt::entity Tracer(const glm::vec3& from, const glm::vec3& to, float speed, const BeamComponent& style);
+
+    // Keeps the root of `effect` where `target` (an entity of the SIMULATION registry) is, and turned as it is, or as its joint `joint` is (S18's JointWorld, one frame behind): at the
+    // next Advance and every one after. A target that dies leaves it where it was. False when `effect` is not one of this world's.
+    bool Follow(entt::entity effect, entt::entity target, std::string joint = {});
+
+    void Clear();
+
+    // The point and spot lights of the effects that are switched on and not dark, newest effect first, at most `room` of them. The renderer adds them after the simulation's, into the
+    // light slots those left, and they cast no shadow.
+    std::vector<entt::entity> Lights(std::size_t room) const;
+
+    // A surface table other than the game's own (a weapon's `surfaceTable`), read on first use and kept until the effects are cleared.
+    SurfaceLibrary& Table(const std::string& path);
+
+    std::size_t Live() const { return m_effects.size(); }
+    std::uint64_t Dropped() const { return m_dropped; }
+
+private:
+    struct Effect {
+        entt::entity root{entt::null};
+        float age{0.0f};
+        float lifetime{1.0f};
+        entt::entity target{entt::null};
+        std::string joint;
+        bool tracer{false};
+        glm::vec3 from{0.0f};
+        glm::vec3 to{0.0f};
+        float speed{0.0f};
+        float length{0.0f};
+        bool shown{false};           // a tracer drawn once
+    };
+
+    void refresh(const entt::registry& simulation);
+    void advance(entt::registry& simulation, float deltaTime, const AnimationLibrary* library);
+    void add(Effect effect);
+    void destroy(const Effect& effect);
+    void place(entt::entity root, const glm::mat4& world);
+
+    std::unique_ptr<entt::registry> m_registry;
+    std::vector<Effect> m_effects;
+    std::uint64_t m_plays{0};
+    std::uint64_t m_dropped{0};
+    std::uint64_t m_generation{0};
+    std::unordered_map<std::string, SurfaceLibrary> m_tables;
+};
+
+} // namespace Supersonic

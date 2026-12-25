@@ -14,6 +14,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/Lod.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
 #include "core/ClusterGrid.hpp"
@@ -1799,6 +1800,27 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
         count = 1;
     }
 
+    // The effects world's flashes and pulses (HP9, core/EffectsWorld.hpp): point and spot lights into the slots the simulation's lights left, never a shadow. A game that plays none has none.
+    if (const EffectsWorld* effects = EffectsWorld::Find(std::as_const(registry)); effects != nullptr && count < kMaxLights) {
+        for (const entt::entity entity : effects->Lights(static_cast<size_t>(kMaxLights - count))) {
+            const entt::registry& world = effects->Registry();
+            const auto& light = world.get<LightComponent>(entity);
+            const glm::vec3 position = LightWorldPosition(world, entity);
+            const bool spot = light.type == static_cast<int>(LightType::Spot);
+            GpuLight gpu{};   // its cube slot and spot slot stay -1
+            gpu.positionOrDirection = glm::vec4(position, spot ? 2.0f : 1.0f);
+            if (spot) {
+                const glm::vec3 aim = glm::length(light.direction) > 1e-4f ? glm::normalize(light.direction) : glm::vec3(0.0f, -1.0f, 0.0f);
+                gpu.spotDirection = glm::vec4(aim, std::cos(std::max(light.innerAngle, light.outerAngle)));
+                gpu.attenuation.z = std::cos(std::min(light.innerAngle, light.outerAngle));
+            }
+            gpu.attenuation.x = light.range;
+            gpu.colorAndIntensity = glm::vec4(light.color, light.intensity);
+            outLights.push_back(gpu);
+            ++count;
+        }
+    }
+
     // y is how many of the leading entries are DIRECTIONAL. Those are never
     // clustered - a light that reaches everywhere is in every froxel, and
     // recording that would cost one index per cluster to say nothing - so the
@@ -2300,8 +2322,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     MaterialSystem::GatherUvTransforms(
         registry, m_uvTransformScratch, kMaxUvTransforms, &uvTransformsDropped);
     // The atlas cells of textured particles take the slots after the materials' (HK14).
-    const uint32_t particleCellsDropped =
+    uint32_t particleCellsDropped =
         RenderSystem::GatherParticleUvTransforms(registry, m_uvTransformScratch, kMaxUvTransforms);
+    // And of the effects world (HP9), after them.
+    if (EffectsWorld* effects = EffectsWorld::Find(registry)) {
+        particleCellsDropped += RenderSystem::GatherParticleUvTransforms(effects->Registry(), m_uvTransformScratch, kMaxUvTransforms);
+    }
     uvTransformsDropped += std::min(particleCellsDropped, std::numeric_limits<uint32_t>::max() - uvTransformsDropped);
     const uint32_t uvTransformCount = static_cast<uint32_t>(m_uvTransformScratch.size());
 

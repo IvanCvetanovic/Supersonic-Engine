@@ -833,3 +833,9 @@ add_engine_test(test_rootmotion)
 set_tests_properties(test_rootmotion PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_ik)
 set_tests_properties(test_ik PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The weapon effects kit (HP9, core/Beam.hpp, core/EffectsWorld.hpp, core/WeaponEffects.hpp): the beam's geometry and what is gathered for it, the effects world's lifetimes, its isolation from the state hash, and the hit glue. CPU only, no device.
+add_engine_test(test_weaponfx)
+# WORKING_DIRECTORY: its sample cases load assets/scenes/WeaponEffects.scene and the prefabs it plays.
+set_tests_properties(test_weaponfx PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Decals (HP4, core/Decals.hpp): where one is put, how long it lasts, what the bounded pool drops, what it rides and that none of it moves the simulation. CPU only, no device.
+add_engine_test(test_decals)

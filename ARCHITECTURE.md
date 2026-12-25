@@ -5851,6 +5851,30 @@ Two opt-in things, on two sides of the tick.
 
 There is no script ABI for either, no smoothing over time, no alignment of a foot to the slope, and no chain longer than two bones. The sample is `tests/smoke/rootmotion_ik.scene`: a bar moved by its root and looking at a cube, beside a plain one.
 
+### 8p. The weapon effects kit (HP9)
+
+What a shot looks and sounds like, all of it presentation: nothing here is in a state hash, a checkpoint or a recording, and a game that uses none of it draws what it drew. Sample prefabs, pictures, clips, a surface table (`assets/materials/weapons.surfaces`) and `assets/scenes/WeaponEffects.scene` show it; `tools/make_weapon_assets.py` makes the pictures and clips.
+
+| | |
+|---|---|
+| The beam | `BeamComponent` (`core/Beam.hpp`): a quad from `start` to `end` turned about its own axis toward the eye, on the particle pass (sorted with the particles; its own model matrix). With `trail` above 0 on a projectile it is a tracer behind it |
+| The effects world | `EffectsWorld` (`core/EffectsWorld.hpp`): a second registry in the simulation registry's context. Prefabs played there draw emitters, beams and lights only; they age by the world delta, end by their `Lifetime`, number at most 256 (the oldest is dropped) and are emptied when the scene is replaced. A tracer of a hitscan shot and following an entity or a joint are here |
+| Lights | `LightPulseComponent` fades an effect's light; effect lights fill only the slots the scene leaves and cast no shadow. An impact's root stands on the struck surface, where a point light lights none of it: give an impact prefab's light a child lifted along +Y, as `impact_metal.prefab` does |
+| The glue | `WeaponEffects` (`core/WeaponEffects.hpp`): `Muzzle` and `Impact` (the surface table's `impactEffect`, `impactCue` and `decal` (8q), 7u). A `WeaponFeedbackComponent` on a projectile has the tick call them: a flash on the tick the mover first moves it, an impact per non-trigger hit, inside the `physics` step |
+| Not built | Trails and ribbons, shell and debris spawns or their bounce, soft particles, a script verb, effects in a save or replay |
+
+### 8q. Decals (HP4)
+
+A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a projection. `core/Decals.hpp` keeps them as records in a pool in the registry's context: no entity, no component, nothing a state hash, save, checkpoint or recording reads, and nothing in a game that spawns none.
+
+| | |
+|---|---|
+| Spawning | `DecalPool::For(registry).Spawn(registry, DecalSpawn)`: a point, the surface's normal, a side and a roll, a `.material`, a colour, how it blends, and the entity it lies on. `Decals::SpawnForSurface` takes them from a surface table entry (`decal`, `decalSize`, `decalTicks`) with a roll from the presentation stream; `SpawnForHit` does the same for a hitscan `RayHit`; `WeaponEffects::Impact` calls it for the weapon kit |
+| Bounds | At most `DecalSettings::capacity` (256), the oldest dropped. A life of `lifetimeTicks` in world ticks (`SimulationClock::tick` less what a hit stop held), fading over the last `fadeTicks`. A replaced scene empties the pool; a destroyed surface takes its decals with it, a switched-off one hides them |
+| Riding | A decal is stored in the space of the entity it lies on, from its current local transforms, and drawn with that entity's resolved (interpolated) world matrix. An entity with a skin, hit zones or an animated child takes none: a flat quad cannot follow a skin |
+| Drawing | `RenderSystem::AppendDecalDraws`: a blended quad with the depth bias of `groundBias` (HK10), in sort layer -1, first in its layer and among themselves in spawn order, culled by the frustum, lit (or not) as its spawn says, reading the reflection probe of what it lies on. `[Counts]` has a `Decals` row when a frame drew one |
+| Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, an authored `DecalComponent` (a game authors a flat quad with `groundBias` today), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
+
 ### 9. Game runtime and packaging
 
 #### The manifest

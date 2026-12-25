@@ -92,6 +92,96 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The weapon samples leave bullet holes (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Additive: assets
+Changed:    `assets/materials/weapons/hole_*.material` and `assets/textures/weapons/hole_*.png` (made by `tools/make_weapon_assets.py`, which writes the older files byte for byte as before), and `assets/materials/weapons.surfaces` names a hole and a size for metal, dirt and concrete, so `assets/scenes/WeaponEffects.scene` leaves three holes.
+Affects:    A packaged export of the engine's own project now copies them. A game's own project is not touched.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the materials load, their pictures have alpha, a headless run of the scene holds three holes); a packaged-game frame of the sample scene looked at on lavapipe. No game suite run.
+
+### A hit leaves the decal its surface names, and a surface may size it (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour changes only for a surface table that names a `Decal`; a file format grows by two optional keys
+Changed:    `WeaponEffects::Impact` spawns the entry's `decal` in the decal pool, on `ImpactSite::on` (new, last), and `AfterProjectiles` sets it to what the projectile struck, so a `WeaponFeedbackComponent` with `impacts` on leaves a hole. A `.surfaces` entry may give `DecalSize` (metres) and `DecalTicks`; both are written only when set. A decal whose life is shorter than the pool's fade (120 ticks) fades over its whole life, starting opaque; a `DecalSpawn` that gives `fadeTicks` is taken at its word. `Decals::SpawnForSurface` and `SpawnForHit` (a hitscan `RayHit`) are new. The pool also refuses an entity with hit zones, or with a skinned or animated one below it. The surface inspector drags the two numbers.
+Affects:    A game whose surface table already named a decal material and uses `WeaponFeedbackComponent` now sees it. No picture, hash or recording of a game without one moves.
+To do:      Nothing. Clear an entry's `Decal` to keep a hit bare.
+Fallout:    none. No pinned value moves.
+Migrator:   none: a table without the keys is read as it was, and written byte for byte as it was.
+Switch:     none needed.
+Verified:   `test_decals` (the helpers), `test_weaponfx` (a hit through the mover and through `Impact`, what gets none, the state hash unchanged, a headless run), `test_surfaces` (the keys, strict reading, the round trip, the inspector), with mutation controls. No game suite run.
+
+### Decals are drawn: blended, depth-biased quads, a `[Counts]` row (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a game that spawns a decal; source-compatible API additions
+Changed:    The renderer draws each live decal of `DecalPool` as a quad with the depth bias of `groundBias`, in the blended pass, in sort layer -1 (`DecalSettings::sortLayer`), first in that layer and among themselves in spawn order, culled by the frustum, lit by the reflection probe of what it lies on. `RenderSystem` gained `DecalRecord` and `AppendDecalDraws`, `TransparentDraw` a last field `decal`, `Stats` a last field `decalsDrawn` (printed as `Decals` in `[Counts]` when a frame had one). `SyncResources` resolves the decal materials' maps.
+Affects:    Nothing without a decal: the same draws, the same records, no new row. Code that builds a `TransparentDraw` with braces keeps its meaning.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_gpupass` (a decal over its wall, under what is nearer, over a tie by the bias, faded, additive, carried by a moved wall, under a pane of glass, its material's picture, counted and culled), also with the validation and synchronization layers on; `test_decals` (the push record); `test_speed` (the row). No game suite run.
+
+### Decals: a bounded pool of bullet holes and scorch marks, `DecalPool` (HP4)    the commit that carries this entry, 25 December 2026
+Level:      Source-compatible API addition; nothing changes until a game calls it
+Changed:    New `core/Decals.hpp`: `DecalPool::For(registry)` holds decals (a point, a normal, a size, a roll, a `.material`, a colour, the entity it lies on) outside the simulation, dropping the oldest past 256 and ending each after its ticks (1800 by default, the last 120 fading). It is emptied when the scene is replaced and is in no state hash, save, checkpoint or recording. `Decals::Placement`, `Fade` and `WorldTick` are pure. Nothing draws the pool yet.
+Affects:    Nothing.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_decals` (placement, roll, eviction, ticks and fade, riding, scene replacement, materials, the state hash unchanged), with mutation controls. No game suite run.
+
+### The weapon effects samples, and the inspector's Beam, Weapon Feedback and Light Pulse sections (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Additive: assets and editor
+Changed:    `assets/prefabs/weapons/`, `assets/textures/weapons/`, `assets/audio/weapons/` (made by `tools/make_weapon_assets.py`), `assets/materials/weapons.surfaces` and `assets/scenes/WeaponEffects.scene` are in the engine's project. The inspector has sections and Add Component entries for the three components. No `assets/materials/default.surfaces` is shipped.
+Affects:    A packaged export of the engine's own project now copies them. A game's own project is not touched.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the table, cues and prefabs read, a headless run of the sample scene), with mutation controls; frames of the sample scene looked at on lavapipe. No game suite run.
+
+### A shot's flash and a hit's effect and cue, `WeaponFeedbackComponent` (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a projectile that carries the component; new component and codec key
+Changed:    A projectile with `WeaponFeedbackComponent` (codec key `"WeaponFeedback": {"Impacts": bool, "MuzzlePrefab": path, "SurfaceTable": path}`) plays its muzzle prefab in the effects world on the tick the mover first moves it, along its velocity, and each of its non-trigger hits plays the surface table's `impactEffect` at the point (+Y along the normal) and requests its `impactCue` on the presentation cue queue. `WeaponEffects` (`core/WeaponEffects.hpp`) has `Muzzle`, `Impact` and `RotationFromUp` for a hitscan game. The work is inside the tick's `physics` step and reads the simulation without writing to it: no state hash, stream, checkpoint or recording changes. `ProjectileSystem::WouldMove` is public (the mover's own filter, unchanged).
+Affects:    Nothing without the component.
+To do:      Nothing. The surface table's `impactEffect` and `impactCue` (HP14) were names a game read itself; with the component they are played.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (one flash per shot, none for a shot that will not move, the hit's effect and cue and the table it reads, no hash moved, and a headless run of a scene), with mutation controls; `test_projectiles`, `test_hitboxes`, `test_simdriver`, `test_checkpoint`, `test_assetwatcher`. No game suite run.
+
+### A muzzle flash's light, `LightPulseComponent`, and effects lights (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a game that uses it; new component and codec key
+Changed:    A prefab played in the effects world may hold point and spot lights; the renderer adds them after the simulation's lights, into the slots those left (newest effect first), and they cast no shadow. `Impact` places an effect's root on the struck surface, where a point light lights none of it, so the sample metal hit is a two-entity prefab with its light on a child lifted 0.15 m along +Y (the surface normal), and a game's own impact prefab wants the same; `Play` resolves the world transforms of a prefab with children at once, so such a light is in place before the next `Advance`. `LightPulseComponent` (codec key `"LightPulse": {"Duration": s}`) fades such a light from its authored intensity to nothing over the duration. It is `Carry::Scene` in the runtime state. A light in the simulation registry is not pulsed.
+Affects:    Nothing until an effect with a light is played. A scene that already fills all the light slots shows none of them.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the fade, the list of cosmetic lights), `test_checkpoint`, `test_assetwatcher`, `test_gpupass` (a flash brightens a quad and is gone with its effect, with a control). No game suite run.
+
+### The effects world: cosmetic effects outside the simulation (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a game that calls it; source-compatible API addition
+Changed:    `EffectsWorld` (`core/EffectsWorld.hpp`) is a second registry held by the simulation registry's context. `EffectsWorld::For(registry).Play(prefab, position, ...)` makes a prefab there, `Tracer` a beam that travels (the first frame it is drawn is never past its arrival, so a target nearer than one frame's travel, about 10 m at 600 m/s and 60 Hz, still shows it once), `Follow` keeps one on an entity or a joint. It is drawn with the simulation's particles and beams and is in no state hash, save, checkpoint or recording; it ages by the world's delta (frozen by a pause, a hit-stop or a hold), holds at most 256 effects (the oldest is dropped) and is emptied when the scene is replaced. `Find` sees a replaced scene at once, not at the next `Advance` (the editor does not advance outside Play, and a load in a frame comes after the frame's `Advance`): through a non-const registry it empties the world, through a const one it answers null, so nothing drawn after a Stop, an undo or a load shows the old scene's effects. `RenderSystem::GatherEffectDraws` takes an optional effects registry.
+Affects:    Nothing until it is called. A prefab played there draws only particle emitters and beams: meshes, colliders, sounds and scripts in it do nothing.
+To do:      Nothing. A game that wants a cosmetic effect uses this in place of `Effects::Play` (S27), whose entities are simulation entities and are in the state hash.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the hash and the scene text unmoved, lifetimes, the cap, a replaced scene, seeds, following, tracers, the gather), `test_gpupass` (an effects-world tracer on the screen, with a control). No game suite run.
+
+### A beam or tracer: `BeamComponent`, a stretched quad between two points (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Data (a new scene and prefab key, additive); Behaviour only for a scene that uses it
+Changed:    A new component `BeamComponent` (`core/Beam.hpp`, scene key `"Beam"`: `Start`, `End`, `Width`, `Color`, `TexturePath`, `Blend`, `Unlit`, `Trail`) draws a quad between two points of the entity's space, turned to face the eye, in the particle pass and sorted with the particles. On a projectile, `Trail` makes it a tracer behind it, along its velocity and never past where it was fired or last bounced (the tick notes that point in the component, runtime only). It is not part of the state hash. `AssetRefs` has a row for its picture, a Runtime save carries it, and `RenderSystem::GatherEffectDraws` is the gather the particle pass records.
+Affects:    Nothing until a scene uses it. `ParticleDraw` gained `int32_t model{-1}` (an index into the matrices `GatherEffectDraws` returns): code that constructs one with braces keeps its meaning.
+To do:      Nothing.
+Fallout:    none. No pinned value moves. A beam counts as a draw call and a record, not as a particle in `[Counts]`.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the quad's corners, facing, a degenerate beam, tracer and trail segments, the gather, the codec), `test_assetwatcher`, `test_checkpoint`, `test_serialize`. No game suite run.
+
 ### Inverse kinematics on the drawn pose: `IKComponent` and `FootIKComponent` (HP6)    the commit that carries this entry, 25 December 2026
 Level:      Additive (opt-in; the picture only)
 Changed:    Two components, `IK` and `FootIK` in a scene file (core/InverseKinematics.hpp). `IK` is up to 8 chains: a two-bone limb whose end reaches an entity or a world point (with an optional pole), or one joint that looks or aims at it, clamped. `FootIK` casts a ray down from each foot, lowers the hips by the lowest and solves each leg, so feet stand on steps and slopes (the character's own colliders and surfaces steeper than 60 degrees are passed over). A knee bends as the pose has it, and forwards for a leg a hair past straight; `Pole` says otherwise. They run in the frame path's pose evaluation, after the joint overrides; the tick's joint queries, a headless host and the state hash never see them. Sockets follow the drawn pose, and a chain's target (and an entity with chains) that rides a socket is read where the picture has it: a socket on the character being solved from the pose as it is being solved, one on another character from its last drawn pose. The Inspector has sections for `RootMotion`, `IK` and `FootIK` and Add Component entries for them.

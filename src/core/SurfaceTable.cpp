@@ -90,6 +90,17 @@ bool SurfaceTable::Parse(const std::string& text, SurfaceTable& out, std::string
             // A literal like 1e999 reads as infinity: held to a number a float keeps.
             entry.penetration = static_cast<float>(std::clamp(penetration.AsNumber(), 0.0, 1.0e9));
         }
+        if (item.Has("DecalSize")) {
+            const Json::Value& size = item["DecalSize"];
+            if (!size.IsNumber() || std::isnan(size.AsNumber())) return refuse("DecalSize is not a number");
+            entry.decalSize = static_cast<float>(std::clamp(size.AsNumber(), 0.0, 1.0e9));
+        }
+        if (item.Has("DecalTicks")) {
+            const Json::Value& ticks = item["DecalTicks"];
+            const double count = ticks.IsNumber() ? ticks.AsNumber() : -1.0;
+            if (!(count >= 0.0 && count <= 4294967295.0 && std::floor(count) == count)) return refuse("DecalTicks is a whole number of ticks");
+            entry.decalTicks = static_cast<std::uint32_t>(count);
+        }
         if (!table.Set(entry)) return refuse("it could not be added");
     }
     out = std::move(table);
@@ -113,6 +124,8 @@ std::string SurfaceTable::ToJson() const {
         path("FootstepCue", entry.footstepCue);
         path("ImpactCue", entry.impactCue);
         if (entry.penetration != 0.0f) writer.Key("Penetration").Float(entry.penetration);
+        if (entry.decalSize != 0.0f) writer.Key("DecalSize").Float(entry.decalSize);
+        if (entry.decalTicks != 0u) writer.Key("DecalTicks").Int(entry.decalTicks);
         writer.EndObject();
     }
     writer.EndArray();

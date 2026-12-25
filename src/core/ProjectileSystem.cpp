@@ -370,11 +370,9 @@ void ProjectileSystem::Update(entt::registry& registry, float dt) {
     list->generation = generationOf(registry);
     if (!(dt > 0.0f) || !std::isfinite(dt)) return;
 
-    const bool anyInactive = Activation::Any(registry);
     std::vector<entt::entity> order;
     for (auto [entity, projectile, transform] : registry.view<const ProjectileComponent, const TransformComponent>().each()) {
-        if (projectile.stopped || (anyInactive && !Activation::IsActive(registry, entity)) || !movable(registry, entity)) continue;
-        order.push_back(entity);
+        if (WouldMove(registry, entity)) order.push_back(entity);
     }
     std::sort(order.begin(), order.end(), [&registry](entt::entity a, entt::entity b) { return EntityIds::Before(registry, a, b); });
 
@@ -389,6 +387,12 @@ void ProjectileSystem::Update(entt::registry& registry, float dt) {
 
     std::vector<ShapeCastHit> scratch;
     for (const entt::entity entity : order) moveOne(registry, entity, gravity, dt, zones, list->hits, scratch);
+}
+
+bool ProjectileSystem::WouldMove(const entt::registry& registry, entt::entity entity) {
+    const auto* projectile = registry.try_get<ProjectileComponent>(entity);
+    if (projectile == nullptr || projectile->stopped) return false;
+    return Activation::IsActive(registry, entity) && movable(registry, entity);
 }
 
 const std::vector<ProjectileHit>& ProjectileSystem::Hits(const entt::registry& registry) {

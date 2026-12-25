@@ -1,0 +1,12 @@
+{
+  "Version": 2,
+  "Material": "HoleConcrete",
+  "Albedo": [1, 1, 1, 1],
+  "Roughness": 0.85,
+  "Metallic": 0,
+  "AO": 1,
+  "AlbedoTexture": "assets/textures/weapons/hole_concrete.png",
+  "NormalTexture": "",
+  "OrmTexture": "",
+  "OcclusionStrength": 1
+}

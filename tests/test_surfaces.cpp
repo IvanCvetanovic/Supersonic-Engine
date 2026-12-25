@@ -557,6 +557,32 @@ static void testTheWriterRoundTrips() {
     CHECK(SurfaceTable::Parse(SurfaceTable{}.ToJson(), none, error) && none.Entries().empty());
 }
 
+// HP4: a surface's decal may say its own size and life. Optional, strict, and written only when set, so a table without them is the bytes it was.
+static void testTheTableReadsTheDecalNumbers() {
+    SurfaceTable table;
+    std::string error;
+    CHECK_MSG(SurfaceTable::Parse(R"({ "Surfaces": [ { "Id": 1, "Name": "metal", "Decal": "d.material", "DecalSize": 0.3, "DecalTicks": 600 },
+                                                     { "Id": 2, "Name": "dirt", "DecalSize": -1, "Decal": "e.material" }, { "Id": 3, "Name": "wood" } ] })", table, error), error);
+    CHECK(table.Entries().size() == 3);
+    if (table.Entries().size() != 3) return;
+    CHECK(table.Get(1).decalSize == 0.3f && table.Get(1).decalTicks == 600u);
+    CHECK_MSG(table.Get(2).decalSize == 0.0f && table.Get(2).decalTicks == 0u, "a negative size is 0, as a penetration is");
+    CHECK(table.Get(3).decalSize == 0.0f && table.Get(3).decalTicks == 0u);
+    const std::string written = table.ToJson();
+    CHECK_MSG(written.find("\"DecalSize\"") != std::string::npos && written.find("\"DecalTicks\": 600") != std::string::npos, written);
+    CHECK_MSG(written.find("\"DecalSize\"") == written.rfind("\"DecalSize\""), "one entry has a size, so one is written: " + written);
+    SurfaceTable again;
+    CHECK(SurfaceTable::Parse(written, again, error) && again.Entries() == table.Entries() && again.ToJson() == written);
+
+    for (const char* bad : {R"({ "Surfaces": [ { "Id": 1, "Name": "a", "DecalSize": "big" } ] })", R"({ "Surfaces": [ { "Id": 1, "Name": "a", "DecalTicks": 1.5 } ] })",
+                            R"({ "Surfaces": [ { "Id": 1, "Name": "a", "DecalTicks": -1 } ] })", R"({ "Surfaces": [ { "Id": 1, "Name": "a", "DecalTicks": "x" } ] })",
+                            R"({ "Surfaces": [ { "Id": 1, "Name": "a", "DecalTicks": 4294967296 } ] })"}) {
+        SurfaceTable out = table;
+        std::string why;
+        CHECK_MSG(!SurfaceTable::Parse(bad, out, why) && !why.empty() && out.Entries() == table.Entries(), std::string("accepted: ") + bad);
+    }
+}
+
 static void testGetNeverFailsAndEditing() {
     SurfaceTable table;
     CHECK(table.Get(0).name == "default" && table.Get(9).name == "default" && table.Get(9).id == 0 && table.Get(9).penetration == 0.0f);
@@ -952,6 +978,47 @@ static void testADroppedFileFillsItsBox() {
     CHECK(library.Table().Find(8) != nullptr);
 }
 
+// HP4: the decal's size and life are dragged in the entry's section.
+static void testTheInspectorDragsTheDecalNumbers() {
+    InFolder here;
+    writeFile(SurfaceLibrary::kDefaultPath, kTableText);
+    entt::registry registry;
+    Frames frames([&]() {
+        ImGui::Begin("Surfaces");
+        SurfaceInspector::DrawTable(registry);
+        ImGui::End();
+    });
+    for (int i = 0; i < 3; ++i) frames.frame();
+    const ImGuiID tree = ImHashStr("Surface table##surfaces", 0, windowId("Surfaces"));
+    CHECK(frames.pointAtIn("Surfaces", tree));
+    frames.click();
+    const int entryKey = 1;
+    const ImGuiID entry = ImHashStr("entry", 0, ImHashData(&entryKey, sizeof(entryKey), tree));
+    CHECK(frames.pointAtIn("Surfaces", entry));
+    frames.click();
+    SurfaceLibrary& library = SurfaceLibrary::For(registry);
+    const auto drag = [&](const char* label) {
+        const bool there = frames.pointAtIn("Surfaces", ImHashStr(label, 0, entry));
+        CHECK_MSG(there, label);
+        if (!there) return;
+        const ImVec2 at = ImGui::GetIO().MousePos;
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frames.frame();
+        ImGui::GetIO().AddMousePosEvent(at.x + 60.0f, at.y);
+        frames.frame();
+        frames.frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frames.frame();
+        frames.frame();
+    };
+    CHECK(library.Table().Get(1).decalSize == 0.0f && library.Table().Get(1).decalTicks == 0u);
+    drag("Decal Size##surface");
+    CHECK_MSG(library.Table().Get(1).decalSize > 0.0f, "dragged up: " + std::to_string(library.Table().Get(1).decalSize));
+    drag("Decal Ticks##surface");
+    CHECK_MSG(library.Table().Get(1).decalTicks > 0u, "dragged up: " + std::to_string(library.Table().Get(1).decalTicks));
+    CHECK_MSG(library.Table().Get(1).penetration == 0.25f && library.Table().Get(1).name == "metal", "and nothing else moved");
+}
+
 // ---- what it composes with ----------------------------------------------------------------------------------------------------------
 
 // S1's layers: a ray asked to see only the lower floor's layer reports that floor's surface, and without the mask it is the upper one's.
@@ -1000,6 +1067,7 @@ void runTests() {
     testTheParserReadsATable();
     testTheParserRefusesAWholeFile();
     testTheWriterRoundTrips();
+    testTheTableReadsTheDecalNumbers();
     testGetNeverFailsAndEditing();
     testTheDefaultTableIsPackaged();
     testTheLibraryReadsReloadsAndSaves();
@@ -1008,6 +1076,7 @@ void runTests() {
     testTheInspectorOffersTheTableSurfaces();
     testTheTableCanBeAddedToSavedAndTrimmedFromTheEditor();
     testTheContentBrowserCarriesTheTableFiles();
+    testTheInspectorDragsTheDecalNumbers();
     testADroppedFileFillsItsBox();
     testTheSurfaceFollowsTheLayerFilter();
     testTheTableNamesCuesTheLibraryReads();

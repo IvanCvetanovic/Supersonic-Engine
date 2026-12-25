@@ -1,0 +1,57 @@
+{
+  "Version": 3,
+  "Entities": [
+    {
+      "Tag": "ImpactMetal",
+      "Transform": {
+        "Position": [0, 0, 0],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "Script": {
+        "Name": "TimedDestroyScript",
+        "Enabled": true,
+        "Parameters": {"Lifetime": 0.5}
+      },
+      "ParticleEmitter": {
+        "MaxParticles": 24,
+        "EmitRate": 0,
+        "ParticleLifetime": 0.4,
+        "StartColor": [4, 2.4, 0.8, 1],
+        "EndColor": [2, 0.4, 0, 0],
+        "VelocityRange": [0, 0, 0],
+        "ParticleSize": 0.09,
+        "Loop": false,
+        "Shape": "point",
+        "Direction": "spread",
+        "DirectionAxis": [0, 1, 0],
+        "ConeAngle": 70,
+        "SpeedMin": 1.5,
+        "SpeedMax": 4,
+        "Bursts": [{"Time": 0, "Count": 18, "Cycles": 1, "Interval": 0.1}],
+        "TexturePath": "assets/textures/spark.png",
+        "Blend": "Additive",
+        "Unlit": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "ImpactMetalFlash",
+      "Parent": 0,
+      "Transform": {
+        "Position": [0, 0.15, 0],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "Light": {
+        "Type": 1,
+        "Color": [1, 0.6, 0.25],
+        "Intensity": 4,
+        "Range": 3,
+        "CastsShadow": false
+      },
+      "LightPulse": {"Duration": 0.12},
+      "HasRenderable": false
+    }
+  ]
+}

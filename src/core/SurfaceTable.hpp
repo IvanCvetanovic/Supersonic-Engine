@@ -4,10 +4,10 @@
 //
 //   { "Version": 1, "Surfaces": [
 //       { "Id": 1, "Name": "metal", "ImpactEffect": "assets/prefabs/sparks.prefab", "Decal": "assets/materials/scratch.material",
-//         "FootstepCue": "assets/cues/step_metal.cue", "ImpactCue": "assets/cues/hit_metal.cue", "Penetration": 0.2 } ] }
+//         "FootstepCue": "assets/cues/step_metal.cue", "ImpactCue": "assets/cues/hit_metal.cue", "Penetration": 0.2, "DecalSize": 0.2, "DecalTicks": 3600 } ] }
 //
-// THE ENGINE DOES NOTHING WITH IT. No sound plays and no effect spawns because a surface was hit: a game reads the entry for the number a query or a contact gave it and makes its own calls
-// (Effects::Play for the prefab, the presentation cue queue for a cue). Nothing here is random, clocked or hashed. Penetration is a number the game authored; a rule that uses it keeps what
+// NOTHING HERE ACTS ON A HIT. A game reads the entry for the number a query or a contact gave it and makes its own calls (Effects::Play for the prefab, the presentation cue queue for a cue,
+// core/Decals.hpp for the decal), or asks for the weapon kit, whose `WeaponEffects::Impact` makes all three (core/WeaponEffects.hpp). Nothing here is random, clocked or hashed. Penetration is a number the game authored; a rule that uses it keeps what
 // follows in its own hashed state.
 //
 // STRICT, like a cue: a file that is not JSON or not an object, another Version, no Surfaces array, an entry without a whole-number Id in 0..65535 or with an Id or Name another entry has, an
@@ -15,6 +15,7 @@
 // keys it does not know are ignored; the four paths are optional.
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,8 @@ struct SurfaceEntry {
     std::string footstepCue;    // a .cue
     std::string impactCue;      // a .cue
     float penetration{0.0f};    // never below 0
+    float decalSize{0.0f};      // the decal's side in metres; 0: the pool's (HP4)
+    std::uint32_t decalTicks{0};// and its life in ticks; 0: the pool's
 
     bool operator==(const SurfaceEntry&) const = default;
 };

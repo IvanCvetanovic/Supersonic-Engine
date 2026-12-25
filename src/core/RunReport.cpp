@@ -136,6 +136,8 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
         {"Particle runs", &Stats::particleRuns},
         // HK15: the HUD's element visits (UIDrawCounts, core/UISystem.hpp), zero and so left out with no HUD. Last, for the same reason.
         {"UI element visits", &Stats::uiElementVisits},
+        // HP4: decal quads drawn, left out with none. Last, for the same reason.
+        {"Decals", &Stats::decalsDrawn},
     };
 
     std::ostringstream out = makeStream();
