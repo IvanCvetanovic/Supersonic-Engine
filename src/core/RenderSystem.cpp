@@ -2,6 +2,7 @@
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
 #include "core/AnimationLibrary.hpp"
+#include "core/Beam.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
 #include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
@@ -461,6 +462,36 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
     }
 }
 
+void RenderSystem::GatherEffectDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
+                                     std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models) {
+    models.clear();
+    const glm::vec3 viewDirection = frustum.ViewDirection();
+    GatherParticleDraws(registry, viewPosition, viewDirection, draws);
+
+    const bool anyInactive = Activation::Any(registry);
+    for (auto entity : registry.view<BeamComponent>()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        const auto& beam = registry.get<BeamComponent>(entity);
+        const std::optional<Beams::Segment> segment = Beams::SegmentOf(registry, entity);
+        if (!segment) continue;
+        const glm::vec3 middle = 0.5f * (segment->tail + segment->head);
+        const std::optional<glm::mat4> model =
+            Beams::Model(segment->tail, segment->head, beam.width, Beams::ToEye(frustum, viewPosition, middle));
+        if (!model) continue;
+
+        ParticleKey key;
+        key.textured = true;
+        key.textureID = beam.textureID;
+        key.meshID = beam.quadMeshID;
+        key.blend = EquationFor(beam.blend);
+        key.unlit = beam.unlit;
+        ParticleDraw draw{middle, beam.color, 0.0f, glm::dot(middle - viewPosition, viewDirection), static_cast<uint32_t>(draws.size()), key, 0};
+        draw.model = static_cast<int32_t>(models.size());
+        models.push_back(*model);
+        draws.push_back(draw);
+    }
+}
+
 void RenderSystem::SortParticleDraws(std::vector<ParticleDraw>& draws) {
     std::sort(draws.begin(), draws.end(),
               [](const ParticleDraw& lhs, const ParticleDraw& rhs) {
@@ -782,6 +813,15 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
         if (emitter.texturePath.empty() || (anyInactive && !Activation::IsActive(registry, entity))) continue;
         emitter.textureID = textures.Acquire(emitter.texturePath, decodeColour, textures.GetCheckerTexture());
         emitter.quadMeshID = meshes.Acquire("Quad", "");
+    }
+
+    // Beams (HP9): their picture (white without one) and the same unit quad.
+    for (auto entity : registry.view<BeamComponent>()) {
+        BeamComponent& beam = registry.get<BeamComponent>(entity);
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        beam.textureID = beam.texturePath.empty() ? textures.GetWhiteTexture()
+                                                  : textures.Acquire(beam.texturePath, decodeColour, textures.GetCheckerTexture());
+        beam.quadMeshID = meshes.Acquire("Quad", "");
     }
 
     const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
@@ -1770,11 +1810,6 @@ void RenderSystem::Render(
     // it, sorted back to front. Blending is order-dependent: two overlapping
     // panes drawn in the wrong order composite in the wrong order, and the
     // result is wrong rather than merely differently wrong.
-    // One derivation for both blended sorts below, from the same matrix the
-    // culling used - see Frustum::ViewDirection for why it is taken from the
-    // frustum rather than passed in beside it.
-    const glm::vec3 viewDirection = frustum.ViewDirection();
-
     // A scratch kept between frames: a vector's capacity survives clear(), so a
     // frame that draws what the last one drew allocates nothing. These were fresh
     // vectors every frame, sized by the draw count - eight allocations and frees a
@@ -2177,7 +2212,8 @@ void RenderSystem::Render(
     if (!particleMesh || particleMesh->indexCount == 0) return;
 
     static thread_local std::vector<ParticleDraw> particles;
-    GatherParticleDraws(registry, viewPosition, viewDirection, particles);
+    static thread_local std::vector<glm::mat4> beamModels;
+    GatherEffectDraws(registry, frustum, viewPosition, particles, beamModels);
 
     if (particles.empty()) return;
 
@@ -2299,8 +2335,10 @@ void RenderSystem::Render(
         for (size_t drawn = run.first; drawn < end; ++drawn) {
             const auto& draw = particles[drawn];
             PushConstantData push{};
-            push.model = run.key.textured ? BillboardModel(draw.position, draw.size, cameraRight, cameraUp)
-                                          : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
+            // A beam has its own matrix (HP9); a particle's is made from where it is and how big it is.
+            push.model = draw.model >= 0      ? beamModels[static_cast<size_t>(draw.model)]
+                         : run.key.textured ? BillboardModel(draw.position, draw.size, cameraRight, cameraUp)
+                                            : glm::scale(glm::translate(glm::mat4(1.0f), draw.position), glm::vec3(draw.size));
             push.albedoColor = draw.color;
             push.SetUvSlot(draw.uvSlot);
             if (run.key.unlit) push.flags |= PushConstantData::kUnlit;
@@ -2325,7 +2363,7 @@ void RenderSystem::Render(
             // `record` appends and nothing else records between two particles.
             if (batchCount == 0) batchFirst = slot;
             ++batchCount;
-            ++stats.particlesDrawn;
+            if (draw.model < 0) ++stats.particlesDrawn;   // a beam is not a particle
         }
 
         if (batchCount > 0) {

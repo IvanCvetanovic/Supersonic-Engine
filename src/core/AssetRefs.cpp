@@ -13,6 +13,7 @@
 #include "core/EntityIds.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/AssetWatcher.hpp"
+#include "core/Beam.hpp"
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/SoundCue.hpp"
@@ -38,6 +39,7 @@ namespace Supersonic {
     X(MaterialComponent, materialPath, MaterialComponent, materialPath, Material, Standard, None)                     \
     X(MaterialComponent, surfaceShaderPath, MaterialComponent, surfaceShaderPath, SurfaceShader, Standard, None)     \
     X(ParticleEmitterComponent, texturePath, ParticleEmitterComponent, texturePath, Texture, Standard, Color)         \
+    X(BeamComponent, texturePath, BeamComponent, texturePath, Texture, Standard, Color)                               \
     X(ConvexHullColliderComponent, sourcePath, ConvexHullColliderComponent, sourcePath, Hull, Standard, None)         \
     X(HeightfieldColliderComponent, sourcePath, HeightfieldColliderComponent, sourcePath, Heightmap, Standard, None)  \
     X(MeshColliderComponent, sourcePath, MeshColliderComponent, sourcePath, CollisionMesh, Standard, None)          \

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A beam or tracer: `BeamComponent`, a stretched quad between two points (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Data (a new scene and prefab key, additive); Behaviour only for a scene that uses it
+Changed:    A new component `BeamComponent` (`core/Beam.hpp`, scene key `"Beam"`: `Start`, `End`, `Width`, `Color`, `TexturePath`, `Blend`, `Unlit`, `Trail`) draws a quad between two points of the entity's space, turned to face the eye, in the particle pass and sorted with the particles. On a projectile, `Trail` makes it a tracer behind it. It is not part of the state hash. `AssetRefs` has a row for its picture, a Runtime save carries it, and `RenderSystem::GatherEffectDraws` is the gather the particle pass records.
+Affects:    Nothing until a scene uses it. `ParticleDraw` gained `int32_t model{-1}` (an index into the matrices `GatherEffectDraws` returns): code that constructs one with braces keeps its meaning.
+To do:      Nothing.
+Fallout:    none. No pinned value moves. A beam counts as a draw call and a record, not as a particle in `[Counts]`.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the quad's corners, facing, a degenerate beam, tracer and trail segments, the gather, the codec), `test_assetwatcher`, `test_checkpoint`, `test_serialize`. No game suite run.
+
 ### An interactive run loads an HDRI or a reflection probe in the background    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the first seconds of an interactive editor or game run whose scene names an HDRI or a probe, and an edited one); source-compatible API additions
 Changed:    The convolution of an HDRI ran inside the frame that first asked for it, seconds of work with nothing on screen. A run a person watches (no `--frames`, `--fixed-step`, `--screenshot`, `--record`, `--replay` or `--hidden`) now does it in a job: the scene is lit as without the HDRI (the analytic hemisphere), or by the previous environment, until the result is swapped in, and a reflection probe lights nothing until its own file is in. What a job computed is kept as `cache/ibl/<16 hex>.ibl` (about 6.3 MB each, at most sixteen, and a half-written one that a killed process left is swept a day later by the next write) under the user data folder, the manifest's title for a game, "Supersonic Engine" for the editor, and a later start reads it. New: `VulkanRenderer::SetEnvironmentLoading`, `GetEnvironmentSlots`, `EnvironmentLoadPending`, `EnvironmentProbe::Adopt`, `core/EnvironmentBake.hpp`, `core/EnvironmentCache.hpp`, `LaunchOptions::loadsEnvironmentsInBackground`; `EnvironmentMap::Irradiance` and `Prefilter` take an optional `Rows` (with a `beforeRow` hook for a suite), `LoadRadiance` an optional cancel flag, `EnvironmentProbe::Load` an optional `EnvironmentBake::Sizes`, and `VulkanRenderer::SetEnvironmentBakeSizes` (for a suite) replaces the sizes a renderer bakes at; the default and the "Loaded ... into a 256 cube" log line are as before.

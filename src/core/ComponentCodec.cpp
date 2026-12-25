@@ -18,6 +18,7 @@
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/AssetDatabase.hpp"
+#include "core/Beam.hpp"
 #include "core/TerrainGenerator.hpp"
 
 #include <algorithm>
@@ -1256,6 +1257,29 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // A BEAM (HP9): a stretched quad between two points. Only what differs from a fresh one is written, and nothing for an entity without one; textureID and quadMeshID are
+    // resolved by the renderer and are not scene data.
+    if (const auto* beam = registry.try_get<BeamComponent>(entity)) {
+        const BeamComponent fresh{};
+        out << indent << "\"Beam\": {\n";
+        out << indent << "  \"Start\": ";
+        writeVec3(out, beam->start, "Beam Start");
+        out << ",\n" << indent << "  \"End\": ";
+        writeVec3(out, beam->end, "Beam End");
+        if (beam->width != fresh.width) out << ",\n" << indent << "  \"Width\": " << jsonSafe(beam->width, "Beam Width");
+        if (beam->color != fresh.color) {
+            out << ",\n" << indent << "  \"Color\": [" << jsonSafe(beam->color.r, "Beam Color") << ", " << jsonSafe(beam->color.g, "Beam Color") << ", "
+                << jsonSafe(beam->color.b, "Beam Color") << ", " << jsonSafe(beam->color.a, "Beam Color") << "]";
+        }
+        if (!beam->texturePath.empty()) { out << ",\n"; writeAssetRef(out, indent, "TexturePath", beam->texturePath, ""); }
+        if (beam->blend != fresh.blend) {
+            out << ",\n" << indent << "  \"Blend\": " << (beam->blend == MaterialComponent::BlendMode::Premultiplied ? "\"Premultiplied\"" : "\"Alpha\"");
+        }
+        if (beam->unlit != fresh.unlit) out << ",\n" << indent << "  \"Unlit\": " << (beam->unlit ? "true" : "false");
+        if (beam->trail != fresh.trail) out << ",\n" << indent << "  \"Trail\": " << jsonSafe(beam->trail, "Beam Trail");
+        out << "\n" << indent << "},\n";
+    }
+
     // A projectile's AUTHORED fields (HP1). The running state (ticks moved, pierces and bounces used, the targets passed) is not scene data: Stop, load and undo make it new, and a
     // checkpoint carries it (core/RuntimeState.cpp). Nothing for an entity without the component.
     if (const auto* projectile = registry.try_get<ProjectileComponent>(entity)) {
@@ -2369,6 +2393,23 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         platform.pauseTicks = asI32(m["PauseTicks"].AsNumber(0.0));
     }
 
+    // A beam (HP9). A block missing a key reads as the component's own default.
+    if (node.Has("Beam")) {
+        const auto& b = node["Beam"];
+        auto& beam = registry.emplace_or_replace<BeamComponent>(entity);
+        const BeamComponent fresh{};
+        beam.start = readVec3(b["Start"], fresh.start);
+        beam.end = readVec3(b["End"], fresh.end);
+        beam.width = b["Width"].AsFloat(fresh.width);
+        beam.color = readVec4(b["Color"], fresh.color);
+        beam.texturePath = readAssetRef(b, "TexturePath");
+        const std::string blendWord = b["Blend"].AsString("Additive");
+        beam.blend = blendWord == "Premultiplied" ? MaterialComponent::BlendMode::Premultiplied
+                   : blendWord == "Alpha"         ? MaterialComponent::BlendMode::Alpha
+                                                  : MaterialComponent::BlendMode::Additive;
+        beam.unlit = b["Unlit"].AsBool(fresh.unlit);
+        beam.trail = b["Trail"].AsFloat(fresh.trail);
+    }
     // A projectile (HP1). A count below zero is zero and one past a uint32 is the most it holds (asCount); the mask is read as bits, as a collider's is.
     if (node.Has("Projectile")) {
         const auto& p = node["Projectile"];

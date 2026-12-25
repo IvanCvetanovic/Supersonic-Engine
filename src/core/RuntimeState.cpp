@@ -11,6 +11,7 @@
 #include <unordered_set>
 
 #include "core/AudioLedger.hpp"
+#include "core/Beam.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
@@ -505,6 +506,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(SkinnedMeshComponent, "SkinnedMesh", Carry::Presentation, "the pose a skinned mesh is drawn in, made on the frame clock"),
         SS_STORAGE(Light2DShadowsComponent, "Light2DShadows", Carry::Presentation, "a game sets it every frame and nothing saves it"),
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
+        SS_STORAGE(BeamComponent, "Beam", Carry::Scene, ""),
     };
     return rules;
 }

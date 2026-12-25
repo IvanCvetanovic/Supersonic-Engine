@@ -790,3 +790,7 @@ set_tests_properties(test_shaderlock PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED
 add_engine_test(test_playeraim)
 # WORKING_DIRECTORY: its replay and checkpoint cases load assets/scenes/MainScene.scene.
 set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The weapon effects kit (HP9, core/Beam.hpp, core/EffectsWorld.hpp, core/WeaponEffects.hpp): the beam's geometry and what is gathered for it, the effects world's lifetimes, its isolation from the state hash, and the hit glue. CPU only, no device.
+add_engine_test(test_weaponfx)
+# WORKING_DIRECTORY: its sample cases load assets/scenes/WeaponEffects.scene and the prefabs it plays.
+set_tests_properties(test_weaponfx PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

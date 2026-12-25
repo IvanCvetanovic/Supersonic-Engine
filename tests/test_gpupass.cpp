@@ -42,6 +42,7 @@
 #include "SpirvFixtures.hpp"
 
 #include "core/Components.hpp"
+#include "core/Beam.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
 #include "core/EnvironmentSettings.hpp"
@@ -2936,6 +2937,54 @@ void testATexturedParticleIsAQuadFacingTheCamera(FrameHarness& h) {
     fs::remove(picture, ec);
 }
 
+// A beam (HP9) is a quad from its tail to its head, turned to the eye. Seen square on it is, to the pixel, the Quad mesh of the same size with the same picture: u runs from
+// the tail to the head, so a beam drawn the other way round shows its picture turned half a turn, which is what the second render holds.
+void testABeamIsAQuadFromItsTailToItsHead(FrameHarness& h) {
+    const fs::path picture = writeTexels("beam4", 2, 2, {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255});
+    const glm::vec3 background(0.1f);
+    const auto beamOf = [&](float fromX, bool unlit) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), background);
+        const entt::entity entity = h.Registry().create();
+        h.Registry().emplace<TransformComponent>(entity);
+        BeamComponent& beam = h.Registry().emplace<BeamComponent>(entity);
+        beam.start = glm::vec3(fromX, 0.0f, 0.0f);
+        beam.end = glm::vec3(-fromX, 0.0f, 0.0f);
+        beam.width = 2.0f;
+        beam.blend = MaterialComponent::BlendMode::Alpha;
+        beam.unlit = unlit;
+        beam.texturePath = picture.generic_string();
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    MaterialComponent material;
+    material.albedoTexturePath = picture.generic_string();
+    material.transparent = true;
+    material.clampToEdge = true;
+    material.roughness = 1.0f;
+    material.metallic = 0.0f;
+    material.ao = 1.0f;
+    addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f), material);
+    h.Render(sceneCamera());
+    const Image8 quad = h.Composited();
+
+    const Image8 forward = beamOf(-1.0f, false);
+    CHECK_MSG(largestDifference(forward, quad) <= 1, "a beam seen square on is the quad mesh's picture: largest difference " + std::to_string(largestDifference(forward, quad)));
+    const Image8 backward = beamOf(1.0f, false);
+    CHECK_MSG(largestDifference(backward, quad) > 20, "and drawn from the other end it is turned round");
+    CHECK_MSG(backward.At(45, 45, 0) > backward.At(45, 45, 1) + 20 && backward.At(45, 45, 0) > backward.At(45, 45, 2) + 20,
+              "the red texel is at the tail's end, turned half a turn: " + describePixel(backward, 45, 45));
+    // Unlit (the default) the picture is its own colours, whatever the light.
+    const Image8 glowing = beamOf(-1.0f, true);
+    CHECK_MSG(glowing.At(18, 18, 0) > 245 && glowing.At(18, 18, 1) < 10, "unlit, the red texel is red: " + describePixel(glowing, 18, 18));
+    CHECK_MSG(largestDifference(glowing, forward) > 20, "and it is not what the light made of it");
+    std::error_code ec;
+    fs::remove(picture, ec);
+}
+
 // The largest difference between two pictures over the pixels [x0, x1) x [y0, y1).
 int largestDifferenceIn(const Image8& a, const Image8& b, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
     int largest = 0;
@@ -4007,6 +4056,7 @@ int main() {
             guarded("biased pipelines", [&] { testABiasedPipelineIsBuiltOnlyWhenADrawAsksForIt(h); });
             guarded("ground bias", [&] { testTheGroundBiasRemovesATieAtAnyDistance(h); });
             guarded("textured particle", [&] { testATexturedParticleIsAQuadFacingTheCamera(h); });
+            guarded("beam", [&] { testABeamIsAQuadFromItsTailToItsHead(h); });
             guarded("nearest texels", [&] { testANearestTextureShowsItsTexelsWholeOnASurface(h); });
             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });

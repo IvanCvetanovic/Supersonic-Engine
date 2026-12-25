@@ -664,7 +664,14 @@ public:
         // positional constructors.
         ParticleKey key{};
         int32_t uvSlot{0};
+        // A draw that is not a camera-facing quad or a cube (a beam, HP9): the index of its model matrix in the list it was gathered with, -1 for a particle.
+        int32_t model{-1};
     };
+
+    // Every draw of the particle pass (HK14, HP9) into `draws` and `models` (both cleared first): the particles of `registry` as GatherParticleDraws makes them, then the beams of the
+    // registry (core/Beam.hpp), each as one draw whose `model` indexes `models`. With no beam the draws are exactly GatherParticleDraws'.
+    static void GatherEffectDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
+                                  std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models);
 
     // The runs of `sorted`, in order, into `out` (cleared first): consecutive particles with an equal key. The sorted order is never regrouped, so emitters of
     // different textures or blends still interleave as their depths say. None for no particles. Pure, so a suite reads it with no device.
