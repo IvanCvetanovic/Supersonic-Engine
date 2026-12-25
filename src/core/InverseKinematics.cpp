@@ -122,6 +122,28 @@ bool partOf(const entt::registry& registry, entt::entity entity, entt::entity ch
     return false;
 }
 
+// A leg the clip holds within about ten degrees of straight, and not bent forwards, has no side worth keeping: it could be bent the
+// wrong way by a hair, and would fold back on itself once the hips came down. It bends forwards (+Z). Bent further, or forwards, it
+// keeps its own side.
+glm::vec3 kneePole(const Skeleton& skeleton, const std::vector<JointPose>& pose, int end) {
+    const int middle = skeleton.joints[static_cast<std::size_t>(end)].parent;
+    if (middle < 0) return glm::vec3(0.0f);
+    const int upper = skeleton.joints[static_cast<std::size_t>(middle)].parent;
+    if (upper < 0 || !known(skeleton, pose, end)) return glm::vec3(0.0f);
+    const glm::vec3 a = placeOf(skeleton, pose, upper);
+    const glm::vec3 thigh = placeOf(skeleton, pose, middle) - a;
+    const glm::vec3 line = placeOf(skeleton, pose, end) - a;
+    const float thighLength = glm::length(thigh);
+    const float lineLength = glm::length(line);
+    if (!(thighLength > 0.0f) || !(lineLength > 0.0f)) return glm::vec3(0.0f);
+    const glm::vec3 along = line / lineLength;
+    const glm::vec3 bend = thigh - along * glm::dot(thigh, along);
+    // sin of five degrees, the thigh's share of ten.
+    const float length = glm::length(bend);
+    if (length >= 0.087f * thighLength) return glm::vec3(0.0f);
+    return length > 0.0f && bend.z > 0.5f * length ? glm::vec3(0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+}
+
 // The steepest ground a foot stands on: 60 degrees from level.
 constexpr float kFlatEnough = 0.5f;
 
@@ -177,7 +199,8 @@ void placeFeet(entt::registry& registry, entt::entity entity, const glm::mat4& w
     for (const Leg& leg : legs) {
         // A foot on the clip's floor, under hips that stayed, is left as the clip posed it.
         if (!lowered && std::fabs(leg.offset) <= 1.0e-5f) continue;
-        SolveTwoBone(skeleton, pose, leg.end, leg.foot + toModel * glm::vec3(0.0f, leg.offset, 0.0f), glm::vec3(0.0f), 1.0f);
+        const glm::vec3 pole = glm::dot(feet.pole, feet.pole) > 1.0e-12f ? feet.pole : kneePole(skeleton, pose, leg.end);
+        SolveTwoBone(skeleton, pose, leg.end, leg.foot + toModel * glm::vec3(0.0f, leg.offset, 0.0f), pole, 1.0f);
     }
 }
 

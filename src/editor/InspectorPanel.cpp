@@ -2921,6 +2921,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Ground Height", &feet.ground, 0.01f);
             ImGui::DragFloat("Max Step", &feet.maxStep, 0.01f, 0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::DragFloat("Max Drop", &feet.maxDrop, 0.01f, 0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat3("Knee Pole##footik", &feet.pole.x, 0.01f);
             ImGui::InputScalar("Layers", ImGuiDataType_U32, &feet.layerMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
             ImGui::SliderFloat("Weight##footik", &feet.weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         }

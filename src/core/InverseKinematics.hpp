@@ -61,6 +61,7 @@ struct FootIKComponent {
     float maxDrop{0.3f};                // how far down
     std::uint32_t layerMask{0xFFFFFFFFu};
     float weight{1.0f};
+    glm::vec3 pole{0.0f};               // the way the knees bend, model space; zero: the pose's own, and forward (+Z) for a leg a hair past straight
     bool warned{false};                 // one line a mistake
 };
 

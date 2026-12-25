@@ -1221,6 +1221,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (feet->maxDrop != defaults.maxDrop) field("MaxDrop") << jsonSafe(feet->maxDrop, "FootIKComponent.maxDrop");
         if (feet->layerMask != defaults.layerMask) field("Layers") << feet->layerMask;
         if (feet->weight != defaults.weight) field("Weight") << jsonSafe(feet->weight, "FootIKComponent.weight");
+        if (feet->pole != defaults.pole) { field("Pole"); writeVec3(out, feet->pole, "FootIKComponent.pole"); }
         out << "},\n";
     }
 
@@ -2379,6 +2380,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             feet.maxDrop = f["MaxDrop"].AsFloat(feet.maxDrop);
             if (f["Layers"].IsNumber()) feet.layerMask = asU32(f["Layers"].AsNumber(0.0));
             feet.weight = f["Weight"].AsFloat(feet.weight);
+            feet.pole = readVec3(f["Pole"], feet.pole);
         }
     }
 

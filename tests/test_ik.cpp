@@ -712,6 +712,34 @@ void testFeetStandOnStepsAndInPits() {
     CHECK_MSG(std::fabs(half.footY(3) - 0.15f) < 1.0e-3f, std::to_string(half.footY(3)));
 }
 
+// A leg the clip holds a hair past straight has no side of its own to bend to: the knee goes forward, not backwards, when the hips come
+// down. A leg that bends back clearly (a bird's) keeps its side, and the pole says either way.
+void testAKneeAHairPastStraightBendsForward() {
+    // The knee's height on the left leg (on the floor, under hips the right foot's pit pulls down), with the knee's rest `ahead` of the line.
+    const auto kneeAfter = [](float ahead, const glm::vec3& pole) {
+        Skeleton legs = biped();
+        legs.joints[2].restTranslation = glm::vec3(0.0f, -0.475f, ahead);
+        legs.joints[3].restTranslation = glm::vec3(0.0f, -0.475f, -ahead);
+        Scene scene;
+        scene.library->Insert("legs", legs, {still("Stand", 0, glm::vec3(0.0f, 1.0f, 0.0f))});
+        const entt::entity model = scene.actor("legs", "Stand", glm::vec3(0.0f));
+        scene.box(glm::vec3(-0.2f, -0.5f, 0.0f), glm::vec3(0.35f, 1.0f, 2.0f));
+        scene.box(glm::vec3(0.2f, -0.7f, 0.0f), glm::vec3(0.35f, 1.0f, 2.0f));
+        scene.registry.emplace<FootIKComponent>(model) = bipedFeet();
+        scene.registry.get<FootIKComponent>(model).pole = pole;
+        scene.draw();
+        // CONTROL: the hips came down and the leg bent.
+        CHECK(scene.joint(model, 0).y < 0.85f);
+        return scene.joint(model, 2).z;
+    };
+    for (const float ahead : {-0.0001f, -0.005f, -0.04f, 0.0f, 0.005f}) {
+        CHECK_MSG(kneeAfter(ahead, glm::vec3(0.0f)) > 0.2f, std::to_string(ahead) + ": " + std::to_string(kneeAfter(ahead, glm::vec3(0.0f))));
+    }
+    CHECK(kneeAfter(-0.2f, glm::vec3(0.0f)) < -0.2f);
+    CHECK(kneeAfter(-0.2f, glm::vec3(0.0f, 0.0f, 1.0f)) > 0.2f);
+    CHECK(kneeAfter(-0.005f, glm::vec3(0.0f, 0.0f, -1.0f)) < -0.2f);
+}
+
 void testTheCharactersOwnColliderAndAWallAreNotGround() {
     // A collider under a foot that belongs to the character (on a child of the model) is not ground.
     Stand own(0.0f, 0.0f, false);
@@ -845,6 +873,7 @@ void testTheComponentsAreSavedWithTheirScene() {
     feet.maxDrop = 0.75f;
     feet.layerMask = 6u;
     feet.weight = 0.5f;
+    feet.pole = glm::vec3(0.0f, 0.0f, -1.0f);
 
     const std::string text = SceneSerializer::SerializeToString(scene.registry);
     entt::registry back;
@@ -862,7 +891,7 @@ void testTheComponentsAreSavedWithTheirScene() {
         CHECK(loaded.chains[2].type == IKType::Aim && loaded.chains[2].tip == "finger" &&
               loaded.chains[2].pole == glm::vec3(0.0f, 0.0f, -1.0f));
         CHECK(foot.hips == "root" && foot.feet == feet.feet && foot.ground == 0.25f && foot.maxStep == 0.5f && foot.maxDrop == 0.75f &&
-              foot.layerMask == 6u && foot.weight == 0.5f);
+              foot.layerMask == 6u && foot.weight == 0.5f && foot.pole == glm::vec3(0.0f, 0.0f, -1.0f));
         std::vector<EntityIds::Id> refs;
         SceneSwitch::ForEachReference(back, entity, [&refs](EntityRef& reference) {
             if (reference.id != EntityIds::kNone) refs.push_back(reference.id);
@@ -1004,6 +1033,7 @@ void runTests() {
     testChainsReachPointsAndEntitiesOnTheDrawnPose();
     testChainsReachForWhatRidesASocket();
     testFeetStandOnStepsAndInPits();
+    testAKneeAHairPastStraightBendsForward();
     testTheCharactersOwnColliderAndAWallAreNotGround();
     testTheStateHashIsTheSameWithAndWithoutIK();
     testTheTicksJointsAreTheAnimatedOnes();
