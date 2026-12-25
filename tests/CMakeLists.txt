@@ -821,3 +821,6 @@ set_tests_properties(test_textlayout PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_
 add_engine_test(test_textshaping)
 target_link_libraries(test_textshaping PRIVATE ${CMAKE_DL_LIBS})
 set_tests_properties(test_textshaping PROPERTIES SKIP_RETURN_CODE 77)
+# Commands, order queues and the command log (HS10). WORKING_DIRECTORY: its pinned run reads nothing from disk, but its replay case writes a scene under the temp folder.
+add_engine_test(test_orders)
+set_tests_properties(test_orders PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

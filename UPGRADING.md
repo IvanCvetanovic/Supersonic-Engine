@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Commands and orders for a strategy game, with a command log (HS10)    the HS10 commits, 25 December 2026
+Level:      Build and Compile (additive: new engine files and a suite; see below for what each commit adds)
+Changed:    New `core/Commands.hpp`: a `Command` record (type, player, sequence, target and unit stable ids, a point in whole 1/64 units) quantised at the edge, its canonical order (player, sequence, content), a one-encoding wire format for a lockstep payload and a `CommandBuffer` by tick. Nothing calls it unless a game does.
+Affects:    No game: nothing calls it.
+To do:      Nothing.
+Fallout:    none. No pinned value, golden or recording moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_orders` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
+
 ### A unit that a path follower moves is no longer moved by NavAgentSystem as well    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only an entity with both a `PathFollowerComponent` that has a path and a `NavAgentComponent`; no scene in the repository has one)
 Changed:    `NavAgentSystem::Update` leaves such a unit alone. Before, both systems wrote its position every tick: the unit left its path by one step of the agent's order, was put back on the next tick and left it again, and with a crowd it could be pushed off it too. Now the follower owns the unit while it has a path (a route, or a spline it names; a finished or a still follower too). The agent's orders are accepted and kept, its running state is not touched, it is not in the crowd (the others do not avoid it) and it does not count as arrived at a point; while an order waits, one warning is logged per unit and scene.
