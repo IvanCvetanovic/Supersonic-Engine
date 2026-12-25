@@ -71,41 +71,21 @@ void EnvironmentProbe::LoadConstant(const glm::vec3& colour) {
 }
 
 bool EnvironmentProbe::Load(const std::string& path, float intensity) {
-    std::vector<glm::vec3> pixels;
-    uint32_t width = 0;
-    uint32_t height = 0;
-    std::string error;
+    return Adopt(EnvironmentBake::Bake(path, intensity, BakeSizes(), /*parallel*/ false));
+}
 
-    if (!EnvironmentMap::LoadRadiance(path, pixels, width, height, error)) {
-        SUPERSONIC_LOG_ERROR("EnvironmentProbe") << error << std::endl;
+bool EnvironmentProbe::Adopt(const EnvironmentBake::Baked& baked) {
+    if (!baked.ok) {
+        SUPERSONIC_LOG_ERROR("EnvironmentProbe") << baked.error << std::endl;
         return false;
     }
 
-    if (intensity != 1.0f) {
-        for (glm::vec3& pixel : pixels) pixel *= intensity;
-    }
-
-    Cubemap source;
-    if (!EnvironmentMap::FromEquirectangular(pixels, width, height, kPrefilteredSize, source)) {
-        SUPERSONIC_LOG_ERROR("EnvironmentProbe")
-            << path << " could not be projected onto a cube." << std::endl;
-        return false;
-    }
-
-    Cubemap irradiance;
-    if (!EnvironmentMap::Irradiance(source, kIrradianceSize, irradiance)) return false;
-
-    std::vector<Cubemap> prefiltered;
-    if (!EnvironmentMap::Prefilter(source, kPrefilteredSize, kPrefilteredLevels, prefiltered)) {
-        return false;
-    }
-
-    Upload(irradiance, prefiltered);
+    Upload(baked.irradiance, baked.prefiltered);
     m_hasEnvironment = true;
-    m_loadedPath = path;
+    m_loadedPath = baked.path;
 
     SUPERSONIC_LOG_INFO("EnvironmentProbe")
-        << "Loaded " << path << " (" << width << "x" << height << ") into a "
+        << "Loaded " << baked.path << " (" << baked.width << "x" << baked.height << ") into a "
         << kPrefilteredSize << " cube with " << kPrefilteredLevels << " roughness levels."
         << std::endl;
     return true;

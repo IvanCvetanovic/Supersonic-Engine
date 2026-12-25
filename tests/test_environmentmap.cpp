@@ -26,6 +26,7 @@
 // hemisphere. The equivalence check is open work (a device test, with a
 // tolerance, beside test_gpupass's).
 
+#include "core/EnvironmentBake.hpp"
 #include "core/EnvironmentMap.hpp"
 #include "core/JobSystem.hpp"
 #include "TestHarness.hpp"
@@ -605,6 +606,78 @@ void testReadingFromMemoryGivesWhatReadingTheFileGives() {
     }
 }
 
+// --- the whole bake, without a device (S21 A2) ----------------------------
+
+constexpr EnvironmentBake::Sizes kBakeSizes{16, 4, 16, 4};
+
+// A panorama that differs everywhere, written flat: a row, a column or a face taken from the wrong place changes the bytes.
+std::string writeUnevenRadiance(const std::string& name, uint32_t width, uint32_t height, unsigned char seed) {
+    std::error_code ec;
+    fs::create_directories(scratchRoot(), ec);
+    const fs::path path = scratchRoot() / name;
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " << height << " +X " << width << "\n";
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const unsigned char rgbe[4] = {static_cast<unsigned char>(seed + x * 5), static_cast<unsigned char>(y * 11), static_cast<unsigned char>((x * y) % 251),
+                                           static_cast<unsigned char>(x == 3 && y == 2 ? 140 : 128)};
+            file.write(reinterpret_cast<const char*>(rgbe), 4);
+        }
+    }
+    file.close();
+    return path.generic_string();
+}
+
+bool sameBake(const EnvironmentBake::Baked& a, const EnvironmentBake::Baked& b) {
+    return a.ok && b.ok && sameBytes(a.irradiance, b.irradiance) && sameBytes(a.prefiltered, b.prefiltered);
+}
+
+void testABakeIsTheFileReadScaledProjectedAndConvolved() {
+    const std::string path = writeUnevenRadiance("bake.hdr", 32, 16, 40);
+
+    for (const float intensity : {1.0f, 2.5f}) {
+        // By hand, as EnvironmentProbe::Load did it before the bake was moved.
+        std::vector<glm::vec3> pixels;
+        uint32_t width = 0, height = 0;
+        std::string error;
+        CHECK_MSG(EnvironmentMap::LoadRadiance(path, pixels, width, height, error), error);
+        for (glm::vec3& pixel : pixels) pixel *= intensity;
+        Cubemap source, irradiance;
+        std::vector<Cubemap> prefiltered;
+        CHECK(EnvironmentMap::FromEquirectangular(pixels, width, height, kBakeSizes.source, source));
+        CHECK(EnvironmentMap::Irradiance(source, kBakeSizes.irradiance, irradiance));
+        CHECK(EnvironmentMap::Prefilter(source, kBakeSizes.prefiltered, kBakeSizes.levels, prefiltered));
+
+        const EnvironmentBake::Baked serial = EnvironmentBake::Bake(path, intensity, kBakeSizes, false);
+        CHECK_MSG(serial.ok, serial.error);
+        CHECK_EQ(serial.width, 32u);
+        CHECK_EQ(serial.height, 16u);
+        CHECK(serial.path == path);
+        CHECK_MSG(sameBytes(serial.irradiance, irradiance) && sameBytes(serial.prefiltered, prefiltered), "the bake is the file read, scaled and convolved");
+
+        JobSystem::Initialize(3);
+        CHECK_EQ(JobSystem::ThreadCount(), 3u);
+        const EnvironmentBake::Baked parallel = EnvironmentBake::Bake(path, intensity, kBakeSizes, true);
+        JobSystem::Shutdown();
+        CHECK_MSG(sameBake(serial, parallel), "and on three workers it is the same, byte for byte");
+    }
+
+    // The control: another intensity is another bake, so the comparison above can see a difference.
+    CHECK(!sameBake(EnvironmentBake::Bake(path, 1.0f, kBakeSizes, false), EnvironmentBake::Bake(path, 2.0f, kBakeSizes, false)));
+}
+
+void testABakeThatCannotBeMadeSaysWhy() {
+    const EnvironmentBake::Baked missing = EnvironmentBake::Bake("no_such_environment_5512.hdr", 1.0f, kBakeSizes, false);
+    CHECK_MSG(!missing.ok && !missing.cancelled && missing.error.find("cannot open no_such_environment_5512.hdr") != std::string::npos, missing.error);
+
+    const std::string path = writeUnevenRadiance("bake_cancel.hdr", 32, 16, 7);
+    std::atomic<bool> cancel{true};
+    const EnvironmentBake::Baked stopped = EnvironmentBake::Bake(path, 1.0f, kBakeSizes, false, &cancel);
+    CHECK_MSG(!stopped.ok && stopped.cancelled && stopped.irradiance.size() == 0u, "a bake whose flag is set is not done, and says so");
+    cancel = false;
+    CHECK_MSG(EnvironmentBake::Bake(path, 1.0f, kBakeSizes, false, &cancel).ok, "the control: the same call with the flag clear is done");
+}
+
 void testNonsenseSizesAreRefused() {
     Cubemap map;
     CHECK(!map.Create(0));
@@ -648,6 +721,8 @@ void runTests() {
     testTheRowsOnWorkersGiveTheBytesTheSerialLoopGives();
     testASetCancelFlagStopsAConvolution();
     testReadingFromMemoryGivesWhatReadingTheFileGives();
+    testABakeIsTheFileReadScaledProjectedAndConvolved();
+    testABakeThatCannotBeMadeSaysWhy();
 
     std::error_code ec;
     fs::remove_all(scratchRoot(), ec);
@@ -655,4 +730,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_environmentmap", 82)
+TEST_MAIN("test_environmentmap", 108)
