@@ -1,0 +1,52 @@
+# HS4: Nav map features: size classes, dynamic obstacles, terrain, placement queries
+
+Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [all cards](../README.md); [tracker](../../2026-11-27-plan-tracker.md). The row is in [hidden-rows.md](../hidden-rows.md). Costs are guesses. Re-open every file the card cites: line numbers move.
+
+Unplaced (backlog) | lane: cloud | 3.5-6.5 person-weeks (guess) | depends on: HS3 (built), S24 (built), S25 (built) | UPGRADING entry: additive
+
+A real map needs units of different sizes, buildings that appear and disappear, terrain that is too steep or too deep, and an answer to "can I put this here". All of it is new code beside the grid; nothing that exists changes.
+
+**Built today (checked against the tree at `b9e99c1`)**
+- The costs are a `NavCostMap` (`src/core/NavCostMap.hpp:26`: `uint16`, 0 a wall, outside the map a wall; `Version` and a content `Digest` at `:63`, `SameContent` at `:66`). `NavGrid` stores its costs in one and hands it out as `CostMap()` (`src/core/NavGrid.hpp:195`); only `NavGrid` and the map have `SetCost`.
+- `FlowFieldCache::Request` (`src/core/FlowFieldCache.hpp`) takes a `NavCostMap` and an opaque `agentClass`; it snapshots by class (`src/core/FlowFieldCache.cpp:17`), judges freshness by `SameContent` and hashes what a field was built on.
+- `NavSystem::StampColliders` (`src/core/NavSystem.cpp:108`) writes walls under boxes and spheres, with S24's `NavStampOptions` (`src/core/NavSystem.hpp:24`: layer mask, height window, capsules, hulls) - the row's optional "layer and height-band filter" is therefore **done**. It only ever blocks. `test_nav` pins the hash of the default stamp (`tests/test_nav.cpp:1937`).
+- Publishing into the state hash: `Publish`, `PublishCostMap`, `PublishFlowFields` and `RegisterContributor` (`src/core/NavSystem.cpp:274-311`), which folds what is published under a name, in that order.
+- No agent radius, no dynamic obstacle, nothing that reads a heightfield, no placement query (searched `src/core/Nav*` and `FlowField*`).
+- Heightfields: `Heightfield::HeightAt` (`src/core/Heightfield.cpp:281`) is the surface the solver collides; `HeightfieldCache::Read` (`src/core/HeightfieldCache.hpp:72`) is the way in for a reader that keeps nothing. The solver puts it in the world with the entity's translation, the normalised columns of its world matrix and the largest column length as one scale, and skips a terrain on an entity with a box, capsule or sphere collider (`src/core/PhysicsSystem.cpp:1327-1375`).
+
+**Design**
+
+1. **Sizes** (`core/NavClearance.{hpp,cpp}`). A class is a radius `r` in cells: a unit that needs `2r+1` cells across. `NavWallDistances(map)` is a two-pass chamfer transform (10 a straight step, 14 a diagonal: the search's integers) giving each cell its distance to the nearest wall, the outside of the map counted as wall. A cell is open to class `r` when it is open and its distance is greater than `10r + 4` (class 0: the map itself). At `r = 1` that is exactly "no wall in the 3 by 3"; the corridor rule at every `r` is "a passage needs `2r+1` open cells"; at larger `r` the disc's corners are rounded. An open cell keeps its own cost (mud under the unit's edge does not slow it). `NavClearance::Map(base, r)` returns the eroded map (radius 0 returns `base` itself), cached per radius and rebuilt only when `base`'s content (size and digest) has changed; one transform serves every radius. A game asks `cache.Request(clearance.Map(grid.CostMap(), r), goals, tick, r)`.
+2. **Placement** (same files). `NavCanPlace(map, footprint)`: the footprint (`NavFootprint {x, y, width, height}` in cells, beside `NavCell`) is wholly inside and every cell open. `NavClearance::CanPlace(base, footprint, r)` asks it of class `r`'s map, so it also means "at least `r` open cells between the footprint and any wall". `NavNearestFree(map, from, out, maxRing)`: the open cell first in a fixed spiral: rings of growing Chebyshev distance, within a ring the cells nearest the middle of a side first (`min(|dx|, |dy|)`), then row by row - at ring 1 the order of the engine's neighbour table. `from` must be inside the map; `from` itself is ring 0.
+3. **Obstacles** (`core/NavObstacles.{hpp,cpp}`). A value the game owns, one per grid. `Stamp(grid, footprint, &changed)` blocks the footprint's cells and counts them, remembering each covered cell's cost; `Unstamp` takes away one stamp of exactly that footprint and restores a cell's cost when its count reaches zero, so overlapping buildings and a building over a wall or mud come out right in any order. Both are all or nothing (an empty or outside footprint, an unstamped one, or a grid of another size are refused with nothing changed) and give the changed cells sorted by index. The cost write bumps the map's version and stales the fields, which HS3's cache rebuilds under its budget: **no incremental repair**. Both `NavGrid` and `NavCostMap`. The static world is written first: a cost written to a covered cell is replaced when the last obstacle leaves it. `Hash()` folds what an unstamp will read; `NavSystem::PublishObstacles` puts it in the oracle, folded after the cache.
+4. **Terrain** (`NavSystem`). `StampHeightfield(bounds, field, world, grid, options)` and `StampHeightfields(registry, bounds, grid, options)` (every terrain the solver would collide, not a trigger, not switched off, on the layer mask). A nav cell is cut into `k` by `k` squares (`k = 0` in the options means `ceil(cellSize / terrain spacing)`, at most 16); each lattice point's height is read once with `HeightAt` and **quantised to whole millimetres**, and every later test is integer. A cell is blocked when a triangle of a square (split as the terrain mesh splits its cells) is steeper than `slopeLimitThousandths` (rise over run; `gx^2 + gz^2` against the limit, in integers) or a lattice point is below `waterLevelMm`. Where the nav grid lines up with an unrotated terrain the triangles are the ones the solver collides. A lattice point off the terrain is not read, so cells outside it are left alone; only XZ grids; a tilted terrain (its up axis not the world's) is refused with a warning. Only blocks, as `StampColliders` does.
+
+**Determinism.** Integers in the erosion, the spiral, the obstacle counts and the terrain tests. Floats only where the heightfield is read (IEEE `+ - * /`, `floor`, `sqrt` for the column lengths, contraction off), on the same asset on every machine. No unordered containers, no libm transcendental, no clock, no thread. Obstacle results do not depend on the order of stamps.
+
+**API, ABI and data format.** New headers and new static functions; `NavStampOptions`, `StampColliders`, `NavGrid` and `FlowFieldCache` unchanged. No script ABI change, no component, no file format, nothing in a scene.
+
+**UPGRADING.md draft.** `Level: Build` (new source files). Additive. Affects neither live game. To do: nothing.
+
+**Steps** (each test written against stubs and seen to fail before its code)
+1. This card.
+2. `test_navmap` (registered; counts, README table and badge): the chamfer transform against a brute-force oracle, the eroded maps, the cache; then `NavClearance`.
+3. `NavNearestFree` and `NavCanPlace` against a sort of every cell; then the code.
+4. `NavObstacles`: order independence, overlap, refusals, changed lists, the hash and the contributor; then the code.
+5. `StampHeightfield`: hand-numbered ramps and basins, an oracle from `TriangleAt`'s normals on aligned random terrain, sampling, rotation, the registry rules; then the code.
+6. ARCHITECTURE, tracker, queue rows, "As built"; planted mutants of the new code against the suite.
+
+**Tests and controls.** `tests/test_navmap.cpp`, one suite. `test_nav` and `test_flowfield` unchanged.
+- **Erosion oracle:** for every cell, the least `10 max + 4 min` over every wall cell and the ring of cells outside, on seeded maps with walls and mud; the eroded map cell by cell. *Controls:* an oracle with threshold `10r`, and one that does not count the outside, disagree somewhere.
+- **Spiral oracle:** every cell of the map sorted by the spiral key, the first open one. *Control:* a row-major tie order disagrees.
+- **Obstacles:** counts and costs against a recount from the list of live footprints, over seeded stamp and unstamp sequences. *Control:* an unstamp that restores at any count is caught.
+- **Terrain oracle:** on aligned seeded terrain, a cell is blocked exactly when `Heightfield::TriangleAt`'s normal at a triangle's centroid says it is steeper than the limit (terrain whose slopes are within 1e-3 of the limit are not used). *Control:* a rule by the steepest edge instead of the gradient disagrees. Hand cases at the exact limit and one above, and at the water level.
+- **Pins:** a fold of the eroded maps and of a terrain stamp over seeded inputs.
+
+**Open questions for the owner** (the default taken is in brackets)
+- A few fixed classes (small, medium, large) or any radius? [Any radius in cells, cached per radius; a game may use three.]
+- Is `10r + 4` the clearance wanted, and is the map's edge a wall? [Yes and yes.]
+- Should `CanPlace` keep a gap for units around a building? [It asks for the class given: radius 0 is the footprint alone; radius `2r+1` keeps class `r` passing.]
+- Tilted terrain? [Refused; only an upright one is read.]
+- Hierarchical pathfinding, and a navmesh? [Both stay out, as the row says; the 1,048,576-cell cap stays.]
+
+**Not in this row.** Incremental field repair (D* Lite), incremental erosion, a cost on slopes, a script ABI block, a footprint from a world box, carrying obstacles in a save, `FindPath` of a class (a game copies the eroded costs into a `NavGrid`), HS5's movement.
