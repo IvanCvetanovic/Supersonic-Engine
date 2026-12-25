@@ -94,7 +94,7 @@ cards landing on the joined engine, newest group first.
 
 ### Units of different sizes on one navigation map: `NavClearance` (HS4)    the commits that carry this entry, 25 December 2026
 Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
-Changed:    New `core/NavClearance.hpp`: `NavWallDistances` (the ten-and-fourteen distance of every cell of a `NavCostMap` to the nearest wall, the outside of the map counted as wall) and `NavClearance`, a value the game owns that makes and keeps the map a unit of `radius` cells sees (a unit needs `2 radius + 1` cells across), for a `FlowFieldCache`, whose agent class is that radius. `NavCostMap.hpp` gains `NavFootprint` (a block of cells).
+Changed:    New `core/NavClearance.hpp`: `NavWallDistances` (the ten-and-fourteen distance of every cell of a `NavCostMap` to the nearest wall, the outside of the map counted as wall) and `NavClearance`, a value the game owns that makes and keeps the map a unit of `radius` cells sees (a unit needs `2 radius + 1` cells across), for a `FlowFieldCache`, whose agent class is that radius. `NavCostMap.hpp` gains `NavFootprint` (a block of cells). Placement queries beside them: `NavCanPlace` (every cell of a footprint open) and `NavClearance::CanPlace` (for a class), and `NavNearestFree` (the open cell first in a fixed spiral of rings).
 Affects:    No game: neither live game names navigation.
 To do:      Nothing.
 Fallout:    none. No picture, hash, replay or file format moves.

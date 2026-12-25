@@ -46,6 +46,60 @@ std::vector<uint32_t> NavWallDistances(const NavCostMap& map) {
     return distances;
 }
 
+bool NavCanPlace(const NavCostMap& map, const NavFootprint& footprint) {
+    if (footprint.width == 0 || footprint.height == 0) return false;
+    if (static_cast<uint64_t>(footprint.x) + footprint.width > map.Width() ||
+        static_cast<uint64_t>(footprint.y) + footprint.height > map.Height()) {
+        return false;
+    }
+    for (uint32_t y = footprint.y; y < footprint.y + footprint.height; ++y) {
+        for (uint32_t x = footprint.x; x < footprint.x + footprint.width; ++x) {
+            if (map.Blocked(x, y)) return false;
+        }
+    }
+    return true;
+}
+
+bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing) {
+    if (!map.Contains(from.x, from.y)) return false;
+    const int64_t width = map.Width();
+    const int64_t height = map.Height();
+    const int64_t fromX = from.x;
+    const int64_t fromY = from.y;
+    // No cell is farther than this, so a walk with no limit ends.
+    const int64_t farthest = std::max({ fromX, width - 1 - fromX, fromY, height - 1 - fromY });
+    const int64_t rings = std::min(static_cast<int64_t>(maxRing), farthest);
+
+    const auto take = [&](int64_t dx, int64_t dy) {
+        const int64_t x = fromX + dx;
+        const int64_t y = fromY + dy;
+        if (x < 0 || y < 0 || x >= width || y >= height) return false;
+        if (map.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y))) return false;
+        out = NavCell{ static_cast<uint32_t>(x), static_cast<uint32_t>(y) };
+        return true;
+    };
+    // The one or two cells at (-a, dy) and (a, dy), left first.
+    const auto row = [&](int64_t a, int64_t dy) { return take(-a, dy) || (a != 0 && take(a, dy)); };
+
+    if (take(0, 0)) return true;
+    for (int64_t ring = 1; ring <= rings; ++ring) {
+        // Within a ring, by how far off the middle of a side, then top to bottom: the four rows that hold such cells.
+        for (int64_t off = 0; off <= ring; ++off) {
+            if (row(off, -ring)) return true;
+            if (off != ring) {
+                if (row(ring, -off)) return true;
+                if (off != 0 && row(ring, off)) return true;
+            }
+            if (row(off, ring)) return true;
+        }
+    }
+    return false;
+}
+
+bool NavClearance::CanPlace(const NavCostMap& base, const NavFootprint& footprint, uint32_t radius) {
+    return NavCanPlace(Map(base, radius), footprint);
+}
+
 const NavCostMap& NavClearance::Map(const NavCostMap& base, uint32_t radius) {
     if (radius == 0) return base;
 

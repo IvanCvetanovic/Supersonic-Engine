@@ -38,6 +38,22 @@ constexpr uint64_t NavClearanceNeeded(uint32_t radius) {
                                  (NavCostMap::kDiagonalStep - NavCostMap::kStraightStep);
 }
 
+// ---- Placement queries (a build ghost, a formation slot, a spawn) ----------
+
+// Whether every cell of `footprint` is inside the map and open. False for an empty footprint. Ask it of a class's map (or use
+// NavClearance::CanPlace) to keep a margin of clear cells around what is placed.
+bool NavCanPlace(const NavCostMap& map, const NavFootprint& footprint);
+
+inline constexpr uint32_t kNavAllRings = 0xFFFFFFFFu;
+
+// The open cell of `map` nearest to `from` in a FIXED SPIRAL: rings of growing Chebyshev distance (ring 0 is `from` itself), within a
+// ring the cells nearest the middle of a side first (the smaller of |dx| and |dy|, so the four straight ones lead and the corners
+// come last), then row by row and column by column. At ring 1 that is the engine's neighbour order: straight before diagonal.
+//
+// False (and `out` untouched) when `from` is outside the map or no open cell is within `maxRing` rings. "Free" is open, not reachable:
+// a cell walled off from the rest is free, and a game that needs a reachable one asks a flow field.
+bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing = kNavAllRings);
+
 // The class maps of one base map, each made when it is first asked for and kept until the base's content changes. A value the game
 // owns beside its map. Derived data, a function of the base map and the radius: nothing to hash or save (a FlowFieldCache hashes the
 // content of what it builds on).
@@ -49,6 +65,11 @@ public:
     // `base` as a unit of `radius` cells sees it. Radius 0 IS `base`. The reference stays valid until this is asked again for the
     // same radius after the base changed, or Clear.
     const NavCostMap& Map(const NavCostMap& base, uint32_t radius);
+
+    // NavCanPlace on the class's map: every footprint cell is open for a unit of `radius`, which leaves at least `radius` open
+    // cells between the footprint and a wall in its row or column (the corners are rounded, as above). Ask with 2 r + 1 to keep
+    // units of radius r passing between it and one.
+    bool CanPlace(const NavCostMap& base, const NavFootprint& footprint, uint32_t radius);
 
     void Clear();
 

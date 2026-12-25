@@ -16,8 +16,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -292,6 +294,172 @@ void testAFieldCacheSeesOnlyTheChangesOfItsClass() {
     CHECK_MSG(cache.Request(clearance.Map(map, 2), goals, 2, 2).current, "class 2 does not: nothing it can stand on changed");
 }
 
+// --- placement ----------------------------------------------------------------
+
+// Every cell of the map in the spiral's order around `from`, by the key the header states, so that the walk is held to a sort.
+std::vector<NavCell> bySpiralKey(const NavCostMap& map, const NavCell& from, bool cornersFirst = false) {
+    std::vector<std::pair<std::vector<int64_t>, NavCell>> keyed;
+    for (uint32_t y = 0; y < map.Height(); ++y) {
+        for (uint32_t x = 0; x < map.Width(); ++x) {
+            const int64_t dx = static_cast<int64_t>(x) - from.x;
+            const int64_t dy = static_cast<int64_t>(y) - from.y;
+            const int64_t ax = dx < 0 ? -dx : dx;
+            const int64_t ay = dy < 0 ? -dy : dy;
+            const int64_t ring = std::max(ax, ay);
+            const int64_t side = std::min(ax, ay);
+            keyed.push_back({ { ring, cornersFirst ? -side : side, dy, dx }, NavCell{ x, y } });
+        }
+    }
+    std::sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<NavCell> cells;
+    for (const auto& entry : keyed) cells.push_back(entry.second);
+    return cells;
+}
+
+bool firstOpen(const NavCostMap& map, const std::vector<NavCell>& order, const NavCell& from, uint32_t maxRing, NavCell& out) {
+    for (const NavCell& cell : order) {
+        const int64_t dx = std::abs(static_cast<int64_t>(cell.x) - static_cast<int64_t>(from.x));
+        const int64_t dy = std::abs(static_cast<int64_t>(cell.y) - static_cast<int64_t>(from.y));
+        if (std::max(dx, dy) > static_cast<int64_t>(maxRing) || map.Blocked(cell.x, cell.y)) continue;
+        out = cell;
+        return true;
+    }
+    return false;
+}
+
+void testTheNearestFreeCellIsTheFirstOfTheSpiral() {
+    NavCostMap map = openMap(7, 7);
+    map.Fill(NavCostMap::kBlocked);
+    const NavCell from{ 3, 3 };
+    NavCell found{ 99, 99 };
+    CHECK_MSG(!NavNearestFree(map, from, found) && found.x == 99, "nothing open: false, and the answer is not touched");
+
+    map.SetCost(3, 1, 1);   // ring 2, straight north
+    map.SetCost(4, 4, 1);   // ring 1, a corner
+    CHECK_MSG(NavNearestFree(map, from, found) && found == (NavCell{ 4, 4 }), "the nearer ring first, a corner included");
+    map.SetCost(4, 4, 0);
+    for (const NavCell& straight : { NavCell{ 1, 3 }, NavCell{ 5, 3 }, NavCell{ 3, 5 }, NavCell{ 4, 1 }, NavCell{ 5, 4 } }) {
+        map.SetCost(straight.x, straight.y, 1);
+    }
+    CHECK_MSG(NavNearestFree(map, from, found) && found == (NavCell{ 3, 1 }), "in a ring: north, then west, east, south");
+    map.SetCost(3, 1, 0);
+    CHECK(NavNearestFree(map, from, found) && found == (NavCell{ 1, 3 }));
+    map.SetCost(1, 3, 0);
+    CHECK(NavNearestFree(map, from, found) && found == (NavCell{ 5, 3 }));
+    map.SetCost(5, 3, 0);
+    CHECK(NavNearestFree(map, from, found) && found == (NavCell{ 3, 5 }));
+    map.SetCost(3, 5, 0);
+    CHECK_MSG(NavNearestFree(map, from, found) && found == (NavCell{ 4, 1 }), "then one off the middle, row by row");
+
+    map.SetCost(3, 3, 2);
+    CHECK_MSG(NavNearestFree(map, from, found) && found == from, "the cell itself is ring 0");
+    map.SetCost(3, 3, 0);
+    CHECK_MSG(!NavNearestFree(map, from, found, 0), "no rings but the cell itself");
+    CHECK_MSG(!NavNearestFree(map, from, found, 1), "nothing within one ring");
+    CHECK_MSG(NavNearestFree(map, from, found, 2) && found == (NavCell{ 4, 1 }), "within two");
+    CHECK_MSG(!NavNearestFree(map, NavCell{ 7, 3 }, found) && !NavNearestFree(map, NavCell{ 3, 0xFFFFFFFFu }, found),
+              "a start outside the map is refused");
+    NavCostMap unsized;
+    CHECK_MSG(!NavNearestFree(unsized, NavCell{ 0, 0 }, found), "and an unsized map");
+}
+
+void testTheSpiralIsASortOfEveryCell() {
+    size_t asked = 0;
+    size_t wrong = 0;
+    for (const Seeded& s : { Seeded{ 13, 7, 4, 80 }, Seeded{ 24, 24, 7, 92 }, Seeded{ 24, 24, 8, 99 }, Seeded{ 5, 37, 12, 97 },
+                             Seeded{ 1, 9, 2, 50 }, Seeded{ 9, 1, 3, 50 } }) {
+        const NavCostMap map = seeded(s);
+        for (uint32_t y = 0; y < map.Height(); ++y) {
+            for (uint32_t x = 0; x < map.Width(); ++x) {
+                const NavCell from{ x, y };
+                const std::vector<NavCell> order = bySpiralKey(map, from);
+                for (const uint32_t rings : { kNavAllRings, 3u }) {
+                    NavCell walked{ 99, 99 };
+                    NavCell sorted{ 99, 99 };
+                    const bool a = NavNearestFree(map, from, walked, rings);
+                    const bool b = firstOpen(map, order, from, rings, sorted);
+                    ++asked;
+                    wrong += a != b || !(walked == sorted);
+                }
+            }
+        }
+    }
+    CHECK_MSG(asked > 2000 && wrong == 0, std::to_string(wrong) + " of " + std::to_string(asked) + " differ");
+}
+
+// CONTROL: corners before sides is a different answer somewhere, so the walk's order is what the test reads.
+void testTheSpiralOracleCanTellAnotherOrder() {
+    const NavCostMap map = seeded(Seeded{ 24, 24, 7, 92 });
+    size_t differ = 0;
+    for (uint32_t y = 0; y < map.Height(); ++y) {
+        for (uint32_t x = 0; x < map.Width(); ++x) {
+            NavCell walked{ 0, 0 };
+            NavCell other{ 0, 0 };
+            if (!NavNearestFree(map, NavCell{ x, y }, walked)) continue;
+            firstOpen(map, bySpiralKey(map, NavCell{ x, y }, true), NavCell{ x, y }, kNavAllRings, other);
+            differ += !(walked == other);
+        }
+    }
+    CHECK_MSG(differ > 10, std::to_string(differ));
+}
+
+void testAFootprintFitsOnlyInsideTheMapOnOpenCells() {
+    NavCostMap map = openMap(8, 6);
+    map.SetCost(3, 2, NavCostMap::kBlocked);
+    map.SetCost(6, 4, 5);
+    CHECK_MSG(NavCanPlace(map, NavFootprint{ 0, 0, 3, 2 }), "open ground");
+    CHECK_MSG(NavCanPlace(map, NavFootprint{ 4, 3, 4, 3 }), "to the last column and row, mud and all");
+    CHECK_MSG(!NavCanPlace(map, NavFootprint{ 1, 1, 3, 2 }), "a wall under its far corner");
+    CHECK_MSG(!NavCanPlace(map, NavFootprint{ 3, 2, 1, 1 }), "or its only cell");
+    CHECK_MSG(!NavCanPlace(map, NavFootprint{ 6, 0, 3, 1 }) && !NavCanPlace(map, NavFootprint{ 0, 5, 1, 2 }), "one past an edge");
+    CHECK_MSG(!NavCanPlace(map, NavFootprint{ 0, 0, 0, 1 }) && !NavCanPlace(map, NavFootprint{ 0, 0, 1, 0 }), "an empty one");
+    CHECK_MSG(!NavCanPlace(map, NavFootprint{ 0xFFFFFFFFu, 0, 2, 1 }) && !NavCanPlace(map, NavFootprint{ 0, 0, 0xFFFFFFFFu, 1 }),
+              "a ghost dragged past the left edge (an underflow) and an absurd size do not wrap round");
+    NavCostMap unsized;
+    CHECK(!NavCanPlace(unsized, NavFootprint{ 0, 0, 1, 1 }));
+}
+
+void testPlacingForAClassKeepsItsMargin() {
+    NavCostMap map = openMap(20, 20);
+    map.SetCost(10, 10, NavCostMap::kBlocked);
+    NavClearance clearance;
+    CHECK_MSG(clearance.CanPlace(map, NavFootprint{ 11, 9, 2, 2 }, 0), "beside the wall, for a point");
+    CHECK_MSG(!clearance.CanPlace(map, NavFootprint{ 11, 9, 2, 2 }, 1), "but not with a clear cell round it");
+    CHECK_MSG(clearance.CanPlace(map, NavFootprint{ 12, 9, 2, 2 }, 1), "one column further, it is");
+    CHECK_MSG(!clearance.CanPlace(map, NavFootprint{ 12, 9, 2, 2 }, 2), "and not two");
+
+    // The margin is the definition: every cell farther than the threshold from every wall.
+    size_t asked = 0;
+    size_t wrong = 0;
+    size_t classIgnored = 0;   // the control: asking the base map whatever the class is another answer
+    for (const Seeded& s : { Seeded{ 24, 24, 6, 5 }, Seeded{ 40, 31, 10, 2 } }) {
+        const NavCostMap seededMap = seeded(s);
+        NavClearance cache;
+        for (const uint32_t radius : { 0u, 1u, 3u }) {
+            for (const NavFootprint& shape : { NavFootprint{ 0, 0, 1, 1 }, NavFootprint{ 0, 0, 2, 3 }, NavFootprint{ 0, 0, 3, 2 } }) {
+                for (uint32_t y = 0; y < seededMap.Height(); ++y) {
+                    for (uint32_t x = 0; x < seededMap.Width(); ++x) {
+                        const NavFootprint fp{ x, y, shape.width, shape.height };
+                        bool wanted = x + shape.width <= seededMap.Width() && y + shape.height <= seededMap.Height();
+                        for (uint32_t cy = y; wanted && cy < y + shape.height; ++cy) {
+                            for (uint32_t cx = x; wanted && cx < x + shape.width; ++cx) {
+                                wanted = !seededMap.Blocked(cx, cy) &&
+                                         (radius == 0 || byEveryWall(seededMap, static_cast<int>(cx), static_cast<int>(cy)) >
+                                                             10ull * radius + 4);
+                            }
+                        }
+                        ++asked;
+                        wrong += cache.CanPlace(seededMap, fp, radius) != wanted;
+                        classIgnored += NavCanPlace(seededMap, fp) != wanted;
+                    }
+                }
+            }
+        }
+    }
+    CHECK_MSG(asked > 10000 && wrong == 0, std::to_string(wrong) + " of " + std::to_string(asked) + " differ");
+    CHECK_MSG(classIgnored > 500, std::to_string(classIgnored));
+}
+
 // --- pins -------------------------------------------------------------------
 
 void testThePinnedClassMaps() {
@@ -320,6 +488,11 @@ void runTests() {
     testAHugeRadiusBlocksEverythingAndDoesNotWrap();
     testAClassMapIsRemadeOnlyWhenTheBaseChanges();
     testAFieldCacheSeesOnlyTheChangesOfItsClass();
+    testTheNearestFreeCellIsTheFirstOfTheSpiral();
+    testTheSpiralIsASortOfEveryCell();
+    testTheSpiralOracleCanTellAnotherOrder();
+    testAFootprintFitsOnlyInsideTheMapOnOpenCells();
+    testPlacingForAClassKeepsItsMargin();
     testThePinnedClassMaps();
 }
 
