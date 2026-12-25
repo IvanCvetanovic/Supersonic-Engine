@@ -50,14 +50,8 @@ constexpr Neighbour kNeighbours[8] = {
 } // namespace
 
 bool NavGrid::Resize(uint32_t width, uint32_t height) {
-    if (width == 0 || height == 0) return false;
-    // A 64-bit product: on a 32-bit build a size_t one wraps past the cap
-    // (65,536 x 65,536 is zero there), as the tilemap's did.
-    if (static_cast<uint64_t>(width) * height > kMaxCells) return false;
+    if (!m_map.Resize(width, height)) return false;
 
-    m_width = width;
-    m_height = height;
-    m_costs.assign(CellCount(), kNormal);
     m_distances.assign(CellCount(), kUnreachable);
     m_goals.clear();
     m_fieldBuilt = false;
@@ -65,13 +59,11 @@ bool NavGrid::Resize(uint32_t width, uint32_t height) {
 }
 
 NavGrid::Cost NavGrid::CostAt(uint32_t x, uint32_t y) const {
-    if (!Contains(x, y)) return kBlocked;
-    return m_costs[static_cast<size_t>(y) * m_width + x];
+    return m_map.CostAt(x, y);
 }
 
 bool NavGrid::SetCost(uint32_t x, uint32_t y, Cost cost) {
-    if (!Contains(x, y)) return false;
-    m_costs[static_cast<size_t>(y) * m_width + x] = cost;
+    if (!m_map.SetCost(x, y, cost)) return false;
 
     // THE FIELD IS NOW STALE, and saying so is what stops it being read as
     // current. The alternative - rebuilding here - would rebuild once per
@@ -82,7 +74,7 @@ bool NavGrid::SetCost(uint32_t x, uint32_t y, Cost cost) {
 }
 
 void NavGrid::Fill(Cost cost) {
-    m_costs.assign(CellCount(), cost);
+    m_map.Fill(cost);
     m_fieldBuilt = false;
 }
 
@@ -126,7 +118,7 @@ uint32_t NavGrid::Build(const std::vector<Cell>& goals) {
         // confidently into it.
         if (Blocked(goal.x, goal.y)) continue;
 
-        const size_t index = static_cast<size_t>(goal.y) * m_width + goal.x;
+        const size_t index = static_cast<size_t>(goal.y) * Width() + goal.x;
         if (m_distances[index] == 0) continue;   // named twice
 
         m_distances[index] = 0;
@@ -156,8 +148,8 @@ uint32_t NavGrid::Build(const std::vector<Cell>& goals) {
             // is the standard way a bucket queue stays a queue.
             if (m_distances[index] != distance) continue;
 
-            const uint32_t x = static_cast<uint32_t>(index % m_width);
-            const uint32_t y = static_cast<uint32_t>(index / m_width);
+            const uint32_t x = static_cast<uint32_t>(index % Width());
+            const uint32_t y = static_cast<uint32_t>(index / Width());
 
             for (const Neighbour& neighbour : kNeighbours) {
                 const int64_t nx = static_cast<int64_t>(x) + neighbour.dx;
@@ -201,7 +193,7 @@ uint32_t NavGrid::Build(const std::vector<Cell>& goals) {
                 if (distance > kMaxDistance - stepCost) continue;
                 const uint32_t candidate = distance + stepCost;
 
-                const size_t neighbourIndex = static_cast<size_t>(uy) * m_width + ux;
+                const size_t neighbourIndex = static_cast<size_t>(uy) * Width() + ux;
                 if (candidate >= m_distances[neighbourIndex]) continue;
 
                 if (m_distances[neighbourIndex] == kUnreachable) ++reached;
@@ -216,7 +208,7 @@ uint32_t NavGrid::Build(const std::vector<Cell>& goals) {
 
 uint32_t NavGrid::DistanceAt(uint32_t x, uint32_t y) const {
     if (!Contains(x, y)) return kUnreachable;
-    return m_distances[static_cast<size_t>(y) * m_width + x];
+    return m_distances[static_cast<size_t>(y) * Width() + x];
 }
 
 glm::ivec2 NavGrid::FlowAt(uint32_t x, uint32_t y) const {
@@ -272,9 +264,12 @@ uint64_t NavGrid::Hash() const {
         }
     };
 
-    mix(&m_width, sizeof(m_width));
-    mix(&m_height, sizeof(m_height));
-    if (!m_costs.empty()) mix(m_costs.data(), m_costs.size() * sizeof(Cost));
+    const uint32_t width = Width();
+    const uint32_t height = Height();
+    mix(&width, sizeof(width));
+    mix(&height, sizeof(height));
+    const std::vector<Cost>& costs = m_map.Costs();
+    if (!costs.empty()) mix(costs.data(), costs.size() * sizeof(Cost));
 
     // The goals, in the order they were accepted. Two fields over one grid
     // with the goals named in a different order are the same field, but they
@@ -317,8 +312,8 @@ NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers
     if (Blocked(start.x, start.y) || Blocked(goal.x, goal.y)) return result;
 
     const size_t count = CellCount();
-    const size_t startIndex = static_cast<size_t>(start.y) * m_width + start.x;
-    const size_t goalIndex = static_cast<size_t>(goal.y) * m_width + goal.x;
+    const size_t startIndex = static_cast<size_t>(start.y) * Width() + start.x;
+    const size_t goalIndex = static_cast<size_t>(goal.y) * Width() + goal.x;
 
     // THE SCRATCH FORGETS BY STAMPING. A cell's entries are valid for this search only if its stamp is this
     // search's number, so nothing is cleared between searches and a search over a million cells that touches a
@@ -394,15 +389,15 @@ NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers
             result.found = true;
             result.cost = entry.g;
             for (uint32_t at = entry.index;; at = buffers.m_parent[at]) {
-                result.cells.push_back(Cell{ static_cast<uint32_t>(at % m_width), static_cast<uint32_t>(at / m_width) });
+                result.cells.push_back(Cell{ static_cast<uint32_t>(at % Width()), static_cast<uint32_t>(at / Width()) });
                 if (at == startIndex) break;
             }
             std::reverse(result.cells.begin(), result.cells.end());
             return result;
         }
 
-        const uint32_t x = static_cast<uint32_t>(entry.index % m_width);
-        const uint32_t y = static_cast<uint32_t>(entry.index / m_width);
+        const uint32_t x = static_cast<uint32_t>(entry.index % Width());
+        const uint32_t y = static_cast<uint32_t>(entry.index / Width());
         const Cost leaving = CostAt(x, y);
 
         for (const Neighbour& neighbour : kNeighbours) {
@@ -427,7 +422,7 @@ NavGrid::Path NavGrid::FindPath(const Cell& start, const Cell& goal, PathBuffers
             if (entry.g > kMaxDistance - stepCost) continue;
             const uint32_t candidate = entry.g + stepCost;
 
-            const size_t neighbourIndex = static_cast<size_t>(uy) * m_width + ux;
+            const size_t neighbourIndex = static_cast<size_t>(uy) * Width() + ux;
             if (buffers.m_stamp[neighbourIndex] == search && candidate >= buffers.m_g[neighbourIndex]) continue;
 
             buffers.m_stamp[neighbourIndex] = search;

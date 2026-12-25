@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### One cost map, many flow fields: `NavCostMap` (HS3)    the commit that carries this entry, 25 December 2026
+Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
+Changed:    New `core/NavCostMap.hpp`: the costs of a navigation grid without a field over them (`NavCell`, `SetCost`, `Fill`, a change counter and a content digest). `NavGrid` stores its costs in one and hands it out as `CostMap()`; `NavGrid::Cell` is now an alias of `NavCell`, and every value, hash and answer of `NavGrid` is what it was.
+Affects:    No game: neither live game names navigation.
+To do:      Nothing.
+Fallout:    none. No picture, hash, replay or file format moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_flowfield` (which holds `NavGrid`'s distances, flow steps and hashes to values read from the code before), `test_nav`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### A uniform grid for units, projectiles and pickups: `SpatialGrid` and `SpatialIndex` (HS1)    the commit that carries this entry, 25 December 2026
 Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
 Changed:    New `core/SpatialGrid.hpp`: a uniform grid of {stable id, position, radius, mask} on the XZ or XY plane, filled from the whole list of entries each time, with `OverlapSphere`, `OverlapBox`, `NearestN`, `RaycastAll` and `CellWalk`. New `core/SpatialIndex.hpp` fills it from any range of entities in a registry and answers in S3's `QueryFilter` and `RayHit` vocabulary. Every answer is ordered by stable id (`EntityIds`), never by the order entities were created or visited in. Nothing in the engine calls either, and neither is in the state hash.

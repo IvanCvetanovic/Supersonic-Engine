@@ -5,6 +5,8 @@
 
 #include <glm/glm.hpp>
 
+#include "core/NavCostMap.hpp"
+
 namespace Supersonic {
 
 // A grid of integer movement costs, and the flow field that solves it.
@@ -32,6 +34,8 @@ namespace Supersonic {
 // The reason is the one the sprite and tilemap systems already gave: the
 // arithmetic is where this goes wrong, it goes wrong quietly, and it is only
 // checkable if it can be reached without a device or a scene.
+// ONE QUESTION AT A TIME. This is a cost map (core/NavCostMap.hpp) with one field and one search over it. A game that asks
+// several questions of one map keeps a FlowFieldCache (core/FlowFieldCache.hpp) and hands it CostMap().
 class NavGrid {
 public:
     // What a cell costs to LEAVE, as a multiplier on the step: a walker pays
@@ -46,46 +50,41 @@ public:
     // more one way than back when its two ends differ. (This comment used to
     // say ENTER. The numbers never did: only the wording was wrong, and the
     // search below it, FindPath and the pinned fields all follow the numbers.)
-    using Cost = uint16_t;
+    using Cost = NavCostMap::Cost;
 
     // ZERO IS A WALL, and it is a sentinel rather than a very high price. A
     // cost of zero would otherwise mean "free", which is the opposite of what
     // anybody typing it into a tile means - and "very expensive" is a thing a
     // path can still be forced through, while a wall must not be.
-    static constexpr Cost kBlocked = 0;
-    static constexpr Cost kNormal = 1;
+    static constexpr Cost kBlocked = NavCostMap::kBlocked;
+    static constexpr Cost kNormal = NavCostMap::kNormal;
 
     // What a step over one cell edge costs before the cost of the cell being
     // LEFT multiplies it. Ten and fourteen, because 14/10 is 1.4 and the true
     // ratio is 1.41421 - the classic integer approximation, wrong by three
     // parts in a thousand, and exact in a way that sqrt(2.0f) is not.
-    static constexpr uint32_t kStraightStep = 10;
-    static constexpr uint32_t kDiagonalStep = 14;
+    static constexpr uint32_t kStraightStep = NavCostMap::kStraightStep;
+    static constexpr uint32_t kDiagonalStep = NavCostMap::kDiagonalStep;
 
     // No path from here. Distinct from a very large distance so a caller can
     // tell "the goal is far" from "the goal cannot be reached at all", which
     // are different things to a unit deciding whether to walk or to give up.
-    static constexpr uint32_t kUnreachable = 0xFFFFFFFFu;
+    static constexpr uint32_t kUnreachable = NavCostMap::kUnreachable;
 
     // The largest number that is a distance rather than the sentinel. The
     // search refuses a step that would carry a total past it, which is what
     // keeps an unsigned sum from wrapping into a small number the field would
     // then believe.
-    static constexpr uint32_t kMaxDistance = kUnreachable - 1;
+    static constexpr uint32_t kMaxDistance = NavCostMap::kMaxDistance;
 
-    struct Cell {
-        uint32_t x{0};
-        uint32_t y{0};
-
-        bool operator==(const Cell& other) const { return x == other.x && y == other.y; }
-    };
+    using Cell = NavCell;
 
     // Cells past this are refused. A cell is a uint16 cost and a uint32
     // distance, six bytes, so a grid at the cap is SIX megabytes and a
     // Dijkstra over it is a million pushes - already past what a frame can
     // absorb, and well past what any game here has asked for. A bigger world
     // is several grids, or a coarser cell.
-    static constexpr size_t kMaxCells = 1u << 20;
+    static constexpr size_t kMaxCells = NavCostMap::kMaxCells;
 
     // One path through the grid, as FindPath answers it.
     //
@@ -135,10 +134,10 @@ public:
     // past the cap or with a zero side, leaving the grid as it was.
     bool Resize(uint32_t width, uint32_t height);
 
-    uint32_t Width() const { return m_width; }
-    uint32_t Height() const { return m_height; }
-    size_t CellCount() const { return static_cast<size_t>(m_width) * m_height; }
-    bool Contains(uint32_t x, uint32_t y) const { return x < m_width && y < m_height; }
+    uint32_t Width() const { return m_map.Width(); }
+    uint32_t Height() const { return m_map.Height(); }
+    size_t CellCount() const { return m_map.CellCount(); }
+    bool Contains(uint32_t x, uint32_t y) const { return m_map.Contains(x, y); }
 
     // Blocked for anything outside the grid, so a caller walking neighbours
     // needs no bounds check of its own - and so an agent at the edge of the
@@ -192,6 +191,9 @@ public:
     // to a cost clears it, so a field can never be read as current after the
     // wall it routes around has moved.
     bool FieldIsCurrent() const { return m_fieldBuilt; }
+
+    // The costs alone, for a FlowFieldCache (core/FlowFieldCache.hpp) to search over: what SetCost, Fill and StampColliders write.
+    const NavCostMap& CostMap() const { return m_map; }
 
     // A number standing for the whole grid - size, costs, the goals the field
     // was built from, and whether that field is still current.
@@ -314,9 +316,7 @@ public:
     std::vector<Cell> Smooth(const std::vector<Cell>& cells) const;
 
 private:
-    uint32_t m_width{0};
-    uint32_t m_height{0};
-    std::vector<Cost> m_costs;
+    NavCostMap m_map;
     std::vector<uint32_t> m_distances;
     std::vector<Cell> m_goals;
     bool m_fieldBuilt{false};
