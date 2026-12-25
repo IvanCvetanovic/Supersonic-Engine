@@ -83,6 +83,7 @@ Built on `cloud/bk-shooter` from `3953c0e`, 25 December 2026, GCC 13.3, Linux x6
 | `541b0f0` | the inspector's Projectile section and Add Component entry |
 | `20bfc5d` | a projectile's owner follows a renumbered load |
 | `d92e169`, `1ca826c` | the smoke scene `tests/smoke/projectiles.scene`, held by a case and replayed; a light in it |
+| `66cde07` | the asset-reference lint scans the new header |
 | the closing commit | this section, the queue rows, the tracker row |
 
 ### What stands, in the terms of the design above
@@ -104,7 +105,7 @@ Each test was run against the tree without its code or against a mutant, and fai
 ### Checks run at the tip
 
 - Every target (267 build steps, the benchmarks on) with `-DSUPERSONIC_WERROR=ON`, no warning.
-- `ctest` under `xvfb-run -a` (lavapipe): 110 entries. The first run failed `test_assetwatcher`, whose list of headers that define a component lacked the new one; with it listed (the closing commit's parent), 106 pass and four end Skipped by their own lines (`test_json`, `test_inputmap` and `test_savegame` for no comma-decimal locale, `test_hotreload` as root).
+- `ctest` under `xvfb-run -a` (lavapipe): 110 entries. The first run failed `test_assetwatcher`, whose list of headers that define a component lacked the new one; with it listed (`66cde07`), 106 pass and four end Skipped by their own lines (`test_json`, `test_inputmap` and `test_savegame` for no comma-decimal locale, `test_hotreload` as root).
 - `test_projectiles`: 183 checks, 0 failures.
 - `tools/verify-replay.sh --headless` on the smoke scene (600 frames; the last and the tick-60 corrupted checkpoints caught) and on the eight pinned scenes of `tools/check.sh` against their pins: all reproduced, no pin moved.
 - `tools/verify-sim-corpus.sh modes` under Xvfb: the windowed and headless traces equal, every recording reproduced across the two, the anchors refused. It compares this tree's two hosts, not the old base.
