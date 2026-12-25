@@ -6680,7 +6680,23 @@ The determinism rule is the grid's: integers once past the heightfield read, no 
 
 **Arriving, and giving up.** Within its arrive radius a unit has arrived, and stays so until it is ordered again. A unit sent to a point that other units have already arrived at arrives within `arriveRadius + 1.2 * radius * sqrt(k)` of it (k of them) if nothing stands between, which settles a crowd in a disc instead of a fight for one point. Over a window of `stuckSeconds` a unit that has neither moved nor shortened its way by `min(0.25 * maxSpeed * stuckSeconds, max(radius, 0.1))` asks for another route (a path unit of size class 0, twice at most) or gives up (`Stuck`).
 
-**Not in it.** Avoiding each other (that is a separate step over `SpatialGrid`, with `Steering::Separate`), flyers, naval units and ground height on the XY plane. `test_navagent` pins the traces of three runs as GCC 13.3 makes them.
+**Not in it.** Avoiding each other unless the world has a crowd (12e; `Steering::Separate` is the simpler alternative a game may use instead), flyers, naval units and ground height on the XY plane. `test_navagent` pins the traces of three runs as GCC 13.3 makes them.
+
+### 12e. Units that keep out of each other's way: the crowd (HS6)
+
+`core/CrowdAvoidance.hpp` is reciprocal avoidance written from the ORCA paper (van den Berg et al.), with no third-party code. **A crowd is opted into**: `NavAgentWorld::crowd` points at a `CrowdStore` the game owns, and `NavAgentSystem::Update` then works out every unit's wanted velocity, hands them all to the store, solves once and applies the turn and acceleration limits to what comes back. With a null crowd the movement is HS5's, bit for bit.
+
+**What the solve does.** For each unit and each of its `maxNeighbours` (10) nearest, within `neighbourDistance` (5 m between edges), a half-plane of velocities it must stay in (`Orca::PairLine`): the pair each take half of the change that keeps them apart for `timeHorizon` (1.5 s), or resolve an overlap in one tick. A unit that cannot move (top speed 0) or is not solved takes none of it and the other takes all. Blocked cells of the unit's size-class map give hard half-planes (`Orca::WallLines`: its middle does not enter one within `wallHorizon`, 0.5 s; the unit's radius is not in it, the class map keeps a big unit off a wall). `Orca::Solve` takes the velocity nearest the wanted one inside all of them and the top speed; when none is, the one that enters the forbidden sides least, the walls still holding. Because two units that face each other exactly would only brake, a unit somebody is in the way of has its wanted velocity turned by `sideBias` (0.01) to the same side as everyone's.
+
+**Idle units.** A unit with no velocity and no wanted velocity, whose neighbours have none either and none of which overlaps it, is not solved. A unit that wanted nothing and is given a velocity (because somebody is going to hit it) makes way without turning its heading or yaw. An avoider with room goes round a standing unit and does not move it; one with no room pushes it.
+
+**Determinism.** The store is filled from the components each tick and holds nothing afterwards, so nothing new is in the hash, a scene or a checkpoint. `Solve` reads a snapshot and writes a second array; it runs in two passes (neighbours and skip flags, then lines and solve) as `JobSystem::Dispatch`es with a fixed group of 64, so the pool's size does not change one bit (`test_crowd` holds a 500-unit, 600-tick `StateHash` at no pool, one worker and three). Neighbours are ordered by (squared distance, stable id); the directions of two units on one spot come from their ids; only `+ - * / sqrt` and `DetMath` are used, with floating-point contraction off.
+
+**Stuck.** HS5's rule is unchanged: a unit held in a queue for `stuckSeconds` with no progress gives up as before. A game with queues sets it longer, or 0.
+
+**Cost.** `tools/bench/crowd_bench.cpp` prints microseconds a unit for the store and for the whole system at 2,000 and 5,000 units; on the shared 4-core build box of this card about 1.2 and 1.7 (not a gate, and measured on a loaded machine).
+
+**Not in it.** Formations, avoidance of anything that is not a unit or a blocked cell, priorities between units, a per-unit opt-out, a script ABI block.
 
 ## Logging and assertions
 

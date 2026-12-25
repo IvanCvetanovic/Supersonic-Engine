@@ -64,3 +64,42 @@ Units moved by HS5 walk through each other. This card adds reciprocal local avoi
 ## Not built
 
 Formations (HS7), the order layer (HS10), avoidance of obstacles that are not nav cells, priorities between units, a per-unit opt-out, a GPU or SIMD path, a script ABI block.
+
+## As built
+
+Built on `cloud/bk-crowds` from `ae6bbcd` (on top of HS5), 25 December 2026, GCC 13.3, Linux x64, Release with `-DSUPERSONIC_WERROR=ON`.
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `b11ebbb` | This card. |
+| `31afa87` | `Orca::PairLine` and `Orca::Solve`, and `test_crowd` (new suite). |
+| `7e09597` | `Orca::WallLines`. |
+| `7a0bef7` | `CrowdStore`: neighbours, the skip rule, the parallel solve, the soak. |
+| `5c50dd3` | `NavAgentSystem` with `NavAgentWorld::crowd`. |
+| `51c8beb` | The pinned 500-unit run at three pool sizes, and a replay across them. |
+| `f0eefc1` | `crowd_bench`. |
+| closing | ARCHITECTURE 12e, the local testing queue, the tracker, `test_crowd` in the ThreadSanitizer list, this section. |
+
+### What stands
+
+`Orca::PairLine`, `Orca::Solve`, `Orca::WallLines`, `CrowdStore` with `CrowdSettings`, and `NavAgentWorld::crowd`. A game keeps the store and points at it; nothing in the engine does, so no tick step, component, codec, hash term or script ABI block is new, and no recording of an existing game moves.
+
+### Where it differs from the design
+
+- The bias that lets two facing units pass turns the wanted velocity the same way for everyone (`(y, -x)`); it is not necessarily "to the unit's right" on an XZ ground.
+- A wall half-plane leaves a skin of a hundredth of a cell. The soak found it: without it a unit reaching an edge was rounded just inside the cell, given no lines, and wandered in (52 of 1.6 million unit-ticks).
+- A unit that stands still and has nothing to do is not pushed by one that has room to go round it (the paper's reciprocity: the mover takes the avoidance early). It is pushed when the mover cannot stop or pass.
+- The pinned run shows HS5's stuck rule in a jam: at the end of its 600 ticks, 190 of the 333 units with the default patience (1.5 s) had given up (167 units are exempt so that the jam keeps moving). See the owner decision.
+- The store rebuilds its own `SpatialGrid` each solve from the positions; it shares none with the game.
+
+### Seen to fail first, and controls
+
+Each group of tests was run before its code and failed: the pair line and solve (18 of 36 checks), the walls (the property: 6,576 of 12,076 moves entered a wall), the store (11 failures against the stubs), the movement system (6 behaviour checks before the integration). The oracles have controls: a quarter share collides, a reference one line short disagrees, without the wall lines a unit walks into walls, a neighbour brute force one short is told apart, a changed input moves the soak and the pool comparison, no crowd overlaps, no side bias deadlocks, a faster unit moves the pin and diverges the replay.
+
+Thirteen planted defects, each caught by `test_crowd` (two of them by aborting on an empty list): the share of a unit that gives no way, the skip rule, the skip ignoring overlap, one neighbour fewer, no side bias, the leg side, the cut-off condition, the overlap resolved over the horizon, the fallback dropping the wall lines, the wall skip without the neighbour check, a pushed idle unit turning, the crowd without walls, a flipped row direction on XY.
+
+### Cost
+
+`crowd_bench`, 90 ticks, on the shared 4-core build box with a load average near 8 (so no more than an order of magnitude): the store about 1.2 microseconds a unit at 2,000 and 5,000 units, `NavAgentSystem::Update` with a crowd about 1.7. The design target was 2. The pooled column was no faster there, every core being busy.
