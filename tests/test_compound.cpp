@@ -3,6 +3,12 @@
 
 #include "TestHarness.hpp"
 #include "core/ColliderGeometry.hpp"
+#include "core/NavSystem.hpp"
+#include "core/Raycast.hpp"
+#include "core/TransformSystem.hpp"
+#include "editor/ColliderEdit.hpp"
+#include "editor/InspectorPanel.hpp"
+#include "editor/PlacementCommands.hpp"
 #include "core/CompoundCollider.hpp"
 #include "core/Components.hpp"
 #include "core/ContactTracker.hpp"
@@ -12,6 +18,8 @@
 #include "core/SceneSerializer.hpp"
 
 #include <glm/gtc/constants.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include <cmath>
 #include <cstdint>
@@ -523,14 +531,6 @@ static void testTheSolidPartBeatsTheTriggerPart() {
     CHECK(left != nullptr && left->size() == 1 && left->front().phase == ContactTracker::Phase::Exit && !left->front().isTrigger);
 }
 
-static ColliderPart ball(const glm::vec3& centre, float radius = 0.5f) {
-    ColliderPart part;
-    part.shape = ColliderPart::Shape::Sphere;
-    part.center = centre;
-    part.radius = radius;
-    return part;
-}
-
 // Two balls, part 0 on the left and part 1 on the right, on a body that does not move.
 static entt::entity dumbbell(entt::registry& registry, const ColliderPart& left, const ColliderPart& right) {
     const entt::entity e = registry.create();
@@ -542,8 +542,8 @@ static entt::entity dumbbell(entt::registry& registry, const ColliderPart& left,
 // Every query sees the parts, names the one it met and answers once for the entity.
 static void testQueriesSeeTheParts() {
     entt::registry registry;
-    ColliderPart left = ball(glm::vec3(-2.0f, 0.0f, 0.0f));
-    ColliderPart right = ball(glm::vec3(2.0f, 0.0f, 0.0f));
+    ColliderPart left = spherePart(glm::vec3(-2.0f, 0.0f, 0.0f));
+    ColliderPart right = spherePart(glm::vec3(2.0f, 0.0f, 0.0f));
     right.surface = 9;
     const entt::entity e = dumbbell(registry, left, right);
     const QueryFilter any;
@@ -555,6 +555,9 @@ static void testQueriesSeeTheParts() {
     const PhysicsSystem::RayHit fromRight = PhysicsSystem::Raycast(registry, glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), 100.0f, any);
     CHECK_EQ(fromRight.part, 1u);
     CHECK_EQ(static_cast<int>(fromRight.surface), 9);
+    // Between the parts there is nothing: the entity is not the box round them.
+    CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f, any).hit);
+    CHECK(PhysicsSystem::Raycast(registry, glm::vec3(2.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f, any).hit);
 
     std::vector<PhysicsSystem::RayHit> rays;
     PhysicsSystem::RaycastAll(registry, glm::vec3(-10.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, any, rays);
@@ -583,7 +586,7 @@ static void testQueriesSeeTheParts() {
 
     // Two parts that overlap one another: a point in both is one answer.
     entt::registry two;
-    dumbbell(two, ball(glm::vec3(-0.2f, 0.0f, 0.0f)), ball(glm::vec3(0.2f, 0.0f, 0.0f)));
+    dumbbell(two, spherePart(glm::vec3(-0.2f, 0.0f, 0.0f)), spherePart(glm::vec3(0.2f, 0.0f, 0.0f)));
     std::vector<entt::entity> at;
     PhysicsSystem::OverlapPoint(two, glm::vec3(0.0f), at, any);
     CHECK_EQ(at.size(), size_t{1});
@@ -598,8 +601,8 @@ static void testQueriesSeeTheParts() {
 // The filters are the part's: its layer and its trigger flag.
 static void testTheFiltersApplyPerPart() {
     entt::registry registry;
-    ColliderPart left = ball(glm::vec3(-2.0f, 0.0f, 0.0f));
-    ColliderPart right = ball(glm::vec3(2.0f, 0.0f, 0.0f));
+    ColliderPart left = spherePart(glm::vec3(-2.0f, 0.0f, 0.0f));
+    ColliderPart right = spherePart(glm::vec3(2.0f, 0.0f, 0.0f));
     right.layer = 4u;
     dumbbell(registry, left, right);
     QueryFilter other;
@@ -619,11 +622,11 @@ static void testTheFiltersApplyPerPart() {
 
 static void testAMoverIsItsFirstSolidPart() {
     entt::registry registry;
-    ColliderPart zone = ball(glm::vec3(0.0f));
+    ColliderPart zone = spherePart(glm::vec3(0.0f));
     zone.isTrigger = true;
     zone.layer = 2u;
     zone.collidesWith = 8u;
-    ColliderPart solid = ball(glm::vec3(0.0f));
+    ColliderPart solid = spherePart(glm::vec3(0.0f));
     solid.layer = 4u;
     solid.collidesWith = 16u;
     const entt::entity e = dumbbell(registry, zone, solid);
@@ -636,7 +639,7 @@ static void testAMoverIsItsFirstSolidPart() {
 static void testARadialImpulsePushesACompoundOnce() {
     entt::registry registry;
     settings(registry, glm::vec3(0.0f));
-    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), compoundOf({ball(glm::vec3(-1.0f, 0.0f, 0.0f)), ball(glm::vec3(1.0f, 0.0f, 0.0f))}), 2.0f);
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), compoundOf({spherePart(glm::vec3(-1.0f, 0.0f, 0.0f)), spherePart(glm::vec3(1.0f, 0.0f, 0.0f))}), 2.0f);
     CHECK_EQ(PhysicsSystem::AddRadialImpulse(registry, glm::vec3(0.0f, -3.0f, 0.0f), 10.0f, 4.0f, 0.0f, CollisionLayer::kAll), 1);
     CHECK_NEAR(bodyOf(registry, e).velocity.y, 2.0f);
 }
@@ -646,7 +649,7 @@ static void testAShotPiercesACompoundOnce() {
     for (const bool compound : {true, false}) {
         entt::registry registry;
         if (compound) {
-            dumbbell(registry, ball(glm::vec3(2.0f, 0.0f, 0.0f)), ball(glm::vec3(4.0f, 0.0f, 0.0f)));
+            dumbbell(registry, spherePart(glm::vec3(2.0f, 0.0f, 0.0f)), spherePart(glm::vec3(4.0f, 0.0f, 0.0f)));
         } else {
             for (const float x : {2.0f, 4.0f}) {
                 const entt::entity e = registry.create();
@@ -666,6 +669,165 @@ static void testAShotPiercesACompoundOnce() {
             met += static_cast<int>(ProjectileSystem::Hits(registry).size());
         }
         CHECK_EQ(met, compound ? 1 : 2);
+    }
+}
+
+// Two boxes side by side with a gap between them, on an entity with nothing to draw.
+static entt::entity pair(entt::registry& registry, const ColliderPart& left, const ColliderPart& right) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e).position = glm::vec3(5.0f, 0.0f, 5.0f);
+    registry.emplace<CompoundColliderComponent>(e, compoundOf({left, right}));
+    TransformSystem::UpdateWorldTransforms(registry);
+    return e;
+}
+
+// The editor's click picks a volume by its parts, not by the box round them.
+static void testThePickerFindsACompoundVolume() {
+    entt::registry registry;
+    const entt::entity e = pair(registry, boxPart(glm::vec3(-2.0f, 0.0f, 0.0f), glm::vec3(1.0f)), spherePart(glm::vec3(2.0f, 0.0f, 0.0f)));
+    const auto down = [](float x) { return Ray{glm::vec3(x, 10.0f, 5.0f), glm::vec3(0.0f, -1.0f, 0.0f)}; };
+    PickOptions shown;
+    shown.includeColliderOnly = true;
+    CHECK(Raycast::PickEntity(registry, down(3.0f), shown) == e);
+    CHECK(Raycast::PickEntity(registry, down(7.0f), shown) == e);
+    CHECK(Raycast::PickEntity(registry, down(5.0f), shown) == entt::null);
+    CHECK(Raycast::PickEntity(registry, down(3.0f)) == entt::null);
+
+    // A drawn one is picked by the box round its parts, in place of its mesh's bounds.
+    auto& renderable = registry.emplace<RenderableComponent>(e);
+    renderable.localBoundsMin = glm::vec3(-0.1f);
+    renderable.localBoundsMax = glm::vec3(0.1f);
+    CHECK(Raycast::PickEntity(registry, down(3.0f)) == e);
+}
+
+static void testPlacementBoundsAreTheUnionOfTheParts() {
+    entt::registry registry;
+    ColliderPart plank = boxPart(glm::vec3(3.0f, 1.0f, 0.0f), glm::vec3(2.0f, 0.5f, 0.5f));
+    plank.rotation = glm::vec3(0.0f, 0.0f, glm::half_pi<float>());
+    const entt::entity e = pair(registry, spherePart(glm::vec3(-2.0f, 0.0f, 0.0f)), plank);
+    glm::vec3 lo(0.0f);
+    glm::vec3 hi(0.0f);
+    CHECK(Placement::LocalBounds(registry, e, lo, hi));
+    CHECK_MSG(near3(lo, glm::vec3(-2.5f, -0.5f, -0.5f)), std::to_string(lo.x) + " " + std::to_string(lo.y));
+    CHECK_MSG(near3(hi, glm::vec3(3.25f, 2.0f, 0.5f)), std::to_string(hi.x) + " " + std::to_string(hi.y));
+}
+
+static void testTheNavigationGridStampsTheParts() {
+    const auto stamped = [](const ColliderPart& left, const ColliderPart& right, const NavStampOptions& options, bool alsoABox) {
+        entt::registry registry;
+        const entt::entity e = pair(registry, left, right);
+        if (alsoABox) registry.emplace<BoxColliderComponent>(e).size = glm::vec3(0.2f);
+        NavBounds bounds;
+        bounds.cellSize = 1.0f;
+        NavGrid grid;
+        grid.Resize(10, 10);
+        NavSystem::StampColliders(registry, bounds, grid, options);
+        return grid;
+    };
+    const ColliderPart left = boxPart(glm::vec3(-3.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+    ColliderPart right = boxPart(glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+    // The entity stands at (5, 5): the parts cover x in [1.5, 2.5] and [7.5, 8.5], so cells 1 or 2 and 7 or 8.
+    NavGrid grid = stamped(left, right, {}, false);
+    CHECK(grid.Blocked(1, 4) && grid.Blocked(8, 4));
+    CHECK(!grid.Blocked(4, 4) && !grid.Blocked(5, 5));
+
+    right.isTrigger = true;
+    grid = stamped(left, right, {}, false);
+    CHECK(grid.Blocked(1, 4) && !grid.Blocked(8, 4));
+
+    right.isTrigger = false;
+    right.layer = 4u;
+    NavStampOptions onlyDefault;
+    onlyDefault.layerMask = CollisionLayer::kDefault;
+    grid = stamped(left, right, onlyDefault, false);
+    CHECK(grid.Blocked(1, 4) && !grid.Blocked(8, 4));
+
+    ColliderPart pillar;
+    pillar.shape = ColliderPart::Shape::Capsule;
+    pillar.center = glm::vec3(3.0f, 0.0f, 0.0f);
+    pillar.radius = 0.5f;
+    grid = stamped(left, pillar, {}, false);
+    CHECK(!grid.Blocked(8, 4));
+    NavStampOptions capsules;
+    capsules.capsules = true;
+    grid = stamped(left, pillar, capsules, false);
+    CHECK(grid.Blocked(8, 4));
+
+    // A compound the solver does not use (a box wins) is not stamped either.
+    grid = stamped(left, boxPart(glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(1.0f)), {}, true);
+    CHECK(!grid.Blocked(1, 4) && !grid.Blocked(8, 4));
+}
+
+static void testTheColliderToolKnowsTheCompound() {
+    entt::registry registry;
+    const entt::entity e = pair(registry, spherePart(glm::vec3(-2.0f, 0.0f, 0.0f)), spherePart(glm::vec3(2.0f, 0.0f, 0.0f)));
+    CHECK(ColliderEdit::Effective(registry, e) == ColliderGeometry::Kind::Compound);
+    CHECK(!ColliderEdit::Editable(ColliderGeometry::Kind::Compound));
+    CHECK(ColliderEdit::Shadowed(registry, e).empty());
+    registry.emplace<BoxColliderComponent>(e);
+    const std::vector<ColliderGeometry::Kind> shadowed = ColliderEdit::Shadowed(registry, e);
+    CHECK(shadowed.size() == 1 && shadowed.front() == ColliderGeometry::Kind::Compound);
+}
+
+// The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand, as test_projectiles does.
+struct InspectorFrames {
+    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    bool pointAt(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            ImGui::GetIO().AddMousePosEvent(30.0f, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    void click() {
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+static void testTheInspectorListsTheParts() {
+    for (const bool has : {true, false}) {
+        entt::registry registry;
+        const entt::entity e = registry.create();
+        registry.emplace<TransformComponent>(e);
+        if (has) registry.emplace<CompoundColliderComponent>(e, compoundOf({spherePart(glm::vec3(0.0f))}));
+        InspectorFrames inspector(registry, e);
+        for (int i = 0; i < 3; ++i) inspector.frame();
+        const bool found = inspector.pointAt("Add Part##compound");
+        CHECK_MSG(found == has, has ? "the section draws" : "no section without the component");
+        if (!found || !has) continue;
+        inspector.click();
+        const auto& parts = registry.get<CompoundColliderComponent>(e).parts;
+        CHECK_EQ(parts.size(), size_t{2});
+        // The new one is a copy of the last, moved one unit along X so that it is seen.
+        CHECK(parts.size() == 2 && parts[1].shape == ColliderPart::Shape::Sphere && near3(parts[1].center, glm::vec3(1.0f, 0.0f, 0.0f)));
     }
 }
 
@@ -771,6 +933,11 @@ static void runTests() {
     testAMoverIsItsFirstSolidPart();
     testARadialImpulsePushesACompoundOnce();
     testAShotPiercesACompoundOnce();
+    testThePickerFindsACompoundVolume();
+    testPlacementBoundsAreTheUnionOfTheParts();
+    testTheNavigationGridStampsTheParts();
+    testTheColliderToolKnowsTheCompound();
+    testTheInspectorListsTheParts();
     testAFrozenCompoundDoesNotTurn();
     testTheGroundPlaneUnderTheLowestPart();
     testImpulsesUseTheCentreOfMass();
@@ -779,4 +946,4 @@ static void runTests() {
     testTwoRunsAreTheSame();
 }
 
-TEST_MAIN("test_compound", 30)
+TEST_MAIN("test_compound", 150)

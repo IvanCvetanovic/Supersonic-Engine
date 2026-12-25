@@ -53,6 +53,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/ConvexHullCache.hpp"
+#include "core/CompoundCollider.hpp"
 #include "core/MeshColliderCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
@@ -1645,6 +1646,58 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // 4c-iv. CompoundColliderComponent (HP12): several shapes on one body.
+    if (registry.all_of<CompoundColliderComponent>(entity)) {
+        if (removableHeader<CompoundColliderComponent>("Compound Collider", registry, entity)) {
+            auto& compound = registry.get<CompoundColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Compound);
+            if (registry.all_of<TilemapColliderComponent>(entity)) {
+                ImGui::TextColored(Brand::Warn, "Not used: a Tilemap Collider on this entity wins.");
+            }
+            int remove = -1;
+            for (std::size_t i = 0; i < CompoundCollider::Count(compound); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ColliderPart& part = compound.parts[i];
+                const char* shapes[] = {"Box", "Sphere", "Capsule"};
+                if (ImGui::TreeNode("Part##compound", "Part %zu: %s", i, shapes[static_cast<uint32_t>(part.shape) % 3u])) {
+                    int shape = static_cast<int>(part.shape);
+                    if (ImGui::Combo("Shape", &shape, shapes, 3)) part.shape = static_cast<ColliderPart::Shape>(shape);
+                    Theme::DrawVec3Control("Center##part", part.center, 0.0f);
+                    // Written back only when edited, for the reason the Transform's rotation is.
+                    glm::vec3 degrees = glm::degrees(part.rotation);
+                    if (ImGui::DragFloat3("Rotation", &degrees.x, 1.0f)) part.rotation = glm::radians(degrees);
+                    if (part.shape == ColliderPart::Shape::Box) {
+                        Theme::DrawVec3Control("Size##part", part.size, 1.0f);
+                    } else {
+                        ImGui::DragFloat("Radius", &part.radius, 0.01f, 0.01f, 100.0f);
+                        if (part.shape == ColliderPart::Shape::Capsule) ImGui::DragFloat("Height", &part.height, 0.01f, 0.01f, 100.0f);
+                    }
+                    ImGui::Checkbox("Is Trigger", &part.isTrigger);
+                    drawCollisionLayers(registry, part.layer, part.collidesWith);
+                    PhysicsMaterialComponent chosen;
+                    chosen.surface = part.surface;
+                    if (SurfaceInspector::DrawChoice(registry, chosen)) part.surface = chosen.surface;
+                    if (ImGui::SmallButton("Remove part")) remove = static_cast<int>(i);
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+            if (remove >= 0) compound.parts.erase(compound.parts.begin() + remove);
+            ImGui::BeginDisabled(compound.parts.size() >= CompoundCollider::kMaxParts);
+            if (ImGui::Button("Add Part##compound")) {
+                // A copy of the last part, one unit along X so that it is seen.
+                ColliderPart added = compound.parts.empty() ? ColliderPart{} : compound.parts.back();
+                if (!compound.parts.empty()) added.center.x += 1.0f;
+                compound.parts.push_back(added);
+            }
+            ImGui::EndDisabled();
+            if (compound.parts.size() > CompoundCollider::kMaxParts) ImGui::TextDisabled("%zu parts; only the first %zu are used.", compound.parts.size(), CompoundCollider::kMaxParts);
+            ImGui::TextDisabled("One body: its mass is split by the parts' volumes, and the parts never collide with each other.");
+        }
+    }
+
+    ImGui::Spacing();
+
     // 4c-iii. MeshColliderComponent (HP11): the triangles of a mesh, as level geometry.
     if (registry.all_of<MeshColliderComponent>(entity)) {
         if (removableHeader<MeshColliderComponent>("Mesh Collider", registry, entity)) {
@@ -2484,7 +2537,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             auto& oneWay = registry.get<OneWayPlatformComponent>(entity);
             Theme::DrawVec3Control("Normal##oneway", oneWay.normal, 0.0f);
             ImGui::TextDisabled("The side a mover may stand on, in this entity's own frame (up is +Y). From below, and from the sides, it passes through.");
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent, CompoundColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a one-way platform is a rule for a collider that is there.");
             }
         }
@@ -2501,7 +2554,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Needs a Rigid Body that is Kinematic: nothing else can be moved along a path.");
                 if (ImGui::Button("Make it Kinematic##platform")) registry.get_or_emplace<RigidBodyComponent>(entity).isKinematic = true;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent, CompoundColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a platform nothing can stand on.");
             }
             ImGui::TextDisabled("Waypoints, in the parent's frame. The entity starts at the first. The parent must not move.");
@@ -3768,6 +3821,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             registry.emplace<MeshColliderComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
+        // One box part to start with, so that there is a shape to see and to copy.
+        if (!registry.all_of<CompoundColliderComponent>(entity) && ImGui::MenuItem("Compound Collider")) {
+            registry.emplace<CompoundColliderComponent>(entity).parts.emplace_back();
+            ImGui::CloseCurrentPopup();
+        }
         if (!registry.all_of<JointComponent>(entity) && ImGui::MenuItem("Joint")) {
             registry.emplace<JointComponent>(entity);
             ImGui::CloseCurrentPopup();
@@ -3884,7 +3942,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (!MovingPlatformSystem::Attach(registry, entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity whose Rigid Body is not Kinematic: the body is left as it is, and the platform does not move until it is made Kinematic (the Moving Platform section has the button)." << std::endl;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent, CompoundColliderComponent>(entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity with no collider: nothing can stand on it until it has one." << std::endl;
             }
             ImGui::CloseCurrentPopup();
@@ -4026,6 +4084,7 @@ void InspectorPanel::drawColliderNote(entt::registry& registry, entt::entity ent
     case ColliderEdit::Kind::Hull: name = "Convex Hull"; break;
     case ColliderEdit::Kind::Heightfield: name = "Heightfield"; break;
     case ColliderEdit::Kind::Mesh: name = "Mesh"; break;
+    case ColliderEdit::Kind::Compound: name = "Compound"; break;
     default: break;
     }
     ImGui::TextColored(Brand::Warn, "Not used: the solver collides this entity as its %s collider.", name);

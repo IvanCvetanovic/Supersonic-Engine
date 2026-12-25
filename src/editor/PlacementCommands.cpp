@@ -7,6 +7,7 @@
 #include <limits>
 #include <vector>
 
+#include "core/CompoundCollider.hpp"
 #include "core/Activation.hpp"
 #include "core/EntityIds.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -120,6 +121,8 @@ bool LocalBounds(const entt::registry& registry, entt::entity entity, glm::vec3&
     } else if (const auto* sphere = registry.try_get<SphereColliderComponent>(entity)) {
         localMin = sphere->center - glm::vec3(sphere->radius);
         localMax = sphere->center + glm::vec3(sphere->radius);
+    } else if (CompoundCollider::Active(registry, entity)) {
+        if (!CompoundCollider::LocalBounds(registry.get<CompoundColliderComponent>(entity), localMin, localMax)) return false;
     } else {
         return false;
     }

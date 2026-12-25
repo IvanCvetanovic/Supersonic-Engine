@@ -34,6 +34,9 @@ struct Placed {
 };
 Placed Place(const ColliderPart& part, const glm::mat4& entityWorld);
 
+// The box round the used parts in the entity's local space (unscaled, the part rotations included). False, and nothing written, when there is no part.
+bool LocalBounds(const CompoundColliderComponent& compound, glm::vec3& outMin, glm::vec3& outMax);
+
 // The volume the mass is split by (a capsule's is a cylinder of its total height, the shape its inertia is).
 float Volume(const Placed& placed);
 

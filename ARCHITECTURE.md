@@ -4382,6 +4382,32 @@ With the Path tool (`P`) the editor draws the selected curve (or the path a sele
 points, controls and tangents (`editor/SplineEdit.cpp` is the arithmetic, `editor/SplineGizmo.cpp` the ImGui layer).
 Nothing draws a curve in a game.
 
+### 7w. Compound colliders: several shapes on one body (HP12)
+
+A `CompoundColliderComponent` is a list of parts on one entity, each a box, a sphere or a capsule with its own centre, rotation, size, trigger flag, layer, mask and surface, all in the entity's local space
+(`Components.hpp`). `core/CompoundCollider` is the one place that places the parts in the world and makes the body's mass, and the solver, the queries, the debug view, picking and navigation read it, so
+that what collides is what is queried and drawn. The entity collides as its compound only when it has no Box, Capsule, Sphere, Hull, Heightfield, Mesh or Tilemap collider (`CompoundCollider::Active`;
+those win, in the order they always did), and only the first 32 parts are used. An entity without the component is stepped bit for bit as before: `physics_bench`'s checksums and the replay pins did not move.
+
+**One body.** A dynamic compound has the `RigidBodyComponent`'s mass, split by the parts' volumes over its solid parts (over all of them when every part is a trigger), and the inertia of each part about
+the centre of mass by the parallel-axis term. It turns about that centre and not about the entity's origin: contact arms, impulses, a radial impulse, one-way tests and a joint's two ends are measured from
+it, and a turn writes the entity's position so that the centre stays where the turn left it, honouring the linear locks. The parts never collide with each other, a positional correction moves all of them,
+waking one wakes the body, and `physics` counts it once.
+
+**Who was touched.** A `Contact` names the parts (`partA`, `partB`, `kNoPart` for a single collider) and a `ContactTracker::Event` the other body's `part` and the entity's own `selfPart`, with one event a pair
+of entities: a solid part's touch beats a trigger part's. A part's surface is its own when set, else the entity's. A Runtime checkpoint writes the numbers only where they are set, so a world without
+compounds writes what it did.
+
+**Queries** (rays, overlaps, points, shape casts) see every part, filter by that part's layer, mask and trigger flag, and answer once for the entity: the nearest part for a ray or a cast, the deepest
+for `OverlapShapeHits`. `RayHit` carries `part`. `QueryFilter::ForMover` takes the first solid part's layer and mask, and a projectile that passed a compound passes all of it.
+
+**The rest.** The editor's inspector lists the parts (shape, centre, rotation, size, trigger, layers, surface, add and remove), a click picks each part by its own shape (a drawn entity by the box round
+them), the Debug Draw view outlines each, navigation stamps each part as the single collider of its shape would be (a capsule only with `NavStampOptions::capsules`), and the scene codec writes them as
+`"CompoundCollider": {"Parts": [...]}`.
+
+**Not built.** Script ABI calls and part numbers in scripts, viewport handles for the parts (the Collider tool shows a compound and edits none of it), a `CharacterController` with a compound (it needs one
+collider), hull parts, a mass or a density per part, and a friction or restitution per part (the entity's material speaks for all).
+
 ### 8. Concurrency
 
 The engine is single-threaded by default and parallel in three places. `JobSystem`

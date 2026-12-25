@@ -1869,6 +1869,55 @@ static void testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop() {
     check("after Play and Stop", 0.375f, true);
 }
 
+// HP12: a compound collider and every field of its parts survive an undo, a redo and a Play/Stop.
+static void testTheCompoundColliderSurvivesAnUndoAndPlayStop() {
+    entt::registry registry;
+    const auto rock = addEntity(registry, "Rock");
+    {
+        auto& compound = registry.emplace<CompoundColliderComponent>(rock);
+        ColliderPart part;
+        part.shape = ColliderPart::Shape::Capsule;
+        part.center = glm::vec3(1.0f, 2.0f, 3.0f);
+        part.rotation = glm::vec3(0.0f, 0.5f, 0.0f);
+        part.radius = 0.75f;
+        part.height = 2.5f;
+        part.isTrigger = true;
+        part.layer = 8u;
+        part.collidesWith = 3u;
+        part.surface = 4;
+        compound.parts = {ColliderPart{}, part};
+    }
+    EditHistory history;
+    history.Reset(registry);
+
+    const auto check = [&](const char* when) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag != "Rock") continue;
+            const auto* compound = registry.try_get<CompoundColliderComponent>(e);
+            CHECK_MSG(compound != nullptr && compound->parts.size() == 2, when);
+            if (compound == nullptr || compound->parts.size() != 2) return;
+            const ColliderPart& part = compound->parts[1];
+            CHECK_MSG(part.shape == ColliderPart::Shape::Capsule && part.center == glm::vec3(1.0f, 2.0f, 3.0f) && part.rotation == glm::vec3(0.0f, 0.5f, 0.0f), when);
+            CHECK_MSG(part.radius == 0.75f && part.height == 2.5f && part.isTrigger && part.layer == 8u && part.collidesWith == 3u && part.surface == 4, when);
+            return;
+        }
+        CHECK_MSG(false, when);
+    };
+
+    for (auto e : registry.view<CompoundColliderComponent>()) registry.get<CompoundColliderComponent>(e).parts[1].radius = 0.25f;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of a part is a step");
+    CHECK(history.Undo(registry));
+    check("after an undo");
+    CHECK(history.Redo(registry));
+    CHECK(history.Undo(registry));
+    check("after a redo and an undo");
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    for (auto e : registry.view<CompoundColliderComponent>()) registry.get<CompoundColliderComponent>(e).parts.clear();
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -1920,6 +1969,7 @@ static void runTests() {
     testTheHeightFogIsAStepEachAndSurvivesUndoRedoAndPlayStop();
     // HK2.
     testAnAnimatorsStartPhaseSurvivesAnUndoAndPlayStop();
+    testTheCompoundColliderSurvivesAnUndoAndPlayStop();
 }
 
 // The floor is the count (GCC 13.3 and Clang 18.1.3 agree, Linux x64): a floor far under what a suite makes lets a block of cases fall out of runTests() and stay green. Raised in step with the cases, never lowered
@@ -1927,4 +1977,5 @@ static void runTests() {
 // HK18: the restored low-pass adds one, 595 to 596.
 // HK2 step 1: the start phase case adds fourteen, 596 to 610.
 // (Wave 6 integration: the three lanes counted 621, 632 and 610 on their own trees, so together 595 + 26 + 37 + 15 = 673.)
-TEST_MAIN("test_undo", 673)
+// HP12: the compound collider's case adds fifteen (the suite made 678 before it).
+TEST_MAIN("test_undo", 693)

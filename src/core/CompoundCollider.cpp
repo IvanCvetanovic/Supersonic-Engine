@@ -15,6 +15,20 @@ bool Active(const entt::registry& registry, entt::entity entity) {
 
 std::size_t Count(const CompoundColliderComponent& compound) { return std::min(compound.parts.size(), kMaxParts); }
 
+bool LocalBounds(const CompoundColliderComponent& compound, glm::vec3& outMin, glm::vec3& outMax) {
+    if (Count(compound) == 0) return false;
+    glm::vec3 lo(0.0f);
+    glm::vec3 hi(0.0f);
+    for (std::size_t i = 0; i < Count(compound); ++i) {
+        const Placed placed = Place(compound.parts[i], glm::mat4(1.0f));
+        lo = i == 0 ? placed.centre - placed.halfExtent : glm::min(lo, placed.centre - placed.halfExtent);
+        hi = i == 0 ? placed.centre + placed.halfExtent : glm::max(hi, placed.centre + placed.halfExtent);
+    }
+    outMin = lo;
+    outMax = hi;
+    return true;
+}
+
 Placed Place(const ColliderPart& part, const glm::mat4& entityWorld) {
     Placed placed;
     placed.shape = part.shape;
