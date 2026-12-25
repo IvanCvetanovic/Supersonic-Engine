@@ -6,6 +6,7 @@
 #include "TestHarness.hpp"
 
 #include "core/Application.hpp"
+#include "core/CommandRecording.hpp"
 #include "core/Commands.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -27,6 +28,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -766,6 +768,224 @@ void testTheOrderOfSubmissionAndCreationDoesNotMatter() {
     CHECK(play(false, true) != forward);    // (the control: one point moved is another run)
 }
 
+// ---- the command log -----------------------------------------------------------------------------------------------------------
+
+CommandRecording aRecording() {
+    CommandRecording r;
+    r.fixedStep = 1.0f / 60.0f;
+    r.ticks = 130;
+    r.commands = {{5, {command(CommandType::Move, 0, 1, {1, 2, 5}, {640, 0, -64}), command(CommandType::Stop, 1, 1, {9})}},
+                  {120, {command(CommandType::Patrol, 0, 2, {EntityIds::kMax}, {kCommandPointLimit, -kCommandPointLimit, 0}, kCommandQueue)}}};
+    r.commands[1].commands[0].target = 3;
+    r.commands[1].commands[0].type = 200;
+    r.checkpoints = {{0, 0x0123456789abcdefull}, {60, 0}, {130, 0xffffffffffffffffull}};
+    return r;
+}
+
+void testTheLogIsTextThatReadsBack() {
+    const CommandRecording r = aRecording();
+    const std::string text = r.Write();
+    CHECK_MSG(text.rfind("SUPERSONICCOMMANDS 1\n", 0) == 0, text);
+    CHECK(text.find("command 5 2 0 0 1 0 640 0 -64 3 1 2 5\n") != std::string::npos);
+    CHECK(text.find("checkpoint 0 0123456789abcdef\n") != std::string::npos);
+    CHECK(text.size() >= 8 && text.compare(text.size() - 8, 8, "end 130\n") == 0);
+    CommandRecording back;
+    std::string error = "unset";
+    CHECK_MSG(CommandRecording::Parse(text, back, error), error);
+    CHECK(back == r);
+    CHECK(back.Write() == text);
+    // Through a file, and a Windows line end.
+    const fs::path root = scratch("log");
+    CHECK_MSG(r.Save((root / "match.commands").string(), error), error);
+    back = {};
+    CHECK_MSG(CommandRecording::Load((root / "match.commands").string(), back, error), error);
+    CHECK(back == r);
+    CHECK(!CommandRecording::Load((root / "nothing").string(), back, error));
+    CHECK(!error.empty());
+    std::string crlf;
+    for (const char c : text) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    CHECK_MSG(CommandRecording::Parse(crlf, back, error), error);
+    CHECK(back == r);
+    fs::remove_all(root);
+}
+
+void testALogThatIsNotWrittenByUsIsRefused() {
+    const std::string head = "SUPERSONICCOMMANDS 1\nstep 3c888889\n";
+    CommandRecording out;
+    std::string error;
+    CHECK_MSG(CommandRecording::Parse(head + "end 0\n", out, error), error);
+    const auto refused = [&](const std::string& text, int line) {
+        out.ticks = 7;
+        const bool ok = CommandRecording::Parse(text, out, error);
+        CHECK_MSG(!ok, "accepted:\n" + text);
+        CHECK_MSG(out == CommandRecording{}, "left half a log behind");
+        CHECK_MSG(error.find("line " + std::to_string(line)) != std::string::npos, "\"" + error + "\" for\n" + text);
+    };
+    refused("", 1);
+    refused("SUPERSONICCOMMANDS 2\nstep 3c888889\nend 0\n", 1);
+    refused("SUPERSONICREPLAY 3\nend 0\n", 1);
+    refused("SUPERSONICCOMMANDS 1\nend 0\n", 2);
+    refused("SUPERSONICCOMMANDS 1\nstep xyz\nend 0\n", 2);
+    refused(head, 3);                                             // truncated: no end
+    refused(head + "command 1 2 0 0 1 0 0 0 0 1 7\n", 4);        // truncated after a command
+    refused(head + "end 0\ncheckpoint 1 0000000000000000\n", 4);    // after the end
+    refused(head + "end\n", 3);
+    refused(head + "bogus\nend 0\n", 3);
+    refused(head + "command 1 2 0 0 1 0 0 0 0 2 7\nend 5\n", 3);        // fewer ids than it says
+    refused(head + "command 1 2 0 0 1 0 0 0 0 1 7 8\nend 5\n", 3);      // more
+    refused(head + "command 1 2 0 0 1 0 0 0 0 2 8 7\nend 5\n", 3);      // ids out of order
+    refused(head + "command 1 2 0 0 1 0 0 0 0 1 0\nend 5\n", 3);        // no unit 0
+    refused(head + "command 1 256 0 0 1 0 0 0 0 1 7\nend 5\n", 3);      // a type past a byte
+    refused(head + "command 1 2 -1 0 1 0 0 0 0 1 7\nend 5\n", 3);
+    refused(head + "command 1 2 0 0 1 0 1073741825 0 0 1 7\nend 5\n", 3);    // past the point limit
+    refused(head + "command 1 2 0 0 4294967296 0 0 0 0 1 7\nend 5\n", 3);    // a sequence past 32 bits
+    refused(head + "command 2 2 0 0 1 0 0 0 0 1 7\ncommand 1 2 0 0 2 0 0 0 0 1 7\nend 5\n", 4);    // ticks go back
+    refused(head + "command 5 2 0 0 1 0 0 0 0 1 7\nend 5\n", 4);                                    // a command at or past the end
+    refused(head + "checkpoint 3 0000000000000000\ncheckpoint 3 0000000000000000\nend 5\n", 4);     // twice
+    refused(head + "checkpoint 6 0000000000000000\nend 5\n", 4);                                    // past the end
+    refused(head + "checkpoint 1 000000000000000\nend 5\n", 3);                                     // fifteen digits
+    refused(head + "checkpoint 1 000000000000000g\nend 5\n", 3);
+}
+
+// Orders for a world with a few units: the same every time it is asked for a tick.
+std::vector<Command> scripted(uint64_t tick, float shift = 0.0f) {
+    if (tick == 2) return {moveTo(0, 1, {1, 2, 3}, 12.5f + shift, 3.5f), moveTo(1, 1, {4}, 3.5f, 12.5f)};
+    if (tick == 40) return {moveTo(0, 2, {2}, 3.5f, 3.5f, kCommandQueue), command(CommandType::Stop, 1, 2, {4})};
+    if (tick == 90) return {moveTo(0, 3, {1}, 9.5f, 9.5f, 0, CommandType::Patrol)};
+    return {};
+}
+
+// A run of `ticks` ticks of a fresh world, fed by `session`, whose commands are `scripted` when recording (the session replaces them when replaying).
+uint64_t playSession(CommandSession& session, int ticks, float shift = 0.0f) {
+    Arena arena(16, 16, false);
+    entt::registry registry;
+    for (int i = 0; i < 4; ++i) makeUnit(registry, "Unit " + std::to_string(i), {1.5f + static_cast<float>(i), 0.0f, 1.5f}, i == 3 ? 1 : 0);
+    for (int tick = 0; tick < ticks; ++tick) {
+        std::vector<Command> commands = scripted(static_cast<uint64_t>(tick), shift);
+        if (!session.Step(registry, static_cast<uint64_t>(tick), commands)) break;
+        arena.tick(registry, commands);
+    }
+    session.Finish(registry);
+    return StateHash::Compute(registry);
+}
+
+void testARecordedMatchReplays() {
+    CommandSession record;
+    record.StartRecording(kTick, 50);
+    CHECK(record.Recording() && !record.Replaying());
+    const uint64_t played = playSession(record, 200);
+    const CommandRecording log = record.Log();
+    CHECK_EQ(log.ticks, uint64_t{200});
+    CHECK_EQ(log.commands.size(), 3u);
+    CHECK(log.commands.size() == 3 && log.commands[0].tick == 2 && log.commands[2].tick == 90);
+    std::vector<uint64_t> at;
+    for (const CommandCheckpoint& c : log.checkpoints) at.push_back(c.tick);
+    CHECK((at == std::vector<uint64_t>{0, 50, 100, 150, 200}));
+    CHECK(log.checkpoints.size() == 5 && log.checkpoints.back().hash == played);
+    CHECK_EQ(std::bit_cast<uint32_t>(log.fixedStep), std::bit_cast<uint32_t>(kTick));
+
+    // Through text and back onto a fresh world: the same commands, the same hashes.
+    CommandRecording parsed;
+    std::string error;
+    CHECK_MSG(CommandRecording::Parse(log.Write(), parsed, error), error);
+    CommandSession replay;
+    replay.StartReplay(parsed);
+    CHECK(replay.Replaying() && !replay.Reproduced());
+    // (the replayed run is given commands that are not the logged ones: the log wins)
+    CHECK_EQ(playSession(replay, 200, 3.0f), played);
+    CHECK_MSG(!replay.Diverged(), replay.Why());
+    CHECK(replay.Reproduced());
+
+    if (parsed.checkpoints.size() != 5 || parsed.commands.size() != 3) return;
+    // The controls. A checkpoint that is wrong is caught at its tick.
+    CommandRecording bad = parsed;
+    bad.checkpoints[2].hash ^= 1u;
+    CommandSession corrupted;
+    corrupted.StartReplay(bad);
+    playSession(corrupted, 200);
+    CHECK(corrupted.Diverged() && !corrupted.Reproduced());
+    CHECK_EQ(corrupted.DivergedAt(), uint64_t{100});
+    // And the final one.
+    bad = parsed;
+    bad.checkpoints.back().hash ^= 1u;
+    CommandSession last;
+    last.StartReplay(bad);
+    playSession(last, 200);
+    CHECK(last.Diverged());
+    CHECK_EQ(last.DivergedAt(), uint64_t{200});
+    // An altered command parts the runs at the first checkpoint after it.
+    bad = parsed;
+    bad.commands[0].commands[0].point.x += 640;
+    CommandSession altered;
+    altered.StartReplay(bad);
+    playSession(altered, 200);
+    CHECK(altered.Diverged());
+    CHECK_EQ(altered.DivergedAt(), uint64_t{50});
+    // A run that stops short has not reproduced anything, and one that goes on is stopped at the end.
+    CommandSession brief;
+    brief.StartReplay(parsed);
+    playSession(brief, 120);
+    CHECK(!brief.Diverged() && !brief.Reproduced());
+    CommandSession longer;
+    longer.StartReplay(parsed);
+    CHECK_EQ(playSession(longer, 300), played);
+    CHECK(longer.Reproduced());
+}
+
+void testASessionKeepsItsRules() {
+    entt::registry registry;
+    std::vector<Command> commands = {moveTo(0, 1, {1}, 1.5f, 1.5f)};
+    CommandSession off;
+    CHECK(off.Step(registry, 0, commands));
+    CHECK_EQ(commands.size(), 1u);
+    off.Finish(registry);
+    CHECK(!off.Recording() && !off.Replaying() && !off.Reproduced() && off.Log().commands.empty());
+    // Ticks ascend; the first is checkpointed whatever it is.
+    CommandSession record;
+    record.StartRecording(kTick, 0);    // 0 is every tick
+    CHECK(record.Step(registry, 3, commands));
+    CHECK(!record.Step(registry, 3, commands));
+    CHECK(!record.Step(registry, 2, commands));
+    std::vector<Command> none;
+    CHECK(record.Step(registry, 4, none));
+    record.Finish(registry);
+    CHECK_EQ(record.Log().ticks, uint64_t{5});
+    CHECK_EQ(record.Log().commands.size(), 1u);
+    CHECK_EQ(record.Log().checkpoints.size(), 3u);
+    // What the log cannot hold is taken out of the run as well as the log.
+    CommandSession strict;
+    strict.StartRecording(kTick);
+    Command far = moveTo(0, 1, {1}, 1.5f, 1.5f);
+    far.point.x = kCommandPointLimit + 1;
+    std::vector<Command> mixed = {far, moveTo(0, 2, {1}, 2.5f, 1.5f)};
+    CHECK(strict.Step(registry, 0, mixed));
+    CHECK(mixed.size() == 1 && mixed[0].sequence == 2);
+    strict.Finish(registry);
+    CommandRecording reread;
+    std::string error;
+    CHECK_MSG(CommandRecording::Parse(strict.Log().Write(), reread, error), error);
+    // A replay that skips a logged tick, or runs at another step, has parted from the log.
+    CommandSession skipped;
+    skipped.StartReplay(record.Log());
+    CHECK(skipped.Step(registry, 4, commands));
+    CHECK(commands.empty());
+    CHECK(skipped.Diverged());
+    CHECK_EQ(skipped.DivergedAt(), uint64_t{3});
+    CommandSession replay;
+    replay.StartReplay(record.Log());
+    registry.ctx().emplace<SimulationClock>().fixedDelta = 1.0f / 30.0f;
+    CHECK(replay.Step(registry, 3, commands));
+    CHECK(replay.Diverged());
+    CHECK(replay.Why().find("step") != std::string::npos);
+    // Past the recording's end: nothing, and said so.
+    CommandSession past;
+    past.StartReplay(record.Log());
+    registry.ctx().erase<SimulationClock>();
+    commands = {moveTo(0, 2, {1}, 1.5f, 1.5f)};
+    CHECK(!past.Step(registry, 5, commands));
+    CHECK(commands.empty());
+}
+
 // ---- the components ------------------------------------------------------------------------------------------------------------
 
 void testTheKindsHaveNames() {
@@ -999,6 +1219,10 @@ void runTests() {
     testAnOrderTheAgentGivesUpOnIsDropped();
     testAGamesOwnCommandTypes();
     testTheOrderOfSubmissionAndCreationDoesNotMatter();
+    testTheLogIsTextThatReadsBack();
+    testALogThatIsNotWrittenByUsIsRefused();
+    testARecordedMatchReplays();
+    testASessionKeepsItsRules();
 }
 
 TEST_MAIN("test_orders", 1)
