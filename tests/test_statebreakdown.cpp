@@ -19,6 +19,7 @@
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/StateBreakdown.hpp"
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TweenComponent.hpp"
@@ -30,6 +31,7 @@
 #include <cstdio>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -286,8 +288,153 @@ void testComputeIsWhatItWasBeforeTheBreakdown() {
     CHECK_MSG(StateHash::Compute(world.registry) != kPinWorld, "one bit of one field moves the pin");
 }
 
+// ---- the breakdown adds up to the hash ------------------------------------------------------------------
+
+// A breakdown says what the hash is made of only if putting it together again gives the hash. `what` names the world.
+void checkAddsUp(const entt::registry& registry, const std::string& what) {
+    const uint64_t expected = StateHash::Compute(registry);
+    const StateHash::StateBreakdown breakdown = StateHash::Breakdown(registry);
+    CHECK_MSG(breakdown.total == expected, what + ": the breakdown's total is Compute's");
+    CHECK_MSG(StateHash::Recompose(breakdown) == expected, what + ": the fields alone add up to Compute's value");
+    size_t live = 0;
+    for ([[maybe_unused]] const entt::entity entity : registry.view<const entt::entity>()) ++live;
+    CHECK_MSG(breakdown.entities.size() == live, what + ": one entry for each live entity");
+    bool everyEntity = true;
+    for (const StateHash::EntityState& entity : breakdown.entities) everyEntity = everyEntity && StateHash::Recompose(entity) == entity.hash;
+    CHECK_MSG(everyEntity, what + ": each entity's fields add up to its own hash");
+}
+
+const StateHash::EntityState* entityNamed(const StateHash::StateBreakdown& breakdown, const std::string& name) {
+    for (const StateHash::EntityState& entity : breakdown.entities) {
+        if (entity.name == name) return &entity;
+    }
+    return nullptr;
+}
+
+const StateHash::Field* fieldAt(const std::vector<StateHash::Field>& fields, const std::string& path) {
+    for (const StateHash::Field& field : fields) {
+        if (field.path == path) return &field;
+    }
+    return nullptr;
+}
+
+void testTheBreakdownAddsUpToCompute() {
+    StateHash::ClearContributors();
+    checkAddsUp(entt::registry{}, "an empty registry");
+
+    World world;
+    buildWorld(world);
+    checkAddsUp(world.registry, "the world that reaches every term");
+    registerContributors();
+    CHECK(StateHash::RegisterExtendedCoverage());
+    checkAddsUp(world.registry, "the same with contributors");
+
+    const StateHash::StateBreakdown breakdown = StateHash::Breakdown(world.registry);
+    CHECK_EQ(breakdown.entities.size(), size_t{9});
+    CHECK_EQ(breakdown.contributors.size(), size_t{3});
+    CHECK_EQ(breakdown.world.size(), size_t{9});
+
+    // The names a reader goes by.
+    const StateHash::EntityState* crate = entityNamed(breakdown, "Crate");
+    CHECK(crate != nullptr && crate->hasId && crate->key == EntityIds::Of(world.registry, world.crate));
+    CHECK(crate != nullptr && fieldAt(crate->fields, "Transform.position.x") != nullptr);
+    CHECK(crate != nullptr && fieldAt(crate->fields, "RigidBody.velocity.y") != nullptr);
+    CHECK(crate != nullptr && fieldAt(crate->fields, "Groups[1].name") != nullptr);
+    const StateHash::EntityState* map = entityNamed(breakdown, "Map");
+    CHECK(map != nullptr && !map->hasId && map->key == static_cast<uint64_t>(entt::to_entity(world.map)));
+    CHECK(map != nullptr && fieldAt(map->fields, "Tilemap.cells[32..49]") != nullptr);
+    StateHash::ClearContributors();
+
+    // The controls: a breakdown that is not the whole state does not add up.
+    const StateHash::StateBreakdown whole = StateHash::Breakdown(world.registry);
+    CHECK(!whole.entities.empty() && !whole.entities.front().fields.empty() && !whole.world.empty() && !whole.world.front().fields.empty());
+    if (whole.entities.empty() || whole.entities.front().fields.empty() || whole.world.empty()) return;
+    StateHash::StateBreakdown cut = whole;
+    cut.entities.front().fields.pop_back();
+    CHECK_MSG(StateHash::Recompose(cut) != whole.total, "a field left out does not add up");
+    cut = whole;
+    cut.entities.front().fields.front().bytes[0] = static_cast<char>(cut.entities.front().fields.front().bytes[0] ^ 1);
+    CHECK_MSG(StateHash::Recompose(cut) != whole.total, "a byte changed does not add up");
+    cut = whole;
+    cut.world.front().fields.clear();
+    CHECK_MSG(StateHash::Recompose(cut) != whole.total, "a world term left out does not add up");
+}
+
+// Worlds made by a generator that is the same on every compiler (the engine's own stream), so a component combination nobody
+// wrote a world for is held to Compute as well.
+void testRandomWorldsAddUp() {
+    StateHash::ClearContributors();
+    int built = 0;
+    for (uint64_t seed = 1; seed <= 24; ++seed) {
+        RandomService source;
+        RandomStream& random = source.Stream("hs17.worlds", seed);
+        entt::registry registry;
+        if (random.Below(2) == 0) EntityIds::Attach(registry);
+        const uint32_t count = 1 + random.Below(40);
+        std::vector<entt::entity> entities;
+        for (uint32_t i = 0; i < count; ++i) {
+            const entt::entity entity = registry.create();
+            if (random.Below(3) != 0) EntityIds::AssignIfInUse(registry, entity);
+            entities.push_back(entity);
+            const uint32_t has = random.Below(256);
+            const auto number = [&] { return static_cast<float>(random.Below(2000)) / 16.0f - 60.0f; };
+            if (has & 1u) registry.emplace<TransformComponent>(entity, TransformComponent{{number(), number(), number()}, {number(), 0.0f, 0.0f}, {1.0f, number(), 1.0f}});
+            if (has & 2u) {
+                auto& body = registry.emplace<RigidBodyComponent>(entity);
+                body.velocity = {number(), number(), number()};
+                body.isSleeping = random.Below(2) == 0;
+                if (random.Below(3) == 0) body.maxFallSpeed = 4.0f;
+            }
+            if (has & 4u) registry.emplace<ScriptComponent>(entity).state = {{"a", number()}};
+            if (has & 8u) registry.emplace<GroupsComponent>(entity, GroupsComponent{{"z", "a", "a", ""}});
+            if (has & 16u) registry.emplace<InactiveComponent>(entity);
+            if (has & 32u) {
+                auto& tiles = registry.emplace<TilemapComponent>(entity);
+                tiles.Resize(random.Below(70), random.Below(5));
+                if (!tiles.cells.empty()) tiles.cells[random.Below(static_cast<uint32_t>(tiles.cells.size()))] = static_cast<int32_t>(random.Below(9));
+                if (random.Below(2) == 0 && !tiles.cells.empty()) tiles.cells.resize(tiles.cells.size() - 1);
+            }
+            if (has & 64u) registry.emplace<SpriteAnimationComponent>(entity).frame = random.Below(9);
+            if (has & 128u) registry.emplace<CharacterControllerComponent>(entity).state.floorEntity = entities.front();
+        }
+        if (random.Below(2) == 0) registry.destroy(entities[random.Below(count)]);
+        if (random.Below(2) == 0) registry.ctx().emplace<PhysicsSettings>().stableContactOrder = random.Below(2) == 0;
+        if (random.Below(2) == 0) registry.ctx().emplace<GlobalState>().SetFloat("n", static_cast<float>(random.Below(9)));
+        if (random.Below(2) == 0) RandomService::Get(registry).Stream("s", random.Below(3)).NextU64();
+        checkAddsUp(registry, "random world " + std::to_string(seed));
+        ++built;
+    }
+    CHECK_EQ(built, 24);
+}
+
+// Two registries that hold one world with stable ids, made in different orders: the same breakdown, entry for entry.
+void testOneWorldHasOneBreakdown() {
+    StateHash::ClearContributors();
+    const auto make = [](entt::registry& registry, const std::vector<int>& order) {
+        EntityIds::Attach(registry);
+        for (const int which : order) {
+            const entt::entity entity = registry.create();
+            CHECK(EntityIds::AssignExact(registry, entity, static_cast<EntityIds::Id>(which)));
+            registry.emplace<TransformComponent>(entity, TransformComponent{{static_cast<float>(which), 0.0f, 0.0f}, {}, {1.0f, 1.0f, 1.0f}});
+            addName(registry, entity, ("e" + std::to_string(which)).c_str());
+        }
+    };
+    entt::registry first;
+    entt::registry second;
+    make(first, {1, 2, 3, 4, 5});
+    make(second, {4, 2, 5, 1, 3});
+    CHECK_EQ(StateHash::Compute(first), StateHash::Compute(second));
+    const StateHash::StateBreakdown a = StateHash::Breakdown(first);
+    CHECK_EQ(a.entities.size(), size_t{5});
+    CHECK(a == StateHash::Breakdown(second));
+    for (size_t i = 0; i < a.entities.size(); ++i) CHECK_EQ(a.entities[i].key, static_cast<uint64_t>(i + 1));
+}
+
 void runTests() {
     testComputeIsWhatItWasBeforeTheBreakdown();
+    testTheBreakdownAddsUpToCompute();
+    testRandomWorldsAddUp();
+    testOneWorldHasOneBreakdown();
 }
 
 } // namespace

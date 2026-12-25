@@ -79,31 +79,31 @@ void GlobalState::Clear() {
 }
 
 void GlobalState::FoldInto(StateHash::Mixer& out) const {
-    out.U64(static_cast<uint64_t>(m_floats.size()));
-    out.U64(static_cast<uint64_t>(m_strings.size()));
+    out.Named("numbers").U64(static_cast<uint64_t>(m_floats.size()));
+    out.Named("strings").U64(static_cast<uint64_t>(m_strings.size()));
 
     // Each entry mixed on its own and ADDED, so the order is not state: the same argument the entity walk and the random service make. The two kinds
     // start from different seeds, so a number called "a" and a string called "a" are two different things in the hash as they are in the store.
     uint64_t numbers = 0;
     for (const auto& [name, value] : m_floats) {
-        StateHash::Mixer one(0xcbf29ce484222325ull);
-        one.Text(name);
-        one.F32(value);
+        StateHash::Mixer one = out.Part(0xcbf29ce484222325ull, "number", name);
+        one.Named("name").Text(name);
+        one.Named("value").F32(value);
         numbers += one.Value();
     }
-    out.U64(numbers);
+    out.Named("numberSum").U64(numbers);
 
     uint64_t strings = 0;
     for (const auto& [name, value] : m_strings) {
-        StateHash::Mixer one(0x84222325cbf29ce4ull);
-        one.Text(name);
+        StateHash::Mixer one = out.Part(0x84222325cbf29ce4ull, "string", name);
         // The length of the name goes in before the value, so "ab" + "c" and "a" + "bc" are two entries (Text mixes bytes with no framing).
-        one.U64(static_cast<uint64_t>(name.size()));
-        one.Text(value);
-        one.U64(static_cast<uint64_t>(value.size()));
+        one.Named("name").Text(name);
+        one.Named("nameBytes").U64(static_cast<uint64_t>(name.size()));
+        one.Named("value").Text(value);
+        one.Named("valueBytes").U64(static_cast<uint64_t>(value.size()));
         strings += one.Value();
     }
-    out.U64(strings);
+    out.Named("stringSum").U64(strings);
 }
 
 } // namespace Supersonic
