@@ -375,6 +375,12 @@ using Records = std::vector<std::pair<entt::entity, T>>;
 
 } // namespace
 
+// A root motion's running numbers (HP6).
+struct RootMotionRun {
+    float fall{0.0f};
+    glm::vec3 givenVelocity{0.0f};
+};
+
 struct Block {
     std::vector<entt::entity> packed;
     std::uint32_t alive{0};
@@ -395,7 +401,7 @@ struct Block {
     Records<InterpolatedCameraComponent> cameras;
     Records<TweenComponent> tweens;
     Records<SceneId> members;
-    Records<float> rootMotionFalls;
+    Records<RootMotionRun> rootMotions;
 
     std::uint64_t tick{0};
     std::uint64_t heldTicks{0};
@@ -728,6 +734,7 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.open();
             out.entity(e);
             out.f(motion.verticalSpeed);
+            out.v3(motion.givenVelocity);
             out.close();
         }
         out.end();
@@ -1282,7 +1289,13 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      r.quietTicks = in.u32();
                      out.recoils.emplace_back(e, r);
                  })) &&
-           (!block.Has("RootMotions") || each("RootMotions", [&](In& in, entt::entity e) { out.rootMotionFalls.emplace_back(e, in.f()); })) &&
+           (!block.Has("RootMotions") || each("RootMotions",
+                                              [&](In& in, entt::entity e) {
+                                                  RootMotionRun run;
+                                                  run.fall = in.f();
+                                                  run.givenVelocity = in.v3();
+                                                  out.rootMotions.emplace_back(e, run);
+                                              })) &&
            (!block.Has("SimAnimators") ||
             each("SimAnimators",
                  [&](In& in, entt::entity e) {
@@ -1758,8 +1771,11 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
             recoil->quietTicks = r.quietTicks;
         }
     }
-    for (const auto& [e, speed] : block.rootMotionFalls) {
-        if (auto* motion = registry.try_get<RootMotionComponent>(e)) motion->verticalSpeed = speed;
+    for (const auto& [e, run] : block.rootMotions) {
+        if (auto* motion = registry.try_get<RootMotionComponent>(e)) {
+            motion->verticalSpeed = run.fall;
+            motion->givenVelocity = run.givenVelocity;
+        }
     }
     // After the recoil, which is part of where an aimed camera looks (PlayerAimSystem::RestoreCamera).
     for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);

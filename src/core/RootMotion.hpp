@@ -103,6 +103,10 @@ struct RootMotionComponent {
 
     // Running: state (hashed and checkpointed).
     float verticalSpeed{0.0f};  // along the controller's up, m/s; the gravity's, and a game writes it to jump
+    // The velocity root motion last gave the body and has not yet taken back (zero: none). When a tick moves the body no further - a
+    // clip ends, the animator stops, `apply` goes off, the entity is switched off - the velocity goes to zero, unless somebody has
+    // written another since: a kinematic body's velocity is what the solver drags whatever stands on it with.
+    glm::vec3 givenVelocity{0.0f};
 
     // The last tick's answers, for a script or a layer to read: the world displacement asked of the body and the turn (radians).
     glm::vec3 motion{0.0f};

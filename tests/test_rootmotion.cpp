@@ -670,6 +670,85 @@ void testAKinematicBodyCarriesItsVelocityAndADynamicOneIsNotMoved() {
     CHECK(world.motion(dynamic).warned);
 }
 
+// A body that root motion stops moving stops: the velocity it was given is taken back, so that nothing standing on it goes on being
+// carried. A velocity somebody else wrote is not root motion's to take back.
+void testAStoppedKinematicBodyStops() {
+    const auto platformOf = [](World& world) {
+        const entt::entity platform = actor(world, glm::vec3(0.0f), "Walk");
+        world.registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+        return platform;
+    };
+    const auto velocity = [](World& world, entt::entity e) { return world.registry.get<RigidBodyComponent>(e).velocity; };
+    const auto walking = [&](World& world, entt::entity e) {
+        world.run(30);
+        CHECK(close(velocity(world, e), glm::vec3(0.0f, 0.0f, 2.0f), 1.0e-3f));
+    };
+    {   // A clip that plays once ends.
+        World world;
+        const entt::entity a = platformOf(world);
+        world.registry.get<AnimatorComponent>(a).loop = false;
+        walking(world, a);
+        world.run(60);
+        CHECK_MSG(velocity(world, a) == glm::vec3(0.0f), std::to_string(velocity(world, a).z));
+        CHECK(std::fabs(world.position(a).z - 2.0f) < 1.0e-2f);
+    }
+    {   // Paused, speed 0, another clip with no root motion (no blend), answered only, switched off.
+        const std::function<void(World&, entt::entity)> stops[] = {
+            [](World& w, entt::entity e) { w.registry.get<AnimatorComponent>(e).playing = false; },
+            [](World& w, entt::entity e) { w.registry.get<AnimatorComponent>(e).speed = 0.0f; },
+            [](World& w, entt::entity e) {
+                w.registry.get<AnimatorComponent>(e).blendDuration = 0.0f;
+                w.registry.get<AnimatorComponent>(e).clipName = "Idle";
+            },
+            [](World& w, entt::entity e) { w.motion(e).apply = false; },
+            [](World& w, entt::entity e) { Activation::SetActive(w.registry, e, false); },
+        };
+        int which = 0;
+        for (const auto& stop : stops) {
+            World world;
+            const entt::entity a = platformOf(world);
+            walking(world, a);
+            stop(world, a);
+            world.run(3);
+            CHECK_MSG(velocity(world, a) == glm::vec3(0.0f), std::to_string(which) + ": " + std::to_string(velocity(world, a).z));
+            ++which;
+        }
+    }
+    {   // A game's own velocity, written after the body stopped or over the walking one as it stops, stays.
+        World world;
+        const entt::entity a = platformOf(world);
+        walking(world, a);
+        world.registry.get<AnimatorComponent>(a).playing = false;
+        world.run(2);
+        world.registry.get<RigidBodyComponent>(a).velocity = glm::vec3(1.0f, 0.0f, 0.0f);
+        world.run(3);
+        CHECK(velocity(world, a) == glm::vec3(1.0f, 0.0f, 0.0f));
+        world.registry.get<AnimatorComponent>(a).playing = true;
+        walking(world, a);
+        world.registry.get<RigidBodyComponent>(a).velocity = glm::vec3(5.0f, 0.0f, 0.0f);
+        world.registry.get<AnimatorComponent>(a).playing = false;
+        world.run(3);
+        CHECK(velocity(world, a) == glm::vec3(5.0f, 0.0f, 0.0f));
+    }
+    {   // What stands on it is not carried on: a box on a platform that walks a once-only clip.
+        World world;
+        const entt::entity platform = platformOf(world);
+        world.registry.emplace<BoxColliderComponent>(platform).size = glm::vec3(6.0f, 0.2f, 6.0f);
+        world.registry.get<AnimatorComponent>(platform).loop = false;
+        const entt::entity box = place(world, glm::vec3(0.0f, 0.62f, 0.0f));
+        world.registry.emplace<BoxColliderComponent>(box).size = glm::vec3(1.0f);
+        world.registry.emplace<RigidBodyComponent>(box);
+        for (int i = 0; i < 240; ++i) {
+            PhysicsSystem::Update(world.registry, kTick);
+            world.tick();
+        }
+        CHECK(std::fabs(world.position(platform).z - 2.0f) < 1.0e-2f);
+        CHECK_MSG(std::fabs(world.position(box).z - world.position(platform).z) < 0.5f,
+                  std::to_string(world.position(box).z) + " against " + std::to_string(world.position(platform).z));
+        CHECK(world.position(box).y > 0.4f);
+    }
+}
+
 // ---- persistence, the hash and a headless run -------------------------------------------------------------------------------------
 
 namespace fs = std::filesystem;
@@ -741,6 +820,7 @@ void testTheHashHoldsTheComponentOnlyWhereThereIsOne() {
     CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.vertical = true; }));
     CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.apply = false; }));
     CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.body.id = 7; }));
+    CHECK(still != hashAfter(0, [](RootMotionComponent& c) { c.givenVelocity = glm::vec3(1.0f, 0.0f, 0.0f); }));
 
     // A registry that had the component and lost it hashes as one that never had it.
     World world;
@@ -795,6 +875,40 @@ void testARuntimeCheckpointCarriesTheFall() {
         without.replace(at, std::strlen("\"RootMotions\""), "\"RootMotionz\"");
         CHECK(resume(without) != expected);
     }
+}
+
+// A checkpoint in the middle of a walk on a kinematic body remembers that the velocity is root motion's, so the restored world takes
+// it back at the clip's end as the first did.
+void testARuntimeCheckpointCarriesTheGivenVelocity() {
+    World world;
+    const entt::entity platform = actor(world, glm::vec3(0.0f), "Walk");
+    world.registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+    world.registry.get<AnimatorComponent>(platform).loop = false;
+    world.registry.ctx().emplace<PhysicsSettings>();
+    world.registry.ctx().emplace<RuntimeState::DriverHooks>(
+        RuntimeState::DriverHooks{[]() { return RuntimeState::DriverState{}; }, []() { return false; }});
+    world.run(60);   // the last tick that moves: the next one has nothing to give
+    CHECK(world.registry.get<RigidBodyComponent>(platform).velocity != glm::vec3(0.0f));
+    std::string why;
+    const std::string captured = RuntimeState::Capture(world.registry, why);
+    CHECK_MSG(!captured.empty(), why);
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(world.registry);
+    world.run(3);
+    CHECK(world.registry.get<RigidBodyComponent>(platform).velocity == glm::vec3(0.0f));
+    const std::uint64_t expected = StateHash::Compute(world.registry);
+
+    Json::Value block;
+    Json::Value scene;
+    std::string error;
+    CHECK(Json::Parse(captured, block, error) && Json::Parse(snapshot, scene, error));
+    const auto parsed = RuntimeState::Parse(block, scene, why);
+    CHECK_MSG(parsed != nullptr, why);
+    if (parsed == nullptr) return;
+    World back;
+    CHECK(SceneSerializer::DeserializeSnapshot(back.registry, scene, true, "slot", parsed.get()).ok);
+    RuntimeState::ApplyRegistry(back.registry, *parsed);
+    back.run(3);
+    CHECK_EQ(StateHash::Compute(back.registry), expected);
 }
 
 void restProcess() {
@@ -912,9 +1026,11 @@ void runTests() {
     testWhatIsLeftAlone();
     testTheBodyMovedIsTheOneNamedOrTheParent();
     testAKinematicBodyCarriesItsVelocityAndADynamicOneIsNotMoved();
+    testAStoppedKinematicBodyStops();
     testAComponentIsSavedWithItsScene();
     testTheHashHoldsTheComponentOnlyWhereThereIsOne();
     testARuntimeCheckpointCarriesTheFall();
+    testARuntimeCheckpointCarriesTheGivenVelocity();
     testAHeadlessRunMovesTheBodyAndAReplayReproducesIt();
 }
 

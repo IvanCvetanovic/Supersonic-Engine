@@ -937,6 +937,8 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 chain.u8("RootMotion.apply", motion->apply ? 1u : 0u);
                 chain.u8("RootMotion.useGravity", motion->useGravity ? 1u : 0u);
                 chain.f32("RootMotion.verticalSpeed", motion->verticalSpeed);
+                // The velocity it has yet to take back, folded only when there is one, so that a body it never carried hashes as before.
+                if (motion->givenVelocity != glm::vec3(0.0f)) chain.vec3("RootMotion.givenVelocity", motion->givenVelocity);
             }
         }
 

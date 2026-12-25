@@ -5772,7 +5772,8 @@ Two opt-in things, on two sides of the tick.
 | Which motion | The root's translation on the ground plane and, with `Turn`, its yaw; `Vertical` adds its height (which on a character ADDS to gravity). The joint is `Joint`, or the first joint with no parent |
 | Loops | The motion of a stretch of the unwrapped clock is `M(t0)^-1 * M(d)^laps * M(t1)`, so a wrap, a clip played backwards and a clock that covered several laps in one tick are one formula. A cross-fade mixes the two clips' motions by the weight the pose is mixed by |
 | Arithmetic | The tick's (`DetMath` and `+ - * /`, `sqrt`): the same bits on every machine |
-| Hashed | The component's switches, `verticalSpeed`, and nothing else; the body moves in the hash it always had. A Runtime checkpoint carries `verticalSpeed` |
+| Velocity | A kinematic body carries what stands on it by its `velocity`, so when a tick moves the body no further (a clip that played once ended, the animator paused or changed to a clip with no root motion, `apply` off, the entity switched off) root motion takes back the velocity it gave, unless somebody has written another since |
+| Hashed | The component's switches, `verticalSpeed` and the velocity still to take back (when there is one); the body moves in the hash it always had. A Runtime checkpoint carries `verticalSpeed` and that velocity |
 | Answers | `motion` (the world displacement asked) and `turned` (radians) of the last tick; `Apply: false` answers them and moves nothing, for a game that moves the body itself |
 
 **Inverse kinematics** (`core/InverseKinematics.hpp`; `IKComponent`, scene key `"IK"`, and `FootIKComponent`, `"FootIK"`) is PICTURE. It runs in `AnimationSystem`'s pose evaluation after the joint overrides, from where the entity, its targets and the ground are drawn; the tick's joints, a headless host and the state hash never see it, and `test_ik` holds that a run with it has the hash of a run without it.

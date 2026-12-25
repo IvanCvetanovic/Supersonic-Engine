@@ -288,8 +288,24 @@ RootMotion::Motion motionOf(entt::registry& registry, AnimationLibrary* library,
     return motion;
 }
 
-void moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& component, const glm::vec3& delta, float turn,
+// Takes back the velocity root motion gave `body`, once it moves it no further. Another writer's velocity is not touched.
+void release(entt::registry& registry, entt::entity body, RootMotionComponent& component) {
+    if (component.givenVelocity == glm::vec3(0.0f)) return;
+    if (body != entt::null) {
+        auto* rigid = registry.try_get<RigidBodyComponent>(body);
+        if (rigid != nullptr && rigid->isKinematic && rigid->velocity == component.givenVelocity) rigid->velocity = glm::vec3(0.0f);
+    }
+    component.givenVelocity = glm::vec3(0.0f);
+}
+
+// Moves the body by the tick's motion. True when it wrote the body's velocity, which is then remembered to be taken back.
+bool moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& component, const glm::vec3& delta, float turn,
               float tickSeconds) {
+    const auto remember = [&registry, body, &component] {
+        const auto* rigid = registry.try_get<RigidBodyComponent>(body);
+        component.givenVelocity = rigid != nullptr ? rigid->velocity : glm::vec3(0.0f);
+        return true;
+    };
     if (const auto* controller = registry.try_get<CharacterControllerComponent>(body)) {
         const float length = glm::length(controller->up);
         const glm::vec3 up = std::isfinite(length) && length > 1.0e-6f ? controller->up / length : glm::vec3(0.0f, 1.0f, 0.0f);
@@ -304,27 +320,28 @@ void moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& 
         const CharacterMoveResult result = CharacterController::Move(registry, body, velocity, tickSeconds);
         if (result.refused) {
             component.verticalSpeed = before;
-            return;
+            return false;
         }
         const CharacterControllerComponent::State& state = registry.get<CharacterControllerComponent>(body).state;
         if (component.useGravity && ((state.grounded && component.verticalSpeed <= 0.0f) || (state.onCeiling && component.verticalSpeed > 0.0f))) {
             component.verticalSpeed = 0.0f;
         }
         if (auto* transform = registry.try_get<TransformComponent>(body)) transform->rotation.y += turn;
-        return;
+        return remember();
     }
 
-    if (delta == glm::vec3(0.0f) && turn == 0.0f) return;
+    if (delta == glm::vec3(0.0f) && turn == 0.0f) return false;
     auto* transform = registry.try_get<TransformComponent>(body);
-    if (transform == nullptr) return;
+    if (transform == nullptr) return false;
+    bool written = false;
     if (const auto* rigid = registry.try_get<RigidBodyComponent>(body)) {
         if (!rigid->isKinematic) {
             warnOnce(component, "Root motion does not move a dynamic body; make it kinematic or give it a character controller.");
-            return;
+            return false;
         }
         // Moved as MoveKinematic moves one, so that what stands on it is carried.
         const glm::vec3 at = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, body)[3]);
-        PhysicsSystem::MoveKinematic(registry, body, at + delta, tickSeconds);
+        written = PhysicsSystem::MoveKinematic(registry, body, at + delta, tickSeconds);
     } else {
         glm::vec3 local = delta;
         const auto* hierarchy = registry.try_get<HierarchyComponent>(body);
@@ -335,6 +352,7 @@ void moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& 
         transform->position += local;
     }
     registry.get<TransformComponent>(body).rotation.y += turn;
+    return written ? remember() : false;
 }
 
 } // namespace
@@ -357,12 +375,16 @@ void RootMotionSystem::Tick(entt::registry& registry, float tickSeconds) {
         RootMotionComponent& component = registry.get<RootMotionComponent>(entity);
         component.motion = glm::vec3(0.0f);
         component.turned = 0.0f;
-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        const entt::entity body = bodyOf(registry, entity, component);
+        if (anyInactive && !Activation::IsActive(registry, entity)) {
+            release(registry, body, component);
+            continue;
+        }
 
         const RootMotion::Motion motion = motionOf(registry, library, entity, component);
-        const entt::entity body = bodyOf(registry, entity, component);
         if (body == entt::null) {
             warnOnce(component, "Root motion names a body that is not there.");
+            release(registry, body, component);
             continue;
         }
 
@@ -379,7 +401,7 @@ void RootMotionSystem::Tick(entt::registry& registry, float tickSeconds) {
         }
         component.motion = delta;
         component.turned = turn;
-        if (component.apply) moveBody(registry, body, component, delta, turn, tickSeconds);
+        if (!component.apply || !moveBody(registry, body, component, delta, turn, tickSeconds)) release(registry, body, component);
     }
 }
 
