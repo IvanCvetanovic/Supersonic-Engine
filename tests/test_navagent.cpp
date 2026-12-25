@@ -424,6 +424,7 @@ static void testACheckpointBringsTheRunningStateBack() {
 // ---- movement -------------------------------------------------------------------------------------------------------------------
 
 constexpr float kTick = 0.05f;   // the design rate, 20 Hz
+constexpr float kPi = 3.14159265358979323846f;
 constexpr float kHalfPi = 1.5707963267948966f;
 
 const NavAgentWorld kOpen{};   // no grid: nothing to walk into
@@ -996,6 +997,74 @@ static void testEveryRouteOnRandomFieldsIsWalked() {
         }
         CHECK_MSG(failed == 0, std::to_string(failed) + " of " + std::to_string(tried) + " routes not walked, radius " + std::to_string(radius));
     }
+}
+
+// Turning on the spot and speeding up are not being stuck: a slow unit arrives, at 20 and at 60 ticks a second.
+static void testASlowUnitIsNotStuckWhileItTurnsOrSpeedsUp() {
+    struct Case {
+        float turnRate;
+        float acceleration;
+        float radius;
+        float angle;     // of the goal from the way it faces (+x), radians
+        float distance;  // metres
+    };
+    std::vector<Case> cases = {{0.5f, 16.0f, 0.4f, kPi, 8.0f},  {0.8f, 16.0f, 0.4f, kPi, 8.0f},  {1.0f, 16.0f, 0.4f, kPi, 2.0f},
+                               {12.5f, 0.25f, 0.4f, 0.0f, 20.0f}, {12.5f, 0.5f, 1.0f, 0.0f, 20.0f}, {12.5f, 1.0f, 1.5f, 0.0f, 20.0f},
+                               {0.5f, 0.5f, 0.4f, kPi, 6.0f}};
+    for (const float angle : {0.3f, 1.2f, 2.0f, 2.6f, 3.1f}) {
+        for (const float distance : {0.4f, 1.0f, 3.0f, 8.0f}) cases.push_back({1.0f, 16.0f, 0.4f, angle, distance});
+    }
+    for (const float dt : {0.05f, 1.0f / 60.0f}) {
+        for (const Case& c : cases) {
+            Field field(48, 48);
+            entt::registry registry;
+            const entt::entity unit = makeUnit(registry, "Unit", {24.5f, 0, 24.5f});
+            NavAgentComponent& agent = registry.get<NavAgentComponent>(unit);
+            agent.maxTurnRate = c.turnRate;
+            agent.maxAcceleration = c.acceleration;
+            agent.radius = c.radius;
+            agent.state.heading = {1.0f, 0.0f};
+            CHECK(NavAgentSystem::MoveTo(registry, unit, {24.5f + c.distance * std::cos(c.angle), 0, 24.5f + c.distance * std::sin(c.angle)}));
+            const int ticks = static_cast<int>(60.0f / dt);
+            for (int tick = 0; tick < ticks && stateOf(registry, unit).status == NavAgentComponent::Status::Moving; ++tick) {
+                NavAgentSystem::Update(registry, field.world, dt);
+            }
+            CHECK_MSG(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived,
+                      "turn " + std::to_string(c.turnRate) + " accel " + std::to_string(c.acceleration) + " angle " + std::to_string(c.angle) +
+                          " distance " + std::to_string(c.distance) + " dt " + std::to_string(dt));
+        }
+    }
+}
+
+// A heavy unit at full speed, sent back the way it came, turns round: the window it is measured over covers the reversal.
+static void testASlowUnitReversesWithoutGivingUp() {
+    for (const float acceleration : {0.5f, 1.0f, 2.0f}) {
+        Field field(200, 8);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {60.5f, 0, 4.5f});
+        registry.get<NavAgentComponent>(unit).maxAcceleration = acceleration;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {199.5f, 0, 4.5f}));
+        field.run(registry, unit, 240);
+        CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Moving);
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {10.5f, 0, 4.5f}));
+        for (int tick = 0; tick < 2000 && stateOf(registry, unit).status == NavAgentComponent::Status::Moving; ++tick) {
+            NavAgentSystem::Update(registry, field.world, kTick);
+        }
+        CHECK_MSG(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived, "acceleration " + std::to_string(acceleration));
+    }
+}
+
+// The control: a slow unit that really cannot get there still gives up, only later.
+static void testASlowUnitStillGivesUp() {
+    Field field(12, 12);
+    for (uint32_t y = 0; y < 12; ++y) field.wall(6, y);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 5.5f});
+    registry.get<NavAgentComponent>(unit).maxTurnRate = 0.5f;
+    registry.get<NavAgentComponent>(unit).maxAcceleration = 0.5f;
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {9.5f, 0, 5.5f}));
+    for (int tick = 0; tick < 2000; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
 }
 
 static void testAUnitFollowsAFlowField() {
@@ -1673,6 +1742,9 @@ void runTests() {
     testALargerSizeClassKeepsOffTheWalls();
     testAUnitInItsClassesMarginNeverGoesThroughAWall();
     testAUnitInAThickWallLeavesByTheNearSide();
+    testASlowUnitIsNotStuckWhileItTurnsOrSpeedsUp();
+    testASlowUnitReversesWithoutGivingUp();
+    testASlowUnitStillGivesUp();
     testAUnitStandsOnTheTerrain();
     testTheHighestTerrainUnderAUnitWins();
     testAUnitOnTheXYPlane();

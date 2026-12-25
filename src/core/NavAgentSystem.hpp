@@ -40,7 +40,8 @@ struct NavAgentComponent {
     float maxAcceleration{16.0f};         // metres a second squared; 0 is no limit
     float maxTurnRate{12.5663706f};       // radians a second the heading turns; 0 is no limit
     float arriveRadius{0.25f};            // metres: within this of its goal a unit has arrived
-    float stuckSeconds{1.5f};             // how long without progress before it gives up (or repaths); 0 is never
+    float stuckSeconds{1.5f};             // how long without progress before it gives up (or repaths); 0 is never. A unit that turns or
+                                          // speeds up slowly is given that time on top (a half turn, a reversal at full speed)
     uint32_t sizeClass{0};                // NavClearance class in cells, the walls it keeps off (NavAgentWorld::classes)
     bool faceHeading{true};               // write the heading into the transform's yaw
     bool followGround{true};              // on an XZ grid, stand on the highest heightfield terrain under it

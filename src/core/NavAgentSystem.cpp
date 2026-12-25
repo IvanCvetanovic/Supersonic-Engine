@@ -342,6 +342,7 @@ struct Step {
     NavAgentComponent::State state;
     glm::vec3 position{0.0f};
     glm::vec2 desired{0.0f};  // the velocity it wants, before anyone else is taken into account
+    float aim{0.0f};          // how far off the point it steers at is
     float yaw{0.0f};
     bool turns{false};
 };
@@ -374,9 +375,11 @@ bool sees(const NavAgentWorld& world, const glm::vec2& from, const glm::vec2& to
     return world.grid->LineOfSight(a, b);
 }
 
-// What a unit's orders want this tick: a velocity, the way it has left, and whether it waits for a field (and is not stuck while it does).
+// What a unit's orders want this tick: a velocity, how far off the point it steers at is, the way it has left, and whether it waits for a field
+// (and is not stuck while it does).
 struct Want {
     glm::vec2 velocity{0.0f};
+    float aim{0.0f};
     float remaining{0.0f};
     bool waiting{false};
 };
@@ -398,6 +401,7 @@ Want toward(const NavAgentComponent& agent, const NavAgentWorld& world, const Sh
             NavAgentComponent::State& state, float dt) {
     Want want;
     want.remaining = length(point - at);
+    want.aim = want.remaining;
     const float arrive = std::max(usable(agent.arriveRadius), kOnGoal);
     if (want.remaining <= arrive ||
         (want.remaining <= arrive + groupRadius(agent, shared, planar(world.bounds, state.target)) && sees(world, at, point))) {
@@ -450,6 +454,7 @@ Want alongPath(const NavAgentComponent& agent, const NavAgentWorld& world, const
     // Close to a corner it cannot see round yet, it brakes onto the waypoint rather than overshoot it.
     want.velocity = closingOnIt ? Steering::Arrive(at, point, usable(agent.maxSpeed), usable(agent.maxAcceleration), dt)
                                 : Steering::Seek(at, point, usable(agent.maxSpeed));
+    want.aim = length(point - at);
     want.remaining = pathRemaining(world.bounds, state, at);
     return want;
 }
@@ -511,6 +516,7 @@ Want downField(const NavAgentComponent& agent, const NavAgentWorld& world, Share
         want.waiting = true;
         return want;
     }
+    want.aim = want.remaining;
     want.velocity = Steering::Arrive(at, at + direction * (want.remaining / size), usable(agent.maxSpeed), usable(agent.maxAcceleration), dt);
     return want;
 }
@@ -528,6 +534,18 @@ Want wantFor(const NavAgentComponent& agent, const NavAgentWorld& world, Shared&
     return toward(agent, world, shared, at, planar(world.bounds, state.target), state, dt);
 }
 
+// How long a unit is measured over: its stuckSeconds, and for one that turns or speeds up slowly the time a half turn and a reversal at full
+// speed take on top (when either is more than half of stuckSeconds, so that a quick unit is measured as written).
+float stuckWindow(const NavAgentComponent& agent, float patience) {
+    float window = patience;
+    const float rate = usable(agent.maxTurnRate);
+    if (rate > 0.0f && kPi / rate > 0.5f * patience) window += kPi / rate;
+    const float acceleration = usable(agent.maxAcceleration);
+    const float reversal = acceleration > 0.0f ? 2.0f * usable(agent.maxSpeed) / acceleration : 0.0f;
+    if (reversal > 0.5f * patience) window += reversal;
+    return window;
+}
+
 // A unit that neither moved nor shortened its way in the last window asks for another route (a path unit of class 0) or gives up.
 void watchProgress(const NavAgentComponent& agent, const NavAgentWorld& world, const glm::vec2& at, Want& want, NavAgentComponent::State& state,
                    float dt) {
@@ -537,7 +555,7 @@ void watchProgress(const NavAgentComponent& agent, const NavAgentWorld& world, c
         state.windowTicks = 0;
         return;
     }
-    const uint32_t window = static_cast<uint32_t>(std::max(1l, std::lround(std::min(patience / dt, 1.0e6f))));
+    const uint32_t window = static_cast<uint32_t>(std::max(1l, std::lround(std::min(stuckWindow(agent, patience) / dt, 1.0e6f))));
     if (state.windowTicks != 0 && state.windowTicks < window) {
         ++state.windowTicks;
         return;
@@ -581,10 +599,12 @@ Step planUnit(const entt::registry& registry, const NavAgentWorld& world, Shared
     const NavCostMap* walls = wallsFor(world, agent.sizeClass);
     if (step.state.status == Status::Moving && walls != nullptr && wayOut(world.bounds, world.grid->CostMap(), *walls, start, out)) {
         want.velocity = Steering::Seek(start, out, usable(agent.maxSpeed));
+        want.aim = length(out - start);
         want.waiting = false;
     }
     watchProgress(agent, world, start, want, step.state, dt);
     step.desired = step.state.status == Status::Moving ? want.velocity : glm::vec2(0.0f);
+    step.aim = want.aim;
     return step;
 }
 
@@ -604,7 +624,14 @@ void moveUnit(const entt::registry& registry, const NavAgentWorld& world, Step& 
         if (state.heading == glm::vec2(0.0f)) state.heading = facing(world.bounds, transform.rotation);
         const float rate = usable(agent.maxTurnRate);
         state.heading = turned(state.heading, direction, rate * dt);
-        if (rate > 0.0f) wanted *= std::max(0.0f, state.heading.x * direction.x + state.heading.y * direction.y);
+        if (rate > 0.0f) {
+            // A unit whose turning circle is wider than its arrival tolerates would circle its aim: it holds its speed to what lets it turn onto it.
+            if (step.aim > 0.0f && usable(agent.maxSpeed) > rate * (usable(agent.radius) + usable(agent.arriveRadius))) {
+                const float across = std::fabs(state.heading.x * direction.y - state.heading.y * direction.x);
+                if (across > 0.0f) wanted = std::min(wanted, rate * step.aim / (2.0f * across));
+            }
+            wanted *= std::max(0.0f, state.heading.x * direction.x + state.heading.y * direction.y);
+        }
     }
     glm::vec2 change = (makingWay ? target : state.heading * wanted) - state.velocity;
     const float acceleration = usable(agent.maxAcceleration);
