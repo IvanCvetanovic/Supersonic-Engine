@@ -1284,6 +1284,13 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS17: widen the default hash for strategy components | As built: no; there are none yet, and `RegisterExtendedCoverage` is unchanged. Other way: add each as it is built, moving pinned values with an UPGRADING entry. | [HS17](2026-11-27-plan/cards/HS17.md) |
 | HS17: naming a contributor's writes | As built: numbered (`#3`), or named by the contributor with `StateHash::Mixer::Named`, which moves no hash. Other way: require a name in a new signature. | [HS17](2026-11-27-plan/cards/HS17.md) |
 | HS17: how a dump is asked for | As built: two launch flags, `--state-dump` and `--state-dump-tick`; a game may call `RecordingSession::SetDivergenceHook` itself. Other way: write one beside every diverging replay without being asked. | [HS17](2026-11-27-plan/cards/HS17.md) |
+| HS4: a few fixed size classes, or any radius? | As built: any radius in cells, cached per radius. Other way: fixed classes (small, medium, large), which bounds the memory. | [HS4](2026-11-27-plan/cards/HS4.md) |
+| HS4: what a unit of radius r keeps clear | As built: more than `10r + 4` from every wall in the search's 10 and 14, the map's edge a wall, and an open cell keeps its own cost (mud under its edge does not slow it). Other way: a Chebyshev square, an open edge, or the dearest cost under the unit. | [HS4](2026-11-27-plan/cards/HS4.md) |
+| HS4: does `CanPlace` leave a lane around a building? | As built: it asks for the class given: radius 0 is the footprint alone, radius `2r + 1` keeps units of radius r passing between it and a wall. Other way: a margin argument of its own. | [HS4](2026-11-27-plan/cards/HS4.md) |
+| HS4: the nearest free cell | As built: a fixed spiral (rings, sides' middles first), and free does not mean reachable. Other way: nearest by path cost, which is a search. | [HS4](2026-11-27-plan/cards/HS4.md) |
+| HS4: taking a building away | As built: the cost saved from before the first obstacle returns, so the static world is written first. Other way: recompose the map from the static layer and every obstacle. | [HS4](2026-11-27-plan/cards/HS4.md) |
+| HS4: which terrain blocks a cell | As built: any triangle wholly on the terrain that is steeper than the limit or has a corner under water; cells off the terrain are left; only an upright terrain and an XZ grid. Other way: a share of the cell, a slope cost instead of a wall, or tilted terrains. | [HS4](2026-11-27-plan/cards/HS4.md) |
+| HS4: hierarchical pathfinding and a navmesh | Both stay out, as the row says, and the 1,048,576-cell cap stays. Other way: a row of their own when a game needs bigger maps. | [HS4](2026-11-27-plan/cards/HS4.md) |
 
 ## 6. What the cloud already ran
 
@@ -3615,6 +3622,14 @@ Card: [HS17.md](2026-11-27-plan/cards/HS17.md). `--state-dump <file>` writes wha
 | [ ] | PC | agent | BK.HS17.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_statebreakdown`, `test_determinism`, `test_replay`, `test_launchoptions`, `test_simdriver` | No warning, 0 failures. `test_statebreakdown` holds `StateHash::Compute` to values read under GCC 13.3 before the change: one that differs on MSVC is a finding to report, not a value to move |
 | [ ] | PC and a laptop | agent | BK.HS17.02: from the repository root, `SupersonicHeadless --scene assets/scenes/MainScene.scene --frames 180 --record run.replay --state-dump a.dump --state-dump-tick 120` on one; `--replay run.replay --state-dump b.dump --state-dump-tick 120` on the other; compare the two files | The same bytes. If they differ, the first line that differs names a tick, or an entity and a field: record it (that is a cross-machine desync, what the card is for). A difference only in the readable value after the hex bytes is a formatting finding |
 | [ ] | one laptop | agent | BK.HS17.03: the windowed app: `SupersonicEngine --scene assets/scenes/MainScene.scene --frames 130 --fixed-step --state-dump w.dump --state-dump-tick 120` | A `[StateDump] Wrote the state of tick 120` line; `w.dump` equals `a.dump` of BK.HS17.02 from the same machine, byte for byte |
+
+#### HS4, nav map features (branch `cloud/bk-nav`)
+
+Card: [HS4.md](2026-11-27-plan/cards/HS4.md). Size classes, dynamic obstacles, terrain stamping and placement queries on a navigation grid; nothing draws.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS4.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navmap`, `test_nav`, `test_flowfield`, `test_determinism`, `test_heightfield`, `test_heightmap` | No warning, 0 failures; `test_navmap` 20,711 checks. It pins a fold of class maps (13752641732286126303) and of a terrain stamp (4840626328574191645) read under GCC 13.3: another value on MSVC is a finding about floating point in the terrain read, never a value to adjust |
 
 #### HP1, fast projectiles (branch `cloud/bk-shooter`)
 

@@ -50,3 +50,31 @@ A real map needs units of different sizes, buildings that appear and disappear, 
 - Hierarchical pathfinding, and a navmesh? [Both stay out, as the row says; the 1,048,576-cell cap stays.]
 
 **Not in this row.** Incremental field repair (D* Lite), incremental erosion, a cost on slopes, a script ABI block, a footprint from a world box, carrying obstacles in a save, `FindPath` of a class (a game copies the eroded costs into a `NavGrid`), HS5's movement.
+
+## As built (25 December 2026, branch `cloud/bk-nav`)
+
+- `core/NavClearance.{hpp,cpp}` (`NavWallDistances`, `NavCanPlace`, `NavNearestFree`, `NavClearance`), `core/NavObstacles.{hpp,cpp}`, `NavFootprint` in `core/NavCostMap.hpp`, `NavTerrainOptions` and `NavSystem::StampHeightfield`, `StampHeightfields`, `PublishObstacles`, `PublishedObstacles`, and `tests/test_navmap.cpp` (the 113th suite, 20,711 checks). Nothing in the engine calls any of it. No component, no script ABI, no file format, no tick step.
+- Commits: `09a1748` the card; `2eb9039` size classes (suite registered, counts); `05e11e7` placement queries; `1db8dfd` obstacles and publishing; `6883ff5` terrain; `6fab999` the turned-terrain case; and the closing commit (this section, ARCHITECTURE 12c, the tracker, the queue rows).
+
+**Where it differs from the design above**
+- A lattice point within 0.001 terrain units outside the terrain's edge counts as on it. A quarter turn made with sines and cosines is not exact, and without this a turned terrain lost the cells along one edge.
+- "Upright" is also refused for a sheared terrain (its two ground axes not level and square to one another), so that the transpose of the axes takes a world point back into the terrain.
+- `CanPlace` of class r leaves at least r open cells between the footprint and a wall in the same row or column; on a diagonal the corners are rounded, as the class map's are.
+
+**Found while building.** The turned-terrain case uses exact matrices, which cannot tell whether the edge slack is there, so a second case turns a terrain with `glm::rotate`; removing the slack fails it. The planned claim that a placed footprint keeps r open cells everywhere was wrong on a diagonal (below).
+
+**Measured** (the cloud box, GCC 13.3 Release, two other builds running; medians of five, a map with about one wall in twenty-three)
+
+| map | wall distances | first class map (distances and erosion) | terrain stamp (aligned, one square a cell, 600 thousandths and water) |
+|---|---|---|---|
+| 256 | 0.6 ms | 1.0 ms | 15 ms |
+| 512 | 2.7 ms | 3.9 ms | 50 ms |
+| 1,024 | 11 ms | 17 ms | 207 ms |
+
+A terrain is stamped once at load. A class map is remade when the map's content changes, so a game with three classes and a building placed on a 1,024 map pays about one transform and three passes, some tens of milliseconds, on the tick the building lands; incremental erosion is the next step if a game needs it.
+
+**Not built.** Hierarchical pathfinding, a navmesh (the row refuses both), incremental field repair, incremental erosion, a slope cost, a script ABI block, a footprint made from a world box, obstacles in a runtime save, a `NavGrid` path of a class (copy the class map's costs into a grid), a bench in `tools/bench`.
+
+**Verification (cloud).** Every part's cases were run against a stub and seen to fail before the code (the class maps against identity, the queries and obstacles against returning false, the terrain against stamping nothing). Controls: the erosion oracle with a threshold a diagonal short and with an open edge, the base map in place of the class map, the spiral with corners first, an obstacle model that restores under a standing building, the slope rule by the steepest edge, one sample a cell stepping over a trench. 20 planted defects in the new code, every one failing `test_navmap`. GCC 13.3 Release with `SUPERSONIC_WERROR`, every target; all 115 ctest entries pass under `xvfb-run` (`test_json`, `test_inputmap`, `test_savegame` and `test_hotreload` Skipped by their own lines, as on this box without a comma locale and as root); `test_navmap` also under AddressSanitizer and UndefinedBehaviorSanitizer with no finding; Clang 18.1.3 `-Werror` accepts the new sources and the suite (syntax only); `tools/check.sh docs` passes. `test_nav`'s pinned default stamp and every other pinned value are unmoved. The full gate runs at integration.
+
+**Local.** BK.HS4.01 (MSVC build and suites), [local testing queue](../../2026-12-05-local-testing-queue.md). Owner decisions are in its Section 5.
