@@ -750,6 +750,46 @@ static void refusedPackage(const PackageOptions& options, const std::vector<std:
 
 static std::set<std::string> manifestPaths(const fs::path& folder);
 
+// A package whose tables the game cannot read would stop at startup (HU4), so the packager reads what it will ship: a preset's export is refused, writing nothing, and
+// the plain package says it is not whole. A file the export leaves out is not read, and a folder a preset lists among its trees is read all the same.
+static void testAPackageWhoseStringTablesCannotBeReadIsNotASuccess() {
+    cleanup();
+    const fs::path root = makeProject("strings");
+    const std::string english = R"({"language": "en", "strings": {"menu.play": "Play"}})";
+    const std::string german = R"({"language": "de", "strings": {"menu.play": "Spielen"}})";
+    put(root / "assets" / "lang" / "en.json", english);
+    put(root / "assets" / "lang" / "de.json", R"({"language": "de", "strings": {"menu.play": "Spielen",}})");
+    refusedPackage(optionsFor(root), {"de.json", "expected string"}, "a translation with a trailing comma");
+    PackageOptions asTree = optionsFor(root);
+    asTree.trees = {"shaders", "scenes", "textures", "lang"};
+    refusedPackage(asTree, {"de.json", "expected string"}, "the same, with the folder among the preset's trees");
+
+    PackageOptions plain = optionsFor(root);
+    plain.strict = false;
+    plain.outputFolder = "plain";
+    const PackageReport loose = GamePackager::Package(plain);
+    CHECK_MSG(loose.status == PackageReport::Status::Partial && mentions(loose, "de.json"), "the plain package is not whole: " + describe(loose));
+
+    PackageOptions without = optionsFor(root);
+    without.outputFolder = "without";
+    without.excludes = {"assets/lang/de.json"};
+    const PackageReport left = GamePackager::Package(without);
+    CHECK_MSG(left.status == PackageReport::Status::Packaged, "a file that is left out is not read: " + describe(left));
+
+    put(root / "assets" / "lang" / "de.json", german);
+    put(root / "assets" / "lang" / "en.json", R"({"language": "en", "strings": {"menu.play": "Play",}})");
+    refusedPackage(optionsFor(root), {"en.json", "expected string"}, "the English table itself with a trailing comma");
+    put(root / "assets" / "lang" / "en.json", english);
+    put(root / "assets" / "lang" / "also.json", german);
+    refusedPackage(optionsFor(root), {"there is already a table of de"}, "two tables of one language");
+    fs::remove(root / "assets" / "lang" / "also.json");
+    PackageOptions right = optionsFor(root);
+    right.outputFolder = "right";
+    const PackageReport fine = GamePackager::Package(right);
+    CHECK_MSG(fine.status == PackageReport::Status::Packaged, describe(fine));
+    cleanup();
+}
+
 static void testAPackageCarriesTheNotices() {
     cleanup();
     const std::vector<std::string> shipped = {"licenses/A.txt", "licenses/B.txt", "licenses/LICENSE", "licenses/THIRD_PARTY_LICENSES.md", "licenses/index.tsv"};
@@ -1457,6 +1497,7 @@ static void testTheCleanUpStaysInsideItsOwnFolder() {
 static void runTests() {
     testAPackagedGameCarriesItsFonts();
     testAPackagedGameCarriesItsStrings();
+    testAPackageWhoseStringTablesCannotBeReadIsNotASuccess();
     testAPackagedFolderIsOneTheRuntimeWillAnchorTo();
     testTheManifestNamesTheSceneItWasGiven();
     testAPackagedGameShipsAssetIdentities();

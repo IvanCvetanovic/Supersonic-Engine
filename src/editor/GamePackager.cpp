@@ -165,8 +165,9 @@ GameManifest projectManifest(const fs::path& root) {
 }
 
 // The string tables a game shows its keys in (HU4): the project's manifest names a folder, or assets/lang holds tables of the engine's. A game with none reports
-// nothing, so that a package of a project without tables is the one it always was. `manifestStrings` is set when the package's manifest has to name the folder.
-Group planStrings(const fs::path& root, std::string& manifestStrings) {
+// nothing, so that a package of a project without tables is the one it always was. `manifestStrings` is set when the package's manifest has to name the folder,
+// and `tablesAt` to the folder, in the package's spelling, when there are tables to read.
+Group planStrings(const fs::path& root, std::string& manifestStrings, std::string& tablesAt) {
     const GameManifest manifest = projectManifest(root);
     const std::string folder = GameRuntime::ResolveStringsFolder(
         manifest, std::string(),
@@ -190,7 +191,28 @@ Group planStrings(const fs::path& root, std::string& manifestStrings) {
         return group;
     }
     if (nameOf(folder) != GameRuntime::kConventionalStringsFolder) manifestStrings = manifestNameOf(folder);
+    tablesAt = nameOf(folder);
     return group;
+}
+
+// The tables as the game will read them (StringTable::LoadFolder: every *.json directly in the folder, one table a language), from the files the package will hold.
+// "" when they are right, else the first file that is not: a game whose tables cannot be read stops at startup.
+std::string tableProblem(const fs::path& root, const std::string& folder, const std::set<std::string>& planned) {
+    StringTable table;
+    const std::string under = folder + "/";
+    for (const std::string& path : planned) {
+        if (path.rfind(under, 0) != 0 || path.find('/', under.size()) != std::string::npos) continue;
+        const fs::path relative = ExportPathFromUtf8(path);
+        if (relative.extension() != ".json") continue;
+        std::ifstream file(resolveIn(root, relative), std::ios::binary);
+        std::string problem = "it cannot be opened";
+        if (file.is_open()) {
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            (void)table.Add(text, problem);
+        }
+        if (!problem.empty()) return path.substr(under.size()) + ": " + problem;
+    }
+    return {};
 }
 
 // The joint palette size (HK1) the project's own game.manifest, at its root, asks for, else the default, and which way its HUD reads (HU5: projectUiDirection).
@@ -497,7 +519,8 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
     }
     groups.push_back(std::move(named));
     std::string manifestStrings;
-    groups.push_back(planStrings(root, manifestStrings));
+    std::string tablesAt;
+    groups.push_back(planStrings(root, manifestStrings, tablesAt));
 
     // Excludes drop files from the trees and cache/gltf (and from the named files, which live in them), never the program, the libraries or the manifest.
     std::set<std::string> planned;
@@ -508,6 +531,11 @@ PackageReport GamePackager::Package(const PackageOptions& options) {
         });
         // A named file a tree already holds is copied once.
         std::erase_if(group.files, [&](const Item& item) { return !planned.insert(item.to).second; });
+    }
+
+    if (!tablesAt.empty()) {
+        const std::string problem = tableProblem(root, tablesAt, planned);
+        if (!problem.empty()) groups.back().problems.push_back(" (the string tables cannot be read: " + problem + ")");
     }
 
     if (strict) {
