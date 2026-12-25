@@ -787,6 +787,102 @@ static void testTheCheckerFindsWhatIsPlantedAndNothingElse() {
     CHECK_MSG(!broken.ran && broken.error.find("broken.scene") != std::string::npos, broken.error);
 }
 
+// ============================================ A replay =================================================================================
+
+namespace {
+
+const char* const kMainScene = "assets/scenes/MainScene.scene";
+
+// Holds two keyed elements and, when asked, changes what they show in the middle of the run. `meddles` changes something the hash does see,
+// which is the control: the same tick, and a replay must notice it.
+class LanguageLayer final : public EngineLayer {
+public:
+    bool switches{false};
+    bool meddles{false};
+    // The caller's: the host, and this layer with it, are gone when RunHeadless returns.
+    std::vector<std::string>* shown{nullptr};
+
+    const char* Name() const override { return "Language"; }
+    void OnAttach(entt::registry& registry) override {
+        Localisation& localisation = registry.ctx().emplace<Localisation>();
+        std::string error;
+        CHECK_MSG(localisation.Table().Add(kUiEnglish, error), error);
+        CHECK_MSG(localisation.Table().Add(kUiGerman, error), error);
+        m_label = registry.create();
+        registry.emplace<UITextComponent>(m_label).textKey = "menu.play";
+    }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        Localisation& localisation = registry.ctx().get<Localisation>();
+        ++m_tick;
+        if (switches && m_tick == 20) localisation.SetLanguage("de");
+        if (switches && m_tick == 40) localisation.SetPseudo(true);
+        if (switches && m_tick == 50) registry.get<UITextComponent>(m_label).textKey = "long";
+        if (meddles && m_tick == 20) {
+            for (const entt::entity entity : registry.view<TransformComponent, RigidBodyComponent>()) registry.get<TransformComponent>(entity).position.x += 0.5f;
+        }
+        const UITextComponent& label = registry.get<UITextComponent>(m_label);
+        const std::string now = localisation.Text(label.textKey, label.args);
+        if (shown->empty() || shown->back() != now) shown->push_back(now);
+    }
+
+private:
+    entt::entity m_label{entt::null};
+    int m_tick{0};
+};
+
+struct Ran {
+    int code{-1};
+    std::string out, err;
+    std::vector<std::string> shown;
+};
+
+Ran run(const LaunchOptions& options, bool switches, bool meddles) {
+    Input::IgnoreLiveDevices(false);
+    std::ostringstream out, err;
+    Ran ran;
+    const GameManifest manifest;
+    ran.code = RunHeadless(
+        options, &manifest,
+        [&](SimulationHost& host) {
+            auto made = std::make_unique<LanguageLayer>();
+            made->switches = switches;
+            made->meddles = meddles;
+            made->shown = &ran.shown;
+            host.PushLayer(std::move(made));
+        },
+        HeadlessStreams{&out, &err});
+    ran.out = out.str();
+    ran.err = err.str();
+    Input::IgnoreLiveDevices(false);
+    return ran;
+}
+
+} // namespace
+
+static void testSwitchingLanguageInTheMiddleOfAReplayKeepsTheStateHash() {
+    const fs::path file = scratch("replay") / "session.replay";
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = kMainScene;
+    options.maxFrames = 90;
+    options.fixedDelta = 1.0f / 60.0f;
+    options.recordPath = file.string();
+    const Ran recorded = run(options, false, false);
+    CHECK_MSG(recorded.code == 0, recorded.out + recorded.err);
+    CHECK_MSG(recorded.shown == std::vector<std::string>{"Play"}, "recorded in English throughout");
+
+    options.recordPath.clear();
+    options.replayPath = file.string();
+    const Ran switched = run(options, true, false);
+    CHECK_MSG(switched.code == 0 && switched.out.find("result=ok") != std::string::npos, switched.out + switched.err);
+    CHECK_MSG(switched.shown == (std::vector<std::string>{"Play", "Spiel jetzt starten", PseudoText("Spiel jetzt starten"),
+                                                          PseudoText("eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf")}),
+              "it did switch: " + joined(switched.shown));
+
+    const Ran meddled = run(options, false, true);
+    CHECK_MSG(meddled.code == 1 && meddled.out.find("result=diverged") != std::string::npos, meddled.out + meddled.err);
+}
+
 static void runTests() {
     testTheLanguageSubtagIsWhatStandsBeforeTheFirstSeparator();
     testAPosixNameMakesATag();
@@ -810,6 +906,7 @@ static void runTests() {
     testAKeyedElementDrawsTheCurrentLanguagesString();
     testAStackMakesRoomForTheLongerString();
     testTheCheckerFindsWhatIsPlantedAndNothingElse();
+    testSwitchingLanguageInTheMiddleOfAReplayKeepsTheStateHash();
 }
 
 TEST_MAIN("test_localisation", 280)
