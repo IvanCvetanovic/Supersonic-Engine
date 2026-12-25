@@ -824,6 +824,27 @@ static void testTheCheckerFindsWhatIsPlantedAndNothingElse() {
     CHECK_MSG(!broken.ran && broken.error.find("broken.scene") != std::string::npos, broken.error);
 }
 
+// A regional table holds only what differs: the game takes every other key from its language's table (StringTable::Find), so the checker must not call them missing.
+// What only English has is still missing from the language, and a key of the regional table alone is still missing from the language's.
+static void testTheCheckerFollowsARegionsFallbackToItsLanguage() {
+    const fs::path root = scratch("check_region");
+    put(root / "lang" / "en.json", R"({"language": "en", "strings": {"a": "A", "b": "B", "n": "N", "e": "E"}})");
+    put(root / "lang" / "pt.json", R"({"language": "pt", "strings": {"a": "Apt", "b": "Bpt", "n": "Npt"}})");
+    put(root / "lang" / "pt_br.json", R"({"language": "pt-BR", "strings": {"b": "Bbr", "br": "Só"}})");
+    put(root / "lang" / "en_gb.json", R"({"language": "en-GB", "strings": {"b": "Bgb"}})");
+    put(root / "lang" / "de-AT.json", R"({"language": "de-AT", "strings": {"a": "Aat"}})");
+    const StringCheck::Report report = StringCheck::Check((root / "lang").string(), {});
+    CHECK_MSG(report.ran, report.error);
+    std::vector<std::string> missing;
+    for (const std::string& finding : findingsOf(report)) {
+        if (finding.rfind("missing ", 0) == 0) missing.push_back(finding);
+    }
+    const std::vector<std::string> expected{
+        "missing de-AT b", "missing de-AT br", "missing de-AT e", "missing de-AT n",   // there is no de table: these show in English or as the key
+        "missing en br", "missing en-GB br", "missing pt br", "missing pt e", "missing pt-BR e"};
+    CHECK_MSG(missing == expected, lines(missing));
+}
+
 // ============================================ A replay =================================================================================
 
 namespace {
@@ -944,6 +965,7 @@ static void runTests() {
     testAKeyedElementDrawsTheCurrentLanguagesString();
     testAStackMakesRoomForTheLongerString();
     testTheCheckerFindsWhatIsPlantedAndNothingElse();
+    testTheCheckerFollowsARegionsFallbackToItsLanguage();
     testSwitchingLanguageInTheMiddleOfAReplayKeepsTheStateHash();
 }
 

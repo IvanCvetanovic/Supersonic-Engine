@@ -160,7 +160,9 @@ Report Check(const std::string& stringsFolder, const std::vector<std::string>& c
         for (const std::string& key : keys) {
             const auto found = entries.find(key);
             if (found == entries.end()) {
-                add(Kind::Missing, key, language, "");
+                // The game takes what a regional table lacks from the language's own table (StringTable::Find), so only what that lacks too is missing.
+                const StringTable::Entries* whole = table.Of(Locale::LanguageOf(language));
+                if (whole == nullptr || whole == &entries || whole->count(key) == 0) add(Kind::Missing, key, language, "");
                 continue;
             }
             if (english != nullptr && &entries != english) {

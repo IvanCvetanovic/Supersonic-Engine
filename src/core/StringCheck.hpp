@@ -11,7 +11,7 @@ namespace StringCheck {
 
 enum class Kind {
     UnknownKey,     // a scene or prefab names a key no table has
-    Missing,        // a table lacks a key another has (the English one is asked for what only another has)
+    Missing,        // a table lacks a key another has (the English one is asked for what only another has); a regional table is not asked for what its language's has
     Unused,         // a key no scene or prefab names: a note and not a failure, since a script may name it
     Placeholders,   // a translation loses or adds a {placeholder} against English
     PluralForm      // a plural string lacks a form its language uses (the exact-million "many" of es, fr, it and pt is not asked for)
