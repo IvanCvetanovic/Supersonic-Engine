@@ -43,8 +43,9 @@ struct RecoilComponent {
     uint32_t quietTicks{0};
 };
 
-// The pure functions. Total over any float (a NaN or an infinity in is never a crash) and made of + - * /, sqrt, comparisons
-// and DetMath only, so that a tick that calls them gives the same bits on every compiler the engine builds with.
+// The pure functions. Total over any float (a NaN or an infinity in is never a crash) and made of + - * /, sqrt, fmod (which is
+// exact), comparisons and DetMath only, so that a tick that calls them gives the same bits on every compiler the engine builds
+// with.
 namespace PlayerAim {
 
 constexpr float kMaxPitch = 1.5690509f;   // 89.9 degrees: past it `right` is no longer defined
