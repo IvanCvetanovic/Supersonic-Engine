@@ -4,6 +4,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/ClipEvents.hpp"
 #include "core/InverseKinematics.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
@@ -558,6 +559,8 @@ bool poseByGraph(entt::registry& registry, const AnimationLibrary& library, Anim
     return true;
 }
 
+void widenBounds(entt::registry& registry, entt::entity entity, SkinnedMeshComponent& skin);
+
 // What follows sampling, for a clip's pose and a graph's: the overrides, the palette and the bounds that hold the posed mesh.
 void finishPose(entt::registry& registry, const AnimationLibrary& library, entt::entity entity, const Skeleton& skeleton, SkinnedMeshComponent& skin,
                 std::vector<JointPose>& pose, std::vector<glm::mat4>& locals, SimCounts* sim) {
@@ -574,6 +577,23 @@ void finishPose(entt::registry& registry, const AnimationLibrary& library, entt:
     AnimationSystem::ComposePose(skeleton, locals, skin.jointMatrices);
     if (sim) ++sim->posesEvaluated;
 
+    widenBounds(registry, entity, skin);
+}
+
+// A ragdoll's palette (HP8): the pose its bodies have, or the one it was frozen in.
+void poseByRagdoll(entt::registry& registry, entt::entity entity, const Skeleton& skeleton, SkinnedMeshComponent& skin, std::vector<glm::mat4>& model,
+                   SimCounts* sim) {
+    if (!RagdollSystem::ModelPose(registry, entity, skeleton, model)) {
+        skin.jointMatrices.assign(skeleton.joints.size(), glm::mat4(1.0f));  // a rig that changed under it: the bind pose
+        return;
+    }
+    skin.jointMatrices.resize(skeleton.joints.size());
+    for (std::size_t i = 0; i < skeleton.joints.size(); ++i) skin.jointMatrices[i] = model[i] * skeleton.joints[i].inverseBind;
+    if (sim) ++sim->posesEvaluated;
+    widenBounds(registry, entity, skin);
+}
+
+void widenBounds(entt::registry& registry, entt::entity entity, SkinnedMeshComponent& skin) {
     // Widen the render bounds to the posed extent.
     //
     // Culling reads RenderableComponent's local bounds, which SyncResources
@@ -767,9 +787,23 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
         });
     }
 
+    // A ragdoll is posed by its bodies, with an animator or without one.
+    const auto* ragdolls = std::as_const(registry).storage<RagdollStateComponent>();
+    if (ragdolls != nullptr && !ragdolls->empty()) {
+        std::vector<glm::mat4> model;
+        for (auto entity : registry.view<RagdollStateComponent, SkinnedMeshComponent>()) {
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+            auto& skin = registry.get<SkinnedMeshComponent>(entity);
+            const Skeleton* skeleton = library.GetSkeleton(skin.skeletonID);
+            if (!skeleton || skeleton->empty()) continue;
+            poseByRagdoll(registry, entity, *skeleton, skin, model, sim);
+        }
+    }
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         // Nothing is drawn from a switched-off model, so no pose is built for it.
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (ragdolls != nullptr && ragdolls->contains(entity)) continue;
         auto& animator = registry.get<AnimatorComponent>(entity);
         auto& skin = registry.get<SkinnedMeshComponent>(entity);
 

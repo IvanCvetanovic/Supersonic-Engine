@@ -137,6 +137,8 @@ public:
     // body, every other joint hangs from its parent as at the spawn. False (and `out` untouched) for an entity that is not a ragdoll or whose rig
     // is not the one it spawned from.
     static bool ModelPose(entt::registry& registry, entt::entity character, std::vector<glm::mat4>& out);
+    // The same for a caller that has the rig (the pose pass).
+    static bool ModelPose(entt::registry& registry, entt::entity character, const Skeleton& skeleton, std::vector<glm::mat4>& out);
 
     // In the tick's physics step, after the solver: bodies of a character that is gone are destroyed, and a ragdoll that has lain asleep long
     // enough is frozen. Nothing at all in a registry with no ragdoll.

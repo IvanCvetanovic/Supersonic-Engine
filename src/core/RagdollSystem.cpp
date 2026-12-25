@@ -392,19 +392,24 @@ bool RagdollSystem::Activate(entt::registry& registry, entt::entity character, c
 
 bool RagdollSystem::ModelPose(entt::registry& registry, entt::entity character, std::vector<glm::mat4>& out) {
     if (!registry.valid(character)) return false;
-    const auto* state = registry.try_get<RagdollStateComponent>(character);
     const auto* mesh = registry.try_get<MeshComponent>(character);
     AnimationLibrary* library = libraryOf(registry);
-    if (state == nullptr || mesh == nullptr || library == nullptr || !registry.all_of<TransformComponent>(character)) return false;
+    if (mesh == nullptr || library == nullptr) return false;
     const Skeleton* skeleton = library->GetSkeleton(library->Acquire(mesh->filePath));
-    if (skeleton == nullptr || skeleton->joints.size() != state->rest.size()) return false;
+    return skeleton != nullptr && ModelPose(registry, character, *skeleton, out);
+}
+
+bool RagdollSystem::ModelPose(entt::registry& registry, entt::entity character, const Skeleton& skeleton, std::vector<glm::mat4>& out) {
+    if (!registry.valid(character)) return false;
+    const auto* state = registry.try_get<RagdollStateComponent>(character);
+    if (state == nullptr || !registry.all_of<TransformComponent>(character) || skeleton.joints.size() != state->rest.size()) return false;
     if (state->frozen) {
-        if (state->frozenPose.size() != skeleton->joints.size()) return false;
+        if (state->frozenPose.size() != skeleton.joints.size()) return false;
         out = state->frozenPose;
         return true;
     }
 
-    const std::size_t count = skeleton->joints.size();
+    const std::size_t count = skeleton.joints.size();
     const glm::mat4 toModel = inverseOr(TransformSystem::CurrentWorldMatrix(registry, character));
     std::vector<glm::mat4> pose(count, glm::mat4(1.0f));
     std::vector<std::uint8_t> placed(count, 0);
@@ -418,7 +423,7 @@ bool RagdollSystem::ModelPose(entt::registry& registry, entt::entity character, 
     // Above the first bone, rigid with it.
     if (!state->links.empty() && state->links.front().joint < count && placed[state->links.front().joint] != 0) {
         const std::uint32_t root = state->links.front().joint;
-        for (int up = skeleton->joints[root].parent; up >= 0; up = skeleton->joints[static_cast<std::size_t>(up)].parent) {
+        for (int up = skeleton.joints[root].parent; up >= 0; up = skeleton.joints[static_cast<std::size_t>(up)].parent) {
             const std::size_t at = static_cast<std::size_t>(up);
             if (placed[at] != 0) continue;
             pose[at] = pose[root] * state->rest[at];
@@ -427,7 +432,7 @@ bool RagdollSystem::ModelPose(entt::registry& registry, entt::entity character, 
     }
     for (std::size_t i = 0; i < count; ++i) {
         if (placed[i] != 0) continue;
-        const int parent = skeleton->joints[i].parent;
+        const int parent = skeleton.joints[i].parent;
         pose[i] = parent >= 0 ? pose[static_cast<std::size_t>(parent)] * state->rest[i] : state->rest[i];
     }
     out = std::move(pose);

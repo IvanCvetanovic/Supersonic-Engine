@@ -7,6 +7,7 @@
 #include "core/EntityIds.hpp"
 #include "core/Joints.hpp"
 #include "core/AnimationLibrary.hpp"
+#include "core/AnimationSystem.hpp"
 #include "core/Ragdoll.hpp"
 #include "core/RagdollSystem.hpp"
 #include "core/SimAnimator.hpp"
@@ -847,6 +848,107 @@ std::uint64_t hashOfARun(const glm::vec3& impulse) {
     return StateHash::Compute(town.registry);
 }
 
+// ---- the pose follows the bodies -----------------------------------------------------------------------------------------------
+
+entt::entity skinned(Town& town, const glm::vec3& at) {
+    const entt::entity character = person(town, at);
+    town.registry.emplace<SkinnedMeshComponent>(character).skeletonID = town.rig;
+    auto& renderable = town.registry.emplace<RenderableComponent>(character);
+    renderable.localBoundsMin = glm::vec3(-0.9f, 0.0f, -0.2f);
+    renderable.localBoundsMax = glm::vec3(0.9f, 2.0f, 0.2f);
+    return character;
+}
+
+// The largest difference between the palette the character draws with and its ragdoll's pose; huge without one.
+float paletteApart(Town& town, entt::entity character) {
+    std::vector<glm::mat4> model;
+    if (!RagdollSystem::ModelPose(town.registry, character, model)) return 1.0e9f;
+    const SkinnedMeshComponent& skin = town.registry.get<SkinnedMeshComponent>(character);
+    if (skin.jointMatrices.size() != model.size()) return 1.0e9f;
+    float apart = 0.0f;
+    for (std::size_t j = 0; j < model.size(); ++j) {
+        const glm::mat4 want = model[j] * town.skeleton.joints[j].inverseBind;
+        for (int c = 0; c < 4; ++c) apart = std::max(apart, glm::length(skin.jointMatrices[j][c] - want[c]));
+    }
+    return apart;
+}
+
+// Where joint `j` is in the model, as the palette draws it.
+glm::vec3 drawnAt(const Town& town, entt::entity character, std::size_t j) {
+    const SkinnedMeshComponent& skin = town.registry.get<SkinnedMeshComponent>(character);
+    return glm::vec3(AnimationSystem::JointModelMatrix(town.skeleton, skin.jointMatrices, j)[3]);
+}
+
+void testThePictureFollowsTheBodies() {
+    Town town;
+    found(town);
+    const entt::entity character = skinned(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    const entt::entity bare = skinned(town, glm::vec3(8.0f, 0.01f, 0.0f));
+    town.registry.remove<AnimatorComponent>(bare);
+    const entt::entity standing = skinned(town, glm::vec3(-8.0f, 0.01f, 0.0f));  // never a ragdoll: the control
+    RagdollActivation activation;
+    activation.velocity = glm::vec3(2.0f, 0.0f, 1.0f);
+    town.registry.emplace<RagdollComponent>(character).freezeAfter = 0.0f;
+    town.registry.emplace<RagdollComponent>(bare).freezeAfter = 0.0f;
+    CHECK(RagdollSystem::Activate(town.registry, character, activation));
+    CHECK(RagdollSystem::Activate(town.registry, bare, activation));
+    run(town, 120);
+    AnimationSystem::EvaluatePoses(town.registry, town.library);
+    CHECK_MSG(paletteApart(town, character) < 1.0e-4f, "drawn as its bodies have it");
+    CHECK_MSG(paletteApart(town, bare) < 1.0e-4f, "and one with no animator too");
+    CHECK_MSG(drawnAt(town, character, 4).y < 1.0f, "the head is down: " + std::to_string(drawnAt(town, character, 4).y));
+    CHECK_MSG(glm::distance(drawnAt(town, standing, 4), glm::vec3(0.0f, 1.76f, 0.0f)) < 1.0e-3f, "CONTROL: no ragdoll, the clip's");
+
+    // The bounds hold the pose, which the bind box does not.
+    const RenderableComponent& renderable = town.registry.get<RenderableComponent>(character);
+    int outsideBind = 0;
+    for (std::size_t j = 0; j < town.skeleton.joints.size(); ++j) {
+        const glm::vec3 p = drawnAt(town, character, j);
+        const glm::vec3 slack(1.0e-3f);
+        CHECK(glm::all(glm::greaterThanEqual(p, renderable.localBoundsMin - slack)) &&
+              glm::all(glm::lessThanEqual(p, renderable.localBoundsMax + slack)));
+        if (p.x < -0.9f || p.x > 0.9f || p.y < 0.0f || p.y > 2.0f || p.z < -0.2f || p.z > 0.2f) ++outsideBind;
+    }
+    CHECK_MSG(outsideBind > 0, "CONTROL: some joint has left the bind box");
+
+    // Frozen: the same pose with no bodies.
+    CHECK(RagdollSystem::Freeze(town.registry, bare));
+    AnimationSystem::EvaluatePoses(town.registry, town.library);
+    CHECK_EQ(bodiesOf(town, bare), 0u);
+    CHECK_MSG(paletteApart(town, bare) < 1.0e-4f, "drawn as it was kept");
+
+    // Let go: the clip again.
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+    AnimationSystem::EvaluatePoses(town.registry, town.library);
+    CHECK_MSG(glm::distance(drawnAt(town, character, 4), drawnAt(town, standing, 4)) < 1.0e-3f, "back on its feet with its animator");
+}
+
+void testTheSimulationReadsTheBodiesPose() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.01f, 0.0f));
+    town.registry.emplace<RagdollComponent>(character).freezeAfter = 0.0f;
+    const std::uint32_t head = 4;
+    glm::mat4 read(1.0f);
+    CHECK_MSG(SimAnimationSystem::JointModelMatrices(town.registry, character, &head, 1, &read) == 0, "CONTROL: a frame-clock pose is not read");
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    run(town, 60);
+    const auto matches = [&]() {
+        std::vector<glm::mat4> model;
+        if (!RagdollSystem::ModelPose(town.registry, character, model)) return false;
+        if (SimAnimationSystem::JointModelMatrices(town.registry, character, &head, 1, &read) != 1) return false;
+        float apart = 0.0f;
+        for (int c = 0; c < 4; ++c) apart = std::max(apart, glm::length(read[c] - model[head][c]));
+        return apart < 1.0e-5f;
+    };
+    CHECK_MSG(matches(), "the bodies' pose, on the tick");
+    CHECK(read[3][1] < 1.6f);
+    town.registry.remove<AnimatorComponent>(character);
+    CHECK_MSG(matches(), "with no animator");
+    CHECK(RagdollSystem::Freeze(town.registry, character));
+    CHECK_MSG(matches(), "and frozen");
+}
+
 void testTwoRunsAreOne() {
     const std::uint64_t first = hashOfARun(glm::vec3(25.0f, 0.0f, 10.0f));
     CHECK(first == hashOfARun(glm::vec3(25.0f, 0.0f, 10.0f)));
@@ -954,6 +1056,8 @@ static void runTests() {
     testAHumanoidFallsAndSleepsWithItsLimits();
     testPushedAnyWayItComesToRest();
     testARestingRagdollWakesWhenItIsHit();
+    testThePictureFollowsTheBodies();
+    testTheSimulationReadsTheBodiesPose();
     testTwoRunsAreOne();
     testASleepingRagdollIsFrozen();
     testTheCapFreezesTheOldest();
