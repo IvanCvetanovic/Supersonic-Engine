@@ -51,7 +51,7 @@ struct DecalSettings {
     std::size_t capacity{256};             // decals held at once; 0 holds none
     float size{0.15f};                     // metres
     std::uint32_t lifetimeTicks{1800};     // 30 s at 60 ticks a second
-    std::uint32_t fadeTicks{120};
+    std::uint32_t fadeTicks{120};          // the fade of a spawn that does not say: no longer than that decal's life
     float offset{0.002f};                  // how far off the surface a decal lies, beside the depth bias it is drawn with
     std::int32_t sortLayer{-1};            // below zero: under every other blended surface (S15)
 };

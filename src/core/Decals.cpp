@@ -139,7 +139,8 @@ bool DecalPool::Spawn(entt::registry& simulation, const DecalSpawn& spawn) {
     record.color = spawn.color;
     record.born = Decals::WorldTick(simulation);
     record.lifetime = spawn.lifetimeTicks.value_or(settings.lifetimeTicks);
-    record.fade = spawn.fadeTicks.value_or(settings.fadeTicks);
+    // The pool's fade is never longer than the life (a short one would be born see-through: a surface's DecalTicks has no fade key of its own); a fade the spawn asks for is kept.
+    record.fade = spawn.fadeTicks.value_or(std::min(settings.fadeTicks, record.lifetime));
     record.look = *look;
     record.blend = spawn.blend;
     record.unlit = spawn.unlit;

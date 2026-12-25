@@ -446,6 +446,47 @@ void testASurfaceEntrysDecalIsSpawnedAsItSays() {
     CHECK(!Decals::SpawnForSurface(none, entry, site) && DecalPool::Find(none) == nullptr);
 }
 
+// A life shorter than the pool's fade (120 ticks) is faded over the whole of it, from opaque: a surface table has no fade key, and a mark that is born see-through is not what it asked for.
+void testAShortLivedDecalStartsOpaque() {
+    const std::string path = writeMaterial("supersonic_decal_hole.material", R"({"Version": 2, "Material": "hole"})");
+    const auto alphaAt = [](entt::registry& registry, uint64_t tick) {
+        registry.ctx().get<SimulationClock>().tick = tick;
+        const std::vector<DecalDraw> draws = gather(registry);
+        return draws.size() == 1 ? draws[0].color.a : -1.0f;
+    };
+    DecalSite site;
+    site.point = glm::vec3(1.0f, 0.0f, 0.0f);
+    site.normal = glm::vec3(1.0f, 0.0f, 0.0f);
+
+    for (const uint32_t ticks : {30u, 60u}) {
+        SurfaceEntry entry;
+        entry.decal = path;
+        entry.decalTicks = ticks;
+        entt::registry registry;
+        registry.ctx().emplace<SimulationClock>();
+        CHECK(Decals::SpawnForSurface(registry, entry, site));
+        CHECK_MSG(test::nearly(alphaAt(registry, 0), 1.0f), std::to_string(ticks) + " ticks: born at " + std::to_string(alphaAt(registry, 0)));
+        CHECK(test::nearly(alphaAt(registry, ticks / 2), 0.5f));
+        CHECK(alphaAt(registry, ticks) < 0.0f);   // gone at its lifetime
+    }
+
+    // The pool's own life set below its fade is the same.
+    entt::registry pool;
+    pool.ctx().emplace<SimulationClock>();
+    DecalPool::For(pool).settings.lifetimeTicks = 40;
+    CHECK(DecalPool::For(pool).Spawn(pool, plain({0.0f, 0.0f, 0.0f})));
+    CHECK(test::nearly(alphaAt(pool, 0), 1.0f));
+
+    // A spawn that says how long to fade is taken at its word.
+    entt::registry asked;
+    asked.ctx().emplace<SimulationClock>();
+    DecalSpawn spawn = plain({0.0f, 0.0f, 0.0f});
+    spawn.lifetimeTicks = 30;
+    spawn.fadeTicks = 60;
+    CHECK(DecalPool::For(asked).Spawn(asked, spawn));
+    CHECK(test::nearly(alphaAt(asked, 0), 0.5f));
+}
+
 void testTheRollDiffersFromHitToHitAndRepeats() {
     const std::string path = writeMaterial("supersonic_decal_hole.material", R"({"Version": 2, "Material": "hole"})");
     SurfaceEntry entry;
@@ -570,6 +611,7 @@ static void runTests() {
     testADecalShowsItsMaterial();
     testADecalsPushRecordCarriesItsColourAndItsMaterial();
     testASurfaceEntrysDecalIsSpawnedAsItSays();
+    testAShortLivedDecalStartsOpaque();
     testTheRollDiffersFromHitToHitAndRepeats();
     testAHitscanHitReadsTheGamesTable();
     testDecalsAreOutsideTheStateHash();
