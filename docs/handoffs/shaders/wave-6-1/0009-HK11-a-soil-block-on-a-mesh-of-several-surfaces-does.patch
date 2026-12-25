@@ -1,0 +1,214 @@
+From 100be6eaaae0ad07ed4864d05d45dc587b2f4776 Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Fri, 25 Dec 2026 04:29:30 +0000
+Subject: [PATCH 9/9] HK11: a soil block on a mesh of several surfaces does
+ nothing
+
+The block took effect on such a mesh once the shader landed: its sections
+draw their own maps, but the sync still put the soils in the entity's
+slots, forced the sampler to repeat and made the whole-mesh shadow caster
+solid, so a clamped model lost its clamp and a cut-out one cast no cut.
+The sync now leaves a mesh of several surfaces alone, which is what the
+records already claimed.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ ARCHITECTURE.md                             | 11 +++-
+ UPGRADING.md                                |  2 +-
+ docs/planning/2026-11-27-plan/cards/HK11.md |  2 +-
+ src/core/Components.hpp                     |  5 +-
+ src/core/RenderSystem.cpp                   |  7 +-
+ src/core/RenderSystem.hpp                   |  3 +-
+ tests/test_device.cpp                       | 72 +++++++++++++++++++++
+ 7 files changed, 92 insertions(+), 10 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 32d68cb..0437c62 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -782,9 +782,14 @@ scene set has no lit surface, so it has no emissive map either.
+ 
+ **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
+ instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
+-is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
+-the weight map as DATA into binding 0 and soils A to D as colour into bindings
+-1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
++is on and names a weight map (`RenderSystem::UsesSoilBlend`), and on a mesh of
++one surface, the sync loads the weight map as DATA into binding 0 and soils A to
++D as colour into bindings 1 to 4 (`soilBlended`). A mesh of several surfaces
++draws each with its file's maps and ignores the block: its sampler and its
++cut-out shadow are those of the same entity without it. A level of detail of
++several surfaces on a blended ground draws its file's maps too, with a repeating
++sampler and a solid shadow, as the ground's own mesh decides the block.
++`BuildRecord` sets `PushConstantData::kSoilBlend`
+ (bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
+ cleared and no cut-out; the set repeats, and the shadow caster is solid.
+ `shader.frag`'s `soilAlbedo` is `core/SoilBlend.hpp` on the GPU: the weight
+diff --git a/UPGRADING.md b/UPGRADING.md
+index 5b86164..2db2e26 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -125,7 +125,7 @@ Verified:   `test_gpupass` (the drawn mist against `FogVisibility` within 1/255
+ ### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
+ Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
+ Changed:    `shader.frag` draws a surface with the block on as the blend `core/SoilBlend.hpp` states: the weight map's red, green, blue and alpha as the shares of soils A to D, each soil at the mesh UV times `Scale`, the mix taking the albedo map's place before the vertex colour and the tint, on the compact scene set too, with the surface's own normal and its roughness, metallic and AO constants. The weight map is read at its base level, half a texel inside. `PushConstantData::kSoilBlendSampled` is true, the editor no longer says the block is not sampled, and `RenderSystem::SoilSampling` (the switch that let a suite run the sync before the shader) is removed.
+-Affects:    a material with `SoilBlend.Enabled` and a `WeightMap`: it draws the soils and ignores its own albedo, normal, ORM, overlay, gloss and emissive maps, where it drew its own maps before. A material without the block, a sprite, an unlit or skinned draw, a surface-shader draw and a section of a mesh with several surfaces are unaffected. The C++ and the shader blobs go together: with the engine's C++ of this entry and blobs built before batch W6-1, a surface with the block draws the soil slots as ordinary maps (soil A as its normal map, soil B as its ORM) and looks wrong.
++Affects:    a material with `SoilBlend.Enabled` and a `WeightMap`: it draws the soils and ignores its own albedo, normal, ORM, overlay, gloss and emissive maps, where it drew its own maps before. A material without the block, a sprite, an unlit or skinned draw, a surface-shader draw and a mesh with several surfaces are unaffected (on the last the block does nothing: its surfaces draw their file's maps, and its sampler and cut-out shadow are as without it). The C++ and the shader blobs go together: with the engine's C++ of this entry and blobs built before batch W6-1, a surface with the block draws the soil slots as ordinary maps (soil A as its normal map, soil B as its ORM) and looks wrong.
+ To do:      ship `frag.spv` and `frag_compact.spv` built from this source. A game that code-sets `RenderSystem::SoilSampling` removes that line.
+ Fallout:    a game's picture goldens of a scene with a soil blend move. The fifteen pictures the engine's fixtures and reference scenes had before draw byte for byte as before, on the full and the compact scene set (scratch blobs on lavapipe).
+ Migrator:   none.
+diff --git a/docs/planning/2026-11-27-plan/cards/HK11.md b/docs/planning/2026-11-27-plan/cards/HK11.md
+index 73fcde2..1543967 100644
+--- a/docs/planning/2026-11-27-plan/cards/HK11.md
++++ b/docs/planning/2026-11-27-plan/cards/HK11.md
+@@ -8,7 +8,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK1
+ 
+ - **The data.** `MaterialComponent::SoilBlend` (`soilBlend`: `enabled`, `weightMapPath`, `soilAPath` to `soilDPath`, `scale`), per entity, scene key `SoilBlend` written only when the block differs from the default, five `AssetRefs` rows (the weight map as data, the soils as colour), and the resource signature (the five paths, the unlit switch and whether the entity is skinned, mixed only when the block is on).
+ - **The rule.** `RenderSystem::UsesSoilBlend`: on, naming a weight map, lit, drawn by the stock shader and not skinned. The sync then puts the weight map (data) in binding 0 and soils A to D (colour, repeat) in bindings 1 to 4, `RenderableComponent::soilBlended` says so, and the emissive map is not used (one warning per run).
+-- **The record.** `BuildRecord` sets `PushConstantData::kSoilBlend` (bit 29) from `soilBlended`, the soil scale's float bits in `skinJointCount`, UV slot 0 and cutoff 0; not on a section of a mesh with several surfaces or a surface shader's draw. The draw's set repeats whatever `clampToEdge` says, and the shadow caster is solid (the weight map's alpha is a share, not a hole).
++- **The record.** `BuildRecord` sets `PushConstantData::kSoilBlend` (bit 29) from `soilBlended`, the soil scale's float bits in `skinJointCount`, UV slot 0 and cutoff 0; not on a section of a mesh with several surfaces or a surface shader's draw. The draw's set repeats whatever `clampToEdge` says, and the shadow caster is solid (the weight map's alpha is a share, not a hole). A mesh with several surfaces is left alone altogether: the sync does not set `soilBlended` for it (fixed with step 3's review), so its sampler and cut-out shadow are as without the block, held by `test_device`. A level of detail of several surfaces on a one-surface blended ground still draws with a repeating sampler and a solid shadow.
+ - **The twin.** `core/SoilBlend.hpp`: `Weights`, `Mix`, `WeightUv` (half a texel inside), `SoilUv`, `Scale`.
+ - **The editor.** A "Soil Blend" section for lit materials with its own slot names, and a note that the shader does not sample it yet.
+ 
+diff --git a/src/core/Components.hpp b/src/core/Components.hpp
+index 948528a..2e4bacd 100644
+--- a/src/core/Components.hpp
++++ b/src/core/Components.hpp
+@@ -1016,8 +1016,9 @@ struct MaterialComponent {
+     // overlay, gloss and the emissive map are ignored (the slots are taken), and so is the UV transform: the weight map is read at the mesh's own UV and
+     // each soil at that UV times `scale`. A map saved without an alpha channel reads alpha 1 everywhere, which is a full share of soil D: paint D's share
+     // into the alpha channel. A missing weight map file is white (an even mix of the four), a missing soil file the checkerboard, an unnamed soil white.
+-    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. shader.frag samples it (core/SoilBlend.hpp is its
+-    // CPU twin): the weight map at level 0, half a texel inside, so a map with many more texels than the ground has pixels can shimmer seen from far.
++    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. On a mesh with several surfaces the block does
++    // nothing at all, since each surface draws its file's own maps. shader.frag samples it (core/SoilBlend.hpp is its CPU twin): the weight map at
++    // level 0, half a texel inside, so a map with many more texels than the ground has pixels can shimmer seen from far.
+     struct SoilBlend {
+         bool enabled{false};
+         std::string weightMapPath;
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 7300813..c642585 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -911,8 +911,11 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
+             renderable.surfaceShaderID = surfaces->Resolve(materialComponent->surfaceShaderPath, variant);
+         }
+ 
+-        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps.
+-        renderable.soilBlended = materialComponent && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
++        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps. Not on a mesh of several surfaces, each of which
++        // draws its file's own maps: there the block leaves the slots, and so the sampler and the cut-out shadow, as they are without it.
++        const GpuMesh* ownMesh = meshes.Get(renderable.meshID);
++        const bool severalSurfaces = ownMesh != nullptr && ownMesh->sections.size() > 1;
++        renderable.soilBlended = materialComponent && !severalSurfaces && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
+ 
+         // Both texture paths used to be fields nothing read.
+         if (const auto* material = materialComponent; material && renderable.soilBlended) {
+diff --git a/src/core/RenderSystem.hpp b/src/core/RenderSystem.hpp
+index d3507ee..ec99187 100644
+--- a/src/core/RenderSystem.hpp
++++ b/src/core/RenderSystem.hpp
+@@ -594,7 +594,8 @@ public:
+     static bool UsesEmissiveMap(const MaterialComponent& material, uint32_t surfaceShader);
+ 
+     // Whether a draw of `material` made with the surface shader `surfaceShader` (0 for the stock one), skinned or not, takes its soil blend into the
+-    // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned.
++    // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned. The sync
++    // also requires the mesh to be of one surface, which this function cannot know: a mesh of several draws each with its file's maps.
+     static bool UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned);
+ 
+     // The 128 bytes one draw writes into the instance buffer: the model matrix,
+diff --git a/tests/test_device.cpp b/tests/test_device.cpp
+index ae6358e..1419241 100644
+--- a/tests/test_device.cpp
++++ b/tests/test_device.cpp
+@@ -833,6 +833,77 @@ static void testASoilBlendTakesTheFiveSlots(DeviceFixture& f) {
+     f.device->GetDevice().destroyDescriptorSetLayout(layout);
+ }
+ 
++// HK11: a mesh of several surfaces draws each with its file's own maps, so a soil block on one does nothing: the slots, the sampler and the shadow are
++// those of the same entity without it. A cut-out entity keeps the cut in its shadow, and a clamped one stays clamped.
++static void testASoilBlockDoesNothingToAMeshOfSeveralSurfaces(DeviceFixture& f) {
++    const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
++    {
++        TextureRegistry textures(*f.device, f.pool, layout);
++        MeshRegistry meshes(*f.device, f.pool);
++        entt::registry registry;
++
++        const std::string several = "tests/fixtures/lod_mid.gltf";
++        const auto ground = [&](const std::string& file, bool block) {
++            const entt::entity entity = registry.create();
++            registry.emplace<TransformComponent>(entity);
++            MeshComponent& mesh = registry.emplace<MeshComponent>(entity);
++            mesh.primitiveType = "Cube";
++            mesh.filePath = file;
++            registry.emplace<RenderableComponent>(entity);
++            MaterialComponent& material = registry.emplace<MaterialComponent>(entity);
++            material.albedoTexturePath = "assets/textures/floor_tiles.png";
++            material.clampToEdge = true;
++            material.alphaCutoff = 0.5f;
++            material.soilBlend.enabled = block;
++            material.soilBlend.weightMapPath = "assets/textures/uv_grid.png";
++            material.soilBlend.soilAPath = "assets/textures/spark.png";
++            return entity;
++        };
++        const auto slots = [&](entt::entity e) {
++            const RenderableComponent& r = registry.get<RenderableComponent>(e);
++            return std::array<uint32_t, 5>{r.albedoTextureID, r.normalTextureID, r.ormTextureID, r.overlayTextureID, r.glossTextureID};
++        };
++        const entt::entity with = ground(several, true);
++        const entt::entity without = ground(several, false);
++        TransformSystem::UpdateWorldTransforms(registry);
++        RenderSystem::SyncResources(registry, meshes, textures);
++
++        const GpuMesh* mesh = meshes.Get(registry.get<RenderableComponent>(with).meshID);
++        CHECK_MSG(mesh != nullptr && mesh->sections.size() == 2, "the model has two surfaces");
++        CHECK_MSG(!registry.get<RenderableComponent>(with).soilBlended && slots(with) == slots(without), "the block takes no slot");
++
++        RenderSystem::Stats stats;
++        std::vector<RenderSystem::OpaqueDraw> opaque;
++        std::vector<RenderSystem::TransparentDraw> blendedDraws;
++        const Frustum everything = Frustum::FromMatrix(glm::orthoRH_ZO(-1000.0f, 1000.0f, -1000.0f, 1000.0f, -1000.0f, 1000.0f));
++        RenderSystem::GatherDraws(registry, meshes, everything, glm::vec3(0.0f), stats, opaque, blendedDraws);
++        CHECK_EQ(opaque.size(), size_t{2});
++        for (const auto& draw : opaque) CHECK_MSG(draw.clampToEdge, "the material's sampler is kept, since no soil is sampled");
++
++        std::vector<RenderSystem::ShadowCaster> casters;
++        RenderSystem::GatherShadowCasters(registry, meshes, textures, casters);
++        CHECK_EQ(casters.size(), size_t{2});
++        for (const RenderSystem::ShadowCaster& caster : casters) {
++            CHECK_MSG(caster.alphaCutoff == 0.5f && caster.materialSet, "a cut-out entity casts its cut, as it does without the block");
++        }
++
++        // A ground of one surface that is given a model of several hands the slots back, and takes them again when it goes back.
++        const entt::entity one = ground("", true);
++        TransformSystem::UpdateWorldTransforms(registry);
++        RenderSystem::SyncResources(registry, meshes, textures);
++        CHECK_MSG(registry.get<RenderableComponent>(one).soilBlended, "a mesh of one surface is blended");
++        registry.get<MeshComponent>(one).filePath = several;
++        RenderSystem::SyncResources(registry, meshes, textures);
++        CHECK_MSG(!registry.get<RenderableComponent>(one).soilBlended && slots(one) == slots(without), "not once the model has several");
++        registry.get<MeshComponent>(one).filePath.clear();
++        RenderSystem::SyncResources(registry, meshes, textures);
++        CHECK_MSG(registry.get<RenderableComponent>(one).soilBlended, "and again once it has one");
++    }
++    f.device->GetDevice().waitIdle();
++    f.device->FlushDeferredDestroys();
++    f.device->GetDevice().destroyDescriptorSetLayout(layout);
++}
++
+ // HK9: A DRAW THAT NAMES NO SURFACE SHADER WRITES THE RECORD IT WROTE BEFORE. The digests were taken with the gather and the record builder as they stood
+ // before this item (the builder only moved, out of RenderSystem.cpp's anonymous namespace), over every draw of the two reference scenes, expanded by
+ // section as the pass expands them. A digest covers what the material decides (colour, factors, emission, flags, probe, skin); the model matrix is
+@@ -1990,6 +2061,7 @@ int main() {
+     testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
+     testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
+     testASoilBlendTakesTheFiveSlots(*fixture);
++    testASoilBlockDoesNothingToAMeshOfSeveralSurfaces(*fixture);
+     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
+     testAReplacedMeshKeepsItsId(*fixture);
+     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
+-- 
+2.43.0
+

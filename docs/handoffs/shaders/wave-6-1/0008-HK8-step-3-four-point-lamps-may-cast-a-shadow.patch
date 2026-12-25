@@ -1,0 +1,583 @@
+From b4fd3616dc84c6f4764fd3fea1c46384fa082c0b Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Fri, 25 Dec 2026 03:55:59 +0000
+Subject: [PATCH 8/9] HK8, step 3: four point lamps may cast a shadow
+
+The point capacity is four; the default budget stays two point and two spot
+lamps. The scene's fragment stage now takes fifteen of the sixteen samplers
+and all sixteen sampled images that Vulkan guarantees, so this commit can be
+left out of the batch on its own to keep the headroom.
+
+The first two lamps' shader function is byte for byte what it was. Lamps
+past the second have their own, which reads cubes two and three at level 0.
+
+Shader batch W6-1: the blobs are built on the owner's PC. With the
+committed blobs the four-point case fails on the third and fourth shadows.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ AGENTS.md                                     |  2 +-
+ ARCHITECTURE.md                               | 19 +++---
+ README.md                                     |  2 +-
+ UPGRADING.md                                  | 12 +++-
+ assets/shaders/scene_ubo.glsl                 |  2 +-
+ assets/shaders/shader.frag                    | 61 +++++++++++++++++--
+ docs/planning/2026-11-27-plan/cards/HK8.md    | 31 ++++++++--
+ .../2026-12-05-local-testing-queue.md         | 11 ++--
+ src/core/GameRuntime.hpp                      |  2 +-
+ src/core/LaunchOptions.cpp                    |  2 +-
+ src/core/LaunchOptions.hpp                    |  2 +-
+ src/core/ShadowQualityControl.hpp             |  2 +-
+ src/core/ShadowSettings.hpp                   |  2 +-
+ src/renderer/PointShadow.hpp                  |  5 +-
+ src/renderer/SceneLimits.hpp                  |  6 +-
+ src/renderer/SurfaceContract.hpp              |  4 +-
+ src/renderer/VulkanPipeline.hpp               |  6 +-
+ tests/test_gameruntime.cpp                    |  5 +-
+ tests/test_gpupass.cpp                        |  1 +
+ tests/test_launchoptions.cpp                  | 12 ++--
+ tests/test_materials.cpp                      |  4 +-
+ 21 files changed, 144 insertions(+), 49 deletions(-)
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 12c0fbf..35c722c 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -348,7 +348,7 @@ with the compact scene set of a GPU that allows few storage buffers, on any GPU
+ a side (one number: every map), for measuring what a size costs with `--gpu-timers`. It does not stop a game asking for other sizes while it
+ runs (`ShadowQualityControl`), so measure with a game that applies no saved ones.
+ 
+-`--shadow-casters <points>[,<spots>]` (HK8) is the manifest's `shadowCasterBudget` for one run, 0 to 2 point lamps and 0 to 4 spot lamps (one number: both kinds): how many
++`--shadow-casters <points>[,<spots>]` (HK8) is the manifest's `shadowCasterBudget` for one run, 0 to 4 of each (one number: both kinds): how many
+ point lamps and spot lamps may cast a shadow, a lamp past the number shining without one. The sun's four cascades are not part of it. The lamps'
+ maps are made for the number (none: a 16-texel placeholder), so a smaller budget costs less memory and fewer depth passes.
+ 
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 7260223..32d68cb 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -523,8 +523,8 @@ nothing visible.
+ |---|---|---|---|
+ | Placement | `direction`, pointing **toward** the light | world position | world position, `direction` for aim |
+ | Shadow target | 4 layers of one 2048² array image | one 1024² cube per caster | one 1024² array layer per caster |
+-| Casters | 1, and it must be `lights[0]` | `PointShadow::kMaxShadowCasters` (2) | `SpotLight::kMaxShadowCasters` (4; two by default) |
+-| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps | project through `spotViewProj[slot]`, 3×3 PCF; past the second, `spotViewProjHi` and level 0 |
++| Casters | 1, and it must be `lights[0]` | `PointShadow::kMaxShadowCasters` (4; two by default) | `SpotLight::kMaxShadowCasters` (4; two by default) |
++| Lookup | pick a cascade by view depth, project, 3×3 PCF | sample by direction, 5 taps; past the second, level 0 | project through `spotViewProj[slot]`, 3×3 PCF; past the second, `spotViewProjHi` and level 0 |
+ | Slot index | implicit: index 0 | `attenuation.y`, or -1 | `attenuation.w`, or -1 |
+ 
+ Placement goes through `LightWorldPosition`, which reads
+@@ -568,10 +568,10 @@ manifest's (`ShadowMapSizes`: the sun's cascades, the lamps' cubes, the spot arr
+ `ShadowSettings::MemoryBytes` says what another choice costs), and `VulkanRenderer::ApplyShadowResolution` replaces them while running:
+ each map builds its replacement image and framebuffers against the render pass it already has (no pipeline is rebuilt), the GPU is waited for,
+ they are swapped, bindings 1, 3 and 4 are written again and the shadow cache forgets everything. A request that fails keeps the old maps.
+-**How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default and clamped to the capacity, two point lamps
++**How many lamps cast** (HK8) is a budget, `ShadowCasterBudget{point, spot}`, two and two by default and clamped to the capacity, four point lamps
+ (`PointShadow::kMaxShadowCasters`) and four spot lamps (`SpotLight::kMaxShadowCasters`). The scene block holds the first two spot view-projections
+ where it always did and the rest at its end (`spotViewProjHi`), so no member a built shader reads moved: a blob or a game's surface shader built
+-before reads a prefix of the block, and draws the third and fourth spot lamps unshadowed. The number is set by the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
++before reads a prefix of the block, and draws the third and fourth lamps of either kind unshadowed. The number is set by the manifest's `shadowCasterBudget`, `--shadow-casters`, and `ShadowQualityControl::RequestCasterBudget` while running. Slots are still
+ given in `SelectLights` order, so a lamp past the number simply does not cast; a map left past the budget is cleared once and its passes are not counted
+ as saved. The lamps' maps are made for the budget (step 4): one cube and one layer of the spot array (a 2D_ARRAY view even of one, which is what the
+ shader declares) per lamp that may cast, and one of the smallest size where none may, since the shader's descriptors must name an image; the elements of
+@@ -746,8 +746,11 @@ Set 1 is albedo, a tangent-space normal map, one packed map holding
+ occlusion, roughness and metallic in R, G and B - the channels glTF packs them
+ into - an additive **overlay** (binding 3) and a **gloss** map (binding 4). A
+ single set is what previously forced every object to sample one globally bound
+-texture. Five, with the scene set's eight, is thirteen samplers in the fragment
+-stage, under the sixteen `maxPerStageDescriptorSamplers` every device guarantees.
++texture. Five, with the scene set's ten (four of them the point lamps' cubes), is
++fifteen samplers in the fragment stage, under the sixteen
++`maxPerStageDescriptorSamplers` every device guarantees; with the scene's depth it is
++sixteen sampled images, all of `maxPerStageDescriptorSampledImages`
++(`renderer/SceneLimits.hpp`).
+ 
+ The overlay is `MaterialComponent::overlayTexturePath`: a map sampled at the
+ surface's own coordinates and added after everything that multiplies the albedo,
+@@ -993,8 +996,8 @@ with the three other declarations of it — a mismatch nothing diagnoses.
+ 
+ ### 4d. Recording the depth passes, and not recording them
+ 
+-A frame has **eighteen** depth passes: four cascades, six cube faces for each of
+-two point-light slots, and one for each of two spot slots.
++A frame has **eighteen** depth passes at the default budget: four cascades, six cube faces for each of
++two point-light slots, and one for each of two spot slots (32 at four and four).
+ 
+ Every one of them used to walk the registry from scratch — two component
+ lookups per entity, a mesh-registry lookup, a `try_get` for the skin, and an
+diff --git a/README.md b/README.md
+index 4cce4ae..7202455 100644
+--- a/README.md
++++ b/README.md
+@@ -333,7 +333,7 @@ as clicks and loads its first level. What that took, all of it under
+   lamps' apart (`lampShadowMapResolution`), `--shadow-maps <sun>[,<lamps>]` does it for one run, and a graphics menu resizes them
+   while the game runs and caps the sun's reach (`ShadowQualityControl`; `settings.json` remembers the choice). How many point lamps and spot lamps may
+   cast is a number too (`shadowCasterBudget`, `--shadow-casters`, `ShadowQualityControl::RequestCasterBudget`; two of each by default, 0 for none,
+-  at most two point lamps and four spot lamps), and their maps are made for it.
++  at most four of each), and their maps are made for it.
+ - **GPU pass times and capture names**, two more opt-ins of the manifest (`gpuTimers`, `debugLabels`; never in `game.manifest`'s
+   text, off by default) with a flag each (`--gpu-timers`, `--debug-labels`). `gpuTimers` stamps a timestamp between the passes
+   of every frame, reads it two frames late, and shows where the GPU's own time went (shadows, scene, post-process, overlay, UI):
+diff --git a/UPGRADING.md b/UPGRADING.md
+index f115389..5b86164 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -92,12 +92,22 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
+ the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+ cards landing on the joined engine, newest group first.
+ 
++### HK8, step 3: four point lamps may cast a shadow    the commit that carries this entry, 25 December 2026
++Level:      API, Behaviour (the picture of a game that asks for a third or fourth point shadow), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change), Limits (the scene pipeline layout)
++Changed:    `PointShadow::kMaxShadowCasters` and `ShadowSettings::kPointCasters` are 4 (were 2): a budget may ask for up to four point lamps (`shadowCasterBudget`, `--shadow-casters`, `ShadowQualityControl::RequestCasterBudget`), each a cube of six depth passes; four and four is 32 passes and 176 MiB of shadow maps at the default sizes. The default stays two and two. The scene set's binding 3 is four cube samplers, so the scene's fragment stage uses 15 of the 16 samplers a stage and all 16 of the 16 sampled images that Vulkan guarantees (`kSceneFragmentSamplers` 15, `kSceneFragmentSampledImages` 16, `kSamplersPerSceneSet` 10). The third and fourth lamps' cubes are read at level 0.
++Affects:    a game whose budget states more than two point lamps: it used to be clamped to two and now gets them. C++ that sizes a descriptor pool or a layout from the old counts. Nothing may add a sampled image to the scene's fragment stage without giving one up.
++To do:      ship the blobs built from this source. A game's own surface shaders need no rebuild.
++Fallout:    none at the default budget: the eighteen pictures of the fixtures and reference scenes draw byte for byte as before (scratch blobs on lavapipe, `tools/fixtures.py diff`). With blobs built before this and this C++, a budget of three or four makes the cubes and records their passes and the third and fourth point lamps shine without a shadow.
++Migrator:   none.
++Switch:     the budget (default two).
++Verified:   `test_gpupass` (four point lamps, at budgets two, four, three and two again, and a renderer built at four; only the shadows past the second change; 32 depth passes): seen failing before the C++ and with the older blobs. `test_materials` (both counts, read from the layout), `test_gameruntime`, `test_launchoptions`, with scratch blobs (not the pinned compiler's). Game suites not run.
++
+ ### HK8, step 2: four spot lamps may cast a shadow    the commit that carries this entry, 25 December 2026
+ Level:      API, Behaviour (the picture of a game that asks for a third or fourth spot shadow), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change, and so do the bytes of every other blob whose module declares the scene block)
+ Changed:    `SpotLight::kMaxShadowCasters` and `ShadowSettings::kSpotCasters` are 4 (were 2): a budget may ask for up to four spot lamps (`shadowCasterBudget`, `--shadow-casters <points>,<spots>`, `ShadowQualityControl::RequestCasterBudget`). The default stays two point and two spot lamps. `UniformBufferObject::spotViewProj` holds the first two view-projections where it always did and `spotViewProjHi[2]`, appended at the end of the block (offset 688, the block 816 bytes), holds the third and fourth; `scene_ubo.glsl` declares the same (`SPOT_SHADOW_CASTERS` 4, `SPOT_VIEWPROJ_HEAD` 2), so no member a built shader reads has moved. `ShadowCache::kMaxPasses` is 64. The third and fourth lamps' maps are read at level 0, with no anisotropic filtering (the first two keep it): inside the light loop the derivatives anisotropy is aimed by are undefined.
+ Affects:    a game whose budget states more than two spot lamps: it used to be clamped to two and now gets them. C++ that indexes `UniformBufferObject::spotViewProj` past 1.
+ To do:      ship the blobs built from this source. A game's own surface shaders need no rebuild (they read a prefix of the block).
+-Fallout:    none at the default budget: the fifteen pictures the fixtures and reference scenes had before draw byte for byte as before (scratch blobs on lavapipe, `tools/fixtures.py diff`). With blobs built before this and this C++, a budget of three or four makes the maps and records their passes and the third and fourth spot lamps shine without a shadow.
++Fallout:    none at the default budget: the eighteen pictures of the fixtures and reference scenes draw byte for byte as before (scratch blobs on lavapipe, `tools/fixtures.py diff`). With blobs built before this and this C++, a budget of three or four makes the maps and records their passes and the third and fourth spot lamps shine without a shadow.
+ Migrator:   none.
+ Switch:     the budget (default two).
+ Verified:   `test_gpupass` (four spot lamps, each with its own slab and its own place in its own map, at budgets two, four, three and two again, and a renderer built at four; only the shadows past the second change; twenty depth passes): seen failing before the C++ and with the older blobs (the third and fourth shadows), and failing with the spot map left at two layers or the new lamps sampled with `texture()`. `test_materials` (the block's std140 offsets; every blob declares the whole block), `test_gameruntime`, `test_launchoptions`, with scratch blobs (not the pinned compiler's). Game suites not run.
+diff --git a/assets/shaders/scene_ubo.glsl b/assets/shaders/scene_ubo.glsl
+index 152037e..8774986 100644
+--- a/assets/shaders/scene_ubo.glsl
++++ b/assets/shaders/scene_ubo.glsl
+@@ -31,7 +31,7 @@
+ // The first two spot lamps' view-projections are in the middle of the block, where two always were; the rest are appended at its end
+ // (SpotLight::kViewProjsInPlace), so that no member a built shader reads has moved.
+ #define SPOT_VIEWPROJ_HEAD   2
+-#define POINT_SHADOW_CASTERS 2
++#define POINT_SHADOW_CASTERS 4
+ 
+ struct Light {
+     vec4 positionOrDirection;   // xyz, w = type (0 = directional, 1 = point, 2 = spot)
+diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
+index fe7c059..118d817 100644
+--- a/assets/shaders/shader.frag
++++ b/assets/shaders/shader.frag
+@@ -32,6 +32,8 @@ layout(set = 0, binding = 1) uniform sampler2DArray shadowMaps;
+ // and the index stopped being uniform - which this device has no feature enabled
+ // to permit. Must match PointShadow::kMaxShadowCasters.
+ layout(set = 0, binding = 3) uniform samplerCube pointShadowMaps[POINT_SHADOW_CASTERS];
++// The first two lamps' cubes are read by pointShadowFactor, the rest by pointShadowFactorPast.
++#define POINT_SHADOW_HEAD 2
+ 
+ // One layer per shadow-casting spot light. A 2D array rather than an array of
+ // samplers, because a spot is one frustum and is sampled exactly like a
+@@ -421,10 +423,11 @@ float pointShadowFactor(int slot, vec3 fragToLight, float range, float NdotL) {
+     // feature, so the old form was undefined behaviour that validated cleanly
+     // and rendered correctly on every desktop driver anyone would try it on.
+     //
+-    // Cheap at two casters: every cube is written whether or not a light claimed
+-    // it, so the unused sample is a read of a valid image. Anybody raising
+-    // PointShadow::kMaxShadowCasters past a handful has to revisit this rather
+-    // than lengthen the chain.
++    // Cheap at two cubes: every cube is written whether or not a light claimed
++    // it, so the unused sample is a read of a valid image. The third and fourth
++    // lamps have a chain of their own (pointShadowFactorPast) rather than a longer
++    // one here. Anybody raising PointShadow::kMaxShadowCasters past four has to
++    // revisit this, and the sampler count with it (renderer/SceneLimits.hpp).
+     float lit = 0.0;
+     for (int tap = 0; tap < 5; ++tap) {
+         vec3 dir = fragToLight + offsets[tap] * radius;
+@@ -435,6 +438,51 @@ float pointShadowFactor(int slot, vec3 fragToLight, float range, float NdotL) {
+     return lit * 0.2;
+ }
+ 
++// The same for a point lamp past the second (slot 2 and up, HK8 step 3), in a function of its own so that the first two are computed and
++// sampled exactly as they were. Its cube is read at level 0 with no implicit derivatives, for the reason spotShadowFactorPast gives. The
++// indices are constants here too, and the slot chooses between the two results.
++float pointShadowFactorPast(int slot, vec3 fragToLight, float range, float NdotL) {
++    // The near plane must match PointShadow::kNearPlane.
++    const float nearPlane = 0.05;
++    float far = max(range, nearPlane * 2.0);
++
++    vec3 magnitude = abs(fragToLight);
++    float major = max(magnitude.x, max(magnitude.y, magnitude.z));
++    if (major <= nearPlane) return 1.0;
++
++    float a = far / (nearPlane - far);
++    float b = (nearPlane * far) / (nearPlane - far);
++    float current = (-a * major + b) / major;
++
++    // Slope-scaled, in the same units as the stored depth. A constant bias is
++    // either useless up close or peels the shadow off contact at a distance,
++    // because projected depth is not linear in world units.
++    float slope = clamp(1.0 - NdotL, 0.0, 1.0);
++    float bias = (0.0015 + 0.006 * slope) * (1.0 - current) * (1.0 - current) * 20.0;
++    bias = clamp(bias, 0.00005, 0.02);
++
++    // Four taps around the direction rather than a full PCF kernel: a cube
++    // lookup is not separable, and the softening this buys is enough at the
++    // resolution these maps run at.
++    const vec3 offsets[5] = vec3[5](
++        vec3( 0.0,  0.0,  0.0),
++        vec3( 1.0,  1.0,  1.0),
++        vec3(-1.0, -1.0,  1.0),
++        vec3( 1.0, -1.0, -1.0),
++        vec3(-1.0,  1.0, -1.0)
++    );
++    float radius = major * 0.006;
++
++    float lit = 0.0;
++    for (int tap = 0; tap < 5; ++tap) {
++        vec3 dir = fragToLight + offsets[tap] * radius;
++        float closest = (slot == POINT_SHADOW_HEAD) ? textureLod(pointShadowMaps[2], dir, 0.0).r
++                                                    : textureLod(pointShadowMaps[3], dir, 0.0).r;
++        lit += (current - bias <= closest) ? 1.0 : 0.0;
++    }
++    return lit * 0.2;
++}
++
+ // How much of the cone reaches this fragment: 1 inside the inner angle,
+ // fading to 0 at the outer one.
+ //
+@@ -1008,8 +1056,9 @@ void main() {
+         } else if (light.positionOrDirection.w >= 0.5) {
+             int slot = int(light.attenuation.y);
+             if (slot >= 0 && slot < POINT_SHADOW_CASTERS) {
+-                shadow = pointShadowFactor(slot, fragWorldPos - light.positionOrDirection.xyz,
+-                                           light.attenuation.x, NdotL);
++                vec3 fromLamp = fragWorldPos - light.positionOrDirection.xyz;
++                shadow = slot < POINT_SHADOW_HEAD ? pointShadowFactor(slot, fromLamp, light.attenuation.x, NdotL)
++                                                  : pointShadowFactorPast(slot, fromLamp, light.attenuation.x, NdotL);
+             }
+         }
+ 
+diff --git a/docs/planning/2026-11-27-plan/cards/HK8.md b/docs/planning/2026-11-27-plan/cards/HK8.md
+index e2f1d40..bedc866 100644
+--- a/docs/planning/2026-11-27-plan/cards/HK8.md
++++ b/docs/planning/2026-11-27-plan/cards/HK8.md
+@@ -2,8 +2,8 @@
+ 
+ Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [all cards](../README.md); [tracker](../../2026-11-27-plan-tracker.md). The item is in [items-wave-6.md](../items-wave-6.md).
+ 
+-Wave 6, lane w1 | UPGRADING entries: "HK8, step 1", "HK8, step 4" and "HK8, step 2" | Steps 1 and 4 built in the cloud on 24 December 2026 (branch `cloud/w6-frame`); step 2 on 25 December 2026 in shader
+-batch W6-1 (branch `cloud/w6-shaders`), GCC 13.3 and lavapipe, with scratch blobs.
++Wave 6, lane w1 | UPGRADING entries: "HK8, step 1", "HK8, step 4", "HK8, step 2" and "HK8, step 3" | Steps 1 and 4 built in the cloud on 24 December 2026 (branch `cloud/w6-frame`); steps 2 and 3 on 25 December 2026 in shader
++batch W6-1 (branch `cloud/w6-shaders`), GCC 13.3 and lavapipe, with scratch blobs. Step 3 is its own commit and may be left out of the batch.
+ 
+ ## Built
+ 
+@@ -38,8 +38,20 @@ The plan's form (one function choosing `spotViewProj[slot]` or `spotViewProjHi[s
+ false shadows of the third and fourth lamps (6 pixels of the test's scene); every form that branched round the products drew right and moved one pixel of `spot_shadow` by one level. A function of
+ their own, read at level 0, does both: the defaults are identical and the lamps past the second are right.
+ 
++## Built, step 3: four point lamps
++
++- `PointShadow::kMaxShadowCasters` and `ShadowSettings::kPointCasters` are 4; the default budget stays 2 and 2. `--shadow-casters` takes 0 to 4 of each.
++- Four cube samplers in binding 3. The scene's fragment stage is at 15 of 16 samplers and 16 of 16 sampled images (`SceneLimits.hpp`; `test_materials` reads both counts from the layout). A fifth lamp
++  stops the build: the counts no longer match the layout, and with the constants raised to match, 17 sampled images are past the limit (tried with a five-lamp copy of the headers). That is the end of
++  this design.
++- The shader: `pointShadowFactor`, the first two lamps', is byte for byte what it was. Lamps past the second have `pointShadowFactorPast`, which reads cubes 2 and 3 at constant indices with
++  `textureLod` at level 0.
++- `test_gpupass`: the four-lamp case of step 2 with point lamps (32 passes).
++
+ ## Where it differs from the plan
+ 
++- The plan's four-way constant-index chain is two chains of two, one in each function: a lamp's fragment reads two cubes a tap, as before, where the driver keeps the branch between the
++  functions, and up to four where it does not. What it costs is measured on the owner's hardware (W6.HK8.04).
+ - The plan's `slot < 2 ? spotViewProj[slot] : spotViewProjHi[slot - 2]` is a second function instead, and lamps past the second are sampled with no anisotropy (above). A lamp that moves between
+   slot 1 and slot 2 changes how soft its shadow's edge is at a grazing angle.
+ - "`[Counts]`' out of eighteen wording": `[Counts]` never printed it. The wording was in `Stats`' comment and the editor's statistics line, which now computes it.
+@@ -50,7 +62,7 @@ their own, read at level 0, does both: the defaults are identical and the lamps
+ 
+ ## Not built
+ 
+-- Step 3 (point lamps 3 or 4) at this point. Step 5 is not planned. A point budget over 2 is 2.
++- Step 5 is not planned. More than four lamps of a kind.
+ - No blob (the batch's blobs are made on the owner's PC), no ABI, no script access.
+ 
+ ## Verified
+@@ -78,12 +90,21 @@ their own, read at level 0, does both: the defaults are identical and the lamps
+ - With the committed blobs: `test_gpupass`'s `four spot shadows` case fails 7 checks and `test_materials` fails on the seven blobs that declare the old block (the other `test_gpupass` failures
+   there are HK12's, HK11's and HK7's).
+ 
++## Verified, step 3
++
++- `test_gpupass`, the four point lamps: as step 2's. Red before the C++ (the budget clamped) and, with the older blobs, on the third and fourth shadows (7 checks); green with the new scratch blobs,
++  also with the validation layers and `VK_LAYER_VALIDATE_SYNC=1` (no message).
++- Controls, each failing the case: the new function reading cubes 0 and 1, and reading cubes 2 and 3 the wrong way round. Not caught: the new cubes sampled with `texture()`, which lavapipe draws
++  the same. `textureLod` is there for the rule, and no test holds it for point lamps.
++- Default identity: as step 2, 18 of 18 identical, and 18 of 18 with `--compact-scene`.
++- `test_materials`, `test_device`, `test_gameruntime`, `test_launchoptions`, `test_shadowcache`, `test_pointshadow`, `test_fixturescenes`, `test_assert` with the new scratch blobs.
++
+ ## Local
+ 
+-The rows W6.L10a to e and W6.HK8.01 to 03 in [the local testing queue](../../2026-12-05-local-testing-queue.md):
++The rows W6.L10a to e and W6.HK8.01 to 04 in [the local testing queue](../../2026-12-05-local-testing-queue.md):
+ 
+ - MSVC build with `-DSUPERSONIC_WERROR=ON` and the five suites: no warning, 0 failures.
+ - A validation tree on a real driver, plain and `VK_LAYER_VALIDATE_SYNC=1`: no message, no hazard.
+ - Shadow cost at budgets 0, 1 and 2 with `--gpu-timers` on the integrated chip, both laptops and the R9700: recorded, never gated; and at four spot lamps once the batch's blobs are built.
+ - Eyes on a lamp losing its slot to another at budget 1 (the popping the plan leaves open), and on a budget raised mid-play.
+-- Step 2: the batch's blobs from the pinned compiler, the four-spot case on each real driver, and four spot lamps looked at in a window.
++- Steps 2 and 3: the batch's blobs from the pinned compiler, the four-lamp cases on each real driver, four lamps of each kind looked at in a window, and what the third and fourth cost.
+diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
+index 03b3dd2..d9732e2 100644
+--- a/docs/planning/2026-12-05-local-testing-queue.md
++++ b/docs/planning/2026-12-05-local-testing-queue.md
+@@ -68,7 +68,7 @@ Section 8 also holds the Wave 4 rows, W4.01 to W4.223: 223 rows in eight phases,
+ 
+ Section 8 also holds the Wave 5 rows, W5.01 to W5.153: 153 rows in six phases, W5-A to W5-F, counted apart from the 674 of Section 3, from the 299 of Wave 1, from the 161 of Wave 2, from the 158 of Wave 3 and from the 223 of Wave 4. 143 are to tick and 10 are information-only `[n/a]` rows (W5.29, which says ThreadSanitizer is not repeated because no lane added a thread, W5.33, which points at the Wave 6 batch, and W5.55, W5.104, W5.105, W5.142, W5.145, W5.146, W5.147 and W5.148: what the three lanes did not build or nobody has run, kept so that it is not lost). The three Wave 5 handoffs, S24, S25 and S26, are listed above for their codes; their counts (22, 52 and 42) are the rows of each item's own phase, W5-C to W5-E, and they add up with the 33 shared rows of Phases W5-A and W5-B and the 4 records of Phase W5-F to the 153 (22 + 52 + 42 + 33 + 4), so no row is counted under two codes; the shared rows carry what the three handoffs have in common (their V1 or L1 build and suites, the pins, the device suites and the games) and name each handoff in their Source. None of the three has a rows-for-the-queue table, so their counts are the rows of this document built from their checklists (S24 V1 to V6, S25 V1 to V9 and S26 L1 to L14, the last across its three rounds). The table that closes the Wave 5 section (the rows of earlier waves that read differently at the Wave 5 tip) is not counted in the 153; the code under test is the merged tip 407bccd on branch wave5/int. The round A rows, RA.01 to RA.11 (24 December 2026), follow Wave 5 at the end of the section, and after them come the 33 round B rows, LT.01 to LT.13, B2.01 to B2.11 and B3.01 to B3.09.
+ 
+-Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 88 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 8, HK7 6, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
++Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 89 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 9, HK7 6, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
+ 
+ ## 2. How to use this
+ 
+@@ -1237,7 +1237,7 @@ Merged and deduplicated. Every one has a default in force that the code or the p
+ | HK6: does the depth prepass stay on demand only, and is ambient occlusion (stage C) scheduled? (D11, D12) | As built: opaque surfaces only, recorded only while something asks (nothing shipped does), no cut-out blob (step 10) and no occlusion. Other way: decide after step 9's measurements; step 10 if HUSK's smoke sits behind leaf cards; stage C 2.5 to 4.5 weeks and a third shader batch. | HK6 card, plan D11 and D12, W6.L07a, W6.L07b |
+ | HK7, HK9: did the uniform block grow the right way? (D3) | As built: option A, new members appended at the end of the block in C++ (the fog's and the surface clock's), so the seven shader jobs that include it get new bytes in their batch. Other way: option B, the free scalar lanes, which lie about their names and cannot hold HK8's spot matrices; it must be decided before the W6-1 GLSL is written. | HK7 and HK9 cards, plan D3 |
+ | HK8: should every shadow map read in the light loop be at level 0? | As built: only spot lamps past the second. The sun's, the point lamps' and the first two spot lamps' samples take implicit derivatives inside the loop, which GLSL leaves undefined; lavapipe draws wrong shadow pixels where neighbouring pixels are on different lamps (2 in the four-lamp test scene, before HK8 step 2 too). Other way: `textureLod` (or `textureGrad` from derivatives taken outside the loop) for all of them, which moves today's shadow edges (174 pixels of the `spot_shadow` fixture with level 0). | HK8 card, W6.HK8.03 |
+-| HK8: how many shadowed lamps does HUSK want? (D22) | As built: two of each by default, a budget of 0 to 2 point lamps (steps 1 and 4) and 0 to 4 spot lamps (step 2, batch W6-1). Other way: step 3 (3 or 4 point lamps), which takes the combined image samplers to 15 of the 16 Vulkan guarantees; more than four point lamps needs F12 or an atlas. | HK8 card (Not built), plan D22, W6.L10c, W6.L10d |
++| HK8: how many shadowed lamps does HUSK want? (D22) | As built: two of each by default, a budget of 0 to 4 of each (steps 1 to 4; 2 and 3 in batch W6-1). Step 3 takes the scene stage to 15 of the 16 samplers and all 16 of the 16 sampled images Vulkan guarantees, so the next image the stage needs has to replace one; it can be left out of the batch (its own commit) to keep two samplers and two sampled images free. More than four lamps of a kind needs F12 or an atlas. | HK8 card, plan D22, W6.L10c, W6.L10d, W6.HK8.04 |
+ | HK9, HK10: the lit hook, the fog of war and the projected decal? (D13) | As built: HK9 stage A only (its own shaders, unlit; samples in batch W6-2), no lit hook (stage B) and no projected decal (HK10 stage B, which needs HK6's depth, HK9 and a blob). Other way: stage B after HUSK has used stage A on a real shader and said whether its fog of war depends on world position only (then a screen pass from HK6's depth) or on the surface (then the hook). | HK9 and HK10 cards (Not built), plan D13, W6.HK9.03 |
+ | HK11, HK12: a detail map for any lit mesh, and glTF emissive maps per section? | As built: neither (HK11 step 6, HK12 step 5): each is built only on a need, the second only if HUSK's glow comes from models. Other way: ask HUSK. | HK11 and HK12 cards (Not built) |
+ | HK15 step 4: a filled quad in the world? (D14) | As built: not built. The default is to ask HUSK first whether the depth-tested lines of `WorldShapes` (`AddGroundRect`, `AddLine`) are enough. Other way: build `AddFilledQuad` if tinted squares are wanted. | HK15 card (Not built), plan D14 |
+@@ -3442,7 +3442,7 @@ Card: [HK13.md](2026-11-27-plan/cards/HK13.md). `hud_update_host` (tests/) is th
+ 
+ #### HK8, the shadowed-lamp budget and its memory (lane w1, branch `cloud/w6-frame`)
+ 
+-Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 (branch `cloud/w6-frame`); step 2, four spot lamps, is in shader batch W6-1 (branch `cloud/w6-shaders`), its rows W6.HK8.
++Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 (branch `cloud/w6-frame`); steps 2 and 3, four spot and four point lamps, are in shader batch W6-1 (branch `cloud/w6-shaders`), their rows W6.HK8.
+ 
+ | Done | Where | Who | Row | Expect |
+ |---|---|---|---|---|
+@@ -3451,9 +3451,10 @@ Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 (branch `cloud/w6-fr
+ | [ ] | the integrated chip, both laptops and the R9700 | agent | W6.L10c Shadow cost per lamp: a scene with a sun, two point lamps and two spot lamps casting and something moving, `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers`, with `--shadow-casters 0`, `1` and `2` | The `[Gpu]` Shadow row falls with the budget; recorded, never gated. With 0 and 1 the `Shadow casters:` log line says 64 and 92 MiB of shadow maps; 2 is the default and prints no shadow memory line (by `ShadowSettings::MemoryBytes` it is 120 MiB) |
+ | [ ] | one laptop | person | W6.L10d Eyes: the same scene in a window with `--shadow-casters 1`, walking between the lamps | The one shadow jumps from lamp to lamp when the nearest changes. Say whether that popping needs hysteresis |
+ | [ ] | one laptop | person | W6.L10e A game asking `ShadowQualityControl::RequestCasterBudget` mid-play, raising from 0 to 2 and lowering back (HUSK when it adopts) | One hitch of a frame or a few on the raise, a `Shadow maps replaced:` line, shadows right from the next frame; nothing on the lowering |
+-| [ ] | PC | agent | W6.HK8.01 (W6.L22) Batch W6-1 with step 2: the pinned compiler builds `frag.spv`, `frag_compact.spv` and, because each declares the whole scene block, `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`; `tools/shaders.sh lock` and `status --strict`; `test_materials`, `test_gpupass`, `tools/fixtures.py diff` against the build before | Status clean; 0 failures (with the older blobs the `four spot shadows` case fails 7 checks: the third and fourth lamps shine unshadowed); 0 differing pixels beyond the batch's own entries |
++| [ ] | PC | agent | W6.HK8.01 (W6.L22) Batch W6-1 with steps 2 and 3: the pinned compiler builds `frag.spv`, `frag_compact.spv` and, because each declares the whole scene block, `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`; `tools/shaders.sh lock` and `status --strict`; `test_materials`, `test_gpupass`, `tools/fixtures.py diff` against the build before | Status clean; 0 failures (with the older blobs the `four spot shadows` and `four point shadows` cases fail 7 checks each: the third and fourth lamps shine unshadowed); 0 differing pixels beyond the batch's own entries |
+ | [ ] | RTX 3060 laptop and the R9700 | agent | W6.HK8.02 After the blobs: `test_gpupass` with `SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1`, plain and with `VK_LAYER_VALIDATE_SYNC=1` | No validation message and no hazard, 0 failures |
+-| [ ] | one laptop | person | W6.HK8.03 After the blobs: four spot lamps casting over a floor in a window with `--shadow-casters 2,4`, then `2,2`; walk the camera so that the lamps change order | Four distinct shadows at `2,4`, each following its own lamp; two at `2,2`; nothing else moves. Say whether a shadow's edge visibly changes softness when its lamp becomes the third (lamps past the second are read with no anisotropy) |
++| [ ] | one laptop | person | W6.HK8.03 After the blobs: four spot lamps casting over a floor in a window with `--shadow-casters 2,4`, then `2,2`; then four point lamps with `4,2`, then `2,2`; walk the camera so that the lamps change order | Four distinct shadows at `2,4` and at `4,2`, each following its own lamp; two at `2,2`; nothing else moves. Say whether a shadow's edge visibly changes softness when its lamp becomes the third (lamps past the second are read with no anisotropy) |
++| [ ] | the integrated chip, then both laptops and the R9700 | agent | W6.HK8.04 After the blobs, the cost of step 3 (D22): a scene with four point lamps and four spot lamps casting over something moving, `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers`, with `--shadow-casters 2,2`, `3,2`, `4,2`, `2,4` and `4,4` | The `[Gpu]` Shadow and Scene rows recorded for each; never gated. They say what a third and a fourth lamp cost (the lamps' own shadow passes, and the lit shader reading their maps); the default budget's figures are those of `2,2` |
+ 
+ #### HK7, height fog (lane w1, branch `cloud/w6-frame`; steps 4 and 5 on `cloud/w6-shaders`, shader batch W6-1)
+ 
+diff --git a/src/core/GameRuntime.hpp b/src/core/GameRuntime.hpp
+index d79981c..b72d8cd 100644
+--- a/src/core/GameRuntime.hpp
++++ b/src/core/GameRuntime.hpp
+@@ -222,7 +222,7 @@ struct GameManifest {
+     // game.manifest's text.
+     uint32_t lampShadowMapResolution{0};
+ 
+-    // How many point lamps and spot lamps may cast a shadow at once (ShadowCasterBudget; the engine's two and two by default, at most two point and four spot). A weak chip that states {0, 0}
++    // How many point lamps and spot lamps may cast a shadow at once (ShadowCasterBudget; the engine's two and two by default, at most four of each). A weak chip that states {0, 0}
+     // draws the sun's shadows alone and saves the lamps' depth passes and, at any size, most of their 56 MiB. Set by a game's main; `--shadow-casters` overrides it for one run,
+     // and a running game changes it through ShadowQualityControl. Not read from or written to game.manifest's text.
+     ShadowCasterBudget shadowCasterBudget{};
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 65e70db..b49e166 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -141,7 +141,7 @@ const char* LaunchOptions::Usage() {
+            "                  instead of the manifest's: the sun's, then the point and spot lamps'\n"
+            "                  (one number is every map's)\n"
+            "  --shadow-casters <points>[,<spots>]  how many point lamps and spot lamps may cast a\n"
+-           "                  shadow, 0 to 2 and 0 to 4, instead of the manifest's (one number is both)\n"
++           "                  shadow, 0 to 4 of each, instead of the manifest's (one number is both)\n"
+            "  --fullscreen    open covering the monitor, at its current mode\n"
+            "  --windowed      open in a window, even if the manifest says fullscreen\n"
+            "  --hidden        never show the window or take focus, and read no live\n"
+diff --git a/src/core/LaunchOptions.hpp b/src/core/LaunchOptions.hpp
+index 05ce8fe..73ad566 100644
+--- a/src/core/LaunchOptions.hpp
++++ b/src/core/LaunchOptions.hpp
+@@ -96,7 +96,7 @@ struct LaunchOptions {
+     uint32_t shadowMapSun = 0;
+     uint32_t shadowMapLamps = 0;
+ 
+-    // --shadow-casters POINTS[,SPOTS] (HK8): the manifest's shadowCasterBudget for one run, 0 to 2 point lamps and 0 to 4 spot lamps; one number is both kinds. Empty is not given.
++    // --shadow-casters POINTS[,SPOTS] (HK8): the manifest's shadowCasterBudget for one run, 0 to 4 point lamps and 0 to 4 spot lamps; one number is both kinds. Empty is not given.
+     std::optional<ShadowCasterBudget> shadowCasters;
+ 
+     // --fullscreen and --windowed: open covering the monitor, or in a window,
+diff --git a/src/core/ShadowQualityControl.hpp b/src/core/ShadowQualityControl.hpp
+index da6fca1..e45db45 100644
+--- a/src/core/ShadowQualityControl.hpp
++++ b/src/core/ShadowQualityControl.hpp
+@@ -39,7 +39,7 @@ public:
+     // The lamps that may cast at once, as the engine last published them.
+     ShadowCasterBudget CurrentBudget() const { return m_budget; }
+ 
+-    // How many point lamps and how many spot lamps may cast a shadow, 0 to 2 (more is 2). A lamp past the number shines without one. Lowering keeps the maps (they are only
++    // How many point lamps and how many spot lamps may cast a shadow, 0 to 4 of each (more is 4). A lamp past the number shines without one. Lowering keeps the maps (they are only
+     // as big as the most ever asked for); raising past what they have room for replaces them, which waits for the GPU like a new size. A device that cannot make them keeps the
+     // old number and says so in the log.
+     void RequestCasterBudget(uint32_t point, uint32_t spot) {
+diff --git a/src/core/ShadowSettings.hpp b/src/core/ShadowSettings.hpp
+index f2d33d3..7463d8f 100644
+--- a/src/core/ShadowSettings.hpp
++++ b/src/core/ShadowSettings.hpp
+@@ -36,7 +36,7 @@ inline constexpr uint32_t kMaxMapSize = 4096;
+ inline constexpr uint32_t kSunLayers = 4;
+ 
+ // How many lamps of each kind can cast at all: PointShadow::kMaxShadowCasters and SpotLight::kMaxShadowCasters, which VulkanRenderer.cpp holds them to.
+-inline constexpr uint32_t kPointCasters = 2;
++inline constexpr uint32_t kPointCasters = 4;
+ inline constexpr uint32_t kSpotCasters = 4;
+ 
+ // Each number brought to the renderer's capacity.
+diff --git a/src/renderer/PointShadow.hpp b/src/renderer/PointShadow.hpp
+index 4a37805..c134f96 100644
+--- a/src/renderer/PointShadow.hpp
++++ b/src/renderer/PointShadow.hpp
+@@ -29,7 +29,10 @@ inline constexpr uint32_t kFaceCount = 6;
+ // How many point lights can cast at once. Fixed and allocated up front: growing
+ // this per light would put image lifetime on the same code path as a window
+ // resize, and a light created mid-play is far harder to stress than a resize.
+-inline constexpr uint32_t kMaxShadowCasters = 2;
++// A game's budget says how many of them do (ShadowCasterBudget, two by default).
++// Four is the end of it: one more cube is one more sampled image a stage, and
++// the scene stage then has the sixteen every device guarantees (SceneLimits.hpp).
++inline constexpr uint32_t kMaxShadowCasters = 4;
+ 
+ // Near plane for every face. Small enough not to clip geometry hugging the
+ // light, large enough that the depth range stays usable.
+diff --git a/src/renderer/SceneLimits.hpp b/src/renderer/SceneLimits.hpp
+index d405495..d91bc16 100644
+--- a/src/renderer/SceneLimits.hpp
++++ b/src/renderer/SceneLimits.hpp
+@@ -29,8 +29,10 @@ inline constexpr uint32_t kCompactFragmentOutputResources = kCompactFragmentStor
+ 
+ // The fragment stage's samplers and sampled images, set 0 and set 1 together: Vulkan guarantees sixteen of each a stage. A combined image sampler is
+ // one of both; the scene's depth (HK6, set 0 binding 14) is a sampled image with no sampler. VulkanPipeline.hpp holds these to the layouts.
+-inline constexpr uint32_t kSceneFragmentSamplers = 13;
+-inline constexpr uint32_t kSceneFragmentSampledImages = 14;
++// Four of them are the point lamps' cube maps (PointShadow::kMaxShadowCasters): the sampled images are all used, and a fifth cube or a sixteenth of
++// anything else needs a binding given up first.
++inline constexpr uint32_t kSceneFragmentSamplers = 15;
++inline constexpr uint32_t kSceneFragmentSampledImages = 16;
+ static_assert(kSceneFragmentSamplers <= 16, "past the sixteen samplers a stage every device guarantees");
+ static_assert(kSceneFragmentSampledImages <= 16, "past the sixteen sampled images a stage every device guarantees");
+ 
+diff --git a/src/renderer/SurfaceContract.hpp b/src/renderer/SurfaceContract.hpp
+index 0a53346..8142989 100644
+--- a/src/renderer/SurfaceContract.hpp
++++ b/src/renderer/SurfaceContract.hpp
+@@ -38,7 +38,7 @@ inline constexpr const char* kRealClockLane = "surfaceClock.y";
+ 
+ static_assert(sizeof(PushConstantData) == 128, "the record is 128 bytes; the include declares each member of it");
+ static_assert(VulkanPipeline::kMaterialBindingCount == 5, "the include declares five material maps");
+-static_assert(VulkanPipeline::kSamplersPerSceneSet + VulkanPipeline::kMaterialBindingCount == 13,
+-              "thirteen of the sixteen samplers every device has; a custom shader has no more");
++static_assert(VulkanPipeline::kSamplersPerSceneSet + VulkanPipeline::kMaterialBindingCount == 15,
++              "fifteen of the sixteen samplers every device has; a custom shader has no more");
+ 
+ } // namespace Supersonic::SurfaceContract
+diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
+index e3e1d1b..6d601cc 100644
+--- a/src/renderer/VulkanPipeline.hpp
++++ b/src/renderer/VulkanPipeline.hpp
+@@ -562,9 +562,11 @@ public:
+     // layout declares three simply runs out of sets a third early, hundreds of
+     // materials later, in a scene nobody was testing.
+     //
+-    // Five, with the scene set's kSamplersPerSceneSet, is thirteen samplers
++    // Five, with the scene set's kSamplersPerSceneSet, is fifteen samplers
+     // in the fragment stage, under the sixteen maxPerStageDescriptorSamplers
+-    // every device guarantees. A sixth map, or a third probe, crosses it.
++    // every device guarantees, and with the scene's depth sixteen sampled
++    // images, which is all of maxPerStageDescriptorSampledImages. A sixth map,
++    // a fifth point shadow cube or a third probe crosses it.
+     static constexpr uint32_t kMaterialBindingCount = 5;
+     static_assert(kSamplersPerSceneSet + kMaterialBindingCount == kSceneFragmentSamplers, "SceneLimits.hpp counts the layouts");
+     static_assert(kSamplersPerSceneSet + kMaterialBindingCount + kSampledImagesPerSceneSet == kSceneFragmentSampledImages,
+diff --git a/tests/test_gameruntime.cpp b/tests/test_gameruntime.cpp
+index c439536..3e4a857 100644
+--- a/tests/test_gameruntime.cpp
++++ b/tests/test_gameruntime.cpp
+@@ -3244,7 +3244,7 @@ static void testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun() {
+ // cast and one for each spot lamp.
+ static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManifestText() {
+     CHECK_MSG(GameManifest{}.shadowCasterBudget == (ShadowCasterBudget{2, 2}), "two and two, as every game had");
+-    CHECK_EQ(ShadowSettings::kPointCasters, 2u);
++    CHECK_EQ(ShadowSettings::kPointCasters, 4u);  // HK8 step 3
+     CHECK_EQ(ShadowSettings::kSpotCasters, 4u);   // HK8 step 2
+     CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{}), 18u);
+     CHECK_EQ(ShadowSettings::PassCount(ShadowCasterBudget{1, 2}), 12u);
+@@ -3254,7 +3254,8 @@ static void testTheLampShadowBudgetIsTwoAndTwoByDefaultClampedAndNeverInTheManif
+ 
+     CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{0, 0}) == (ShadowCasterBudget{0, 0}));
+     CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{1, 2}) == (ShadowCasterBudget{1, 2}));
+-    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{2, 4}));
++    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{3, 4000000000u}) == (ShadowCasterBudget{3, 4}));
++    CHECK(ShadowSettings::ClampBudget(ShadowCasterBudget{4000000000u, 5}) == (ShadowCasterBudget{4, 4}));
+ 
+     GameManifest manifest;
+     manifest.shadowCasterBudget = ShadowCasterBudget{1, 7};
+diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
+index 340f4c1..6866f7b 100644
+--- a/tests/test_gpupass.cpp
++++ b/tests/test_gpupass.cpp
+@@ -4352,6 +4352,7 @@ int main() {
+         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
+         guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
+         guarded("four spot shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Spot); });
++        guarded("four point shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Point); });
+         guarded("depth prepass gather", [&] { testTheDepthPrepassGathersTheOpaqueSurfacesOnly(f); });
+         guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
+         guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
+diff --git a/tests/test_launchoptions.cpp b/tests/test_launchoptions.cpp
+index 874ca0e..957284f 100644
+--- a/tests/test_launchoptions.cpp
++++ b/tests/test_launchoptions.cpp
+@@ -403,7 +403,7 @@ static void testShadowMapSizesAreParsedAndRefusedByName() {
+     CHECK_MSG(!bare.ok && bare.error.find("--shadow-maps") != std::string::npos, "a bare --shadow-maps is refused: " + bare.error);
+ }
+ 
+-// --shadow-casters POINTS[,SPOTS] (HK8): how many point lamps and spot lamps may cast, for one run: 0 to 2 point lamps and 0 to 4 spot lamps; one number is both kinds; refused by the flag's name.
++// --shadow-casters POINTS[,SPOTS] (HK8): how many point lamps and spot lamps may cast, for one run, 0 to 4 each; one number is both kinds; refused by the flag's name.
+ static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
+     const auto parse = [](std::initializer_list<const char*> args) {
+         std::vector<const char*> argv{"engine"};
+@@ -420,12 +420,14 @@ static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
+     CHECK_MSG(zero.ok && zero.shadowCasters == (ShadowCasterBudget{0, 0}), "0 is a budget, not an absent flag: " + zero.error);
+     const auto swapped = parse({"--shadow-casters", "0,2"});
+     CHECK_MSG(swapped.ok && swapped.shadowCasters == (ShadowCasterBudget{0, 2}), swapped.error);
+-    // Spot lamps reach four (HK8 step 2); point lamps stay at two.
++    // Up to four of each (HK8 steps 2 and 3).
+     const auto spots = parse({"--shadow-casters", "2,4"});
+     CHECK_MSG(spots.ok && spots.shadowCasters == (ShadowCasterBudget{2, 4}), "four spot lamps: " + spots.error);
+-    const auto three = parse({"--shadow-casters", "1,3"});
+-    CHECK_MSG(three.ok && three.shadowCasters == (ShadowCasterBudget{1, 3}), three.error);
+-    for (const char* bad : {"3", "4", "2,5", "3,0", "-1", "+1", " 1", "1 ", "", ",", "1,", ",1", "1,1,1", "1;1", "two", "1.5", "99999999999999999999"}) {
++    const auto points = parse({"--shadow-casters", "4,3"});
++    CHECK_MSG(points.ok && points.shadowCasters == (ShadowCasterBudget{4, 3}), "four point lamps: " + points.error);
++    const auto both = parse({"--shadow-casters", "3"});
++    CHECK_MSG(both.ok && both.shadowCasters == (ShadowCasterBudget{3, 3}), both.error);
++    for (const char* bad : {"5", "2,5", "5,2", "5,0", "-1", "+1", " 1", "1 ", "", ",", "1,", ",1", "1,1,1", "1;1", "two", "1.5", "99999999999999999999"}) {
+         const auto options = parse({"--shadow-casters", bad});
+         CHECK_MSG(!options.ok && options.error.find("--shadow-casters") != std::string::npos, std::string("'") + bad + "' is refused by name: " + options.error);
+     }
+diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
+index dc2aa6f..dd73405 100644
+--- a/tests/test_materials.cpp
++++ b/tests/test_materials.cpp
+@@ -2131,8 +2131,8 @@ static void testTheSceneSetGivesTheDepthASampledImageAndNoSampler() {
+         CHECK_EQ(samplers + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSamplers);
+         CHECK_EQ(sampledImages + VulkanPipeline::kMaterialBindingCount, kSceneFragmentSampledImages);
+     }
+-    CHECK_EQ(kSceneFragmentSamplers, uint32_t{13});
+-    CHECK_EQ(kSceneFragmentSampledImages, uint32_t{14});
++    CHECK_EQ(kSceneFragmentSamplers, uint32_t{15});        // HK8 step 3: two more cube maps than the thirteen
++    CHECK_EQ(kSceneFragmentSampledImages, uint32_t{16});   // those and the depth: every one the minimum limit has
+ }
+ 
+ // A game written before the gloss map asks for a sprite's set by four ids
+-- 
+2.43.0
+

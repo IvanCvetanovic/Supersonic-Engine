@@ -1,0 +1,362 @@
+From 18c3dda6e30b728f39cd490cb93c48d823ebead9 Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Fri, 25 Dec 2026 02:02:26 +0000
+Subject: [PATCH 3/9] HK11, step 3: the lit shader blends the soils
+
+shader.frag draws a surface with a soil blend as core/SoilBlend.hpp states it: the weight map's channels as the shares of soils A to D, divided by their sum (nothing painted is soil A), each soil at the mesh UV times the scale, in the albedo map's place on every exit, the compact set's unlit one included, with no ORM and no normal map. The weight map is read at level 0, half a texel inside. kSoilBlendSampled is true; SoilSampling, the switch that let the sync run before the shader, and the editor's "not sampled yet" line are removed.
+
+This commit needs frag.spv and frag_compact.spv built from it (batch W6-1): with older blobs a surface with the block draws its soil slots as ordinary maps.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ ARCHITECTURE.md                 | 21 ++++++++-----
+ README.md                       |  2 +-
+ UPGRADING.md                    | 10 +++++++
+ assets/shaders/shader.frag      | 52 ++++++++++++++++++++++++++-------
+ src/core/Components.hpp         |  4 +--
+ src/core/RenderSystem.cpp       |  8 ++---
+ src/core/RenderSystem.hpp       |  6 ----
+ src/editor/InspectorPanel.cpp   |  3 --
+ src/renderer/VulkanPipeline.hpp |  4 +--
+ tests/test_device.cpp           | 19 ++++++------
+ tests/test_materials.cpp        | 15 ++++++----
+ 11 files changed, 91 insertions(+), 53 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 19275e7..c3ad280 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -781,13 +781,20 @@ is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
+ the weight map as DATA into binding 0 and soils A to D as colour into bindings
+ 1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
+ (bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
+-cleared and no cut-out; the set repeats, and the shadow caster is solid. The
+-arithmetic is `core/SoilBlend.hpp`: the weight map's channels divided by their
+-sum (nothing painted is soil A), read half a texel inside, each soil at the
+-mesh UV times the scale. The emissive map, the overlay and the gloss are not
+-used on such a surface. `shader.frag` does not sample it yet (batch W6-1):
+-`kSoilBlendSampled` says so, and until then the sync hands nothing over and a
+-surface with the block draws with its own maps.
++cleared and no cut-out; the set repeats, and the shadow caster is solid.
++`shader.frag`'s `soilAlbedo` is `core/SoilBlend.hpp` on the GPU: the weight
++map's channels divided by their sum (nothing painted is soil A), each soil read
++at the mesh UV times the scale, the mix taking the albedo map's place before the
++vertex colour and the tint, on the compact scene set too. The weight map is read
++at its BASE level, half a texel inside: the clamp that stops the repeating
++sampler bleeding one edge into the other is a base-level half texel, so a smaller
++level would bleed again, and a weight map with many more texels than the ground
++covers can shimmer seen from far. There is no normal map and no ORM on such a
++surface (its own normal, roughness, metallic and AO constants), and the emissive
++map, the overlay and the gloss are not used. `test_materials` holds the shader
++to the record and `test_gpupass` the picture to the twin
++(`PushConstantData::kSoilBlendSampled`): shader blobs built before batch W6-1
++do not know the bit and draw the slots as ordinary maps.
+ 
+ The gloss map is `MaterialComponent::glossTexturePath`, sampled as **data** by
+ the 2D sprite path's highlight alone (below): white when unnamed, so a specular
+diff --git a/README.md b/README.md
+index d938029..e4b689d 100644
+--- a/README.md
++++ b/README.md
+@@ -68,7 +68,7 @@ code quietly contradicts.
+ | **Alpha cutout** | A per-material alpha threshold discarded before shading, so foliage and grates keep a hard edge and stay opaque instead of sorting against themselves in the blend pass — and it reaches the shadow too: a leaf casts its holes, on a second depth pipeline that culls neither face, while a blended surface casts nothing rather than a rectangle |
+ | **Sky and fog** | A procedural gradient sky drawn as a fullscreen triangle where nothing else claimed the depth, and exponential-squared distance fog, both authored per scene |
+ | **Emissive** | A per-material emissive colour and strength, driven above 1.0 to trip the bloom threshold. A lit material may also name an emissive map (`EmissiveTexture`) that the emission is multiplied by, carried in the overlay slot; the shader samples it from shader batch W6-1, so until then the whole surface glows |
+-| **Blended soils** | A lit material may blend four soil pictures by a weight map (`SoilBlend`: red, green, blue and alpha are soils A to D, each repeated `Scale` times across the mesh's UV), for a ground that is one mesh. The shader samples it from shader batch W6-1, so until then such a ground draws with its own maps |
++| **Blended soils** | A lit material may blend four soil pictures by a weight map (`SoilBlend`: red, green, blue and alpha are soils A to D, each repeated `Scale` times across the mesh's UV), for a ground that is one mesh. The blend takes the place of the albedo, normal and ORM maps: the surface is flat-shaded by its own normal |
+ | **2D sprites** | An unlit material can be drawn as a 2D sprite: its texel times its tint times an ambient, plus an additive overlay map (a baked lightmap) that the tint does not dim, clamped per draw as an 8-bit target would — carried in the per-draw record's unused fields, so the record stays 128 bytes. Lit by 2D point lights through a normal map, lying flat or standing up (an upright statue lit up its height), with an optional Blinn highlight from a gloss map |
+ | **Ground bias for decals** | A blended mesh that lies on another one (a ring under a unit, a scorch mark) flickers by rounding; `Ground Bias` in the material inspector draws it with a small depth bias toward the camera, so it wins the tie and nothing else changes. The recipe: a mesh that follows the ground, Transparent on, a sorting layer below zero, Ground Bias on. Off by default, and no pipeline is built until something asks ([ARCHITECTURE.md](ARCHITECTURE.md)) |
+ | **2D draw order and nine-slice** | A **sorting layer** is the first key of both passes (in the blended pass it overrules depth, so a HUD strip sits over a nearer sprite; in the opaque pass it only reorders the calls, since depth still decides what is in front), **y-sort** ranks a draw by its origin's world y plus an offset so a lower sprite is drawn later, and a scene that sets neither is drawn in the order it always was. A **world nine-slice** (`NineSliceComponent`) is a panel or a ground strip of up to nine quads whose corners keep their pixel size while its edges stretch to a box of any size; its size is the box, so the scale tool writes the size and leaves the scale alone. A sheet of 64 cells is one draw call and 64 separate PNGs are 64 (counted device-free in `test_renderplan`). A texture's filter, wrap, mip chain and alpha border can be set in the editor's **Texture Import** panel (click a texture in the Content Browser; *Pixel art* is nearest, clamped, one mip level), which writes the `.meta` keeping its identity |
+diff --git a/UPGRADING.md b/UPGRADING.md
+index c02107c..e4c109c 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
+ the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+ cards landing on the joined engine, newest group first.
+ 
++### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
++Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
++Changed:    `shader.frag` draws a surface with the block on as the blend `core/SoilBlend.hpp` states: the weight map's red, green, blue and alpha as the shares of soils A to D, each soil at the mesh UV times `Scale`, the mix taking the albedo map's place before the vertex colour and the tint, on the compact scene set too, with the surface's own normal and its roughness, metallic and AO constants. The weight map is read at its base level, half a texel inside. `PushConstantData::kSoilBlendSampled` is true, the editor no longer says the block is not sampled, and `RenderSystem::SoilSampling` (the switch that let a suite run the sync before the shader) is removed.
++Affects:    a material with `SoilBlend.Enabled` and a `WeightMap`: it draws the soils and ignores its own albedo, normal, ORM, overlay, gloss and emissive maps, where it drew its own maps before. A material without the block, a sprite, an unlit or skinned draw, a surface-shader draw and a section of a mesh with several surfaces are unaffected. The C++ and the shader blobs go together: with the engine's C++ of this entry and blobs built before batch W6-1, a surface with the block draws the soil slots as ordinary maps (soil A as its normal map, soil B as its ORM) and looks wrong.
++To do:      ship `frag.spv` and `frag_compact.spv` built from this source. A game that code-sets `RenderSystem::SoilSampling` removes that line.
++Fallout:    a game's picture goldens of a scene with a soil blend move. The fifteen pictures the engine's fixtures and reference scenes had before draw byte for byte as before, on the full and the compact scene set (scratch blobs on lavapipe).
++Migrator:   none.
++Switch:     `"Enabled": false` in the block.
++Verified:   `test_gpupass` (the picture against the CPU twin, seen failing with the older blobs), `test_materials`, `test_device`, the `ground_soils` fixture, with scratch blobs (not the pinned compiler's); no validation or synchronization-validation messages. Game suites not run.
++
+ ### HK12, step 2: a lit material's emissive map is sampled    the commit that carries this entry, 25 December 2026
+ Level:      Behaviour (the picture of a lit material that names an `EmissiveTexture`), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
+ Changed:    `shader.frag` multiplies the emission (colour x strength) of a lit material that names a map by that map's texel, at the surface's UV (tiling and offset included). `PushConstantData::kEmissiveMapSampled` is true, and the editor's "Emissive Map" box now turns a black emission white at strength 1 on the first map chosen (a colour or strength already chosen is kept); it no longer says the map is not sampled.
+diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
+index 7089b16..656e41d 100644
+--- a/assets/shaders/shader.frag
++++ b/assets/shaders/shader.frag
+@@ -38,7 +38,8 @@ layout(set = 0, binding = 3) uniform samplerCube pointShadowMaps[POINT_SHADOW_CA
+ layout(set = 0, binding = 4) uniform sampler2DArray spotShadowMaps;
+ 
+ // Set 1: per-material. Rebound per draw, which is what gives each entity its
+-// own texture instead of every object sampling one global checkerboard.
++// own texture instead of every object sampling one global checkerboard. A soil
++// blend (FLAG_SOIL_BLEND) takes all five: the weight map and soils A to D.
+ layout(set = 1, binding = 0) uniform sampler2D albedoMap;
+ // Tangent-space normal map. Materials without one sample a 1x1 flat
+ // (0.5, 0.5, 1.0) texture, so no branch is needed here.
+@@ -120,6 +121,10 @@ const int FLAG_LIGHT_SHADOWS_2D = 1 << 7;
+ // slot holds its emissive map (MaterialComponent::emissiveTexturePath), and read
+ // only by the lit path's emission.
+ const int FLAG_EMISSIVE_MAP = 1 << 28;
++// Must match PushConstantData::kSoilBlend. Set on a lit surface whose five map
++// slots hold a soil blend (soilAlbedo below), in place of its own maps, with the
++// soil scale as a float's bits in skinJointCount (such a draw is not skinned).
++const int FLAG_SOIL_BLEND = 1 << 29;
+ const int LIGHT_MASK_SHIFT   = 20;
+ const uint LIGHT_MASK_BITS   = 0xFFu;
+ 
+@@ -217,6 +222,26 @@ vec2 transformedUV(vec2 uv) {
+     return mat2(t.axes.x, t.axes.y, t.axes.z, t.axes.w) * uv + t.offset.xy;
+ }
+ 
++// The albedo of blended soils (MaterialComponent::soilBlend), core/SoilBlend.hpp
++// on the GPU: binding 0 is the weight map, read as data, whose red, green, blue
++// and alpha are the shares of the soils at bindings 1 to 4 (a negative share
++// counts as nothing, the rest are divided by their sum, and nothing painted is
++// the first soil), each soil read at the mesh's own UV times the scale.
++vec4 soilAlbedo() {
++    // The set has one sampler and it repeats for the soils' sake, so the weight
++    // map is read half a texel inside, or its far edge would bleed into the near
++    // one. It is read at level 0, because a smaller level's half texel is wider
++    // than that: a weight map with many more texels than the ground has pixels
++    // can shimmer seen from far.
++    vec2 halfTexel = 0.5 / vec2(textureSize(albedoMap, 0));
++    vec4 shares = max(textureLod(albedoMap, clamp(fragTexCoord, halfTexel, 1.0 - halfTexel), 0.0), vec4(0.0));
++    float sum = shares.r + shares.g + shares.b + shares.a;
++    shares = sum > 0.0 ? shares / sum : vec4(1.0, 0.0, 0.0, 0.0);
++    vec2 soilUv = fragTexCoord * intBitsToFloat(instances[fragInstance].skinJointCount);
++    return texture(normalMap, soilUv) * shares.r + texture(ormMap, soilUv) * shares.g
++         + texture(overlayMap, soilUv) * shares.b + texture(glossMap, soilUv) * shares.a;
++}
++
+ const float PI = 3.14159265359;
+ 
+ // Cook-Torrance GGX Normal Distribution (Trowbridge-Reitz)
+@@ -724,7 +749,10 @@ void main() {
+     // transformedUV above for why it is computed once rather than three times.
+     vec2 uv = transformedUV(fragTexCoord);
+ 
+-    vec4 albedoTex = texture(albedoMap, uv);
++    // Blended soils take the albedo map's place, the weight map in its slot and
++    // all: the lit path and the compact set's unlit exit both draw the mix.
++    bool soil = (instances[fragInstance].flags & FLAG_SOIL_BLEND) != 0;
++    vec4 albedoTex = soil ? soilAlbedo() : texture(albedoMap, uv);
+ 
+     // Alpha cutout, before anything is shaded.
+     //
+@@ -795,7 +823,9 @@ void main() {
+     // The floor on roughness stays where it was and stays LAST, after the
+     // multiply: a GGX lobe at zero roughness is a division by zero, and a map
+     // is now a second way to arrive there.
+-    vec3 orm = texture(ormMap, uv).rgb;
++    // Blended soils hold no ORM and no normal map (those slots are soils): the
++    // neutral texel, and the mesh's own normal below.
++    vec3 orm = soil ? vec3(1.0) : texture(ormMap, uv).rgb;
+ 
+     float roughness = clamp(instances[fragInstance].material.x * orm.g, 0.02, 1.0);
+     float metallic  = clamp(instances[fragInstance].material.y * orm.b, 0.0, 1.0);
+@@ -817,13 +847,15 @@ void main() {
+     // triangle does not preserve orthogonality, and a skewed basis tilts the
+     // mapped normal.
+     vec3 N = normalize(fragNormal);
+-    vec3 T = normalize(fragTangent - N * dot(N, fragTangent));
+-    vec3 B = normalize(fragBitangent);
+-    mat3 TBN = mat3(T, B, N);
+-
+-    // Unpack from [0,1] to [-1,1] and rotate into world space.
+-    vec3 sampledNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
+-    N = normalize(TBN * sampledNormal);
++    if (!soil) {
++        vec3 T = normalize(fragTangent - N * dot(N, fragTangent));
++        vec3 B = normalize(fragBitangent);
++        mat3 TBN = mat3(T, B, N);
++
++        // Unpack from [0,1] to [-1,1] and rotate into world space.
++        vec3 sampledNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
++        N = normalize(TBN * sampledNormal);
++    }
+ 
+     vec3 V = normalize(ubo.cameraPosition.xyz - fragWorldPos);
+     vec3 F0 = mix(vec3(0.04), albedo, metallic);
+diff --git a/src/core/Components.hpp b/src/core/Components.hpp
+index 812fe5e..948528a 100644
+--- a/src/core/Components.hpp
++++ b/src/core/Components.hpp
+@@ -1016,8 +1016,8 @@ struct MaterialComponent {
+     // overlay, gloss and the emissive map are ignored (the slots are taken), and so is the UV transform: the weight map is read at the mesh's own UV and
+     // each soil at that UV times `scale`. A map saved without an alpha channel reads alpha 1 everywhere, which is a full share of soil D: paint D's share
+     // into the alpha channel. A missing weight map file is white (an even mix of the four), a missing soil file the checkerboard, an unnamed soil white.
+-    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. The shader samples it from shader batch W6-1
+-    // (PushConstantData::kSoilBlendSampled): until then a surface with the block draws with its own maps, exactly as if it were off.
++    // A cut-out (alphaCutoff) does not apply to a blended ground. Per entity and not on MaterialAsset. shader.frag samples it (core/SoilBlend.hpp is its
++    // CPU twin): the weight map at level 0, half a texel inside, so a map with many more texels than the ground has pixels can shimmer seen from far.
+     struct SoilBlend {
+         bool enabled{false};
+         std::string weightMapPath;
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index 87dc388..7300813 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -784,9 +784,6 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
+         emitter.quadMeshID = meshes.Acquire("Quad", "");
+     }
+ 
+-    const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
+-    const bool soilSampled = sampling ? sampling->sampled : PushConstantData::kSoilBlendSampled;
+-
+     auto view = registry.view<RenderableComponent>();
+     for (auto entity : view) {
+         auto& renderable = view.get<RenderableComponent>(entity);
+@@ -914,9 +911,8 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
+             renderable.surfaceShaderID = surfaces->Resolve(materialComponent->surfaceShaderPath, variant);
+         }
+ 
+-        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps; where the shader does not sample it yet
+-        // (SoilSampling) the block is not there, and the maps below are the ones a material without it gets.
+-        renderable.soilBlended = materialComponent && soilSampled && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
++        // A soil blend (HK11) takes all five slots, so it is resolved in place of the material's own maps.
++        renderable.soilBlended = materialComponent && UsesSoilBlend(*materialComponent, renderable.surfaceShaderID, skinned);
+ 
+         // Both texture paths used to be fields nothing read.
+         if (const auto* material = materialComponent; material && renderable.soilBlended) {
+diff --git a/src/core/RenderSystem.hpp b/src/core/RenderSystem.hpp
+index 8ab3da0..d3507ee 100644
+--- a/src/core/RenderSystem.hpp
++++ b/src/core/RenderSystem.hpp
+@@ -597,12 +597,6 @@ public:
+     // five map slots (HK11): the block is on and names a weight map, the material is lit, the draw is the stock shader's and it is not skinned.
+     static bool UsesSoilBlend(const MaterialComponent& material, uint32_t surfaceShader, bool skinned);
+ 
+-    // Whether shader.frag reads the soil blend's slots, which is what the sync asks before it hands them over: PushConstantData::kSoilBlendSampled unless
+-    // the registry's context holds one of these, which is how a suite runs the resolve and the record before the blobs of batch W6-1 exist.
+-    struct SoilSampling {
+-        bool sampled{PushConstantData::kSoilBlendSampled};
+-    };
+-
+     // The 128 bytes one draw writes into the instance buffer: the model matrix,
+     // the probe, the material (or its defaults), an imported surface when
+     // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's
+diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
+index 21b9aa7..ef77ffe 100644
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -1248,9 +1248,6 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
+                     if (ImGui::IsItemHovered()) {
+                         ImGui::SetTooltip("How many times each soil repeats across the mesh's UV square.");
+                     }
+-                    if (!PushConstantData::kSoilBlendSampled) {
+-                        ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the surface draws with its own maps.");
+-                    }
+                 }
+             }
+ 
+diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
+index 26e650a..fc3d8bc 100644
+--- a/src/renderer/VulkanPipeline.hpp
++++ b/src/renderer/VulkanPipeline.hpp
+@@ -252,9 +252,9 @@ struct PushConstantData {
+ 
+     // A lit surface whose five map slots hold a soil blend (HK11): binding 0 the weight map, 1 to 4 the soils, and `skinJointCount` the soil scale as a
+     // float's bits (a draw that is skinned never blends soils, so the field is free, as it is for kBakedEye2D). HK11's optional detail map would take 30.
+-    // The record says it only when the shader reads it: kSoilBlendSampled, which test_materials holds to shader.frag, as it does the emissive switch above.
++    // kSoilBlendSampled says whether shader.frag samples the soils, and test_materials holds it to the file, as it does the emissive switch above.
+     static constexpr int32_t kSoilBlend = 1 << 29;
+-    static constexpr bool kSoilBlendSampled = false;
++    static constexpr bool kSoilBlendSampled = true;
+ 
+     // The low byte is switches; the twelve bits above it are a UV transform
+     // slot. The packing itself, and the reasons for its shape, are in
+diff --git a/tests/test_device.cpp b/tests/test_device.cpp
+index b30d890..ae6358e 100644
+--- a/tests/test_device.cpp
++++ b/tests/test_device.cpp
+@@ -706,9 +706,8 @@ static void testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(DeviceFixture& f)
+     f.device->GetDevice().destroyDescriptorSetLayout(layout);
+ }
+ 
+-// HK11: where the shader samples it, the sync hands the five map slots to a soil blend in binding order, weight map first and read as data. The shader does
+-// not yet (PushConstantData::kSoilBlendSampled), so the same scene with the switch at its default must hold exactly what it held without a block.
+-static void testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(DeviceFixture& f) {
++// HK11: the sync hands the five map slots to a soil blend in binding order, weight map first and read as data. A block that is off changes nothing.
++static void testASoilBlendTakesTheFiveSlots(DeviceFixture& f) {
+     const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
+     {
+         TextureRegistry textures(*f.device, f.pool, layout);
+@@ -748,24 +747,24 @@ static void testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(DeviceFixture&
+             return std::array<uint32_t, 5>{r.albedoTextureID, r.normalTextureID, r.ormTextureID, r.overlayTextureID, r.glossTextureID};
+         };
+ 
+-        // At the default the block changes nothing: the same ids as the same ground without it, the emissive map still in the overlay slot.
++        // Switched off, the block changes nothing: the same ids as the same ground without it, the emissive map still in the overlay slot.
+         {
+             entt::registry registry;
+-            const entt::entity blended = ground(registry);
++            const entt::entity off = ground(registry);
++            registry.get<MaterialComponent>(off).soilBlend.enabled = false;
+             const entt::entity plain = ground(registry);
+             registry.get<MaterialComponent>(plain).soilBlend = {};
+             TransformSystem::UpdateWorldTransforms(registry);
+             RenderSystem::SyncResources(registry, meshes, textures);
+-            const auto& a = registry.get<RenderableComponent>(blended);
++            const auto& a = registry.get<RenderableComponent>(off);
+             const auto& b = registry.get<RenderableComponent>(plain);
+-            CHECK_MSG(slots(a) == slots(b) && !a.soilBlended && a.emissiveMapped && b.emissiveMapped, "until the shader samples it, the block is not there");
+-            const PushConstantData one = RenderSystem::BuildRecord(registry, blended, glm::mat4(1.0f));
++            CHECK_MSG(slots(a) == slots(b) && !a.soilBlended && a.emissiveMapped && b.emissiveMapped, "a block that is off is not there");
++            const PushConstantData one = RenderSystem::BuildRecord(registry, off, glm::mat4(1.0f));
+             const PushConstantData other = RenderSystem::BuildRecord(registry, plain, glm::mat4(1.0f));
+             CHECK_MSG(std::memcmp(&one, &other, sizeof(one)) == 0, "and the record is the same, byte for byte");
+         }
+ 
+         entt::registry registry;
+-        registry.ctx().emplace<RenderSystem::SoilSampling>().sampled = true;
+         const entt::entity first = ground(registry);
+         const entt::entity second = ground(registry);
+         TransformSystem::UpdateWorldTransforms(registry);
+@@ -1990,7 +1989,7 @@ int main() {
+     testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
+     testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
+     testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
+-    testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(*fixture);
++    testASoilBlendTakesTheFiveSlots(*fixture);
+     testARefusedUploadDoesNotStealTheFallbackImage(*fixture);
+     testAReplacedMeshKeepsItsId(*fixture);
+     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
+diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
+index 57cd783..55db1b2 100644
+--- a/tests/test_materials.cpp
++++ b/tests/test_materials.cpp
+@@ -2970,12 +2970,15 @@ static void testASoilBlendIsOneBitOfTheRecordAndItsScale() {
+ 
+ // As the emissive map's: the record says the soils are there before the shader can read them, and this holds the constant to the text of the file.
+ static void testTheShaderSideOfTheSoilBlend() {
+-    const std::string frag = withoutComments("assets/shaders/shader.frag");
+-    const bool declared = frag.find("FLAG_SOIL_BLEND") != std::string::npos;
+-    CHECK_MSG(declared == PushConstantData::kSoilBlendSampled, "kSoilBlendSampled says whether shader.frag samples the soil blend");
+-    if (declared) {
+-        CHECK_MSG(squeezed(frag).find("const int FLAG_SOIL_BLEND = 1 << 29;") != std::string::npos, "and at the same bit");
+-    }
++    const std::string frag = squeezed(withoutComments("assets/shaders/shader.frag"));
++    CHECK_MSG(PushConstantData::kSoilBlendSampled, "shader.frag samples the soil blend");
++    CHECK_MSG(frag.find("const int FLAG_SOIL_BLEND = 1 << 29;") != std::string::npos, "and reads the switch at the record's bit");
++    CHECK_MSG(frag.find("vec4 albedoTex = soil ? soilAlbedo() : texture(albedoMap, uv);") != std::string::npos, "taking the albedo map's place on every exit");
++    CHECK_MSG(frag.find("textureLod(albedoMap, clamp(fragTexCoord, halfTexel, 1.0 - halfTexel), 0.0)") != std::string::npos,
++              "with the weight map read at its base level, half a texel inside");
++    CHECK_MSG(frag.find("intBitsToFloat(instances[fragInstance].skinJointCount)") != std::string::npos, "and the scale the record carries");
++    CHECK_MSG(frag.find("vec3 orm = soil ? vec3(1.0) : texture(ormMap, uv).rgb;") != std::string::npos && frag.find("if (!soil) {") != std::string::npos,
++              "reading no ORM and no normal map from the slots that hold soils");
+ }
+ 
+ static void testASoilBlendSurvivesASaveAndLoad() {
+-- 
+2.43.0
+

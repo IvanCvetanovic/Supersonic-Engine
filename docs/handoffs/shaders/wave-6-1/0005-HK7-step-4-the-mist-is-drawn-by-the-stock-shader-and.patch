@@ -1,0 +1,500 @@
+From cbe77e8e8f08c4c5fbba490f9fa2ff7255559e04 Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Fri, 25 Dec 2026 02:27:26 +0000
+Subject: [PATCH 5/9] HK7, step 4: the mist is drawn, by the stock shader and
+ by surface shaders
+
+The fog is one include, assets/shaders/fog.glsl: the distance law as before, thinned above FogBaseHeight where FogHeightFalloff is above 0, line for line with renderer/FogHeight.hpp. shader.frag and SurfaceFog call it and keep no law of their own. scene_ubo.glsl declares fogHeight and surfaceClock, in C++'s order, so a surface shader's time macros compile. test_materials now requires every committed blob to declare the whole block, and the "not drawn yet" wording is gone.
+
+This commit needs the seven blobs that declare the block built from it (batch W6-1): frag, frag_compact, vert, sky_vert, sky_frag, grid_vert and world_shape_vert. With older blobs the picture is the distance fog and test_materials fails for those seven.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ ARCHITECTURE.md                             |  2 +-
+ README.md                                   |  2 +-
+ UPGRADING.md                                | 22 ++++--
+ assets/shaders/fog.glsl                     | 66 +++++++++++++++++
+ assets/shaders/scene_ubo.glsl               |  2 +
+ assets/shaders/shader.frag                  | 17 ++---
+ src/core/RenderSettings.hpp                 |  4 +-
+ src/editor/InspectorPanel.cpp               |  2 +-
+ src/renderer/FogHeight.hpp                  |  5 +-
+ src/renderer/SurfaceContract.hpp            |  3 +-
+ src/renderer/VulkanPipeline.hpp             |  6 +-
+ src/renderer/surface/surface_interface.glsl | 19 ++---
+ tests/test_materials.cpp                    | 80 +++++++++++++--------
+ 13 files changed, 157 insertions(+), 73 deletions(-)
+ create mode 100644 assets/shaders/fog.glsl
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index c3ad280..fb9e6d5 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -1290,7 +1290,7 @@ no projected decal yet (stage B of HK10, after S21).
+ 
+ **A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
+ shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
+-`surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
++`surfaceParams` in place of the record's `albedoColor`, `material` and `emissive`, the two clocks and the stock fog, which is `assets/shaders/fog.glsl` in both), and `renderer/SurfaceContract.hpp` holds its numbers; `test_materials` holds the include to
+ `shader.frag`. A shader owns every `discard` it makes; shadows are drawn from the component's own cutout and never by it. `SurfaceShaders` builds one pipeline per (path, opaque or blend equation, biased) when
+ `RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
+ none is bound and recorded exactly as before. A path that cannot be built is logged once, drawn with the stock shader and counted (`Surface shader fallbacks` in `[Counts]`, only when a frame had one). It is not
+diff --git a/README.md b/README.md
+index 607c29e..1ede08f 100644
+--- a/README.md
++++ b/README.md
+@@ -66,7 +66,7 @@ code quietly contradicts.
+ | **HDR + bloom** | Floating-point scene target, luminance-thresholded bright pass with a soft knee, separable half-res blur, then tone map and sRGB encode — exactly one encode, at the end of the chain. A scene can instead declare its values display-encoded (UNORM textures, no bloom, a clamp) for 2D art authored against an 8-bit framebuffer, optionally cut to RGB565 |
+ | **Transparency** | A blended pass after the opaque one and after the sky, sorted back to front, with depth writes off — per-material, mixed, added or premultiplied, and particles ride the same pipeline |
+ | **Alpha cutout** | A per-material alpha threshold discarded before shading, so foliage and grates keep a hard edge and stay opaque instead of sorting against themselves in the blend pass — and it reaches the shadow too: a leaf casts its holes, on a second depth pipeline that culls neither face, while a blended surface casts nothing rather than a rectangle |
+-| **Sky and fog** | A procedural gradient sky drawn as a fullscreen triangle where nothing else claimed the depth, and exponential-squared distance fog, both authored per scene |
++| **Sky and fog** | A procedural gradient sky drawn as a fullscreen triangle where nothing else claimed the depth, and exponential-squared distance fog, which a height falloff can lay in the hollows as mist, both authored per scene |
+ | **Emissive** | A per-material emissive colour and strength, driven above 1.0 to trip the bloom threshold. A lit material may also name an emissive map (`EmissiveTexture`) that the emission is multiplied by, carried in the overlay slot; the shader samples it from shader batch W6-1, so until then the whole surface glows |
+ | **Blended soils** | A lit material may blend four soil pictures by a weight map (`SoilBlend`: red, green, blue and alpha are soils A to D, each repeated `Scale` times across the mesh's UV), for a ground that is one mesh. The blend takes the place of the albedo, normal and ORM maps: the surface is flat-shaded by its own normal |
+ | **2D sprites** | An unlit material can be drawn as a 2D sprite: its texel times its tint times an ambient, plus an additive overlay map (a baked lightmap) that the tint does not dim, clamped per draw as an 8-bit target would — carried in the per-draw record's unused fields, so the record stays 128 bytes. Lit by 2D point lights through a normal map, lying flat or standing up (an upright statue lit up its height), with an optional Blinn highlight from a gloss map |
+diff --git a/UPGRADING.md b/UPGRADING.md
+index e4c109c..4108268 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
+ the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+ cards landing on the joined engine, newest group first.
+ 
++### HK7, step 4: the mist is drawn, by the stock shader and by a game's surface shaders    the commit that carries this entry, 25 December 2026
++Level:      Behaviour (the picture of a scene whose `FogHeightFalloff` is above 0), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change, and so do the bytes of `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`, whose modules declare the whole scene block)
++Changed:    A lit surface, and a surface shader's `SurfaceFog`, apply the fog through one include, `assets/shaders/fog.glsl`: with a falloff above 0 the fog is full at and below `FogBaseHeight` and thins as exp(-falloff x height) above it, along the whole ray from the camera (`renderer/FogHeight.hpp` is the CPU twin). With a falloff of 0 it is the distance fog, to the pixel. `scene_ubo.glsl` declares `fogHeight` and `surfaceClock`, so `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL` can be read by a game's shader. The sky, unlit surfaces and sprites take no fog of either kind, as before.
++Affects:    a scene that sets `FogHeightFalloff` above 0: it draws mist where it drew the distance fog. No other scene. A game with its own surface shader: `SurfaceFog` follows the scene's height layer, and the shader needs `fog.glsl` in its include path (`supersonic_add_surface_shader` already passes `assets/shaders`); a `.spv` built before this keeps drawing the distance fog. A game that copies `shader.frag`'s or `SurfaceFog`'s fog lines instead of calling them does not follow the layer.
++To do:      ship the seven blobs built from this source (the engine's own), and build a game's own surface shaders again.
++Fallout:    a picture golden of a scene with a height falloff moves. AllPasses, MainScene and every fixture the engine had before draw byte for byte as before (scratch blobs on lavapipe, `tools/shader-equivalence.sh --base-ref`), the five jobs whose own source did not change included.
++Migrator:   none.
++Switch:     `FogHeightFalloff` 0 (the default).
++Verified:   `test_materials` (every blob declares the whole block; the stock shader and `SurfaceFog` call the one function), with scratch blobs (not the pinned compiler's). Game suites not run.
++
+ ### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
+ Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
+ Changed:    `shader.frag` draws a surface with the block on as the blend `core/SoilBlend.hpp` states: the weight map's red, green, blue and alpha as the shares of soils A to D, each soil at the mesh UV times `Scale`, the mix taking the albedo map's place before the vertex colour and the tint, on the compact scene set too, with the surface's own normal and its roughness, metallic and AO constants. The weight map is read at its base level, half a texel inside. `PushConstantData::kSoilBlendSampled` is true, the editor no longer says the block is not sampled, and `RenderSystem::SoilSampling` (the switch that let a suite run the sync before the shader) is removed.
+@@ -192,9 +202,9 @@ Migrator:   none.
+ Switch:     do not ask.
+ Verified:   `test_gpupass` on lavapipe (the pictures bit for bit the same with and without the prepass; the depth read back at analytic values, orthographic and perspective, after a resize, asked both ways), the same suite with the Khronos validation layer and synchronization validation forced on (no message); `test_speed`; no game suite run.
+ 
+-### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4; no committed shader reads it yet (additive)    HK7 step 3, 24 December 2026
++### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4 (additive)    HK7 step 3, 24 December 2026
+ Level:      Compile (`UniformBufferObject::fogHeight`, appended at the end; new header `renderer/FogHeight.hpp` with `FogVisibility`, `FogMeanDensity` and `FogHeightLanes`; new `VulkanRenderer::GetLastSceneUniforms`).
+-Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in a new vec4 (zero when there is no layer), with the surface shaders' clock (HK9, below) after it, 688 bytes with both. Every member before it is where it was, so the committed shaders, which declare the shorter block, read it as they did. Nothing draws differently. The shader batch W6-1 declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
++Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in a new vec4 (zero when there is no layer), with the surface shaders' clock (HK9, below) after it, 688 bytes with both. Every member before it is where it was, so a blob that declares the shorter block reads it as before. Nothing draws differently at this step: step 4 (above, shader batch W6-1) declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
+ Affects:    A game whose own shader declares the scene block keeps working (it reads a prefix). A game that fills a `UniformBufferObject` by position, or compares its size, sees one more member.
+ To do:      Nothing.
+ Fallout:    None.
+@@ -202,11 +212,11 @@ Migrator:   none.
+ Switch:     none needed: a falloff of 0 (the default) leaves the lanes zero.
+ Verified:   `test_materials` (every committed blob's declared members at C++'s offsets), `test_gpupass` on lavapipe (the lanes written, and zeros when there is no layer), `test_cascades` (the closed form and the lanes); `tools/fixtures.py diff` against the tree before this wave.
+ 
+-### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`); nothing draws it yet    HK7 step 2, 24 December 2026
++### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`)    HK7 step 2, 24 December 2026
+ Level:      Data (two new keys in a scene's `Rendering` block, written only when the falloff is above 0) and Compile (two new `RenderSettings` members, `fogBaseHeight` and `fogHeightFalloff`, after `shadowSplitLambda`).
+-Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. NOTHING DRAWS THEM YET: the scene shader reads them with the Wave 6 shader batch, and until then every picture is the same whatever they say.
++Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. This step draws nothing with them; step 4 (above) does.
+ Affects:    Nothing at the default: a scene without the keys loads as before and a scene at the defaults saves the same bytes. A tool of a game's own that reads or writes scene files may meet the two keys, and a tool that drops keys it does not know would drop them.
+-To do:      Nothing. When the shader batch lands, a scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`.
++To do:      Nothing. A scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`, with the blobs of step 4 (above).
+ Fallout:    None.
+ Migrator:   none.
+ Switch:     leave the falloff at 0.
+@@ -446,7 +456,7 @@ Verified:   `test_device` holds the records of every draw of AllPasses and MainS
+ 
+ ### HK9, step 1: the contract a game's own surface shader is written against    the commit that carries this entry, 24 December 2026
+ Level:      Additive (a GLSL include and a header; nothing includes them yet)
+-Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member the scene block gets with a later shader batch: until then a shader that uses them does not compile.
++Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member `scene_ubo.glsl` declares since shader batch W6-1 (HK7, step 4, above); before that a shader that used them did not compile.
+ Affects:    nothing until a game writes a shader.
+ To do:      nothing.
+ Fallout:    none: no shader job includes the file, so no `.spv` changes.
+diff --git a/assets/shaders/fog.glsl b/assets/shaders/fog.glsl
+new file mode 100644
+index 0000000..1617d5f
+--- /dev/null
++++ b/assets/shaders/fog.glsl
+@@ -0,0 +1,66 @@
++// The scene's fog, in one place (HK7): the stock scene shader (shader.frag) and a game's surface shader (SurfaceFog, in
++// src/renderer/surface/surface_interface.glsl) both apply it, so a custom surface stands in the same air as the rest of
++// the scene.
++//
++// Include it AFTER scene_ubo.glsl: it reads ubo. It is no job of its own (cmake/ShaderJobs.cmake), so a change here makes
++// every job that includes it stale.
++//
++// Fog is the squared law exp2(-f f) over a thickness f = distance x density, mixed in LINEAR space towards the fog
++// colour. A falloff above zero lays it in a layer: the density is 1 at and below the base height and
++// exp(-falloff (y - base)) above it, so it fills the hollows and thins upward, and f is multiplied by the MEAN of that
++// density along the straight segment from the camera to the surface. A falloff of 0 is no layer, and the arithmetic is
++// the distance fog's. The squared law does not integrate, so this is a look and not physics.
++//
++// FOG_SERIES_BELOW, fogExpRatio, fogMeanDensity and fogVisibility are src/renderer/FogHeight.hpp's, line for line: change
++// one and change both. test_cascades holds the C++ to a numeric integration, and test_gpupass holds a picture drawn with
++// this to the C++.
++
++#ifndef SUPERSONIC_FOG_GLSL
++#define SUPERSONIC_FOG_GLSL
++
++// Under this many e-foldings of height difference along a segment, (1 - exp(-x)) / x is a series: the subtraction loses
++// its figures there, and a level ray has x = 0 exactly.
++const float FOG_SERIES_BELOW = 0.05;
++
++// (1 - exp(-x)) / x for x >= 0, which is 1 at 0.
++float fogExpRatio(float x) {
++    if (x < FOG_SERIES_BELOW) return 1.0 - x * (0.5 - x * (1.0 / 6.0 - x * (1.0 / 24.0)));
++    return (1.0 - exp(-x)) / x;
++}
++
++// The mean of the layer's density over the segment from height `from` to height `to`. A falloff that is not above zero is
++// no layer, and 1.
++float fogMeanDensity(float from, float to, float base, float falloff) {
++    if (!(falloff > 0.0)) return 1.0;
++    float lower = min(from, to);
++    float upper = max(from, to);
++    if (upper <= base) return 1.0;   // wholly in the layer
++    float rise = upper - lower;
++    // Wholly above it: the integral of the exponential over the rise, divided by the rise.
++    if (lower >= base) return exp(-falloff * (lower - base)) * fogExpRatio(falloff * rise);
++    // Across it: the part below counts in full, the part above by the exponential's mean. rise is above zero here.
++    float below = base - lower;
++    float above = upper - base;
++    return (below + above * fogExpRatio(falloff * above)) / rise;
++}
++
++// How much of a surface's own colour comes through the fog: 1 is clear.
++float fogVisibility(vec3 camera, vec3 point, float density, float base, float falloff) {
++    if (!(density > 0.0)) return 1.0;
++    float viewDistance = length(camera - point);
++    float f = viewDistance * density;
++    if (falloff > 0.0) f *= fogMeanDensity(camera.y, point.y, base, falloff);
++    return clamp(exp2(-f * f), 0.0, 1.0);
++}
++
++// `color`, linear, as the air between the camera and `worldPos` leaves it. A scene with no fog leaves it untouched.
++vec3 applyFog(vec3 color, vec3 worldPos) {
++    float fogDensity = ubo.fogColorAndDensity.a;
++    if (fogDensity > 0.0) {
++        float visibility = fogVisibility(ubo.cameraPosition.xyz, worldPos, fogDensity, ubo.fogHeight.x, ubo.fogHeight.y);
++        color = mix(ubo.fogColorAndDensity.rgb, color, visibility);
++    }
++    return color;
++}
++
++#endif // SUPERSONIC_FOG_GLSL
+diff --git a/assets/shaders/scene_ubo.glsl b/assets/shaders/scene_ubo.glsl
+index 330d007..93ccbd2 100644
+--- a/assets/shaders/scene_ubo.glsl
++++ b/assets/shaders/scene_ubo.glsl
+@@ -51,6 +51,8 @@ layout(set = 0, binding = 0) uniform UniformBufferObject {
+     vec4 fogColorAndDensity;  // rgb = colour, a = density (0 = no fog)
+     vec4 clusterParams;       // xy = render target size in pixels, z = near, w = far
+     vec4 environmentParams;   // x = 1 when a cubemap is bound, y = prefiltered mip count
++    vec4 fogHeight;           // x = the mist's base height, y = its falloff (0 = no layer), z and w zero (fog.glsl)
++    vec4 surfaceClock;        // x = world seconds, y = real seconds, both wrapped at 4096 (the surface shaders' clock)
+ } ubo;
+ 
+ // The froxel grid. Must match core/ClusterGrid.hpp.
+diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
+index 656e41d..e74827d 100644
+--- a/assets/shaders/shader.frag
++++ b/assets/shaders/shader.frag
+@@ -14,6 +14,7 @@ layout(location = 0) out vec4 outColor;
+ // Must match Engine::UniformBufferObject in renderer/VulkanPipeline.hpp.
+ #extension GL_GOOGLE_include_directive : require
+ #include "scene_ubo.glsl"
++#include "fog.glsl"
+ 
+ // One array image, sampled with a per-fragment layer. An array of separate
+ // sampler2Ds would need a dynamically-uniform index, and the cascade choice
+@@ -1067,7 +1068,7 @@ void main() {
+     if ((instances[fragInstance].flags & FLAG_EMISSIVE_MAP) != 0) emission *= texture(overlayMap, uv).rgb;
+     color += emission;
+ 
+-    // Distance fog, applied last and in LINEAR space.
++    // Fog, applied last and in LINEAR space.
+     //
+     // Last because fog is what the air between the camera and the surface does
+     // to the light leaving it, so anything added afterwards - emission most
+@@ -1078,16 +1079,10 @@ void main() {
+     //
+     // exp2(-(d * density)^2) rather than a linear ramp between two distances:
+     // it needs one parameter instead of two, it never produces a visible edge
+-    // where the ramp starts, and it is exactly 1.0 when density is 0 - so
+-    // "no fog" is the same arithmetic rather than a branch that can disagree
+-    // with it.
+-    float fogDensity = ubo.fogColorAndDensity.a;
+-    if (fogDensity > 0.0) {
+-        float viewDistance = length(ubo.cameraPosition.xyz - fragWorldPos);
+-        float f = viewDistance * fogDensity;
+-        float visibility = clamp(exp2(-f * f), 0.0, 1.0);
+-        color = mix(ubo.fogColorAndDensity.rgb, color, visibility);
+-    }
++    // where the ramp starts, and it is exactly 1.0 when density is 0. A scene
++    // may also lay it in a layer that fills the hollows. The law is fog.glsl's,
++    // shared with a game's surface shaders.
++    color = applyFog(color, fragWorldPos);
+ 
+     outColor = vec4(color, albedoTex.a * instances[fragInstance].albedoColor.a);
+ 
+diff --git a/src/core/RenderSettings.hpp b/src/core/RenderSettings.hpp
+index 550a74c..77c457c 100644
+--- a/src/core/RenderSettings.hpp
++++ b/src/core/RenderSettings.hpp
+@@ -143,8 +143,8 @@ struct RenderSettings {
+     //
+     // Height fog (HK7), beside fogDensity and fogColor, which it thins: falloff 0, the default, is that distance fog and nothing else. Above 0
+     // the density is full at and below fogBaseHeight and falls as exp(-falloff x height above it) (renderer/FogHeight.hpp is the arithmetic).
+-    // Both are written to a scene only when the falloff is above 0. NOT DRAWN YET: the scene shader reads them with the Wave 6 shader batch,
+-    // and until then a picture is the same whatever they say.
++    // Both are written to a scene only when the falloff is above 0. Lit surfaces and a game's surface shaders are drawn through it
++    // (assets/shaders/fog.glsl); the sky, unlit surfaces and sprites take no fog of either kind.
+     float fogBaseHeight{0.0f};
+     float fogHeightFalloff{0.0f};
+ 
+diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
+index ef77ffe..821fc54 100644
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -385,7 +385,7 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
+     ImGui::DragFloat("Base Height", &rendering.fogBaseHeight, 0.05f, -10000.0f, 10000.0f, "%.2f");
+     ImGui::EndDisabled();
+     ImGui::TextDisabled("Above zero the fog lies in hollows: full up to the base height, "
+-                        "thinning above it. Saved now, DRAWN with the next shader batch.");
++                        "thinning above it.");
+ 
+     ImGui::Spacing();
+     ImGui::SeparatorText("Sun Shadows");
+diff --git a/src/renderer/FogHeight.hpp b/src/renderer/FogHeight.hpp
+index fc7b9cb..a6b5f34 100644
+--- a/src/renderer/FogHeight.hpp
++++ b/src/renderer/FogHeight.hpp
+@@ -7,9 +7,8 @@
+ 
+ // Height fog: mist that lies in hollows (HK7).
+ //
+-// The CPU twin of the fog block the Wave 6 shader batch writes (assets/shaders/fog.glsl), in floats and meant to be
+-// transcribed line for line: change one and change both. Until that blob lands nothing draws through this; the scene
+-// shader's fog is the distance law alone.
++// The CPU twin of the fog in assets/shaders/fog.glsl, which the stock scene shader and a game's surface shaders apply:
++// in floats and transcribed line for line, so change one and change both. test_gpupass holds the drawn picture to it.
+ //
+ // The density at height y is 1 at and below `base`, and exp(-falloff (y - base)) above it: a layer that fills the
+ // hollows and thins upward. A surface's fog thickness is f = distance * density * m, where m is the mean of that
+diff --git a/src/renderer/SurfaceContract.hpp b/src/renderer/SurfaceContract.hpp
+index dfddab4..0a53346 100644
+--- a/src/renderer/SurfaceContract.hpp
++++ b/src/renderer/SurfaceContract.hpp
+@@ -32,8 +32,7 @@ inline constexpr const char* kParam1Member = "material";
+ inline constexpr const char* kParam2Member = "emissive";
+ 
+ // The clock's lanes in the scene block: the first two of the group appended at
+-// its end. scene_ubo.glsl declares the member with the Wave 6 shader batch, and
+-// until then a shader that reads SURFACE_TIME_* does not compile.
++// its end, which scene_ubo.glsl declares.
+ inline constexpr const char* kWorldClockLane = "surfaceClock.x";
+ inline constexpr const char* kRealClockLane = "surfaceClock.y";
+ 
+diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
+index fc3d8bc..e2713cf 100644
+--- a/src/renderer/VulkanPipeline.hpp
++++ b/src/renderer/VulkanPipeline.hpp
+@@ -110,13 +110,13 @@ struct UniformBufferObject {
+     alignas(16) glm::vec4 environmentParams{0.0f, 1.0f, 0.0f, 0.0f};
+ 
+     // Height fog (HK7): x = the base height, y = the falloff; z and w are spare and zero. A falloff of 0 is no layer (renderer/FogHeight.hpp).
+-    // Appended after every member the committed shaders declare, so each keeps its offset: they read a prefix of this block and take no notice of a
+-    // longer tail. scene_ubo.glsl names it `fogHeight` when the shader batch that reads it lands (W6-1), and declares it before the clock below.
++    // Appended after every older member, so each keeps its offset: a blob built before this reads a prefix of this block and takes no notice of a
++    // longer tail. scene_ubo.glsl declares it `fogHeight`, before the clock below, and assets/shaders/fog.glsl reads it.
+     alignas(16) glm::vec4 fogHeight{0.0f};
+ 
+     // The time a game's surface shader reads (HK9, core/SurfaceClock.hpp): x = world seconds, y = real seconds, both
+     // wrapped at 4096; z and w unused. At the END, after the mist, so no member an existing shader reads has moved; scene_ubo.glsl
+-    // declares it with the Wave 6 shader batch, after `fogHeight`, and until then no shader reads it.
++    // declares it after `fogHeight`, and no stock shader reads it.
+     alignas(16) glm::vec4 surfaceClock{0.0f};
+ 
+     // The light array USED to live here, a fixed eight of them. It is a storage
+diff --git a/src/renderer/surface/surface_interface.glsl b/src/renderer/surface/surface_interface.glsl
+index 504ca4d..9b51421 100644
+--- a/src/renderer/surface/surface_interface.glsl
++++ b/src/renderer/surface/surface_interface.glsl
+@@ -14,7 +14,7 @@
+ //   }
+ //
+ // Compile it with the CMake function supersonic_add_surface_shader, which passes
+-// -I for this folder and for assets/shaders (where scene_ubo.glsl is).
++// -I for this folder and for assets/shaders (where scene_ubo.glsl and fog.glsl are).
+ //
+ // Must match renderer/SurfaceContract.hpp and assets/shaders/shader.frag;
+ // test_materials holds it to both. A change here means every game's .spv has to
+@@ -35,6 +35,7 @@ layout(location = 6) flat in int fragInstance;
+ layout(location = 0) out vec4 outColor;
+ 
+ #include "scene_ubo.glsl"
++#include "fog.glsl"
+ 
+ // The draw's maps, as its material names them. Coordinates are the mesh's own:
+ // a shader that wants the material's UV scroll or atlas cell computes it.
+@@ -68,23 +69,13 @@ layout(std430, set = 0, binding = 11) readonly buffer InstanceBuffer {
+ // Seconds, both wrapped at 4096 so that a shader whose period divides 4096
+ // loops without a seam. WORLD stops when the game is paused or held and follows
+ // the time scale; REAL follows the frame clock.
+-//
+-// The scene block gets the member these read with the Wave 6 shader batch;
+-// until it does, a shader that uses either does not compile.
+ #define SURFACE_TIME_WORLD (ubo.surfaceClock.x)
+ #define SURFACE_TIME_REAL (ubo.surfaceClock.y)
+ 
+-// The scene's fog, exactly as the stock shader applies it. A shader that skips
+-// it stands out of the fog.
++// The scene's fog, exactly as the stock shader applies it (fog.glsl, which is
++// included above). A shader that skips it stands out of the fog.
+ vec3 SurfaceFog(vec3 color, vec3 worldPos) {
+-    float fogDensity = ubo.fogColorAndDensity.a;
+-    if (fogDensity > 0.0) {
+-        float viewDistance = length(ubo.cameraPosition.xyz - worldPos);
+-        float f = viewDistance * fogDensity;
+-        float visibility = clamp(exp2(-f * f), 0.0, 1.0);
+-        color = mix(ubo.fogColorAndDensity.rgb, color, visibility);
+-    }
+-    return color;
++    return applyFog(color, worldPos);
+ }
+ 
+ #endif // SUPERSONIC_SURFACE_INTERFACE_GLSL
+diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
+index 55db1b2..a6f49d7 100644
+--- a/tests/test_materials.cpp
++++ b/tests/test_materials.cpp
+@@ -23,6 +23,7 @@
+ #include "core/SceneSerializer.hpp"
+ #include "core/SoilBlend.hpp"
+ #include "core/ScreenOverlay.hpp"
++#include "renderer/FogHeight.hpp"
+ #include "renderer/MaterialSetLedger.hpp"
+ #include "renderer/SurfaceContract.hpp"
+ #include "renderer/SurfaceShaders.hpp"
+@@ -549,9 +550,28 @@ static void testTheSpriteOnlySpecialisationIsConstantZeroAndOnlyWidensTheUnlitTe
+     }
+ }
+ 
++static std::string withoutComments(const std::string& path);
++
++// The members `block` (from `opens` to `closes` of `text`) declares, in order, as `member` picks them out.
++static std::vector<std::string> blockMembers(const std::string& text, const std::string& opens, const std::string& closes, const std::regex& member) {
++    const size_t from = text.find(opens);
++    const size_t to = from == std::string::npos ? std::string::npos : text.find(closes, from);
++    std::vector<std::string> names;
++    if (to == std::string::npos) return names;
++    const std::string block = text.substr(from + opens.size(), to - from - opens.size());
++    for (auto it = std::sregex_iterator(block.begin(), block.end(), member); it != std::sregex_iterator(); ++it) names.push_back((*it)[1].str());
++    return names;
++}
++
++static std::vector<std::string> sceneBlockMembersOfTheInclude() {
++    return blockMembers(withoutComments("assets/shaders/scene_ubo.glsl"), "uniform UniformBufferObject {", "} ubo;",
++                        std::regex("\\b(\\w+)\\s*(\\[[^\\]]*\\])?\\s*;"));
++}
++
+ // THE SCENE BLOCK'S TAIL (HK7). A uniform block mismatch is not a validation error, it is wrong numbers, and the blobs in assets/shaders are made by
+ // another machine than the C++. So: every committed blob that declares the block names its members with their offsets, and each must be at the offset
+-// C++ writes it at. A member appended to the C++ struct is seen by no blob until the batch that declares it, and a member moved is caught here.
++// C++ writes it at, and it declares every member the include declares: a blob built before the include grew is one to build again (shader batch W6-1 is
++// the first that grew it, with the mist's and the surface clock's members). A member moved is caught here.
+ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
+     const std::map<std::string, size_t> cpp = {
+         {"view", offsetof(UniformBufferObject, view)},
+@@ -575,6 +595,8 @@ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
+               "the mist's numbers are appended at the end of the block");
+     CHECK_EQ(offsetof(UniformBufferObject, fogHeight) % 16, size_t{0});
+ 
++    const size_t included = sceneBlockMembersOfTheInclude().size();
++    CHECK_MSG(included >= 13, "the include's block was read: " + std::to_string(included));
+     size_t blobs = 0, members = 0, wrong = 0;
+     std::string where;
+     for (const auto& entry : std::filesystem::directory_iterator("assets/shaders")) {
+@@ -612,7 +634,8 @@ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
+                     where += entry.path().filename().string() + ":" + name + " ";
+                 }
+             }
+-            CHECK_MSG(declared >= 13, "the blob declares the whole block: " + entry.path().filename().string());
++            CHECK_MSG(declared == included, "the blob declares the whole block scene_ubo.glsl declares (" + std::to_string(declared) + " of " +
++                                                std::to_string(included) + " members): " + entry.path().filename().string() + " (build it again)");
+             members += declared;
+             ++blobs;
+         }
+@@ -1291,27 +1314,15 @@ static void testTheRegistryRefusesAndRemembersWithoutADevice() {
+     std::filesystem::remove_all(dir);
+ }
+ 
+-// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order. The C++ struct has two more at its END, the mist layer
+-// (HK7, shader batch W6-1) and after it the surface shaders' clock (HK9, batch W6-2), which the include gets with those batches: every committed blob
+-// reads its members at the offsets they had.
++// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order, the mist layer (HK7) and after it the surface shaders' clock
++// (HK9) at the end.
+ static void testTheSceneBlockAndTheUniformStructAgree() {
+-    const auto members = [](const std::string& text, const std::string& opens, const std::string& closes, const std::regex& member) {
+-        const size_t from = text.find(opens);
+-        const size_t to = from == std::string::npos ? std::string::npos : text.find(closes, from);
+-        std::vector<std::string> names;
+-        if (to == std::string::npos) return names;
+-        const std::string block = text.substr(from + opens.size(), to - from - opens.size());
+-        for (auto it = std::sregex_iterator(block.begin(), block.end(), member); it != std::sregex_iterator(); ++it) names.push_back((*it)[1].str());
+-        return names;
+-    };
+-    const std::vector<std::string> glsl = members(withoutComments("assets/shaders/scene_ubo.glsl"), "uniform UniformBufferObject {", "} ubo;",
+-                                                  std::regex("\\b(\\w+)\\s*(\\[[^\\]]*\\])?\\s*;"));
+-    std::vector<std::string> cpp = members(withoutComments("src/renderer/VulkanPipeline.hpp"), "struct UniformBufferObject {", "\n};",
+-                                           std::regex("alignas\\(16\\)\\s+[\\w:]+\\s+(\\w+)(\\[[^\\]]*\\])?(\\{[^}]*\\})?\\s*;"));
+-    CHECK_MSG(glsl.size() >= 13, "the include's block was read: " + std::to_string(glsl.size()));
+-    CHECK_MSG((!cpp.empty() && cpp.back() == "surfaceClock") || cpp == glsl, "the clock is the last member");
+-    if (cpp.size() > glsl.size()) cpp.resize(glsl.size());
+-    CHECK_MSG(cpp == glsl, "the members before it are the include's, in order");
++    const std::vector<std::string> glsl = sceneBlockMembersOfTheInclude();
++    const std::vector<std::string> cpp = blockMembers(withoutComments("src/renderer/VulkanPipeline.hpp"), "struct UniformBufferObject {", "\n};",
++                                                      std::regex("alignas\\(16\\)\\s+[\\w:]+\\s+(\\w+)(\\[[^\\]]*\\])?(\\{[^}]*\\})?\\s*;"));
++    CHECK_MSG(glsl.size() >= 15, "the include's block was read, with the mist and the clock: " + std::to_string(glsl.size()));
++    CHECK_MSG(cpp == glsl, "the include declares C++'s members, in order");
++    CHECK_MSG(!glsl.empty() && glsl.back() == "surfaceClock", "the clock is the last member, after the mist");
+     static_assert(offsetof(UniformBufferObject, fogHeight) == offsetof(UniformBufferObject, environmentParams) + sizeof(glm::vec4));
+     static_assert(offsetof(UniformBufferObject, surfaceClock) == offsetof(UniformBufferObject, fogHeight) + sizeof(glm::vec4));
+     static_assert(sizeof(UniformBufferObject) == offsetof(UniformBufferObject, surfaceClock) + sizeof(glm::vec4));
+@@ -1367,15 +1378,26 @@ static void testTheSurfaceInterfaceMatchesTheSceneShader() {
+     CHECK(flat.find("#define SURFACE_TIME_WORLD (ubo." + std::string(Contract::kWorldClockLane) + ")") != std::string::npos);
+     CHECK(flat.find("#define SURFACE_TIME_REAL (ubo." + std::string(Contract::kRealClockLane) + ")") != std::string::npos);
+ 
+-    // SurfaceFog is the stock fog, line for line, until HK7 puts both on one include.
++    // The fog is one function (assets/shaders/fog.glsl, HK7): the stock shader and SurfaceFog both call it, neither keeps a law of its own, and it is
++    // included after the scene block it reads.
+     const std::string sceneFlat = squeezed(frag);
+-    for (const char* line : {"float viewDistance = length(ubo.cameraPosition.xyz - ",
+-                             "float f = viewDistance * fogDensity;",
+-                             "float visibility = clamp(exp2(-f * f), 0.0, 1.0);",
+-                             "mix(ubo.fogColorAndDensity.rgb, color, visibility);"}) {
+-        CHECK_MSG(sceneFlat.find(line) != std::string::npos, std::string("the scene shader's fog has: ") + line);
+-        CHECK_MSG(flat.find(line) != std::string::npos, std::string("and SurfaceFog has: ") + line);
++    const std::string fog = squeezed(withoutComments("assets/shaders/fog.glsl"));
++    for (const auto& [name, text] : {std::pair<const char*, const std::string&>{"shader.frag", sceneFlat}, {"surface_interface.glsl", flat}}) {
++        const size_t block = text.find("#include \"scene_ubo.glsl\"");
++        const size_t shared = text.find("#include \"fog.glsl\"");
++        CHECK_MSG(block != std::string::npos && shared != std::string::npos && block < shared,
++                  std::string(name) + " includes fog.glsl after the scene block it reads");
++        CHECK_MSG(text.find("exp2(-f * f)") == std::string::npos && text.find("fogColorAndDensity") == std::string::npos,
++                  std::string(name) + " keeps no fog law of its own");
+     }
++    CHECK_MSG(sceneFlat.find("color = applyFog(color, fragWorldPos);") != std::string::npos, "the scene shader fogs with the shared function");
++    CHECK_MSG(flat.find("vec3 SurfaceFog(vec3 color, vec3 worldPos) { return applyFog(color, worldPos); }") != std::string::npos,
++              "SurfaceFog is it");
++    // The one law there is, and its height form's constant as the CPU twin's (test_gpupass holds the drawn picture to the twin).
++    CHECK_MSG(fog.find("clamp(exp2(-f * f), 0.0, 1.0)") != std::string::npos, "fog.glsl applies the squared law");
++    std::ostringstream threshold;
++    threshold << "const float FOG_SERIES_BELOW = " << kFogSeriesBelow << ";";
++    CHECK_MSG(fog.find(threshold.str()) != std::string::npos, "fog.glsl's series threshold is FogHeight.hpp's: " + threshold.str());
+ }
+ 
+ static void testTheShaderAgreesAboutWhereTheSlotLives() {
+-- 
+2.43.0
+

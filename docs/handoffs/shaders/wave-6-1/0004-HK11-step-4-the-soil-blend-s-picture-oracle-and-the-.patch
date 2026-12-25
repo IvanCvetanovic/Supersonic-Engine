@@ -1,0 +1,823 @@
+From a31947d885bd314af8cde1ea83ec7ebca6dbc689 Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Fri, 25 Dec 2026 02:02:32 +0000
+Subject: [PATCH 4/9] HK11, step 4: the soil blend's picture oracle and the
+ ground_soils fixture
+
+test_gpupass holds every pixel of a soil-blended quad to the CPU twin (core/SoilBlend.hpp) within 1/255 of an albedo, the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, a map that is not square, sums over one, under one and nothing painted, soils repeated by the scale, and the weight map read at its base level, on the full and the compact scene set. With the committed blobs all nine cases fail.
+
+The ground_soils fixture is a ground of four soils painted by a weight map (tools/make_soil_maps.py writes the textures); its flips switch the block off and set the scale to 1, and the soil-blend tag holds it on the CPU. Its lavapipe baseline entry was rendered from scratch blobs, not the pinned compiler's, and the pinned blobs must reproduce it. The documented fixture counts move to fourteen.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ AGENTS.md                                     |   4 +-
+ README.md                                     |   4 +-
+ docs/planning/2026-11-27-plan/cards/HK11.md   |  14 +-
+ .../2026-12-05-local-testing-queue.md         |   5 +-
+ ...-bits-vulkan-1-4-318-driver-104865800.json |   6 +
+ tests/fixtures/fixtures.json                  |   9 +-
+ tests/fixtures/ground_soils.scene             |  44 ++++
+ tests/fixtures/soil_dirt.png                  | Bin 0 -> 1108 bytes
+ tests/fixtures/soil_grass.png                 | Bin 0 -> 1108 bytes
+ tests/fixtures/soil_rock.png                  | Bin 0 -> 1108 bytes
+ tests/fixtures/soil_sand.png                  | Bin 0 -> 1108 bytes
+ tests/fixtures/soil_weights.png               | Bin 0 -> 16516 bytes
+ tests/test_fixturescenes.cpp                  |  54 ++++-
+ tests/test_gpupass.cpp                        | 189 ++++++++++++++++++
+ tools/check.sh                                |   4 +-
+ tools/fixtures.py                             |   2 +-
+ tools/make_soil_maps.py                       |  89 +++++++++
+ 17 files changed, 408 insertions(+), 16 deletions(-)
+ create mode 100644 tests/fixtures/ground_soils.scene
+ create mode 100644 tests/fixtures/soil_dirt.png
+ create mode 100644 tests/fixtures/soil_grass.png
+ create mode 100644 tests/fixtures/soil_rock.png
+ create mode 100644 tests/fixtures/soil_sand.png
+ create mode 100644 tests/fixtures/soil_weights.png
+ create mode 100644 tools/make_soil_maps.py
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 1c5c122..f61de89 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -660,7 +660,7 @@ tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (
+ tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
+ tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
+ tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
+-tools/check.sh fixtures       # the thirteen fixture scenes and the two reference scenes, twice each, against this GPU's md5s
++tools/check.sh fixtures       # the fourteen fixture scenes and the two reference scenes, twice each, against this GPU's md5s
+ tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
+ tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers), audio_bench's one and skin_bench's, held to the recorded ones, with controls that must fail; no display needed
+ tools/check.sh net            # two and three PROCESSES of tests/net_peer_host over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh): the hash of every tick of MainScene equal (the plain pair also equal to the pinned oracle's trail), plain and behind a wifi LinkSimulator that is shown to have damaged datagrams, and the negative control that must differ at its tick; no display and no GPU; NOT CHECKED (77) with no UDP socket or none that carries a datagram, in any pair, a failure under SUPERSONIC_REQUIRE_NET=1
+@@ -923,7 +923,7 @@ so run it before pushing a change to the renderer.
+ 
+ `AllPasses` and `MainScene` have one casting sun, two casting points, no environment, no spot, no probe, no cut-out
+ and no 2D light, so a picture gate over them says nothing about the shader paths an edit to `shader.frag` or
+-`scene_ubo.glsl` touches. `tests/fixtures/` holds thirteen small scenes that do (`tests/fixtures/fixtures.json` lists
++`scene_ubo.glsl` touches. `tests/fixtures/` holds fourteen small scenes that do (`tests/fixtures/fixtures.json` lists
+ each with what it covers and how to see the feature change the picture), and `tools/fixtures.py` renders them and the
+ two reference scenes with the capture path every script here uses (`--hidden --fixed-step --frames N --window WxH
+ --scene S --screenshot P`), **as a packaged game**: it copies the engine beside a `game.manifest` and runs the copy from
+diff --git a/README.md b/README.md
+index e4b689d..607c29e 100644
+--- a/README.md
++++ b/README.md
+@@ -832,8 +832,8 @@ verified by a screenshot of geometry it never touched.
+ | `test_collideredit` | The editor's Collider tool (card S22b) without needing a window: the world description of a box, a sphere and a capsule under rotation, non-uniform scale and parenting (`core/ColliderGeometry.hpp`); the handles on it (faces, a 2D view's corners, a radius, a capsule's two ends), dropped when their axis points along the view, when they are behind the camera or when the axis has no length; a face drag moves ONE face by the distance the mouse moved and the opposite face stays within 1e-4, through a perspective and an orthographic camera, a sphere's radius follows the solver's largest-column rule and starts where it was grabbed, a capsule's height is the TOTAL and its other cap stays put, its radius is measured across the view, a drag whose ray is parallel to the axis writes nothing and makes no NaN, a clamp at 0.01 moves the centre by what the size did, a snap rounds the distance, a drag after the collider changed kind writes nothing; the projection (the round trip with `Raycast::ScreenPointToRay`, and a segment clipped at the camera, from either end, where a point behind the eye would mirror) and the rectangle clip; Fit to mesh bounds (a Quad's zero depth, the 2D view leaving the depth alone) and Reset center; the outline's line counts; sixty `ApplyDrag` calls and one `EditHistory` step restoring the size and centre to the bit; THE CLAIM that the outline is the shape the solver collides with (every vertex of the outline of a box, a sphere and a capsule, solid and as a trigger, over random transforms and parents, is on the described surface, and a trigger probe 0.01 outside it touches nothing in a real `PhysicsSystem::Update` and one 0.01 inside touches), and that this tool's outline and the debug view's lie on one surface. The second half drives `editor/ColliderGizmo.cpp` through a headless ImGui context: the colours of what is drawn (Good, Warn, TextDim, a shadowed collider dimmed), nothing off the viewport or mirrored with the camera inside a trigger, a handle lit and owning the pointer on hover and not when a panel has it, a drag through ImGui's events, Ctrl rounding to 0.25, a drag ended by a new selection or Play or a deleted entity, one step on the real undo stack; and `editor/ViewportTool.hpp`'s decisions (the keys, whether a click picks, what a pick may look at) |
+ | `test_speed` | What the simulation did, counted, never timed. `SimCounts` (`src/core/SimCounts.hpp`), a context object the physics step, the transform pass, animation, particles and scripts fill only when somebody put one there: a hand-counted scene gives the counts a hand count gives (colliders by kind, broad-phase pairs, contact points, a joint, a trigger overlap), a step with nothing to solve and a step of zero delta report what they knew and nothing, gauges assign while flows sum and `Reset` clears, nothing is written when nobody asked and 120 steps leave the same bits in every body either way. And the report text of a `--frames` run, which is pure now (`src/core/RunReport.hpp`): the `[Profiler]` and `[Counts]` wording and the rule that leaves out a row that was zero all run, the new `Dropped draws` row, the `[Sim]` block and the `[Gpu]` block, each held against a literal string; the GPU timestamp ticks masked to the counter's valid bits (a wrapped 36-bit counter gives the small difference), and the ring that says which query slot holds which frame, never twice and never an unwritten one. And the four speed scenes (`tests/SpeedScenes.hpp`: 10,000 cubes, 1,000 physics bodies in settling stacks, 300 animated characters, a 2D level of 2,048 lit sprites with 48 lights and 64 shadow strips), each stepped for its own number of frames with no Vulkan and held to the exact `SimCounts` in `tools/speed/counts.json` (and to what each scene is for: a palette that fits, no light or strip dropped, some stacks asleep and most not), the comparator proved able to fail by moving every number of the cpu section, as a run writes it, by one (each failure naming the scene, the field and the file's number exactly), the scene builders held to a draw order the source names (GCC and Clang evaluate an argument list in opposite orders, so a layout that took two random numbers in one expression differed between them), the ten-material variant of the cubes held to its claim, and in an optimised build without a sanitizer an allocation ceiling per system keyed by toolchain (after the counter itself is shown able to see: it must rise across an allocation made on purpose and have seen the physics step's own); it prints its own wall time and skips the heavy scenes, saying so, in a build without `NDEBUG`. `tools/speed.py` and `tools/check.sh speed` run the same scenes in the engine ([AGENTS.md](AGENTS.md))|
+ | `test_simdriver` | The characterisation of the OLD tick loop that HU17 moves out of `SupersonicApp::Run` (created before any `src/` change; the driver's own cases joined it in C3, and the later stages' join them). `LegacyFrame`, a frozen verbatim transcription of the old frame (the input discard, `SyncScene`, the pacer and the twenty steps of the tick, both of its `break`s, the stall guard, `InterpolationSystem::Apply`, the layers' `OnUpdate`, both transform passes, the scene-load apply and the click discard, with `stepRecording` and the recording's final checkpoint), acting on its own copies, which reproduces by itself what the REAL app recorded: MainScene's four pinned checkpoints (H6, unit form), the parented world at one tick a frame and at two to three (K9, K10: the same tick hashes differently at the two cadences, finding H1, pinned and not repaired) and the interpolated worlds (K11a, K11b, K12: the final checkpoint of an interpolated world is a hash of the drawn pose, H3); the `RefreshingFrame` control, a variant that refreshes the world matrices before every tick, which must differ from it on the parented world at both frame cadences and agree on MainScene, or the world is blind and the case fails; its replay half (K15's replay run past its end, K18a's and K18b's rewritten checkpoints with only the first divergence kept, the last checkpoint's, K16a's H7), its scene-load half (K22: a load asked on the first of two owed ticks) and its stall guard (a replay of 120 ticks paused at tick 40: "stalled at tick 40"), each against the real app's values, with its header saying which transcribed lines no world of the suite reaches; `LegacyFrameDelta`, the frame-delta arithmetic of `Run` copied verbatim, which `ComputeFrameDelta` (`core/FrameTiming.hpp`, C2) is held to bit for bit in all three fields over 10,000 generated frames (four clocks that have run for 0 s, about two minutes, an hour and a million seconds, free-running and at the two fixed steps 1/60 and 0.04) and in the corners the stream reaches by chance (the clamp's boundary, a NaN or negative step, a clock that went backwards); the two corpus fixtures (`tests/smoke/driver_parented.scene`: a parent away from the origin, rotated and moved every tick by `OscillatorScript`, a static child collider under it, a ball that starts in contact with the child's tilted top so that the matrix the first tick reads decides whether it is touching, a live model matrix that differs between tick 1 and tick 2 of a 0.04 frame; `driver_hull.scene`: a ball onto a static glTF hull loaded inside a tick) each failing by name unless it holds what it claims and the ball touches what it is for; and SOURCE-TEXT cases (spelling and order, never meaning, edited by every commit that moves a statement) on what `Run` hands its phases (`Run`'s one call of `ComputeFrameDelta` and the one `rawDelta` that the perf sample and the limiter's work seconds both read, the input discard's expression, the pacer's `BeginFrame`, the stall guard's `--frames`, the click discard's expression, the three constants the transcription copies, two of them read from `core/SimulationClock.hpp` since C1 and the third from `core/FrameTiming.hpp` since C2) and on the order of the twenty-six markers of `SimulationDriver::Simulate` (the tick's twenty steps with `input-latch` counted as its two statements, and the frame's five around them) and of the eighteen phase calls of `Run` around its one call of it (twenty-one until C4 lifted three into the driver), two transform passes and one `Apply`. THE DRIVER (C3, `core/SimulationDriver.hpp`: the tick, moved out of `Run`): `SimulationDriver::Simulate` is held to the frozen `LegacyFrame` world by world, each run once through the transcription and once through the driver in the frame `Run` has around it, and compared in everything observable (the trace layer's `T` and `F` lines, a clock probe's columns, the owners' state after every frame, the recording written byte for byte, the replay's verdict): MainScene at one, one and a half and two ticks a frame and at 0.04 and 0.10, the parented world and the interpolated ones (H1, H3, H1 x H3), a hit-stop, a counted and an indefinite hold, a paused game, time scales of 2, 0.5 and 0, a 20 Hz, a 30 Hz and a 9 Hz tick (the 30 Hz scene holds a contact on every tick, so it is also run in edit mode and with a load asked for), a layer that edits the tick length, a clock step of 0 and a 240 Hz tick, a scene that opts in to sorted contact exits and one that switches them off, a frame handed what the clamp threw away, the editor's Step on a paused game (at a frame as long as the tick and at 144 Hz) and its edit mode, a hull collider loaded inside a tick, a scene load asked for by a tick, a replay past its end, rewritten checkpoints, H7, a replay at another cadence and the stall guard; the driver alone reproduces the six pins the real app recorded (K1, K9, K10, K11a, K11b, K12); and one case each for what only a driver can show: the tick's steps in the app's order (physics and the sprite flipbooks before the layer, the tracker as of the previous tick for a layer and as of this one for a script, an event reaching the next tick, a script's destroy applied inside the tick, the queue closed after it), the input latches (an edge reaches one tick, a frame with no tick keeps it for the next, recorded in the tick that read it and handed back to the same one, nothing standing for `OnUpdate` after a replayed tick), a scene replaced before the first tick, the tracker seeing one tick's contacts however many a frame ran, a held tick telling the tracker nothing started and nothing stopped (an Enter, a Stay and an Exit each delivered once whatever holds there are), the scene's choice of exit order reaching the tracker on every tick, a replay that runs out abandoning the tick, a load asked for by a tick ending the frame's ticks, the tick length read once a frame, the tick length deciding the solver's steps (a 240 Hz tick runs one, a 20 Hz tick three, a step that is not above zero falls back to the default), the parent matrix the physics reads (H1), the paused flag of a frame whose block did not run, the stall guard to the frame, the sinks fed on every tick and not by a held one (the flipbooks stand still through a hold too), and nothing read before it is written (the driver and the session built in storage filled with 0xA5 and with 0x00). THE FRAME'S OTHER PHASES (C4): `PreSimulate`, `Interpolate`, `UpdateLayers`, `ResolveWorldTransforms`, `ApplyPendingSceneLoad` and `CloseFrameInput` are the driver's, each lifted out of `Run` at the statement where it stood, and the suite's `appFrame` is `Run`'s wiring around them (one call per phase, with the editor's gates and edit-mode clears) for the worlds that need an editor operand; the equal-run worlds gain four click worlds (a click made after the ticks is kept, dropped while the game is paused, dropped when a menu resumed the game in the frame it paused it, and dropped when a Stop was requested between the tick and the click discard) and the frame state gains the pending clicks; and one case each for what a phase does: the discard (an edge made while nothing was going to consume it is not handed to the first tick, and is when nothing discarded it), a scene replaced last frame announced before the first tick (and `Simulate` alone announcing nothing), a scene load (nothing pending does nothing; a load that worked clears the tracker and the held list, calls the hook once with the result and only then resets the pacer; a failed one keeps both, still calls the hook and still resets the pacer; the load's message logged at its level in the app's category; a new scene; a hook that is read when it is CALLED, so an editor layer made after the driver is still told), the click discard and the tracker's republish (each operand, the state the frame began with, an Enter), the layers' `OnUpdate` handed the frame's delta, two transform passes a frame and a loaded scene's cache by the end of its frame, H3 (the hash taken in a tick is the plain world's, the hash after the frame is of the drawn pose) and H1 x H3 (a child under an interpolated parent reads the drawn pose of the last frame, and its ball ends up elsewhere). RUNFRAME (C4, the headless composite, `SimulationDriver::RunFrame`): 53 of the 62 equal-run worlds are run through it as well, against the same frozen transcription (a replay world against the transcription run with nobody watching, which is what RunFrame says); the 9 that vary an editor operand it fixes (a frame handed clamped time, the editor's Step, a Stop between the tick and the click discard, edit mode, live input staged between frames) go through `appFrame` only; the cases about the frame's order (the announcement before the first tick, two transform passes and a loaded scene's cache, H3, H1 x H3) run through both frames; the virtual view is published after the first transform pass and before the load (tick 1 of frame 1 sees none, the camera of a scene loaded in a frame has its authored aspect until the next frame) and nothing is published for a driver whose view was never set; `PublishVirtualViewport` makes the editor's two writes; RunFrame feeds the devices the rest snapshot, drops what a paused game will not consume and keeps what a running one will, republishes the tracker's pointer only after the load, and feeds a delta that is NaN, infinite or negative as a frame of 0 seconds (logged once; a long finite one is fed whole, for the pacer to cap), each beside a control handed 0, to the bit; and a SOURCE-TEXT case requires the phase calls of `Run` and of `RunFrame` equal, modulo the omissions the contract lists (the ten that are statements of `Run`, the sprite uv apply among them, each checked to be in `Run` and not in `RunFrame`, and `UIInput::Update`, which the editor's `BuildUI` calls, checked absent from `RunFrame` and present in the UI pass), printing both lists when they differ, and reads the brace depth of every phase call (in `Run`, `Simulate`, `Interpolate` and `UpdateLayers` stand inside the editor's two gates and the other five outside them, so edit mode, an editor Pause and a scrub still make the load, the click discard and both transform passes; in `RunFrame` every call stands at the top of its body), with a second case on the operands RunFrame hands each phase. THE SHARED STARTUP (C5: `SimulationDriver::PublishContext`, `LoadStartupWorld` in `core/StartupWorld.hpp` and `ScriptPluginPath` in `core/ScriptPluginPath.hpp`, moved word for word out of the app's constructor): every one of the 62 equal-run worlds now STARTS through `PublishContext` and `LoadStartupWorld`, the app's own text, and is held to the oracle's hand-written start (`Scenario::start`, untouched); and one case each for what only these functions can show: `PublishContext` publishes the tracker and the scene manager and nothing else, the frame's close republishes the tracker alone and never the manager, `LoadStartupWorld` returns what the load and `Play` returned (a game with no scene, MainScene and the parented world at checkpoint 0 of the pin the unmodified app recorded with Stop restoring that world, the control that ids attached after the load give another hash, a scene that is not there with the start carrying on to Play, Play's own answer, both pointers still published after the load), `ScriptPluginPath` (beside the executable, then Release before Debug under the working directory, then the bare name: two checks in every tree, its working-directory legs run only where no plugin is beside the test binary and print NOT CHECKED where one is), and a SOURCE-TEXT case on the constructor (its calls in the app's order, `LoadStartupWorld` a statement whose answer nothing reads, none of the moved statements left in `SupersonicApp.cpp`, and the moved texts in their new files, statement by statement). It needs no device, no window and no Vulkan loader (`readelf` shows none) And the headless host (HU17, C6), in process with no window and no device: the four pinned recordings reproduced by `RunHeadless` (MainScene always, the three that run the sample plugin where one sits beside the test), both corrupted-checkpoint controls (the last checkpoint, and tick 60 with 120 behind it), the top of the loop (a replay with no `--frames` ends at frame 180 and not 181), the interpolated worlds recorded headless holding the checkpoints the windowed app recorded for K11a and K11b and H7 pinned (the same recording run to `--frames 240` diverges at its final checkpoint), a `--frames` prefix, every refusal (exit 2, one `[Headless]` line, no result line), the input away and the window unfocused, the context contract (the two pointers present, every renderer pointer absent), the virtual view, the same world twice in a process, a second host with the same bindings sharing them and one with others refused before it touches `Input` (and `RunHeadless` beside a live host the same), two peers fed by queues taking turns by frame under three schedules with each trail the solo run's and a swap control that must differ (MainScene, and SignalDemo's events and group), a pressed key shown to reach no host's tick, a host refused or failed beside a live one taking nothing of its plugin world, the quit latch and the plugin's scripts as measured limits (the host that loaded the plugin takes them when it goes), what a refused tick has already latched as a measured limit, and `FeedTick` as the one place a tick is fed (source text), exceptions from `OnAttach` and from a tick, `short`, `stalled`, `RunFrames` and `RunUntil` against the quit latch, the script ABI's animation block absent (with the animation system's sync as the control), a hull collider loaded with no job pool and with four workers (one dispatch group: it holds that the load works, and `test_meshgen` holds that a pool changes no tangent byte), the plugin written beside nothing (the two plugin cases need `GameScripts` beside the test binary, which the build copies there: without it they say NOT CHECKED and the suite ends SKIPPED, exit 77, never a pass), the layers detaching while the world is still whole, a layer whose `OnDetach` throws (exit 2, `fatal`, no result line, and no `std::terminate`), a disabled script nobody registered (not refused: the app is silent about it), a step the parser would refuse (refused by the host), a quit latched before the run (it ends it `short`: `RunHeadless` resets nothing), a game manifest starting its own scene (the asset root anchored once and said once), a recording that cannot be written when the run ends (exit 2, no result line), and the default input bindings present after the constructor; and source-text cases for the host's constructor order and absences, its destructor, `PushLayer`, its member order, `RunHeadless`'s loop and handler order, the app's refusal as its constructor's first statement, and the end-of-replay rule's one site. Also that the scene's solver rate (`StepHz`) splits the tick into the solver steps the settings say, in the driver and in the headless host, bit for bit against a registry stepped by the solver alone; since S1 a layer reads this tick's contact events (the tracker stands above the layers), held by one named exception to the frozen oracle that compares the tracker column of the trace one tick earlier, by a load asked for on a tick with a pair touching (the layer that asks reads that tick's events and the new scene's first tick reads none of the old scene's), and by a world whose state hash reads every field of every contact event, run at four frame steps through both frames and pinned (recorded with GCC and Clang); the approach memory's window is a time, so the driver tells the tracker the tick's length. S14 adds the `UI_VALUE_CHANGED` event delivered the tick after the change (and to a replay on the same ticks), the emit statement's place in the driver's source, and the app's six hot-reload watches of a skin, a toggle and a slider's pictures S18: the tween step runs once a tick after the flipbooks and before the layers and stands still in a held tick, the tick's sprite events are this tick's and a held tick has none, and the tween step sits inside the sprites block (held in the driver's text).. S19 step 2: the tick's `clock` step counts the run's tick beside the scene's and the input phase, the stall guard and the host's tick count read the run's (source-text markers, and the 8f table with them), `ApplyPendingSceneLoad` tells the recording session of a load that succeeded, and a two-scene run (MainScene, then a layer's request opens another at run tick 40) is recorded and replayed headless through the real driver: version 3 with its `load` line, checkpoints at 0, 60 and 100, a corrupted one after the load caught at its tick, a world that never loads or loads ten ticks early diverging at the load in words, and a `--frames` prefix that ends before or after the load reproducing, and a prepared level (X4, step 5): the same load recorded with the decode cache off, inline, on two workers with decoders that sleep and with decoders that fail is the same recording byte for byte, a replay in each mode and a replay of the control across the modes reproduce, and a layer that asks `Progress` and `IsPrepared` from inside a tick is never told a number. S26 round 2's review pass: a real host fed by a `QueuedInputProvider` through six stall histories (refused ticks, frames of other lengths, bursts) hashes every tick of `MainScene` exactly as the unstalled run does, while the two limits lockstep has are measured and held as such: H1 (`driver_parented` gives another trail in 6 of 6 histories) and H3 (an interpolated world's hash after the last frame differs) |
+-| `test_fixturescenes` | The fixture catalogue (`tests/fixtures/fixtures.json`) on the CPU, no device: each of the thirteen fixture scenes loads and holds what its `covers` tags claim (a spot that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator naming a real clip, a 2D light that reaches a lit sprite, a DisplayEncoded scene, a crowd of more joint matrices than the palette once held, units the camera's distance puts at three levels of detail, a blended ring with the ground bias on a layer below zero under another blended pane, a lit emissive map that has lit and dark texels) and LOSES the claim when the feature is taken out of the scene, so a predicate that cannot fail is caught; no fixture has a body, a script or an emitter; AllPasses and MainScene satisfy none of the tags that mark the gap the fixtures close; at least one baseline is committed (a checkout that lost them fails, it does not pass having compared nothing) and the committed baselines name exactly the catalogue's entries at its frames and window. The pictures themselves are `tools/fixtures.py`'s and need a device |
+-| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. |
++| `test_fixturescenes` | The fixture catalogue (`tests/fixtures/fixtures.json`) on the CPU, no device: each of the fourteen fixture scenes loads and holds what its `covers` tags claim (a spot that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator naming a real clip, a 2D light that reaches a lit sprite, a DisplayEncoded scene, a crowd of more joint matrices than the palette once held, units the camera's distance puts at three levels of detail, a blended ring with the ground bias on a layer below zero under another blended pane, a lit emissive map that has lit and dark texels, a soil blend whose weight map paints two soils with a seam between them) and LOSES the claim when the feature is taken out of the scene, so a predicate that cannot fail is caught; no fixture has a body, a script or an emitter; AllPasses and MainScene satisfy none of the tags that mark the gap the fixtures close; at least one baseline is committed (a checkout that lost them fails, it does not pass having compared nothing) and the committed baselines name exactly the catalogue's entries at its frames and window. The pictures themselves are `tools/fixtures.py`'s and need a device |
++| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. HK11: a soil blend's pixels against the CPU twin (`core/SoilBlend.hpp`) applied to the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, shares that sum to more than one, less than one and nothing, a weight map that is not square, each soil repeated by its scale, and the weight map read at its base level, on the full and the compact scene set. |
+ | `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked, and the capture labels' request (`VK_EXT_debug_utils` asked for only when asked, or wanted by the validation layers, and offered by the loader; its four functions found on an instance that has it and none on one that has not; a scope over no functions opening nothing). Run four ways by `tools/check.sh validation` (the default, an instance made for Vulkan 1.0, the compact scene set, and synchronization validation), the first three asserted to have taken effect, with the check that the settings' own test can tell one that did not; `VulkanBuffer::UploadData` with an offset writing exactly where it was asked and refusing a range past the end (including a size that would wrap) without writing any of it; and, only when `SUPERSONIC_TEST_SYNC_HAZARD=1`, instead of the rest, the control for the synchronization-validation leg: one deliberate write-after-write hazard, which the layer must report with `VK_LAYER_VALIDATE_SYNC=1` and which the same run without it must fail for not reporting. S31: a file edited on disk read again after the watcher's invalidation, on real files: a PNG by its size, an OBJ by its index count (each answering the cached entry until `Invalidate` is called with the key the watcher's callback uses, and the edited file after), and a Radiance file through the real renderer (the sky is the environment: an edit alone leaves the picture red, `VulkanRenderer::InvalidateEnvironment` makes the next frame blue and logs how long the convolution took, and a further edit with no invalidation is not read; on the compact scene set, which draws no sky, the three colour checks are not made and the renderer's answers and the timing line still are); and (X4, step 3) a picture and a model prefetched on workers are installed as the ones read on the main thread are (the same size, the same sections, the same log line, the entry the one the registry took), a decode that failed on the worker is the registry's own failure, a decode of bytes edited since is dropped by the invalidate, and `PrewarmStep` uploads in the fixed order and stops at its budget; and (review pass) a prefetched picture the device refuses (16385 pixels wide) is left to the consumer's own `Acquire` through the app's installer, `TextureRegistry::Prewarm`, so a normal map gets its flat normal, with the one log line, as with the cache off; on lavapipe an upload is a CPU copy, so what is checked is counts and equality, never a hitch; and (S25, step 4) a heightmap terrain through the real `MeshRegistry` and `RenderSystem::SyncResources`: a mesh of its own under the key the system names (not the cube a primitive the registry has never heard of would draw), its bounds, a settled frame costing nothing, a new scale replacing the mesh behind its id, and an entity handed back to what it draws without a terrain when its primitive changes, its `MeshComponent` is removed (the last terrain in the world included) or its collider is |
+ 
+ Every suite is a regression test for a bug that actually happened. The header
+diff --git a/docs/planning/2026-11-27-plan/cards/HK11.md b/docs/planning/2026-11-27-plan/cards/HK11.md
+index f2ad7b2..73fcde2 100644
+--- a/docs/planning/2026-11-27-plan/cards/HK11.md
++++ b/docs/planning/2026-11-27-plan/cards/HK11.md
+@@ -27,10 +27,18 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK1
+ - The half-texel clamp is of the weight map's base level. A minified ground reads a coarser mip, where half a base texel is less than half that level's texel and the far edge can still bleed: sample the weight map at level 0, or widen the clamp by the level (`textureQueryLod`). Look at it in the far view (W6.HK11.04).
+ - A weight map saved without an alpha channel reads alpha 1, a full share of soil D everywhere. An author must write D's share into alpha; `fixAlphaBorder` in a `.meta` would also rewrite colour under zero alpha, so leave it off a weight map.
+ 
++## Steps 3 and 4, as built (25 December 2026, batch W6-1)
++
++- `shader.frag`: `FLAG_SOIL_BLEND` at bit 29, `soilAlbedo()` (the twin on the GPU) taking the albedo map's place at the top of `main`, so the lit path and the compact set's unlit exit both draw the mix; in the lit path `orm` is the neutral texel and the normal map and TBN are skipped. `kSoilBlendSampled` is true; `RenderSystem::SoilSampling`, the scaffold of step 1, is removed, and so is the editor's "not sampled yet" line.
++- The weight map is read at its BASE level (`textureLod`, level 0), the first of the two options above: it keeps the half-texel clamp exact and needs no `textureQueryLod`. The cost is that a weight map with many more texels than the ground has pixels can shimmer seen from far (W6.HK11.04).
++- `test_gpupass`: the lighting is measured, not assumed (the same surface with a black and a white tint gives the pixel at an albedo of nothing and of one, and the lit sum is linear in the albedo), so every pixel is held to the CPU twin's albedo within 1/255 of an albedo: pure corners and an even mix, a tint, a weight map that is not square, shares over one, under one, nothing painted and a faint texel (each a 1x1 map), soils repeated by the scale, and a 256 x 256 map whose smaller levels would read a different soil. It runs on the compact set too. Worst difference on lavapipe 0.0037 of 0.0039; every filtered read in these maps falls on a whole 64th of a texel, so subtexel precision adds nothing, and what is left is the sampler's rounding.
++- A first version held the sums with nothing-painted texels beside full ones in one filtered map. Where the filtered weights sum to about 0.08 the division magnifies the sampler's 8-bit rounding to 0.013 of an albedo: that is the hardware, not the shader, and why the sums are held with 1x1 maps.
++- The fixture `ground_soils` (tag `soil-blend`, textures written by `tools/make_soil_maps.py`): a ground with a dirt path, sand and rock through grass, and a block casting a shadow; flips switch the block off and set the scale to 1. Its lavapipe baseline entry was rendered from scratch blobs.
++- Picture neutrality: the fifteen pictures of the thirteen older fixtures and the two reference scenes are byte-identical between scratch blobs of the sources before and after, and so are all fifteen with `--compact-scene`.
++
+ ## Not built, and why
+ 
+-- Step 3, the GLSL: needs `frag.spv` and `frag_compact.spv` (batch W6-1, the owner's PC).
+-- Step 4, the `test_gpupass` picture oracle and the `ground_soils` fixture: after the blobs.
++- The pinned blobs `frag.spv` and `frag_compact.spv`: the owner's PC (batch W6-1).
+ - Step 5, timings and eyes: the owner's.
+ - Step 6, the detail map for any lit mesh (bit 30): only if wanted; not built.
+ 
+@@ -51,6 +59,6 @@ Full `ctest` with `SUPERSONIC_REQUIRE_DEVICE=1` under Xvfb: 109 entries, 0 faile
+ The same rows are in the [local testing queue](../../2026-12-05-local-testing-queue.md), Wave 6.
+ 
+ 1. MSVC build with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release`: zero warnings, 0 failures.
+-2. With the step 3 blobs (batch W6-1): `tools/shaders.sh status --strict` clean, `tools/fixtures.py diff` 0 pixels on every existing entry, the control of `tools/shader-equivalence.sh` DIFFERENT, `kSoilBlendSampled` flipped.
++2. With the step 3 blobs (batch W6-1): `tools/shaders.sh status --strict` clean, `test_gpupass` (its soil cases), `tools/fixtures.py diff` 0 pixels on every existing entry, the control of `tools/shader-equivalence.sh` DIFFERENT, and `tools/fixtures.py check` of `ground_soils`.
+ 3. A screen-filling ground at 1920x1080 with and without the block on the integrated chip, the 780M and the RTX 3060 (`--gpu-timers`, recorded, never gated).
+ 4. Eyes on the seams, the edges of the map far and near, and the tiling at the chosen scale.
+diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
+index a4e1807..fd3e879 100644
+--- a/docs/planning/2026-12-05-local-testing-queue.md
++++ b/docs/planning/2026-12-05-local-testing-queue.md
+@@ -68,7 +68,7 @@ Section 8 also holds the Wave 4 rows, W4.01 to W4.223: 223 rows in eight phases,
+ 
+ Section 8 also holds the Wave 5 rows, W5.01 to W5.153: 153 rows in six phases, W5-A to W5-F, counted apart from the 674 of Section 3, from the 299 of Wave 1, from the 161 of Wave 2, from the 158 of Wave 3 and from the 223 of Wave 4. 143 are to tick and 10 are information-only `[n/a]` rows (W5.29, which says ThreadSanitizer is not repeated because no lane added a thread, W5.33, which points at the Wave 6 batch, and W5.55, W5.104, W5.105, W5.142, W5.145, W5.146, W5.147 and W5.148: what the three lanes did not build or nobody has run, kept so that it is not lost). The three Wave 5 handoffs, S24, S25 and S26, are listed above for their codes; their counts (22, 52 and 42) are the rows of each item's own phase, W5-C to W5-E, and they add up with the 33 shared rows of Phases W5-A and W5-B and the 4 records of Phase W5-F to the 153 (22 + 52 + 42 + 33 + 4), so no row is counted under two codes; the shared rows carry what the three handoffs have in common (their V1 or L1 build and suites, the pins, the device suites and the games) and name each handoff in their Source. None of the three has a rows-for-the-queue table, so their counts are the rows of this document built from their checklists (S24 V1 to V6, S25 V1 to V9 and S26 L1 to L14, the last across its three rounds). The table that closes the Wave 5 section (the rows of earlier waves that read differently at the Wave 5 tip) is not counted in the 153; the code under test is the merged tip 407bccd on branch wave5/int. The round A rows, RA.01 to RA.11 (24 December 2026), follow Wave 5 at the end of the section, and after them come the 33 round B rows, LT.01 to LT.13, B2.01 to B2.11 and B3.01 to B3.09.
+ 
+-Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 81 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 5, HK7 3, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 31; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
++Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 82 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 5, HK7 3, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
+ 
+ ## 2. How to use this
+ 
+@@ -3502,8 +3502,9 @@ Card: [HK6.md](2026-11-27-plan/cards/HK6.md). Stage B steps 6 to 8: nothing read
+ | [ ] | both laptops | agent and person | W6.HK12.03 (W6.L15) After the blobs: a lamp mesh with an emissive map, the glow and the bloom it feeds; `--gpu-timers` with the map and without | The glow sits where the texture is bright and blooms; times recorded, never gated |
+ | [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK12.04 After the blobs: `tools/fixtures.py check` of `emissive_map` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` it for each real GPU, and look at the picture | On lavapipe the md5 b98c6b2e16223f5e991e62971a35c702 (another one is a finding, read before it is recorded again); lit windows in five colours on two dark cubes, a soft bloom, no other glow |
+ | [ ] | each laptop | agent | W6.HK11.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release` | Zero warnings, 0 failures |
+-| [ ] | PC | agent | W6.HK11.02 (W6.L22) The step 3 GLSL and its blobs `frag.spv` and `frag_compact.spv` (batch W6-1), then `tools/shaders.sh status --strict`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh` with `--control` | Status clean, 0 differing pixels on every entry, the control DIFFERENT; `kSoilBlendSampled` flipped in the same commit (test_materials fails otherwise) |
++| [ ] | PC | agent | W6.HK11.02 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv` and `frag_compact.spv` from this branch's GLSL (step 3 is in), then `tools/shaders.sh lock` and `status --strict`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; `test_gpupass` passes (its nine soil cases within 1/255, on the full and the compact set; with blobs built before step 3 all nine fail); 0 differing pixels on every entry but `emissive_map` and `ground_soils`; the control DIFFERENT |
+ | [ ] | both laptops and the integrated chip | agent | W6.HK11.03 (W6.L14) After the blobs: a ground filling the screen at 1920x1080 with the soil block and without it, `--gpu-timers` | Scene GPU time with and without recorded (two more fetches and a branch are expected), never gated |
++| [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK11.05 After the blobs: `tools/fixtures.py check` of `ground_soils` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` it for each real GPU, look at the picture, and run `test_gpupass` there (the worst soil difference printed) | On lavapipe the md5 b8ec72d8753693a1a89f7e3f9b02f358 (another one is a finding, read before it is recorded again); grass with a dirt path, sand on the right, rock on the left, soft seams, a shadow from the block; every soil case under 0.0039 of an albedo, a GPU over it noted with the number |
+ | [ ] | PC | person | W6.HK11.04 After the blobs: a ground with four soils and a painted weight map, near and zoomed far out | No hard seam where soils meet, no band along the map's edges (the far-mip edge, see cards/HK11.md), tiling that does not read as a grid at the chosen scale |
+ 
+ #### HK2, HK15, HK17, HK18 and HK19, audio, interface and animation (lane w3, branch `cloud/w6-av`)
+diff --git a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
+index 6fc8889..202bae0 100644
+--- a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
++++ b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
+@@ -102,6 +102,12 @@
+       "frames": 12,
+       "window": "640x360",
+       "size": [640, 360]
++    },
++    "ground_soils": {
++      "md5": "b8ec72d8753693a1a89f7e3f9b02f358",
++      "frames": 12,
++      "window": "640x360",
++      "size": [640, 360]
+     }
+   }
+ }
+diff --git a/tests/fixtures/fixtures.json b/tests/fixtures/fixtures.json
+index 57e244f..2808150 100644
+--- a/tests/fixtures/fixtures.json
++++ b/tests/fixtures/fixtures.json
+@@ -1,7 +1,7 @@
+ {
+   "format": 1,
+   "rules": [
+-    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the thirteen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
++    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the fourteen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
+     "A fixture lives under tests/fixtures/, never assets/, which a packaged game copies. It has no RigidBody, Script or ParticleEmitter, so a solver or particle-RNG change cannot move it: only AllPasses and MainScene carry those.",
+     "The pictures are captured as a game because the editor's viewport capture, which this catalogue first used, is not a picture of the scene: it drew one lit drawable cream whatever its material, the others translucent with the editor's grid showing through, and its size followed the editor's layout and imgui.ini. A fixture used to carry a Decoy cube as the third-from-last drawable to take the cream; as a game that artefact does not appear and the decoys are gone. Cream or translucent objects in a fixture's picture now mean the engine moved, not the capture path (docs/planning/2026-11-28-f13-local-handoff.md).",
+     "flips: each entry is a set of edits that takes the covered feature out of the scene (or turns it round), and the picture it renders must differ from the fixture's own. `tools/fixtures.py selftest` renders every flip. An edit names an entity by Tag (no `entity` means the scene header) and a dotted path; a `manifest` edit changes keys of the game.manifest the engine is run with instead.",
+@@ -68,6 +68,11 @@
+     {"name": "emissive_map", "scene": "tests/fixtures/emissive_map.scene", "frames": 12, "window": "640x360", "flags": [],
+      "covers": ["emissive-map"],
+      "shows": "A tall block and a smaller cube in a dim scene, both lit and both glowing where their emissive map says (tests/fixtures/emissive_windows.png, written by tools/make_emissive_map.py): rows of lit windows in four colours with one dark, times each surface's emissive colour and strength (white on the block, orange on the cube), feeding the bloom. With no map both glow all over. Needs the scene shader of HK12 step 2 (shader batch W6-1).",
+-     "flips": [[{"entity": "Tower", "remove": "Material.EmissiveTexture"}, {"entity": "Screen", "remove": "Material.EmissiveTexture"}]]}
++     "flips": [[{"entity": "Tower", "remove": "Material.EmissiveTexture"}, {"entity": "Screen", "remove": "Material.EmissiveTexture"}]]},
++    {"name": "ground_soils", "scene": "tests/fixtures/ground_soils.scene", "frames": 12, "window": "640x360", "flags": [],
++     "covers": ["soil-blend"],
++     "shows": "One ground plane under a casting sun that blends four soils by a painted weight map (tests/fixtures/soil_weights.png and soil_grass, soil_dirt, soil_sand and soil_rock, written by tools/make_soil_maps.py): grass with a winding dirt path through it, a patch of sand on the right and a patch of rock on the left, soft at the edges, each soil repeated six times across the ground; a grey block casts a shadow on it. With the block off the ground is plain grey-white. Needs the scene shader of HK11 step 3 (shader batch W6-1).",
++     "flips": [[{"entity": "Ground", "set": "Material.SoilBlend.Enabled", "to": false}],
++               [{"entity": "Ground", "set": "Material.SoilBlend.Scale", "to": 1}]]}
+   ]
+ }
+diff --git a/tests/fixtures/ground_soils.scene b/tests/fixtures/ground_soils.scene
+new file mode 100644
+index 0000000..4b0dd87
+--- /dev/null
++++ b/tests/fixtures/ground_soils.scene
+@@ -0,0 +1,44 @@
++{
++  "Version": 3,
++  "Scene": "ground_soils",
++  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
++  "Environment": {"Hdri": "", "Intensity": 1},
++  "Rendering": {
++    "BloomThreshold": 1,
++    "BloomSoftKnee": 0.5,
++    "BloomIntensity": 0.0,
++    "Exposure": 1,
++    "FogDensity": 0,
++    "FogColor": [0.55, 0.6, 0.68]
++  },
++  "Entities": [
++    {
++      "Tag": "Main Camera",
++      "Transform": {"Position": [0, 5.5, 5.5], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
++      "Camera": {"FOV": 50, "NearPlane": 0.1, "FarPlane": 100, "Position": [0, 5.5, 5.5], "Yaw": -90, "Pitch": -45, "IsPrimary": true, "FlyControls": false},
++      "HasRenderable": false
++    },
++    {
++      "Tag": "Sun",
++      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
++      "Light": {"Type": 0, "Direction": [0.45, 0.8, 0.4], "Color": [1, 0.97, 0.9], "Ambient": [0.12, 0.13, 0.16], "AmbientGround": [0.08, 0.07, 0.06], "Intensity": 2.0, "Range": 25, "InnerAngle": 0.35, "OuterAngle": 0.52, "CastsShadow": true},
++      "HasRenderable": false
++    },
++    {
++      "Tag": "Ground",
++      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [9, 1, 9]},
++      "Mesh": {"Primitive": "Plane", "Path": ""},
++      "Material": {"Albedo": [1, 1, 1, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "SoilBlend": {"Enabled": true, "WeightMap": "tests/fixtures/soil_weights.png", "SoilA": "tests/fixtures/soil_grass.png", "SoilB": "tests/fixtures/soil_dirt.png", "SoilC": "tests/fixtures/soil_sand.png", "SoilD": "tests/fixtures/soil_rock.png", "Scale": 6}, "OcclusionStrength": 1, "Roughness": 0.85, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": false},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Block",
++      "Transform": {"Position": [-1.6, 0.6, -0.8], "Rotation": [0, 0.6, 0], "Scale": [1.2, 1.2, 1.2]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.6, 0.6, 0.62, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.6, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    }
++  ]
++}
+diff --git a/tests/fixtures/soil_dirt.png b/tests/fixtures/soil_dirt.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a8a38b2c0322a77243ca11deeb74487ebaa4f7e
+GIT binary patch
+literal 1108
+zcmXxkxldI=6bImgA;gf7V5^0V3xd1GT@ic=Pvr>+#$8afQV~~N;({wmYin)gzh+@+
+zad_V(Q_P(^XZtO4bC<_kBR$>gyCb5fIog<P@4eRAuJ&`|znqQe+|X<cO)YkG^mhLJ
+zAMdUl%tvSY%6c%eIhXGY<@dSaeA?QcpKl${$LIU=>+E3JKi)W6>cl@>JDl^)tr;HA
+z$9I;)ld*yPcKc-hxO=KJzna=x-dFB5^4WzQ2|%-&`)4+lbG(??l@CX^<om0Ka&dBZ
+zLc!wArTwMw?d1dcdU{_O^y%iY0%QQ@FE8%Na4^+^h&m?DcBmv7uJ+5!iIT${XegA#
+z0<t1QXrvu=c|$bGV<*qMfFMD)T~LF9rRzrugG$$6AoTMM!_cUJQS>gH+g6g8i7UdQ
+z`hp2Buuxw-U<NZ?859W6X{<Lwjs_AKtw(KmNSbOoBe8&5@81x^>y5~}88zWynr4VR
+zfkLBrHL`v<05oGLUv7bMf&x`HNrpj18H>6AiMi6C7d=4>A~ce!FAQ}<a&@SfbD(ZA
+zN*u?6<C68ept%lFM;`B7cSyPtbg<Frtl1Jbm_$34hVTN@Vxkv5Xk@CScLS>j(4ZPf
+wGI_-V#q?R;(W_r4LwTVPGiOq;@!?@Ou%_$xy6K<4+JB2^o^Cb%49_gB0>6P3L;wH)
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/fixtures/soil_grass.png b/tests/fixtures/soil_grass.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..9c1a71e0028f259a5cfc1762ce7c6195ab6f9bfe
+GIT binary patch
+literal 1108
+zcmX}sNl#Q!5Cz~%LX06HA<lvZ=UHT)LBU37#TF4~7tXVBR-6?_oPLUK{X?!@xO7qW
+zca!eL?fYKcs#E8jy07P_O5^o)jddxd`r<@ky1X}73m24soBzhSlxmxbg^`)rnwo~%
+zKmStSjixyGYFC{4Iv59D?2OLK%i_rUt~fs57c(EaW8&$y92<YKH9xmsToMDfR!9HM
+zRWbTtLu7!dx%N2rsW%S4?TGHHE8@iG{+v8?yE)n}ERNlG*T(+mJ7Vnd=DbGkug|*%
+z35r9VFaT0`v?=yJ+!$R~mRFg{!4$*O--cq(y>)?A+Bdr;7eKWX=`4;WiPP^o<IMNr
+z=(w~rO0Qd^_j+SyOls0uvPAUJ0zjvwYtOZnaq`PR9R1jn0RRu*S(Di%U3s9m_57k-
+zOe<3r>r#BSJ^KQ1@?}ewtRa7rWZHo+PbaJti_`9mk#>c^<zkelKpO_A9eUGN9TBaP
+z71K@{Kz?B5JVBMj2i+_4g)ZhCxO<_IrC6N&#2~2j&_|NdT1I8@!MPaf@^v?{1d%y{
+zZkc3^>`djhxr<?lK4us>OSHK>IswuNJu&Y*0i=*T<}wlkm#r#6cNYe_Lv&4p7eD}G
+zQSm}|ISDEmz6JWAN>qdiX=40wjuqbkk(P``a%Bn<nM0Zm68V7@mRNZ=T6=<yj*o;s
+o2>=u;aK=1&WOz0{AChZ7Ir#hM?5~!o^1nqYj+F{OM$gXu2WSEHp#T5?
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/fixtures/soil_rock.png b/tests/fixtures/soil_rock.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..eb5a15bf1ab91756cfbf73b70f2d2a410822b4b6
+GIT binary patch
+literal 1108
+zcmX}sNp6!t5C!0l6d@ETQrN<Rvw&=Yg%kne0CpzNLp;y%M8K?AaSYDDT{r*>*s*B*
+zHTtt?cmLJ(UcGwN^8W4ltJ9OGCn1E>!t31o!+vHxesuVK{yUaJIDS^hz4$ObIyyW4
+z^*7}6Z{qFkDE9l)v?`TW>~x0l^0J!t_4-rXY(B^BcAxT!#haAZZVzIqRF0w1=spnC
+z>$lOG&o^;4TgP5+5=Wy&BC1x~ak1FOTCEe2C@d$G%gs0(&Ql^KzFVz+Y&Lr-;p(cE
+z)KDS@czs<@suTzqCzHEK(#=gHosm$XI#MlUK-I<EDHMPQgIQY3<t|-}$IC>ZZ@`O-
+zN~FZT+kJ_5cOO$b{0ijgjd94bWI!g7Ii0Q|52#hu4%6+9{}W)+0xvSDtJQrX&D<xO
+z3e%!kL2U*J+{~o%0a&s`a<xQ>Z%P!S1W9@aKuAbqpyeHCN!&fTma&_N0>}au6^)3b
+z42+B)7Jxf_QzM_^G)6{o7Q1$QlZePv5J^<o4v0((hy!zg0LaZ=oVb~5gAbXxT0_7O
+z(+M7lQEEYe3KGSD0quYk$Z>CSa??u`$Qbp>AV4w!#oPl?<tztrAlpHbJ^`s=9_gyO
+z*CxZ6=>CB~6;c2_B&IRPgOO~6Su8UeF=a^qJbAbO`t!%P!@or+<j-^8Uluq20Eo$A
+ASpWb4
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/fixtures/soil_sand.png b/tests/fixtures/soil_sand.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8471bc1b40023ea9f7521087a039275d37411ec
+GIT binary patch
+literal 1108
+zcmY+^$xhTk5C`BUA;gf7aE62NQ8YtvE)!yW08JDX1;lkgPu_S7_YDM<MdQAX3hqz9
+z8*t$0p`5RiO7zfF|7-az)fwi;TB8H~L;a<cf#&|kfo>dhcJ+1t?%s*RrSuLr8+#A7
+zdwK?YxBrw+4`$-^trO8%JpEt%xjq-apI(j+_ow3X(wX?NHe2uS?w*SG_a@`b?TPrZ
+zd^U=~7uUz*)y?Cv`RIH+zjm}X0RFfzU2A}{2GBuZw)k*?`0~cF+NfC`u=w@yh4}U4
+zQfxdt7Zg0ZdZb48LIwZ|NX1O9VaNUZYP;3|Bl)&+G2Y%eSwRb#kO3%Yz(BU$u%sCq
+z0#Uy?;Khf*+=07BK<SlA>}nQB8Q{8ulmgiRuM}YC9gAE78v>Yns1`7i#48|!xf^*o
+zO9lp5zgM89kdwZsF{r2!pdrJC*pOGZ>}nyAu%-?2?1uDQV!jdppom$n7XFnd=^L11
+znW>6Gvb|8&>nmWvmIZ8ir-ULFsH9lGo@zl7BV_Un@UAH%0L^40;$L)%Aq_qZ0RU*&
+zKzb(M5=FLvIQ7Sr32&V&6!8hj4iJdhBVU)O(M7?Vvjo|u4P;H!D@Rol?CEUHjnB@s
+QyZ<dpbEMT++IQ&6U)enHs{jB1
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/fixtures/soil_weights.png b/tests/fixtures/soil_weights.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..3518cb879215ab33bc5fbb1ee86a7869a18f84e8
+GIT binary patch
+literal 16516
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/test_fixturescenes.cpp b/tests/test_fixturescenes.cpp
+index 6471837..5a57da8 100644
+--- a/tests/test_fixturescenes.cpp
++++ b/tests/test_fixturescenes.cpp
+@@ -3,7 +3,7 @@
+ //
+ // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
+ // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
+-// the next edits touch. tests/fixtures/ holds thirteen small scenes that do, and tools/fixtures.py renders them and
++// the next edits touch. tests/fixtures/ holds fourteen small scenes that do, and tools/fixtures.py renders them and
+ // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
+ // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
+ // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
+@@ -472,6 +472,55 @@ void noEmissiveMap(entt::registry& registry) {
+     registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.emissiveTexturePath.clear(); });
+ }
+ 
++// HK11: a lit surface drawn by the stock shader whose soil blend names four soils that decode, repeated more than once, by a weight map that gives at least
++// two of them most of some texels, so that the picture holds different soils and the seams between them.
++Verdict soilBlend(entt::registry& registry) {
++    Verdict result = no("no lit surface with a soil blend switched on and a weight map");
++    registry.view<MaterialComponent, RenderableComponent>().each([&](const MaterialComponent& material, const RenderableComponent&) {
++        const MaterialComponent::SoilBlend& soil = material.soilBlend;
++        if (result.ok || material.unlit || !material.surfaceShaderPath.empty() || !soil.enabled || soil.weightMapPath.empty()) return;
++        for (const std::string* path : {&soil.soilAPath, &soil.soilBPath, &soil.soilCPath, &soil.soilDPath}) {
++            int w = 0;
++            int h = 0;
++            int c = 0;
++            if (path->empty() || stbi_info(path->c_str(), &w, &h, &c) == 0) {
++                result = no("the soil '" + *path + "' is not named or does not decode");
++                return;
++            }
++        }
++        if (soil.scale <= 1.0f) {
++            result = no("the soils are not repeated, so the scale shows nothing");
++            return;
++        }
++        int width = 0;
++        int height = 0;
++        int channels = 0;
++        unsigned char* data = stbi_load(soil.weightMapPath.c_str(), &width, &height, &channels, 4);
++        if (data == nullptr) {
++            result = no(soil.weightMapPath + " does not decode");
++            return;
++        }
++        std::set<int> mostly;
++        bool mixed = false;
++        for (int i = 0; i < width * height; ++i) {
++            const unsigned char* texel = data + 4 * i;
++            const int sum = texel[0] + texel[1] + texel[2] + texel[3];
++            for (int k = 0; k < 4; ++k) {
++                if (sum > 0 && texel[k] * 4 >= sum * 3) mostly.insert(k);
++            }
++            const int largest = std::max({int(texel[0]), int(texel[1]), int(texel[2]), int(texel[3])});
++            mixed = mixed || (sum > 0 && largest * 4 < sum * 3);
++        }
++        stbi_image_free(data);
++        result = (mostly.size() >= 2 && mixed) ? yes() : no(soil.weightMapPath + " does not paint two soils with a seam between them");
++    });
++    return result;
++}
++
++void noSoilBlend(entt::registry& registry) {
++    registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.soilBlend.enabled = false; });
++}
++
+ const std::vector<TagDefinition>& tags() {
+     static const std::vector<TagDefinition> table = {
+         {"spot-shadow", spotShadow, unspot, true},
+@@ -490,6 +539,7 @@ const std::vector<TagDefinition>& tags() {
+         {"lod", lodLevels, noLevels, true},
+         {"decal-ground", groundDecal, noGroundBias, true},
+         {"emissive-map", emissiveMap, noEmissiveMap, true},
++        {"soil-blend", soilBlend, noSoilBlend, true},
+     };
+     return table;
+ }
+@@ -528,7 +578,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
+         }
+     }
+     CHECK_EQ(references, size_t{2});
+-    CHECK_MSG(fixtures == 13, "thirteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map)");
++    CHECK_MSG(fixtures == 14, "fourteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend)");
+ }
+ 
+ void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {
+diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
+index cb1d2dc..c5010cd 100644
+--- a/tests/test_gpupass.cpp
++++ b/tests/test_gpupass.cpp
+@@ -54,6 +54,7 @@
+ #include "core/Profiler.hpp"
+ #include "core/RenderSettings.hpp"
+ #include "core/ScreenOverlay.hpp"
++#include "core/SoilBlend.hpp"
+ #include "core/LightSelection.hpp"
+ #include "core/SurfaceClock.hpp"
+ #include "renderer/DebugLabels.hpp"
+@@ -2853,6 +2854,193 @@ void testAnEmissiveMapGlowsWhereItsTextureSays(DeviceFixture& f, FrameHarness& h
+     fs::remove(map, ec);
+ }
+ 
++// --- the soil blend (HK11) ------------------------------------------------------------------------------------------------------------
++
++// A picture of `width` x `height` RGBA texels, row 0 the top: what one of the test's maps holds, and how the sampler reads it, bilinear and repeating
++// (a colour texture is decoded to linear before the filter, a data texture is not).
++struct Texels {
++    uint32_t width{1};
++    uint32_t height{1};
++    std::vector<uint8_t> rgba;
++
++    glm::vec4 Sample(const glm::vec2& uv, bool colour) const {
++        const glm::vec2 at = uv * glm::vec2(static_cast<float>(width), static_cast<float>(height)) - glm::vec2(0.5f);
++        const glm::vec2 low = glm::floor(at);
++        const glm::vec2 frac = at - low;
++        const auto texel = [&](int x, int y) {
++            const int w = static_cast<int>(width);
++            const int hgt = static_cast<int>(height);
++            const size_t i = 4 * static_cast<size_t>(((y % hgt + hgt) % hgt) * w + ((x % w + w) % w));
++            glm::vec4 value;
++            for (int c = 0; c < 4; ++c) value[c] = static_cast<float>(rgba[i + static_cast<size_t>(c)]) / 255.0f;
++            if (colour) {
++                for (int c = 0; c < 3; ++c) value[c] = linearOfSrgbByte(rgba[i + static_cast<size_t>(c)]);
++            }
++            return value;
++        };
++        const int x = static_cast<int>(low.x);
++        const int y = static_cast<int>(low.y);
++        const glm::vec4 top = glm::mix(texel(x, y), texel(x + 1, y), frac.x);
++        const glm::vec4 bottom = glm::mix(texel(x, y + 1), texel(x + 1, y + 1), frac.x);
++        return glm::mix(top, bottom, frac.y);
++    }
++};
++
++Texels oneColour(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) { return Texels{1, 1, {r, g, b, a}}; }
++
++// A lit surface whose soil blend is on holds, at every pixel, the weight map's shares of the four soils (core/SoilBlend.hpp, the CPU twin) as its albedo,
++// times the material's tint, lit like any other surface: a 64 x 64 quad over the 64 x 64 picture, one mesh UV to a pixel, in the HDR scene image. The
++// lighting is measured rather than assumed: the same surface with no map and a black, then a white, tint gives what a pixel holds at an albedo of nothing
++// and of one (the lit sum is linear in the albedo: the diffuse terms scale with it and the specular ones do not read it at metallic 0), and the blend's
++// pixel must be that line at the twin's albedo, within 1/255 of a texel. Every filtered read of these maps falls on a whole 64th of a texel, which a sampler's
++// subtexel precision holds exactly, so what is left is its rounding. The light comes straight along the quad's normal and the sky and ground are one
++// colour, so that the tilt the neutral normal map gives the two references (128 is not quite zero) does not show; a soil read as a normal map, or as an
++// ORM map, moves a pixel far more than the tolerance. On the compact scene set, which draws a lit surface unlit, the references are black and one and the
++// same check holds the mix itself. Needs the scene shader of HK11 step 3 (shader batch W6-1).
++void testASoilBlendIsTheWeightsTimesTheSoils(FrameHarness& h) {
++    const auto lightTheScene = [&]() {
++        h.ResetScene();
++        linearScene(h.Registry());
++        const entt::entity sun = h.Registry().create();
++        h.Registry().emplace<TransformComponent>(sun);
++        LightComponent& light = h.Registry().emplace<LightComponent>(sun);
++        light.direction = glm::vec3(0.0f, 0.0f, 1.0f);
++        light.color = glm::vec3(1.0f);
++        light.intensity = 1.0f;
++        light.ambient = glm::vec3(0.25f);
++        light.ambientGround = glm::vec3(0.25f);
++        light.castsShadow = false;
++    };
++    const auto surface = [](const glm::vec3& tint) {
++        MaterialComponent material;
++        material.albedoColor = glm::vec4(tint, 1.0f);
++        material.roughness = 0.6f;
++        material.metallic = 0.0f;
++        return material;
++    };
++    const auto render = [&](const MaterialComponent& material) {
++        lightTheScene();
++        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(kOrthoHeight), material);
++        h.Render(sceneCamera());
++        return h.SceneHdr();
++    };
++
++    const ImageF none = render(surface(glm::vec3(0.0f)));
++    const ImageF full = render(surface(glm::vec3(1.0f)));
++
++    const std::array<Texels, 4> flat = {oneColour(200, 40, 40), oneColour(40, 200, 40), oneColour(40, 40, 200), oneColour(190, 190, 60)};
++    // A quadrant each of the map: A top left, B top right, C bottom left, D bottom right, the corners of the picture pure and its middle an even mix.
++    const Texels quadrants{2, 2, {255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255}};
++    // Four texels wide and two high, A to D along the top and back along the bottom: the half texel is each axis's own.
++    const Texels wide{4, 2, {255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255,
++                             0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0}};
++    // One texel each, so no filter is between the map and the sum: shares that add to more than one and to less, and nothing painted at all.
++    const Texels over = oneColour(255, 255, 255, 255);
++    const Texels under = oneColour(64, 0, 64, 0);
++    const Texels nothing = oneColour(0, 0, 0, 0);
++    const Texels faint = oneColour(10, 20, 30, 40);
++    // Soil A in two by two texels, two dark and two light, for the repeat.
++    std::array<Texels, 4> checkered = flat;
++    checkered[0] = Texels{2, 2, {40, 40, 40, 255, 220, 220, 220, 255, 220, 220, 220, 255, 40, 40, 40, 255}};
++    // Columns 1 and 2 of every four are soil A, 0 and 3 are soil B: a pixel of the picture is four columns wide and its centre falls between columns 1 and 2,
++    // so the base level reads soil A everywhere, where a minified read of a smaller level would read half of each.
++    Texels fine{256, 256, std::vector<uint8_t>(256 * 256 * 4, 0)};
++    for (size_t y = 0; y < 256; ++y) {
++        for (size_t x = 0; x < 256; ++x) {
++            const size_t i = 4 * (y * 256 + x);
++            fine.rgba[i + ((x % 4 == 1 || x % 4 == 2) ? 0 : 1)] = 255;
++        }
++    }
++
++    struct Case {
++        const char* name;
++        const Texels* weights;
++        const std::array<Texels, 4>* soils;
++        float scale;
++        glm::vec3 tint;
++    };
++    const Case cases[] = {
++        {"pure corners and an even mix", &quadrants, &flat, 1.0f, glm::vec3(1.0f)},
++        {"a tint multiplies the mix", &quadrants, &flat, 1.0f, glm::vec3(0.5f, 1.0f, 0.25f)},
++        {"the half texel is each axis's own", &wide, &flat, 1.0f, glm::vec3(1.0f)},
++        {"shares over one are divided by their sum", &over, &flat, 1.0f, glm::vec3(1.0f)},
++        {"shares under one are divided by their sum", &under, &flat, 1.0f, glm::vec3(1.0f)},
++        {"nothing painted is the first soil", &nothing, &flat, 1.0f, glm::vec3(1.0f)},
++        {"a faint texel is a full share", &faint, &flat, 1.0f, glm::vec3(1.0f)},
++        {"each soil repeats Scale times", &quadrants, &checkered, 4.0f, glm::vec3(1.0f)},
++        {"the weight map is read at its base level", &fine, &flat, 1.0f, glm::vec3(1.0f)},
++    };
++
++    for (const Case& test : cases) {
++        std::vector<fs::path> files = {writeTexels("soilweights", test.weights->width, test.weights->height, test.weights->rgba)};
++        for (const Texels& soil : *test.soils) files.push_back(writeTexels("soil", soil.width, soil.height, soil.rgba));
++
++        MaterialComponent material = surface(test.tint);
++        material.soilBlend.enabled = true;
++        material.soilBlend.weightMapPath = files[0].generic_string();
++        material.soilBlend.soilAPath = files[1].generic_string();
++        material.soilBlend.soilBPath = files[2].generic_string();
++        material.soilBlend.soilCPath = files[3].generic_string();
++        material.soilBlend.soilDPath = files[4].generic_string();
++        material.soilBlend.scale = test.scale;
++        const ImageF image = render(material);
++
++        const auto expectedAlbedo = [&](uint32_t x, uint32_t y) {
++            const glm::vec2 meshUv((static_cast<float>(x) + 0.5f) / static_cast<float>(kSize), (static_cast<float>(y) + 0.5f) / static_cast<float>(kSize));
++            const glm::ivec2 mapSize(static_cast<int>(test.weights->width), static_cast<int>(test.weights->height));
++            const glm::vec4 shares = SoilBlendMath::Weights(test.weights->Sample(SoilBlendMath::WeightUv(meshUv, mapSize), false));
++            const glm::vec2 soilUv = SoilBlendMath::SoilUv(meshUv, test.scale);
++            const std::array<Texels, 4>& soils = *test.soils;
++            return glm::vec3(SoilBlendMath::Mix(shares, soils[0].Sample(soilUv, true), soils[1].Sample(soilUv, true), soils[2].Sample(soilUv, true),
++                                                soils[3].Sample(soilUv, true))) *
++                   test.tint;
++        };
++
++        float worst = 0.0f;
++        uint32_t worstX = 0;
++        uint32_t worstY = 0;
++        for (uint32_t y = 0; y < kSize; ++y) {
++            for (uint32_t x = 0; x < kSize; ++x) {
++                const glm::vec3 albedo = expectedAlbedo(x, y);
++                for (int c = 0; c < 3; ++c) {
++                    const auto channel = static_cast<uint32_t>(c);
++                    // What an albedo of one adds to a pixel: the difference in albedo a pixel's difference is measured in.
++                    const float perAlbedo = full.At(x, y, channel) - none.At(x, y, channel);
++                    const float want = none.At(x, y, channel) + albedo[c] * perAlbedo;
++                    const float off = std::fabs(image.At(x, y, channel) - want) / std::max(perAlbedo, 0.05f);
++                    if (!(off <= worst)) {
++                        worst = off;
++                        worstX = x;
++                        worstY = y;
++                    }
++                }
++            }
++        }
++        const glm::vec3 at = expectedAlbedo(worstX, worstY);
++        const float tolerance = 1.0f / 255.0f;
++        std::printf("  soil blend, %s: worst difference %.5f of an albedo (tolerance %.5f)\n", test.name, worst, tolerance);
++        CHECK_MSG(worst <= tolerance, std::string("soil blend, ") + test.name + ": worst difference " + std::to_string(worst) + " at (" +
++                                          std::to_string(worstX) + ", " + std::to_string(worstY) + "), the picture reads (" +
++                                          std::to_string(image.At(worstX, worstY, 0)) + ", " + std::to_string(image.At(worstX, worstY, 1)) + ", " +
++                                          std::to_string(image.At(worstX, worstY, 2)) + ") where the twin's albedo (" + std::to_string(at.x) + ", " +
++                                          std::to_string(at.y) + ", " + std::to_string(at.z) + ") gives (" +
++                                          std::to_string(none.At(worstX, worstY, 0) + at.x * (full.At(worstX, worstY, 0) - none.At(worstX, worstY, 0))) + ", " +
++                                          std::to_string(none.At(worstX, worstY, 1) + at.y * (full.At(worstX, worstY, 1) - none.At(worstX, worstY, 1))) + ", " +
++                                          std::to_string(none.At(worstX, worstY, 2) + at.z * (full.At(worstX, worstY, 2) - none.At(worstX, worstY, 2))) + ")");
++
++        // The control: the same material with the block switched off is the surface of its own maps (none here: white, times the tint).
++        if (&test == &cases[0]) {
++            material.soilBlend.enabled = false;
++            const ImageF off = render(material);
++            CHECK_MSG(DiffImages(off, full, 1.0e-4).differing == 0, "with the block off the surface is its own maps, not the soils");
++            CHECK_MSG(DiffImages(image, full, 0.05).differing > kSize * kSize / 2, "and the blended picture is not that picture");
++        }
++
++        std::error_code ec;
++        for (const fs::path& file : files) fs::remove(file, ec);
++    }
++}
++
+ void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
+     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
+     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
+@@ -3839,6 +4027,7 @@ int main() {
+             guarded("particle atlas", [&] { testAParticleAtlasPlaysOverItsLife(h); });
+             guarded("particle blend", [&] { testABlendedParticleMeetsTheBackgroundAsItsModeSays(h); });
+             guarded("emissive map", [&] { testAnEmissiveMapGlowsWhereItsTextureSays(f, h); });
++            guarded("soil blend", [&] { testASoilBlendIsTheWeightsTimesTheSoils(h); });
+             guarded("surface shaders", [&] { testAMaterialNamingItsOwnShaderIsDrawnWithItAndABrokenOneIsNot(f, h); });
+             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
+             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
+diff --git a/tools/check.sh b/tools/check.sh
+index d6887cc..88531e0 100755
+--- a/tools/check.sh
++++ b/tools/check.sh
+@@ -99,7 +99,7 @@
+ # validation is AUTO, which is Debug only, so "validation clean" said by frames or device
+ # is vacuous: nothing was looking. See check_validation below for what it runs and why.
+ #
+-# fixtures is tools/fixtures.py check over the validation tree: the thirteen scenes of tests/fixtures/ that exercise what
++# fixtures is tools/fixtures.py check over the validation tree: the fourteen scenes of tests/fixtures/ that exercise what
+ # AllPasses and MainScene do not (an environment, a probe, a spot, a lone non-casting sun, a cut-out, a skinned caster, two
+ # Light2D scenes, the DisplayEncoded sprite shape the live games render) plus those two, each rendered TWICE (the pictures
+ # must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. The engine runs as a
+@@ -114,7 +114,7 @@
+ # a skewed imgui.ini does not move a picture) run first. Not in the default set: it launches the engine about eighty
+ # times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the trees already built): 4 minutes 28 seconds for the
+ # selftest and the check together on a shared box (load average 5.7), MainScene's 120 frames at 1280x720 the slowest picture
+-# (about 31 seconds a run, rendered four times in the step; the thirteen fixtures at 640x360 are 1 to 5 seconds a run).
++# (about 31 seconds a run, rendered four times in the step; the fourteen fixtures at 640x360 are 1 to 5 seconds a run).
+ #
+ # speed is tools/speed.py over a tree of its own (Release, -DSUPERSONIC_BUILD_BENCHMARKS=ON, the suites and the script plugin
+ # OFF): the Release tree builds no benchmark, and speed_bench is what writes the scenes the engine is run against. Its controls
+diff --git a/tools/fixtures.py b/tools/fixtures.py
+index 53daa00..43a079b 100755
+--- a/tools/fixtures.py
++++ b/tools/fixtures.py
+@@ -4,7 +4,7 @@
+ The two reference scenes (AllPasses, MainScene) have one casting sun, two casting point
+ lights, no environment, no spot, no probe, no cut-out and no 2D light, so a picture gate
+ over them says nothing about the shader paths the next edits touch. tests/fixtures/ holds
+-thirteen small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
++fourteen small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
+ it covers); this tool renders them and the two reference scenes with the engine's own
+ capture path and compares pictures.
+ 
+diff --git a/tools/make_soil_maps.py b/tools/make_soil_maps.py
+new file mode 100644
+index 0000000..25907b6
+--- /dev/null
++++ b/tools/make_soil_maps.py
+@@ -0,0 +1,89 @@
++#!/usr/bin/env python3
++"""Writes the textures of the ground_soils fixture into tests/fixtures: the weight map soil_weights.png (64 x 64 RGBA, the
++shares of grass, dirt, sand and rock in red, green, blue and alpha: grass everywhere, a winding dirt path, a patch of sand
++and a patch of rock, soft at the edges) and the four soils soil_grass.png, soil_dirt.png, soil_sand.png and soil_rock.png
++(16 x 16 speckle). Stdlib only, no transcendental function and no random module; the same bytes on every machine (stored
++deflate, no compression).
++
++    python3 tools/make_soil_maps.py [directory]
++"""
++import os
++import struct
++import sys
++import zlib
++
++WEIGHTS = 64
++SOIL = 16
++# The soils: file name, base colour, how far a texel strays from it, and the seed of its speckle.
++SOILS = (("soil_grass.png", (70, 120, 40), 22, 1),
++         ("soil_dirt.png", (124, 86, 52), 16, 2),
++         ("soil_sand.png", (198, 172, 112), 12, 3),
++         ("soil_rock.png", (114, 114, 120), 18, 4))
++
++
++def chunk(tag, data):
++    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
++
++
++def write_png(path, size, texels):
++    rows = bytearray()
++    for y in range(size):
++        rows.append(0)
++        for x in range(size):
++            rows.extend(texels(x, y))
++    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
++    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows), 0)) + chunk(b"IEND", b"")
++    with open(path, "wb") as out:
++        out.write(png)
++
++
++def speckle(x, y, seed):
++    """A number in [-1, 1] from the texel and the soil: an integer hash, so neighbours do not stripe."""
++    value = (x * 374761393 + y * 668265263 + seed * 2246822519) & 0xFFFFFFFF
++    value = ((value ^ (value >> 13)) * 1274126177) & 0xFFFFFFFF
++    value ^= value >> 16
++    return (value & 0xFFFF) / 32767.5 - 1.0
++
++
++def soil_texel(base, spread, seed):
++    def texel(x, y):
++        stray = speckle(x, y, seed) * spread
++        # Rock keeps a dark crack along one diagonal, so a soil's repeat shows.
++        if seed == 4 and (x + 2 * y) % SOIL == 0:
++            stray = -2.5 * spread
++        return tuple(min(255, max(0, int(round(c + stray)))) for c in base) + (255,)
++    return texel
++
++
++def soft(inner, outer, distance):
++    """1 within `inner`, 0 beyond `outer`, smooth between."""
++    t = min(1.0, max(0.0, (outer - distance) / (outer - inner)))
++    return t * t * (3.0 - 2.0 * t)
++
++
++def distance(u, v, cu, cv):
++    return ((u - cu) ** 2 + (v - cv) ** 2) ** 0.5
++
++
++def weight_texel(x, y):
++    u = (x + 0.5) / WEIGHTS
++    v = (y + 0.5) / WEIGHTS
++    # The path's middle swings from side to side as it comes near: a smoothed triangle wave of v.
++    phase = (v * 1.5) % 1.0
++    wave = 1.0 - abs(2.0 * phase - 1.0)
++    middle = 0.38 + 0.24 * wave * wave * (3.0 - 2.0 * wave)
++    dirt = soft(0.045, 0.11, abs(u - middle))
++    sand = soft(0.11, 0.24, distance(u, v, 0.82, 0.62)) * (1.0 - dirt)
++    rock = soft(0.09, 0.2, distance(u, v, 0.2, 0.7)) * (1.0 - dirt)
++    grass = max(0.0, 1.0 - dirt - sand - rock)
++    return tuple(int(round(255 * share)) for share in (grass, dirt, sand, rock))
++
++
++def main(directory):
++    write_png(os.path.join(directory, "soil_weights.png"), WEIGHTS, weight_texel)
++    for name, base, spread, seed in SOILS:
++        write_png(os.path.join(directory, name), SOIL, soil_texel(base, spread, seed))
++
++
++if __name__ == "__main__":
++    main(sys.argv[1] if len(sys.argv) > 1 else "tests/fixtures")
+-- 
+2.43.0
+

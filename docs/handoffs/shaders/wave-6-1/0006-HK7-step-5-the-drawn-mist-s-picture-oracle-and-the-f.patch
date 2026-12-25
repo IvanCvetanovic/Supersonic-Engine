@@ -1,0 +1,747 @@
+From c370c8f5c2d11c21c120d378997933231cb234cd Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Fri, 25 Dec 2026 02:27:49 +0000
+Subject: [PATCH 6/9] HK7, step 5: the drawn mist's picture oracle and the
+ fog_height fixtures
+
+test_gpupass holds a picture of a leaning sheet under a red fog to the CPU twin (renderer/FogHeight.hpp) within 1/255 of a visibility at every pixel: the camera inside the layer, above it, close above with rays across it, and a falloff so thin that every ray takes the series. A falloff of 0 is the distance fog whatever base is named. With the committed blobs the four views fail.
+
+The fog_height and fog_height_inside fixtures are a hollow seen from above the mist and from inside it; their flips set the falloff to 0. Their lavapipe baseline entries were rendered from scratch blobs, not the pinned compiler's, and the pinned blobs must reproduce them. The documented fixture counts move to sixteen. The card's As built and the local testing queue rows W6.HK7.01 to 03 are here.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ AGENTS.md                                     |   4 +-
+ README.md                                     |   2 +-
+ UPGRADING.md                                  |   2 +-
+ docs/planning/2026-11-27-plan/cards/HK7.md    |  45 +++++--
+ .../2026-12-05-local-testing-queue.md         |  15 ++-
+ ...-bits-vulkan-1-4-318-driver-104865800.json |  12 ++
+ tests/fixtures/fixtures.json                  |  12 +-
+ tests/fixtures/fog_height.scene               | 110 ++++++++++++++++
+ tests/fixtures/fog_height_inside.scene        | 110 ++++++++++++++++
+ tests/test_fixturescenes.cpp                  |  34 ++++-
+ tests/test_gpupass.cpp                        | 120 +++++++++++++++++-
+ tools/check.sh                                |   4 +-
+ tools/fixtures.py                             |   2 +-
+ 13 files changed, 440 insertions(+), 32 deletions(-)
+ create mode 100644 tests/fixtures/fog_height.scene
+ create mode 100644 tests/fixtures/fog_height_inside.scene
+
+diff --git a/AGENTS.md b/AGENTS.md
+index f61de89..7e0a8a5 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -660,7 +660,7 @@ tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (
+ tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
+ tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
+ tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
+-tools/check.sh fixtures       # the fourteen fixture scenes and the two reference scenes, twice each, against this GPU's md5s
++tools/check.sh fixtures       # the sixteen fixture scenes and the two reference scenes, twice each, against this GPU's md5s
+ tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
+ tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers), audio_bench's one and skin_bench's, held to the recorded ones, with controls that must fail; no display needed
+ tools/check.sh net            # two and three PROCESSES of tests/net_peer_host over real UDP on 127.0.0.1 (S26, round 3: tools/verify-net-udp.sh): the hash of every tick of MainScene equal (the plain pair also equal to the pinned oracle's trail), plain and behind a wifi LinkSimulator that is shown to have damaged datagrams, and the negative control that must differ at its tick; no display and no GPU; NOT CHECKED (77) with no UDP socket or none that carries a datagram, in any pair, a failure under SUPERSONIC_REQUIRE_NET=1
+@@ -923,7 +923,7 @@ so run it before pushing a change to the renderer.
+ 
+ `AllPasses` and `MainScene` have one casting sun, two casting points, no environment, no spot, no probe, no cut-out
+ and no 2D light, so a picture gate over them says nothing about the shader paths an edit to `shader.frag` or
+-`scene_ubo.glsl` touches. `tests/fixtures/` holds fourteen small scenes that do (`tests/fixtures/fixtures.json` lists
++`scene_ubo.glsl` touches. `tests/fixtures/` holds sixteen small scenes that do (`tests/fixtures/fixtures.json` lists
+ each with what it covers and how to see the feature change the picture), and `tools/fixtures.py` renders them and the
+ two reference scenes with the capture path every script here uses (`--hidden --fixed-step --frames N --window WxH
+ --scene S --screenshot P`), **as a packaged game**: it copies the engine beside a `game.manifest` and runs the copy from
+diff --git a/README.md b/README.md
+index 1ede08f..c11612e 100644
+--- a/README.md
++++ b/README.md
+@@ -832,7 +832,7 @@ verified by a screenshot of geometry it never touched.
+ | `test_collideredit` | The editor's Collider tool (card S22b) without needing a window: the world description of a box, a sphere and a capsule under rotation, non-uniform scale and parenting (`core/ColliderGeometry.hpp`); the handles on it (faces, a 2D view's corners, a radius, a capsule's two ends), dropped when their axis points along the view, when they are behind the camera or when the axis has no length; a face drag moves ONE face by the distance the mouse moved and the opposite face stays within 1e-4, through a perspective and an orthographic camera, a sphere's radius follows the solver's largest-column rule and starts where it was grabbed, a capsule's height is the TOTAL and its other cap stays put, its radius is measured across the view, a drag whose ray is parallel to the axis writes nothing and makes no NaN, a clamp at 0.01 moves the centre by what the size did, a snap rounds the distance, a drag after the collider changed kind writes nothing; the projection (the round trip with `Raycast::ScreenPointToRay`, and a segment clipped at the camera, from either end, where a point behind the eye would mirror) and the rectangle clip; Fit to mesh bounds (a Quad's zero depth, the 2D view leaving the depth alone) and Reset center; the outline's line counts; sixty `ApplyDrag` calls and one `EditHistory` step restoring the size and centre to the bit; THE CLAIM that the outline is the shape the solver collides with (every vertex of the outline of a box, a sphere and a capsule, solid and as a trigger, over random transforms and parents, is on the described surface, and a trigger probe 0.01 outside it touches nothing in a real `PhysicsSystem::Update` and one 0.01 inside touches), and that this tool's outline and the debug view's lie on one surface. The second half drives `editor/ColliderGizmo.cpp` through a headless ImGui context: the colours of what is drawn (Good, Warn, TextDim, a shadowed collider dimmed), nothing off the viewport or mirrored with the camera inside a trigger, a handle lit and owning the pointer on hover and not when a panel has it, a drag through ImGui's events, Ctrl rounding to 0.25, a drag ended by a new selection or Play or a deleted entity, one step on the real undo stack; and `editor/ViewportTool.hpp`'s decisions (the keys, whether a click picks, what a pick may look at) |
+ | `test_speed` | What the simulation did, counted, never timed. `SimCounts` (`src/core/SimCounts.hpp`), a context object the physics step, the transform pass, animation, particles and scripts fill only when somebody put one there: a hand-counted scene gives the counts a hand count gives (colliders by kind, broad-phase pairs, contact points, a joint, a trigger overlap), a step with nothing to solve and a step of zero delta report what they knew and nothing, gauges assign while flows sum and `Reset` clears, nothing is written when nobody asked and 120 steps leave the same bits in every body either way. And the report text of a `--frames` run, which is pure now (`src/core/RunReport.hpp`): the `[Profiler]` and `[Counts]` wording and the rule that leaves out a row that was zero all run, the new `Dropped draws` row, the `[Sim]` block and the `[Gpu]` block, each held against a literal string; the GPU timestamp ticks masked to the counter's valid bits (a wrapped 36-bit counter gives the small difference), and the ring that says which query slot holds which frame, never twice and never an unwritten one. And the four speed scenes (`tests/SpeedScenes.hpp`: 10,000 cubes, 1,000 physics bodies in settling stacks, 300 animated characters, a 2D level of 2,048 lit sprites with 48 lights and 64 shadow strips), each stepped for its own number of frames with no Vulkan and held to the exact `SimCounts` in `tools/speed/counts.json` (and to what each scene is for: a palette that fits, no light or strip dropped, some stacks asleep and most not), the comparator proved able to fail by moving every number of the cpu section, as a run writes it, by one (each failure naming the scene, the field and the file's number exactly), the scene builders held to a draw order the source names (GCC and Clang evaluate an argument list in opposite orders, so a layout that took two random numbers in one expression differed between them), the ten-material variant of the cubes held to its claim, and in an optimised build without a sanitizer an allocation ceiling per system keyed by toolchain (after the counter itself is shown able to see: it must rise across an allocation made on purpose and have seen the physics step's own); it prints its own wall time and skips the heavy scenes, saying so, in a build without `NDEBUG`. `tools/speed.py` and `tools/check.sh speed` run the same scenes in the engine ([AGENTS.md](AGENTS.md))|
+ | `test_simdriver` | The characterisation of the OLD tick loop that HU17 moves out of `SupersonicApp::Run` (created before any `src/` change; the driver's own cases joined it in C3, and the later stages' join them). `LegacyFrame`, a frozen verbatim transcription of the old frame (the input discard, `SyncScene`, the pacer and the twenty steps of the tick, both of its `break`s, the stall guard, `InterpolationSystem::Apply`, the layers' `OnUpdate`, both transform passes, the scene-load apply and the click discard, with `stepRecording` and the recording's final checkpoint), acting on its own copies, which reproduces by itself what the REAL app recorded: MainScene's four pinned checkpoints (H6, unit form), the parented world at one tick a frame and at two to three (K9, K10: the same tick hashes differently at the two cadences, finding H1, pinned and not repaired) and the interpolated worlds (K11a, K11b, K12: the final checkpoint of an interpolated world is a hash of the drawn pose, H3); the `RefreshingFrame` control, a variant that refreshes the world matrices before every tick, which must differ from it on the parented world at both frame cadences and agree on MainScene, or the world is blind and the case fails; its replay half (K15's replay run past its end, K18a's and K18b's rewritten checkpoints with only the first divergence kept, the last checkpoint's, K16a's H7), its scene-load half (K22: a load asked on the first of two owed ticks) and its stall guard (a replay of 120 ticks paused at tick 40: "stalled at tick 40"), each against the real app's values, with its header saying which transcribed lines no world of the suite reaches; `LegacyFrameDelta`, the frame-delta arithmetic of `Run` copied verbatim, which `ComputeFrameDelta` (`core/FrameTiming.hpp`, C2) is held to bit for bit in all three fields over 10,000 generated frames (four clocks that have run for 0 s, about two minutes, an hour and a million seconds, free-running and at the two fixed steps 1/60 and 0.04) and in the corners the stream reaches by chance (the clamp's boundary, a NaN or negative step, a clock that went backwards); the two corpus fixtures (`tests/smoke/driver_parented.scene`: a parent away from the origin, rotated and moved every tick by `OscillatorScript`, a static child collider under it, a ball that starts in contact with the child's tilted top so that the matrix the first tick reads decides whether it is touching, a live model matrix that differs between tick 1 and tick 2 of a 0.04 frame; `driver_hull.scene`: a ball onto a static glTF hull loaded inside a tick) each failing by name unless it holds what it claims and the ball touches what it is for; and SOURCE-TEXT cases (spelling and order, never meaning, edited by every commit that moves a statement) on what `Run` hands its phases (`Run`'s one call of `ComputeFrameDelta` and the one `rawDelta` that the perf sample and the limiter's work seconds both read, the input discard's expression, the pacer's `BeginFrame`, the stall guard's `--frames`, the click discard's expression, the three constants the transcription copies, two of them read from `core/SimulationClock.hpp` since C1 and the third from `core/FrameTiming.hpp` since C2) and on the order of the twenty-six markers of `SimulationDriver::Simulate` (the tick's twenty steps with `input-latch` counted as its two statements, and the frame's five around them) and of the eighteen phase calls of `Run` around its one call of it (twenty-one until C4 lifted three into the driver), two transform passes and one `Apply`. THE DRIVER (C3, `core/SimulationDriver.hpp`: the tick, moved out of `Run`): `SimulationDriver::Simulate` is held to the frozen `LegacyFrame` world by world, each run once through the transcription and once through the driver in the frame `Run` has around it, and compared in everything observable (the trace layer's `T` and `F` lines, a clock probe's columns, the owners' state after every frame, the recording written byte for byte, the replay's verdict): MainScene at one, one and a half and two ticks a frame and at 0.04 and 0.10, the parented world and the interpolated ones (H1, H3, H1 x H3), a hit-stop, a counted and an indefinite hold, a paused game, time scales of 2, 0.5 and 0, a 20 Hz, a 30 Hz and a 9 Hz tick (the 30 Hz scene holds a contact on every tick, so it is also run in edit mode and with a load asked for), a layer that edits the tick length, a clock step of 0 and a 240 Hz tick, a scene that opts in to sorted contact exits and one that switches them off, a frame handed what the clamp threw away, the editor's Step on a paused game (at a frame as long as the tick and at 144 Hz) and its edit mode, a hull collider loaded inside a tick, a scene load asked for by a tick, a replay past its end, rewritten checkpoints, H7, a replay at another cadence and the stall guard; the driver alone reproduces the six pins the real app recorded (K1, K9, K10, K11a, K11b, K12); and one case each for what only a driver can show: the tick's steps in the app's order (physics and the sprite flipbooks before the layer, the tracker as of the previous tick for a layer and as of this one for a script, an event reaching the next tick, a script's destroy applied inside the tick, the queue closed after it), the input latches (an edge reaches one tick, a frame with no tick keeps it for the next, recorded in the tick that read it and handed back to the same one, nothing standing for `OnUpdate` after a replayed tick), a scene replaced before the first tick, the tracker seeing one tick's contacts however many a frame ran, a held tick telling the tracker nothing started and nothing stopped (an Enter, a Stay and an Exit each delivered once whatever holds there are), the scene's choice of exit order reaching the tracker on every tick, a replay that runs out abandoning the tick, a load asked for by a tick ending the frame's ticks, the tick length read once a frame, the tick length deciding the solver's steps (a 240 Hz tick runs one, a 20 Hz tick three, a step that is not above zero falls back to the default), the parent matrix the physics reads (H1), the paused flag of a frame whose block did not run, the stall guard to the frame, the sinks fed on every tick and not by a held one (the flipbooks stand still through a hold too), and nothing read before it is written (the driver and the session built in storage filled with 0xA5 and with 0x00). THE FRAME'S OTHER PHASES (C4): `PreSimulate`, `Interpolate`, `UpdateLayers`, `ResolveWorldTransforms`, `ApplyPendingSceneLoad` and `CloseFrameInput` are the driver's, each lifted out of `Run` at the statement where it stood, and the suite's `appFrame` is `Run`'s wiring around them (one call per phase, with the editor's gates and edit-mode clears) for the worlds that need an editor operand; the equal-run worlds gain four click worlds (a click made after the ticks is kept, dropped while the game is paused, dropped when a menu resumed the game in the frame it paused it, and dropped when a Stop was requested between the tick and the click discard) and the frame state gains the pending clicks; and one case each for what a phase does: the discard (an edge made while nothing was going to consume it is not handed to the first tick, and is when nothing discarded it), a scene replaced last frame announced before the first tick (and `Simulate` alone announcing nothing), a scene load (nothing pending does nothing; a load that worked clears the tracker and the held list, calls the hook once with the result and only then resets the pacer; a failed one keeps both, still calls the hook and still resets the pacer; the load's message logged at its level in the app's category; a new scene; a hook that is read when it is CALLED, so an editor layer made after the driver is still told), the click discard and the tracker's republish (each operand, the state the frame began with, an Enter), the layers' `OnUpdate` handed the frame's delta, two transform passes a frame and a loaded scene's cache by the end of its frame, H3 (the hash taken in a tick is the plain world's, the hash after the frame is of the drawn pose) and H1 x H3 (a child under an interpolated parent reads the drawn pose of the last frame, and its ball ends up elsewhere). RUNFRAME (C4, the headless composite, `SimulationDriver::RunFrame`): 53 of the 62 equal-run worlds are run through it as well, against the same frozen transcription (a replay world against the transcription run with nobody watching, which is what RunFrame says); the 9 that vary an editor operand it fixes (a frame handed clamped time, the editor's Step, a Stop between the tick and the click discard, edit mode, live input staged between frames) go through `appFrame` only; the cases about the frame's order (the announcement before the first tick, two transform passes and a loaded scene's cache, H3, H1 x H3) run through both frames; the virtual view is published after the first transform pass and before the load (tick 1 of frame 1 sees none, the camera of a scene loaded in a frame has its authored aspect until the next frame) and nothing is published for a driver whose view was never set; `PublishVirtualViewport` makes the editor's two writes; RunFrame feeds the devices the rest snapshot, drops what a paused game will not consume and keeps what a running one will, republishes the tracker's pointer only after the load, and feeds a delta that is NaN, infinite or negative as a frame of 0 seconds (logged once; a long finite one is fed whole, for the pacer to cap), each beside a control handed 0, to the bit; and a SOURCE-TEXT case requires the phase calls of `Run` and of `RunFrame` equal, modulo the omissions the contract lists (the ten that are statements of `Run`, the sprite uv apply among them, each checked to be in `Run` and not in `RunFrame`, and `UIInput::Update`, which the editor's `BuildUI` calls, checked absent from `RunFrame` and present in the UI pass), printing both lists when they differ, and reads the brace depth of every phase call (in `Run`, `Simulate`, `Interpolate` and `UpdateLayers` stand inside the editor's two gates and the other five outside them, so edit mode, an editor Pause and a scrub still make the load, the click discard and both transform passes; in `RunFrame` every call stands at the top of its body), with a second case on the operands RunFrame hands each phase. THE SHARED STARTUP (C5: `SimulationDriver::PublishContext`, `LoadStartupWorld` in `core/StartupWorld.hpp` and `ScriptPluginPath` in `core/ScriptPluginPath.hpp`, moved word for word out of the app's constructor): every one of the 62 equal-run worlds now STARTS through `PublishContext` and `LoadStartupWorld`, the app's own text, and is held to the oracle's hand-written start (`Scenario::start`, untouched); and one case each for what only these functions can show: `PublishContext` publishes the tracker and the scene manager and nothing else, the frame's close republishes the tracker alone and never the manager, `LoadStartupWorld` returns what the load and `Play` returned (a game with no scene, MainScene and the parented world at checkpoint 0 of the pin the unmodified app recorded with Stop restoring that world, the control that ids attached after the load give another hash, a scene that is not there with the start carrying on to Play, Play's own answer, both pointers still published after the load), `ScriptPluginPath` (beside the executable, then Release before Debug under the working directory, then the bare name: two checks in every tree, its working-directory legs run only where no plugin is beside the test binary and print NOT CHECKED where one is), and a SOURCE-TEXT case on the constructor (its calls in the app's order, `LoadStartupWorld` a statement whose answer nothing reads, none of the moved statements left in `SupersonicApp.cpp`, and the moved texts in their new files, statement by statement). It needs no device, no window and no Vulkan loader (`readelf` shows none) And the headless host (HU17, C6), in process with no window and no device: the four pinned recordings reproduced by `RunHeadless` (MainScene always, the three that run the sample plugin where one sits beside the test), both corrupted-checkpoint controls (the last checkpoint, and tick 60 with 120 behind it), the top of the loop (a replay with no `--frames` ends at frame 180 and not 181), the interpolated worlds recorded headless holding the checkpoints the windowed app recorded for K11a and K11b and H7 pinned (the same recording run to `--frames 240` diverges at its final checkpoint), a `--frames` prefix, every refusal (exit 2, one `[Headless]` line, no result line), the input away and the window unfocused, the context contract (the two pointers present, every renderer pointer absent), the virtual view, the same world twice in a process, a second host with the same bindings sharing them and one with others refused before it touches `Input` (and `RunHeadless` beside a live host the same), two peers fed by queues taking turns by frame under three schedules with each trail the solo run's and a swap control that must differ (MainScene, and SignalDemo's events and group), a pressed key shown to reach no host's tick, a host refused or failed beside a live one taking nothing of its plugin world, the quit latch and the plugin's scripts as measured limits (the host that loaded the plugin takes them when it goes), what a refused tick has already latched as a measured limit, and `FeedTick` as the one place a tick is fed (source text), exceptions from `OnAttach` and from a tick, `short`, `stalled`, `RunFrames` and `RunUntil` against the quit latch, the script ABI's animation block absent (with the animation system's sync as the control), a hull collider loaded with no job pool and with four workers (one dispatch group: it holds that the load works, and `test_meshgen` holds that a pool changes no tangent byte), the plugin written beside nothing (the two plugin cases need `GameScripts` beside the test binary, which the build copies there: without it they say NOT CHECKED and the suite ends SKIPPED, exit 77, never a pass), the layers detaching while the world is still whole, a layer whose `OnDetach` throws (exit 2, `fatal`, no result line, and no `std::terminate`), a disabled script nobody registered (not refused: the app is silent about it), a step the parser would refuse (refused by the host), a quit latched before the run (it ends it `short`: `RunHeadless` resets nothing), a game manifest starting its own scene (the asset root anchored once and said once), a recording that cannot be written when the run ends (exit 2, no result line), and the default input bindings present after the constructor; and source-text cases for the host's constructor order and absences, its destructor, `PushLayer`, its member order, `RunHeadless`'s loop and handler order, the app's refusal as its constructor's first statement, and the end-of-replay rule's one site. Also that the scene's solver rate (`StepHz`) splits the tick into the solver steps the settings say, in the driver and in the headless host, bit for bit against a registry stepped by the solver alone; since S1 a layer reads this tick's contact events (the tracker stands above the layers), held by one named exception to the frozen oracle that compares the tracker column of the trace one tick earlier, by a load asked for on a tick with a pair touching (the layer that asks reads that tick's events and the new scene's first tick reads none of the old scene's), and by a world whose state hash reads every field of every contact event, run at four frame steps through both frames and pinned (recorded with GCC and Clang); the approach memory's window is a time, so the driver tells the tracker the tick's length. S14 adds the `UI_VALUE_CHANGED` event delivered the tick after the change (and to a replay on the same ticks), the emit statement's place in the driver's source, and the app's six hot-reload watches of a skin, a toggle and a slider's pictures S18: the tween step runs once a tick after the flipbooks and before the layers and stands still in a held tick, the tick's sprite events are this tick's and a held tick has none, and the tween step sits inside the sprites block (held in the driver's text).. S19 step 2: the tick's `clock` step counts the run's tick beside the scene's and the input phase, the stall guard and the host's tick count read the run's (source-text markers, and the 8f table with them), `ApplyPendingSceneLoad` tells the recording session of a load that succeeded, and a two-scene run (MainScene, then a layer's request opens another at run tick 40) is recorded and replayed headless through the real driver: version 3 with its `load` line, checkpoints at 0, 60 and 100, a corrupted one after the load caught at its tick, a world that never loads or loads ten ticks early diverging at the load in words, and a `--frames` prefix that ends before or after the load reproducing, and a prepared level (X4, step 5): the same load recorded with the decode cache off, inline, on two workers with decoders that sleep and with decoders that fail is the same recording byte for byte, a replay in each mode and a replay of the control across the modes reproduce, and a layer that asks `Progress` and `IsPrepared` from inside a tick is never told a number. S26 round 2's review pass: a real host fed by a `QueuedInputProvider` through six stall histories (refused ticks, frames of other lengths, bursts) hashes every tick of `MainScene` exactly as the unstalled run does, while the two limits lockstep has are measured and held as such: H1 (`driver_parented` gives another trail in 6 of 6 histories) and H3 (an interpolated world's hash after the last frame differs) |
+-| `test_fixturescenes` | The fixture catalogue (`tests/fixtures/fixtures.json`) on the CPU, no device: each of the fourteen fixture scenes loads and holds what its `covers` tags claim (a spot that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator naming a real clip, a 2D light that reaches a lit sprite, a DisplayEncoded scene, a crowd of more joint matrices than the palette once held, units the camera's distance puts at three levels of detail, a blended ring with the ground bias on a layer below zero under another blended pane, a lit emissive map that has lit and dark texels, a soil blend whose weight map paints two soils with a seam between them) and LOSES the claim when the feature is taken out of the scene, so a predicate that cannot fail is caught; no fixture has a body, a script or an emitter; AllPasses and MainScene satisfy none of the tags that mark the gap the fixtures close; at least one baseline is committed (a checkout that lost them fails, it does not pass having compared nothing) and the committed baselines name exactly the catalogue's entries at its frames and window. The pictures themselves are `tools/fixtures.py`'s and need a device |
++| `test_fixturescenes` | The fixture catalogue (`tests/fixtures/fixtures.json`) on the CPU, no device: each of the sixteen fixture scenes loads and holds what its `covers` tags claim (a spot that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator naming a real clip, a 2D light that reaches a lit sprite, a DisplayEncoded scene, a crowd of more joint matrices than the palette once held, units the camera's distance puts at three levels of detail, a blended ring with the ground bias on a layer below zero under another blended pane, a lit emissive map that has lit and dark texels, a soil blend whose weight map paints two soils with a seam between them, a layer of mist something stands through seen from above it and from inside it) and LOSES the claim when the feature is taken out of the scene, so a predicate that cannot fail is caught; no fixture has a body, a script or an emitter; AllPasses and MainScene satisfy none of the tags that mark the gap the fixtures close; at least one baseline is committed (a checkout that lost them fails, it does not pass having compared nothing) and the committed baselines name exactly the catalogue's entries at its frames and window. The pictures themselves are `tools/fixtures.py`'s and need a device |
+ | `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a world-shape line in the overlay list showing through an opaque quad in front of it, the same line in the depth-tested list hidden by it, both drawn where nothing is in front, and the depth-tested line behind a BLENDED quad not hidden (a blended draw writes no depth); a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); the renderer's GPU pass timers through the real `DrawFrame` (off until asked and then no query pool, the first two frames reading nothing, every later read finite, not negative, with the total the sum of the five zones and the frame numbers consecutive and two behind; the values are software time and mean nothing about a GPU); the capture labels (a labelled frame draws the same pixels as an unlabelled one, and every region is closed when it should be, counted through the label functions because the validation layers do not call an unclosed region an error); and the validation layers' error count, which says when it is vacuous. And S9: a present preference rebuilds the swapchain once and a request equal to what is in force costs nothing (each preference builds what the pure rule chooses from this surface's modes), both world-shape pipelines still draw on the rebuilt swapchain; a cursor mode written behind the engine's back is found, counted and put back; and the real ImGui backend on the fixture's window writes Normal over a Hidden pointer within one frame unless the engine owns the shape. HK12: a lit material's emissive map (four blocks of texels on a quad no light or ambient reaches) glows with each texel times colour times strength, above 1.0 included, through the surface's UV offset too, and with the switch off, or with the same picture as an additive overlay, the emission is the constant one. HK11: a soil blend's pixels against the CPU twin (`core/SoilBlend.hpp`) applied to the lighting measured from the same surface with a black and a white tint: pure corners and an even mix, a tint, shares that sum to more than one, less than one and nothing, a weight map that is not square, each soil repeated by its scale, and the weight map read at its base level, on the full and the compact scene set. |
+ | `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked, and the capture labels' request (`VK_EXT_debug_utils` asked for only when asked, or wanted by the validation layers, and offered by the loader; its four functions found on an instance that has it and none on one that has not; a scope over no functions opening nothing). Run four ways by `tools/check.sh validation` (the default, an instance made for Vulkan 1.0, the compact scene set, and synchronization validation), the first three asserted to have taken effect, with the check that the settings' own test can tell one that did not; `VulkanBuffer::UploadData` with an offset writing exactly where it was asked and refusing a range past the end (including a size that would wrap) without writing any of it; and, only when `SUPERSONIC_TEST_SYNC_HAZARD=1`, instead of the rest, the control for the synchronization-validation leg: one deliberate write-after-write hazard, which the layer must report with `VK_LAYER_VALIDATE_SYNC=1` and which the same run without it must fail for not reporting. S31: a file edited on disk read again after the watcher's invalidation, on real files: a PNG by its size, an OBJ by its index count (each answering the cached entry until `Invalidate` is called with the key the watcher's callback uses, and the edited file after), and a Radiance file through the real renderer (the sky is the environment: an edit alone leaves the picture red, `VulkanRenderer::InvalidateEnvironment` makes the next frame blue and logs how long the convolution took, and a further edit with no invalidation is not read; on the compact scene set, which draws no sky, the three colour checks are not made and the renderer's answers and the timing line still are); and (X4, step 3) a picture and a model prefetched on workers are installed as the ones read on the main thread are (the same size, the same sections, the same log line, the entry the one the registry took), a decode that failed on the worker is the registry's own failure, a decode of bytes edited since is dropped by the invalidate, and `PrewarmStep` uploads in the fixed order and stops at its budget; and (review pass) a prefetched picture the device refuses (16385 pixels wide) is left to the consumer's own `Acquire` through the app's installer, `TextureRegistry::Prewarm`, so a normal map gets its flat normal, with the one log line, as with the cache off; on lavapipe an upload is a CPU copy, so what is checked is counts and equality, never a hitch; and (S25, step 4) a heightmap terrain through the real `MeshRegistry` and `RenderSystem::SyncResources`: a mesh of its own under the key the system names (not the cube a primitive the registry has never heard of would draw), its bounds, a settled frame costing nothing, a new scale replacing the mesh behind its id, and an entity handed back to what it draws without a terrain when its primitive changes, its `MeshComponent` is removed (the last terrain in the world included) or its collider is |
+ 
+diff --git a/UPGRADING.md b/UPGRADING.md
+index 4108268..69e9bd1 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -100,7 +100,7 @@ To do:      ship the seven blobs built from this source (the engine's own), and
+ Fallout:    a picture golden of a scene with a height falloff moves. AllPasses, MainScene and every fixture the engine had before draw byte for byte as before (scratch blobs on lavapipe, `tools/shader-equivalence.sh --base-ref`), the five jobs whose own source did not change included.
+ Migrator:   none.
+ Switch:     `FogHeightFalloff` 0 (the default).
+-Verified:   `test_materials` (every blob declares the whole block; the stock shader and `SurfaceFog` call the one function), with scratch blobs (not the pinned compiler's). Game suites not run.
++Verified:   `test_gpupass` (the drawn mist against `FogVisibility` within 1/255 from inside the layer, from above it, across it and with every ray in the series; seen failing with the older blobs, and failing with each of four wrong laws put into `fog.glsl`), `test_materials` (every blob declares the whole block; the stock shader and `SurfaceFog` call the one function), the `fog_height` and `fog_height_inside` fixtures, all with scratch blobs (not the pinned compiler's); no validation or synchronization-validation message with the Khronos layer forced on. Game suites not run.
+ 
+ ### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
+ Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
+diff --git a/docs/planning/2026-11-27-plan/cards/HK7.md b/docs/planning/2026-11-27-plan/cards/HK7.md
+index f73a893..c47ab25 100644
+--- a/docs/planning/2026-11-27-plan/cards/HK7.md
++++ b/docs/planning/2026-11-27-plan/cards/HK7.md
+@@ -1,8 +1,8 @@
+-# HK7: height fog (mist that lies in hollows), the C++ and data half
++# HK7: height fog (mist that lies in hollows)
+ 
+ Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [all cards](../README.md); [tracker](../../2026-11-27-plan-tracker.md). The item is in [items-wave-6.md](../items-wave-6.md).
+ 
+-Wave 6, lane w1 | UPGRADING entries: "HK7, step 2" and "HK7, step 3" | Built in the cloud on 24 December 2026 (branch `cloud/w6-frame`), GCC 13.3 and lavapipe. **Steps 1 to 3 only: nothing draws the mist yet.**
++Wave 6 | UPGRADING entries: "HK7, step 2", "HK7, step 3" and "HK7, step 4" | Steps 1 to 3 built in the cloud on 24 December 2026 (branch `cloud/w6-frame`); steps 4 and 5 on 25 December 2026 (branch `cloud/w6-shaders`, shader batch W6-1), GCC 13.3 and lavapipe with scratch blobs. **Step 6 (the eyes and a timing) and the pinned blobs are the owner's.**
+ 
+ ## Built
+ 
+@@ -14,24 +14,31 @@ Wave 6, lane w1 | UPGRADING entries: "HK7, step 2" and "HK7, step 3" | Built in
+ - **The uniform:** `UniformBufferObject::fogHeight` appended at the end (decision D3, A): x base, y falloff, z and w zero; all zero when there is no layer (`FogHeightLanes`: a falloff that is
+   not above 0 and finite, or a base that is not finite). `VulkanRenderer::GetLastSceneUniforms` for the test.
+ 
++- **The GLSL (step 4, shader batch W6-1):** `assets/shaders/fog.glsl`, a header no job lists, holds `fogExpRatio`, `fogMeanDensity`, `fogVisibility` (the twin line for line, `FOG_SERIES_BELOW`
++  held to `kFogSeriesBelow`) and `applyFog(color, worldPos)`; `shader.frag` and the surface interface's `SurfaceFog` both call it and keep no law of their own. `scene_ubo.glsl` declares
++  `vec4 fogHeight` and `vec4 surfaceClock`, so `SURFACE_TIME_*` compiles. The inspector's and `RenderSettings.hpp`'s "not drawn" wording is gone.
++- **The oracle (step 5):** `test_gpupass` draws a sheet leaning away from a level orthographic camera, emitting a known colour into red fog, so every pixel reads the visibility twice; each is
++  held to `FogVisibility` at the point under the pixel within 1/255 (measured worst: 0.00049, the precision of the target), from inside the layer, above it, across it and a view whose rays all
++  take the series. The control is a falloff of 0: the distance fog's twin, and the same picture with or without a base named.
++- **The fixtures:** `fog_height` (a hollow between two banks with posts, seen from above the layer) and `fog_height_inside` (from inside it), each with the flip that is the falloff and a tag of
++  its own in `test_fixturescenes`; their lavapipe baseline entries were rendered from scratch blobs.
++
+ ## Where it differs from the plan
+ 
++- The plan names one fixture with a camera above and one inside; a scene has one primary camera, so the two views are two fixtures.
++- The plan's step 5 names a flat floor. The oracle's surface leans, seen by an orthographic camera, so that one column covers a range of heights and distances and every pixel's point has a closed
++  form; a floor under a level camera would be a line.
+ - D3 (A) says one group. The mist has a `vec4` of its own rather than two lanes of a shared one, because HK9's contract (the gather lane) names its clock `surfaceClock.x` and `.y`. At merge keep
+   both groups; `scene_ubo.glsl` declares them in C++'s order. `test_materials` looks members up by name, so it needs `surfaceClock` in its table once a blob declares it.
+-- The inspector's base field is greyed while the falloff is 0: the scene keeps neither key then, so a base typed first would be lost. The text under it says the mist is not drawn yet.
++- The inspector's base field is greyed while the falloff is 0: the scene keeps neither key then, so a base typed first would be lost.
+ - The fields are after `shadowSplitLambda` in `RenderSettings`, so initialising by position up to the fog colour is unchanged.
+ 
+ ## Not built
+ 
+-- Steps 4 to 6: the GLSL (`shader.frag` and the shared fog include), the lavapipe oracle of the drawn picture, the `fog_height` fixture and the eyes. They need `frag.spv` and `frag_compact.spv`
+-  from shader batch W6-1. Fog on the sky is not in the plan.
+-
+-## For the W6-1 batch
+-
+-- `scene_ubo.glsl`: declare `vec4 fogHeight;` after every member C++ has before it (today right after `environmentParams`). The other five jobs that include the file change bytes.
+-- The fog block: when `ubo.fogHeight.y > 0.0`, multiply `f` by the mean density, transcribed from `FogExpRatio` and `FogMeanDensity`, with heights `ubo.cameraPosition.y` and `fragWorldPos.y`.
+-- With it, delete "NOT DRAWN YET" in `RenderSettings.hpp`, the inspector's sentence, and add the GPU oracle to `test_gpupass` (its HK7 case already holds that a layer covering the whole ray is
+-  the distance fog).
++- Step 6, the owner's: eyes on the mist on a real GPU and the fog block's cost. Fog on the sky is not in the plan.
++- The blobs: shader batch W6-1 is built on the owner's PC with the pinned compiler (`frag.spv`, `frag_compact.spv`, and, because each declares the whole scene block, `vert.spv`, `sky_vert.spv`,
++  `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`). With the blobs committed before the batch, `test_materials` fails (the seven declare 13 of the 15 members), `test_gpupass` fails
++  the drawn mist, and `fixtures.py check` differs on `fog_height` and `fog_height_inside`.
+ 
+ ## Verified
+ 
+@@ -46,10 +53,20 @@ Wave 6, lane w1 | UPGRADING entries: "HK7, step 2" and "HK7, step 3" | Built in
+ - Gates: full ctest 109 of 109 with `SUPERSONIC_REQUIRE_DEVICE=1` (`test_json`, `test_inputmap`, `test_savegame`, `test_hotreload` Skipped by their own lines: root, no comma locale);
+   `tools/check.sh docs`.
+ 
++### Steps 4 and 5 (25 December 2026, scratch blobs on lavapipe)
++
++- Seen failing first: with the committed blobs the drawn mist was 0.51 to 0.90 of a visibility off the twin (the distance law matched it to 0.00049), and `test_materials` named each of the seven
++  blobs that declare 13 members and the missing include.
++- Planted faults in a copy of `fog.glsl`, each caught by `test_gpupass`: the crossing case ignoring the thinning above the base; the density taken at the surface's height and not as the mean;
++  the upper end used above the layer; a wrong term in the series (0.0021 off in the three other views and under the tolerance; the thin-falloff view was added for it and reads 0.015).
++- `tools/shader-equivalence.sh --base-ref a31947d --all --control`: every entry IDENTICAL to the scratch build of the GLSL before this step, and the control DIFFERENT.
++- No validation or synchronization-validation message from `test_gpupass` with the Khronos layer forced on by `VK_LOADER_LAYERS_ENABLE` (shown loaded by `test_device`'s deliberate hazard).
++- The scratch compiler reports no warning for any of the eighteen jobs or for a surface shader that reads the clock and calls `SurfaceFog`.
++
+ ## Local
+ 
+-The rows W6.L09a to c in [the local testing queue](../../2026-12-05-local-testing-queue.md):
++The rows W6.L09a to c and W6.HK7.01 to 03 in [the local testing queue](../../2026-12-05-local-testing-queue.md):
+ 
+ - MSVC build with `-DSUPERSONIC_WERROR=ON` and the suites: no warning, 0 failures.
+-- The editor: the two fields under Fog; the base greyed at falloff 0; both kept across save and load; the picture does not change.
++- The editor: the two fields under Fog; the base greyed at falloff 0; both kept across save and load.
+ - After W6-1: eyes on mist in hollows (the layer-clamped form against what was expected), and the fog's cost with `--gpu-timers` on the integrated chip and both laptops.
+diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
+index fd3e879..dde44d3 100644
+--- a/docs/planning/2026-12-05-local-testing-queue.md
++++ b/docs/planning/2026-12-05-local-testing-queue.md
+@@ -68,7 +68,7 @@ Section 8 also holds the Wave 4 rows, W4.01 to W4.223: 223 rows in eight phases,
+ 
+ Section 8 also holds the Wave 5 rows, W5.01 to W5.153: 153 rows in six phases, W5-A to W5-F, counted apart from the 674 of Section 3, from the 299 of Wave 1, from the 161 of Wave 2, from the 158 of Wave 3 and from the 223 of Wave 4. 143 are to tick and 10 are information-only `[n/a]` rows (W5.29, which says ThreadSanitizer is not repeated because no lane added a thread, W5.33, which points at the Wave 6 batch, and W5.55, W5.104, W5.105, W5.142, W5.145, W5.146, W5.147 and W5.148: what the three lanes did not build or nobody has run, kept so that it is not lost). The three Wave 5 handoffs, S24, S25 and S26, are listed above for their codes; their counts (22, 52 and 42) are the rows of each item's own phase, W5-C to W5-E, and they add up with the 33 shared rows of Phases W5-A and W5-B and the 4 records of Phase W5-F to the 153 (22 + 52 + 42 + 33 + 4), so no row is counted under two codes; the shared rows carry what the three handoffs have in common (their V1 or L1 build and suites, the pins, the device suites and the games) and name each handoff in their Source. None of the three has a rows-for-the-queue table, so their counts are the rows of this document built from their checklists (S24 V1 to V6, S25 V1 to V9 and S26 L1 to L14, the last across its three rounds). The table that closes the Wave 5 section (the rows of earlier waves that read differently at the Wave 5 tip) is not counted in the 153; the code under test is the merged tip 407bccd on branch wave5/int. The round A rows, RA.01 to RA.11 (24 December 2026), follow Wave 5 at the end of the section, and after them come the 33 round B rows, LT.01 to LT.13, B2.01 to B2.11 and B3.01 to B3.09.
+ 
+-Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 82 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 5, HK7 3, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
++Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 85 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 5, HK7 6, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
+ 
+ ## 2. How to use this
+ 
+@@ -3451,15 +3451,18 @@ Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 only: 3 and 4 lamps
+ | [ ] | one laptop | person | W6.L10d Eyes: the same scene in a window with `--shadow-casters 1`, walking between the lamps | The one shadow jumps from lamp to lamp when the nearest changes. Say whether that popping needs hysteresis |
+ | [ ] | one laptop | person | W6.L10e A game asking `ShadowQualityControl::RequestCasterBudget` mid-play, raising from 0 to 2 and lowering back (HUSK when it adopts) | One hitch of a frame or a few on the raise, a `Shadow maps replaced:` line, shadows right from the next frame; nothing on the lowering |
+ 
+-#### HK7, height fog, the C++ and data half (lane w1, branch `cloud/w6-frame`)
++#### HK7, height fog (lane w1, branch `cloud/w6-frame`; steps 4 and 5 on `cloud/w6-shaders`, shader batch W6-1)
+ 
+-Card: [HK7.md](2026-11-27-plan/cards/HK7.md). Steps 1 to 3: nothing draws the mist until shader batch W6-1.
++Card: [HK7.md](2026-11-27-plan/cards/HK7.md). The mist is drawn once the blobs of shader batch W6-1 are built; the cloud drew and checked it with scratch blobs.
+ 
+ | Done | Where | Who | Row | Expect |
+ |---|---|---|---|---|
+ | [ ] | PC and a laptop | agent | W6.L09a HK7: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_cascades`, `test_materials`, `test_serialize`, `test_undo`, `test_gpupass` | No warning, 0 failures |
+-| [ ] | one laptop | person | W6.L09b The editor: Rendering > Fog with `Height Falloff` and `Base Height`; set falloff 0.2 and base 3, save, reload | The base is greyed at falloff 0; both values come back; the picture does not change (no shader reads them yet) |
++| [ ] | one laptop | person | W6.L09b The editor: Rendering > Fog with `Height Falloff` and `Base Height`; set falloff 0.2 and base 3, save, reload | The base is greyed at falloff 0; both values come back; with batch W6-1's blobs the picture follows them, with older blobs it does not change |
+ | [ ] | the integrated chip and both laptops | person and agent | W6.L09c After batch W6-1: a scene with hollows and `FogDensity` 0.03, falloff 0 and 0.3, eyes on the mist; `--gpu-timers` of each | Mist that fills the hollows and thins upward; the cost recorded, never gated; NOT CHECKED until the blobs exist |
++| [ ] | PC | agent | W6.HK7.01 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv`, `frag_compact.spv`, `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv` from this branch's GLSL (the last five because each declares the whole scene block), then `tools/shaders.sh lock` and `status --strict`, `test_materials`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; 0 failures (with the older blobs `test_materials` fails for the seven, 13 members of 15, and `test_gpupass` reads the mist 0.5 to 0.9 off); 0 differing pixels on every entry but `emissive_map`, `ground_soils`, `fog_height` and `fog_height_inside`; the control DIFFERENT |
++| [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK7.02 After the blobs: `tools/fixtures.py check` of `fog_height` and `fog_height_inside` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` them for each real GPU and look at both | On lavapipe the md5s e6333f59a89b2a3b9c031c5635ab0350 and 54e0e111e68d194fa80017e8cb307c3d (another one is a finding, read before it is recorded again); a hollow with mist on its floor and the posts' feet under clear banks, and thick mist from inside with the posts clearing upward |
++| [ ] | each real GPU | agent | W6.HK7.03 After the blobs: `test_gpupass` there (the four `height fog` lines it prints) | Each worst difference under 0.0039 of a visibility (0.0005 on lavapipe); a GPU over it noted with the number |
+ 
+ #### HK6, the scene's depth as a texture, the C++ half (lane w1, branch `cloud/w6-frame`)
+ 
+@@ -3498,11 +3501,11 @@ Card: [HK6.md](2026-11-27-plan/cards/HK6.md). Stage B steps 6 to 8: nothing read
+ | [ ] | PC | person | W6.HK14.03 Eyes on `tests/smoke/particles_fire_smoke.scene` and on `assets/prefabs/TexturedSpark.prefab` played in the editor; fly round both | A glow and soft grey puffs, no square edges, no cubes; the quads face the camera from every side |
+ | [ ] | each real GPU | agent | W6.HK14.04 A particle emitter whose picture has `"Filter": "nearest"` in its `.meta`, seen large | Texels crisp with no neighbour bled in (a Nearest texture has had no anisotropy since the fix after round B, which `test_gpupass` holds on lavapipe); note any GPU that still blends |
+ | [ ] | each laptop | agent | W6.HK12.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release` | Zero warnings, 0 failures |
+-| [ ] | PC | agent | W6.HK12.02 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv` and `frag_compact.spv` from this branch's GLSL (steps 2 and 3 are in), then `tools/shaders.sh lock` and `status --strict`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; `test_gpupass` passes (its emissive case: every pixel within 1/255 of a texel; with the old blobs four of its checks fail); 0 differing pixels on every entry but `emissive_map`; the control DIFFERENT |
++| [ ] | PC | agent | W6.HK12.02 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv` and `frag_compact.spv` from this branch's GLSL (steps 2 and 3 are in), then `tools/shaders.sh lock` and `status --strict`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; `test_gpupass` passes (its emissive case: every pixel within 1/255 of a texel; with the old blobs four of its checks fail); 0 differing pixels on every entry but `emissive_map` and those of the batch's other items (`ground_soils`, `fog_height`, `fog_height_inside`); the control DIFFERENT |
+ | [ ] | both laptops | agent and person | W6.HK12.03 (W6.L15) After the blobs: a lamp mesh with an emissive map, the glow and the bloom it feeds; `--gpu-timers` with the map and without | The glow sits where the texture is bright and blooms; times recorded, never gated |
+ | [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK12.04 After the blobs: `tools/fixtures.py check` of `emissive_map` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` it for each real GPU, and look at the picture | On lavapipe the md5 b98c6b2e16223f5e991e62971a35c702 (another one is a finding, read before it is recorded again); lit windows in five colours on two dark cubes, a soft bloom, no other glow |
+ | [ ] | each laptop | agent | W6.HK11.01 MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `ctest -C Release` | Zero warnings, 0 failures |
+-| [ ] | PC | agent | W6.HK11.02 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv` and `frag_compact.spv` from this branch's GLSL (step 3 is in), then `tools/shaders.sh lock` and `status --strict`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; `test_gpupass` passes (its nine soil cases within 1/255, on the full and the compact set; with blobs built before step 3 all nine fail); 0 differing pixels on every entry but `emissive_map` and `ground_soils`; the control DIFFERENT |
++| [ ] | PC | agent | W6.HK11.02 (W6.L22) Batch W6-1: the pinned compiler builds `frag.spv` and `frag_compact.spv` from this branch's GLSL (step 3 is in), then `tools/shaders.sh lock` and `status --strict`, `test_gpupass`, `tools/fixtures.py diff` against the build before and `tools/shader-equivalence.sh --control` | Status clean; `test_gpupass` passes (its nine soil cases within 1/255, on the full and the compact set; with blobs built before step 3 all nine fail); 0 differing pixels on every entry but `emissive_map`, `ground_soils` and HK7's `fog_height` and `fog_height_inside`; the control DIFFERENT |
+ | [ ] | both laptops and the integrated chip | agent | W6.HK11.03 (W6.L14) After the blobs: a ground filling the screen at 1920x1080 with the soil block and without it, `--gpu-timers` | Scene GPU time with and without recorded (two more fetches and a branch are expected), never gated |
+ | [ ] | PC (lavapipe), then each real GPU | agent and person | W6.HK11.05 After the blobs: `tools/fixtures.py check` of `ground_soils` against the lavapipe baseline (recorded from scratch blobs, not the pinned ones), `record` it for each real GPU, look at the picture, and run `test_gpupass` there (the worst soil difference printed) | On lavapipe the md5 b8ec72d8753693a1a89f7e3f9b02f358 (another one is a finding, read before it is recorded again); grass with a dirt path, sand on the right, rock on the left, soft seams, a shadow from the block; every soil case under 0.0039 of an albedo, a GPU over it noted with the number |
+ | [ ] | PC | person | W6.HK11.04 After the blobs: a ground with four soils and a painted weight map, near and zoomed far out | No hard seam where soils meet, no band along the map's edges (the far-mip edge, see cards/HK11.md), tiling that does not read as a grid at the chosen scale |
+diff --git a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
+index 202bae0..9886f35 100644
+--- a/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
++++ b/tests/fixtures/baseline/llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800.json
+@@ -108,6 +108,18 @@
+       "frames": 12,
+       "window": "640x360",
+       "size": [640, 360]
++    },
++    "fog_height": {
++      "md5": "e6333f59a89b2a3b9c031c5635ab0350",
++      "frames": 12,
++      "window": "640x360",
++      "size": [640, 360]
++    },
++    "fog_height_inside": {
++      "md5": "54e0e111e68d194fa80017e8cb307c3d",
++      "frames": 12,
++      "window": "640x360",
++      "size": [640, 360]
+     }
+   }
+ }
+diff --git a/tests/fixtures/fixtures.json b/tests/fixtures/fixtures.json
+index 2808150..a05de69 100644
+--- a/tests/fixtures/fixtures.json
++++ b/tests/fixtures/fixtures.json
+@@ -1,7 +1,7 @@
+ {
+   "format": 1,
+   "rules": [
+-    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the fourteen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
++    "Each entry is rendered by tools/fixtures.py as a packaged game (it copies the engine beside a game.manifest) with --hidden --fixed-step --frames N --window WxH --scene S, so the picture is the scene's own at exactly the window's size: 640x360 for the sixteen fixtures, 1280x720 for the two references (the size of the 11 November comparison, whose pictures were the editor's viewport panel and are not comparable with these).",
+     "A fixture lives under tests/fixtures/, never assets/, which a packaged game copies. It has no RigidBody, Script or ParticleEmitter, so a solver or particle-RNG change cannot move it: only AllPasses and MainScene carry those.",
+     "The pictures are captured as a game because the editor's viewport capture, which this catalogue first used, is not a picture of the scene: it drew one lit drawable cream whatever its material, the others translucent with the editor's grid showing through, and its size followed the editor's layout and imgui.ini. A fixture used to carry a Decoy cube as the third-from-last drawable to take the cream; as a game that artefact does not appear and the decoys are gone. Cream or translucent objects in a fixture's picture now mean the engine moved, not the capture path (docs/planning/2026-11-28-f13-local-handoff.md).",
+     "flips: each entry is a set of edits that takes the covered feature out of the scene (or turns it round), and the picture it renders must differ from the fixture's own. `tools/fixtures.py selftest` renders every flip. An edit names an entity by Tag (no `entity` means the scene header) and a dotted path; a `manifest` edit changes keys of the game.manifest the engine is run with instead.",
+@@ -73,6 +73,14 @@
+      "covers": ["soil-blend"],
+      "shows": "One ground plane under a casting sun that blends four soils by a painted weight map (tests/fixtures/soil_weights.png and soil_grass, soil_dirt, soil_sand and soil_rock, written by tools/make_soil_maps.py): grass with a winding dirt path through it, a patch of sand on the right and a patch of rock on the left, soft at the edges, each soil repeated six times across the ground; a grey block casts a shadow on it. With the block off the ground is plain grey-white. Needs the scene shader of HK11 step 3 (shader batch W6-1).",
+      "flips": [[{"entity": "Ground", "set": "Material.SoilBlend.Enabled", "to": false}],
+-               [{"entity": "Ground", "set": "Material.SoilBlend.Scale", "to": 1}]]}
++               [{"entity": "Ground", "set": "Material.SoilBlend.Scale", "to": 1}]]},
++    {"name": "fog_height", "scene": "tests/fixtures/fog_height.scene", "frames": 12, "window": "640x360", "flags": [],
++     "covers": ["mist-from-above"],
++     "shows": "A hollow between two banks with coloured posts standing in it, seen from above a layer of mist (FogBaseHeight -0.6, FogHeightFalloff 2): the floor of the hollow and the feet of the posts are hazed, the banks' tops and the posts' heads are clear. With the falloff switched off it is the distance fog, which veils the whole view.",
++     "flips": [[{"set": "Rendering.FogHeightFalloff", "to": 0}]]},
++    {"name": "fog_height_inside", "scene": "tests/fixtures/fog_height_inside.scene", "frames": 12, "window": "640x360", "flags": [],
++     "covers": ["mist-from-inside"],
++     "shows": "The same hollow from a camera inside the layer, looking level: the far end is lost in the mist and the posts clear upward. With the falloff switched off it is the distance fog.",
++     "flips": [[{"set": "Rendering.FogHeightFalloff", "to": 0}]]}
+   ]
+ }
+diff --git a/tests/fixtures/fog_height.scene b/tests/fixtures/fog_height.scene
+new file mode 100644
+index 0000000..b5160a5
+--- /dev/null
++++ b/tests/fixtures/fog_height.scene
+@@ -0,0 +1,110 @@
++{
++  "Version": 3,
++  "Scene": "fog_height",
++  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
++  "Environment": {"Hdri": "", "Intensity": 1},
++  "Rendering": {
++    "BloomThreshold": 1,
++    "BloomSoftKnee": 0.5,
++    "BloomIntensity": 0.0,
++    "Exposure": 1,
++    "FogDensity": 0.2,
++    "FogColor": [0.66, 0.72, 0.8],
++    "FogBaseHeight": -0.6,
++    "FogHeightFalloff": 2
++  },
++  "Entities": [
++    {
++      "Tag": "Main Camera",
++      "Transform": {"Position": [0, 1.8, 8.5], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
++      "Camera": {"FOV": 50, "NearPlane": 0.1, "FarPlane": 100, "Position": [0, 1.8, 8.5], "Yaw": -90, "Pitch": -14, "IsPrimary": true, "FlyControls": false},
++      "HasRenderable": false
++    },
++    {
++      "Tag": "Sun",
++      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
++      "Light": {"Type": 0, "Direction": [0.45, 0.8, 0.4], "Color": [1, 0.97, 0.9], "Ambient": [0.12, 0.13, 0.16], "AmbientGround": [0.08, 0.07, 0.06], "Intensity": 2.0, "Range": 25, "InnerAngle": 0.35, "OuterAngle": 0.52, "CastsShadow": true},
++      "HasRenderable": false
++    },
++    {
++      "Tag": "Floor",
++      "Transform": {"Position": [0, -1.5, -8], "Rotation": [0, 0, 0], "Scale": [40, 1, 40]},
++      "Mesh": {"Primitive": "Plane", "Path": ""},
++      "Material": {"Albedo": [0.36, 0.42, 0.26, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": false},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Left Bank",
++      "Transform": {"Position": [-9, -0.75, -8], "Rotation": [0, 0, 0], "Scale": [10, 1.5, 28]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.42, 0.34, 0.24, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Right Bank",
++      "Transform": {"Position": [9, -0.75, -8], "Rotation": [0, 0, 0], "Scale": [10, 1.5, 28]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.42, 0.34, 0.24, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Far Bank",
++      "Transform": {"Position": [0, -0.75, -20], "Rotation": [0, 0, 0], "Scale": [8, 1.5, 4]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.42, 0.34, 0.24, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Near",
++      "Transform": {"Position": [-2.2, 0, 1], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.8, 0.12, 0.08, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Middle",
++      "Transform": {"Position": [1.8, 0, -3], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.85, 0.65, 0.05, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Far",
++      "Transform": {"Position": [-1.4, 0, -8], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.1, 0.45, 0.7, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Farthest",
++      "Transform": {"Position": [2.4, 0, -13], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.8, 0.12, 0.08, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Left Block",
++      "Transform": {"Position": [-5.5, 0.6, -5], "Rotation": [0, 0, 0], "Scale": [1.2, 1.2, 1.2]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.75, 0.75, 0.78, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Right Block",
++      "Transform": {"Position": [5.5, 0.6, -11], "Rotation": [0, 0, 0], "Scale": [1.2, 1.2, 1.2]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.75, 0.75, 0.78, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    }
++  ]
++}
+diff --git a/tests/fixtures/fog_height_inside.scene b/tests/fixtures/fog_height_inside.scene
+new file mode 100644
+index 0000000..5057711
+--- /dev/null
++++ b/tests/fixtures/fog_height_inside.scene
+@@ -0,0 +1,110 @@
++{
++  "Version": 3,
++  "Scene": "fog_height_inside",
++  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
++  "Environment": {"Hdri": "", "Intensity": 1},
++  "Rendering": {
++    "BloomThreshold": 1,
++    "BloomSoftKnee": 0.5,
++    "BloomIntensity": 0.0,
++    "Exposure": 1,
++    "FogDensity": 0.2,
++    "FogColor": [0.66, 0.72, 0.8],
++    "FogBaseHeight": -0.6,
++    "FogHeightFalloff": 2
++  },
++  "Entities": [
++    {
++      "Tag": "Main Camera",
++      "Transform": {"Position": [0, -0.9, 8.5], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
++      "Camera": {"FOV": 50, "NearPlane": 0.1, "FarPlane": 100, "Position": [0, -0.9, 8.5], "Yaw": -90, "Pitch": 3, "IsPrimary": true, "FlyControls": false},
++      "HasRenderable": false
++    },
++    {
++      "Tag": "Sun",
++      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
++      "Light": {"Type": 0, "Direction": [0.45, 0.8, 0.4], "Color": [1, 0.97, 0.9], "Ambient": [0.12, 0.13, 0.16], "AmbientGround": [0.08, 0.07, 0.06], "Intensity": 2.0, "Range": 25, "InnerAngle": 0.35, "OuterAngle": 0.52, "CastsShadow": true},
++      "HasRenderable": false
++    },
++    {
++      "Tag": "Floor",
++      "Transform": {"Position": [0, -1.5, -8], "Rotation": [0, 0, 0], "Scale": [40, 1, 40]},
++      "Mesh": {"Primitive": "Plane", "Path": ""},
++      "Material": {"Albedo": [0.36, 0.42, 0.26, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": false},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Left Bank",
++      "Transform": {"Position": [-9, -0.75, -8], "Rotation": [0, 0, 0], "Scale": [10, 1.5, 28]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.42, 0.34, 0.24, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Right Bank",
++      "Transform": {"Position": [9, -0.75, -8], "Rotation": [0, 0, 0], "Scale": [10, 1.5, 28]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.42, 0.34, 0.24, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Far Bank",
++      "Transform": {"Position": [0, -0.75, -20], "Rotation": [0, 0, 0], "Scale": [8, 1.5, 4]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.42, 0.34, 0.24, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Near",
++      "Transform": {"Position": [-2.2, 0, 1], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.8, 0.12, 0.08, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Middle",
++      "Transform": {"Position": [1.8, 0, -3], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.85, 0.65, 0.05, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Far",
++      "Transform": {"Position": [-1.4, 0, -8], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.1, 0.45, 0.7, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Post Farthest",
++      "Transform": {"Position": [2.4, 0, -13], "Rotation": [0, 0, 0], "Scale": [0.5, 3, 0.5]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.8, 0.12, 0.08, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Left Block",
++      "Transform": {"Position": [-5.5, 0.6, -5], "Rotation": [0, 0, 0], "Scale": [1.2, 1.2, 1.2]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.75, 0.75, 0.78, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    },
++    {
++      "Tag": "Right Block",
++      "Transform": {"Position": [5.5, 0.6, -11], "Rotation": [0, 0, 0], "Scale": [1.2, 1.2, 1.2]},
++      "Mesh": {"Primitive": "Cube", "Path": ""},
++      "Material": {"Albedo": [0.75, 0.75, 0.78, 1], "AlbedoTexture": "", "NormalTexture": "", "OrmTexture": "", "OcclusionStrength": 1, "Roughness": 0.8, "Metallic": 0.0, "AO": 1, "Emissive": [0, 0, 0], "EmissiveStrength": 0, "Transparent": false, "AlphaCutoff": 0},
++      "Renderable": {"Visible": true, "CastsShadow": true},
++      "HasRenderable": true
++    }
++  ]
++}
+diff --git a/tests/test_fixturescenes.cpp b/tests/test_fixturescenes.cpp
+index 5a57da8..12d7186 100644
+--- a/tests/test_fixturescenes.cpp
++++ b/tests/test_fixturescenes.cpp
+@@ -3,7 +3,7 @@
+ //
+ // WHY THIS EXISTS. AllPasses and MainScene have one casting sun, two casting point lights, no environment, no
+ // spot, no probe, no cut-out and no 2D light, so a picture gate over them says nothing about the shader paths
+-// the next edits touch. tests/fixtures/ holds fourteen small scenes that do, and tools/fixtures.py renders them and
++// the next edits touch. tests/fixtures/ holds sixteen small scenes that do, and tools/fixtures.py renders them and
+ // compares md5s. A picture is only worth gating if it is a picture OF something: a fixture whose spot light was
+ // edited to not cast, or whose environment file went missing (the loader then falls back to the analytic
+ // hemisphere without a word), records a different md5 and still passes every later run. So the claim each
+@@ -521,6 +521,34 @@ void noSoilBlend(entt::registry& registry) {
+     registry.view<MaterialComponent>().each([](MaterialComponent& material) { material.soilBlend.enabled = false; });
+ }
+ 
++// HK7: a layer of mist (a fog density and a falloff above zero) with something drawn that the base height cuts through, so that the picture holds both sides
++// of it, seen from a primary camera above the base or inside the layer.
++Verdict mist(entt::registry& registry, bool cameraInside) {
++    const RenderSettings* settings = registry.ctx().find<RenderSettings>();
++    if (settings == nullptr || !(settings->fogDensity > 0.0f)) return no("the scene has no fog");
++    if (!(settings->fogHeightFalloff > 0.0f)) return no("the fog has no height falloff");
++    const float base = settings->fogBaseHeight;
++    const bool cut = anyOf<TransformComponent>(registry, [&](const TransformComponent& at) {
++        const float half = std::fabs(at.scale.y) * 0.5f;
++        return half > 0.0f && at.position.y - half < base && at.position.y + half > base;
++    });
++    if (!cut) return no("nothing stands through the base height, so no surface is on both sides of it");
++    Verdict result = no("no primary camera");
++    registry.view<CameraComponent>().each([&](const CameraComponent& camera) {
++        if (!camera.isPrimary) return;
++        const bool inside = camera.position.y <= base;
++        result = inside == cameraInside ? yes() : no(std::string("the primary camera is ") + (inside ? "inside" : "above") + " the layer");
++    });
++    return result;
++}
++
++Verdict mistFromAbove(entt::registry& registry) { return mist(registry, false); }
++Verdict mistFromInside(entt::registry& registry) { return mist(registry, true); }
++
++void noHeightFalloff(entt::registry& registry) {
++    if (RenderSettings* settings = registry.ctx().find<RenderSettings>()) settings->fogHeightFalloff = 0.0f;
++}
++
+ const std::vector<TagDefinition>& tags() {
+     static const std::vector<TagDefinition> table = {
+         {"spot-shadow", spotShadow, unspot, true},
+@@ -540,6 +568,8 @@ const std::vector<TagDefinition>& tags() {
+         {"decal-ground", groundDecal, noGroundBias, true},
+         {"emissive-map", emissiveMap, noEmissiveMap, true},
+         {"soil-blend", soilBlend, noSoilBlend, true},
++        {"mist-from-above", mistFromAbove, noHeightFalloff, true},
++        {"mist-from-inside", mistFromInside, noHeightFalloff, true},
+     };
+     return table;
+ }
+@@ -578,7 +608,7 @@ void testTheCatalogueIsWellFormed(const std::vector<Entry>& entries) {
+         }
+     }
+     CHECK_EQ(references, size_t{2});
+-    CHECK_MSG(fixtures == 14, "fourteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend)");
++    CHECK_MSG(fixtures == 16, "sixteen fixtures (the card's nine; its tenth, 2D shadows, is not authorable in a scene file; HK1's crowd; HK3's levels; HK10's decal; HK12's emissive map; HK11's soil blend; HK7's two views of the mist)");
+ }
+ 
+ void testEveryEntryLoadsAndIsWhatItSays(const std::vector<Entry>& entries) {
+diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
+index c5010cd..8d9c566 100644
+--- a/tests/test_gpupass.cpp
++++ b/tests/test_gpupass.cpp
+@@ -58,6 +58,7 @@
+ #include "core/LightSelection.hpp"
+ #include "core/SurfaceClock.hpp"
+ #include "renderer/DebugLabels.hpp"
++#include "renderer/FogHeight.hpp"
+ #include "renderer/MeshRegistry.hpp"
+ #include "renderer/ScreenCapture.hpp"
+ #include "renderer/SurfaceShaders.hpp"
+@@ -2854,6 +2855,122 @@ void testAnEmissiveMapGlowsWhereItsTextureSays(DeviceFixture& f, FrameHarness& h
+     fs::remove(map, ec);
+ }
+ 
++// --- height fog (HK7) ------------------------------------------------------------------------------------------------------------------
++
++// The drawn mist against its CPU twin (renderer/FogHeight.hpp, which test_cascades holds to a numeric integration). A lit surface that nothing lights and that
++// emits (0, 2, 0) draws exactly that, so a red fog leaves a pixel at (1 - v, 2 v, 0) where v is what comes through: two readings of v a pixel, held to the
++// twin's at the point of the surface under that pixel's centre. The surface is a sheet that leans away from a level orthographic camera, so that a row of the
++// picture is one height and one depth and the rows run from the camera's distance outwards; the camera and the base are placed so that the rays of one view or
++// another are wholly in the layer, wholly above it, across it, and level enough for the series. The controls: a falloff of 0 is the distance fog, the same picture
++// whether or not a base was named, and a mist picture is far from the distance fog's. Needs the scene shader of HK7 step 4 (shader batch W6-1).
++void testTheDrawnMistIsTheTwins(DeviceFixture& f, FrameHarness& h) {
++    if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
++
++    const glm::vec3 fogColour(1.0f, 0.0f, 0.0f);
++    const glm::vec3 emitted(0.0f, 2.0f, 0.0f);
++    const float lean = glm::radians(55.0f);   // the sheet's top leans away from the camera by this
++
++    struct View {
++        const char* name;
++        float eyeY;   // the camera's height, and the middle of the picture
++        float density;
++        float base;
++        float falloff;
++    };
++    const View views[] = {
++        {"the camera inside the layer", 0.0f, 0.12f, 0.3f, 1.5f},
++        {"the camera above the layer", 1.6f, 0.12f, 0.0f, 0.75f},
++        {"across the layer from close above", 0.0f, 0.14f, -0.9f, 2.0f},
++        // Every ray so nearly level for this falloff that the whole picture takes the series, far from x = 0 where any series agrees.
++        {"a thin falloff, every ray in the series", 0.0f, 0.12f, -10.0f, 0.02f},
++    };
++
++    const auto render = [&](const View& view, float base, float falloff) {
++        h.ResetScene();
++        entt::registry& registry = h.Registry();
++        unlitByAnything(registry);
++        RenderSettings settings = registry.ctx().get<RenderSettings>();
++        settings.fogDensity = view.density;
++        for (int c = 0; c < 3; ++c) settings.fogColor[c] = fogColour[c];
++        settings.fogBaseHeight = base;
++        settings.fogHeightFalloff = falloff;
++        registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
++        MaterialComponent material;
++        material.emissiveColor = emitted / 2.0f;
++        material.emissiveStrength = 2.0f;
++        const entt::entity sheet = addQuad(registry, glm::vec2(0.0f, view.eyeY), glm::vec2(kOrthoHeight + 1.0f, (kOrthoHeight + 1.0f) / std::cos(lean)), material);
++        registry.get<TransformComponent>(sheet).rotation.x = -lean;
++        CameraComponent camera = sceneCamera();
++        camera.position.y = view.eyeY;
++        h.Render(camera);
++        return h.SceneHdr();
++    };
++    // The point of the sheet under a pixel's centre, and the camera it is seen from.
++    const auto pointAt = [&](const View& view, uint32_t x, uint32_t y) {
++        const glm::vec2 flat = worldAt(x, y);
++        const float up = flat.y;   // from the camera's height
++        return glm::vec3(flat.x, view.eyeY + up, -up * std::tan(lean));
++    };
++    const auto eyeOf = [](const View& view) { return glm::vec3(0.0f, view.eyeY, 10.0f); };
++
++    // What the picture reads for v at a pixel, both ways, against `expected`: the largest difference over every pixel.
++    const auto worstOf = [&](const View& view, const ImageF& image, float base, float falloff, uint32_t& atX, uint32_t& atY) {
++        float worst = 0.0f;
++        for (uint32_t y = 0; y < kSize; ++y) {
++            for (uint32_t x = 0; x < kSize; ++x) {
++                const float v = FogVisibility(eyeOf(view), pointAt(view, x, y), view.density, base, falloff);
++                const float off = std::max({std::fabs(image.At(x, y, 0) - (1.0f - v)), std::fabs(image.At(x, y, 1) / emitted.g - v), std::fabs(image.At(x, y, 2))});
++                if (!(off <= worst)) {
++                    worst = off;
++                    atX = x;
++                    atY = y;
++                }
++            }
++        }
++        return worst;
++    };
++    const auto describeAt = [](const ImageF& image, uint32_t x, uint32_t y) {
++        return "(" + std::to_string(image.At(x, y, 0)) + ", " + std::to_string(image.At(x, y, 1)) + ", " + std::to_string(image.At(x, y, 2)) + ") at (" +
++               std::to_string(x) + ", " + std::to_string(y) + ")";
++    };
++
++    const float tolerance = 1.0f / 255.0f;
++    size_t wholly = 0, above = 0, across = 0, series = 0;
++    for (const View& view : views) {
++        // Which of the closed form's cases this view's pixels take, worked from the geometry and not from the picture.
++        for (uint32_t y = 0; y < kSize; ++y) {
++            const float h1 = view.eyeY, h2 = pointAt(view, 0, y).y;
++            const float low = std::min(h1, h2), high = std::max(h1, h2);
++            if (high <= view.base) ++wholly;
++            else if (low >= view.base) ++above;
++            else ++across;
++            const float rise = low >= view.base ? high - low : high - view.base;
++            if (high > view.base && view.falloff * rise < kFogSeriesBelow) ++series;
++        }
++
++        const ImageF mist = render(view, view.base, view.falloff);
++        uint32_t mistX = 0, mistY = 0;
++        const float worst = worstOf(view, mist, view.base, view.falloff, mistX, mistY);
++        const ImageF distance = render(view, view.base, 0.0f);
++        uint32_t distanceX = 0, distanceY = 0;
++        const float distanceWorst = worstOf(view, distance, view.base, 0.0f, distanceX, distanceY);
++        const ImageF named = render(view, 1234.0f, 0.0f);
++        std::printf("  height fog, %s: worst difference %.5f in the mist and %.5f with no falloff (tolerance %.5f)\n", view.name, worst, distanceWorst, tolerance);
++        CHECK_MSG(worst <= tolerance, std::string("height fog, ") + view.name + ": worst difference " + std::to_string(worst) + ", the picture reads " +
++                                          describeAt(mist, mistX, mistY) + ", the twin's visibility there is " +
++                                          std::to_string(FogVisibility(eyeOf(view), pointAt(view, mistX, mistY), view.density, view.base, view.falloff)));
++        CHECK_MSG(distanceWorst <= tolerance, std::string("height fog, ") + view.name + ", no falloff: the distance fog, worst difference " +
++                                                  std::to_string(distanceWorst) + ", " + describeAt(distance, distanceX, distanceY));
++        CHECK_MSG(DiffImages(distance, named, 0.0).differing == 0, std::string("height fog, ") + view.name + ": a base with no falloff changes nothing");
++        CHECK_MSG(DiffImages(mist, distance, 0.05).differing > kSize * kSize / 4, std::string("height fog, ") + view.name +
++                                                                                       ": the mist picture is far from the distance fog's (" +
++                                                                                       std::to_string(DiffImages(mist, distance, 0.05).differing) + " pixels)");
++    }
++    CHECK_MSG(wholly > 0 && above > 0 && across > 0 && series > 0, "the views hold rays wholly in the layer (" + std::to_string(wholly) +
++                                                                     " rows), above it (" + std::to_string(above) + "), across it (" +
++                                                                     std::to_string(across) + ") and level enough for the series (" + std::to_string(series) + ")");
++}
++
+ // --- the soil blend (HK11) ------------------------------------------------------------------------------------------------------------
+ 
+ // A picture of `width` x `height` RGBA texels, row 0 the top: what one of the test's maps holds, and how the sampler reads it, bilinear and repeating
+@@ -3482,7 +3599,7 @@ void testTheLampBudgetDecidesWhoCasts(DeviceFixture& f) {
+ }
+ 
+ // HK7 step 3: the mist layer's two numbers reach the scene block beside the fog's colour and density, zero when the scene has no layer. A layer that covers
+-// the whole ray is the distance fog, so the picture is that fog's whether or not a shader reads the numbers yet (none committed does).
++// the whole ray is the distance fog, so the picture is that fog's however the shader reads the numbers. The drawn layer itself is the next case's (step 5).
+ void testTheMistLayerIsHandedToTheSceneBlock(DeviceFixture& f, FrameHarness& h) {
+     if (f.device->UsesCompactSceneSet()) return;   // no lit surface, so no fog
+     h.ResetScene();
+@@ -4033,6 +4150,7 @@ int main() {
+             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
+             guarded("sun shadow reach", [&] { testTheSunsShadowReachesAsFarAsTheSceneSays(f, h); });
+             guarded("mist layer uniforms", [&] { testTheMistLayerIsHandedToTheSceneBlock(f, h); });
++            guarded("height fog", [&] { testTheDrawnMistIsTheTwins(f, h); });
+             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
+             guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
+             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });
+diff --git a/tools/check.sh b/tools/check.sh
+index 88531e0..66ec523 100755
+--- a/tools/check.sh
++++ b/tools/check.sh
+@@ -99,7 +99,7 @@
+ # validation is AUTO, which is Debug only, so "validation clean" said by frames or device
+ # is vacuous: nothing was looking. See check_validation below for what it runs and why.
+ #
+-# fixtures is tools/fixtures.py check over the validation tree: the fourteen scenes of tests/fixtures/ that exercise what
++# fixtures is tools/fixtures.py check over the validation tree: the sixteen scenes of tests/fixtures/ that exercise what
+ # AllPasses and MainScene do not (an environment, a probe, a spot, a lone non-casting sun, a cut-out, a skinned caster, two
+ # Light2D scenes, the DisplayEncoded sprite shape the live games render) plus those two, each rendered TWICE (the pictures
+ # must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. The engine runs as a
+@@ -114,7 +114,7 @@
+ # a skewed imgui.ini does not move a picture) run first. Not in the default set: it launches the engine about eighty
+ # times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the trees already built): 4 minutes 28 seconds for the
+ # selftest and the check together on a shared box (load average 5.7), MainScene's 120 frames at 1280x720 the slowest picture
+-# (about 31 seconds a run, rendered four times in the step; the fourteen fixtures at 640x360 are 1 to 5 seconds a run).
++# (about 31 seconds a run, rendered four times in the step; the sixteen fixtures at 640x360 are 1 to 5 seconds a run).
+ #
+ # speed is tools/speed.py over a tree of its own (Release, -DSUPERSONIC_BUILD_BENCHMARKS=ON, the suites and the script plugin
+ # OFF): the Release tree builds no benchmark, and speed_bench is what writes the scenes the engine is run against. Its controls
+diff --git a/tools/fixtures.py b/tools/fixtures.py
+index 43a079b..d9ffd12 100755
+--- a/tools/fixtures.py
++++ b/tools/fixtures.py
+@@ -4,7 +4,7 @@
+ The two reference scenes (AllPasses, MainScene) have one casting sun, two casting point
+ lights, no environment, no spot, no probe, no cut-out and no 2D light, so a picture gate
+ over them says nothing about the shader paths the next edits touch. tests/fixtures/ holds
+-fourteen small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
++sixteen small scenes that do exercise them (tests/fixtures/fixtures.json lists each and what
+ it covers); this tool renders them and the two reference scenes with the engine's own
+ capture path and compares pictures.
+ 
+-- 
+2.43.0
+

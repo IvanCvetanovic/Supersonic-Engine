@@ -1,0 +1,205 @@
+From 23ed2607823bad041cafef9deafa4dd7b330113b Mon Sep 17 00:00:00 2001
+From: IvanCvetanovic <icvetanovic99@gmail.com>
+Date: Fri, 25 Dec 2026 01:25:19 +0000
+Subject: [PATCH 1/9] HK12, step 2: the lit shader multiplies the emission by
+ the emissive map
+
+shader.frag declares FLAG_EMISSIVE_MAP (bit 28, PushConstantData::kEmissiveMap) and, where the bit is set, multiplies the lit path's emission by the texel of the overlay slot at the surface's UV. kEmissiveMapSampled is true, so the editor turns a black emission white at strength 1 on the first map chosen, and test_materials holds the flag and the multiply to the text of the file.
+
+No .spv is in this commit: frag.spv and frag_compact.spv are rebuilt by the pinned compiler with shader batch W6-1. Scratch blobs of the new source draw the fourteen pictures that existed before byte for byte as the committed ones (lavapipe).
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
+---
+ ARCHITECTURE.md                 |  9 +++++----
+ UPGRADING.md                    | 10 ++++++++++
+ assets/shaders/shader.frag      | 18 ++++++++++++++++--
+ src/core/Components.hpp         |  6 +++---
+ src/editor/InspectorPanel.cpp   |  9 +--------
+ src/renderer/VulkanPipeline.hpp |  8 ++++----
+ tests/test_materials.cpp        | 15 +++++++--------
+ 7 files changed, 46 insertions(+), 29 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 1ef8fa7..19275e7 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -769,10 +769,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
+ the switch and the picture it reads cannot disagree for a frame. The emission is
+ then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
+ its overlay; so does a surface shader's draw, and a mesh with several surfaces
+-draws its file's maps, with no switch. `shader.frag` does not sample it yet
+-(shader batch W6-1): `kEmissiveMapSampled` says so and `test_materials` holds it
+-to the file, and until then a surface with a map glows by its colour and strength
+-alone.
++draws its file's maps, with no switch. `shader.frag` samples it in the lit
++path's emission alone (shader batch W6-1; `kEmissiveMapSampled`, which
++`test_materials` holds to the file, and `test_gpupass` holds the picture): shader
++blobs built before that batch glow by the colour and strength alone. The compact
++scene set has no lit surface, so it has no emissive map either.
+ 
+ **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
+ instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
+diff --git a/UPGRADING.md b/UPGRADING.md
+index 57b23c4..c02107c 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
+ the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+ cards landing on the joined engine, newest group first.
+ 
++### HK12, step 2: a lit material's emissive map is sampled    the commit that carries this entry, 25 December 2026
++Level:      Behaviour (the picture of a lit material that names an `EmissiveTexture`), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
++Changed:    `shader.frag` multiplies the emission (colour x strength) of a lit material that names a map by that map's texel, at the surface's UV (tiling and offset included). `PushConstantData::kEmissiveMapSampled` is true, and the editor's "Emissive Map" box now turns a black emission white at strength 1 on the first map chosen (a colour or strength already chosen is kept); it no longer says the map is not sampled.
++Affects:    a material with an `EmissiveTexture`: it glows where the map is bright and not at all where it is black, where it glowed all over before. A material without one, a sprite and a surface-shader draw are unaffected. A build that ships the older blobs keeps the constant glow.
++To do:      ship `frag.spv` and `frag_compact.spv` built from this source. A game that set an `EmissiveTexture` and wants the constant glow removes the key.
++Fallout:    a game's picture goldens of a scene with an emissive map move. The fourteen scenes the engine's fixtures and reference pictures had before draw byte for byte as before (scratch blobs on lavapipe, `tools/shader-equivalence.sh`).
++Migrator:   none.
++Switch:     remove the `EmissiveTexture` key.
++Verified:   `test_gpupass` (the picture against texel x colour x strength, seen failing with the older blobs), `test_materials`, the `emissive_map` fixture, with scratch blobs (not the pinned compiler's). Game suites not run.
++
+ ### "Package Standalone Game" names the project's input map    the commit that carries this entry, 25 December 2026
+ Level:      Behaviour (the one-click package's `game.manifest`, only for a project with `assets/input/default.inputmap`)
+ Changed:    The one-click package copied `assets/input/default.inputmap` but did not name it in its manifest, and a packaged game applies only the map its manifest names, so a project that had edited its default map played with the built-in bindings in that package and with its own in the editor. The manifest now names it, as the default export preset does.
+diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
+index 5818faf..7089b16 100644
+--- a/assets/shaders/shader.frag
++++ b/assets/shaders/shader.frag
+@@ -53,7 +53,8 @@ layout(set = 1, binding = 1) uniform sampler2D normalMap;
+ layout(set = 1, binding = 2) uniform sampler2D ormMap;
+ // An additive map, sampled at the surface's coordinates and added after the
+ // multiply by the 2D sprite path only (shadeSprite2D). Materials without one
+-// bind a 1x1 black texture, so the add needs no branch either.
++// bind a 1x1 black texture, so the add needs no branch either. A lit surface
++// with an emissive map holds that map here instead (FLAG_EMISSIVE_MAP).
+ layout(set = 1, binding = 3) uniform sampler2D overlayMap;
+ // How much of a 2D light's specular highlight each texel takes, per channel,
+ // sampled by shadeSprite2D alone and only while the draw's specular strength is
+@@ -115,6 +116,10 @@ const int FLAG_LIGHT_ALPHA_TEST_2D = 1 << 6;
+ // Must match PushConstantData::kLightShadows2D. Read only by shadeSprite2D's
+ // light loop, and only when set.
+ const int FLAG_LIGHT_SHADOWS_2D = 1 << 7;
++// Must match PushConstantData::kEmissiveMap. Set on a lit surface whose overlay
++// slot holds its emissive map (MaterialComponent::emissiveTexturePath), and read
++// only by the lit path's emission.
++const int FLAG_EMISSIVE_MAP = 1 << 28;
+ const int LIGHT_MASK_SHIFT   = 20;
+ const uint LIGHT_MASK_BITS   = 0xFFu;
+ 
+@@ -1019,7 +1024,16 @@ void main() {
+     // Not clamped. Above 1.0 is the point: the target is floating point and the
+     // bright pass thresholds at 1.0, so an intensity above one is how a
+     // material is authored to actually glow rather than merely to be pale.
+-    color += instances[fragInstance].emissive.rgb;
++    //
++    // With an emissive map (FLAG_EMISSIVE_MAP) the surface glows where the map
++    // says: the texel times the record's emission, which is the colour times the
++    // strength. The overlay slot holds the map, read through the surface's UV
++    // like every other. The branch is uniform over a fragment quad (the flag is
++    // the instance's), so the sample keeps its derivatives. Without the flag the
++    // add is the one it always was.
++    vec3 emission = instances[fragInstance].emissive.rgb;
++    if ((instances[fragInstance].flags & FLAG_EMISSIVE_MAP) != 0) emission *= texture(overlayMap, uv).rgb;
++    color += emission;
+ 
+     // Distance fog, applied last and in LINEAR space.
+     //
+diff --git a/src/core/Components.hpp b/src/core/Components.hpp
+index 038c7fd..812fe5e 100644
+--- a/src/core/Components.hpp
++++ b/src/core/Components.hpp
+@@ -993,13 +993,13 @@ struct MaterialComponent {
+     // texel x emissiveColor x emissiveStrength and nothing else. Read by LIT surfaces only, and it takes the overlay slot of the material set (no new
+     // sampler): on a lit material that names both, this wins. An unlit material, a sprite included, ignores it, as does a draw made with a surface
+     // shader (which owns its pixel and its overlay slot) and a surface of a mesh with several surfaces (which draws the file's maps). Per entity, like the
+-    // overlay, and not on a shared MaterialAsset. The shader samples it from shader batch W6-1 (PushConstantData::kEmissiveMapSampled): until then a
+-    // surface that names one glows with the colour and strength alone.
++    // overlay, and not on a shared MaterialAsset. The scene shader samples it (PushConstantData::kEmissiveMapSampled, shader batch W6-1); shader blobs
++    // built before that batch glow with the colour and strength alone.
+     std::string emissiveTexturePath;
+ 
+     // Names the map (empty takes it away). The FIRST map given to a surface whose emission would show nothing turns the colour white and the strength to
+     // one, whichever of the two was zero, since a map beside a black emission shows nothing; a colour or strength already chosen is left alone, and so is
+-    // every later replacement. The editor's path box calls it once the shader samples the map.
++    // every later replacement. The editor's path box calls it.
+     void AssignEmissiveMap(const std::string& path) {
+         const bool first = emissiveTexturePath.empty() && !path.empty();
+         emissiveTexturePath = path;
+diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
+index 6306d73..21b9aa7 100644
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -1096,19 +1096,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
+             // Where it glows (HK12): a picture the emission above is multiplied by. Lit surfaces only, since an unlit one adds no emission.
+             if (!material.unlit) {
+                 std::string mapPath = material.emissiveTexturePath;
+-                if (drawImagePathField("Emissive Map", mapPath)) {
+-                    // Only once the shader samples the map: before that, turning a black emission white would light the whole surface.
+-                    if constexpr (PushConstantData::kEmissiveMapSampled) material.AssignEmissiveMap(mapPath);
+-                    else material.emissiveTexturePath = mapPath;
+-                }
++                if (drawImagePathField("Emissive Map", mapPath)) material.AssignEmissiveMap(mapPath);
+                 if (ImGui::IsItemHovered()) {
+                     ImGui::SetTooltip("The glow is this picture's colour x Emissive x Emissive Strength, texel by texel.\n"
+                                       "It takes the Overlay Map's slot, and is ignored on a surface with a shader of its\n"
+                                       "own and on a mesh with several surfaces (each draws the file's maps).");
+                 }
+-                if (!material.emissiveTexturePath.empty() && !PushConstantData::kEmissiveMapSampled) {
+-                    ImGui::TextDisabled("Not sampled yet (shader batch W6-1): the whole surface glows with the colour and strength.");
+-                }
+             }
+ 
+             ImGui::Checkbox("Transparent", &material.transparent);
+diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
+index d2158ac..26e650a 100644
+--- a/src/renderer/VulkanPipeline.hpp
++++ b/src/renderer/VulkanPipeline.hpp
+@@ -245,14 +245,14 @@ struct PushConstantData {
+     static constexpr int32_t kLightShadows2D = 1 << 7;
+ 
+     // A lit surface whose overlay slot holds its emissive map (HK12): the record's emission is multiplied by that texel. Bits 28 to 30 are the first
+-    // above the light mask (core/Components.hpp); HK11 takes 29 and 30. The record says so before the shader can read it: kEmissiveMapSampled says
+-    // whether shader.frag samples the map yet, and test_materials holds it to the file, so the commit that adds the GLSL has to change it too.
++    // above the light mask (core/Components.hpp); HK11 takes 29 and 30. kEmissiveMapSampled says whether shader.frag samples the map, and test_materials
++    // holds it to the file.
+     static constexpr int32_t kEmissiveMap = 1 << 28;
+-    static constexpr bool kEmissiveMapSampled = false;
++    static constexpr bool kEmissiveMapSampled = true;
+ 
+     // A lit surface whose five map slots hold a soil blend (HK11): binding 0 the weight map, 1 to 4 the soils, and `skinJointCount` the soil scale as a
+     // float's bits (a draw that is skinned never blends soils, so the field is free, as it is for kBakedEye2D). HK11's optional detail map would take 30.
+-    // Like the emissive switch above, the record says it only when the shader reads it: kSoilBlendSampled, which test_materials holds to shader.frag.
++    // The record says it only when the shader reads it: kSoilBlendSampled, which test_materials holds to shader.frag, as it does the emissive switch above.
+     static constexpr int32_t kSoilBlend = 1 << 29;
+     static constexpr bool kSoilBlendSampled = false;
+ 
+diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
+index 4db320b..57cd783 100644
+--- a/tests/test_materials.cpp
++++ b/tests/test_materials.cpp
+@@ -2821,15 +2821,14 @@ static void testAnEmissiveMapIsOneBitOfTheRecord() {
+               "nor on a draw made with a game's surface shader");
+ }
+ 
+-// The record says the map is there before the shader can read it. The constant says whether shader.frag does, and this holds it to the text of the file,
+-// so that the commit that adds the GLSL (batch W6-1) cannot leave the constant behind.
++// The shader's side of the switch (HK12 step 2): the same bit, and the emission multiplied by the overlay slot's texel only where it is set. The constant says the
++// shader samples the map, which the inspector asks before it turns a black emission white. The picture is test_gpupass's; this runs with no device.
+ static void testTheShaderSideOfTheEmissiveMap() {
+-    const std::string frag = withoutComments("assets/shaders/shader.frag");
+-    const bool declared = frag.find("FLAG_EMISSIVE_MAP") != std::string::npos;
+-    CHECK_MSG(declared == PushConstantData::kEmissiveMapSampled, "kEmissiveMapSampled says whether shader.frag samples the map");
+-    if (declared) {
+-        CHECK_MSG(squeezed(frag).find("const int FLAG_EMISSIVE_MAP = 1 << 28;") != std::string::npos, "and at the same bit");
+-    }
++    const std::string frag = squeezed(withoutComments("assets/shaders/shader.frag"));
++    CHECK_MSG(PushConstantData::kEmissiveMapSampled, "shader.frag samples the emissive map");
++    CHECK_MSG(frag.find("const int FLAG_EMISSIVE_MAP = 1 << 28;") != std::string::npos, "and reads the switch at the record's bit");
++    CHECK_MSG(frag.find("if ((instances[fragInstance].flags & FLAG_EMISSIVE_MAP) != 0) emission *= texture(overlayMap, uv).rgb;") != std::string::npos,
++              "multiplying the emission by the map, at the surface's coordinates, only where the switch is set");
+ }
+ 
+ // What the inspector does when a map is assigned: a map beside a black emission shows nothing, so the first one turns it white.
+-- 
+2.43.0
+
