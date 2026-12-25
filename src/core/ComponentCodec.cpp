@@ -1,4 +1,7 @@
 #include "core/ComponentCodec.hpp"
+
+#include "core/AnimationGraphSystem.hpp"
+#include "core/JsonWriter.hpp"
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/FiniteNumbers.hpp"
@@ -1360,6 +1363,21 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // HP13: what was authored of an animation graph, the graph and the parameters that differ from its defaults. Where the layers are is running state.
+    if (const auto* driven = registry.try_get<AnimationGraphComponent>(entity)) {
+        out << indent << "\"AnimationGraph\": { \"Asset\": \"" << Json::Escape(driven->graphPath) << "\"";
+        if (!driven->parameters.empty()) {
+            out << ", \"Parameters\": { ";
+            bool first = true;
+            for (const auto& [name, value] : driven->parameters) {
+                out << (first ? "" : ", ") << "\"" << Json::Escape(name) << "\": " << Json::NumberText(value);
+                first = false;
+            }
+            out << " }";
+        }
+        out << " },\n";
+    }
+
     if (const auto* renderable = registry.try_get<RenderableComponent>(entity)) {
         out << indent << "\"Renderable\": { \"Visible\": " << (renderable->isVisible ? "true" : "false")
              << ", \"CastsShadow\": " << (renderable->castsShadow ? "true" : "false")
@@ -2468,6 +2486,15 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         animator.keepPhase = a["KeepPhase"].AsBool(false);
         animator.simulated = a["Simulated"].AsBool(false);
         animator.playing = a["Playing"].AsBool(true);
+    }
+
+    if (node.Has("AnimationGraph")) {
+        const auto& g = node["AnimationGraph"];
+        auto& driven = registry.emplace_or_replace<AnimationGraphComponent>(entity);
+        driven.graphPath = g["Asset"].AsString("");
+        if (g["Parameters"].IsObject()) {
+            for (const auto& [name, value] : g["Parameters"].AsObject()) AnimationGraphSystem::SetParameter(driven, name, value.AsNumber(0.0));
+        }
     }
 
     if (node["HasRenderable"].AsBool(false)) {

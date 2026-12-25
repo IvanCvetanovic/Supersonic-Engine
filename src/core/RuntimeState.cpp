@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "core/AnimationGraphSystem.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/ComponentCodec.hpp"
@@ -478,6 +479,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),
         SS_STORAGE(AnimatorComponent, "Animator", Carry::Scene, ""),
+        SS_STORAGE(AnimationGraphComponent, "AnimationGraph", Carry::Scene, ""),
         SS_STORAGE(SimAnimatorComponent, "SimAnimator", Carry::Block, ""),
         SS_STORAGE(BoneAttachComponent, "BoneAttach", Carry::Scene, ""),
         SS_STORAGE(CameraFollowComponent, "CameraFollow", Carry::Scene, ""),

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### An animator can be driven by an animation graph on the frame clock (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for an entity with the new component); File format (a new scene member, "AnimationGraph")
+Changed:    An entity with an `AnimatorComponent` and an `AnimationGraphComponent` with a path is posed by the graph: its state machine, blend spaces and layers, in place of the animator's clip (`speed` and `playing` still apply; `clipName`, `time` and the clip cross-fade are not touched). The frame's skeletal event list carries the keys and finishes of each layer's heaviest clip and a new `AnimationEvent::GraphState` (name = the state, `frame` = the layer). Scenes, prefabs and editor snapshots write `"AnimationGraph": { "Asset": ..., "Parameters": {...} }` for such an entity. A graph that cannot be read leaves bind pose and one warning.
+Affects:    A game that switches over `AnimationEvent::kind` without a `default` (a new value, only listed for a graph); nothing else: an animator without the component draws as before.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     add the component.
+Verified:   `test_animgraph`, `test_checkpoint`, `test_skeletal`, `test_blending`, `test_simanimation`, `test_assetwatcher`; no game suite run.
+
 ### Animation graphs: the pose, and a graph's path is a watched file (HP13)    the commit that carries this entry, 25 December 2026
 Level:      Compile (source-compatible API additions; `AssetKind::AnimationGraph` at the end of the enum)
 Changed:    `AnimationGraphSystem::Pose` mixes a graph's blend spaces and layers into a pose (`BlendWeights1D`/`2D` are its weights), `Step` runs its state machine and `Between` gives the states between two steps; `AnimationGraphComponent` is defined (nothing drives or saves it yet). Its `graphPath` is a row of `AssetRefs::Table`, so a graph file is watched, renamed with the asset and packaged, and `AssetReload::Targets::ReloadAnimationGraph` reads it again when it changes.

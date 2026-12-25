@@ -20,6 +20,9 @@
 #include <utility>
 #include <vector>
 
+#include <entt/entt.hpp>
+
+#include "core/AnimationEvents.hpp"
 #include "core/AnimationGraph.hpp"
 #include "core/AnimationSystem.hpp"
 
@@ -46,6 +49,7 @@ struct AnimationGraphComponent {
     std::vector<AnimationGraphLayerState> layers;    // as many as the graph's, after its first step
     std::vector<AnimationGraphLayerState> previous;  // the step before, for the picture between two ticks (presentation)
     bool warnedMissing{false};
+    std::uint64_t checkedClips{0};  // the graph's digest whose clip names were last looked for in the rig
 };
 
 struct AnimationGraphEvent {
@@ -66,6 +70,13 @@ public:
     static bool FindParameter(const AnimationGraphComponent& component, const std::string& name, double& value);
     // The value a condition or a blend reads: what was set, else the default.
     static double ParameterValue(const AnimationGraph& graph, const AnimationGraphComponent& component, int index);
+
+    // The clips the graph's states name that `clips` has none of, each once, in the order the graph names them. Such a sample gives nothing
+    // to its blend.
+    static std::vector<std::string> MissingClips(const AnimationGraph& graph, const std::vector<AnimationClip>& clips);
+
+    // The frame's event list entry for one of a step's: a key and a finish as a clip's own, a state entered as GraphState.
+    static AnimationEvent ToAnimationEvent(entt::entity entity, const AnimationGraphEvent& event);
 
     // The weights of a state's samples now (one of 1 for a Clip, none for an empty state).
     static void StateWeights(const AnimationGraph& graph, const AnimationGraphComponent& component, const AnimGraphState& state,

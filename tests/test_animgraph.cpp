@@ -12,7 +12,14 @@
 #include <vector>
 
 #include "core/AnimationGraph.hpp"
+#include "core/Activation.hpp"
+#include "core/AnimationEvents.hpp"
 #include "core/AnimationGraphSystem.hpp"
+#include "core/AnimationLibrary.hpp"
+#include "core/Components.hpp"
+#include "core/EventQueue.hpp"
+#include "core/RuntimeState.hpp"
+#include "core/SceneSerializer.hpp"
 
 using namespace Supersonic;
 namespace fs = std::filesystem;
@@ -880,6 +887,190 @@ void testTwoRunsOfTheSameStepsAreTheSameBits() {
     CHECK_MSG(std::count(first.begin() + 0, first.end(), 4.0) > 0, "the machine moved");
 }
 
+const char* const kPuppetStates = R"({ "Name": "Idle", "Clip": "A" }, { "Name": "Bow", "Clip": "Nod", "Loop": false })";
+
+// ---- the component: scenes and the frame path ------------------------------------------------------------------------------------
+
+entt::entity tagged(entt::registry& registry, const std::string& tag) {
+    for (const entt::entity entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+void testAGraphIsSavedWithItsSceneAndOnlyWhatWasAuthored() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity).tag = "walker";
+    auto& driven = registry.emplace<AnimationGraphComponent>(entity);
+    driven.graphPath = "graphs/walker.animgraph";
+    AnimationGraphSystem::SetParameter(driven, "speed", 0.1);
+    AnimationGraphSystem::SetParameter(driven, "grounded", 1.0);
+    driven.layers.push_back(at("Sprinting", 2.5));  // running state: not the scene's
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK(text.find("\"AnimationGraph\"") != std::string::npos);
+    CHECK_MSG(text.find("Sprinting") == std::string::npos, "the scene holds what was authored");
+
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, result.message);
+    const entt::entity found = tagged(loaded, "walker");
+    CHECK(found != entt::null && loaded.all_of<AnimationGraphComponent>(found));
+    if (found != entt::null && loaded.all_of<AnimationGraphComponent>(found)) {
+        const auto& back = loaded.get<AnimationGraphComponent>(found);
+        CHECK(back.graphPath == "graphs/walker.animgraph" && back.layers.empty());
+        double value = 0.0;
+        CHECK(AnimationGraphSystem::FindParameter(back, "speed", value) && value == 0.1);
+        CHECK(AnimationGraphSystem::FindParameter(back, "grounded", value) && value == 1.0);
+        CHECK(back.parameters.size() == 2);
+    }
+
+    // The control: an entity without one says nothing about graphs.
+    registry.remove<AnimationGraphComponent>(entity);
+    CHECK(SceneSerializer::SerializeToString(registry).find("AnimationGraph") == std::string::npos);
+}
+
+void testARuntimeSaveHasARuleForTheComponent() {
+    // Without one a Runtime checkpoint of a world with a graph is refused.
+    bool carried = false;
+    for (const RuntimeState::StorageRule& rule : RuntimeState::EngineStorages()) {
+        if (rule.id == entt::type_hash<AnimationGraphComponent>::value()) carried = rule.carry == RuntimeState::Carry::Scene;
+    }
+    CHECK(carried);
+}
+
+void testTheClipsAGraphNamesThatTheRigLacksAreListed() {
+    const AnimationGraph graph = built(graphText(R"({ "Name": "Base", "States": [ { "Name": "Idle", "Clip": "A" }, { "Name": "Run", "Clip": "Sprint" },
+        { "Name": "Move", "Blend1D": { "Parameter": "speed", "Points": [ { "Clip": "Sprint", "At": 0 }, { "Clip": "Jog", "At": 1 } ] } } ] })",
+                                                 R"({ "Name": "speed", "Type": "Float" })"));
+    const std::vector<std::string> missing = AnimationGraphSystem::MissingClips(graph, puppetClips());
+    CHECK((missing == std::vector<std::string>{"Sprint", "Jog"}));
+    CHECK(AnimationGraphSystem::MissingClips(built(graphText(std::string("{ \"Name\": \"Base\", \"States\": [ ") + kPuppetStates + " ] }")), puppetClips()).empty());
+}
+
+// A posed character: the puppet, its clips with keys on A, and a graph that walks between them.
+struct Puppet {
+    AnimationLibrary library;
+    entt::registry registry;
+    entt::entity entity{entt::null};
+    fs::path graph;
+
+    Puppet(const fs::path& folder, const std::string& text) {
+        std::vector<AnimationClip> clips = puppetClips();
+        clips[0].events = {{0.25f, "step"}};
+        library.Insert("puppet", puppet(), clips);
+        graph = folder / "puppet.animgraph";
+        if (!text.empty()) std::ofstream(graph, std::ios::binary) << text;
+        entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshComponent>(entity).filePath = "puppet";
+        registry.emplace<SkinnedMeshComponent>(entity).skeletonID = library.Acquire("puppet");
+        auto& animator = registry.emplace<AnimatorComponent>(entity);
+        animator.clipName = "C";  // a graph's animator is not posed from this
+        registry.emplace<AnimationGraphComponent>(entity).graphPath = graph.string();
+    }
+
+    void frame(float dt) {
+        AnimationSystem::Advance(registry, library, dt);
+        AnimationSystem::EvaluatePoses(registry, library);
+    }
+
+    std::vector<glm::mat4> matrices() const { return registry.get<SkinnedMeshComponent>(entity).jointMatrices; }
+};
+
+bool sameMatrices(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(glm::mat4)) == 0);
+}
+
+void testAnAnimatorWithAGraphIsPosedByItsGraph() {
+    const fs::path folder = scratch("frame");
+    const std::string text = graphText(std::string("{ \"Name\": \"Base\", \"States\": [ ") + kPuppetStates +
+                                           R"( ], "Transitions": [ { "From": "Idle", "To": "Bow", "When": [ { "Param": "go" } ], "Duration": 0.5 } ] })",
+                                       R"({ "Name": "go", "Type": "Trigger" })");
+    Puppet p(folder, text);
+    AnimationGraphComponent expected = p.registry.get<AnimationGraphComponent>(p.entity);
+    const AnimationGraph graph = built(text);
+    const auto expectedMatrices = [&] {
+        std::vector<JointPose> pose;
+        std::vector<glm::mat4> locals;
+        std::vector<glm::mat4> matrices;
+        AnimationGraphSystem::Pose(graph, puppet(), puppetClips(), expected, expected.layers, pose);
+        AnimationSystem::PoseToLocals(pose, locals);
+        AnimationSystem::ComposePose(puppet(), locals, matrices);
+        return matrices;
+    };
+
+    // Before any time has passed it stands in its entry state.
+    AnimationSystem::EvaluatePoses(p.registry, p.library);
+    CHECK(sameMatrices(p.matrices(), expectedMatrices()));
+
+    AnimationGraphSystem::SetParameter(p.registry.get<AnimationGraphComponent>(p.entity), "go", 1.0);
+    AnimationGraphSystem::SetParameter(expected, "go", 1.0);
+    for (const float dt : {0.125f, 0.25f, 0.0f, 0.125f}) {
+        p.frame(dt);
+        AnimationGraphSystem::Step(graph, puppetClips(), expected, 1.0, static_cast<double>(dt), nullptr);
+        CHECK_MSG(sameMatrices(p.matrices(), expectedMatrices()), "at a step of " + std::to_string(dt));
+    }
+    CHECK(L(p.registry.get<AnimationGraphComponent>(p.entity)).state == "Bow");
+    const auto& animator = p.registry.get<AnimatorComponent>(p.entity);
+    CHECK_MSG(animator.time == 0.0f && animator.activeClip.empty(), "the animator's own clip does not run beside the graph");
+
+    // The control: the same entity without its graph is posed by the animator's clip, which is something else.
+    const std::vector<glm::mat4> byGraph = p.matrices();
+    p.registry.remove<AnimationGraphComponent>(p.entity);
+    p.frame(0.125f);
+    CHECK(!sameMatrices(p.matrices(), byGraph));
+    CHECK(p.registry.get<AnimatorComponent>(p.entity).time > 0.0f);
+}
+
+void testAGraphAnimatorHeedsPlayingAndSpeed() {
+    const fs::path folder = scratch("speed");
+    Puppet p(folder, graphText(std::string("{ \"Name\": \"Base\", \"States\": [ ") + kPuppetStates + " ] }"));
+    auto& animator = p.registry.get<AnimatorComponent>(p.entity);
+    animator.speed = 2.0f;
+    p.frame(0.125f);
+    CHECK(L(p.registry.get<AnimationGraphComponent>(p.entity)).phase == 0.25);
+    animator.playing = false;
+    p.frame(0.125f);
+    CHECK(L(p.registry.get<AnimationGraphComponent>(p.entity)).phase == 0.25);
+    // Switched off, the clock stands.
+    animator.playing = true;
+    Activation::SetActive(p.registry, p.entity, false);
+    p.frame(0.125f);
+    CHECK(L(p.registry.get<AnimationGraphComponent>(p.entity)).phase == 0.25);
+}
+
+void testAFrameListsTheStatesEnteredAndTheKeysCrossed() {
+    const fs::path folder = scratch("events");
+    Puppet p(folder, graphText(std::string("{ \"Name\": \"Base\", \"States\": [ ") + kPuppetStates + " ] }"));
+    p.frame(0.5f);
+    const AnimationEvents* events = FindAnimationEvents(p.registry);
+    CHECK(events != nullptr);
+    if (events == nullptr) return;
+    size_t entered = 0;
+    size_t keys = 0;
+    for (const AnimationEvent& event : events->skeletal) {
+        if (event.entity != p.entity) continue;
+        if (event.kind == AnimationEvent::GraphState && event.name == "Idle" && event.frame == 0 && event.nameId == EventQueue::NameId("Idle")) ++entered;
+        if (event.kind == AnimationEvent::SkeletalKey && event.name == "step" && event.clip == "A" && event.time == 0.25f) ++keys;
+    }
+    CHECK(entered == 1);
+    CHECK(keys == 1);
+    p.frame(0.0f);
+    CHECK_MSG(FindAnimationEvents(p.registry)->skeletal.empty(), "the list is the frame's");
+}
+
+void testAGraphThatCannotBeReadLeavesTheBindPose() {
+    const fs::path folder = scratch("broken");
+    Puppet p(folder, "");  // no file
+    p.frame(0.25f);
+    CHECK(p.matrices().size() == puppet().joints.size());
+    bool identity = !p.matrices().empty();
+    for (const glm::mat4& m : p.matrices()) identity = identity && m == glm::mat4(1.0f);
+    CHECK(identity);
+    CHECK(p.registry.get<AnimationGraphComponent>(p.entity).warnedMissing);
+}
+
 void runTests() {
     testAFullGraphReads();
     testEveryFaultNamesItsLine();
@@ -903,6 +1094,13 @@ void runTests() {
     testKeysAndTheEndOfAOnceOnlyStateAreReported();
     testAStateTheGraphLostIsTheEntryAndBetweenTwoStepsIsTheirMiddle();
     testTwoRunsOfTheSameStepsAreTheSameBits();
+    testAGraphIsSavedWithItsSceneAndOnlyWhatWasAuthored();
+    testARuntimeSaveHasARuleForTheComponent();
+    testTheClipsAGraphNamesThatTheRigLacksAreListed();
+    testAnAnimatorWithAGraphIsPosedByItsGraph();
+    testAGraphAnimatorHeedsPlayingAndSpeed();
+    testAFrameListsTheStatesEnteredAndTheKeysCrossed();
+    testAGraphThatCannotBeReadLeavesTheBindPose();
 }
 
 } // namespace

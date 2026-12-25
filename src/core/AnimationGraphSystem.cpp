@@ -7,6 +7,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "core/ClipEvents.hpp"
+#include "core/EventQueue.hpp"
 
 namespace Supersonic {
 
@@ -240,6 +241,38 @@ bool exitReached(const AnimGraphState& state, double exitTime, double before, do
 }
 
 } // namespace
+
+std::vector<std::string> AnimationGraphSystem::MissingClips(const AnimationGraph& graph, const std::vector<AnimationClip>& clips) {
+    std::vector<std::string> missing;
+    for (const AnimGraphLayer& layer : graph.layers) {
+        for (const AnimGraphState& state : layer.states) {
+            for (const AnimGraphSample& sample : state.samples) {
+                if (findClip(clips, sample.clip) == nullptr && std::find(missing.begin(), missing.end(), sample.clip) == missing.end()) {
+                    missing.push_back(sample.clip);
+                }
+            }
+        }
+    }
+    return missing;
+}
+
+AnimationEvent AnimationGraphSystem::ToAnimationEvent(entt::entity entity, const AnimationGraphEvent& event) {
+    AnimationEvent out;
+    out.entity = entity;
+    if (event.kind == AnimationGraphEvent::Entered) {
+        out.kind = AnimationEvent::GraphState;
+        out.name = event.state;
+        out.frame = static_cast<std::uint32_t>(event.layer);
+        out.nameId = EventQueue::NameId(out.name);
+        return out;
+    }
+    out.kind = event.kind == AnimationGraphEvent::Key ? AnimationEvent::SkeletalKey : AnimationEvent::SkeletalFinished;
+    out.clip = event.clipName;
+    out.time = event.kind == AnimationGraphEvent::Key ? event.time : 0.0f;
+    out.name = event.name;
+    out.nameId = event.kind == AnimationGraphEvent::Key ? EventQueue::NameId(out.name) : 0u;
+    return out;
+}
 
 void AnimationGraphSystem::SetParameter(AnimationGraphComponent& component, const std::string& name, double value) {
     if (name.empty() || !std::isfinite(value)) return;
