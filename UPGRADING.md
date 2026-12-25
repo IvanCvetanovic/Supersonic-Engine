@@ -94,7 +94,7 @@ cards landing on the joined engine, newest group first.
 
 ### The inspector edits a collider's surface and the surface table (HP14)    the commit that carries this entry, 25 December 2026
 Level:      Source (the editor); nothing a running game computes changes
-Changed:    The Physics Material section has a Surface combo, a Surface Id box and a "Surface table" tree (entries, their files, penetration, Add, Remove, Save, Reload). The content browser drags `.cue` and `.surfaces` files (payloads `SUPERSONIC_CUE`, `SUPERSONIC_SURFACES`). `DragPayloadFor` (`editor/ContentBrowserPanel.hpp`) and the namespace `SurfaceInspector` (`editor/SurfaceInspector.hpp`) are new.
+Changed:    The Physics Material section has a Surface combo, a Surface Id box and a "Surface table" tree (entries, their files, penetration, Add, Remove, Save, Reload; Add and Save are off while the file at the path is not the one the table was read from). The content browser drags `.cue` and `.surfaces` files (payloads `SUPERSONIC_CUE`, `SUPERSONIC_SURFACES`). `DragPayloadFor` (`editor/ContentBrowserPanel.hpp`) and the namespace `SurfaceInspector` (`editor/SurfaceInspector.hpp`) are new.
 Affects:    A game with names of its own called `DragPayloadFor` or `SurfaceInspector` inside `namespace Supersonic`.
 To do:      Nothing.
 Fallout:    none.
@@ -104,7 +104,7 @@ Verified:   `test_surfaces` (headless ImGui frames; no window or device) on GCC 
 
 ### A surface table and the library that reads it (HP14)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new header); no existing value or file changes
-Changed:    New `core/SurfaceTable.hpp`: `SurfaceEntry`, `SurfaceTable` (parse, write, `Find`, `Get`, `Named`, `Set`, `Add`, `Remove`) and `SurfaceLibrary` in the registry's context, which reads `assets/materials/default.surfaces` (or `SetPath`) on first use and on `Reload`. A missing default file is silent. The engine plays and spawns nothing from the table.
+Changed:    New `core/SurfaceTable.hpp`: `SurfaceEntry`, `SurfaceTable` (parse, write, `Find`, `Get`, `Named`, `Set`, `Add`, `Remove`) and `SurfaceLibrary` in the registry's context, which reads `assets/materials/default.surfaces` (or `SetPath`) on first use and on `Reload`. A missing default file is silent. `Save` writes the table over a file only when the table was read from it (or written to it) or the file is not there (`CanSave`), so a file refused for a typo, or another file named by mistake, is not replaced. The engine plays and spawns nothing from the table.
 Affects:    No game: nothing reads it until a game asks. A game with a type of its own called `SurfaceTable`, `SurfaceEntry` or `SurfaceLibrary` inside `namespace Supersonic` now clashes.
 To do:      Nothing.
 Fallout:    none.

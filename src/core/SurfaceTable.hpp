@@ -84,7 +84,10 @@ public:
     void Reload();
     // Why the table is empty, "" when it came from the file or there is no default file.
     const std::string& Error();
-    // Writes the table to Path(), atomically, making the folder. False and `error` set when it cannot.
+    // Whether Save may write. False when a file is at Path() that the table was not read from (or written to): one that was refused or could not be read, or one put there after it was found
+    // missing. Writing over it would cost whatever it holds. Fix or remove it and Reload.
+    bool CanSave();
+    // Writes the table to Path(), atomically, making the folder. False and `error` set when it cannot, or may not (CanSave).
     bool Save(std::string& error);
 
 private:
@@ -94,6 +97,7 @@ private:
     SurfaceTable m_table;
     std::string m_error;
     bool m_loaded{false};
+    bool m_fromFile{false};   // the table was read from m_path, or written to it
 };
 
 } // namespace Supersonic

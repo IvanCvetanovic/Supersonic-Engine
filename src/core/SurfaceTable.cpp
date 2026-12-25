@@ -189,6 +189,7 @@ void SurfaceLibrary::Reload() {
     m_table = SurfaceTable{};
     m_error.clear();
     m_loaded = false;
+    m_fromFile = false;
 }
 
 SurfaceTable& SurfaceLibrary::Table() {
@@ -214,13 +215,25 @@ void SurfaceLibrary::load() {
         std::ostringstream text;
         text << file.rdbuf();
         std::string why;
-        if (!SurfaceTable::Parse(text.str(), m_table, why)) m_error = "The surface table '" + m_path + "' is not usable: " + why;
+        if (SurfaceTable::Parse(text.str(), m_table, why)) m_fromFile = true;
+        else m_error = "The surface table '" + m_path + "' is not usable: " + why;
     }
     if (!m_error.empty()) SUPERSONIC_LOG_WARN("Surfaces") << m_error << std::endl;
 }
 
-bool SurfaceLibrary::Save(std::string& error) {
+bool SurfaceLibrary::CanSave() {
     load();
+    if (m_fromFile) return true;
+    std::error_code ec;
+    return !std::filesystem::exists(m_path, ec) || std::filesystem::is_directory(m_path, ec);   // a folder is refused by the write itself
+}
+
+bool SurfaceLibrary::Save(std::string& error) {
+    if (!CanSave()) {
+        error = "'" + m_path + "' is not what the table was read from, so it is not written over: fix or remove the file, then Reload";
+        SUPERSONIC_LOG_WARN("Surfaces") << error << std::endl;
+        return false;
+    }
     std::error_code ec;
     const std::filesystem::path path(m_path);
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
@@ -238,6 +251,7 @@ bool SurfaceLibrary::Save(std::string& error) {
         return false;
     }
     m_error.clear();   // what is on disk is what is in memory now
+    m_fromFile = true;
     return true;
 }
 

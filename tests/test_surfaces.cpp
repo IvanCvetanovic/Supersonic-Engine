@@ -662,6 +662,60 @@ static void testTheLibraryReadsReloadsAndSaves() {
     CHECK_MSG(!library.Save(error) && !error.empty(), "a folder is not written over");
 }
 
+std::string readFile(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+}
+
+// SAVE NEVER WRITES OVER A FILE THE TABLE WAS NOT READ FROM: a typo in an authored table leaves the table empty, and saving that empty table (or what was added to it) over the file
+// would cost the whole file. The same for any other file named in the File box, and for one that is put there after it was found missing.
+static void testSaveLeavesAFileItDidNotReadAlone() {
+    InFolder here;
+    const std::string typo = R"({ "Version": 1, "Surfaces": [ { "Id": 1, "Name": "metal" }, ] })";   // one comma too many
+    writeFile(SurfaceLibrary::kDefaultPath, typo);
+    entt::registry registry;
+    SurfaceLibrary& library = SurfaceLibrary::For(registry);
+    CHECK_MSG(library.Table().Entries().empty() && !library.Error().empty(), "the control: the file is refused");
+    CHECK(library.Table().Add("brick") != nullptr);
+    std::string error;
+    CHECK_MSG(!library.Save(error) && !error.empty(), "a refused file is not saved over");
+    CHECK_MSG(readFile(SurfaceLibrary::kDefaultPath) == typo, readFile(SurfaceLibrary::kDefaultPath));
+
+    // Another file of the project, typed or dropped into the File box.
+    const std::string scene = R"({ "Entities": [] })";
+    writeFile("important.scene", scene);
+    library.SetPath("important.scene");
+    CHECK_MSG(!library.Save(error), "a scene is not a table");
+    CHECK_MSG(readFile("important.scene") == scene, readFile("important.scene"));
+
+    // A file fixed on disk after it was refused: the table in memory did not come from it until Reload.
+    library.SetPath("game/fixed.surfaces");
+    writeFile("game/fixed.surfaces", typo);
+    library.Reload();
+    CHECK(library.Table().Entries().empty());
+    writeFile("game/fixed.surfaces", kTableText);
+    CHECK_MSG(!library.Save(error), "not until it is read");
+    CHECK(readFile("game/fixed.surfaces") == kTableText);
+    library.Reload();
+    CHECK_MSG(library.Table().Entries().size() == 2 && library.Save(error), error);
+    CHECK_MSG(library.Table().Find(3) != nullptr, "and what was saved is what was read");
+
+    // A file put where one was found missing, before the first Save.
+    library.SetPath("late/table.surfaces");
+    CHECK(library.Table().Add("brick") != nullptr);
+    writeFile("late/table.surfaces", kTableText);
+    CHECK_MSG(!library.Save(error), "it appeared since");
+    CHECK(readFile("late/table.surfaces") == kTableText);
+
+    // THE CONTROL: a file that is not there is made, and saving again writes over what this table made.
+    library.SetPath("fresh/table.surfaces");
+    CHECK(library.Table().Add("brick") != nullptr);
+    CHECK_MSG(library.Save(error), error);
+    CHECK(library.Table().Add("glass") != nullptr);
+    CHECK_MSG(library.Save(error), error);
+    CHECK(readFile("fresh/table.surfaces").find("glass") != std::string::npos);
+}
+
 // ---- the editor ---------------------------------------------------------------------------------------------------------------------
 
 // ImGui frames with a pointer fed by hand (no window, no device; the sweep test_projectiles makes), drawing what `draw` draws.
@@ -810,6 +864,41 @@ static void testTheTableCanBeAddedToSavedAndTrimmedFromTheEditor() {
     CHECK_MSG(table.Entries().empty(), "Remove takes it out");
 }
 
+// The same from the inspector: with a refused file the Add and Save buttons do nothing, and Reload of a mended file turns them on.
+static void testTheEditorDoesNotSaveOverARefusedTable() {
+    InFolder here;
+    const std::string typo = R"({ "Version": 1, "Surfaces": [ { "Id": 1, "Name": "metal" }, ] })";
+    writeFile(SurfaceLibrary::kDefaultPath, typo);
+    entt::registry registry;
+    Frames frames([&]() {
+        ImGui::Begin("Surfaces");
+        SurfaceInspector::DrawTable(registry);
+        ImGui::End();
+    });
+    for (int i = 0; i < 3; ++i) frames.frame();
+    const ImGuiID tree = ImHashStr("Surface table##surfaces", 0, windowId("Surfaces"));
+    CHECK(frames.pointAtIn("Surfaces", tree));
+    frames.click();
+    SurfaceLibrary& library = SurfaceLibrary::For(registry);
+    for (const char* button : {"Add##surfaces", "Save##surfaces"}) {
+        CHECK_MSG(frames.pointAtIn("Surfaces", ImHashStr(button, 0, tree)), button);
+        frames.click();
+    }
+    CHECK_MSG(library.Table().Entries().empty(), "Add is off");
+    CHECK_MSG(readFile(SurfaceLibrary::kDefaultPath) == typo, readFile(SurfaceLibrary::kDefaultPath));
+
+    writeFile(SurfaceLibrary::kDefaultPath, kTableText);
+    CHECK(frames.pointAtIn("Surfaces", ImHashStr("Reload##surfaces", 0, tree)));
+    frames.click();
+    CHECK_MSG(library.Table().Entries().size() == 2 && library.Error().empty(), library.Error());
+    CHECK(frames.pointAtIn("Surfaces", ImHashStr("Add##surfaces", 0, tree)));
+    frames.click();
+    CHECK_MSG(library.Table().Entries().size() == 3, "Add is on again");
+    CHECK(frames.pointAtIn("Surfaces", ImHashStr("Save##surfaces", 0, tree)));
+    frames.click();
+    CHECK_MSG(readFile(SurfaceLibrary::kDefaultPath).find("surface 1") != std::string::npos, "and Save writes");
+}
+
 static void testTheContentBrowserCarriesTheTableFiles() {
     const auto carries = [](const char* file, const char* type) {
         const char* got = DragPayloadFor(file);
@@ -914,6 +1003,8 @@ void runTests() {
     testGetNeverFailsAndEditing();
     testTheDefaultTableIsPackaged();
     testTheLibraryReadsReloadsAndSaves();
+    testSaveLeavesAFileItDidNotReadAlone();
+    testTheEditorDoesNotSaveOverARefusedTable();
     testTheInspectorOffersTheTableSurfaces();
     testTheTableCanBeAddedToSavedAndTrimmedFromTheEditor();
     testTheContentBrowserCarriesTheTableFiles();

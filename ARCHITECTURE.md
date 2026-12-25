@@ -4223,7 +4223,10 @@ names nothing). The engine plays and spawns NOTHING from the table: the entries 
 a game's script or layer hands them to `Effects::Play`, the decal or the cue library itself, from a hit's
 `surface`. `Penetration` is data only; the projectile mover does not read it. The table is not in the scene,
 the manifest, the state hash or a replay, and is not watched for changes on disk (`Reload`). The inspector
-edits it (the Surface combo of a Physics Material, and its "Surface table" tree) and Save writes it.
+edits it (the Surface combo of a Physics Material, and its "Surface table" tree) and Save writes it. Save
+never writes over a file the table was not read from (`SurfaceLibrary::CanSave`): a file that was refused
+or could not be read, or one put there after it was found missing, would be replaced by an empty or a
+partial table, so Add and Save are off in the inspector until it is fixed or removed and reloaded.
 
 ### 8. Concurrency
 

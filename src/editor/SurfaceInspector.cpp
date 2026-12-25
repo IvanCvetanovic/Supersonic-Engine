@@ -105,6 +105,9 @@ bool DrawTable(entt::registry& registry) {
         ImGui::PopID();
     }
 
+    // Both off while a file that the table was not read from is at the path: an entry added could not be saved, and saving would cost the file.
+    const bool canSave = library.CanSave();
+    ImGui::BeginDisabled(!canSave);
     if (ImGui::Button("Add##surfaces")) {
         for (int n = 1;; ++n) {
             if (table.Add("surface " + std::to_string(n)) != nullptr) break;
@@ -118,6 +121,7 @@ bool DrawTable(entt::registry& registry) {
         if (!library.Save(error)) ImGui::OpenPopup("Surface table save##surfaces");
         changed = true;
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Reload##surfaces")) {
         library.Reload();
@@ -127,6 +131,7 @@ bool DrawTable(entt::registry& registry) {
         ImGui::TextUnformatted("The surface table could not be written; see the log.");
         ImGui::EndPopup();
     }
+    if (!canSave) ImGui::TextUnformatted("Add and Save are off: the file is not what this table was read from. Fix or remove it, then Reload.");
     ImGui::TextDisabled("Edits are in memory until Save. The engine plays and spawns nothing from this table: a game reads it.");
     ImGui::TreePop();
     return changed;
