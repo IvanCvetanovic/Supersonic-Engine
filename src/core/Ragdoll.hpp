@@ -77,6 +77,10 @@ RagdollDefinition Generate(const Skeleton& skeleton, const RagdollGenerateOption
 
 std::string ToJson(const RagdollDefinition& definition);
 
+// The generated definition written to `path`, to be tuned by hand. False, with `error`, and no file made, when there is one already or the rig
+// has no bone to make.
+bool SaveGenerated(const Skeleton& skeleton, const std::string& path, std::string& error);
+
 // False, with `error` saying what is wrong, and `out` untouched.
 bool Parse(const std::string& text, RagdollDefinition& out, std::string& error);
 

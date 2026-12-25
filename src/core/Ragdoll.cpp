@@ -5,6 +5,9 @@
 #include "core/Skeleton.hpp"
 
 #include <algorithm>
+#include <system_error>
+#include <fstream>
+#include <filesystem>
 #include <cmath>
 #include <cstdio>
 #include <numeric>
@@ -217,6 +220,26 @@ std::string ToJson(const RagdollDefinition& definition) {
     }
     out << "\n  ]\n}\n";
     return out.str();
+}
+
+bool SaveGenerated(const Skeleton& skeleton, const std::string& path, std::string& error) {
+    std::error_code exists;
+    if (std::filesystem::exists(path, exists)) {
+        error = path + " exists already";
+        return false;
+    }
+    const RagdollDefinition definition = Generate(skeleton);
+    if (definition.bones.empty()) {
+        error = "the rig has no bone long enough for a body";
+        return false;
+    }
+    std::ofstream file(path, std::ios::binary);
+    file << ToJson(definition);
+    if (!file) {
+        error = path + " cannot be written";
+        return false;
+    }
+    return true;
 }
 
 bool Parse(const std::string& text, RagdollDefinition& out, std::string& error) {

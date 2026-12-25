@@ -23,14 +23,17 @@
 #include "core/SaveGame.hpp"
 #include "core/SceneSwitch.hpp"
 #include "core/SimulationHost.hpp"
+#include "editor/InspectorPanel.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <imgui.h>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -1318,6 +1321,92 @@ void testASwitchKeepsAPersistedRagdollsBodies() {
     CHECK(plan.kept.count(kept) == 1 && plan.kept.count(gone) == 0);
 }
 
+// ---- the editor ------------------------------------------------------------------------------------------------------------------
+
+void testAGeneratedDefinitionCanBeWrittenOnce() {
+    const fs::path folder = scratch("write");
+    const std::string path = (folder / "humanoid.ragdoll").string();
+    std::string error;
+    CHECK_MSG(Ragdoll::SaveGenerated(humanoid(), path, error), error);
+    const auto read = [&path] {
+        std::ifstream in(path, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const std::string written = read();
+    RagdollDefinition back;
+    CHECK_MSG(Ragdoll::Parse(written, back, error), error);
+    CHECK(Ragdoll::ToJson(back) == Ragdoll::ToJson(Ragdoll::Generate(humanoid())));
+    // It does not overwrite what a person may have tuned.
+    error.clear();
+    CHECK(!Ragdoll::SaveGenerated(humanoid(), path, error));
+    CHECK_MSG(error.find("exists") != std::string::npos, error);
+    CHECK(read() == written);
+    // A rig with nothing to make a body of writes no file.
+    Skeleton stub;
+    stub.joints.resize(1);
+    const std::string none = (folder / "stub.ragdoll").string();
+    CHECK(!Ragdoll::SaveGenerated(stub, none, error));
+    CHECK(!fs::exists(none));
+}
+
+struct HeadlessUi {
+    HeadlessUi() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessUi() { ImGui::DestroyContext(); }
+    HeadlessUi(const HeadlessUi&) = delete;
+    HeadlessUi& operator=(const HeadlessUi&) = delete;
+};
+
+// The vertices of the third frame of the inspector over `selected`.
+std::size_t pictureOf(InspectorPanel& panel, entt::registry& registry, entt::entity selected) {
+    std::size_t vertices = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, selected);
+        ImGui::Render();
+        const ImDrawData* data = ImGui::GetDrawData();
+        vertices = 0;
+        for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) vertices += static_cast<std::size_t>(data->CmdLists[list]->VtxBuffer.Size);
+    }
+    return vertices;
+}
+
+void testTheInspectorShowsARagdollAndAFrameChangesNothing() {
+    HeadlessUi context;
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.3f, 0.0f));
+    town.registry.emplace<SkinnedMeshComponent>(character).skeletonID = town.rig;
+    InspectorPanel panel;
+    panel.SetAnimationLibrary(&town.library);
+
+    const std::size_t none = pictureOf(panel, town.registry, character);
+    town.registry.emplace<RagdollComponent>(character);
+    const std::size_t shown = pictureOf(panel, town.registry, character);
+    CHECK_MSG(shown > none, "a ragdoll section (" + std::to_string(shown) + " against " + std::to_string(none) + ")");
+
+    const std::uint64_t before = StateHash::Compute(town.registry);
+    pictureOf(panel, town.registry, character);
+    CHECK_EQ(StateHash::Compute(town.registry), before);
+    const RagdollComponent& after = town.registry.get<RagdollComponent>(character);
+    CHECK(after.definitionPath.empty() && after.freezeAfter == 2.0f && after.layer == CollisionLayer::kDefault);
+
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    const std::size_t ragdolled = pictureOf(panel, town.registry, character);
+    CHECK_MSG(ragdolled > shown, "and says it is one (" + std::to_string(ragdolled) + " against " + std::to_string(shown) + ")");
+}
+
 } // namespace
 
 static void runTests() {
@@ -1349,6 +1438,8 @@ static void runTests() {
     testTheHashSeesTheRagdoll();
     testTheCodecCarriesARagdollComponent();
     testASwitchKeepsAPersistedRagdollsBodies();
+    testAGeneratedDefinitionCanBeWrittenOnce();
+    testTheInspectorShowsARagdollAndAFrameChangesNothing();
 }
 
 TEST_MAIN("test_ragdoll", 20)

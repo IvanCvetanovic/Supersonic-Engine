@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The inspector has a Ragdoll section, and `Ragdoll::SaveGenerated` (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive
+Changed:    The inspector lists a `RagdollComponent` (Add Component > Ragdoll): the definition path, a button that writes the generated definition beside the model (`<model>.ragdoll`, never over a file that is there) and the fields; an entity that is a ragdoll says so. `Ragdoll::SaveGenerated` is what the button calls.
+Affects:    Nothing without the component.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ragdoll` (the written file reads back as the generated definition and is not overwritten; the section is drawn and a frame changes nothing); no window looked at.
+
 ### Ragdolls are saved, hashed and kept across a switch (HP8)    the commit that carries this entry, 25 December 2026
 Level:      Additive
 Changed:    A scene file writes `"Ragdoll"` (a `RagdollComponent`, only what differs from the defaults) and `"RagdollBody": true` on each body a ragdoll made. A Runtime checkpoint carries the ragdolls' running state (`"Ragdolls"` and `"RagdollBones"` blocks, only when there are any), so it resumes bit for bit, frozen ones included. A Gameplay slot does not carry a ragdoll: its bodies are destroyed on the first tick after it is restored, and the character comes back as itself (with its animator as it was saved, which is stopped). `StateHash` folds the running state and each body's owner, only for the entities that have them, and the content of a definition file a `RagdollComponent` names. `LoadMode::Switch` keeps the bodies of a kept character. `AssetKind::Ragdoll` is new (the definition path is a watched asset), and `AssetReload::Targets::ReloadRagdoll` is a new virtual with a default of false.

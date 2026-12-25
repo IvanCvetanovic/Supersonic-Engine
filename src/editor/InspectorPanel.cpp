@@ -33,6 +33,7 @@
 #include "core/SocketSystem.hpp"
 #include "core/InverseKinematics.hpp"
 #include "core/RootMotion.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/SoundCue.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenComponent.hpp"
@@ -3145,6 +3146,44 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         ImGui::Spacing();
     }
 
+    // 8b2. A ragdoll (HP8, core/RagdollSystem.hpp): how this character ragdolls when the game asks. A character without the component ragdolls
+    // with the defaults and a definition made from its rig.
+    if (registry.all_of<RagdollComponent>(entity)) {
+        if (removableHeader<RagdollComponent>("Ragdoll", registry, entity)) {
+            auto& ragdoll = registry.get<RagdollComponent>(entity);
+            InputStdString("Definition##ragdoll", ragdoll.definitionPath);
+            if (ragdoll.definitionPath.empty()) {
+                ImGui::TextDisabled("Empty: a definition is made from the rig.");
+            } else if (const std::string error = RagdollLibrary::For(registry).ErrorOf(ragdoll.definitionPath); !error.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "%s", error.c_str());
+            }
+            const auto* mesh = registry.try_get<MeshComponent>(entity);
+            ImGui::BeginDisabled(rig == nullptr || mesh == nullptr || !ragdoll.definitionPath.empty());
+            if (ImGui::Button("Write Generated Definition##ragdoll")) {
+                const std::string path = std::filesystem::path(mesh->filePath).replace_extension(".ragdoll").generic_string();
+                std::string error;
+                if (Ragdoll::SaveGenerated(*rig, path, error)) {
+                    ragdoll.definitionPath = path;
+                } else {
+                    SUPERSONIC_LOG_WARN("Inspector") << "No ragdoll definition written: " << error << std::endl;
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::InputScalar("Layer##ragdoll", ImGuiDataType_U32, &ragdoll.layer, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+            ImGui::InputScalar("Collides With##ragdoll", ImGuiDataType_U32, &ragdoll.collidesWith, nullptr, nullptr, "%08X",
+                               ImGuiInputTextFlags_CharsHexadecimal);
+            ImGui::Checkbox("Self Collide##ragdoll", &ragdoll.selfCollide);
+            ImGui::DragFloat("Freeze After (s)##ragdoll", &ragdoll.freezeAfter, 0.1f, 0.0f, 120.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Rest Distance##ragdoll", &ragdoll.restDistance, 0.005f, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Limit Frequency##ragdoll", &ragdoll.limitFrequency, 0.5f, 0.0f, 60.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        }
+        if (const auto* state = registry.try_get<RagdollStateComponent>(entity)) {
+            if (state->frozen) ImGui::TextDisabled("A ragdoll, frozen in its pose.");
+            else ImGui::TextDisabled("A ragdoll of %d bodies.", static_cast<int>(state->links.size()));
+        }
+        ImGui::Spacing();
+    }
+
     // 8c. BoneAttachComponent (S18): a socket. The prop rides a named joint of a skinned entity's skeleton, on the PRESENTATION
     // side only (core/SocketSystem.hpp): where the model's hand is drawn, never where the simulation puts it.
     if (registry.all_of<BoneAttachComponent>(entity)) {
@@ -3881,6 +3920,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<IKComponent>(entity) && ImGui::MenuItem("Inverse Kinematics")) {
             registry.emplace<IKComponent>(entity).chains.emplace_back();
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<RagdollComponent>(entity) && ImGui::MenuItem("Ragdoll")) {
+            registry.emplace<RagdollComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<FootIKComponent>(entity) && ImGui::MenuItem("Foot IK")) {
