@@ -291,6 +291,47 @@ void testASecondSilentPlayerIsDroppedWhileTheFirstDropIsRunning() {
     CHECK_MSG(game.firstDisagreement({0, 1}, 0, std::min(game.at(0).tick, game.at(1).tick)) == kNone, "and they agree");
 }
 
+// The cut is the highest holding, but the only player holding that far may die before it has given the ticks to anybody. It is dropped too, and the
+// first cut is lowered to what those left hold: none of them can have composed past that.
+void testTheCutComesDownWhenItsOnlyHolderGoes() {
+    Game game(4);
+    game.run(60);
+    // Player 3 reaches only player 1 for a while, then nobody.
+    game.at(3).cut->blocked.insert(game.address(0));
+    game.at(3).cut->blocked.insert(game.address(2));
+    game.run(6);
+    for (int i = 0; i < 4; ++i) game.at(3).cut->blocked.insert(game.address(i));
+    game.at(3).dead = true;
+    game.run(20);
+    const uint64_t far = game.of(1).NextNeeded(3);
+    const uint64_t near = std::max(game.of(0).NextNeeded(3), game.of(2).NextNeeded(3));
+    CHECK_MSG(far > near, "player 1 holds further than the others: " + text(far) + " against " + text(near));
+    CHECK(game.of(0).RequestDrop(3, 1));
+    game.run(1);   // player 1 says what it holds, and is gone before it can send any of it
+    for (int i = 0; i < 4; ++i) game.at(1).cut->blocked.insert(game.address(i));
+    game.at(1).dead = true;
+    game.run(100);
+    CHECK_EQ(game.of(0).DroppedFrom(3).value_or(kNone), far);
+    const uint64_t stalledAt = game.at(0).tick;
+    CHECK(game.of(0).Report().stalled);
+    CHECK(game.of(0).RequestDrop(1, 1));
+    game.run(200);
+    CHECK_MSG(game.at(0).tick > stalledAt + 100 && game.at(2).tick > stalledAt + 100, "the two left go on: " + text(game.at(0).tick));
+    CHECK_EQ(game.of(0).DroppedFrom(3).value_or(kNone), near);
+    CHECK(game.of(2).DroppedFrom(3) == game.of(0).DroppedFrom(3));
+    CHECK(game.of(2).DroppedFrom(1) == game.of(0).DroppedFrom(1) && game.of(0).DroppedFrom(1).has_value());
+    const uint64_t end = std::min(game.at(0).tick, game.at(2).tick);
+    CHECK_MSG(game.firstDisagreement({0, 2}, 0, end) == kNone, "every tick composed the same: first difference at " + text(game.firstDisagreement({0, 2}, 0, end)));
+    bool afterEmpty = true;
+    bool beforeSaid = true;
+    for (const auto& [tick, payloads] : game.at(2).composed) {
+        if (tick >= near && !payloads[3].empty()) afterEmpty = false;
+        if (tick >= 8 && tick < near && payloads[3] != Game::word(3, tick)) beforeSaid = false;
+    }
+    CHECK(afterEmpty);
+    CHECK(beforeSaid);
+}
+
 // ---- the sync packet's section ------------------------------------------------------------------------------------------------
 
 SyncPacket syncWithDrops() {
@@ -1452,6 +1493,7 @@ void runTests() {
     testADroppedPlayerWhoIsStillThereIsTold();
     testAPlayerWhoNeverSaidAnythingIsDroppedFromTheStart();
     testASecondSilentPlayerIsDroppedWhileTheFirstDropIsRunning();
+    testTheCutComesDownWhenItsOnlyHolderGoes();
     testASyncPacketCarriesWhatIsBeingDroppedAndHasOneEncoding();
     testTheSessionCommandsAreTheirOwnTypesAndLeaveTheRestAlone();
     testPauseIsAWorldHoldAndSpeedIsTheDial();

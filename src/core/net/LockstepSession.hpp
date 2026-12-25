@@ -80,7 +80,9 @@ namespace Supersonic::Net {
 // the highest of those holdings, and every tick below it is real for everybody (a peer that lacks some is sent them by a peer that has them, as input packets naming the dropped slot, taken
 // only while that slot is being dropped and only from another player's address) and every tick from it on is empty for that player. No peer can have composed a tick at or after the cut with
 // that player's bytes, because it composes a tick only when it holds them and nobody held one there. Holdings differ by no more than the ticks in flight, far inside the ring. A second player
-// may be dropped while the first drop is running; a player being dropped is no longer asked about another. The dropped player, if it is still listening, reads the host's word and Removed()
+// may be dropped while the first drop is running; a player being dropped is no longer asked about another. If that second player was the only one holding up to the cut, the host lowers the cut
+// to what those left hold, once each of them has said it knows of both drops (so it takes nothing more from the second): none of them can have composed past it. A player that isolates a slot
+// forgets the ticks of it that it holds beyond a gap, so that what it holds only grows with what another player who stays has. The dropped player, if it is still listening, reads the host's word and Removed()
 // is true from then on. The `policy` byte is the game's own and travels with the cut.
 struct LockstepConfig {
     uint8_t localSlot{0};
@@ -212,6 +214,7 @@ private:
         std::vector<uint64_t> relayedAt;     // ... and when
     };
     struct Peer {
+        uint32_t knows{0};          // bit s set: a sync of theirs has listed the drop of slot s
         bool news{false};           // something of a drop changed: say so soon
         bool inputSent{false};
         bool gapSent{false};

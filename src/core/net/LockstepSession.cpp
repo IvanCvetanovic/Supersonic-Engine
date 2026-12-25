@@ -230,6 +230,7 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet, 
 
     // THE DROPS the sender sees. Only the host starts one or chooses its cut; every participant says what it holds.
     for (const SyncDrop& d : packet.drops) {
+        if (d.slot < m_config.playerCount) peer.knows |= uint32_t(1) << d.slot;
         if (d.slot == m_config.localSlot) {
             if (packet.slot == 0) m_removed = true;
             continue;
@@ -242,7 +243,8 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet, 
         }
         drop.have[packet.slot] = drop.heard[packet.slot] ? std::max(drop.have[packet.slot], d.have) : d.have;
         drop.heard[packet.slot] = true;
-        if (packet.slot == 0 && d.hasCut && !drop.hasCut) {
+        // The host's cut, or a lower one: it comes down when the only player holding up to it is dropped too.
+        if (packet.slot == 0 && d.hasCut && (!drop.hasCut || d.cut < drop.cut)) {
             drop.hasCut = true;
             drop.cut = d.cut;
             drop.policy = d.policy;
@@ -305,6 +307,9 @@ void LockstepSession::startDrop(uint8_t slot, uint8_t policy) {
     drop.heard.assign(players, false);
     drop.relayedFrom.assign(players, 0);
     drop.relayedAt.assign(players, 0);
+    // What is held beyond a gap is forgotten: from here what this player holds of it grows only with what another one has (THE AGREED DROP).
+    for (Cell& c : m_ring[slot])
+        if (c.present && c.tick >= m_nextNeeded[slot]) c.present = false;
     tellNews();
     trimLocal();
 }
@@ -315,17 +320,21 @@ void LockstepSession::tellNews() {
 
 void LockstepSession::settleDrops() {
     if (m_config.localSlot != 0) return;
+    uint32_t dropping = 0;
+    for (uint8_t slot = 1; slot < m_config.playerCount; ++slot)
+        if (m_drops[slot].active) dropping |= uint32_t(1) << slot;
     for (uint8_t slot = 1; slot < m_config.playerCount; ++slot) {
         Drop& drop = m_drops[slot];
-        if (!drop.active || drop.hasCut) continue;
+        if (!drop.active) continue;
         uint64_t highest = m_nextNeeded[slot];
         bool all = true;
         for (uint8_t other = 0; other < m_config.playerCount && all; ++other) {
             if (!participant(other, slot)) continue;
-            if (!drop.heard[other]) all = false;
+            // A chosen cut comes down only on the word of players who take nothing more from anybody now being dropped.
+            if (!drop.heard[other] || (drop.hasCut && (m_peers[other].knows & dropping) != dropping)) all = false;
             else highest = std::max(highest, drop.have[other]);
         }
-        if (!all) continue;
+        if (!all || (drop.hasCut && highest >= drop.cut)) continue;
         drop.hasCut = true;
         drop.cut = highest;
         tellNews();
