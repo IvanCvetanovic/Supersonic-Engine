@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/AudioLedger.hpp"
 #include "core/GlobalState.hpp"
 #include "core/CameraFollow.hpp"
@@ -12,6 +13,7 @@
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneMembership.hpp"
+#include "core/SimAnimator.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TweenComponent.hpp"
@@ -102,6 +104,7 @@ constexpr uint64_t kSceneMemberDomain = 0x53434d454d424552ull; // "SCMEMBER": th
 constexpr uint64_t kLoadedScenesDomain = 0x4c4f414445445343ull; // "LOADEDSC": the additive scenes that are loaded (X4)
 constexpr uint64_t kHeightmapDomain = 0x4845494748544d50ull;    // "HEIGHTMP": the heightmap file a terrain collider is read from (S25)
 constexpr uint64_t kProjectileDomain = 0x50524f4a45435449ull;   // "PROJECTI": a projectile's running state (HP1)
+constexpr uint64_t kSimAnimatorDomain = 0x53494d414e494d21ull;   // "SIMANIM!": an animator that runs on the tick (HP5)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -586,6 +589,41 @@ uint64_t Compute(const entt::registry& registry) {
                 hash = mix(hash, &status, 1);
                 hash = mix(hash, &digest.contentHash, sizeof(digest.contentHash));
             }
+        }
+
+        // AN ANIMATOR THAT RUNS ON THE TICK (AnimatorComponent::simulated, core/SimAnimator.hpp, card HP5), folded only for one that is: an animator on the frame clock is presentation
+        // and contributes nothing, as before. What the tick writes and a later tick reads: the clip asked for, the one playing and the one fading out, the clocks, the fade, the
+        // switches, and the tick count with its anchor. Not the authored blend and start-phase numbers (their effect is in the clocks once a switch happens) and not the picture's
+        // step. The rig is folded by its CONTENT, decoded on demand as a heightmap's is, so a run that replays against a changed file diverges and a cold cache hashes as a warm one.
+        if (const auto* animator = registry.try_get<const AnimatorComponent>(entity); animator != nullptr && animator->simulated) {
+            hash = mix(hash, &kSimAnimatorDomain, sizeof(kSimAnimatorDomain));
+            Mixer out(hash);
+            for (const std::string* name : {&animator->clipName, &animator->activeClip, &animator->blendFromClip}) {
+                out.U64(name->size());
+                out.Text(*name);
+            }
+            out.F32(animator->time);
+            out.F32(animator->speed);
+            out.F32(animator->blendFromTime);
+            out.F32(animator->blendRemaining);
+            out.F32(animator->blendTotal);
+            out.Bool(animator->loop);
+            out.Bool(animator->playing);
+            out.Bool(animator->finished);
+            if (const auto* clock = registry.try_get<const SimAnimatorComponent>(entity)) {
+                out.U64(clock->ticks);
+                for (const float value : {clock->anchorTime, clock->anchorFromTime, clock->anchorRemaining, clock->anchorSpeed, clock->anchorDelta,
+                                          clock->lastTime, clock->lastFromTime, clock->lastRemaining}) {
+                    out.F32(value);
+                }
+                out.Bool(clock->anchorLoop);
+            }
+            uint64_t digest = 0;
+            const auto* mesh = registry.try_get<const MeshComponent>(entity);
+            AnimationLibrary* const* library = registry.ctx().find<AnimationLibrary*>();
+            if (mesh != nullptr && library != nullptr && *library != nullptr) digest = (*library)->DigestOf((*library)->Acquire(mesh->filePath));
+            out.U64(digest);
+            hash = out.Value();
         }
 
         // Addition, so the order entities are visited in cannot change the

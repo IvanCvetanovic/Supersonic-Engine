@@ -54,6 +54,11 @@ public:
     const Skeleton* GetSkeleton(uint32_t id) const;
     const std::vector<AnimationClip>* GetClips(uint32_t id) const;
 
+    // A 64-bit digest of everything a pose and its events are made from (joints, clips, keys, events), for the state hash of the
+    // animators that run on the tick (HP5): a replay that reads another file disagrees. Worked out once per generation, when first
+    // asked. 0 for an id that is not loaded.
+    uint64_t DigestOf(uint32_t id) const;
+
     // Named lookup, falling back to the first clip when the name is empty and to
     // nothing at all when it does not match - so a mistyped name leaves the mesh
     // in bind pose rather than silently playing something else.
@@ -69,6 +74,10 @@ private:
         // Starts at 1, so 0 can mean "no rig" without colliding with a real
         // generation of a rig that has never been reloaded.
         uint32_t generation{1};
+
+        // DigestOf's answer for this generation, once asked.
+        mutable uint64_t digest{0};
+        mutable bool digested{false};
     };
 
     std::vector<Entry> m_entries;

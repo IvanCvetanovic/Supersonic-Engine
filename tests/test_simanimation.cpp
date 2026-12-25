@@ -20,6 +20,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/Skeleton.hpp"
 
@@ -724,6 +725,58 @@ void testThePictureIsDrawnBetweenTheLastTwoTicks() {
     CHECK_EQ(scrubbed.time, 0.75f);
 }
 
+// ---- the state hash -----------------------------------------------------------------------------------------------------------
+
+std::uint64_t hashOf(World& world) { return StateHash::Compute(world.registry); }
+
+// One ticked walker of the rig under `key`, and its hash.
+std::uint64_t tickedHash(const std::shared_ptr<AnimationLibrary>& library, const std::string& key, bool simulated,
+                         const std::function<void(World&, entt::entity)>& change = {}) {
+    World world;
+    world.library = library;
+    world.registry.ctx().insert_or_assign<AnimationLibrary*>(library.get());
+    const auto entity = world.walker(key, "Turn", simulated);
+    for (int i = 0; i < 5; ++i) SimAnimationSystem::Tick(world.registry, kDt);
+    if (change) change(world, entity);
+    return hashOf(world);
+}
+
+void testOnlyASimulatedAnimatorIsHashed() {
+    const auto library = std::make_shared<AnimationLibrary>();
+    World build;
+    insertTwisting(*library);
+    // The same rig under another key, and one whose last key differs.
+    const std::vector<AnimationClip> clips = *library->GetClips(library->Acquire("twisting"));
+    library->Insert("same", chain(6), clips);
+    std::vector<AnimationClip> other = clips;
+    other[0].channels[0].values[2] = stored(aboutZ(1.0f));
+    library->Insert("changed", chain(6), other);
+
+    using Change = std::function<void(World&, entt::entity)>;
+    const auto time = Change([](World& w, entt::entity e) { w.registry.get<AnimatorComponent>(e).time += 0.125f; });
+
+    // A frame-clocked animator is in no hash, as before.
+    CHECK_EQ(tickedHash(library, "twisting", false), tickedHash(library, "twisting", false, time));
+    // A simulated one is: what a tick wrote and the next reads.
+    const std::uint64_t base = tickedHash(library, "twisting", true);
+    CHECK_EQ(base, tickedHash(library, "twisting", true));
+    CHECK_MSG(base != tickedHash(library, "twisting", false), "simulated at all");
+    CHECK_MSG(base != tickedHash(library, "twisting", true, time), "its clock");
+    CHECK_MSG(base != tickedHash(library, "twisting", true, Change([](World& w, entt::entity e) { w.registry.get<AnimatorComponent>(e).activeClip = "Turn z"; })),
+              "the clip it plays");
+    CHECK_MSG(base != tickedHash(library, "twisting", true, Change([](World& w, entt::entity e) { w.registry.get<AnimatorComponent>(e).blendRemaining = 0.1f; })),
+              "its fade");
+    CHECK_MSG(base != tickedHash(library, "twisting", true, Change([](World& w, entt::entity e) { ++w.registry.get<SimAnimatorComponent>(e).ticks; })),
+              "its tick count");
+    CHECK_MSG(base != tickedHash(library, "twisting", true, Change([](World& w, entt::entity e) { w.registry.get<SimAnimatorComponent>(e).anchorTime += 0.5f; })),
+              "its anchor");
+    // What only the picture reads is not.
+    CHECK_EQ(base, tickedHash(library, "twisting", true, Change([](World& w, entt::entity e) { w.registry.get<SimAnimatorComponent>(e).stepSeconds = 0.0f; })));
+    // The rig's content, not its path.
+    CHECK_EQ(base, tickedHash(library, "same", true));
+    CHECK_MSG(base != tickedHash(library, "changed", true), "a changed key");
+}
+
 void runTests() {
     testLinearRotationIsANormalisedLerp();
     testNlerpTakesTheShortWayRound();
@@ -740,6 +793,7 @@ void runTests() {
     testARuntimeSlotCarriesTheTickClockMidFade();
     testTheQueryPosesTheAskedJointsAsThePictureDoes();
     testThePictureIsDrawnBetweenTheLastTwoTicks();
+    testOnlyASimulatedAnimatorIsHashed();
 }
 
 } // namespace

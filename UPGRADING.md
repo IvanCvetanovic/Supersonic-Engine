@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A simulated animator is in the state hash (HP5)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a world with an animator marked `simulated`)
+Changed:    `StateHash::Compute` folds, for an animator marked `simulated`, the clip names, clocks, fade, switches, its tick count and anchor, and a digest of the rig's content (`AnimationLibrary::DigestOf`, new), loaded on demand so a cold run hashes as a warm one and a headless run as a windowed one. A frame-clocked animator stays out of the hash.
+Affects:    No game: nothing sets the flag.
+To do:      Nothing.
+Fallout:    none. No pinned value moves: a world without a simulated animator hashes as it did (`test_determinism` and every recorded checkpoint unchanged).
+Migrator:   none.
+Switch:     leave the flag off.
+Verified:   `test_simanimation`, `test_determinism`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### A tick can ask where a simulated animator's joint is, and it is drawn between ticks (HP5)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new functions of `SimAnimationSystem`: `JointModelMatrices`, `JointWorld`, `RenderAt`); Behaviour only for an animator marked `simulated`
 Changed:    `SimAnimationSystem::JointModelMatrices` and `JointWorld` pose only the asked joints (and their parents) of a simulated animator as of its last tick, with `SamplePoseDet`: the same answer on every machine and headless, so a tick may act on it (`SocketSystem::JointWorld` stays the picture's). `AnimationSystem::EvaluatePoses` draws a simulated animator `SimulationClock::alpha` of the way between the last two ticks, as interpolated transforms are drawn; a paused, held or scrubbed one is drawn where it is.
