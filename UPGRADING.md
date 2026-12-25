@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A JSON value knows where it was read from (HP13)    the commit that carries this entry, 25 December 2026
+Level:      Compile (source-compatible API additions; `Json::Type` is now `: std::uint8_t`)
+Changed:    `Json::Value::Offset()`, the byte of the parsed text a value begins at (0 for one built in code), `Json::LineOfOffset`, and `Parser::ErrorWhy()` / `ErrorOffset()`, the parse error without its " at offset N" and that N. `Json::Type` is one byte, so a `Value` is no bigger.
+Affects:    No game: only code that forward-declares `Supersonic::Json::Type` would have to say `: std::uint8_t`, and none is known to.
+To do:      Nothing.
+Fallout:    none. No file format, message or pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_json` (572 checks) and `test_animgraph`; no game suite run.
+
 ### An interactive run loads an HDRI or a reflection probe in the background    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the first seconds of an interactive editor or game run whose scene names an HDRI or a probe, and an edited one); source-compatible API additions
 Changed:    The convolution of an HDRI ran inside the frame that first asked for it, seconds of work with nothing on screen. A run a person watches (no `--frames`, `--fixed-step`, `--screenshot`, `--record`, `--replay` or `--hidden`) now does it in a job: the scene is lit as without the HDRI (the analytic hemisphere), or by the previous environment, until the result is swapped in, and a reflection probe lights nothing until its own file is in. What a job computed is kept as `cache/ibl/<16 hex>.ibl` (about 6.3 MB each, at most sixteen, and a half-written one that a killed process left is swept a day later by the next write) under the user data folder, the manifest's title for a game, "Supersonic Engine" for the editor, and a later start reads it. New: `VulkanRenderer::SetEnvironmentLoading`, `GetEnvironmentSlots`, `EnvironmentLoadPending`, `EnvironmentProbe::Adopt`, `core/EnvironmentBake.hpp`, `core/EnvironmentCache.hpp`, `LaunchOptions::loadsEnvironmentsInBackground`; `EnvironmentMap::Irradiance` and `Prefilter` take an optional `Rows` (with a `beforeRow` hook for a suite), `LoadRadiance` an optional cancel flag, `EnvironmentProbe::Load` an optional `EnvironmentBake::Sizes`, and `VulkanRenderer::SetEnvironmentBakeSizes` (for a suite) replaces the sizes a renderer bakes at; the default and the "Loaded ... into a 256 cube" log line are as before.
