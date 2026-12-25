@@ -14,6 +14,7 @@
 #include "core/ScriptEngine.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
+#include "editor/InspectorPanel.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -22,6 +23,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 using namespace Supersonic;
 
@@ -704,6 +708,66 @@ static void testHitsPushWhatIsDynamic() {
     }
 }
 
+// The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; the sweep test_feedback makes). A widget is found by
+// its ImGui id: the window's, then the entity, then the label.
+struct InspectorFrames {
+    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    // Points at the widget with this label, sweeping down the panel; false when no row is it.
+    bool pointAt(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            ImGui::GetIO().AddMousePosEvent(30.0f, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    void click() {
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+static void testTheInspectorShowsAProjectile() {
+    for (const bool has : {true, false}) {
+        World w;
+        const entt::entity entity = makeNamed(w.registry, "Bullet", glm::vec3(0.0f));
+        if (has) w.registry.emplace<ProjectileComponent>(entity);
+        InspectorFrames inspector(w.registry, entity);
+        for (int i = 0; i < 3; ++i) inspector.frame();
+        const bool found = inspector.pointAt("Hit Triggers##projectile");
+        CHECK_MSG(found == has, has ? "the section draws" : "no section without the component");
+        if (!found || !has) continue;
+        inspector.click();
+        CHECK_MSG(w.registry.get<ProjectileComponent>(entity).hitTriggers, "the box is the component's");
+    }
+}
+
 void runTests() {
     testTheAuthoredFieldsRoundTripAndTheRunningStateDoesNot();
     testTheRunningStateIsHashedAndAuthoredTuningIsNot();
@@ -719,6 +783,7 @@ void runTests() {
     testTriggersAndTheLayerMask();
     testTileMaps();
     testHitsPushWhatIsDynamic();
+    testTheInspectorShowsAProjectile();
 }
 
 } // namespace
