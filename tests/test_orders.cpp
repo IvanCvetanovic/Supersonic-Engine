@@ -1101,6 +1101,21 @@ void testASessionKeepsItsRules() {
     CommandRecording reread;
     std::string error;
     CHECK_MSG(CommandRecording::Parse(strict.Log().Write(), reread, error), error);
+    // The run is handed the very list its replay will be handed: in the canonical order, repeats once.
+    CommandSession ordered;
+    ordered.StartRecording(kTick);
+    Command resume = moveTo(1, 1, {1}, 2.5f, 1.5f);
+    Command pause = moveTo(0, 1, {1}, 1.5f, 1.5f);
+    std::vector<Command> live = {resume, pause, resume};
+    CHECK(ordered.Step(registry, 0, live));
+    ordered.Finish(registry);
+    CommandSession played;
+    played.StartReplay(ordered.Log());
+    std::vector<Command> again;
+    CHECK(played.Step(registry, 0, again));
+    CHECK(live == again);
+    CHECK_EQ(live.size(), 2u);
+    CHECK(live.size() == 2 && live[0].player == 0 && live[1].player == 1);
     // A replay that skips a logged tick, or runs at another step, has parted from the log.
     CommandSession skipped;
     skipped.StartReplay(record.Log());

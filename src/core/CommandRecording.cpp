@@ -237,13 +237,11 @@ bool CommandSession::Step(const entt::registry& registry, uint64_t tick, std::ve
     if (m_mode == Mode::Record) {
         if (m_log.checkpoints.empty() || tick % m_interval == 0) m_log.checkpoints.push_back({tick, StateHash::Compute(registry)});
         // What the log cannot hold is not carried out either, so that the run and its replay see the same commands.
+        // Likewise the order and the repeats: the run is given the list its replay will be.
         for (Command& command : commands) Commands::Canonicalise(command);
         std::erase_if(commands, [](const Command& command) { return !representable(command); });
-        if (!commands.empty()) {
-            CommandTick entry{tick, commands};
-            Commands::SortAndDeduplicate(entry.commands);
-            m_log.commands.push_back(std::move(entry));
-        }
+        Commands::SortAndDeduplicate(commands);
+        if (!commands.empty()) m_log.commands.push_back({tick, commands});
         m_next = tick + 1;
         m_log.ticks = m_next;
         return true;

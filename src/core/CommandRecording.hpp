@@ -70,7 +70,7 @@ public:
     bool Replaying() const { return m_mode == Mode::Replay; }
 
     // Once a tick, ticks ascending (Commands::CurrentTick), BEFORE the commands are applied: the checkpoint is of the world as the tick finds it.
-    // Recording: keeps `commands` (dropping from them what the log cannot hold, a point past the limit or too many units) and, on the interval, a checkpoint. Replaying: puts the logged commands of the tick into `commands` in place of what was there, and
+    // Recording: keeps `commands` (made what the log keeps and its replay gives back: without what it cannot hold, a point past the limit or too many units, in the canonical order, repeats once) and, on the interval, a checkpoint. Replaying: puts the logged commands of the tick into `commands` in place of what was there, and
     // compares a logged checkpoint. False for a tick that does not ascend, and past the recording's end (with `commands` emptied). Off: nothing, true.
     bool Step(const entt::registry& registry, uint64_t tick, std::vector<Command>& commands);
 
