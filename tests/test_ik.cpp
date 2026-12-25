@@ -18,6 +18,9 @@
 #include "core/SimAnimator.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
+#include "editor/InspectorPanel.hpp"
+
+#include <imgui.h>
 #include "core/Skeleton.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -755,6 +758,69 @@ void testTheComponentsAreSavedWithTheirScene() {
     for (auto [entity, loaded] : more.view<IKComponent>().each()) CHECK_EQ(loaded.chains.size(), kMaxIKChains);
 }
 
+// ---- the inspector ---------------------------------------------------------------------------------------------------------------
+
+struct HeadlessUi {
+    HeadlessUi() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 6000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessUi() { ImGui::DestroyContext(); }
+    HeadlessUi(const HeadlessUi&) = delete;
+    HeadlessUi& operator=(const HeadlessUi&) = delete;
+};
+
+// The vertices of the third frame of the inspector over `selected`.
+std::size_t pictureOf(InspectorPanel& panel, entt::registry& registry, entt::entity selected) {
+    std::size_t vertices = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 5900.0f));
+        panel.OnImGuiRender(registry, selected);
+        ImGui::Render();
+        const ImDrawData* data = ImGui::GetDrawData();
+        vertices = 0;
+        for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) vertices += static_cast<std::size_t>(data->CmdLists[list]->VtxBuffer.Size);
+    }
+    return vertices;
+}
+
+void testTheInspectorShowsTheThreeComponentsAndWritesNothing() {
+    HeadlessUi ui;
+    Scene scene;
+    const entt::entity a = scene.actor("biped", "Stand", glm::vec3(0.0f));
+    scene.registry.emplace<TagComponent>(a).tag = "walker";
+    InspectorPanel panel;
+    panel.SetAnimationLibrary(scene.library.get());
+    const std::size_t none = pictureOf(panel, scene.registry, a);
+
+    scene.registry.emplace<RootMotionComponent>(a);
+    const std::size_t motion = pictureOf(panel, scene.registry, a);
+    CHECK_MSG(motion > none, "a Root Motion section (" + std::to_string(motion) + " against " + std::to_string(none) + ")");
+
+    auto& ik = scene.registry.emplace<IKComponent>(a);
+    const std::size_t empty = pictureOf(panel, scene.registry, a);
+    CHECK_MSG(empty > motion, "an IK section (" + std::to_string(empty) + " against " + std::to_string(motion) + ")");
+    ik.chains.push_back(reach("leftFoot", glm::vec3(1.0f)));
+    const std::size_t listed = pictureOf(panel, scene.registry, a);
+    CHECK_MSG(listed > empty, "a chain's line (" + std::to_string(listed) + " against " + std::to_string(empty) + ")");
+
+    scene.registry.emplace<FootIKComponent>(a) = bipedFeet();
+    const std::size_t feet = pictureOf(panel, scene.registry, a);
+    CHECK_MSG(feet > listed, "a Foot IK section (" + std::to_string(feet) + " against " + std::to_string(listed) + ")");
+
+    // Frames in which nobody touched anything change nothing.
+    const std::string before = SceneSerializer::SerializeToString(scene.registry);
+    pictureOf(panel, scene.registry, a);
+    CHECK(SceneSerializer::SerializeToString(scene.registry) == before);
+}
+
 void runTests() {
     testModelOfIsThePoseWalkedUp();
     testTheHandReachesItsTargets();
@@ -773,8 +839,9 @@ void runTests() {
     testTheStateHashIsTheSameWithAndWithoutIK();
     testTheTicksJointsAreTheAnimatedOnes();
     testTheComponentsAreSavedWithTheirScene();
+    testTheInspectorShowsTheThreeComponentsAndWritesNothing();
 }
 
 } // namespace
 
-TEST_MAIN("ik", 1000)
+TEST_MAIN("ik", 1050)

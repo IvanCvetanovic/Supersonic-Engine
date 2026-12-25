@@ -28,6 +28,8 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/Easing.hpp"
 #include "core/SocketSystem.hpp"
+#include "core/InverseKinematics.hpp"
+#include "core/RootMotion.hpp"
 #include "core/SoundCue.hpp"
 #include "core/SpriteEvents.hpp"
 #include "core/TweenComponent.hpp"
@@ -623,6 +625,30 @@ int ResizeStdString(ImGuiInputTextCallbackData* data) {
 bool InputStdString(const char* label, std::string& value) {
     return ImGui::InputText(label, value.data(), value.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
                             &ResizeStdString, &value);
+}
+
+// A joint of a skeleton by name: a list of the rig's joints when there is one, a text box when there is not. `none` is what an empty name is
+// called, and picking it empties the name (null: an empty name is not offered).
+void JointField(const char* label, std::string& name, const Skeleton* skeleton, const char* none = nullptr) {
+    if (skeleton == nullptr || skeleton->joints.empty()) {
+        InputStdString(label, name);
+        return;
+    }
+    if (ImGui::BeginCombo(label, name.empty() ? (none != nullptr ? none : "(none)") : name.c_str())) {
+        if (none != nullptr && ImGui::Selectable(none, name.empty())) name.clear();
+        for (std::size_t j = 0; j < skeleton->joints.size(); ++j) {
+            const SocketSystem::JointChoice choice = SocketSystem::DescribeJoint(*skeleton, j);
+            const std::string item = choice.label + "##joint" + std::to_string(j);
+            const bool selected = choice.targetable && name == skeleton->joints[j].name;
+            if (ImGui::Selectable(item.c_str(), selected, choice.targetable ? 0 : ImGuiSelectableFlags_Disabled) && choice.targetable) {
+                name = skeleton->joints[j].name;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (!name.empty() && SocketSystem::FindJoint(*skeleton, name) < 0) {
+        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.40f, 1.0f), "'%s' is not a joint of this skeleton.", name.c_str());
+    }
 }
 
 // The inspector's side of ComponentFields: one ImGui widget per field type. A
@@ -2814,6 +2840,93 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         ImGui::Spacing();
     }
 
+    // 8b". Root motion (HP6, core/RootMotion.hpp) and inverse kinematics (core/InverseKinematics.hpp), on the rig this entity poses.
+    const Skeleton* rig = nullptr;
+    if (const auto* skin = registry.try_get<SkinnedMeshComponent>(entity); skin != nullptr && m_animationLibrary) {
+        rig = m_animationLibrary->GetSkeleton(skin->skeletonID);
+    }
+    if (registry.all_of<RootMotionComponent>(entity)) {
+        if (removableHeader<RootMotionComponent>("Root Motion", registry, entity)) {
+            auto& motion = registry.get<RootMotionComponent>(entity);
+            if (const auto* animator = registry.try_get<AnimatorComponent>(entity); animator == nullptr || !animator->simulated) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "This needs an Animator that is Simulated: without one nothing moves.");
+            }
+            JointField("Root Joint", motion.joint, rig, "(the skeleton's root)");
+            ImGuiFieldVisitor visitor(registry);
+            visitor.Entity("Body", motion.body);
+            ImGui::TextDisabled("Empty moves this entity's parent in the hierarchy, or this entity without one.");
+            ImGui::Checkbox("Move the Body", &motion.apply);
+            ImGui::Checkbox("Turn", &motion.turn);
+            ImGui::Checkbox("Vertical", &motion.vertical);
+            ImGui::Checkbox("Use Gravity", &motion.useGravity);
+            ImGui::TextDisabled("Vertical motion adds to gravity: a climb or a scripted jump wants Use Gravity off.");
+            ImGui::TextDisabled("Last tick: %.3f, %.3f, %.3f m; turned %.1f degrees", motion.motion.x, motion.motion.y, motion.motion.z,
+                                glm::degrees(motion.turned));
+        }
+        ImGui::Spacing();
+    }
+    if (registry.all_of<IKComponent>(entity)) {
+        if (removableHeader<IKComponent>("Inverse Kinematics", registry, entity)) {
+            auto& ik = registry.get<IKComponent>(entity);
+            ImGui::TextDisabled("The picture only: the tick's joints, hit zones and the state hash do not see it.");
+            static const char* kTypes[] = {"Two Bone", "Look At", "Aim"};
+            int remove = -1;
+            for (std::size_t i = 0; i < ik.chains.size(); ++i) {
+                IKChain& chain = ik.chains[i];
+                const std::string header = "Chain " + std::to_string(i) + "##ik";
+                const bool shown = ImGui::TreeNode(header.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s, %s", chain.joint.empty() ? "(no joint)" : chain.joint.c_str(), kTypes[static_cast<int>(chain.type)]);
+                if (!shown) continue;
+                int type = static_cast<int>(chain.type);
+                if (ImGui::Combo("Type", &type, kTypes, IM_ARRAYSIZE(kTypes))) chain.type = static_cast<IKType>(type);
+                JointField(chain.type == IKType::TwoBone ? "End Joint" : "Joint", chain.joint, rig);
+                if (chain.type == IKType::Aim) JointField("Tip", chain.tip, rig);
+                ImGuiFieldVisitor visitor(registry);
+                visitor.Entity("Target", chain.target);
+                if (chain.target.id == EntityIds::kNone) ImGui::DragFloat3("Point", &chain.point.x, 0.01f);
+                if (chain.type == IKType::TwoBone) ImGui::DragFloat3("Pole", &chain.pole.x, 0.01f);
+                if (chain.type == IKType::LookAt) ImGui::DragFloat3("Axis", &chain.axis.x, 0.01f);
+                ImGui::SliderFloat("Weight", &chain.weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if (chain.type != IKType::TwoBone) {
+                    ImGui::DragFloat("Max Angle", &chain.maxAngleDegrees, 1.0f, 0.0f, 180.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+                }
+                if (ImGui::SmallButton("Remove Chain")) remove = static_cast<int>(i);
+                ImGui::TreePop();
+            }
+            if (remove >= 0) ik.chains.erase(ik.chains.begin() + remove);
+            ImGui::BeginDisabled(ik.chains.size() >= kMaxIKChains);
+            if (ImGui::Button("Add Chain##ik")) ik.chains.emplace_back();
+            ImGui::EndDisabled();
+        }
+        ImGui::Spacing();
+    }
+    if (registry.all_of<FootIKComponent>(entity)) {
+        if (removableHeader<FootIKComponent>("Foot IK", registry, entity)) {
+            auto& feet = registry.get<FootIKComponent>(entity);
+            ImGui::TextDisabled("Feet on the ground a ray finds, in the picture only.");
+            JointField("Hips", feet.hips, rig, "(leave them)");
+            int remove = -1;
+            for (std::size_t i = 0; i < feet.feet.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                JointField("Foot", feet.feet[i], rig);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove")) remove = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (remove >= 0) feet.feet.erase(feet.feet.begin() + remove);
+            ImGui::BeginDisabled(feet.feet.size() >= kMaxIKFeet);
+            if (ImGui::Button("Add Foot##footik")) feet.feet.emplace_back();
+            ImGui::EndDisabled();
+            ImGui::DragFloat("Ground Height", &feet.ground, 0.01f);
+            ImGui::DragFloat("Max Step", &feet.maxStep, 0.01f, 0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Max Drop", &feet.maxDrop, 0.01f, 0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::InputScalar("Layers", ImGuiDataType_U32, &feet.layerMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+            ImGui::SliderFloat("Weight##footik", &feet.weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        }
+        ImGui::Spacing();
+    }
+
     // 8c. BoneAttachComponent (S18): a socket. The prop rides a named joint of a skinned entity's skeleton, on the PRESENTATION
     // side only (core/SocketSystem.hpp): where the model's hand is drawn, never where the simulation puts it.
     if (registry.all_of<BoneAttachComponent>(entity)) {
@@ -3516,6 +3629,18 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<AnimationGraphComponent>(entity) && ImGui::MenuItem("Animation Graph")) {
             registry.emplace<AnimationGraphComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<RootMotionComponent>(entity) && ImGui::MenuItem("Root Motion")) {
+            registry.emplace<RootMotionComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<IKComponent>(entity) && ImGui::MenuItem("Inverse Kinematics")) {
+            registry.emplace<IKComponent>(entity).chains.emplace_back();
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<FootIKComponent>(entity) && ImGui::MenuItem("Foot IK")) {
+            registry.emplace<FootIKComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         // One empty level, so that the component is in the scene (and is an undo step) as soon as it is added.
