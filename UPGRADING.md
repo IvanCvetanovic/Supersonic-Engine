@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Ragdolls: `core/RagdollSystem.hpp` (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive (new components and a new step in the tick's `physics` block that does nothing without a ragdoll)
+Changed:    A new header, `core/RagdollSystem.hpp`: `RagdollSystem::Activate` gives a skinned character one body per bone of its definition (a capsule or a box jointed to the parent's by a cone-twist joint), `Deactivate`, `Freeze`, `ModelPose` and `Tick`; `RagdollComponent` (definition path, layer and mask, `selfCollide`, `freezeAfter`, `restDistance`, `limitFrequency`), `RagdollSettings::maxBodies` (96) and `RagdollLibrary`. The bodies are ordinary simulation bodies (hashed and replayed as any others), move after the solve (`integrateAfterSolve`), do not collide with each other or with the character, and stop the character's animator. A ragdoll none of whose bodies has moved `restDistance` (0.05 m) in a second is put to sleep by the system, and one asleep for `freezeAfter` (2 s) is frozen: its pose is kept and its bodies destroyed; the oldest is frozen when a new one would pass the cap. `SimulationDriver::Simulate` calls `RagdollSystem::Tick` inside the `physics` step.
+Affects:    Nothing without a ragdoll: the tick's call returns before it reads anything, and no hash, file or picture moves.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     opt-in: call `RagdollSystem::Activate`.
+Verified:   `test_ragdoll` (one body per bone at the rest pose, a humanoid pushed six ways comes to rest within 30 s with nothing inside the floor, its limits, the cap, freezing, waking a resting one, two runs one hash) and `test_simdriver`; no game suite run.
+
 ### Ragdoll definitions: `core/Ragdoll.hpp` (HP8)    the commit that carries this entry, 25 December 2026
 Level:      Additive (new types and functions; nothing calls them yet)
 Changed:    A new header, `core/Ragdoll.hpp`: a `RagdollDefinition` (bones with a capsule or box, a mass and the joint's limits, parents first), `Ragdoll::Generate` from a skeleton's rest pose, and `Ragdoll::ToJson` and `Ragdoll::Parse` for its `.json` file (`"Version": 1`).

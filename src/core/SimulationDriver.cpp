@@ -18,6 +18,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/Profiler.hpp"
 #include "core/RecordingSession.hpp"
 #include "core/RuntimeState.hpp"
@@ -208,6 +209,9 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             // THE PROJECTILES' TICK (HP1), once, after the solver's steps and inside this step's own block: each is swept from where it is to where it will be, so it meets the targets where
             // this tick's solver left them, and the layers and scripts that run next read the hits. It does nothing at all in a registry with no ProjectileComponent.
             ProjectileSystem::Update(m_p.registry, gameTick);
+            // THE RAGDOLLS' TICK (HP8), once, after the solver and the projectiles: a heap that has held still is put to sleep, one that has slept long enough is frozen, and the
+            // bodies of a character that is gone go. It does nothing at all in a registry with no ragdoll.
+            RagdollSystem::Tick(m_p.registry, gameTick);
         } else {
             // HELD: the solver does not run, and it is the solver that clears this list, so the
             // last step's contacts would be appended to this tick's below as if they had just

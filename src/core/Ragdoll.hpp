@@ -63,6 +63,9 @@ struct RagdollGenerateOptions {
 
 namespace Ragdoll {
 
+// The rotation of a matrix, with its scale and shear taken off (and a mirror made a proper rotation); identity for a matrix with no area.
+glm::mat3 RotationOf(const glm::mat4& matrix);
+
 // The model matrices of the rest pose, as the pose pass composes them from each joint's rest translation, rotation and scale.
 std::vector<glm::mat4> RestMatrices(const Skeleton& skeleton);
 

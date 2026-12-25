@@ -4,8 +4,13 @@
 
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Joints.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/Ragdoll.hpp"
+#include "core/RagdollSystem.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/StateHash.hpp"
 #include "core/Skeleton.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -436,6 +441,462 @@ void testABrokenDefinitionIsRefusedWithAReason() {
     refused(head + R"({"Joint": "a", "Shape": "Box", "Size": [1, 1, 1], "Mass": 1, "TwistMinDegrees": 20, "TwistMaxDegrees": -20}]})", "Twist");
 }
 
+// ---- the spawner -----------------------------------------------------------------------------------------------------------------
+
+struct Town {
+    entt::registry registry;
+    AnimationLibrary library;
+    Skeleton skeleton;
+    std::uint32_t rig{0};
+};
+
+// The library holds the humanoid, with one clip that bends the left arm down, and the registry has a floor whose top is at y = 0.
+void found(Town& town, bool floor = true) {
+    town.skeleton = humanoid();
+    AnimationClip droop;
+    droop.name = "Droop";
+    droop.duration = 1.0f;
+    AnimChannel channel;
+    channel.joint = 7;  // arm.L
+    channel.path = AnimPath::Rotation;
+    channel.times = {0.0f, 1.0f};
+    const glm::quat down = glm::angleAxis(radians(-90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    channel.values = {glm::vec4(down.x, down.y, down.z, down.w), glm::vec4(down.x, down.y, down.z, down.w)};
+    droop.channels = {channel};
+    town.rig = town.library.Insert("test://humanoid", town.skeleton, {droop});
+    town.registry.ctx().emplace<AnimationLibrary*>(&town.library);
+    town.registry.ctx().emplace<PhysicsSettings>();
+    EntityIds::Attach(town.registry);
+    if (floor) {
+        const entt::entity ground = town.registry.create();
+        town.registry.emplace<TransformComponent>(ground, glm::vec3(0.0f, -0.5f, 0.0f));
+        town.registry.emplace<BoxColliderComponent>(ground).size = glm::vec3(60.0f, 1.0f, 60.0f);
+    }
+}
+
+entt::entity person(Town& town, const glm::vec3& at, float yaw = 0.0f) {
+    const entt::entity character = town.registry.create();
+    auto& transform = town.registry.emplace<TransformComponent>(character, at);
+    transform.rotation = glm::vec3(0.0f, yaw, 0.0f);
+    town.registry.emplace<MeshComponent>(character).filePath = "test://humanoid";
+    town.registry.emplace<AnimatorComponent>(character).clipName = "Droop";
+    town.registry.emplace<TagComponent>(character).tag = "person";
+    return character;
+}
+
+void run(Town& town, int steps) {
+    for (int i = 0; i < steps; ++i) {
+        PhysicsSystem::Update(town.registry, kStep);
+        RagdollSystem::Tick(town.registry, kStep);
+    }
+}
+
+std::size_t bodiesOf(const Town& town, entt::entity owner) {
+    std::size_t count = 0;
+    for (const auto [body, bone] : town.registry.view<const RagdollBoneComponent>().each()) {
+        if (bone.owner == owner) ++count;
+    }
+    return count;
+}
+
+std::size_t allBones(const Town& town) {
+    const auto view = town.registry.view<const RagdollBoneComponent>();
+    return static_cast<std::size_t>(std::distance(view.begin(), view.end()));
+}
+
+entt::entity bodyOf(const Town& town, entt::entity owner, std::uint32_t joint) {
+    for (const auto [body, bone] : town.registry.view<const RagdollBoneComponent>().each()) {
+        if (bone.owner == owner && bone.joint == joint) return body;
+    }
+    return entt::null;
+}
+
+glm::vec3 worldAnchor(const entt::registry& registry, entt::entity entity, const glm::vec3& local) {
+    return glm::vec3(registry.get<TransformComponent>(entity).getModelMatrix() * glm::vec4(local, 1.0f));
+}
+
+// How far apart the two ends of each ragdoll joint are, the worst.
+float worstJoint(const Town& town) {
+    float worst = 0.0f;
+    for (const auto [body, bone, joint] : town.registry.view<const RagdollBoneComponent, const JointComponent>().each()) {
+        if (joint.connectedBody == entt::null || !town.registry.valid(joint.connectedBody)) continue;
+        worst = std::max(worst, glm::length(worldAnchor(town.registry, body, joint.anchor) -
+                                            worldAnchor(town.registry, joint.connectedBody, joint.connectedAnchor)));
+    }
+    return worst;
+}
+
+void testASpawnGivesOneBodyPerBoneWhereTheRestPoseIs() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(2.0f, 0.0f, 3.0f), 0.7f);
+    town.registry.get<AnimatorComponent>(character).playing = true;
+
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    CHECK(RagdollSystem::IsRagdoll(town.registry, character));
+    CHECK_EQ(RagdollSystem::BodyCount(town.registry), 15u);
+    CHECK_EQ(bodiesOf(town, character), 15u);
+    CHECK_MSG(!town.registry.get<AnimatorComponent>(character).playing, "the animator is stopped");
+    CHECK(!RagdollSystem::Activate(town.registry, character));
+    CHECK_EQ(allBones(town), 15u);
+
+    const RagdollDefinition definition = Ragdoll::Generate(town.skeleton);
+    const glm::mat4 world = town.registry.get<TransformComponent>(character).getModelMatrix();
+    const std::vector<glm::mat4> rest = Ragdoll::RestMatrices(town.skeleton);
+    int joints = 0;
+    for (std::uint32_t i = 0; i < town.skeleton.joints.size(); ++i) {
+        const RagdollBone* authored = boneOf(definition, town.skeleton.joints[i].name);
+        const entt::entity body = bodyOf(town, character, i);
+        CHECK_MSG((authored != nullptr) == (body != entt::null), town.skeleton.joints[i].name);
+        if (authored == nullptr || body == entt::null) continue;
+        const glm::vec3 expected = glm::vec3(world * glm::vec4(glm::vec3(rest[i][3]) + authored->offset, 1.0f));
+        const glm::vec3 at = town.registry.get<TransformComponent>(body).position;
+        CHECK_MSG(glm::length(at - expected) < 1.0e-4f, town.skeleton.joints[i].name);
+        CHECK((town.registry.all_of<RigidBodyComponent, IdComponent>(body)));
+        CHECK(town.registry.get<RigidBodyComponent>(body).mass == authored->mass);
+        CHECK(authored->shape == RagdollShape::Capsule ? town.registry.all_of<CapsuleColliderComponent>(body)
+                                                        : town.registry.all_of<BoxColliderComponent>(body));
+        if (town.registry.all_of<JointComponent>(body)) {
+            ++joints;
+            const JointComponent& joint = town.registry.get<JointComponent>(body);
+            CHECK(joint.type == JointComponent::Type::ConeTwist && joint.useLimit);
+            CHECK(town.registry.all_of<RagdollBoneComponent>(joint.connectedBody));
+        }
+    }
+    CHECK_EQ(joints, 14);
+    CHECK_MSG(worstJoint(town) < 1.0e-4f, "every joint's two ends meet: " + std::to_string(worstJoint(town)));
+
+    // The animator was stopped; taking the ragdoll off gives it back, and the bodies go.
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+    CHECK(!RagdollSystem::IsRagdoll(town.registry, character));
+    CHECK_EQ(allBones(town), 0u);
+    CHECK(town.registry.get<AnimatorComponent>(character).playing);
+    CHECK(!RagdollSystem::Deactivate(town.registry, character));
+
+    // An entity that cannot be one.
+    const entt::entity bare = town.registry.create();
+    town.registry.emplace<TransformComponent>(bare);
+    CHECK(!RagdollSystem::Activate(town.registry, bare));
+}
+
+void testTheSpawnPoseIsTheRecordedOneElseTheSimulatedAnimators() {
+    Town town;
+    found(town);
+    const std::uint32_t upper = 7;  // arm.L, which the clip turns a quarter turn down from the T of the rest pose
+    const std::uint32_t lower = 8;
+    const float armCentre = 0.15f;  // half the upper arm
+    const glm::vec3 shoulder(0.2f, 1.55f, 0.0f);
+
+    // A simulated animator: the clip's pose, on the tick.
+    const entt::entity simulated = person(town, glm::vec3(0.0f));
+    town.registry.get<AnimatorComponent>(simulated).simulated = true;
+    CHECK(RagdollSystem::Activate(town.registry, simulated));
+    const entt::entity arm = bodyOf(town, simulated, upper);
+    CHECK(arm != entt::null);
+    if (arm != entt::null) {
+        const glm::vec3 at = town.registry.get<TransformComponent>(arm).position;
+        CHECK_MSG(glm::length(at - (shoulder + glm::vec3(0.0f, -armCentre, 0.0f))) < 1.0e-3f, "the arm hangs as the clip has it: " + std::to_string(at.y));
+        CHECK_MSG(worstJoint(town) < 1.0e-4f, "and nothing is pulled apart: " + std::to_string(worstJoint(town)));
+        const JointComponent& joint = town.registry.get<JointComponent>(arm);
+        CHECK_MSG(joint.swingLimit >= radians(89.0f), "a limit the spawn pose passes is widened to it: " + std::to_string(degrees(joint.swingLimit)));
+        // The first step does not throw it back.
+        run(town, 1);
+        CHECK(town.registry.get<TransformComponent>(arm).position.y < shoulder.y - 0.10f);
+        CHECK_MSG(worstJoint(town) < 0.02f, std::to_string(worstJoint(town)));
+    }
+
+    // CONTROL: an animator that is not simulated is not read; the rest pose is used, whatever its clock says.
+    const entt::entity framed = person(town, glm::vec3(5.0f, 0.0f, 0.0f));
+    CHECK(RagdollSystem::Activate(town.registry, framed));
+    const entt::entity flat = bodyOf(town, framed, upper);
+    if (flat != entt::null) {
+        const glm::vec3 at = town.registry.get<TransformComponent>(flat).position - glm::vec3(5.0f, 0.0f, 0.0f);
+        CHECK_MSG(glm::length(at - (shoulder + glm::vec3(armCentre, 0.0f, 0.0f))) < 1.0e-3f, "the rest pose's arm is out: " + std::to_string(at.x));
+    }
+
+    // A recorded pose wins: the forearm bent up.
+    std::vector<glm::mat4> pose = Ragdoll::RestMatrices(town.skeleton);
+    for (std::uint32_t i = lower; i < lower + 3; ++i) {
+        const glm::vec3 elbow(pose[lower][3]);
+        pose[i] = glm::translate(glm::mat4(1.0f), elbow) * glm::mat4_cast(glm::angleAxis(radians(40.0f), glm::vec3(0.0f, 0.0f, 1.0f))) *
+                  glm::translate(glm::mat4(1.0f), -elbow) * pose[i];
+    }
+    const entt::entity told = person(town, glm::vec3(-5.0f, 0.0f, 0.0f));
+    town.registry.get<AnimatorComponent>(told).simulated = true;
+    RagdollActivation activation;
+    activation.pose = pose;
+    CHECK(RagdollSystem::Activate(town.registry, told, activation));
+    const entt::entity bent = bodyOf(town, told, lower);
+    if (bent != entt::null) {
+        const glm::vec3 at = town.registry.get<TransformComponent>(bent).position - glm::vec3(-5.0f, 0.0f, 0.0f);
+        const glm::vec3 expected = glm::vec3(0.5f, 1.55f, 0.0f) + glm::vec3(std::cos(radians(40.0f)), std::sin(radians(40.0f)), 0.0f) * 0.13f;
+        CHECK_MSG(glm::length(at - expected) < 1.0e-3f, "the forearm as it was recorded: " + std::to_string(at.y));
+    }
+}
+
+void testVelocityAndImpulse() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f));
+    auto& body = town.registry.emplace<RigidBodyComponent>(character);
+    body.isKinematic = true;
+    body.velocity = glm::vec3(3.0f, 0.0f, 0.0f);
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    for (const auto [e, bone, rigid] : town.registry.view<RagdollBoneComponent, RigidBodyComponent>().each()) {
+        CHECK(rigid.velocity == glm::vec3(3.0f, 0.0f, 0.0f));
+    }
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+
+    RagdollActivation shot;
+    shot.velocity = glm::vec3(0.0f);
+    shot.impulse = glm::vec3(0.0f, 0.0f, -20.0f);
+    shot.impulsePoint = glm::vec3(0.05f, 1.8f, 0.1f);  // at the head
+    CHECK(RagdollSystem::Activate(town.registry, character, shot));
+    const entt::entity head = bodyOf(town, character, 4);
+    const entt::entity foot = bodyOf(town, character, 18);
+    CHECK(head != entt::null && foot != entt::null);
+    if (head != entt::null && foot != entt::null) {
+        const RigidBodyComponent& pushed = town.registry.get<RigidBodyComponent>(head);
+        CHECK_MSG(pushed.velocity.z < -1.0f, "the head was pushed: " + std::to_string(pushed.velocity.z));
+        CHECK(glm::length(pushed.angularVelocity) > 0.1f);
+        CHECK(town.registry.get<RigidBodyComponent>(foot).velocity == glm::vec3(0.0f));
+    }
+    CHECK(RagdollSystem::Deactivate(town.registry, character));
+
+    // With no point the first bone is pushed at its middle: no spin.
+    RagdollActivation shove;
+    shove.impulse = glm::vec3(0.0f, 0.0f, 9.0f);
+    CHECK(RagdollSystem::Activate(town.registry, character, shove));
+    const entt::entity hips = bodyOf(town, character, 0);
+    if (hips != entt::null) {
+        CHECK(town.registry.get<RigidBodyComponent>(hips).velocity.z > 0.0f);
+        CHECK(town.registry.get<RigidBodyComponent>(hips).angularVelocity == glm::vec3(0.0f));
+    }
+}
+
+// Feet on the floor, standing up and pushed over.
+entt::entity push(Town& town, const glm::vec3& impulse, float freezeAfter, float x = 0.0f) {
+    const entt::entity character = person(town, glm::vec3(x, 0.01f, 0.0f));
+    town.registry.emplace<RagdollComponent>(character).freezeAfter = freezeAfter;
+    RagdollActivation activation;
+    activation.impulse = impulse;
+    activation.impulsePoint = glm::vec3(x, 1.45f, 0.0f);
+    CHECK(RagdollSystem::Activate(town.registry, character, activation));
+    return character;
+}
+
+// How far past its cone the worst joint is, degrees.
+float worstSwingPast(Town& town) {
+    float over = 0.0f;
+    for (const auto [body, bone, joint] : town.registry.view<RagdollBoneComponent, JointComponent>().each()) {
+        Joints::Constraint constraint;
+        const glm::mat3 a = glm::mat3(town.registry.get<TransformComponent>(body).getRotationMatrix());
+        const glm::mat3 b = glm::mat3(town.registry.get<TransformComponent>(joint.connectedBody).getRotationMatrix());
+        constraint.axisA = glm::normalize(a * joint.axis);
+        constraint.axisB = glm::normalize(b * joint.connectedAxis);
+        over = std::max(over, degrees(Joints::SwingAngle(constraint) - joint.swingLimit));
+    }
+    return over;
+}
+
+// The lowest point of any capsule of any ragdoll body, metres. The floor's top is y = 0.
+float lowestPoint(const Town& town) {
+    float low = 1.0e9f;
+    for (const auto [body, bone, transform, capsule] : town.registry.view<const RagdollBoneComponent, const TransformComponent, const CapsuleColliderComponent>().each()) {
+        const float half = std::max(0.0f, capsule.height * 0.5f - capsule.radius);
+        const float up = std::abs(glm::mat3(transform.getRotationMatrix())[1].y);
+        low = std::min(low, transform.position.y - up * half - capsule.radius);
+    }
+    return low;
+}
+
+// Runs until every ragdoll body sleeps: the tick it did, or -1. `worst` is the widest a joint came apart on the way.
+int runUntilAsleep(Town& town, int ticks, float& worst) {
+    for (int i = 0; i < ticks; ++i) {
+        run(town, 1);
+        worst = std::max(worst, worstJoint(town));
+        bool all = true;
+        for (const auto [e, bone, rigid] : town.registry.view<RagdollBoneComponent, RigidBodyComponent>().each()) {
+            all = all && rigid.isSleeping;
+        }
+        if (all) return i;
+    }
+    return -1;
+}
+
+void testAHumanoidFallsAndSleepsWithItsLimits() {
+    Town town;
+    found(town);
+    const entt::entity character = push(town, glm::vec3(25.0f, 0.0f, 10.0f), 0.0f);
+    float worst = 0.0f;
+    CHECK_MSG(runUntilAsleep(town, 1800, worst) >= 0, "it lies still and sleeps");
+    CHECK_MSG(lowestPoint(town) > -0.02f, "nothing rests inside the floor: " + std::to_string(lowestPoint(town)));
+    CHECK_MSG(worst < 0.2f, "the joints held in the fall: " + std::to_string(worst));
+    CHECK_MSG(worstJoint(town) < 0.05f, "and are together at rest: " + std::to_string(worstJoint(town)));
+    CHECK_MSG(town.registry.get<TransformComponent>(bodyOf(town, character, 4)).position.y < 0.6f, "it fell over");
+    CHECK_EQ(bodiesOf(town, character), 15u);  // freezeAfter 0: never
+
+    // The limits are soft (12 Hz) and yield under the weight of a heap: measured 9 degrees at the worst on GCC 13.3, at rest.
+    const float over = worstSwingPast(town);
+    CHECK_MSG(over < 15.0f, "no joint is far past its cone: " + std::to_string(over));
+
+    // CONTROL: without limits the same fall bends some joint far past its cone.
+    Town loose;
+    found(loose);
+    push(loose, glm::vec3(25.0f, 0.0f, 10.0f), 0.0f);
+    for (auto [entity, joint] : loose.registry.view<JointComponent>().each()) joint.useLimit = false;
+    run(loose, 900);
+    const float past = worstSwingPast(loose);
+    CHECK_MSG(past > 30.0f, "CONTROL: unlimited, a joint goes past: " + std::to_string(past));
+
+    // CONTROL: a ragdoll that collides with nothing falls through the floor, and lowestPoint sees it.
+    Town ghost;
+    found(ghost);
+    const entt::entity gone = person(ghost, glm::vec3(0.0f, 0.01f, 0.0f));
+    ghost.registry.emplace<RagdollComponent>(gone).collidesWith = 0;
+    CHECK(RagdollSystem::Activate(ghost.registry, gone));
+    run(ghost, 120);
+    CHECK(lowestPoint(ghost) < -1.0f);
+}
+
+void testPushedAnyWayItComesToRest() {
+    const glm::vec3 pushes[] = {{-25.0f, 0.0f, 10.0f}, {0.0f, 0.0f, 30.0f}, {40.0f, 0.0f, 0.0f},
+                                {60.0f, 20.0f, 30.0f}, {15.0f, 0.0f, -15.0f}, {0.0f, 0.0f, 0.0f}};
+    for (const glm::vec3& impulse : pushes) {
+        Town town;
+        found(town);
+        push(town, impulse, 0.0f);
+        float worst = 0.0f;
+        const std::string what = std::to_string(impulse.x) + " " + std::to_string(impulse.z);
+        CHECK_MSG(runUntilAsleep(town, 1800, worst) >= 0, "it comes to rest: " + what);
+        CHECK_MSG(lowestPoint(town) > -0.02f, "nothing rests inside the floor: " + what);
+        CHECK_MSG(worst < 0.2f, "the joints held: " + std::to_string(worst));
+    }
+
+    // CONTROL: left to the physics' own sleeping, some of these heaps are still creeping after the same 30 seconds.
+    int awake = 0;
+    for (const glm::vec3& impulse : pushes) {
+        Town town;
+        found(town);
+        const entt::entity character = push(town, impulse, 0.0f);
+        town.registry.get<RagdollComponent>(character).restDistance = 0.0f;
+        float worst = 0.0f;
+        if (runUntilAsleep(town, 1800, worst) < 0) ++awake;
+    }
+    CHECK_MSG(awake > 0, "CONTROL: without resting, one stays awake");
+}
+
+void testARestingRagdollWakesWhenItIsHit() {
+    Town town;
+    found(town);
+    const entt::entity character = push(town, glm::vec3(25.0f, 0.0f, 10.0f), 0.0f);
+    float worst = 0.0f;
+    CHECK(runUntilAsleep(town, 1800, worst) >= 0);
+    run(town, 90);  // well past the rest window
+    const entt::entity head = bodyOf(town, character, 4);
+    const float mass = town.registry.get<RigidBodyComponent>(head).mass;
+    const float before = town.registry.get<TransformComponent>(head).position.y;
+    CHECK(PhysicsSystem::AddImpulse(town.registry, head, glm::vec3(0.0f, 1.5f * mass, 0.0f)));
+    run(town, 3);
+    CHECK_MSG(!town.registry.get<RigidBodyComponent>(head).isSleeping, "the hit wakes it and it is not put back");
+    CHECK_MSG(town.registry.get<TransformComponent>(head).position.y > before + 0.02f, "and it moves");
+    CHECK_MSG(runUntilAsleep(town, 1800, worst) >= 0, "then comes to rest again");
+}
+
+std::uint64_t hashOfARun(const glm::vec3& impulse) {
+    Town town;
+    found(town);
+    push(town, impulse, 0.0f);
+    run(town, 120);
+    return StateHash::Compute(town.registry);
+}
+
+void testTwoRunsAreOne() {
+    const std::uint64_t first = hashOfARun(glm::vec3(25.0f, 0.0f, 10.0f));
+    CHECK(first == hashOfARun(glm::vec3(25.0f, 0.0f, 10.0f)));
+    CHECK_MSG(first != hashOfARun(glm::vec3(-25.0f, 0.0f, 10.0f)), "CONTROL: another push is another run");
+}
+
+void testASleepingRagdollIsFrozen() {
+    Town town;
+    found(town);
+    const entt::entity character = push(town, glm::vec3(25.0f, 0.0f, 10.0f), 0.5f);
+    const entt::entity kept = push(town, glm::vec3(-25.0f, 0.0f, 10.0f), 0.0f, 8.0f);
+    run(town, 900);
+    const RagdollStateComponent& state = town.registry.get<RagdollStateComponent>(character);
+    CHECK(state.frozen);
+    CHECK_EQ(bodiesOf(town, character), 0u);
+    CHECK_EQ(state.links.size(), 0u);
+    CHECK_EQ(state.frozenPose.size(), town.skeleton.joints.size());
+    CHECK(!RagdollSystem::Freeze(town.registry, character));
+    CHECK_MSG(bodiesOf(town, kept) == 15u, "CONTROL: freezeAfter 0 keeps its bodies");
+}
+
+void testTheCapFreezesTheOldest() {
+    Town town;
+    found(town);
+    town.registry.ctx().emplace<RagdollSettings>().maxBodies = 30;
+    const entt::entity first = person(town, glm::vec3(0.0f));
+    const entt::entity second = person(town, glm::vec3(3.0f, 0.0f, 0.0f));
+    const entt::entity third = person(town, glm::vec3(6.0f, 0.0f, 0.0f));
+    CHECK(RagdollSystem::Activate(town.registry, first));
+    CHECK(RagdollSystem::Activate(town.registry, second));
+    CHECK_EQ(RagdollSystem::BodyCount(town.registry), 30u);
+    CHECK(!town.registry.get<RagdollStateComponent>(first).frozen);
+    CHECK(RagdollSystem::Activate(town.registry, third));
+    CHECK_EQ(RagdollSystem::BodyCount(town.registry), 30u);
+    CHECK(town.registry.get<RagdollStateComponent>(first).frozen);
+    CHECK(!town.registry.get<RagdollStateComponent>(second).frozen && !town.registry.get<RagdollStateComponent>(third).frozen);
+    CHECK_EQ(allBones(town), 30u);
+
+    // One that cannot fit at all is refused, and freezes nobody.
+    town.registry.ctx().get<RagdollSettings>().maxBodies = 10;
+    const entt::entity fourth = person(town, glm::vec3(9.0f, 0.0f, 0.0f));
+    CHECK(!RagdollSystem::Activate(town.registry, fourth));
+    CHECK(!RagdollSystem::IsRagdoll(town.registry, fourth));
+    CHECK(town.registry.get<AnimatorComponent>(fourth).playing);
+    CHECK_EQ(RagdollSystem::BodyCount(town.registry), 30u);
+
+    // CONTROL: with room nobody is frozen.
+    Town roomy;
+    found(roomy);
+    const entt::entity a = person(roomy, glm::vec3(0.0f));
+    const entt::entity b = person(roomy, glm::vec3(3.0f, 0.0f, 0.0f));
+    const entt::entity c = person(roomy, glm::vec3(6.0f, 0.0f, 0.0f));
+    CHECK(RagdollSystem::Activate(roomy.registry, a) && RagdollSystem::Activate(roomy.registry, b) && RagdollSystem::Activate(roomy.registry, c));
+    CHECK_EQ(RagdollSystem::BodyCount(roomy.registry), 45u);
+    CHECK(!roomy.registry.get<RagdollStateComponent>(a).frozen);
+}
+
+void testLimbsDoNotCollideAndACharacterThatGoesTakesItsBodies() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f));
+    town.registry.emplace<CapsuleColliderComponent>(character).height = 1.9f;
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    std::vector<entt::entity> bodies;
+    for (const auto [e, bone] : town.registry.view<RagdollBoneComponent>().each()) bodies.push_back(e);
+    bool every = true;
+    for (const entt::entity a : bodies) {
+        for (const entt::entity b : bodies) {
+            if (a != b) every = every && PhysicsSystem::IsCollisionIgnored(town.registry, a, b);
+        }
+        every = every && PhysicsSystem::IsCollisionIgnored(town.registry, a, character);
+    }
+    CHECK_MSG(every, "no limb collides with another, and none with the character");
+
+    // CONTROL: selfCollide leaves them colliding.
+    const entt::entity loose = person(town, glm::vec3(6.0f, 0.0f, 0.0f));
+    town.registry.emplace<RagdollComponent>(loose).selfCollide = true;
+    CHECK(RagdollSystem::Activate(town.registry, loose));
+    CHECK(!PhysicsSystem::IsCollisionIgnored(town.registry, bodyOf(town, loose, 0), bodyOf(town, loose, 17)));
+
+    town.registry.destroy(character);
+    CHECK_EQ(allBones(town), 30u);  // CONTROL: not until the tick
+    RagdollSystem::Tick(town.registry, kStep);
+    CHECK_EQ(allBones(town), 15u);
+}
+
 } // namespace
 
 static void runTests() {
@@ -450,6 +911,16 @@ static void runTests() {
     testARigInCentimetresMakesTheSameDefinition();
     testTheDefinitionRoundTripsThroughItsFile();
     testABrokenDefinitionIsRefusedWithAReason();
+    testASpawnGivesOneBodyPerBoneWhereTheRestPoseIs();
+    testTheSpawnPoseIsTheRecordedOneElseTheSimulatedAnimators();
+    testVelocityAndImpulse();
+    testAHumanoidFallsAndSleepsWithItsLimits();
+    testPushedAnyWayItComesToRest();
+    testARestingRagdollWakesWhenItIsHit();
+    testTwoRunsAreOne();
+    testASleepingRagdollIsFrozen();
+    testTheCapFreezesTheOldest();
+    testLimbsDoNotCollideAndACharacterThatGoesTakesItsBodies();
 }
 
 TEST_MAIN("test_ragdoll", 20)

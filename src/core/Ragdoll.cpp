@@ -16,21 +16,6 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// The rotation of a matrix, its scale and shear taken off: the first column's direction, the second made square to it, the third
-// the cross of the two (so a mirrored matrix gives a proper rotation). A column of no length gives the identity.
-glm::mat3 rotationOf(const glm::mat4& matrix) {
-    const glm::vec3 c0(matrix[0]);
-    const glm::vec3 c1(matrix[1]);
-    const float n0 = glm::length(c0);
-    if (!(n0 > 1.0e-12f)) return glm::mat3(1.0f);
-    const glm::vec3 x = c0 / n0;
-    const glm::vec3 y = c1 - x * glm::dot(x, c1);
-    const float n1 = glm::length(y);
-    if (!(n1 > 1.0e-12f)) return glm::mat3(1.0f);
-    const glm::vec3 yn = y / n1;
-    return glm::mat3(x, yn, glm::cross(x, yn));
-}
-
 // The shortest turn taking +Y onto the unit vector `to`, from sqrt alone; a half turn about X when `to` is -Y.
 glm::quat fromUp(const glm::vec3& to) {
     const float w = 1.0f + to.y;
@@ -67,6 +52,21 @@ void vec(std::ostringstream& out, const glm::vec3& v) {
 }
 
 } // namespace
+
+// The first column's direction, the second made square to it, the third the cross of the two (so a mirrored matrix gives a proper
+// rotation). A column of no length gives the identity.
+glm::mat3 RotationOf(const glm::mat4& matrix) {
+    const glm::vec3 c0(matrix[0]);
+    const glm::vec3 c1(matrix[1]);
+    const float n0 = glm::length(c0);
+    if (!(n0 > 1.0e-12f)) return glm::mat3(1.0f);
+    const glm::vec3 x = c0 / n0;
+    const glm::vec3 y = c1 - x * glm::dot(x, c1);
+    const float n1 = glm::length(y);
+    if (!(n1 > 1.0e-12f)) return glm::mat3(1.0f);
+    const glm::vec3 yn = y / n1;
+    return glm::mat3(x, yn, glm::cross(x, yn));
+}
 
 std::vector<glm::mat4> RestMatrices(const Skeleton& skeleton) {
     std::vector<glm::mat4> globals(skeleton.joints.size(), glm::mat4(1.0f));
@@ -139,7 +139,7 @@ RagdollDefinition Generate(const Skeleton& skeleton, const RagdollGenerateOption
         bone.twistMinDegrees = -options.twistDegrees;
         bone.twistMaxDegrees = options.twistDegrees;
 
-        const glm::mat3 toJoint = glm::transpose(rotationOf(rest[i]));
+        const glm::mat3 toJoint = glm::transpose(RotationOf(rest[i]));
         if (children[i].size() == 1) {
             const glm::vec3 along = toJoint * (at[children[i][0]] - at[i]);
             const float length = glm::length(along);
