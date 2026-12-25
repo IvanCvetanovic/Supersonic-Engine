@@ -2284,12 +2284,12 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         platform.pauseTicks = asI32(m["PauseTicks"].AsNumber(0.0));
     }
 
-    // A projectile (HP1). A count below zero is zero; the mask is read as bits, as a collider's is.
+    // A projectile (HP1). A count below zero is zero and one past a uint32 is the most it holds (asCount); the mask is read as bits, as a collider's is.
     if (node.Has("Projectile")) {
         const auto& p = node["Projectile"];
         auto& projectile = registry.emplace_or_replace<ProjectileComponent>(entity);
         const ProjectileComponent fresh{};
-        const auto count = [](const Json::Value& value, uint32_t fallback) { return asU32(std::max(0.0, value.AsNumber(static_cast<double>(fallback)))); };
+        const auto count = [](const Json::Value& value, uint32_t fallback) { return asCount(value.AsNumber(static_cast<double>(fallback))); };
         projectile.velocity = readVec3(p["Velocity"], fresh.velocity);
         projectile.gravityScale = p["GravityScale"].AsFloat(fresh.gravityScale);
         projectile.drag = p["Drag"].AsFloat(fresh.drag);

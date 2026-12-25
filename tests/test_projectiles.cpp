@@ -119,6 +119,36 @@ static void testTheAuthoredFieldsRoundTripAndTheRunningStateDoesNot() {
           d->pierceCount == 0u && d->bounceCount == 0u && bits(d->restitution) == bits(1.0f) && !d->hitTriggers && d->owner.id == EntityIds::kNone);
 }
 
+// An authored count past what a uint32 holds is the most it holds, never a small number (2^32 wrapped to 0: no bounces for "all the bounces"), and one below zero is none.
+static void testAuthoredCountsSaturate() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.emplace<ProjectileComponent>(makeNamed(registry, "Shot", glm::vec3(0.0f)));
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+
+    struct Case { const char* written; uint32_t read; };
+    for (const Case& c : {Case{"4294967295", 4294967295u}, Case{"4294967296", 4294967295u}, Case{"4294967297", 4294967295u}, Case{"5000000000", 4294967295u}, Case{"1e300", 4294967295u},
+                          Case{"-5", 0u}, Case{"2.9", 2u}}) {
+        std::string edited = text;
+        for (const char* key : {"LifetimeTicks", "PierceCount", "BounceCount"}) {
+            const std::size_t at = edited.find(std::string("\"") + key + "\": ");
+            CHECK_MSG(at != std::string::npos, key);
+            if (at == std::string::npos) return;
+            const std::size_t from = at + std::strlen(key) + 4;
+            const std::size_t to = edited.find_first_of(",\n}", from);
+            edited.replace(from, to - from, c.written);
+        }
+        entt::registry loaded;
+        EntityIds::Attach(loaded);
+        CHECK(SceneSerializer::DeserializeFromString(loaded, edited).ok);
+        const auto* p = loaded.try_get<ProjectileComponent>(byName(loaded, "Shot"));
+        CHECK(p != nullptr);
+        if (p == nullptr) continue;
+        CHECK_MSG(p->lifetimeTicks == c.read && p->pierceCount == c.read && p->bounceCount == c.read,
+                  std::string(c.written) + " read " + std::to_string(p->lifetimeTicks) + "/" + std::to_string(p->pierceCount) + "/" + std::to_string(p->bounceCount));
+    }
+}
+
 // ---- the hash -----------------------------------------------------------------------------------------------------------------------
 
 static void testTheRunningStateIsHashedAndAuthoredTuningIsNot() {
@@ -961,6 +991,7 @@ static void testTheInspectorShowsAProjectile() {
 
 void runTests() {
     testTheAuthoredFieldsRoundTripAndTheRunningStateDoesNot();
+    testAuthoredCountsSaturate();
     testTheRunningStateIsHashedAndAuthoredTuningIsNot();
     testABulletStopsAtAWallARigidBodyGoesThrough();
     testASpawnInsideOneStepOfAWallAndInsideAWall();
