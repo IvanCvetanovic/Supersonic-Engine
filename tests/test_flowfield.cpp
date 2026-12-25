@@ -854,6 +854,29 @@ void testAnUnstartedBuildTakesTheNewestCosts() {
     CHECK_MSG(done.current && holds(done.field, truthOf(changed, kWest)), "built of the newest costs");
 }
 
+// Begin walks the whole map, and a map that changes every tick would have every queued key pay that every tick: a build nobody has
+// started only takes the newest costs, and the search is begun when a Step comes to it.
+void testAChangingMapBeginsNoSearchForABuildThatWaits() {
+    NavCostMap map = mapOf(24, 18, 52);
+    FlowFieldCache cache;
+    for (uint64_t tick = 1; tick <= 10; ++tick) {
+        map.SetCost(5, 5, static_cast<uint16_t>(2 + tick % 3));
+        cache.Request(map, kWest, tick);
+        cache.Request(map, kEast, tick);
+        cache.Request(map, kMid, tick);
+    }
+    CHECK_EQ(cache.Pending(), 3u);
+    CHECK_MSG(cache.Begun() == 0, "requests alone begin nothing: " + std::to_string(cache.Begun()));
+    CHECK_EQ(cache.Step(1), 1u);
+    CHECK_MSG(cache.Begun() == 1, "the one the budget reaches: " + std::to_string(cache.Begun()));
+    cache.Step(0xFFFFFFFFu);
+    CHECK_EQ(cache.Begun(), 3u);
+    CHECK_MSG(holds(cache.Find(map, kEast).field, truthOf(map, kEast)) && holds(cache.Find(map, kMid).field, truthOf(map, kMid)),
+              "of the newest costs");
+    cache.Clear();
+    CHECK_EQ(cache.Begun(), 0u);
+}
+
 void testAMapChangedBackCancelsTheRebuild() {
     const NavCostMap map = mapOf(24, 18, 47);
     const NavCostMap changed = walled(map);
@@ -1045,6 +1068,7 @@ void runTests() {
     testAStaleFieldIsReadWhileItsReplacementIsBuilt();
     testAStartedBuildFinishesOnTheCostsItBeganWith();
     testAnUnstartedBuildTakesTheNewestCosts();
+    testAChangingMapBeginsNoSearchForABuildThatWaits();
     testAMapChangedBackCancelsTheRebuild();
     testAMapOfAnotherSizeDropsTheFields();
     testBuildOrderIsTheTickThenTheKey();

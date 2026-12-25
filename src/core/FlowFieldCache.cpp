@@ -27,29 +27,20 @@ FlowFieldCache::Result FlowFieldCache::Request(const NavCostMap& map, const std:
     Entry& entry = m_entries[key];
     entry.lastUsed = tick;
 
-    const auto fits = [&map](const FlowField& field) { return field.Width() == map.Width() && field.Height() == map.Height(); };
-    if (entry.complete && !fits(*entry.complete)) entry.complete.reset();
-    if (entry.building && !fits(*entry.building)) {
-        entry.building.reset();
-        entry.started = false;
-    }
+    const auto fits = [&map](const NavCostMap& costs) { return costs.Width() == map.Width() && costs.Height() == map.Height(); };
+    if (entry.complete && !fits(*entry.complete->Costs())) entry.complete.reset();
+    if (entry.building && !fits(*entry.building->Costs())) entry.building.reset();
+    if (entry.queued && !fits(*entry.queued)) entry.queued.reset();
 
     const bool current = entry.complete && entry.complete->Costs()->SameContent(map);
     if (current) {
         // Nothing to rebuild: a map changed and changed back cancels what was queued.
+        entry.queued.reset();
         entry.building.reset();
-        entry.started = false;
-    } else if (!entry.building || (!entry.started && !entry.building->Costs()->SameContent(map))) {
-        // A build nobody has started yet keeps its place in the queue and takes the newest costs.
-        if (!entry.building) entry.queuedTick = tick;
-        std::vector<NavCell> cells;
-        cells.reserve(key.goals.size());
-        for (const uint64_t goal : key.goals) {
-            cells.push_back(NavCell{ static_cast<uint32_t>(goal), static_cast<uint32_t>(goal >> 32) });
-        }
-        entry.building = std::make_unique<FlowField>();
-        entry.building->Begin(Snapshot(map, agentClass), std::move(cells));
-        entry.started = false;
+    } else if (!entry.building) {
+        // A build nobody has started yet keeps its place in the queue and takes the newest costs. Its search is begun by Step.
+        if (!entry.queued) entry.queuedTick = tick;
+        if (!entry.queued || !entry.queued->SameContent(map)) entry.queued = Snapshot(map, agentClass);
     }
     return Result{ entry.complete, current };
 }
@@ -58,24 +49,33 @@ uint32_t FlowFieldCache::Step(uint32_t maxExpansions) {
     Evict();
 
     // m_entries is in key order, and the sort is stable, so the order is: the started build, then by (tick queued, key).
-    std::vector<Entry*> queue;
+    std::vector<std::pair<const Key*, Entry*>> queue;
     for (auto& [key, entry] : m_entries) {
-        if (entry.building) queue.push_back(&entry);
+        if (entry.queued || entry.building) queue.push_back({ &key, &entry });
     }
-    std::stable_sort(queue.begin(), queue.end(), [](const Entry* a, const Entry* b) {
-        if (a->started != b->started) return a->started;
-        return a->queuedTick < b->queuedTick;
+    std::stable_sort(queue.begin(), queue.end(), [](const auto& a, const auto& b) {
+        const bool startedA = a.second->building != nullptr;
+        const bool startedB = b.second->building != nullptr;
+        if (startedA != startedB) return startedA;
+        return a.second->queuedTick < b.second->queuedTick;
     });
 
     uint32_t left = maxExpansions;
-    for (Entry* entry : queue) {
+    for (const auto& [key, entry] : queue) {
         if (left == 0) break;
-        left -= entry->building->Step(left);
-        entry->started = true;
-        if (entry->building->Complete()) {
-            entry->complete = std::move(entry->building);
-            entry->started = false;
+        if (!entry->building) {
+            std::vector<NavCell> cells;
+            cells.reserve(key->goals.size());
+            for (const uint64_t goal : key->goals) {
+                cells.push_back(NavCell{ static_cast<uint32_t>(goal), static_cast<uint32_t>(goal >> 32) });
+            }
+            entry->building = std::make_unique<FlowField>();
+            entry->building->Begin(std::move(entry->queued), std::move(cells));
+            entry->queued.reset();
+            ++m_begun;
         }
+        left -= entry->building->Step(left);
+        if (entry->building->Complete()) entry->complete = std::move(entry->building);
     }
     return maxExpansions - left;
 }
@@ -104,11 +104,12 @@ void FlowFieldCache::Clear() {
     m_entries.clear();
     m_snapshots.clear();
     m_tick = 0;
+    m_begun = 0;
 }
 
 size_t FlowFieldCache::Pending() const {
     size_t pending = 0;
-    for (const auto& [key, entry] : m_entries) pending += entry.building ? 1 : 0;
+    for (const auto& [key, entry] : m_entries) pending += entry.queued || entry.building ? 1 : 0;
     return pending;
 }
 
@@ -120,10 +121,10 @@ uint64_t FlowFieldCache::Hash() const {
             hash *= 1099511628211ull;
         }
     };
-    const auto mixBuiltOn = [&mix](const FlowField& field) {
-        mix(field.Width());
-        mix(field.Height());
-        mix(field.Costs()->Digest());
+    const auto mixBuiltOn = [&mix](const NavCostMap& costs) {
+        mix(costs.Width());
+        mix(costs.Height());
+        mix(costs.Digest());
     };
 
     mix(m_config.capacity);
@@ -136,15 +137,15 @@ uint64_t FlowFieldCache::Hash() const {
         mix(entry.lastUsed);
         mix(entry.complete ? 1 : 0);
         if (entry.complete) {
-            mixBuiltOn(*entry.complete);
+            mixBuiltOn(*entry.complete->Costs());
             mix(entry.complete->Reached());
         }
-        mix(entry.building ? 1 : 0);
-        if (entry.building) {
-            mixBuiltOn(*entry.building);
+        mix(entry.queued || entry.building ? 1 : 0);
+        if (entry.queued || entry.building) {
+            mixBuiltOn(entry.building ? *entry.building->Costs() : *entry.queued);
             mix(entry.queuedTick);
-            mix(entry.started ? 1 : 0);
-            mix(entry.building->Settled());
+            mix(entry.building ? 1 : 0);
+            mix(entry.building ? entry.building->Settled() : 0);
         }
     }
     return hash == 0 ? 1ull : hash;

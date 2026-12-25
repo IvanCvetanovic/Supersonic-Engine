@@ -32,6 +32,10 @@ namespace Supersonic {
 // started, then by the tick it was asked on and the key. So which tick a field completes on is a function of the requests and the
 // budget, and the order of the requests within one tick does not matter.
 //
+// WHAT A TICK COSTS besides the budget: a Request walks no cells (it copies the map once when it has changed, for every key of the
+// class), and the Step that first comes to a build begins its search, one walk of the map (Begun() counts them). A map that changes
+// every tick therefore costs one copy a tick however many builds wait.
+//
 // EVICTION is at the start of Step, while there are more keys than Config::capacity: the least recently requested, ties by key, and
 // never one requested in the latest tick seen. So the cap is soft: a tick that asks for more goal sets than it keeps them all.
 //
@@ -63,6 +67,7 @@ public:
     void Clear();
     size_t Size() const { return m_entries.size(); }   // keys held
     size_t Pending() const;                            // builds not yet complete
+    uint64_t Begun() const { return m_begun; }         // searches begun since the cache was made or cleared
 
     // Every key, when it was last requested, what its field was built against and how far its build is; no distances, which are a
     // function of the costs and the goals. Zero is never returned.
@@ -76,12 +81,13 @@ private:
             return agentClass != other.agentClass ? agentClass < other.agentClass : goals < other.goals;
         }
     };
+    // At most one of `queued` and `building` is set: a build that waits is the costs it will take, a started one is its search.
     struct Entry {
         std::shared_ptr<const FlowField> complete;
+        std::shared_ptr<const NavCostMap> queued;
         std::unique_ptr<FlowField> building;
         uint64_t lastUsed = 0;
         uint64_t queuedTick = 0;
-        bool started = false;
     };
 
     static Key MakeKey(const std::vector<NavCell>& goals, uint32_t agentClass);
@@ -93,6 +99,7 @@ private:
     // The newest copy of each class's map, shared by the builds that began on it.
     std::map<uint32_t, std::shared_ptr<const NavCostMap>> m_snapshots;
     uint64_t m_tick = 0;
+    uint64_t m_begun = 0;
 };
 
 } // namespace Supersonic
