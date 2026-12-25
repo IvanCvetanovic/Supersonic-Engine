@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A selection set and control groups (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new classes
+Changed:    `SelectionSet` (`core/SelectionSet.hpp`) holds the selected units as sorted stable ids and `ControlGroups` ten of them. Ids are read and never made. `Prune` drops what is destroyed or switched off and empties a set whose scene was replaced. Local presentation state: not a component, not saved, not hashed, not read by the simulation.
+Affects:    Nothing that does not use it.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (the sorted set, no id minted and the state hash unchanged, pruning, the scene replaced and added to, the ten groups). No game suite run.
+
 ### A strategy camera driven once a frame (HS19)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new class
 Changed:    `StrategyCameraSystem::Drive(registry, camera, state, settings, dt)` (`core/StrategyCameraSystem.hpp`) takes a camera over (the picture does not jump), reads the controls (`MoveX`/`MoveY` pan, edge scroll over the game view, `AltFire` held turns, `LookX` turns, `LookY` and the wheel zoom, the middle button or a bound `CameraDrag` drags the ground), updates the state, follows the ground when asked and writes the `CameraComponent` only. It refuses a follow, rig or interpolated camera.

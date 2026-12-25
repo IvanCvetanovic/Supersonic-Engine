@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-130%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-131%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-130 suites, each a plain executable with no test framework behind it —
+131 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -863,6 +863,7 @@ verified by a screenshot of geometry it never touched.
 | `test_weaponfx` | The weapon effects kit (HP9): the beam quad (`core/Beam.hpp`: from tail to head, turned to the eye at any angle, finite when end on, a tracer along its path, a trail that never reaches behind where the projectile was fired), the beam gathered on the particle pass and written to a scene and read back; the effects world (`core/EffectsWorld.hpp`): nothing of it moves the state hash or the scene text (with the control that the same effect in the simulation does), lifetimes, the cap, a replaced scene, seeds, following a target, tracers, and the renderer reading both worlds; a light pulse fading to nothing and the list of effect lights the renderer adds; the glue of `core/WeaponEffects.hpp` (one flash per shot, the surface table's effect and cue at a hit, the tables a shot names, no hash moved, and a headless run that calls it); the shipped weapon samples and sample scene |
 | `test_decals` | Decals (HP4, `core/Decals.hpp`): a decal lies on its surface at any angle and roll; the bounded pool drops its oldest, fades and ends each by world ticks (a hit-stop holds it, a clock turned back drops it), rides what it is on (moved, turned, switched off, destroyed, the handle reused), refuses a skin, is emptied by a replaced scene, reads its material, and leaves the state hash alone |
 | `test_strategycamera` | The terrain pick (HS19, `core/TerrainPick.hpp`): hits worked by hand on a pinned grid, a brute force over every triangle and `PhysicsSystem::Raycast` on the same world, moved, turned, scaled and parented; a ray entering at a grid's far edge; only terrain is seen; the plane fallback and the height under a point. The strategy camera's arithmetic (pan, edge scroll, zoom, turn, drag, bounds, ground following, shake) and its driver from raw input: takeover without a jump, latching, refusals, the state hash untouched |
+| `test_selection` | Selection (HS11): the sorted set of stable ids and the ten control groups (never mints an id, prunes the destroyed and switched off, empties when a scene is replaced and keeps through an additive load); click, box and same-type picks over the spatial index against a brute force with its own projection; the gesture machine over scripted contacts (tap, double tap, hold, drag, two fingers, cancel) and from raw input; the ring, order-line and marquee pictures, the HUD marquee as `UISystem` draws it, left to right and right to left |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

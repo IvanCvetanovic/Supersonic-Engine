@@ -842,3 +842,6 @@ add_engine_test(test_decals)
 # The strategy camera and the terrain pick (HS19, core/StrategyCamera.hpp, core/TerrainPick.hpp): the pick against hits worked by hand, a brute force over every triangle and the
 # queries; the camera's maths and its per-frame driver. CPU only, no device.
 add_engine_test(test_strategycamera)
+# Selection (HS11, core/SelectionSet.hpp, core/SelectionPick.hpp, core/PointerGestures.hpp, core/SelectionDraw.hpp): the set and control groups, the picks over HS1's index, the
+# gesture machine over scripted contacts and the marquee, ring and order-line pictures. CPU only, no device.
+add_engine_test(test_selection)
