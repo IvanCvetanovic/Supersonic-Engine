@@ -570,6 +570,14 @@ bool AnimationGraphLibrary::ReloadIfAsked(const std::string& path) {
     return m_slots.count(path) != 0 && Reload(path);
 }
 
+std::uint64_t AnimationGraphLibrary::ContentDigest(const entt::registry& registry, const std::string& path) {
+    if (path.empty()) return 0;
+    // The one const_cast, as MeshColliderCache's: a cache is not state, and asking it loads what is not loaded.
+    AnimationGraphLibrary& library = For(const_cast<entt::registry&>(registry));
+    library.Acquire(path);
+    return library.DigestOf(path);
+}
+
 std::uint64_t AnimationGraphLibrary::DigestOf(const std::string& path) const {
     const auto found = m_slots.find(path);
     return found != m_slots.end() && found->second->loaded ? found->second->digest : 0;

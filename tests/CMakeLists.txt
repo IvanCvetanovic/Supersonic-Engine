@@ -792,3 +792,5 @@ add_engine_test(test_playeraim)
 set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # HP13: animation graphs. The asset and its errors, blend weights, masked and additive layers, the state machine, frame and tick graphs.
 add_engine_test(test_animgraph)
+# Its tick cases load assets/models/bender.gltf.
+set_tests_properties(test_animgraph PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

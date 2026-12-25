@@ -385,6 +385,7 @@ struct Block {
     Records<Projectile> projectiles;
     Records<Recoil> recoils;
     Records<SimAnimator> simAnimators;
+    Records<std::vector<AnimationGraphLayerState>> animationGraphs;
     Records<Rig> rigs;
     Records<Script> scripts;
     Records<Joint> joints;
@@ -785,6 +786,36 @@ void writeComponents(const entt::registry& registry, Out& out) {
         out.w.EndArray();
     }
     out.end();
+
+    // HP13: where the layers of the graphs on the tick are (the graph and its parameters are the scene codec's).
+    {
+        std::vector<entt::entity> driven;
+        for (auto [e, graph, animator] : registry.view<const AnimationGraphComponent, const AnimatorComponent>().each()) {
+            if (animator.simulated && !graph.layers.empty()) driven.push_back(e);
+        }
+        if (!driven.empty()) {
+            out.begin("AnimationGraphs");
+            for (const entt::entity e : driven) {
+                out.where = "an animation graph";
+                out.w.BeginArray();
+                out.entity(e);
+                out.w.BeginArray();
+                for (const AnimationGraphLayerState& layer : registry.get<AnimationGraphComponent>(e).layers) {
+                    out.open();
+                    out.text(layer.state);
+                    out.text(layer.from);
+                    out.d(layer.phase);
+                    out.d(layer.fromPhase);
+                    out.d(layer.elapsed);
+                    out.d(layer.duration);
+                    out.close();
+                }
+                out.w.EndArray();
+                out.w.EndArray();
+            }
+            out.end();
+        }
+    }
 
     out.begin("Joints");
     for (auto [e, joint] : registry.view<const JointComponent>().each()) {
@@ -1289,6 +1320,26 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                     }
                     out.scripts.emplace_back(e, std::move(s));
                 }) &&
+           (!block.Has("AnimationGraphs") ||
+            each("AnimationGraphs",
+                 [&](In& in, entt::entity e) {
+                     std::vector<AnimationGraphLayerState> layers;
+                     if (const Json::Array* list = in.list()) {
+                         for (const Json::Value& item : *list) {
+                             In fields{item.IsArray() ? &item.AsArray() : nullptr, 0, in.why, "a layer of an animation graph"};
+                             AnimationGraphLayerState layer;
+                             layer.state = fields.text();
+                             layer.from = fields.text();
+                             layer.phase = fields.d();
+                             layer.fromPhase = fields.d();
+                             layer.elapsed = fields.d();
+                             layer.duration = fields.d();
+                             fields.done();
+                             layers.push_back(std::move(layer));
+                         }
+                     }
+                     out.animationGraphs.emplace_back(e, std::move(layers));
+                 })) &&
            each("Joints",
                 [&](In& in, entt::entity e) {
                     Joint j;
@@ -1689,6 +1740,12 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
     }
     // After the recoil, which is part of where an aimed camera looks (PlayerAimSystem::RestoreCamera).
     for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);
+    for (const auto& [e, layers] : block.animationGraphs) {
+        if (auto* graph = registry.try_get<AnimationGraphComponent>(e)) {
+            graph->layers = layers;
+            graph->previous = layers;
+        }
+    }
     for (const auto& [e, s] : block.simAnimators) {
         registry.emplace_or_replace<SimAnimatorComponent>(e, s.clock);
         if (auto* animator = registry.try_get<AnimatorComponent>(e)) {

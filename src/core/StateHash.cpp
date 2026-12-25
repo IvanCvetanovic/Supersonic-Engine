@@ -8,6 +8,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/AnimationGraphSystem.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/MeshColliderCache.hpp"
 #include "core/PersistOnLoad.hpp"
@@ -22,6 +23,7 @@
 #include "core/TweenComponent.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -119,6 +121,7 @@ constexpr uint64_t kPlayerAimDomain = 0x504c415941494d21ull;    // "PLAYAIM!": a
 constexpr uint64_t kRecoilDomain = 0x5245434f494c2121ull;       // "RECOIL!!": its recoil offset (HP10)
 constexpr uint64_t kMeshColliderDomain = 0x4d455348434f4c4cull; // "MESHCOLL": the triangles a mesh collider is built from (HP11)
 constexpr uint64_t kSimAnimatorDomain = 0x53494d414e494d21ull;   // "SIMANIM!": an animator that runs on the tick (HP5)
+constexpr uint64_t kAnimationGraphDomain = 0x414e494d47524146ull; // "ANIMGRAF": the animation graph of an animator on the tick (HP13)
 
 // "id:12" or "slot:5": how an entity is named in the breakdown, by the same choice the seed makes.
 std::string entityText(const entt::registry& registry, entt::entity entity) {
@@ -469,6 +472,9 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     // HP5: and the same, for a world with no animator at all.
     const auto* animatorStorage = registry.storage<AnimatorComponent>();
     const bool anyAnimator = animatorStorage != nullptr && !animatorStorage->empty();
+    // HP13: and for a world with no animation graph.
+    const auto* graphStorage = registry.storage<AnimationGraphComponent>();
+    const bool anyGraph = graphStorage != nullptr && !graphStorage->empty();
 
     // Each component's storage, looked up ONCE: try_get on the registry looks it up by type on every call, which this walk would do a dozen
     // times for every entity.
@@ -489,6 +495,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const Column<MeshColliderComponent> meshColliders{registry};
     const Column<AnimatorComponent> animators{registry};
     const Column<SimAnimatorComponent> simAnimators{registry};
+    const Column<AnimationGraphComponent> graphs{registry};
     const Column<MeshComponent> meshes{registry};
     const Column<IdComponent> identities{registry};
 
@@ -877,6 +884,37 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
                 AnimationLibrary* const* library = registry.ctx().find<AnimationLibrary*>();
                 if (mesh != nullptr && library != nullptr && *library != nullptr) digest = (*library)->DigestOf((*library)->Acquire(mesh->filePath));
                 chain.u64("SimAnimator.rigDigest", digest);
+            }
+        }
+
+        // ITS ANIMATION GRAPH (AnimationGraphComponent, core/AnimationGraphSystem.hpp, HP13), folded only for an animator on the tick that has
+        // one: the graph by its content, the parameters that were set, and where each layer is. The states between two ticks are the
+        // picture's and are not folded; on the frame clock a graph is presentation.
+        if (anyGraph) {
+            const auto* driven = graphs.of(entity);
+            const auto* animator = driven != nullptr && anyAnimator ? animators.of(entity) : nullptr;
+            if (animator != nullptr && animator->simulated) {
+                chain.marker("AnimationGraph", kAnimationGraphDomain);
+                const auto text = [&](const char* field, const std::string& value) {
+                    chain.u64([&] { return std::string(field) + "Bytes"; }, value.size());
+                    chain.put(field, FieldType::Text, value.data(), value.size());
+                };
+                const auto number = [&](const char* field, double value) { chain.u64(field, std::bit_cast<uint64_t>(value)); };
+                chain.u64("AnimationGraph.digest", AnimationGraphLibrary::ContentDigest(registry, driven->graphPath));
+                chain.u64("AnimationGraph.parameters", driven->parameters.size());
+                for (const auto& [name, value] : driven->parameters) {
+                    text("AnimationGraph.parameter", name);
+                    number("AnimationGraph.value", value);
+                }
+                chain.u64("AnimationGraph.layers", driven->layers.size());
+                for (const AnimationGraphLayerState& layer : driven->layers) {
+                    text("AnimationGraph.state", layer.state);
+                    text("AnimationGraph.from", layer.from);
+                    number("AnimationGraph.phase", layer.phase);
+                    number("AnimationGraph.fromPhase", layer.fromPhase);
+                    number("AnimationGraph.elapsed", layer.elapsed);
+                    number("AnimationGraph.duration", layer.duration);
+                }
             }
         }
 

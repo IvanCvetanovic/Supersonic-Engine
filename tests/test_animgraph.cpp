@@ -8,6 +8,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,15 @@
 #include "core/AnimationEvents.hpp"
 #include "core/AnimationGraphSystem.hpp"
 #include "core/AnimationLibrary.hpp"
+#include "core/Application.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SimAnimator.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/EventQueue.hpp"
 #include "core/RuntimeState.hpp"
@@ -23,6 +34,7 @@
 
 using namespace Supersonic;
 namespace fs = std::filesystem;
+namespace sg = Supersonic::SaveGame;
 
 namespace {
 
@@ -1071,6 +1083,347 @@ void testAGraphThatCannotBeReadLeavesTheBindPose() {
     CHECK(p.registry.get<AnimationGraphComponent>(p.entity).warnedMissing);
 }
 
+// ---- on the tick -------------------------------------------------------------------------------------------------------------------
+
+constexpr float kDt = 1.0f / 60.0f;
+
+// The puppet on the tick, in a registry that publishes a library, as a host does.
+struct TickPuppet {
+    AnimationLibrary library;
+    entt::registry registry;
+    entt::entity entity{entt::null};
+    fs::path graph;
+
+    TickPuppet(const fs::path& folder, const std::string& text, bool simulated = true) {
+        std::vector<AnimationClip> clips = puppetClips();
+        clips[0].events = {{0.05f, "step"}};
+        library.Insert("puppet", puppet(), clips);
+        graph = folder / "puppet.animgraph";
+        std::ofstream(graph, std::ios::binary) << text;
+        registry.ctx().insert_or_assign<AnimationLibrary*>(&library);
+        entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshComponent>(entity).filePath = "puppet";
+        registry.emplace<SkinnedMeshComponent>(entity).skeletonID = library.Acquire("puppet");
+        auto& animator = registry.emplace<AnimatorComponent>(entity);
+        animator.simulated = simulated;
+        registry.emplace<AnimationGraphComponent>(entity).graphPath = graph.generic_string();
+    }
+
+    void tick(int count = 1) {
+        for (int i = 0; i < count; ++i) SimAnimationSystem::Tick(registry, kDt);
+    }
+    AnimationGraphComponent& driven() { return registry.get<AnimationGraphComponent>(entity); }
+    std::vector<glm::mat4> drawn() {
+        AnimationSystem::EvaluatePoses(registry, library);
+        return registry.get<SkinnedMeshComponent>(entity).jointMatrices;
+    }
+};
+
+// Two layers, so that the query's sparse sampling crosses a mask and an additive change.
+std::string tickGraph() {
+    return graphText(R"({ "Name": "Base", "States": [ { "Name": "Idle", "Clip": "A" }, { "Name": "Bow", "Clip": "Nod" } ],
+        "Transitions": [ { "From": "Idle", "To": "Bow", "When": [ { "Param": "go" } ], "Duration": 0.2 } ] },
+      { "Name": "Top", "Mode": "Additive", "Mask": [ { "Joint": "head" } ], "WeightParameter": "nod", "States": [ { "Name": "Nodding", "Clip": "Nod" } ] })",
+                     R"({ "Name": "go", "Type": "Trigger" }, { "Name": "nod", "Type": "Float" })");
+}
+
+void testTheTickStepsAGraphAndTheFrameDoesNot() {
+    TickPuppet p(scratch("tick"), tickGraph());
+    p.tick(3);
+    CHECK_MSG(L(p.driven()).state == "Idle", L(p.driven()).state);
+    double expected = 0.0;
+    for (int i = 0; i < 3; ++i) expected += static_cast<double>(kDt) / static_cast<double>(puppetClips()[0].duration);
+    CHECK_MSG(L(p.driven()).phase == expected, std::to_string(L(p.driven()).phase));
+    CHECK(p.registry.try_get<SimAnimatorComponent>(p.entity) == nullptr);
+
+    // Its events wait for the frame to list them.
+    const SimAnimationEvents* pending = p.registry.ctx().find<SimAnimationEvents>();
+    CHECK(pending != nullptr);
+    size_t entered = 0;
+    size_t keys = 0;
+    if (pending != nullptr) {
+        for (const AnimationEvent& event : pending->pending) {
+            if (event.entity != p.entity) continue;
+            if (event.kind == AnimationEvent::GraphState && event.name == "Idle") ++entered;
+            if (event.kind == AnimationEvent::SkeletalKey && event.name == "step") ++keys;
+        }
+    }
+    CHECK(entered == 1 && keys == 1);
+
+    // The frame's animation leaves it where the tick put it.
+    AnimationSystem::Advance(p.registry, p.library, 0.5f);
+    CHECK(L(p.driven()).phase == expected);
+    std::vector<std::string> listed;
+    for (const AnimationEvent& event : FindAnimationEvents(p.registry)->skeletal) {
+        if (event.kind == AnimationEvent::GraphState) listed.push_back(event.name + std::to_string(event.frame));
+    }
+    CHECK_MSG((listed == std::vector<std::string>{"Idle0", "Nodding1"}), "the tick's events are listed by the next frame, a layer each");
+
+    // A held world: nothing moves, and the picture is not drawn between two ticks.
+    p.tick(1);
+    CHECK(!p.driven().previous.empty() && p.driven().previous[0].phase != L(p.driven()).phase);
+    SimAnimationSystem::Hold(p.registry);
+    CHECK(!p.driven().previous.empty() && p.driven().previous[0].phase == L(p.driven()).phase);
+
+    // Switched off, or not playing, it stands still.
+    const double stood = L(p.driven()).phase;
+    p.registry.get<AnimatorComponent>(p.entity).playing = false;
+    p.tick(2);
+    CHECK(L(p.driven()).phase == stood);
+    p.registry.get<AnimatorComponent>(p.entity).playing = true;
+    Activation::SetActive(p.registry, p.entity, false);
+    p.tick(2);
+    CHECK(L(p.driven()).phase == stood);
+}
+
+void testTheTickQueryPosesAGraphAsThePictureDoes() {
+    TickPuppet p(scratch("query"), tickGraph());
+    AnimationGraphSystem::SetParameter(p.driven(), "nod", 0.75);
+    p.tick(3);
+    AnimationGraphSystem::SetParameter(p.driven(), "go", 1.0);
+    p.tick(4);  // mid fade
+    CHECK(!L(p.driven()).from.empty());
+    const Skeleton skeleton = puppet();
+    const std::uint32_t joints[] = {2, 3};
+    const std::vector<glm::mat4> palette = p.drawn();
+    glm::mat4 model[2] = {glm::mat4(0.0f), glm::mat4(0.0f)};
+    CHECK_EQ(SimAnimationSystem::JointModelMatrices(p.registry, p.entity, joints, 2, model), std::size_t{2});
+    for (int i = 0; i < 2; ++i) {
+        const glm::mat4 skinned = model[i] * skeleton.joints[joints[i]].inverseBind;
+        CHECK_MSG(std::memcmp(&skinned, &palette[joints[i]], sizeof(glm::mat4)) == 0, "joint " + std::to_string(joints[i]));
+    }
+    const auto head = SimAnimationSystem::JointWorld(p.registry, p.entity, "head");
+    CHECK(head.has_value() && *head == model[0]);
+    // And a tick later the answer is another one.
+    p.tick(1);
+    glm::mat4 after(0.0f);
+    SimAnimationSystem::JointModelMatrices(p.registry, p.entity, joints, 1, &after);
+    CHECK(std::memcmp(&after, &model[0], sizeof after) != 0);
+}
+
+void testTheTickPictureIsDrawnBetweenTheLastTwoTicks() {
+    TickPuppet p(scratch("between"), tickGraph());
+    AnimationGraphSystem::SetParameter(p.driven(), "nod", 1.0);
+    SimulationClock& clock = p.registry.ctx().emplace<SimulationClock>();
+    p.tick(5);
+    clock.alpha = 1.0f;
+    const std::vector<glm::mat4> fifth = p.drawn();
+    p.tick(1);
+    const std::vector<glm::mat4> sixth = p.drawn();
+    CHECK(!sameMatrices(fifth, sixth));
+    clock.alpha = 0.0f;
+    CHECK(sameMatrices(p.drawn(), fifth));
+    clock.alpha = 0.5f;
+    const std::vector<glm::mat4> half = p.drawn();
+    CHECK(!sameMatrices(half, fifth) && !sameMatrices(half, sixth));
+}
+
+std::uint64_t tickedHash(const fs::path& folder, const std::function<void(TickPuppet&)>& change = {}, bool simulated = true,
+                         const std::string& text = tickGraph()) {
+    TickPuppet p(folder, text, simulated);
+    p.tick(5);
+    if (change) change(p);
+    return StateHash::Compute(p.registry);
+}
+
+void testOnlyASimulatedGraphIsHashed() {
+    const fs::path folder = scratch("hash");
+    const std::uint64_t first = tickedHash(folder);
+    CHECK_EQ(tickedHash(folder), first);
+    CHECK(tickedHash(folder, [](TickPuppet& p) { AnimationGraphSystem::SetParameter(p.driven(), "nod", 0.25); }) != first);
+    const auto first_layer = [](TickPuppet& p) -> AnimationGraphLayerState& {
+        if (p.driven().layers.empty()) p.driven().layers.resize(1);
+        return p.driven().layers[0];
+    };
+    CHECK(tickedHash(folder, [&](TickPuppet& p) { first_layer(p).phase += 1.0e-9; }) != first);
+    CHECK(tickedHash(folder, [&](TickPuppet& p) { first_layer(p).state = "Bow"; }) != first);
+    CHECK(tickedHash(folder, [&](TickPuppet& p) { first_layer(p).elapsed += 0.5; }) != first);
+    // The graph's content: the same run of a graph that says one thing differently, not yet read by any step.
+    std::string other = tickGraph();
+    other.replace(other.find("0.2"), 3, "0.3");
+    CHECK(tickedHash(folder, {}, true, other) != first);
+    // The picture's own two numbers are not state.
+    CHECK_EQ(tickedHash(folder, [](TickPuppet& p) { p.driven().previous.clear(); }), first);
+    // On the frame clock a graph is presentation: the same hash with it and without.
+    const std::uint64_t with = tickedHash(folder, [](TickPuppet& p) { AnimationSystem::Advance(p.registry, p.library, 0.25f); }, false);
+    const std::uint64_t without = tickedHash(folder, [](TickPuppet& p) { p.registry.remove<AnimationGraphComponent>(p.entity); }, false);
+    CHECK_EQ(with, without);
+}
+
+// ---- in a host, recorded and saved ------------------------------------------------------------------------------------------------
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+LaunchOptions headlessOptions(const fs::path& scene) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = 100000;
+    options.fixedDelta = kDt;
+    return options;
+}
+
+struct Ran {
+    int code{-1};
+    std::string out;
+    std::string err;
+};
+
+Ran headlessRun(const LaunchOptions& options) {
+    restProcess();
+    std::ostringstream out;
+    std::ostringstream err;
+    Ran ran;
+    ran.code = RunHeadless(options, nullptr, {}, {&out, &err});
+    ran.out = out.str();
+    ran.err = err.str();
+    restProcess();
+    return ran;
+}
+
+std::string benderGraph(const std::string& duration = "0.25") {
+    return graphText(R"({ "Name": "Base", "States": [ { "Name": "Bending", "Clip": "Bend" }, { "Name": "Twisting", "Clip": "Twist" } ],
+        "Transitions": [ { "From": "Bending", "To": "Twisting", "When": [ { "Param": "go" } ], "Duration": )" +
+                         duration + R"( } ] },
+      { "Name": "Top", "Mask": [ { "Joint": "Upper" } ], "WeightParameter": "turn", "States": [ { "Name": "Turned", "Clip": "Twist" } ] })",
+                     R"({ "Name": "go", "Type": "Trigger" }, { "Name": "turn", "Type": "Float" })");
+}
+
+// A bender on the tick and one on the frame, both with the graph of `folder`.
+fs::path writeBenders(const fs::path& folder, double turn, bool go = false) {
+    std::ofstream(folder / "bender.animgraph", std::ios::binary) << benderGraph();
+    entt::registry registry;
+    for (const bool simulated : {true, false}) {
+        const auto entity = registry.create();
+        registry.emplace<TagComponent>(entity, simulated ? "Sim" : "Frame");
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<MeshComponent>(entity).filePath = "assets/models/bender.gltf";
+        registry.emplace<AnimatorComponent>(entity).simulated = simulated;
+        auto& driven = registry.emplace<AnimationGraphComponent>(entity);
+        driven.graphPath = (folder / "bender.animgraph").generic_string();
+        AnimationGraphSystem::SetParameter(driven, "turn", turn);
+        if (go) AnimationGraphSystem::SetParameter(driven, "go", 1.0);
+    }
+    const fs::path path = folder / ("benders_" + std::to_string(static_cast<int>(turn * 100.0)) + ".scene");
+    std::ofstream(path, std::ios::binary) << SceneSerializer::SerializeSnapshot(registry);
+    return path;
+}
+
+void testAHeadlessHostTicksAGraph() {
+    restProcess();
+    const fs::path scene = writeBenders(scratch("host"), 0.5, true);
+    {
+        SimulationHost host(headlessOptions(scene));
+        host.RunFrames(20);
+        entt::registry& registry = host.Registry();
+        const entt::entity sim = tagged(registry, "Sim");
+        const entt::entity frame = tagged(registry, "Frame");
+        CHECK(sim != entt::null && frame != entt::null);
+        if (sim == entt::null || frame == entt::null) return;
+        const auto& driven = registry.get<AnimationGraphComponent>(sim);
+        CHECK(L(driven).state == "Twisting");
+        double value = 0.0;
+        CHECK_MSG(!AnimationGraphSystem::FindParameter(driven, "go", value), "the authored trigger was used by the first tick");
+        CHECK(registry.get<AnimationGraphComponent>(frame).layers.empty());
+    }
+    restProcess();
+}
+
+void testAReplayReproducesATickedGraph() {
+    const fs::path folder = scratch("replay");
+    const fs::path scene = writeBenders(folder, 0.5, true);
+
+    LaunchOptions record = headlessOptions(scene);
+    record.maxFrames = 90;
+    record.recordPath = (folder / "run.replay").string();
+    const Ran recorded = headlessRun(record);
+    CHECK_MSG(recorded.code == 0, recorded.out + recorded.err);
+
+    LaunchOptions replay = record;
+    replay.recordPath.clear();
+    replay.replayPath = (folder / "run.replay").string();
+    const Ran again = headlessRun(replay);
+    CHECK_MSG(again.code == 0 && again.out.find("result=ok") != std::string::npos, again.out + again.err);
+
+    // Controls: another parameter, and a graph whose file changed.
+    LaunchOptions other = replay;
+    other.scenePath = writeBenders(folder, 0.75, true).string();
+    const Ran wrong = headlessRun(other);
+    CHECK_MSG(wrong.code != 0, "another weight replayed the recording: " + wrong.out);
+    std::ofstream(folder / "bender.animgraph", std::ios::binary) << benderGraph("0.5");
+    const Ran changed = headlessRun(replay);
+    CHECK_MSG(changed.code != 0, "a changed graph replayed the recording: " + changed.out);
+}
+
+void testARuntimeSlotCarriesATickedGraphMidFade() {
+    const fs::path folder = scratch("slot");
+    const fs::path scene = writeBenders(folder, 0.5);
+    const auto where = [&](sg::SnapshotMode mode) { return folder / (mode == sg::SnapshotMode::Runtime ? "runtime" : "gameplay"); };
+    AnimationGraphLayerState saved;
+    AnimationGraphLayerState original;
+    std::uint64_t originalHash = 0;
+    for (const sg::SnapshotMode mode : {sg::SnapshotMode::Runtime, sg::SnapshotMode::Gameplay}) {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        host.RunFrames(5);
+        const entt::entity sim = tagged(host.Registry(), "Sim");
+        AnimationGraphSystem::SetParameter(host.Registry().get<AnimationGraphComponent>(sim), "go", 1.0);
+        host.RunFrames(5);
+        sg::WriteOptions options;
+        options.mode = mode;
+        options.slot.name = "checkpoint";
+        options.slot.savedAt = 1798000000.0;
+        const sg::WriteResult written = sg::Write(where(mode), "checkpoint", host.Registry(), options);
+        CHECK_MSG(written.ok, written.error);
+        saved = L(host.Registry().get<AnimationGraphComponent>(sim));
+        host.RunFrames(4);
+        original = L(host.Registry().get<AnimationGraphComponent>(tagged(host.Registry(), "Sim")));
+        originalHash = host.Hash();
+    }
+    restProcess();
+    CHECK_MSG(saved.from == "Bending" && saved.state == "Twisting", "saved in the middle of a fade: " + saved.state + " from " + saved.from);
+
+    for (const sg::SnapshotMode mode : {sg::SnapshotMode::Runtime, sg::SnapshotMode::Gameplay}) {
+        AnimationGraphLayerState restored;
+        std::uint64_t restoredHash = 0;
+        {
+            SimulationHost host(headlessOptions(scene));
+            sg::RestoreOptions options;
+            options.mode = mode;
+            options.recover = false;
+            const sg::RestoreResult result = sg::Restore(host.Registry(), where(mode), "checkpoint", options);
+            CHECK_MSG(result.queued, result.error);
+            host.RunFrames(1);
+            host.RunFrames(4);
+            restored = L(host.Registry().get<AnimationGraphComponent>(tagged(host.Registry(), "Sim")));
+            restoredHash = host.Hash();
+        }
+        restProcess();
+        const bool same = restored.state == original.state && restored.from == original.from && restored.phase == original.phase &&
+                          restored.fromPhase == original.fromPhase && restored.elapsed == original.elapsed;
+        if (mode == sg::SnapshotMode::Runtime) {
+            CHECK_MSG(same, "restored " + restored.state + " " + std::to_string(restored.phase) + ", was " + original.state + " " +
+                                std::to_string(original.phase));
+            CHECK_EQ(restoredHash, originalHash);
+        } else {
+            CHECK_MSG(!same, "a Gameplay slot resumed the fade");
+            CHECK(restoredHash != originalHash);
+        }
+    }
+}
+
 void runTests() {
     testAFullGraphReads();
     testEveryFaultNamesItsLine();
@@ -1101,6 +1454,13 @@ void runTests() {
     testAGraphAnimatorHeedsPlayingAndSpeed();
     testAFrameListsTheStatesEnteredAndTheKeysCrossed();
     testAGraphThatCannotBeReadLeavesTheBindPose();
+    testTheTickStepsAGraphAndTheFrameDoesNot();
+    testTheTickQueryPosesAGraphAsThePictureDoes();
+    testTheTickPictureIsDrawnBetweenTheLastTwoTicks();
+    testOnlyASimulatedGraphIsHashed();
+    testAHeadlessHostTicksAGraph();
+    testAReplayReproducesATickedGraph();
+    testARuntimeSlotCarriesATickedGraphMidFade();
 }
 
 } // namespace

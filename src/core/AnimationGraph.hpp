@@ -152,6 +152,8 @@ public:
     bool Reload(const std::string& path);
     // Reload, for a path that has been asked for (whether it loaded or not, so that a broken file that is fixed is read); false otherwise.
     bool ReloadIfAsked(const std::string& path);
+    // The digest of a graph's content for the state hash, read now if it was not (the same answer cold or warm); 0 when it cannot be read.
+    static std::uint64_t ContentDigest(const entt::registry& registry, const std::string& path);
 
     // 0 for a path with no graph.
     std::uint64_t DigestOf(const std::string& path) const;
