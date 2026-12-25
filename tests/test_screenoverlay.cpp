@@ -19,6 +19,7 @@
 #include "core/ScreenOverlay.hpp"
 #include "renderer/BloomPass.hpp"
 #include "renderer/CompositeMath.hpp"
+#include "renderer/PostPlan.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
 #include <algorithm>
@@ -399,6 +400,70 @@ void testTheCompositeTwinCopiesTheShadersConstants() {
               "bloom_blur.frag's five weights are the twin's");
 }
 
+// ---- Which passes the chain records (renderer/PostPlan.hpp) ----------------------
+
+std::vector<PostStage> plannedFor(const BloomPass::Settings& settings) {
+    const PostPlan plan = PlanFor(settings);
+    return std::vector<PostStage>(plan.begin(), plan.end());
+}
+
+void testThePlanRunsTheBloomPassesOnlyWhereTheyAddSomething() {
+    const std::vector<PostStage> chain{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown,
+                                       PostStage::CompositeWithBloom};
+    const std::vector<PostStage> alone{PostStage::CompositeSceneOnly};
+    using Encoding = RenderSettings::SceneEncoding;
+
+    BloomPass::Settings settings{};   // LinearHdr at the engine's own intensity
+    CHECK_MSG(plannedFor(settings) == chain,
+              "a LinearHdr scene: bright, blur across, blur down, then the composite with their bloom");
+    settings.encoding = Encoding::LinearNoToneMap;
+    CHECK_MSG(plannedFor(settings) == chain, "a linear scene with no tone map blooms too");
+
+    settings.encoding = Encoding::DisplayEncoded;
+    CHECK_MSG(plannedFor(settings) == alone, "a DisplayEncoded scene: the composite alone");
+    settings.intensity = 2.0f;
+    CHECK_MSG(plannedFor(settings) == alone, "whatever its intensity");
+
+    settings = {};
+    settings.intensity = 0.0f;
+    CHECK_MSG(plannedFor(settings) == alone, "a bloom of exactly nothing: the composite alone");
+    settings.intensity = 1e-4f;
+    CHECK_MSG(plannedFor(settings) == chain, "and any other intensity, however small, records the chain");
+    settings.intensity = -0.5f;
+    CHECK_MSG(plannedFor(settings) == chain, "a negative one too: the early-out is for exactly zero");
+
+    // Nothing else chooses a pass: the composite takes them as numbers.
+    settings = {};
+    settings.exposure = 0.0f;
+    settings.threshold = 1000.0f;
+    settings.softKnee = 0.0f;
+    settings.quantize = RenderSettings::OutputQuantize::Rgb565;
+    CHECK_MSG(plannedFor(settings) == chain, "the exposure, the threshold, the knee and the quantise step choose no pass");
+}
+
+void testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero() {
+    // A plan that records no bloom binds the scene where the composite reads it, so an intensity that was not zero would add the scene to itself.
+    using Encoding = RenderSettings::SceneEncoding;
+    for (const Encoding encoding : {Encoding::LinearHdr, Encoding::LinearNoToneMap, Encoding::DisplayEncoded}) {
+        for (const float intensity : {0.0f, 0.55f, 2.0f}) {
+            BloomPass::Settings settings{};
+            settings.encoding = encoding;
+            settings.intensity = intensity;
+            const std::vector<PostStage> plan = plannedFor(settings);
+            if (plan.empty()) {
+                CHECK_MSG(false, "a plan is never empty: the composite writes the image the overlay loads");
+                continue;
+            }
+            const PostStage last = plan.back();
+            CHECK_MSG(last == PostStage::CompositeWithBloom || last == PostStage::CompositeSceneOnly, "and ends with the composite");
+            if (last == PostStage::CompositeSceneOnly) {
+                CHECK_MSG(BloomPass::CompositeValue(settings).x == 0.0f,
+                          "a composite with no bloom is sent an intensity of zero");
+            }
+        }
+    }
+}
+
 void testThePlacementDecidesWhereTheOverlayIsDrawn() {
     // A game that sets nothing draws into the picture, whatever the picture's
     // size; WindowWhenScaled leaves the picture only when it is not the image's
@@ -572,10 +637,12 @@ static void runTests() {
     testTheCompositeTwinWritesTheBytesTheShaderWrites();
     testTheCompositeTwinsBrightPassAndBlurSum();
     testTheCompositeTwinCopiesTheShadersConstants();
+    testThePlanRunsTheBloomPassesOnlyWhereTheyAddSomething();
+    testAPlanWithoutBloomSendsTheCompositeAnIntensityOfZero();
 
     testThePlacementDecidesWhereTheOverlayIsDrawn();
     testTheWindowRectIsWhereThePictureIsShown();
     testTheWindowPipelineBlendsAsImGuiDoes();
 }
 
-TEST_MAIN("test_screenoverlay", 111)
+TEST_MAIN("test_screenoverlay", 133)
