@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -452,6 +453,93 @@ void testTheFramePathLeavesASimulatedAnimatorAloneAndListsItsEvents() {
     world.registry.destroy(entity);
     AnimationSystem::Advance(world.registry, *world.library, 0.0f);
     CHECK_MSG(FindAnimationEvents(world.registry)->skeletal.empty(), "events of a destroyed entity are dropped");
+}
+
+// What the ticks of a one-second clip told, by name ("finished" for the end of a clip that plays once) and how often, over `ticks` ticks of
+// `dt`; `before` writes the animator ahead of each tick, counted from 1.
+std::map<std::string, int> toldOver(std::vector<AnimationEventKey> keys, bool loop, float dt, int ticks,
+                                    const std::function<void(int, AnimatorComponent&)>& before = {}) {
+    World world;
+    AnimationClip clip = clipOf("Walk", 1.0f, {channel(1, AnimPath::Translation, AnimInterpolation::Linear, {0.0f, 1.0f},
+                                                        {glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(1.0f, 1.0f, 0.0f, 0.0f)})});
+    clip.events = std::move(keys);
+    world.library->Insert("walk", chain(3), {clip});
+    const auto entity = world.walker("walk", "Walk", true);
+    world.registry.get<AnimatorComponent>(entity).loop = loop;
+    AnimationSystem::SyncSkeletons(world.registry, *world.library);
+    std::map<std::string, int> told;
+    for (int tick = 1; tick <= ticks; ++tick) {
+        if (before) before(tick, world.registry.get<AnimatorComponent>(entity));
+        SimAnimationSystem::Tick(world.registry, dt);
+        AnimationSystem::Advance(world.registry, *world.library, 0.0f);
+        if (const AnimationEvents* events = FindAnimationEvents(world.registry)) {
+            for (const AnimationEvent& event : events->skeletal) ++told[event.kind == AnimationEvent::SkeletalFinished ? "finished" : event.name];
+        }
+    }
+    return told;
+}
+
+std::string listed(const std::map<std::string, int>& told) {
+    std::string out;
+    for (const auto& [name, count] : told) out += name + "x" + std::to_string(count) + " ";
+    return out;
+}
+
+// A count of ticks starts again from the float the animator holds (a speed written, a loop switched), and that float can lie the other side of a
+// key from the double the last tick worked it out from. The key must still be told, and once.
+void testACountStartedAgainTellsEveryKeyOnce() {
+    // Three ticks of 0.1f are 0.3000000045 in double and 0.3f (0.3000000119) as the float the animator holds: the key is at that float.
+    const std::vector<AnimationEventKey> forward{{0.3f, "step"}};
+    const auto quicker = [](int tick, AnimatorComponent& a) {
+        if (tick == 4) a.speed = std::nextafter(1.0f, 2.0f);
+    };
+    std::map<std::string, int> told = toldOver(forward, true, 0.1f, 6);
+    CHECK_MSG(told["step"] == 1, "nothing written: " + listed(told));
+    told = toldOver(forward, true, 0.1f, 6, quicker);
+    CHECK_MSG(told["step"] == 1, "forwards: " + listed(told));
+
+    // Backwards the same float is below the double (0.6999999955 against 0.6999999881).
+    const auto backwards = [](int tick, AnimatorComponent& a) {
+        if (tick == 1) a.speed = -1.0f;
+        if (tick == 4) a.speed = std::nextafter(-1.0f, -2.0f);
+    };
+    told = toldOver({{0.7f, "step"}}, true, 0.1f, 6, backwards);
+    CHECK_MSG(told["step"] == 1, "backwards: " + listed(told));
+
+    // Paused, written while paused and resumed: the count was started again with nothing ticked since.
+    told = toldOver(forward, true, 0.1f, 8, [](int tick, AnimatorComponent& a) {
+        if (tick == 4) {
+            a.playing = false;
+            a.speed = std::nextafter(1.0f, 2.0f);
+        }
+        if (tick == 6) a.playing = true;
+    });
+    CHECK_MSG(told["step"] == 1, "paused: " + listed(told));
+
+    // Fifty ticks of 0.02f are 0.9999999776, held as 1.0f, which on a loop is 0: the keys at the two ends of the clip are both passed.
+    const auto atFiftyOne = [](int tick, AnimatorComponent& a) {
+        if (tick == 51) a.speed = std::nextafter(1.0f, 2.0f);
+    };
+    told = toldOver({{0.0f, "start"}, {1.0f, "end"}}, true, 0.02f, 54, atFiftyOne);
+    CHECK_MSG(told["start"] == 1 && told["end"] == 1, "the loop's seam: " + listed(told));
+
+    // The same on a clip that plays once: the key at its end and the finish, each once.
+    told = toldOver({{1.0f, "end"}}, false, 0.02f, 54, atFiftyOne);
+    CHECK_MSG(told["end"] == 1 && told["finished"] == 1, "the end of a clip played once: " + listed(told));
+    told = toldOver({{1.0f, "end"}}, false, 0.02f, 54);
+    CHECK_MSG(told["end"] == 1 && told["finished"] == 1, "the end, nothing written: " + listed(told));
+
+    // A game that writes the speed every tick (speed from movement): 59 keys over ten laps, every one ten times.
+    std::vector<AnimationEventKey> many;
+    for (int k = 1; k < 60; ++k) many.push_back({static_cast<float>(k) / 60.0f, "k" + std::to_string(k)});
+    told = toldOver(many, true, 1.0f / 60.0f, 600, [](int tick, AnimatorComponent& a) {
+        a.speed = (tick % 2) != 0 ? std::nextafter(1.0f, 2.0f) : 1.0f;
+    });
+    std::string wrong;
+    for (const AnimationEventKey& key : many) {
+        if (told[key.name] != 10) wrong += key.name + "x" + std::to_string(told[key.name]) + " ";
+    }
+    CHECK_MSG(wrong.empty(), "written every tick: " + wrong);
 }
 
 // ---- in a host ----------------------------------------------------------------------------------------------------------------
@@ -952,6 +1040,7 @@ void runTests() {
     testAWriteFromOutsideStartsTheCountAgain();
     testOnlyAMarkedActiveAnimatorIsTicked();
     testTheFramePathLeavesASimulatedAnimatorAloneAndListsItsEvents();
+    testACountStartedAgainTellsEveryKeyOnce();
     testAHeadlessHostLoadsTheRigAndTicksIt();
     testARuntimeSlotCarriesTheTickClockMidFade();
     testTheQueryPosesTheAskedJointsAsThePictureDoes();

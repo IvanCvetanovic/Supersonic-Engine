@@ -32,6 +32,21 @@ float clockAt(double time, float duration, bool loop) {
     return result < duration ? result : 0.0f;   // the loop's end is its beginning
 }
 
+// Where the clock stands on the unwrapped line the keys are crossed on: the float the animator HOLDS (clockAt's), put back on its lap. The
+// keys are crossed by that time, which is the one the game reads and the one a count started again begins from (a speed written, a loop
+// switched), because the double a tick works it out from can lie the other side of a key from it: a key would be dropped at that seam.
+// Never decreasing in `time`, so a move forwards is never crossed backwards.
+double heldAt(double time, float duration, bool loop) {
+    if (!std::isfinite(time)) return time;
+    if (!loop) return static_cast<double>(clockAt(time, duration, false));
+    const double d = static_cast<double>(duration);
+    double wrapped = std::fmod(time, d);
+    if (wrapped < 0.0) wrapped += d;
+    // The lap from the remainder, not from a second division, which could round up to the next lap. A float time equal to the duration
+    // is the next lap's zero, which clockAt answers as 0.
+    return std::round((time - wrapped) / d) * d + static_cast<double>(static_cast<float>(wrapped));
+}
+
 // By bits: a value written from outside is seen even when it compares equal (a -0.0 for a 0.0), and a NaN is not new every tick.
 bool differs(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) != 0; }
 
@@ -184,7 +199,8 @@ void SimAnimationSystem::Tick(entt::registry& registry, float tickSeconds) {
         animator.finished = !animator.loop && ((animator.speed > 0.0f && animator.time >= clip->duration) ||
                                                (animator.speed < 0.0f && animator.time <= 0.0f));
         state->stepSeconds = tickSeconds;
-        noteEvents(registry, entity, *clip, animator.loop, before, after, crossings);
+        noteEvents(registry, entity, *clip, animator.loop, heldAt(before, clip->duration, animator.loop),
+                   heldAt(after, clip->duration, animator.loop), crossings);
         remember();
     }
 }

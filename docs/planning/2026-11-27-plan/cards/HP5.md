@@ -110,6 +110,10 @@ Each case was run before its code (against stubs or the tree without the change)
 
 Over 600 ticks of `bender.gltf` (keys 50 and 75 degrees apart) the tick and the frame path agree within 1e-3 s of clock and 0.01 in any palette entry (0.02 across a cross-fade). The two samplers are about 0.9 degrees apart a quarter of the way through keys 90 degrees apart.
 
+### After review
+
+- **An event could be dropped where a count started again.** A tick works the clock out in double and the animator holds it as a float; a count started again (a `speed` written, a pause, a loop switched) begins at the float, and a key equal to it lay between the two ticks' intervals when the float was above the double (below it, playing backwards). On a loop whose count rounds up to the clip's end, both keys at the seam went; on a clip played once, the end key and `SkeletalFinished`. The keys are now crossed by the float the animator holds, put back on its lap (`heldAt`, `SimAnimator.cpp`), as the frame path crosses the float it stores. No clock, hash or saved value changes. The six cases of `testACountStartedAgainTellsEveryKeyOnce` failed first; its two cases with nothing written passed before and after.
+
 ### Owner decisions
 
 The four above, and two found while building, all in the queue's Section 5: whether clip events belong in the rig digest (taken: no), and nlerp against a `DetMath` slerp that would need `acos` (taken: nlerp).
