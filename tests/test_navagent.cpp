@@ -10,6 +10,9 @@
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/EngineLayer.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/FlowFieldCache.hpp"
 #include "core/HeightfieldCache.hpp"
@@ -38,6 +41,9 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <bit>
+#include <sstream>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -1004,6 +1010,336 @@ static void testAStuckPathUnitAsksForAnotherRoute() {
     CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
 }
 
+// ---- determinism -------------------------------------------------------------------------------------------------------------------
+
+// FNV-1a over the bits of where each unit is and what it is doing, in the order given.
+uint64_t traceOf(const entt::registry& registry, std::span<const entt::entity> units, uint64_t hash) {
+    const auto fold = [&hash](uint32_t word) {
+        for (int i = 0; i < 4; ++i) {
+            hash ^= (word >> (8 * i)) & 0xffu;
+            hash *= 0x100000001b3ull;
+        }
+    };
+    for (const entt::entity unit : units) {
+        const glm::vec3 p = positionOf(registry, unit);
+        const auto& s = stateOf(registry, unit);
+        for (const float f : {p.x, p.y, p.z, s.velocity.x, s.velocity.y}) fold(std::bit_cast<uint32_t>(f));
+        fold(static_cast<uint32_t>(s.status));
+    }
+    return hash;
+}
+constexpr uint64_t kFnvStart = 14695981039346656037ull;
+
+// Three runs whose every tick is folded: round a wall, a crowd to one point, and units that get stuck (one re-routes, one gives up).
+uint64_t wallTrace(float speed) {
+    Field field(12, 10);
+    gateWall(field);
+    entt::registry registry;
+    const std::vector<entt::entity> units{makeUnit(registry, "Unit", {2.5f, 0, 2.5f})};
+    registry.get<NavAgentComponent>(units[0]).maxSpeed = speed;
+    const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, units[0]), {8.5f, 0, 2.5f});
+    CHECK(NavAgentSystem::FollowPath(registry, units[0], route.waypoints));
+    uint64_t hash = kFnvStart;
+    for (int tick = 0; tick < 200; ++tick) {
+        NavAgentSystem::Update(registry, field.world, kTick);
+        hash = traceOf(registry, units, hash);
+    }
+    return hash;
+}
+
+uint64_t crowdTrace(float speed) {
+    Field field(32, 32);
+    for (uint32_t x = 8; x < 24; ++x) field.wall(x, 16);
+    FlowFieldCache cache;
+    field.world.flows = &cache;
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 60; ++i) {
+        const glm::vec3 at(4.5f + static_cast<float>(i % 12) * 2.0f, 0.0f, 3.5f + static_cast<float>(i / 12) * 2.0f);
+        units.push_back(makeUnit(registry, "Unit " + std::to_string(i), at));
+        registry.get<NavAgentComponent>(units.back()).maxSpeed = speed;
+        CHECK(NavAgentSystem::FlowTo(registry, units.back(), {16.5f, 0, 26.5f}));
+    }
+    uint64_t hash = kFnvStart;
+    for (int tick = 0; tick < 300; ++tick) {
+        NavAgentSystem::Update(registry, field.world, kTick);
+        cache.Step(200);
+        hash = traceOf(registry, units, hash);
+    }
+    return hash;
+}
+
+uint64_t stuckTrace(float speed) {
+    Field field(12, 5);
+    entt::registry registry;
+    const std::vector<entt::entity> units{makeUnit(registry, "Router", {1.5f, 0, 2.5f}), makeUnit(registry, "Pusher", {1.5f, 0, 0.5f})};
+    for (const entt::entity unit : units) registry.get<NavAgentComponent>(unit).maxSpeed = speed;
+    const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, units[0]), {10.5f, 0, 2.5f});
+    CHECK(NavAgentSystem::FollowPath(registry, units[0], route.waypoints));
+    CHECK(NavAgentSystem::MoveTo(registry, units[1], {10.5f, 0, 0.5f}));
+    for (uint32_t y = 0; y < 4; ++y) field.wall(5, y);
+    uint64_t hash = kFnvStart;
+    for (int tick = 0; tick < 200; ++tick) {
+        NavAgentSystem::Update(registry, field.world, kTick);
+        hash = traceOf(registry, units, hash);
+    }
+    CHECK(stateOf(registry, units[0]).repaths == 1u && stateOf(registry, units[1]).status == NavAgentComponent::Status::Stuck);
+    return hash;
+}
+
+static void testTheTracesArePinned() {
+    // Recorded on GCC 13.3, Linux x64. A moved value is a finding, never a number to re-record.
+    const uint64_t wall = wallTrace(4.0f);
+    const uint64_t crowd = crowdTrace(4.0f);
+    const uint64_t stuck = stuckTrace(4.0f);
+    std::printf("traces: wall %016llx, crowd %016llx, stuck %016llx\n", static_cast<unsigned long long>(wall),
+                static_cast<unsigned long long>(crowd), static_cast<unsigned long long>(stuck));
+    CHECK_EQ(wall, uint64_t{0x5c749c0a0fc78bbb});
+    CHECK_EQ(crowd, uint64_t{0x50d4e3ea23996028});
+    CHECK_EQ(stuck, uint64_t{0x6856a55443799e82});
+    // The control: a hair more speed changes each.
+    CHECK(wallTrace(4.001f) != wall);
+    CHECK(crowdTrace(4.001f) != crowd);
+    CHECK(stuckTrace(4.001f) != stuck);
+}
+
+// 40 units on a walled field, given new orders of every kind every few ticks. Returns the hash of every hundredth tick.
+struct Soak {
+    uint64_t hash{kFnvStart};
+    int inWall{0};
+    uint32_t arrivals{0};
+    uint32_t stuck{0};
+};
+Soak soak(uint32_t ticks, uint32_t changeAt) {
+    Field field(32, 32);
+    for (uint32_t x = 4; x < 20; ++x) field.wall(x, 10);
+    for (uint32_t y = 12; y < 28; ++y) field.wall(22, y);
+    // A closed room, so that some orders cannot be carried out.
+    for (uint32_t x = 26; x < 30; ++x) {
+        field.wall(x, 2);
+        field.wall(x, 5);
+    }
+    for (uint32_t y = 3; y < 5; ++y) {
+        field.wall(26, y);
+        field.wall(29, y);
+    }
+    FlowFieldCache cache;
+    field.world.flows = &cache;
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 40; ++i) {
+        const glm::vec3 at(1.5f + static_cast<float>(i % 8) * 1.5f, 0.0f, 20.5f + static_cast<float>(i / 8) * 1.5f);
+        units.push_back(makeUnit(registry, "Unit " + std::to_string(i), at));
+        registry.get<NavAgentComponent>(units.back()).sizeClass = static_cast<uint32_t>(i % 2);
+    }
+    uint32_t seed = 12345;
+    const auto next = [&seed](uint32_t below) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 16) % below;
+    };
+    Soak out;
+    std::vector<NavAgentComponent::Status> last(units.size(), NavAgentComponent::Status::Idle);
+    for (uint32_t tick = 0; tick < ticks; ++tick) {
+        if (tick % 23 == 0) {
+            const entt::entity unit = units[next(40)];
+            const glm::vec3 goal(static_cast<float>(next(32)) + 0.5f, 0.0f, static_cast<float>(next(32)) + 0.5f);
+            switch (next(8)) {
+            case 0: NavAgentSystem::Stop(registry, unit); break;
+            case 1:
+            case 2: NavAgentSystem::MoveTo(registry, unit, goal); break;
+            case 3:
+            case 4: {
+                const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, unit), goal);
+                if (route.found) NavAgentSystem::FollowPath(registry, unit, route.waypoints);
+                break;
+            }
+            default: {
+                // A whole squad to one place.
+                for (uint32_t k = 0; k < 10; ++k) NavAgentSystem::FlowTo(registry, units[next(40)], goal);
+                break;
+            }
+            }
+        }
+        if (tick == changeAt) NavAgentSystem::MoveTo(registry, units[0], {0.5f, 0, 0.5f});
+        NavAgentSystem::Update(registry, field.world, kTick);
+        cache.Step(300);
+        for (size_t i = 0; i < units.size(); ++i) {
+            const auto status = stateOf(registry, units[i]).status;
+            if (status != last[i] && status == NavAgentComponent::Status::Arrived) ++out.arrivals;
+            if (status != last[i] && status == NavAgentComponent::Status::Stuck) ++out.stuck;
+            last[i] = status;
+            const glm::vec3 p = positionOf(registry, units[i]);
+            const NavCostMap& map = registry.get<NavAgentComponent>(units[i]).sizeClass == 0 ? field.grid.CostMap() : field.classes.Map(field.grid.CostMap(), 1);
+            if (field.blockedAt(p, map) && field.blockedAt(p, field.grid.CostMap())) ++out.inWall;
+        }
+        if (tick % 100 == 99) out.hash = traceOf(registry, units, out.hash);
+    }
+    out.hash = traceOf(registry, units, out.hash);
+    return out;
+}
+
+static void testALongRunIsTheSameTwice() {
+    const Soak first = soak(20000, ~0u);
+    const Soak again = soak(20000, ~0u);
+    CHECK_EQ(first.hash, again.hash);
+    CHECK_MSG(first.hash != soak(20000, 19000).hash, "the control: one order changed late in the run");
+    CHECK_EQ(first.inWall, 0);
+    CHECK_MSG(first.arrivals > 100 && first.stuck > 5, "the run is busy: " + std::to_string(first.arrivals) + " arrivals, " + std::to_string(first.stuck) + " gave up");
+}
+
+// Two flows with a tight budget, so that the order the units ask for their fields is the order they are built in.
+std::vector<glm::vec3> twoCrowds(bool reversed, float speed = 4.0f) {
+    Field field(32, 32);
+    for (uint32_t x = 4; x < 28; ++x) field.wall(x, 16);
+    FlowFieldCache cache;
+    field.world.flows = &cache;
+    entt::registry registry;
+    std::vector<entt::entity> units(40);
+    for (int n = 0; n < 40; ++n) {
+        const int i = reversed ? 39 - n : n;
+        const entt::entity unit = registry.create();
+        EntityIds::Attach(registry);
+        CHECK(EntityIds::AssignExact(registry, unit, static_cast<EntityIds::Id>(i + 1)));
+        registry.emplace<TransformComponent>(unit).position = {4.5f + static_cast<float>(i % 8) * 3.0f, 0.0f, 2.5f + static_cast<float>(i / 8) * 2.0f};
+        registry.emplace<NavAgentComponent>(unit);
+        if (i == 7) registry.get<NavAgentComponent>(unit).maxSpeed = speed;
+        units[static_cast<size_t>(i)] = unit;
+        CHECK(NavAgentSystem::FlowTo(registry, unit, i % 2 == 0 ? glm::vec3(2.5f, 0, 28.5f) : glm::vec3(29.5f, 0, 28.5f)));
+    }
+    for (int tick = 0; tick < 200; ++tick) {
+        NavAgentSystem::Update(registry, field.world, kTick);
+        cache.Step(40);
+    }
+    std::vector<glm::vec3> out;
+    for (const entt::entity unit : units) out.push_back(positionOf(registry, unit));
+    return out;
+}
+
+static void testTheOrderUnitsWereMadeInDoesNotMatter() {
+    const std::vector<glm::vec3> forwards = twoCrowds(false);
+    const std::vector<glm::vec3> backwards = twoCrowds(true);
+    CHECK(forwards == backwards);
+    // The control: one unit a little faster, and the places differ.
+    CHECK(forwards != twoCrowds(false, 3.9f));
+}
+
+// Where each unit is after `ticks` ticks of `dt`: one round the gate wall on a path, one turning about on open ground.
+std::pair<glm::vec3, glm::vec3> atRate(float dt, int ticks, int& arrived) {
+    Field field(12, 10);
+    gateWall(field);
+    entt::registry registry;
+    const entt::entity router = makeUnit(registry, "Router", {2.5f, 0, 2.5f});
+    const entt::entity turner = makeUnit(registry, "Turner", {2.5f, 0, 5.5f});
+    registry.get<NavAgentComponent>(turner).maxTurnRate = 2.0f;
+    registry.get<NavAgentComponent>(router).state.heading = {0.0f, 1.0f};
+    const NavRoute route = NavSystem::FindRoute(field.grid, field.world.bounds, positionOf(registry, router), {8.5f, 0, 2.5f});
+    CHECK(NavAgentSystem::FollowPath(registry, router, route.waypoints));
+    CHECK(NavAgentSystem::MoveTo(registry, turner, {2.5f, 0, 0.5f}));
+    for (int tick = 0; tick < ticks; ++tick) NavAgentSystem::Update(registry, field.world, dt);
+    arrived = 0;
+    for (const entt::entity unit : {router, turner}) arrived += stateOf(registry, unit).status == NavAgentComponent::Status::Arrived ? 1 : 0;
+    return {positionOf(registry, router), positionOf(registry, turner)};
+}
+
+static void testTheSameOrdersAtTwentyAndSixtyTicksASecond() {
+    for (const int seconds : {1, 2, 3, 4, 12}) {
+        int arrived20 = 0;
+        int arrived60 = 0;
+        const auto slow = atRate(1.0f / 20.0f, seconds * 20, arrived20);
+        const auto fast = atRate(1.0f / 60.0f, seconds * 60, arrived60);
+        const float router = glm::distance(slow.first, fast.first);
+        const float turner = glm::distance(slow.second, fast.second);
+        CHECK_MSG(router < 0.4f && turner < 0.4f,
+                  "after " + std::to_string(seconds) + " s: " + std::to_string(router) + " and " + std::to_string(turner) + " apart");
+        if (seconds == 12) CHECK(arrived20 == 2 && arrived60 == 2);
+    }
+    // The control: the 60 Hz run given only the 20 Hz run's ticks is a third of the way.
+    int arrived = 0;
+    const auto slow = atRate(1.0f / 20.0f, 60, arrived);
+    const auto short60 = atRate(1.0f / 60.0f, 60, arrived);
+    CHECK(glm::distance(slow.first, short60.first) > 1.0f);
+}
+
+// ---- a replay ----------------------------------------------------------------------------------------------------------------------
+
+// What a game does: orders on the first tick and the hundred and twentieth, then NavAgentSystem and the fields' work, every tick.
+class AgentLayer : public EngineLayer {
+public:
+    explicit AgentLayer(float speed) : m_speed(speed), m_field(16, 16) {
+        for (uint32_t x = 3; x < 13; ++x) m_field.wall(x, 8);
+        m_field.world.flows = &m_cache;
+    }
+    const char* Name() const override { return "agents"; }
+    void OnFixedUpdate(entt::registry& registry, float fixedDelta) override {
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 12; ++i) {
+            const entt::entity unit = EntityLookup::FindByName(registry, "Unit " + std::to_string(i));
+            if (unit != entt::null) units.push_back(unit);
+        }
+        ++m_ticks;
+        for (size_t i = 0; i < units.size(); ++i) {
+            if (m_ticks == 1) registry.get<NavAgentComponent>(units[i]).maxSpeed = m_speed;
+            if (m_ticks == 1 && i % 3 == 0) NavAgentSystem::MoveTo(registry, units[i], {12.5f, 0, 1.5f});
+            if (m_ticks == 1 && i % 3 == 1) {
+                const NavRoute route = NavSystem::FindRoute(m_field.grid, m_field.world.bounds, positionOf(registry, units[i]), {8.5f, 0, 13.5f});
+                NavAgentSystem::FollowPath(registry, units[i], route.waypoints);
+            }
+            if ((m_ticks == 1 && i % 3 == 2) || m_ticks == 120) NavAgentSystem::FlowTo(registry, units[i], {2.5f, 0, 13.5f});
+        }
+        NavAgentSystem::Update(registry, m_field.world, fixedDelta);
+        m_cache.Step(64);
+    }
+
+private:
+    float m_speed;
+    Field m_field;
+    FlowFieldCache m_cache;
+    uint32_t m_ticks{0};
+};
+
+static void testARecordedRunOfAgentsReproduces() {
+    const fs::path root = scratch("replay");
+    const fs::path scene = root / "agents.scene";
+    {
+        entt::registry registry;
+        for (int i = 0; i < 12; ++i) {
+            makeUnit(registry, "Unit " + std::to_string(i), {1.5f + static_cast<float>(i % 6) * 2.0f, 0.0f, 1.5f + static_cast<float>(i / 6) * 2.0f});
+        }
+        CHECK(SceneSerializer::Serialize(registry, scene.string()).ok);
+    }
+    const auto run = [&](const LaunchOptions& options, float speed, std::string& said) {
+        restProcess();
+        std::ostringstream out;
+        std::ostringstream err;
+        const int code = RunHeadless(options, nullptr, [speed](SimulationHost& host) { host.PushLayer(std::make_unique<AgentLayer>(speed)); },
+                                     {&out, &err});
+        said = out.str() + err.str();
+        restProcess();
+        return code;
+    };
+    LaunchOptions record = headlessOptions(scene, kTick);
+    record.maxFrames = 300;
+    record.recordPath = (root / "run.replay").string();
+    std::string said;
+    CHECK_MSG(run(record, 4.0f, said) == 0, said);
+    CHECK_MSG(said.find("result=ok") != std::string::npos, said);
+
+    LaunchOptions replay = headlessOptions(scene, kTick);
+    replay.maxFrames = 0;
+    replay.replayPath = record.recordPath;
+    CHECK_MSG(run(replay, 4.0f, said) == 0, said);
+    // Every recorded tick, not a prefix of them: the line's ticks= and recorded= are one number.
+    const auto number = [&said](const char* key) {
+        const size_t at = said.find(key);
+        return at == std::string::npos ? std::string("?") : said.substr(at + std::string(key).size(), said.find(' ', at + std::string(key).size()) - at - std::string(key).size());
+    };
+    CHECK_MSG(said.find("Replay reproduced") != std::string::npos && number(" ticks=") == number(" recorded=") && number(" ticks=") != "0", said);
+    CHECK_MSG(run(replay, 4.5f, said) == 1, "the control: faster units are not the recorded run: " + said);
+    CHECK_MSG(said.find("Replay diverged at tick 60") != std::string::npos, said);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // ---- the inspector -----------------------------------------------------------------------------------------------------------------
 
 // The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; tests/test_projectiles.cpp).
@@ -1095,7 +1431,12 @@ void runTests() {
     testAGroupDoesNotArriveThroughAWall();
     testAStuckUnitGivesUp();
     testAStuckPathUnitAsksForAnotherRoute();
+    testTheTracesArePinned();
+    testALongRunIsTheSameTwice();
+    testTheOrderUnitsWereMadeInDoesNotMatter();
+    testTheSameOrdersAtTwentyAndSixtyTicksASecond();
+    testARecordedRunOfAgentsReproduces();
     testTheInspectorShowsAnAgent();
 }
 
-TEST_MAIN("test_navagent", 1)
+TEST_MAIN("test_navagent", 1450)
