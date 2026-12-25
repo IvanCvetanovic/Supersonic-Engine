@@ -8,12 +8,15 @@
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Input.hpp"
+#include "core/PointerGestures.hpp"
 #include "core/Raycast.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SelectionPick.hpp"
 #include "core/SelectionSet.hpp"
 #include "core/SpatialIndex.hpp"
 #include "core/StateHash.hpp"
+#include "core/ViewportInfo.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -588,6 +591,397 @@ void testPicksReadOnly() {
     CHECK_MSG(StateHash::Compute(registry) != before, "CONTROL: moving a unit is");
 }
 
+// ---- gestures -----------------------------------------------------------------------------------------------------------------------------------------------
+
+using Type = GestureEvent::Type;
+
+// A script of contacts. Times are multiples of an eighth of a second, which binary holds exactly; the hold is half a second.
+struct Script {
+    PointerGestures machine;
+    std::vector<GestureEvent> events;
+    std::string log;
+
+    Script() {
+        machine.settings.holdSeconds = 0.5f;
+        machine.settings.slopPixels = 10.0f;
+        machine.settings.doubleTapSeconds = 0.25f;
+        machine.settings.doubleTapPixels = 20.0f;
+    }
+
+    std::vector<GestureEvent> step(std::initializer_list<Contact> contacts, float dt = 0.125f) {
+        const std::vector<Contact> list(contacts);
+        std::vector<GestureEvent> out;
+        machine.Update(list, dt, out);
+        for (const GestureEvent& e : out) log += name(e) + " ";
+        events.insert(events.end(), out.begin(), out.end());
+        return out;
+    }
+
+    // The newest event, or a blank one: a check against a machine that said nothing fails rather than reads past the end.
+    GestureEvent last() const { return events.empty() ? GestureEvent{} : events.back(); }
+
+    static std::string name(const GestureEvent& e) {
+        static const char* const names[] = {"Tap", "Hold", "HoldEnd", "DragBegin", "DragMove", "DragEnd", "TwoBegin", "TwoMove", "TwoEnd"};
+        std::string out = names[static_cast<int>(e.type)];
+        if (e.type == Type::Tap) out += std::to_string(e.taps);
+        if (e.held) out += "(held)";
+        if (e.cancelled) out += "(cancelled)";
+        return out;
+    }
+};
+
+Contact down(int id, float x, float y) { return Contact{id, {x, y}, {0.0f, 0.0f}, ContactPhase::Began}; }
+Contact at(int id, float x, float y) { return Contact{id, {x, y}, {0.0f, 0.0f}, ContactPhase::Moved}; }
+Contact up(int id, float x, float y) { return Contact{id, {x, y}, {0.0f, 0.0f}, ContactPhase::Ended}; }
+
+void checkLog(const Script& script, const char* expected, const char* what) {
+    CHECK_MSG(script.log == expected, std::string(what) + ": '" + script.log + "' expected '" + expected + "'");
+}
+
+void testTapsHoldsAndDrags() {
+    {
+        Script s;
+        s.step({down(1, 100, 100)});
+        s.step({at(1, 106, 108)});   // 10 pixels: still within the slop
+        s.step({up(1, 106, 108)});
+        checkLog(s, "Tap1 ", "a tap");
+        CHECK(!s.events.empty() && s.events[0].start == glm::vec2(100, 100) && s.events[0].position == glm::vec2(106, 108));
+        CHECK(s.machine.Idle());
+    }
+    {
+        Script s;
+        s.step({down(1, 100, 100)}, 3.0f);   // the landing frame's time does not count
+        s.step({at(1, 100, 100)});
+        s.step({at(1, 100, 100)});
+        s.step({at(1, 100, 100)});
+        checkLog(s, "", "0.375 s is not yet a hold");
+        s.step({at(1, 100, 100)});
+        checkLog(s, "Hold ", "0.5 s is");
+        s.step({at(1, 101, 100)});
+        s.step({up(1, 101, 100)});
+        checkLog(s, "Hold HoldEnd ", "a hold and its release, once");
+    }
+    {
+        Script s;
+        s.machine.settings.holdSeconds = 0.625f;
+        s.step({down(1, 100, 100)});
+        for (int i = 0; i < 4; ++i) s.step({at(1, 100, 100)});
+        checkLog(s, "", "CONTROL: a longer hold time, moved and nothing else changed, has not fired at 0.5 s");
+    }
+    {
+        Script s;
+        s.step({down(1, 100, 100)});
+        s.step({at(1, 111, 100)});
+        checkLog(s, "DragBegin ", "past the slop");
+        CHECK(!s.events.empty() && s.last().delta == glm::vec2(11, 0) && s.last().start == glm::vec2(100, 100) && !s.last().held);
+        s.step({at(1, 120, 104)});
+        s.step({at(1, 120, 104)});
+        CHECK(s.events.size() == 3 && s.events[1].delta == glm::vec2(9, 4) && s.events[2].delta == glm::vec2(0, 0));
+        s.step({up(1, 130, 104)});
+        checkLog(s, "DragBegin DragMove DragMove DragEnd ", "a drag");
+        CHECK(s.last().delta == glm::vec2(10, 0) && s.last().position == glm::vec2(130, 104));
+    }
+    {
+        Script s;
+        s.machine.settings.slopPixels = 30.0f;
+        s.step({down(1, 100, 100)});
+        s.step({at(1, 111, 100)});
+        checkLog(s, "", "CONTROL: a wider slop, the same movement is not a drag");
+    }
+    {
+        Script s;
+        s.step({down(1, 100, 100)});
+        for (int i = 0; i < 4; ++i) s.step({at(1, 100, 100)});
+        s.step({at(1, 120, 100)});
+        s.step({at(1, 140, 100)});
+        s.step({up(1, 140, 100)});
+        checkLog(s, "Hold DragBegin(held) DragMove(held) DragEnd(held) ", "a drag from a hold: a marquee");
+    }
+    {
+        Script s;   // moved and lifted within one frame
+        s.step({down(1, 100, 100)});
+        s.step({up(1, 150, 100)});
+        checkLog(s, "DragBegin DragEnd ", "a flick is a drag, not a tap");
+    }
+    {
+        Script s;
+        s.step({down(1, 100, 100)});
+        s.step({at(1, 100, 100)}, std::numeric_limits<float>::quiet_NaN());
+        s.step({at(1, 100, 100)}, -5.0f);
+        s.step({at(1, 100, 100)}, std::numeric_limits<float>::infinity());
+        checkLog(s, "", "nonsense time is no time");
+        s.step({at(1, 100, 100)}, 0.5f);
+        checkLog(s, "Hold ", "and the clock still works");
+    }
+    {
+        Script s;   // a contact that was already down is not a press
+        s.step({at(1, 100, 100)});
+        s.step({up(1, 100, 100)});
+        checkLog(s, "", "only a landing starts a gesture");
+    }
+}
+
+void testDoubleTaps() {
+    const auto tap = [](Script& s, float x, float y) {
+        s.step({down(1, x, y)});
+        s.step({up(1, x, y)});
+    };
+    {
+        Script s;
+        tap(s, 100, 100);
+        s.step({});   // 0.125 s between
+        tap(s, 110, 105);
+        tap(s, 110, 105);
+        checkLog(s, "Tap1 Tap2 Tap1 ", "two near and soon are a double, and a third starts again");
+    }
+    {
+        Script s;
+        tap(s, 100, 100);
+        s.step({});
+        s.step({});
+        tap(s, 100, 100);   // 0.375 s between
+        checkLog(s, "Tap1 Tap1 ", "too late");
+    }
+    {
+        Script s;
+        s.machine.settings.doubleTapSeconds = 0.5f;
+        tap(s, 100, 100);
+        s.step({});
+        s.step({});
+        tap(s, 100, 100);
+        checkLog(s, "Tap1 Tap2 ", "CONTROL: a longer window, the same times double");
+    }
+    {
+        Script s;
+        tap(s, 100, 100);
+        tap(s, 130, 100);
+        checkLog(s, "Tap1 Tap1 ", "too far");
+    }
+    {
+        Script s;
+        tap(s, 100, 100);
+        s.step({down(1, 100, 100)});
+        s.step({at(1, 150, 100)});
+        s.step({up(1, 150, 100)});
+        tap(s, 100, 100);
+        checkLog(s, "Tap1 DragBegin DragEnd Tap1 ", "a drag between forgets the first tap");
+    }
+}
+
+void testTwoFingersAndCancel() {
+    {
+        Script s;
+        s.step({down(1, 100, 100)});
+        s.step({at(1, 100, 100), down(2, 200, 100)});
+        checkLog(s, "TwoBegin ", "a second finger");
+        CHECK(!s.events.empty() && s.last().position == glm::vec2(150, 100) && s.last().start == glm::vec2(150, 100));
+        s.step({at(1, 110, 120), at(2, 210, 120)});
+        CHECK(s.last().type == Type::TwoFingerMove && s.last().delta == glm::vec2(10, 20) && s.last().position == glm::vec2(160, 120));
+        s.step({at(2, 210, 120), up(1, 110, 120)});
+        checkLog(s, "TwoBegin TwoMove TwoEnd ", "either lifting ends it");
+        s.step({at(2, 300, 120)});
+        s.step({up(2, 300, 120)});
+        checkLog(s, "TwoBegin TwoMove TwoEnd ", "the other one does nothing until it lifts");
+        CHECK(s.machine.Idle());
+        s.step({down(2, 10, 10)});
+        s.step({up(2, 10, 10)});
+        checkLog(s, "TwoBegin TwoMove TwoEnd Tap1 ", "then it starts afresh");
+    }
+    {
+        Script s;   // both at once
+        s.step({down(1, 0, 0), down(2, 40, 0)});
+        s.step({up(1, 0, 0), up(2, 40, 0)});
+        checkLog(s, "TwoBegin TwoEnd ", "two landing together");
+        CHECK(s.machine.Idle());
+    }
+    {
+        Script s;   // a drag turns into two fingers
+        s.step({down(1, 0, 0)});
+        s.step({at(1, 50, 0)});
+        s.step({at(1, 50, 0), down(2, 100, 0)});
+        checkLog(s, "DragBegin DragEnd(cancelled) TwoBegin ", "the drag is given up");
+    }
+    {
+        Script s;   // one lifts as another lands: two gestures, not two fingers
+        s.step({down(1, 0, 0)});
+        s.step({up(1, 0, 0), down(2, 100, 100)});
+        s.step({up(2, 100, 100)});
+        checkLog(s, "Tap1 Tap1 ", "lift and land in one frame");
+    }
+    {
+        Script s;   // vanished without an end
+        s.step({down(1, 0, 0)});
+        s.step({at(1, 50, 0)});
+        s.step({});
+        checkLog(s, "DragBegin DragEnd(cancelled) ", "a contact that is gone");
+        CHECK(s.machine.Idle());
+    }
+    {
+        Script s;   // a new landing under the id of a contact that was never ended
+        s.step({down(1, 0, 0)});
+        for (int i = 0; i < 4; ++i) s.step({at(1, 0, 0)});
+        s.step({down(1, 500, 500)});
+        checkLog(s, "Hold HoldEnd(cancelled) ", "the old press ends");
+        s.step({up(1, 500, 500)});
+        checkLog(s, "Hold HoldEnd(cancelled) Tap1 ", "the new one taps");
+    }
+    {
+        Script s;
+        std::vector<GestureEvent> out;
+        s.machine.Cancel(out);
+        CHECK(out.empty());
+        s.step({down(1, 0, 0)});
+        for (int i = 0; i < 4; ++i) s.step({at(1, 0, 0)});
+        s.machine.Cancel(out);
+        CHECK(out.size() == 1 && out[0].type == Type::HoldEnd && out[0].cancelled);
+        CHECK(s.machine.Idle());
+        s.step({at(1, 40, 0)});
+        s.step({up(1, 40, 0)});
+        checkLog(s, "Hold ", "a cancelled contact says nothing more");
+        s.step({down(1, 0, 0), down(2, 10, 0)});
+        out.clear();
+        s.machine.Cancel(out);
+        CHECK(out.size() == 1 && out[0].type == Type::TwoFingerEnd && out[0].cancelled);
+        s.step({down(1, 0, 0)});
+        out.clear();
+        s.machine.Cancel(out);
+        CHECK(out.empty() && s.machine.Idle());
+    }
+    {
+        PointerGestures machine;   // a refused contact, and a refused second finger
+        std::vector<GestureEvent> out;
+        const auto notLeft = [](const Contact& c) { return c.position.x >= 0.0f; };
+        const std::vector<Contact> refused{down(1, -5, 0)};
+        machine.Update(refused, 0.1f, out, notLeft);
+        CHECK(out.empty() && machine.Idle());
+        const std::vector<Contact> one{down(2, 5, 0)};
+        machine.Update(one, 0.1f, out, notLeft);
+        const std::vector<Contact> two{at(2, 5, 0), down(3, -5, 0)};
+        machine.Update(two, 0.1f, out, notLeft);
+        CHECK(out.empty());
+        const std::vector<Contact> end{up(2, 5, 0), at(3, -5, 0)};
+        machine.Update(end, 0.1f, out, notLeft);
+        CHECK(out.size() == 1 && out[0].type == Type::Tap);
+    }
+}
+
+// Input, the view and the focus: what the engine gives the machine.
+void testFromInput() {
+    Input::ClearBindings();
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+
+    entt::registry registry;
+    ViewportInfo view;
+    view.rect = UIRect{{100.0f, 100.0f}, {900.0f, 700.0f}};
+    view.pointerOverGame = true;
+    registry.ctx().emplace<ViewportInfo>(view);
+
+    PointerGestures machine;
+    std::vector<GestureEvent> out;
+    const auto frame = [&](bool held, const glm::vec2& pointer, float dt = 0.125f) {
+        RawInputState raw;
+        raw.mousePosition = pointer;
+        raw.mouseButtons[MouseButton::Left] = held;
+        Input::SynthesiseMouseContact(raw);
+        Input::Update(raw);
+        out.clear();
+        UpdateFromInput(machine, registry, dt, out);
+    };
+
+    frame(true, {300.0f, 300.0f});
+    frame(false, {300.0f, 300.0f});
+    CHECK(out.size() == 1 && out[0].type == Type::Tap);
+    frame(false, {300.0f, 300.0f}, 1.0f);
+
+    frame(true, {50.0f, 300.0f});   // outside the view
+    frame(false, {50.0f, 300.0f});
+    CHECK(out.empty());
+
+    registry.ctx().get<ViewportInfo>().pointerOverGame = false;   // over a panel
+    frame(true, {300.0f, 300.0f});
+    frame(false, {300.0f, 300.0f});
+    CHECK(out.empty());
+    registry.ctx().get<ViewportInfo>().pointerOverGame = true;
+
+    frame(true, {300.0f, 300.0f});
+    frame(true, {360.0f, 300.0f});
+    CHECK(out.size() == 1 && out[0].type == Type::DragBegin);
+    Input::SetWindowFocused(false);
+    frame(true, {360.0f, 300.0f});
+    CHECK(out.size() == 1 && out[0].type == Type::DragEnd && out[0].cancelled);
+    Input::SetWindowFocused(true);
+    frame(true, {360.0f, 300.0f});
+    CHECK_MSG(out.empty(), "a button still held after alt-tab is not a new press");
+    frame(false, {360.0f, 300.0f});
+
+    Input::SetCursorMode(CursorMode::Locked);
+    frame(true, {300.0f, 300.0f});
+    frame(false, {300.0f, 300.0f});
+    CHECK(out.empty());
+    Input::SetCursorMode(CursorMode::Confined);
+    frame(true, {300.0f, 300.0f});
+    frame(false, {300.0f, 300.0f});
+    CHECK_MSG(out.size() == 1, "CONTROL: a confined pointer taps");
+    Input::SetCursorMode(CursorMode::Normal);
+    frame(false, {300.0f, 300.0f}, 1.0f);
+
+    frame(true, {300.0f, 300.0f});
+    Input::SuppressCursorCapture(true);
+    frame(true, {300.0f, 300.0f});
+    CHECK_MSG(out.empty(), "the host took the pointer: no tap");
+    Input::SuppressCursorCapture(false);
+    CHECK(machine.Idle());
+    frame(false, {300.0f, 300.0f}, 1.0f);
+
+    // The game's own veto, and no ViewportInfo at all.
+    RawInputState raw;
+    raw.mousePosition = {300.0f, 300.0f};
+    raw.mouseButtons[MouseButton::Left] = true;
+    Input::SynthesiseMouseContact(raw);
+    Input::Update(raw);
+    out.clear();
+    UpdateFromInput(machine, registry, 0.1f, out, [](const Contact&) { return false; });
+    CHECK(machine.Idle());
+    frame(false, {300.0f, 300.0f}, 1.0f);
+    registry.ctx().erase<ViewportInfo>();
+    frame(true, {5.0f, 5.0f});
+    frame(false, {5.0f, 5.0f});
+    CHECK_MSG(out.size() == 1, "with no view known, anywhere starts");
+
+    // Fingers: one lifting in the frame another lands leaves a LONE contact, which pointerOverGame speaks for.
+    registry.ctx().emplace<ViewportInfo>(view);
+    const auto touch = [&](std::initializer_list<int> ids) {
+        RawInputState state;
+        for (const int id : ids) {
+            state.contacts[state.contactCount].id = id;
+            state.contacts[state.contactCount].position = {300.0f, 300.0f};
+            ++state.contactCount;
+        }
+        Input::Update(state);
+        out.clear();
+        UpdateFromInput(machine, registry, 0.1f, out);
+    };
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    touch({1});
+    registry.ctx().get<ViewportInfo>().pointerOverGame = false;
+    touch({2});
+    CHECK(out.size() == 1 && out[0].type == Type::Tap);
+    touch({});
+    CHECK_MSG(out.empty(), "the second landed over a panel");
+    registry.ctx().get<ViewportInfo>().pointerOverGame = true;
+    touch({3});
+    touch({});
+    CHECK_MSG(out.size() == 1, "CONTROL: over the game it taps");
+
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+}
+
 void runTests() {
     testSetIsSortedAndUnique();
     testEntitiesBecomeTheirIdsAndNeverMakeOne();
@@ -600,6 +994,10 @@ void runTests() {
     testAgainstTheOracle();
     testSameTypeOnScreen();
     testPicksReadOnly();
+    testTapsHoldsAndDrags();
+    testDoubleTaps();
+    testTwoFingersAndCancel();
+    testFromInput();
 }
 
 }   // namespace

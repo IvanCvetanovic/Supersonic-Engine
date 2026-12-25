@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### An optional gesture machine: tap, hold, drag, two fingers (HS11)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new class and function
+Changed:    `PointerGestures` (`core/PointerGestures.hpp`) turns `Input::Contact`s (fingers, or the left button as contact 0) into `Tap` (and a double tap), `Hold`, drags (flagged when held first) and a two-finger drag, with every threshold in `GestureSettings`. `UpdateFromInput` feeds it from `Input` and `ViewportInfo`, once a rendered frame.
+Affects:    Nothing that does not use it. S12's action mapping has no gestures; this is separate from it.
+To do:      Nothing. A game with its own gesture code keeps it.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_selection` (scripted contacts with each threshold moved as a control; from raw input through `Input`: the view, a panel, focus loss, a locked or held pointer). Not tried with a touch screen (queue, BK.HS11). No game suite run.
+
 ### Click, box and same-type picking for units (HS11)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new class, new `SpatialGrid::Entries`
 Changed:    `SelectionPick` (`core/SelectionPick.hpp`) picks over a `SpatialIndex`: `ClickPick`/`ClickPickAt` take the nearest unit whose sphere the ray meets, `BoxPick` takes those whose centre projects into a screen rectangle, `SameTypeOnScreen` those of one type in view. A `SelectionFilter` carries the team or type mask, a callable, a centre offset, a minimum click radius and a farthest distance.
