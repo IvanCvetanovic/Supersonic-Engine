@@ -89,6 +89,43 @@ private:
     glm::dvec2 m_max{0.0};
 };
 
+// What a picture is made of, besides the map's own rectangle. Every colour is straight alpha and goes over what is already there (source over).
+
+// A unit: a disc of the pixels with dx*dx + dy*dy <= r*r + r about the pixel its position is in (r = 0 is that one pixel, 1 is the three by three square).
+struct MinimapDot {
+    glm::vec3 position{0.0f};
+    MinimapColour colour{255, 255, 255, 255};
+    uint8_t radius{1};
+};
+
+// A closed line through world points (the camera's view on the ground). Fewer than two points draw nothing; two draw one line.
+struct MinimapOutline {
+    std::vector<glm::vec3> points;
+    MinimapColour colour{255, 255, 255, 255};
+};
+
+// A picture over its own part of the world (the baked terrain, the fog), sampled at the middle of each of the map's pixels, nearest texel. It is skipped when it is
+// null, empty, of another size than it says, or on another plane than the map.
+struct MinimapLayer {
+    const MinimapImage* image{nullptr};
+    MinimapArea area{};
+};
+
+struct MinimapStyle {
+    MinimapColour outside{0, 0, 0, 255};     // the letterbox
+    MinimapColour ground{40, 40, 40, 255};   // the map under every layer
+};
+
+namespace MinimapBuilder {
+
+// `out` becomes a picture of the mapping's size (empty for a mapping that is not valid): the letterbox colour; over the map (the pixels whose middle is on it) the
+// ground colour, then the layers in order, then the dots in the order given, then the outlines. Dots and outlines never paint the letterbox, and an outline paints a
+// pixel once however many of its edges cross it.
+void Compose(const MinimapMapping& mapping, const MinimapStyle& style, const std::vector<MinimapLayer>& layers, const std::vector<MinimapDot>& dots,
+             const std::vector<MinimapOutline>& outlines, MinimapImage& out);
+
+} // namespace MinimapBuilder
+
 // A click to the world and back. `shown` is where the picture is drawn in the window (MinimapScene::ImageRect), `uvMin` and `uvMax` the part of the picture it shows
 // (UIImageComponent's; a flipped pair mirrors it). Window positions are the pointer's (Input, ViewportInfo).
 namespace MinimapPicker {

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The minimap's composed picture (HS13)    the commit that carries this entry, 25 December 2026
+Level:      Additive: new types and functions
+Changed:    `MinimapBuilder::Compose` (`core/Minimap.hpp`): a CPU-drawn RGBA8 picture of the map from layers (terrain, fog), dots and closed outlines.
+Affects:    Nothing that does not call it.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_minimap` (a picture written by hand, see-through colours, outlines a billion units long, layers on XZ and XY). No game suite run.
+
 ### A minimap's mapping and picker (HS13)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new types and functions
 Changed:    `core/Minimap.hpp`: `MinimapImage`, `MinimapArea`, `MinimapMapping` (the world onto a picture: one scale, letterboxed, north up) and `MinimapPicker` (a window position to the world and back).

@@ -12,8 +12,11 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <optional>
+#include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -179,6 +182,160 @@ void testAClickOnTheShownPicture() {
     CHECK(!MinimapPicker::WorldToScreen(mapping, shown, zero, {0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}));
 }
 
+// ---- The composed picture ----
+
+const MinimapColour kOutside{1, 2, 3, 255};
+const MinimapColour kGround{100, 200, 40, 255};
+const MinimapColour kYellow{255, 255, 0, 255};
+const MinimapColour kRed{255, 0, 0, 255};
+const MinimapColour kBlue{0, 0, 255, 255};
+const MinimapColour kWhite{255, 255, 255, 255};
+
+MinimapImage picture(uint32_t width, uint32_t height, std::initializer_list<MinimapColour> pixels) {
+    MinimapImage image;
+    image.width = width;
+    image.height = height;
+    for (const MinimapColour& c : pixels) image.rgba.insert(image.rgba.end(), c.begin(), c.end());
+    return image;
+}
+
+// How many pixels of `got` differ from a picture written as one letter a pixel.
+uint32_t differences(const MinimapImage& got, const std::vector<std::string>& rows) {
+    if (got.height != rows.size() || got.width != rows.front().size() || got.rgba.size() != static_cast<size_t>(got.width) * got.height * 4) return 1u << 30;
+    uint32_t wrong = 0;
+    for (uint32_t y = 0; y < got.height; ++y) {
+        for (uint32_t x = 0; x < got.width; ++x) {
+            MinimapColour want{};
+            switch (rows[y][x]) {
+                case '#': want = kOutside; break;
+                case 'g': want = kGround; break;
+                case 'h': want = {50, 100, 20, 255}; break;   // half-transparent black over the ground
+                case 'y': want = kYellow; break;
+                case 'r': want = kRed; break;
+                case 'b': want = kBlue; break;
+                case 'w': want = kWhite; break;
+                default: return 1u << 30;
+            }
+            if (got.At(x, y) != want) ++wrong;
+        }
+    }
+    return wrong;
+}
+
+void testAPictureWrittenByHand() {
+    // 8 x 4 world units on 8 x 6 pixels: one pixel a unit, a row of letterbox above and below.
+    const MinimapMapping mapping(areaXZ(0.0f, 0.0f, 0.0f, 8.0f, 4.0f), 8, 6);
+    const MinimapStyle style{kOutside, kGround};
+    const MinimapImage half = picture(2, 1, {{0, 0, 0, 0}, {0, 0, 0, 128}});
+    const std::vector<MinimapLayer> layers{{&half, areaXZ(0.0f, 0.0f, 0.0f, 4.0f, 4.0f)}};
+    const std::vector<MinimapDot> dots{{{0.5f, 0.0f, 1.5f}, kYellow, 2}, {{4.5f, 0.0f, 1.5f}, kRed, 0}, {{6.5f, 0.0f, 2.5f}, kBlue, 1}};
+    const std::vector<MinimapOutline> outlines{{{{3.5f, 0.0f, 0.5f}, {7.5f, 0.0f, 0.5f}, {7.5f, 0.0f, 3.5f}, {3.5f, 0.0f, 3.5f}}, kWhite}};
+    MinimapImage image;
+    MinimapBuilder::Compose(mapping, style, layers, dots, outlines, image);
+    const std::vector<std::string> expected{
+        "########",
+        "yyywwwww",
+        "yyywrbbw",
+        "yyywgbbw",
+        "yyhwwwww",
+        "########",
+    };
+    CHECK_EQ(differences(image, expected), 0u);
+    // The control: one pixel changed is one difference.
+    if (image.rgba.size() == 8u * 6u * 4u) image.rgba[(2 * 8 + 4) * 4 + 1] ^= 1u;
+    CHECK_EQ(differences(image, expected), 1u);
+
+    // Nothing but the map: no layer, dot or outline.
+    MinimapBuilder::Compose(mapping, style, {}, {}, {}, image);
+    CHECK_EQ(differences(image, {"########", "gggggggg", "gggggggg", "gggggggg", "gggggggg", "########"}), 0u);
+
+    // The dots are drawn in the order given: the later one wins.
+    MinimapBuilder::Compose(mapping, style, {}, {{{5.5f, 0.0f, 1.5f}, kRed, 0}, {{6.5f, 0.0f, 2.5f}, kBlue, 1}}, {}, image);
+    CHECK(image.At(5, 2) == kBlue);
+    MinimapBuilder::Compose(mapping, style, {}, {{{6.5f, 0.0f, 2.5f}, kBlue, 1}, {{5.5f, 0.0f, 1.5f}, kRed, 0}}, {}, image);
+    CHECK(image.At(5, 2) == kRed);
+}
+
+void testSeeThroughColours() {
+    const MinimapMapping mapping(areaXZ(0.0f, 0.0f, 0.0f, 8.0f, 4.0f), 8, 6);
+    MinimapImage image;
+    // Every pixel of a see-through outline once, corners included.
+    MinimapBuilder::Compose(mapping, {kOutside, kGround}, {}, {}, {{{{0.5f, 0.0f, 0.5f}, {7.5f, 0.0f, 0.5f}, {7.5f, 0.0f, 3.5f}, {0.5f, 0.0f, 3.5f}}, {255, 255, 255, 128}}}, image);
+    const MinimapColour once{178, 228, 148, 255};
+    CHECK(image.At(0, 1) == once && image.At(7, 1) == once && image.At(7, 4) == once && image.At(0, 4) == once);
+    CHECK(image.At(3, 1) == once && image.At(7, 2) == once);
+    CHECK(image.At(3, 2) == kGround);
+    // Two points are one line, not the same line twice.
+    MinimapBuilder::Compose(mapping, {kOutside, kGround}, {}, {}, {{{{0.5f, 0.0f, 0.5f}, {7.5f, 0.0f, 0.5f}}, {255, 255, 255, 128}}}, image);
+    CHECK(image.At(3, 1) == once);
+    // One point draws nothing.
+    MinimapBuilder::Compose(mapping, {kOutside, kGround}, {}, {}, {{{{3.5f, 0.0f, 0.5f}}, kWhite}}, image);
+    CHECK(image.At(3, 1) == kGround);
+    // A see-through ground over a clear letterbox keeps its colour and its alpha.
+    MinimapBuilder::Compose(mapping, {{0, 0, 0, 0}, {10, 20, 30, 128}}, {}, {}, {}, image);
+    CHECK(image.At(0, 0) == (MinimapColour{0, 0, 0, 0}));
+    CHECK(image.At(0, 1) == (MinimapColour{10, 20, 30, 128}));
+}
+
+void testWhatStaysOffTheMap() {
+    const MinimapMapping mapping(areaXZ(0.0f, 0.0f, 0.0f, 8.0f, 4.0f), 8, 6);
+    const MinimapStyle style{kOutside, kGround};
+    const std::vector<std::string> empty{"########", "gggggggg", "gggggggg", "gggggggg", "gggggggg", "########"};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    MinimapImage image;
+    // An outline a billion units across: only the edges that cross the map, only on it.
+    MinimapBuilder::Compose(mapping, style, {}, {}, {{{{-1e9f, 0.0f, 2.0f}, {1e9f, 0.0f, 2.0f}}, kWhite}}, image);
+    CHECK_EQ(differences(image, {"########", "gggggggg", "gggggggg", "wwwwwwww", "gggggggg", "########"}), 0u);
+    MinimapBuilder::Compose(mapping, style, {}, {}, {{{{-1e9f, 0.0f, -1e9f}, {1e9f, 0.0f, -1e9f}, {1e9f, 0.0f, 1e9f}, {-1e9f, 0.0f, 1e9f}}, kWhite}}, image);
+    CHECK_EQ(differences(image, empty), 0u);
+    MinimapBuilder::Compose(mapping, style, {}, {}, {{{{2.0f, 0.0f, -9.0f}, {2.0f, 0.0f, 9.0f}}, kWhite}}, image);
+    CHECK_EQ(differences(image, {"########", "ggwggggg", "ggwggggg", "ggwggggg", "ggwggggg", "########"}), 0u);
+    // A point that is not a number takes its two edges with it, and nothing else.
+    MinimapBuilder::Compose(mapping, style, {}, {}, {{{{0.5f, 0.0f, 0.5f}, {nan, 0.0f, 0.5f}, {7.5f, 0.0f, 3.5f}}, kWhite}}, image);
+    CHECK(image.At(7, 4) == kWhite && image.At(0, 1) == kWhite);
+    // Dots far off the map, or nowhere, paint nothing.
+    MinimapBuilder::Compose(mapping, style, {}, {{{1e30f, 0.0f, 1.0f}, kRed, 2}, {{nan, 0.0f, 1.0f}, kRed, 2}, {{4.0f, 0.0f, -40.0f}, kRed, 2}, {{-3.5f, 0.0f, 1.5f}, kRed, 2}}, {},
+                            image);
+    CHECK_EQ(differences(image, empty), 0u);
+    // A unit standing on the map's far edge is on the map: its dot is on the last pixel, not one past it.
+    MinimapBuilder::Compose(mapping, style, {}, {{{8.0f, 0.0f, 4.0f}, kRed, 0}}, {}, image);
+    CHECK(image.At(7, 4) == kRed);
+    CHECK(image.At(7, 5) == kOutside);
+    // A dot just off the map reaches onto it with its radius.
+    MinimapBuilder::Compose(mapping, style, {}, {{{-1.5f, 0.0f, 1.5f}, kRed, 2}}, {}, image);
+    CHECK(image.At(0, 2) == kRed);
+    CHECK(image.At(1, 2) == kGround);
+    // A mapping that is not one gives no picture.
+    MinimapBuilder::Compose(MinimapMapping(), style, {}, {}, {}, image);
+    CHECK(image.width == 0 && image.height == 0 && image.rgba.empty());
+}
+
+void testLayersAreSampledWhereTheyLie() {
+    const MinimapMapping mapping(areaXZ(0.0f, 0.0f, 0.0f, 8.0f, 4.0f), 8, 6);
+    const MinimapStyle style{kOutside, kGround};
+    const MinimapImage red = picture(1, 1, {kRed});
+    MinimapImage image;
+    MinimapBuilder::Compose(mapping, style, {{&red, areaXZ(2.0f, 0.0f, 1.0f, 2.0f, 2.0f)}}, {}, {}, image);
+    CHECK_EQ(differences(image, {"########", "gggggggg", "ggrrgggg", "ggrrgggg", "gggggggg", "########"}), 0u);
+    // A layer larger than the map is cut to it.
+    MinimapBuilder::Compose(mapping, style, {{&red, areaXZ(-100.0f, 0.0f, -100.0f, 200.0f, 200.0f)}}, {}, {}, image);
+    CHECK_EQ(differences(image, {"########", "rrrrrrrr", "rrrrrrrr", "rrrrrrrr", "rrrrrrrr", "########"}), 0u);
+    // Two layers: the second over the first.
+    const MinimapImage blue = picture(1, 1, {kBlue});
+    MinimapBuilder::Compose(mapping, style, {{&red, areaXZ(0.0f, 0.0f, 0.0f, 8.0f, 4.0f)}, {&blue, areaXZ(0.0f, 0.0f, 0.0f, 4.0f, 4.0f)}}, {}, {}, image);
+    CHECK_EQ(differences(image, {"########", "bbbbrrrr", "bbbbrrrr", "bbbbrrrr", "bbbbrrrr", "########"}), 0u);
+    // A layer that is not one is left out: none, a size that does not match its bytes, another plane, an area that is not usable.
+    MinimapImage torn = red;
+    torn.width = 2;
+    MinimapBuilder::Compose(mapping, style,
+                            {{nullptr, areaXZ(0, 0, 0, 8, 4)}, {&torn, areaXZ(0, 0, 0, 8, 4)}, {&red, areaXY(0, 0, 0, 8, 4)}, {&red, areaXZ(0, 0, 0, 0, 4)}}, {}, {}, image);
+    CHECK_EQ(differences(image, {"########", "gggggggg", "gggggggg", "gggggggg", "gggggggg", "########"}), 0u);
+    // XY: up is the greatest y.
+    const MinimapMapping xy(areaXY(0.0f, 4.0f, 0.0f, 4.0f, 4.0f), 4, 4);
+    MinimapBuilder::Compose(xy, style, {{&red, areaXY(2.0f, 2.0f, 0.0f, 2.0f, 2.0f)}}, {{{0.5f, 3.5f, 0.0f}, kBlue, 0}}, {}, image);
+    CHECK_EQ(differences(image, {"bggg", "gggg", "ggrr", "ggrr"}), 0u);
+}
+
 void runTests() {
     testTheAreaOfAGrid();
     testTheCornersAndWhichWayIsUp();
@@ -186,8 +343,12 @@ void runTests() {
     testEveryPixelRoundTrips();
     testAMappingThatIsNotOne();
     testAClickOnTheShownPicture();
+    testAPictureWrittenByHand();
+    testSeeThroughColours();
+    testWhatStaysOffTheMap();
+    testLayersAreSampledWhereTheyLie();
 }
 
 } // namespace
 
-TEST_MAIN("test_minimap", 60)
+TEST_MAIN("test_minimap", 87)
