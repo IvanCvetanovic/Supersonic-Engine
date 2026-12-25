@@ -1253,7 +1253,7 @@ bool VulkanRenderer::loadEnvironmentSlot(size_t slot, const std::string& path, f
     // What a failed read leaves: the cubes it had, still lighting the scene (EnvironmentSlots::Record keeps the map), or nothing where it held none.
     const bool keeps = m_environmentSlots.KeepsOnFailedRead(slot, path);
     const auto begin = std::chrono::steady_clock::now();
-    const bool hasMap = m_environments[slot]->Load(path, intensity);
+    const bool hasMap = m_environments[slot]->Load(path, intensity, m_environmentSizes);
     if (again) {
         logReadAgain(slot, path, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(), hasMap, keeps);
     }
@@ -1267,6 +1267,10 @@ void VulkanRenderer::SetEnvironmentLoading(EnvironmentLoading mode, std::filesys
 
 void VulkanRenderer::SetEnvironmentBakeHook(std::function<void(const std::atomic<bool>&)> hook) {
     m_environmentBakeHook = std::move(hook);
+}
+
+void VulkanRenderer::SetEnvironmentBakeSizes(const EnvironmentBake::Sizes& sizes) {
+    m_environmentSizes = sizes;
 }
 
 bool VulkanRenderer::EnvironmentLoadPending() const {
@@ -1304,7 +1308,7 @@ void VulkanRenderer::submitEnvironmentJob(size_t slot, EnvironmentRequest reques
     job.cancel = std::make_shared<std::atomic<bool>>(false);
     // Values only: the job may outlive the renderer.
     job.result = JobSystem::SubmitValue<EnvironmentBake::Baked>(
-        [path = request.path, intensity = request.intensity, sizes = EnvironmentProbe::BakeSizes(), folder = m_environmentCache, cancel = job.cancel,
+        [path = request.path, intensity = request.intensity, sizes = m_environmentSizes, folder = m_environmentCache, cancel = job.cancel,
          hook = m_environmentBakeHook] {
             if (hook) hook(*cancel);
             return EnvironmentBake::Bake(path, intensity, sizes, /*parallel*/ true, cancel.get(), folder);

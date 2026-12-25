@@ -1469,8 +1469,14 @@ static void testAnEditedTextureMeshAndHdriAreReadAgainAfterInvalidation(DeviceFi
         // compact leg found it out: the middle of the picture was black, r and b equal.
         const bool seesTheSky = !f.device->UsesCompactSceneSet();
         double r = 0.0, b = 0.0;
+        Log::Clear();
         harness.Render(camera, 2);
         middle(r, b);
+        bool fullSize = false;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.message.find(path + " (8x4) into a 256 cube with 5 roughness levels.") != std::string::npos) fullSize = true;
+        }
+        CHECK_MSG(fullSize, "a renderer nobody told otherwise bakes at the probe's sizes, and says them");
         if (seesTheSky) CHECK_MSG(r > 2.0 * b && r > 0.1, "a scene whose HDRI is red is lit, and its sky drawn, red (r " + std::to_string(r) + ", b " + std::to_string(b) + ")");
 
         writeFlatRadiance(path, blue);   // edited in another program
@@ -1643,8 +1649,16 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
     const auto environment = [](Supersonic::test::FrameHarness& harness, const std::string& path, float intensity = 1.0f) {
         harness.Registry().ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{path, intensity});
     };
+    // Small cubes for every renderer of this case: a panorama of one colour draws the same picture from them, and this case bakes a dozen times. At the
+    // probe's own sizes it took the suite past its five minutes under AddressSanitizer.
+    const auto small = [](Supersonic::test::FrameHarness& harness) {
+        harness.Renderer().SetEnvironmentBakeSizes({/*source*/ 64, /*irradiance*/ 4, /*prefiltered*/ 32, /*levels*/ 5});
+    };
+    const std::string smallSaid = "(8x4) into a 32 cube with 5 roughness levels";
+
     // A harness in background mode whose bakes wait at `gate`.
-    const auto background = [](Supersonic::test::FrameHarness& harness, const std::shared_ptr<EnvironmentGate>& gate, const fs::path& cache = {}) {
+    const auto background = [&small](Supersonic::test::FrameHarness& harness, const std::shared_ptr<EnvironmentGate>& gate, const fs::path& cache = {}) {
+        small(harness);
         harness.Renderer().SetEnvironmentLoading(Loading::Background, cache);
         harness.Renderer().SetEnvironmentBakeHook(holdAt(gate));
     };
@@ -1658,8 +1672,11 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
     Supersonic::test::ImageF synchronousHdr;
     {
         Supersonic::test::FrameHarness harness(f, 32, 32);
+        small(harness);
         environment(harness, redPath);
+        Log::Clear();
         harness.Render(camera, 2);
+        CHECK_MSG(logged(smallSaid) == 1u, "the sizes it was given are the sizes it bakes on the frame thread");
         synchronous = harness.Composited();
         synchronousHdr = harness.SceneHdr();
         CHECK_MSG(!harness.Renderer().EnvironmentLoadPending(), "synchronous mode, the default, leaves nothing waiting");
@@ -1682,6 +1699,7 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
         gate->open = true;
         CHECK_MSG(renderUntilLoaded(harness, camera), "the finished bake is applied by a later frame");
         CHECK_MSG(slots.HasMap(0) && slots.Path(0) == redPath && logged("Loaded " + redPath) == 1u, "adopted once");
+        CHECK_MSG(logged(smallSaid) == 1u, "and the job baked them too");
         if (seesTheSky) CHECK_MSG(isRed(harness.SceneHdr()), "and the scene is red");
         CHECK_MSG(harness.Composited().data == synchronous.data, "the picture is the synchronous one, byte for byte");
         CHECK_MSG(harness.SceneHdr().data == synchronousHdr.data, "and so is the linear one");
@@ -1877,6 +1895,7 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
         const fs::path cache = folder / "cache";
         {
             Supersonic::test::FrameHarness harness(f, 32, 32);
+            small(harness);
             harness.Renderer().SetEnvironmentLoading(Loading::Background, cache);
             environment(harness, redPath);
             Log::Clear();
@@ -1889,6 +1908,7 @@ static void testAnEnvironmentLoadedInTheBackgroundArrivesLaterAsTheSynchronousOn
         for (fs::directory_iterator it(cache, ignored), end; !ignored && it != end; it.increment(ignored)) written = fs::last_write_time(it->path(), ignored);
         {
             Supersonic::test::FrameHarness harness(f, 32, 32);
+            small(harness);
             harness.Renderer().SetEnvironmentLoading(Loading::Background, cache);
             environment(harness, redPath);
             Log::Clear();

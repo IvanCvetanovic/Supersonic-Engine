@@ -70,8 +70,8 @@ void EnvironmentProbe::LoadConstant(const glm::vec3& colour) {
     m_loadedPath.clear();
 }
 
-bool EnvironmentProbe::Load(const std::string& path, float intensity) {
-    return Adopt(EnvironmentBake::Bake(path, intensity, BakeSizes(), /*parallel*/ false));
+bool EnvironmentProbe::Load(const std::string& path, float intensity, const EnvironmentBake::Sizes& sizes) {
+    return Adopt(EnvironmentBake::Bake(path, intensity, sizes, /*parallel*/ false));
 }
 
 bool EnvironmentProbe::Adopt(const EnvironmentBake::Baked& baked) {
@@ -86,7 +86,7 @@ bool EnvironmentProbe::Adopt(const EnvironmentBake::Baked& baked) {
 
     SUPERSONIC_LOG_INFO("EnvironmentProbe")
         << "Loaded " << baked.path << " (" << baked.width << "x" << baked.height << ") into a "
-        << kPrefilteredSize << " cube with " << kPrefilteredLevels << " roughness levels" << (baked.fromCache ? ", from the cache." : ".")
+        << baked.prefiltered.front().size() << " cube with " << baked.prefiltered.size() << " roughness levels" << (baked.fromCache ? ", from the cache." : ".")
         << std::endl;
     return true;
 }

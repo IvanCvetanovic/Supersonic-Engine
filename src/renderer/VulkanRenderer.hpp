@@ -335,6 +335,10 @@ public:
     // For a suite: run by a background bake before it bakes, on the worker, with the flag that says the bake was cancelled. It must return when the flag is set.
     void SetEnvironmentBakeHook(std::function<void(const std::atomic<bool>& cancel)> hook);
 
+    // For a suite: the sizes an environment is baked at, on the frame thread and in a job alike, in place of EnvironmentProbe::BakeSizes(). The convolution's
+    // time goes with them.
+    void SetEnvironmentBakeSizes(const EnvironmentBake::Sizes& sizes);
+
     // Whether a slot is waiting for a load to finish, in a job or for its turn.
     bool EnvironmentLoadPending() const;
 
@@ -573,6 +577,7 @@ private:
 
     EnvironmentLoading m_environmentLoading{EnvironmentLoading::Synchronous};
     std::filesystem::path m_environmentCache;
+    EnvironmentBake::Sizes m_environmentSizes{EnvironmentProbe::BakeSizes()};
     std::function<void(const std::atomic<bool>&)> m_environmentBakeHook;
     std::array<EnvironmentRequest, VulkanPipeline::kMaxEnvironmentProbes> m_environmentRequests{};
     std::optional<EnvironmentJob> m_environmentJob;

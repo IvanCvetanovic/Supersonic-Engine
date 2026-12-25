@@ -55,7 +55,7 @@ public:
     // On failure the probe keeps whatever it had and returns false, so a scene
     // naming a file that is not there renders with the environment it was
     // already using rather than with nothing.
-    bool Load(const std::string& path, float intensity = 1.0f);
+    bool Load(const std::string& path, float intensity = 1.0f, const EnvironmentBake::Sizes& sizes = BakeSizes());
 
     // Uploads a baked environment, wherever it was baked. On a bake that failed it logs why, keeps what it had and returns false. This queues the images
     // it replaces for destruction and waits the graphics queue for each upload: it belongs on the thread that draws, between frames.
