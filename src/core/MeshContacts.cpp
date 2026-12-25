@@ -301,6 +301,40 @@ void clipToSides(Polygon& subject, const glm::vec3* reference, int count, const 
     }
 }
 
+// How far along `direction` the hull must move to stop meeting the triangle. Two convex shapes are apart when one of the separating axes says so, so
+// it is the least that any of those axes asks for.
+float clearingDistance(const WorldHull& hull, const WorldTriangle& triangle, const glm::vec3& direction) {
+    float least = std::numeric_limits<float>::max();
+    const auto along = [&](const glm::vec3& axis) {
+        const float speed = glm::dot(axis, direction);
+        if (!(std::fabs(speed) > 1e-6f)) return;
+        float hullLow = glm::dot(hull.vertices.front(), axis);
+        float hullHigh = hullLow;
+        for (const glm::vec3& v : hull.vertices) {
+            hullLow = std::min(hullLow, glm::dot(v, axis));
+            hullHigh = std::max(hullHigh, glm::dot(v, axis));
+        }
+        float low = glm::dot(triangle.p[0], axis);
+        float high = low;
+        for (int k = 1; k < 3; ++k) {
+            low = std::min(low, glm::dot(triangle.p[static_cast<size_t>(k)], axis));
+            high = std::max(high, glm::dot(triangle.p[static_cast<size_t>(k)], axis));
+        }
+        least = std::min(least, speed > 0.0f ? (high - hullLow) / speed : (hullHigh - low) / -speed);
+    };
+    along(triangle.normal);
+    for (const glm::vec3& normal : hull.faceNormals) along(normal);
+    for (const glm::vec3& edge : hull.edgeDirections) {
+        for (int side = 0; side < 3; ++side) {
+            const glm::vec3 other = triangle.p[static_cast<size_t>((side + 1) % 3)] - triangle.p[static_cast<size_t>(side)];
+            const glm::vec3 axis = glm::cross(edge, other);
+            const float length2 = dot2(axis);
+            if (length2 > 1e-10f * dot2(edge) * dot2(other)) along(axis / std::sqrt(length2));
+        }
+    }
+    return std::max(least, 0.0f);
+}
+
 // How the axis is compared: the smallest overlap wins, handicapped so that noise does not turn a face contact into an edge one.
 float handicapped(float overlap, float bias) { return overlap >= 0.0f ? overlap * bias : overlap / bias; }
 
@@ -462,7 +496,9 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
 
         // Each of the three looks for the overlap on one feature, and a hull can meet a triangle somewhere else: through a side face, or with no
         // corner over it. Where the axes say the two meet and nothing touching was found, the triangle cut down to the inside of the hull is where,
-        // and the axis is how deep. (Cut to nothing, they do not meet: an edge axis is measured on one side only.)
+        // and how deep is how far along the axis the hull must go to leave the triangle. That is not the axis's overlap: an axis the seam filter put
+        // in measures everything the hull has behind the triangle's plane, wherever it is. (Cut to nothing, they do not meet: an edge axis is
+        // measured on one side only.)
         if (!touching && best.separation < 0.0f) {
             Polygon polygon;
             Polygon scratch;
@@ -474,8 +510,11 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
             }
             glm::vec3 middle(0.0f);
             for (int i = 0; i < polygon.count; ++i) middle += polygon.p[static_cast<size_t>(i)];
-            if (polygon.count > 0) push(best.direction, middle / static_cast<float>(polygon.count), -best.separation);
-            for (int i = 0; i < polygon.count; ++i) push(best.direction, polygon.p[static_cast<size_t>(i)], -best.separation);
+            if (polygon.count > 0) {
+                const float depth = clearingDistance(hull, triangle, best.direction);
+                push(best.direction, middle / static_cast<float>(polygon.count), depth);
+                for (int i = 0; i < polygon.count; ++i) push(best.direction, polygon.p[static_cast<size_t>(i)], depth);
+            }
         }
     }
 }

@@ -832,6 +832,48 @@ void testHullContactsAgreeWithClipping() {
     CHECK_MSG(silent == 0, std::to_string(silent) + " of " + std::to_string(met) + " overlapping hulls were told of nothing");
 }
 
+// A step's riser whose seams and concave foot are welded, and a box leaning over the step: it dips 9 mm into the riser's lower triangle from in front while the
+// rest of it reaches 0.67 m behind the riser's plane, above it. The seam filter swaps the least axis for the riser's normal, whose overlap is that 0.67 m, and
+// the contact made from the cut was told so: a shove of 0.67 m out of a wall it was barely in (meshcollider.scene did it to the crate on its steps).
+void testAGrazeOfARiserIsNotAsDeepAsTheHullReachesBehindIt() {
+    Soup soup;
+    soup.positions = {{-2.5f, 0.5f, -2.0f}, {-2.5f, 0.75f, -2.0f}, {-2.5f, 0.75f, 2.0f}, {-2.5f, 0.5f, 2.0f},    // the riser, 0-3
+                      {-2.0f, 0.5f, -2.0f}, {-2.0f, 0.5f, 2.0f},                                                  // the step below it, 4-5
+                      {-3.0f, 0.75f, -2.0f}, {-3.0f, 0.75f, 2.0f}};                                               // and above it, 6-7
+    soup.indices = {0, 1, 2, 0, 2, 3, 0, 5, 4, 0, 3, 5, 6, 7, 2, 6, 2, 1};
+    Level level;
+    build(level, soup);
+    const CollisionSAT::Obb box = obbAt({-2.47134113f, 1.31186485f, 1.03374779f}, glm::vec3(0.5f),
+                                        glm::mat3(glm::vec3(0.866728365f, -0.498765767f, 0.00383993611f), glm::vec3(0.497377783f, 0.864842176f, 0.0682890937f),
+                                                  glm::vec3(-0.0373811983f, -0.0572781898f, 0.997658193f)));
+    // How far toward the riser's front the box must go to leave the lower triangle, found by moving it there.
+    const auto meets = [&](float moved) {
+        CollisionSAT::Obb at = box;
+        at.centre.x += moved;
+        return boxMeetsTriangle(at, soup.positions[0], soup.positions[2], soup.positions[3]);
+    };
+    float low = 0.0f;
+    float high = 1.0f;
+    CHECK(meets(low) && !meets(high));
+    for (int i = 0; i < 24; ++i) {
+        const float half = 0.5f * (low + high);
+        (meets(half) ? low : high) = half;
+    }
+    CHECK_MSG(high > 0.005f && high < 0.015f, std::to_string(high));
+    const MeshCollision::Manifold manifold = boxContacts(level, box);
+    int risers = 0;
+    for (int i = 0; i < manifold.count; ++i) {
+        const MeshCollision::Contact& contact = manifold.points[static_cast<size_t>(i)];
+        if (contact.normal.x > 0.9f) {
+            ++risers;
+            CHECK_MSG(std::fabs(contact.penetration - high) < 1e-4f, "riser contact " + std::to_string(contact.penetration) + " deep, not " + std::to_string(high));
+        } else {
+            CHECK_MSG(contact.penetration < 0.1f, "step contact " + std::to_string(contact.penetration) + " deep");
+        }
+    }
+    CHECK(risers > 0);
+}
+
 // The face test lets a point lie over an edge by a hair. On a thin triangle a slack on each edge's half-plane runs far past the tip, so that a
 // point well beyond it was "over the face": a floor or a wall that is not there, up to a radius wide at the end of a ledge.
 void testASliverHasNoFaceBeyondItsTip() {
@@ -2239,6 +2281,7 @@ void runTests() {
     testAGapIsKeptForTheNearestSurfaceOnly();
     testBoxContactsAgreeWithIntersection();
     testHullContactsAgreeWithClipping();
+    testAGrazeOfARiserIsNotAsDeepAsTheHullReachesBehindIt();
     testABoxOnAFloorRestsOnItsCorners();
     testABoxInACornerAndOverARidge();
     testTheCacheBuildsOnceAndRemembersFailure();
