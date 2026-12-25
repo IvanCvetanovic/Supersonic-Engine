@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A shot's flash and a hit's effect and cue, `WeaponFeedbackComponent` (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a projectile that carries the component; new component and codec key
+Changed:    A projectile with `WeaponFeedbackComponent` (codec key `"WeaponFeedback": {"Impacts": bool, "MuzzlePrefab": path, "SurfaceTable": path}`) plays its muzzle prefab in the effects world on the tick the mover first moves it, along its velocity, and each of its non-trigger hits plays the surface table's `impactEffect` at the point (+Y along the normal) and requests its `impactCue` on the presentation cue queue. `WeaponEffects` (`core/WeaponEffects.hpp`) has `Muzzle`, `Impact` and `RotationFromUp` for a hitscan game. The work is inside the tick's `physics` step and reads the simulation without writing to it: no state hash, stream, checkpoint or recording changes. `ProjectileSystem::WouldMove` is public (the mover's own filter, unchanged).
+Affects:    Nothing without the component.
+To do:      Nothing. The surface table's `impactEffect` and `impactCue` (HP14) were names a game read itself; with the component they are played.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (one flash per shot, none for a shot that will not move, the hit's effect and cue and the table it reads, no hash moved, and a headless run of a scene), with mutation controls; `test_projectiles`, `test_hitboxes`, `test_simdriver`, `test_checkpoint`, `test_assetwatcher`. No game suite run.
+
 ### A muzzle flash's light, `LightPulseComponent`, and effects lights (HP9)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour only for a game that uses it; new component and codec key
 Changed:    A prefab played in the effects world may hold point and spot lights; the renderer adds them after the simulation's lights, into the slots those left (newest effect first), and they cast no shadow. `LightPulseComponent` (codec key `"LightPulse": {"Duration": s}`) fades such a light from its authored intensity to nothing over the duration. It is `Carry::Scene` in the runtime state. A light in the simulation registry is not pulsed.

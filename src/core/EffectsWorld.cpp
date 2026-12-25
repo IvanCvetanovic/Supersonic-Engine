@@ -73,6 +73,7 @@ void EffectsWorld::Advance(entt::registry& simulation, float deltaTime, const An
 void EffectsWorld::Clear() {
     m_registry = std::make_unique<entt::registry>();
     m_effects.clear();
+    m_tables.clear();
 }
 
 void EffectsWorld::destroy(const Effect& effect) {
@@ -213,6 +214,12 @@ void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const An
 
     TransformSystem::UpdateWorldTransforms(*m_registry);
     ParticleSystem::Update(*m_registry, dt, nullptr);
+}
+
+SurfaceLibrary& EffectsWorld::Table(const std::string& path) {
+    SurfaceLibrary& library = m_tables[path];
+    library.SetPath(path);
+    return library;
 }
 
 std::vector<entt::entity> EffectsWorld::Lights(std::size_t room) const {

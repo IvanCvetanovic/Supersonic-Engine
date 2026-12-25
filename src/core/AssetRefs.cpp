@@ -86,6 +86,7 @@ constexpr AssetRefs::AssetRefExemption kExemptions[] = {
     {"AudioSourceComponent", "finishedCue", "runtime: a copy of cue once its one sound has played"},
     {"AnimatorComponent", "blendFromClip", "a clip NAME inside the animator's own asset, not a file"},
     {"AnimatorComponent", "activeClip", "a clip NAME inside the animator's own asset, not a file"},
+    {"WeaponFeedbackComponent", "muzzlePrefab", "a prefab, which has no asset kind: the Effects world reads it by its path, as Effects::Play's caller does (HP9)"},
 };
 
 bool wants(const AssetRefRow& row, const AssetRefOptions& options) {

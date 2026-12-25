@@ -15,11 +15,13 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include "core/SurfaceTable.hpp"
 #include "core/Beam.hpp"
 #include "core/Effects.hpp"
 
@@ -71,6 +73,9 @@ public:
     // light slots those left, and they cast no shadow.
     std::vector<entt::entity> Lights(std::size_t room) const;
 
+    // A surface table other than the game's own (a weapon's `surfaceTable`), read on first use and kept until the effects are cleared.
+    SurfaceLibrary& Table(const std::string& path);
+
     std::size_t Live() const { return m_effects.size(); }
     std::uint64_t Dropped() const { return m_dropped; }
 
@@ -99,6 +104,7 @@ private:
     std::uint64_t m_plays{0};
     std::uint64_t m_dropped{0};
     std::uint64_t m_generation{0};
+    std::unordered_map<std::string, SurfaceLibrary> m_tables;
 };
 
 } // namespace Supersonic

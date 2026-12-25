@@ -20,6 +20,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/Beam.hpp"
 #include "core/EffectsWorld.hpp"
+#include "core/WeaponEffects.hpp"
 #include "core/TerrainGenerator.hpp"
 
 #include <algorithm>
@@ -1281,6 +1282,15 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << "\n" << indent << "},\n";
     }
 
+    // What a projectile shows and sounds like (HP9).
+    if (const auto* feedback = registry.try_get<WeaponFeedbackComponent>(entity)) {
+        out << indent << "\"WeaponFeedback\": {\n";
+        out << indent << "  \"Impacts\": " << (feedback->impacts ? "true" : "false");
+        if (!feedback->muzzlePrefab.empty()) { out << ",\n"; writeAssetRef(out, indent, "MuzzlePrefab", feedback->muzzlePrefab, ""); }
+        if (!feedback->surfaceTable.empty()) { out << ",\n"; writeAssetRef(out, indent, "SurfaceTable", feedback->surfaceTable, ""); }
+        out << "\n" << indent << "},\n";
+    }
+
     // A light's pulse in an effect (HP9).
     if (const auto* pulse = registry.try_get<LightPulseComponent>(entity)) {
         out << indent << "\"LightPulse\": {\"Duration\": " << jsonSafe(pulse->duration, "LightPulse Duration") << "},\n";
@@ -2415,6 +2425,13 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
                                                   : MaterialComponent::BlendMode::Additive;
         beam.unlit = b["Unlit"].AsBool(fresh.unlit);
         beam.trail = b["Trail"].AsFloat(fresh.trail);
+    }
+    if (node.Has("WeaponFeedback")) {
+        const auto& w = node["WeaponFeedback"];
+        auto& feedback = registry.emplace_or_replace<WeaponFeedbackComponent>(entity);
+        feedback.impacts = w["Impacts"].AsBool(true);
+        feedback.muzzlePrefab = readAssetRef(w, "MuzzlePrefab");
+        feedback.surfaceTable = readAssetRef(w, "SurfaceTable");
     }
     if (node.Has("LightPulse")) {
         auto& pulse = registry.emplace_or_replace<LightPulseComponent>(entity);

@@ -1331,6 +1331,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/HitboxSystem.hpp",      // HP7: hit zones bound to joint names, no path
         "src/core/Beam.hpp",              // HP9: a beam's picture is a row
         "src/core/EffectsWorld.hpp",      // HP9: a light's pulse, no path
+        "src/core/WeaponEffects.hpp",     // HP9: a muzzle prefab is exempt (no asset kind for prefabs)
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});
@@ -1400,7 +1401,7 @@ static void testTheTableAndTheHeadersAgree() {
     // What the exemptions say is exempt, so the list does not grow without a reason.
     for (const AssetRefs::AssetRefExemption& exemption : AssetRefs::Exemptions()) CHECK_MSG(std::string(exemption.reason).size() > 10, std::string(exemption.declaredField) + " has a reason");
     CHECK_EQ(AssetRefs::Table().size(), size_t{36});
-    CHECK_EQ(AssetRefs::Exemptions().size(), size_t{5});
+    CHECK_EQ(AssetRefs::Exemptions().size(), size_t{6});
 }
 
 static void testTheLintReadsEverySuffixItClaimsAndNoOther() {

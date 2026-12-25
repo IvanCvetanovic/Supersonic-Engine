@@ -9,6 +9,14 @@
 #include "core/Effects.hpp"
 #include "core/EffectsWorld.hpp"
 #include "core/SceneManager.hpp"
+#include "core/AnimationFeedback.hpp"
+#include "core/EntityIds.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/RandomService.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/SimulationHost.hpp"
+#include "core/SurfaceTable.hpp"
+#include "core/WeaponEffects.hpp"
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/ProjectileSystem.hpp"
@@ -22,6 +30,8 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <utility>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -580,6 +590,230 @@ void testTheCosmeticLightsAreTheLiveOnesNewestFirst() {
     CHECK(effects.Lights(0).empty());
 }
 
+// ---- the glue from a shot and a hit to what is seen and heard (HP9, step 5) ---------------------------------------------------
+
+constexpr float kTick = 1.0f / 60.0f;
+
+std::filesystem::path weaponFolder() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_weaponfx";
+    std::filesystem::create_directories(folder);
+    return folder;
+}
+
+std::string writeSurfaces(const std::string& stem, const std::string& effect, const std::string& cue) {
+    const std::filesystem::path path = weaponFolder() / (stem + ".surfaces");
+    std::ofstream(path, std::ios::binary | std::ios::trunc)
+        << "{\"Version\": 1, \"Surfaces\": [{\"Id\": 1, \"Name\": \"metal\", \"ImpactEffect\": \"" << effect << "\", \"ImpactCue\": \"" << cue << "\"}]}\n";
+    return path.generic_string();
+}
+
+entt::entity place(entt::registry& registry, const char* name, const glm::vec3& position) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, TagComponent{name});
+    registry.emplace<TransformComponent>(entity).position = position;
+    EntityIds::Assign(registry, entity);
+    return entity;
+}
+
+entt::entity metalWall(entt::registry& registry, const glm::vec3& centre) {
+    const entt::entity wall = place(registry, "Wall", centre);
+    registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(0.2f, 4.0f, 4.0f);
+    registry.emplace<PhysicsMaterialComponent>(wall).surface = 1;
+    return wall;
+}
+
+entt::entity bullet(entt::registry& registry, const glm::vec3& position, const glm::vec3& velocity) {
+    const entt::entity shot = place(registry, "Shot", position);
+    auto& p = registry.emplace<ProjectileComponent>(shot);
+    p.velocity = velocity;
+    p.gravityScale = 0.0f;
+    p.radius = 0.02f;
+    return shot;
+}
+
+// One tick as the driver runs it: the flashes, the mover, the impacts, the destroys.
+void shootingTick(entt::registry& registry, uint64_t tick) {
+    WeaponEffects::BeforeProjectiles(registry, kTick);
+    ProjectileSystem::Update(registry, kTick);
+    WeaponEffects::AfterProjectiles(registry, tick);
+    ScriptEngine::ApplyPendingCommands(registry);
+}
+
+std::vector<glm::vec3> effectPositions(const entt::registry& simulation) {
+    std::vector<glm::vec3> out;
+    const EffectsWorld* world = EffectsWorld::Find(simulation);
+    if (world == nullptr) return out;
+    for (auto [entity, transform] : world->Registry().view<TransformComponent>().each()) out.push_back(transform.position);
+    return out;
+}
+
+glm::vec3 upOfOnlyEffect(const entt::registry& simulation) {
+    const EffectsWorld* world = EffectsWorld::Find(simulation);
+    for (auto [entity, transform] : world->Registry().view<TransformComponent>().each()) return glm::normalize(glm::vec3(transform.getModelMatrix()[1]));
+    return glm::vec3(0.0f);
+}
+
+void testTheRotationStandsPlusYOnTheDirection() {
+    for (const glm::vec3& direction : {glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1), glm::vec3(0, 0, -1),
+                                       glm::vec3(1, 2, -3), glm::vec3(-0.5f, -1.0f, 0.25f)}) {
+        TransformComponent transform;
+        transform.rotation = WeaponEffects::RotationFromUp(direction * 3.0f);
+        const glm::vec3 up = glm::normalize(glm::vec3(transform.getModelMatrix()[1]));
+        CHECK_MSG(glm::length(up - glm::normalize(direction)) < 1e-4f, "+Y goes to " + std::to_string(direction.x) + " " + std::to_string(direction.y) + " " + std::to_string(direction.z));
+    }
+    CHECK(WeaponEffects::RotationFromUp(glm::vec3(0.0f)) == glm::vec3(0.0f));
+    CHECK(WeaponEffects::RotationFromUp(glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f)) == glm::vec3(0.0f));
+}
+
+void testAShotFlashesOnceWhereItLeaves() {
+    const std::string flash = writeEffectPrefab("flash", 5.0f);
+    entt::registry sim;
+    EntityIds::Attach(sim);
+    const entt::entity shot = bullet(sim, {1.0f, 2.0f, 3.0f}, {10.0f, 0.0f, 0.0f});
+    sim.emplace<WeaponFeedbackComponent>(shot).muzzlePrefab = flash;
+    shootingTick(sim, 0);
+    CHECK_EQ(effectPositions(sim).size(), size_t{1});
+    if (effectPositions(sim).size() == 1) {
+        CHECK(effectPositions(sim)[0] == glm::vec3(1.0f, 2.0f, 3.0f));   // where it left, not where it got to
+        CHECK(glm::length(upOfOnlyEffect(sim) - glm::vec3(1.0f, 0.0f, 0.0f)) < 1e-4f);
+    }
+    shootingTick(sim, 1);
+    CHECK_EQ(effectPositions(sim).size(), size_t{1});   // once
+
+    // A shot that the mover will not move makes no flash, or it would make one every tick: switched off, a dynamic body, already stopped.
+    for (int kind = 0; kind < 3; ++kind) {
+        entt::registry still;
+        EntityIds::Attach(still);
+        const entt::entity other = bullet(still, {0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f});
+        still.emplace<WeaponFeedbackComponent>(other).muzzlePrefab = flash;
+        if (kind == 0) still.emplace<InactiveComponent>(other);
+        if (kind == 1) still.emplace<RigidBodyComponent>(other).isKinematic = false;
+        if (kind == 2) still.get<ProjectileComponent>(other).stopped = true;
+        shootingTick(still, 0);
+        shootingTick(still, 1);
+        CHECK_MSG(effectPositions(still).empty(), "kind " + std::to_string(kind));
+    }
+
+    // And a tick of no length moves nothing, so flashes nothing.
+    entt::registry frozen;
+    EntityIds::Attach(frozen);
+    const entt::entity held = bullet(frozen, {0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f});
+    frozen.emplace<WeaponFeedbackComponent>(held).muzzlePrefab = flash;
+    WeaponEffects::BeforeProjectiles(frozen, 0.0f);
+    CHECK(effectPositions(frozen).empty());
+}
+
+void testAHitPlaysTheSurfacesEffectAndItsCue() {
+    const std::string impact = writeEffectPrefab("impact", 5.0f);
+    const std::string other = writeEffectPrefab("other", 5.0f);
+    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue");
+    const std::string mine = writeSurfaces("mine", other, "sounds/thud.cue");
+
+    const auto fire = [&](const std::string& tableOfShot, bool impacts, bool feedback, bool trigger) {
+        entt::registry* sim = new entt::registry;
+        EntityIds::Attach(*sim);
+        SurfaceLibrary::For(*sim).SetPath(table);
+        const entt::entity wall = metalWall(*sim, {1.0f, 0.0f, 0.0f});
+        if (trigger) sim->get<BoxColliderComponent>(wall).isTrigger = true;
+        const entt::entity shot = bullet(*sim, {0.0f, 0.0f, 0.0f}, {600.0f, 0.0f, 0.0f});
+        if (trigger) sim->get<ProjectileComponent>(shot).hitTriggers = true;
+        if (feedback) {
+            auto& f = sim->emplace<WeaponFeedbackComponent>(shot);
+            f.impacts = impacts;
+            f.surfaceTable = tableOfShot;
+        }
+        shootingTick(*sim, 7);
+        return std::unique_ptr<entt::registry>(sim);
+    };
+
+    const auto plain = fire("", true, true, false);
+    CHECK_EQ(effectPositions(*plain).size(), size_t{1});
+    if (effectPositions(*plain).size() == 1) {
+        CHECK_MSG(std::fabs(effectPositions(*plain)[0].x - 0.9f) < 0.03f, "at the wall's face: " + std::to_string(effectPositions(*plain)[0].x));
+        CHECK(glm::length(upOfOnlyEffect(*plain) - glm::vec3(-1.0f, 0.0f, 0.0f)) < 1e-3f);   // out of the surface
+    }
+    const PresentationCueQueue* queue = PresentationCueQueue::Find(*plain);
+    CHECK(queue != nullptr && queue->requests.size() == 1);
+    if (queue != nullptr && queue->requests.size() == 1) {
+        CHECK_MSG(queue->requests[0].cue == "sounds/ping.cue", queue->requests[0].cue);
+        CHECK_EQ(queue->requests[0].counter, uint64_t{7});
+        CHECK(!effectPositions(*plain).empty() && queue->requests[0].position == effectPositions(*plain)[0]);
+    }
+
+    // A shot with a table of its own reads that one.
+    const auto own = fire(mine, true, true, false);
+    CHECK_EQ(effectPositions(*own).size(), size_t{1});
+    const PresentationCueQueue* ownQueue = PresentationCueQueue::Find(*own);
+    CHECK(ownQueue != nullptr && ownQueue->requests.size() == 1 && ownQueue->requests[0].cue == "sounds/thud.cue");
+
+    // Nothing for a shot that asks for none, one that has no feedback at all, and one that met a trigger.
+    CHECK(effectPositions(*fire("", false, true, false)).empty());
+    CHECK(effectPositions(*fire("", true, false, false)).empty());
+    CHECK(effectPositions(*fire("", true, true, true)).empty());
+    CHECK(PresentationCueQueue::Find(*fire("", false, true, false)) == nullptr);
+}
+
+void testTheGlueMovesNoHashAndTouchesNoSimulationStream() {
+    const std::string impact = writeEffectPrefab("impact", 5.0f);
+    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue");
+    const auto run = [&](bool glue) {
+        entt::registry sim;
+        EntityIds::Attach(sim);
+        SurfaceLibrary::For(sim).SetPath(table);
+        metalWall(sim, {1.0f, 0.0f, 0.0f});
+        const entt::entity shot = bullet(sim, {0.0f, 0.0f, 0.0f}, {30.0f, 0.0f, 0.0f});   // hits on the second tick
+        auto& f = sim.emplace<WeaponFeedbackComponent>(shot);
+        f.muzzlePrefab = impact;
+        std::vector<uint64_t> hashes;
+        for (uint64_t tick = 0; tick < 4; ++tick) {
+            if (glue) WeaponEffects::BeforeProjectiles(sim, kTick);
+            ProjectileSystem::Update(sim, kTick);
+            if (glue) WeaponEffects::AfterProjectiles(sim, tick);
+            ScriptEngine::ApplyPendingCommands(sim);
+            hashes.push_back(StateHash::Compute(sim));
+        }
+        const bool made = EffectsWorld::Find(sim) != nullptr && EffectsWorld::Find(sim)->Live() > 0;
+        return std::make_pair(hashes, made);
+    };
+    const auto without = run(false);
+    const auto with = run(true);
+    CHECK(with.second && !without.second);                 // the control: the glue did make effects
+    CHECK(with.first == without.first);
+    CHECK(with.first.front() != with.first.back());        // and the hash does move with the world
+}
+
+// The driver calls the glue: a headless run of a scene with a gun shot and a metal wall.
+void testTheTickCallsTheGlue() {
+    const std::string flash = writeEffectPrefab("flash", 30.0f);
+    const std::string impact = writeEffectPrefab("impact", 30.0f);
+    const std::string table = writeSurfaces("game", impact, "sounds/ping.cue");
+    const auto sceneWith = [&](bool feedback) {
+        entt::registry sim;
+        EntityIds::Attach(sim);
+        metalWall(sim, {1.0f, 0.0f, 0.0f});
+        const entt::entity shot = bullet(sim, {0.0f, 0.0f, 0.0f}, {600.0f, 0.0f, 0.0f});
+        if (feedback) {
+            auto& f = sim.emplace<WeaponFeedbackComponent>(shot);
+            f.muzzlePrefab = flash;
+            f.surfaceTable = table;
+        }
+        const std::filesystem::path path = weaponFolder() / (feedback ? "gun.scene" : "quiet.scene");
+        CHECK(SceneSerializer::Serialize(sim, path.generic_string()).ok);
+        return path.generic_string();
+    };
+    for (const bool feedback : {true, false}) {
+        LaunchOptions options;
+        options.headless = true;
+        options.scenePath = sceneWith(feedback);
+        options.maxFrames = 100;
+        options.fixedDelta = kTick;
+        SimulationHost host(options);
+        host.RunFrames(3);
+        const size_t made = EffectsWorld::Find(host.Registry()) != nullptr ? EffectsWorld::Find(host.Registry())->Live() : 0;
+        CHECK_EQ(made, feedback ? size_t{2} : size_t{0});   // the flash and the hit
+    }
+}
+
 void runTests() {
     testTheBeamQuadRunsFromTailToHead();
     testTheBeamQuadIsAcrossTheEyeAtAnyAngle();
@@ -600,8 +834,13 @@ void runTests() {
     testTheRendererReadsBothWorlds();
     testAPulseFadesALightToNothingOverItsDuration();
     testTheCosmeticLightsAreTheLiveOnesNewestFirst();
+    testTheRotationStandsPlusYOnTheDirection();
+    testAShotFlashesOnceWhereItLeaves();
+    testAHitPlaysTheSurfacesEffectAndItsCue();
+    testTheGlueMovesNoHashAndTouchesNoSimulationStream();
+    testTheTickCallsTheGlue();
 }
 
 } // namespace
 
-TEST_MAIN("test_weaponfx", 152)
+TEST_MAIN("test_weaponfx", 188)

@@ -16,6 +16,7 @@
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/EffectsWorld.hpp"
+#include "core/WeaponEffects.hpp"
 #include "core/EventQueue.hpp"
 #include "core/JsonWriter.hpp"
 #include "core/Light2D.hpp"
@@ -509,6 +510,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(JointOverrideComponent, "JointOverride", Carry::Presentation, "a layer writes it every frame and only the pose pass reads it"),
         SS_STORAGE(BeamComponent, "Beam", Carry::Scene, ""),
         SS_STORAGE(LightPulseComponent, "LightPulse", Carry::Scene, ""),
+        SS_STORAGE(WeaponFeedbackComponent, "WeaponFeedback", Carry::Scene, ""),
     };
     return rules;
 }

@@ -92,6 +92,9 @@ public:
     // `commands` step).
     static void Update(entt::registry& registry, float dt);
 
+    // Whether Update moves `entity`: not stopped, switched on, and movable (no parent and no dynamic body). Its other conditions are a ProjectileComponent and a Transform.
+    static bool WouldMove(const entt::registry& registry, entt::entity entity);
+
     // The hits of the last Update, in the order they happened; empty after a scene load, an undo or a Stop, and in a held tick.
     static const std::vector<ProjectileHit>& Hits(const entt::registry& registry);
 
