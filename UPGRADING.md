@@ -94,13 +94,13 @@ cards landing on the joined engine, newest group first.
 
 ### Agents that move: NavAgentComponent, NavAgentSystem and steering (HS5)    the HS5 commits, 25 December 2026
 Level:      Data (additive: a `NavAgent` key in a scene that has one, and a `NavAgents` block in a runtime checkpoint of a world that has one)
-Changed:    New engine component `NavAgentComponent` (`core/NavAgentSystem.hpp`): the authored radius, speed, acceleration, turn rate, arrive radius, stuck time, size class and three flags, and a running state (orders, velocity, heading) that is in the state hash and the runtime checkpoint and not in a scene or a gameplay save. New pure functions in `core/Steering.hpp`.
+Changed:    New engine component `NavAgentComponent` (`core/NavAgentSystem.hpp`): the authored radius, speed, acceleration, turn rate, arrive radius, stuck time, size class and three flags, and a running state (orders, velocity, heading) that is in the state hash and the runtime checkpoint and not in a scene or a gameplay save. `NavAgentSystem` (a game calls `Update` from a tick; nothing in the engine does) moves them: `MoveTo`, `FollowPath`, `FlowTo` and `Stop`; walls of a `NavGrid`, size classes, the ground of a heightfield, arriving in a crowd and giving up when stuck. New pure functions in `core/Steering.hpp`. The editor's Inspector has a Nav Agent section and an Add Component entry.
 Affects:    No game: nothing has the component. A world without it has the same hash, scene text and checkpoint bytes as before.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.
 Migrator:   none.
 Switch:     do not add the component.
-Verified:   `test_navagent`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run.
+Verified:   `test_navagent`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run, and no person has watched a unit move in the editor.
 
 ### A navigation grid is stamped from triangle-mesh colliders (HP11 with S24)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a world with a `MeshColliderComponent` and a game that calls `NavSystem::StampColliders`); Compile (a member at the end of `NavStampOptions`)

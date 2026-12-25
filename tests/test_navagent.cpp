@@ -26,6 +26,10 @@
 #include "core/StateHash.hpp"
 #include "core/Steering.hpp"
 #include "core/TransformSystem.hpp"
+#include "editor/InspectorPanel.hpp"
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -1000,6 +1004,67 @@ static void testAStuckPathUnitAsksForAnotherRoute() {
     CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
 }
 
+// ---- the inspector -----------------------------------------------------------------------------------------------------------------
+
+// The inspector's section, drawn by the real panel with a pointer fed to ImGui by hand (no window, no device; tests/test_projectiles.cpp).
+struct InspectorFrames {
+    InspectorFrames(entt::registry& registry, entt::entity entity) : registry(registry), entity(entity) {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 4000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~InspectorFrames() { ImGui::DestroyContext(); }
+    void frame() {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(700.0f, 3900.0f));
+        panel.OnImGuiRender(registry, entity);
+        hovered = ImGui::GetCurrentContext()->HoveredId;
+        ImGui::Render();
+    }
+    // Points at the widget with this label, sweeping down the panel; false when no row is it.
+    bool pointAt(const char* label) {
+        const ImGuiWindow* window = ImGui::FindWindowByName("Inspector");
+        const int entityKey = static_cast<int>(entt::to_integral(entity));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&entityKey, sizeof(entityKey), window ? window->ID : 0));
+        for (float y = 5.0f; y < 3800.0f; y += 3.0f) {
+            ImGui::GetIO().AddMousePosEvent(30.0f, y);
+            frame();
+            if (hovered == id) return true;
+        }
+        return false;
+    }
+    void click() {
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        frame();
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        frame();
+    }
+    entt::registry& registry;
+    entt::entity entity;
+    InspectorPanel panel;
+    ImGuiID hovered{0};
+};
+
+static void testTheInspectorShowsAnAgent() {
+    for (const bool has : {true, false}) {
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {0, 0, 0});
+        if (!has) registry.remove<NavAgentComponent>(unit);
+        InspectorFrames inspector(registry, unit);
+        for (int i = 0; i < 3; ++i) inspector.frame();
+        const bool found = inspector.pointAt("Group Arrival##navagent");
+        CHECK_MSG(found == has, has ? "the section draws" : "no section without the component");
+        if (!found || !has) continue;
+        inspector.click();
+        CHECK_MSG(!registry.get<NavAgentComponent>(unit).groupArrival, "the box is the component's");
+    }
+}
+
 void runTests() {
     testLimitSeekAndFlee();
     testArriveBrakesAndDoesNotOvershoot();
@@ -1030,6 +1095,7 @@ void runTests() {
     testAGroupDoesNotArriveThroughAWall();
     testAStuckUnitGivesUp();
     testAStuckPathUnitAsksForAnotherRoute();
+    testTheInspectorShowsAnAgent();
 }
 
 TEST_MAIN("test_navagent", 1)
