@@ -30,7 +30,7 @@ Nothing in the engine moves an agent: the navigation classes answer where the wa
 8. **Order.** Units are gathered and sorted by stable id, every one reads the start-of-tick state, and the new states are applied afterwards, so no unit sees another's move of the same tick.
 9. **Ground.** With `followGround`, y is the highest upright heightfield terrain under the unit (XZ only); where there is none, y is left.
 10. **Not moved:** an inactive unit, one with a parent, one with a dynamic rigid body (the inspector says so).
-11. **State.** The running state is in `StateHash::Compute` for an entity that has the component, and in the runtime checkpoint as an optional `NavAgents` block. A scene, an undo or a Stop makes it new.
+11. **State.** The running state is in `StateHash::Compute` for an entity that has the component, and in the runtime checkpoint as an optional `NavAgents` block. A scene, an undo or a Stop makes it new. (Review fix: a restored run continues bit for bit for `MoveTo`, `FollowPath` and a crowd, but the flow field cache is the game's and is not saved, so for `FlowTo` the game must, after a restore, clear the cache and build its fields (`Request`, then `Step` until complete) before the first tick, or the units wait for the field and part from the uninterrupted run.)
 12. **Ticks.** Every rule is written in seconds and converted to ticks, so 20 Hz (the design rate) and 60 Hz give the same behaviour.
 13. **Steering** (`core/Steering.hpp`): pure functions on planar `glm::vec2`: `Seek`, `Arrive` (braking distance), `Flee`, `Pursue`, `Wander` (a random walk of the heading, from a stream the caller passes, which by the helper `NavAgentSystem::WanderStream` is keyed by the unit's stable id) and `Separate` (with an id-derived push for two units on one spot). The system does no separation: that is HS6's avoidance.
 
@@ -51,7 +51,7 @@ Nothing in the engine moves an agent: the navigation classes answer where the wa
 - Walls: a unit around a wall on a path, along it by sliding, never in a blocked cell at any tick, not between two walls at a corner, a fast unit not through a one-cell wall. **Control**: the same run with no map walks straight through; the check of "never blocked" fails on a map that is edited to block its route.
 - Arrival: 200 units to one point all arrive, inside the disc the rule gives, and stop. **Control**: with `groupArrival` off they all finish at the point itself.
 - Stuck: a unit walled off gives up after the window, a path unit repaths round a building dropped on its route. **Control**: with the stuck rule off it pushes for ever.
-- State: each field of the running state moves the hash; a world without the component hashes as before; a checkpoint taken mid-run continues bit for bit; the codec round-trips the authored fields and not the state.
+- State: each field of the running state moves the hash; a world without the component hashes as before; a checkpoint taken mid-run continues bit for bit (for `FlowTo`, once the game has rebuilt the fields: see design 11); the codec round-trips the authored fields and not the state.
 - Replay: a recording of a run through `RunHeadless` with a layer that orders units replays; **control**: a replay whose layer moves them faster diverges.
 - Soak: 20,000 ticks of units with changing orders, twice, hash for hash equal. **Control**: one changed order in the second run is seen.
 - 20 Hz against 60 Hz: the same orders end at the same places within a tolerance and in the same seconds within a tick or two.

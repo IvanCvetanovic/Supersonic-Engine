@@ -8,6 +8,7 @@
 #include "core/Activation.hpp"
 #include "core/Application.hpp"
 #include "core/Components.hpp"
+#include "core/CrowdAvoidance.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/SimulationClock.hpp"
@@ -1349,6 +1350,91 @@ static void testACheckpointedRunContinuesTheSame() {
     fs::remove_all(root, ec);
 }
 
+// The same with a flow field and a crowd. The flow field cache is the game's and is not in the checkpoint: a restored run continues bit for
+// bit only if the game builds the fields again before the first tick after the restore.
+class FlowOrderOnceLayer : public EngineLayer {
+public:
+    explicit FlowOrderOnceLayer(bool primes) : m_field(12, 10), m_primes(primes) {
+        for (uint32_t y = 0; y < 9; ++y) m_field.wall(5, y);
+        m_field.world.flows = &m_cache;
+        m_field.world.crowd = &m_crowd;
+    }
+    const char* Name() const override { return "flow order once"; }
+    void OnFixedUpdate(entt::registry& registry, float fixedDelta) override {
+        const entt::entity unit = EntityLookup::FindByName(registry, "Unit");
+        const entt::entity other = EntityLookup::FindByName(registry, "Other");
+        if (unit == entt::null || other == entt::null) return;
+        const uint64_t tick = registry.ctx().get<SimulationClock>().tick;
+        // A jump of the clock is a restore: the cache is not in the checkpoint, so it is cleared, as its header says.
+        if (m_lastTick != 0 && tick != m_lastTick + 1) {
+            m_cache.Clear();
+            if (m_primes) {
+                m_cache.Request(m_field.grid.CostMap(), {NavCell{8, 2}}, tick, 0);
+                m_cache.Step(100000);
+            }
+        }
+        m_lastTick = tick;
+        if (registry.get<NavAgentComponent>(unit).state.goal == NavAgentComponent::Goal::None) {
+            NavAgentSystem::FlowTo(registry, unit, {8.5f, 0, 2.5f});
+            NavAgentSystem::MoveTo(registry, other, {2.5f, 0, 8.5f});
+        }
+        NavAgentSystem::Update(registry, m_field.world, fixedDelta);
+        m_cache.Step(100000);
+    }
+
+private:
+    Field m_field;
+    FlowFieldCache m_cache;
+    CrowdStore m_crowd;
+    bool m_primes;
+    uint64_t m_lastTick{0};
+};
+
+static void testACheckpointedFlowRunContinuesWhenTheFieldsAreRebuilt() {
+    const fs::path root = scratch("continueflow");
+    const fs::path world = root / "world.scene";
+    {
+        entt::registry registry;
+        makeUnit(registry, "Unit", {2.5f, 0.0f, 2.5f});
+        makeUnit(registry, "Other", {2.5f, 0.0f, 1.5f});
+        CHECK(SceneSerializer::Serialize(registry, world.string()).ok);
+    }
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "checkpoint";
+    write.slot.savedAt = 1798000000.0;
+    uint64_t whole = 0;
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(world));
+        host.PushLayer(std::make_unique<FlowOrderOnceLayer>(true));
+        host.RunFrames(50);
+        const sg::WriteResult written = sg::Write(root / "slot", "checkpoint", host.Registry(), write);
+        CHECK_MSG(written.ok, written.error);
+        const auto& state = host.Registry().get<NavAgentComponent>(EntityLookup::FindByName(host.Registry(), "Unit")).state;
+        CHECK_MSG(state.status == NavAgentComponent::Status::Moving, "saved in the middle of its way");
+        host.RunFrames(50);
+        whole = StateHash::Compute(host.Registry());
+    }
+    for (const bool primes : {true, false}) {
+        restProcess();
+        SimulationHost host(headlessOptions(world));
+        host.PushLayer(std::make_unique<FlowOrderOnceLayer>(primes));
+        sg::RestoreOptions restore;
+        restore.mode = sg::SnapshotMode::Runtime;
+        restore.recover = false;
+        const sg::RestoreResult result = sg::Restore(host.Registry(), root / "slot", "checkpoint", restore);
+        CHECK_MSG(result.queued, result.error);
+        host.RunFrames(51);
+        CHECK_EQ(host.Registry().ctx().get<SimulationClock>().tick, uint64_t{100u});
+        if (primes) CHECK_EQ(StateHash::Compute(host.Registry()), whole);
+        else CHECK_MSG(StateHash::Compute(host.Registry()) != whole, "the documented limit: with no field the unit waited a tick");
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // ---- determinism -------------------------------------------------------------------------------------------------------------------
 
 // FNV-1a over the bits of where each unit is and what it is doing, in the order given.
@@ -1751,6 +1837,7 @@ void runTests() {
     testEveryFieldOfTheRunningStateMovesTheHash();
     testACheckpointBringsTheRunningStateBack();
     testACheckpointedRunContinuesTheSame();
+    testACheckpointedFlowRunContinuesWhenTheFieldsAreRebuilt();
     testAUnitSpeedsUpAtItsLimit();
     testAUnitTurnsAtItsRateAndSlowsWhileItDoes();
     testABrakingUnitKeepsTheRotationItIsGiven();

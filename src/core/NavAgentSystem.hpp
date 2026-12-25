@@ -48,6 +48,8 @@ struct NavAgentComponent {
     bool groupArrival{true};              // the arrival disc grows with the units already at the same goal point
 
     // ---- running state: not scene data (Stop, load and undo make it new), hashed, carried by a checkpoint ----
+    // A restored FlowTo continues bit for bit only when the game has cleared its FlowFieldCache (which is not saved) and built the fields again
+    // before the first tick; otherwise its units wait a tick or more for them.
     enum class Goal : uint8_t { None, Direct, Path, Flow };
     enum class Status : uint8_t { Idle, Moving, Arrived, Stuck };
     struct State {
