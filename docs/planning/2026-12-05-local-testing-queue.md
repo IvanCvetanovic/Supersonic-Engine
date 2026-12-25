@@ -1286,6 +1286,14 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP5: a footstep or a hit window of a simulated clip: on the tick, or only in the frame's list? | As built: crossed on the tick, listed by the next frame, no script sees it. Tick-scope events (damage windows) are not built. | [HP5](2026-11-27-plan/cards/HP5.md) |
 | HP5: are a clip's authored events part of the rig digest in the hash? | As built: no, nothing in the simulation reads them, so editing a sound cue keeps a recording good. It must change if events move onto the tick. | [HP5](2026-11-27-plan/cards/HP5.md) |
 | HP5: a normalised lerp (no `acos`) against the frame path's `slerp` | As built: nlerp on the tick and in a simulated animator's picture; 0.9 degrees apart a quarter of the way through keys 90 degrees apart, more for wider keys. Other way: a `DetMath` slerp. | [HP5](2026-11-27-plan/cards/HP5.md) |
+| HP7: does every projectile use zones, or only one that asks? | As built: one that asks (`hitHitboxes`, off by default), so a game with a set does not change its other shots. Other way: on for every projectile when a set exists. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP7: is a character with zones also hit by its own collider? | As built: no, a shot between zones passes; a large torso zone is the body fallback. Other way: the collider as a second, lower-priority target. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP7: a projectile meets the zones at the pose one tick behind the transforms | As built: yes, because the sweep is before the pose moves in the tick. Other way: move the pose's step before physics, which changes the tick order the 20 step names hold. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP7: do zones exist for a frame-clocked animator? | As built: no, only a `Simulated` one, because a frame's pose may not decide a hit. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP7: does the query's `ignore` skip descendants? | As built: yes (unlike the S3 queries), as a projectile's owner does. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP7: hit groups as numbers, and what the generator makes | As built: a number the game reads; generated zones are group 0 with multiplier 1, and a joint with no child (a head, a hand) gets none. Other way: named groups and a default head zone. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP7: how long the history is, and whether it is state | As built: 64 ticks, not hashed or saved; HP19 will decide whether it needs more. | [HP7](2026-11-27-plan/cards/HP7.md) |
+| HP7: is the query on `HitboxSystem` or `PhysicsSystem`? | As built: `HitboxSystem::RaycastHitboxes`, so that physics does not depend on animation. | [HP7](2026-11-27-plan/cards/HP7.md) |
 
 ## 6. What the cloud already ran
 
@@ -3637,3 +3645,14 @@ Card: [HP5.md](2026-11-27-plan/cards/HP5.md). `tests/smoke/simanimation.scene` h
 | [ ] | PC and a laptop | agent | BK.HP5.02: from the repository root, `SupersonicHeadless --scene tests/smoke/simanimation.scene --frames 600 --record sim.replay` on one, `--replay sim.replay` on the other | `Replay reproduced 600 of 600 recorded tick(s) across 11 checkpoint(s)`. The cloud's result line (GCC 13.3, x64) has `hash=63c6fbd494a7f282` |
 | [ ] | one laptop | person | BK.HP5.03: the editor on `tests/smoke/simanimation.scene`, Play; Pause and Step; during Play change the left bar's Speed, untick and tick its Simulated box | The two bars bend alike (to the eye); both hold when paused; a step moves the left one a tick; nothing snaps when the box is changed |
 | [ ] | the laptop with the fastest screen | person | BK.HP5.04: the same scene in Play at the screen's own refresh rate (above 60 Hz) | The simulated bar moves as smoothly as the other: it is drawn between ticks, so it must not step at 60 Hz |
+
+#### HP7, hit zones on a skeleton (branch `cloud/bk-anim`)
+
+Card: [HP7.md](2026-11-27-plan/cards/HP7.md). `tests/smoke/hitboxes.scene` is the bending bar with three zones (a capsule on the lower bone, a sphere and a box on the upper one) and one shot at the sphere that bounces off it.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP7.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_hitboxes`, `test_projectiles`, `test_checkpoint`, `test_simdriver`, `test_debugdraw`, `test_launchoptions` | No warning, 0 failures; `test_hitboxes` 202 checks. A check or a hash that differs from GCC's is a finding about floating point to report, not a value to move |
+| [ ] | PC and a laptop | agent | BK.HP7.02: from the repository root, `SupersonicHeadless --scene tests/smoke/hitboxes.scene --frames 600 --record hit.replay` on one, `--replay hit.replay` on the other | `Replay reproduced 600 of 600 recorded tick(s) across 11 checkpoint(s)`. The cloud's result line (GCC 13.3, x64) has `hash=5f4741e061d39586` |
+| [ ] | one laptop | person | BK.HP7.03: the editor on `tests/smoke/hitboxes.scene`: View > Debug Draw > Hit zones, then Play, Pause and Step | The three zones sit on the bar and turn with it, the sphere at the upper joint; the shot comes in from the left and bounces off the sphere; nothing is drawn with the switch off |
+| [ ] | one laptop | person | BK.HP7.04: the editor on a character with a skeleton (a game's own, or `assets/models/bender.gltf`): Add Component > Hitbox Set, Generate from Skeleton, then edit one zone's offset and size, add one on the head, Remove one; undo and redo | A capsule lies along each bone; the edits show in the drawing at once; undo takes back the generate as one step; the section warns when the Animator is not Simulated and when a joint is not in the rig |

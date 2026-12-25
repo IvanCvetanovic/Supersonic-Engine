@@ -5616,6 +5616,24 @@ A skeletal animator's clock is the frame's (8g), so nothing a tick does may look
 
 The frame path's sampler uses `glm::slerp`, and the two differ: at keys 90 degrees apart, a quarter of the way through, by about 0.9 degrees (`test_simanimation` states the tolerance, and a rig with keys 170 degrees apart is shown to be outside it). The tick is the deterministic one of the two; an animator is drawn with whichever sampler its clock uses, so its picture and its simulation agree.
 
+### 8m. Hit zones that follow a skeleton (HP7)
+
+A collider belongs to an entity and follows that entity's transform; a joint is not an entity. So a ray or a projectile against a character gets one hit on one capsule. A `HitboxSetComponent` (`core/HitboxSystem.hpp`) is a list of shapes (sphere, capsule, box), each bound to a joint of the tick's pose (8l) by name, with a group number, a damage multiplier and layer bits of its own. There are no entities and no solver bodies per zone: nothing bumps into a zone, nothing is in the broad phase, and a world without a set is touched by none of it.
+
+| | |
+|---|---|
+| Where a zone is | `CurrentWorldMatrix(entity) * jointModel * (offset, rotation)`, the joint posed by `SimAnimationSystem::JointModelMatrices` (only the joints the zones name, and their parents). The scale rules are the colliders' (`ColliderGeometry`); a box's axes are made orthogonal in order |
+| Not there | An entity switched off, without a mesh, rig or `simulated` animator; a joint the rig lacks; a size that is not positive and finite; a frame with a collapsed axis |
+| The query | `RaycastHitboxes` and `RaycastHitboxesAll`, exact through `RayGeometry`, against the state at the moment of the call. **Order: distance, then `EntityIds::Before`, then the zone's index in its set.** Of the `QueryFilter`: `layerMask` (against the zone's layer), `ignore` (that entity and everything under it) and `hitFromInside` |
+| Projectiles | `ProjectileComponent::hitHitboxes`. Zones are gathered once at the start of `ProjectileSystem::Update` and swept as a sphere of the projectile's radius. A character with a zone this projectile sees is met through its zones and its own collider is left out; a set that yields none (a frame-clocked animator, a layer mask) leaves the collider. The nearer of zone and collider wins, then `EntityIds::Before`. `ProjectileHit` says `hitbox` (`kNoHitbox` for a collider), `group` and `damage` |
+| One tick behind | The sweep is in the tick's `physics` step and the pose moves in `sprites`, after it: a projectile meets the zones at the transforms this tick's solver left and the pose the tick before left. A query a script or a layer makes later in the tick sees the new pose |
+| History | `HitboxSystem::History`: the zones as each of the last 64 ticks left them (`Record`, the last thing in the `commands` step's block, held ticks too), for a rewind (HP19, not built) to `Cast` against. Cleared by a scene load, a restore, an undo, a Stop or a tick number that goes back. It is not state: not hashed, not saved, and the engine reads it nowhere |
+| Generated | `GenerateFromSkeleton`: a capsule on each bone, bound to the parent joint, radius a fifth of the bone's length, in the bind pose. A joint with no child (a head, a hand) gets none and is added by hand |
+| Edited | The Inspector's Hitbox Set section; `--debug-draw hitboxes` and View > Debug Draw > Hit zones draw the shapes the query sees |
+| Saved and hashed | The set is authored data: codec object `HitboxSet`, a `RuntimeState` storage row, no hash term of its own. What a zone decides (a projectile's flight, a game's health) is hashed where it lands |
+
+Every query walks every zone: there is no broad phase, which is right for tens of characters and not for thousands. Also not built: an overlap query over zones, a script ABI call, joint overrides on a simulated pose (they are presentation), a surface id per zone (a hit reports the entity's).
+
 ### 9. Game runtime and packaging
 
 #### The manifest
