@@ -5886,6 +5886,18 @@ An RTS camera a game drives itself, once a frame, and a question it asks the gro
 | Pick | `TerrainPick` (`core/TerrainPick.hpp`): `Raycast`, `GroundPoint` (with a plane fallback) and `HeightUnder` over the heightfields only, filtered by a `QueryFilter`. It marches with `Heightfield::RaycastExact`, which measures the first step from the starting cell and tests triangles in doubles; `Heightfield::Raycast` (the queries') keeps its answers and can miss a cell for a ray that reaches a terrain at its far edge. It reads `HeightfieldCache::Read`, so call it between ticks |
 | Not built | A scene-authored camera component, its inspector or a script verb; zoom to fit a selection; look-ahead; a minimap (HS21) |
 
+### 8s. Selecting units: the set, the picks, gestures and pictures (HS11)
+
+Mechanism for a game that selects units; the gestures' meaning, the hotkeys and the look are the game's. All of it is presentation: local to one player, not a component, not saved, not hashed, never read by the simulation. What goes into the simulation is a command naming stable ids (HS10).
+
+| | |
+|---|---|
+| Set and groups | `SelectionSet` and ten `ControlGroups` (`core/SelectionSet.hpp`): sorted `EntityIds`, read and never minted (assigning one changes the state hash). `Prune` drops the destroyed and switched off (kept when told) and what the game's rule refuses; a set whose scene was replaced (`SceneGeneration`) empties, an additive load keeps it |
+| Picks | `SelectionPick` (`core/SelectionPick.hpp`) over an HS1 `SpatialIndex` of the units the game lets be selected: `ClickPick` (nearest sphere along a ray, a minimum radius and a farthest distance), `BoxPick` (centres that project into a screen rectangle), `SameTypeOnScreen`. It walks `SpatialGrid::Entries` and skips the dead and switched off. `Raycast::PickEntity`, which walks every drawable, stays the editor's |
+| Gestures (optional) | `PointerGestures` (`core/PointerGestures.hpp`): tap and double tap, hold, drag (flagged when held first), two-finger drag, over `Input::Contact`; thresholds in `GestureSettings`. `UpdateFromInput` refuses a contact outside the view or over a panel and cancels on lost focus, a locked or a held pointer. Frame level: from a layer's `OnUpdate`, never a tick. S12's action mapping has no gestures |
+| Pictures | `SelectionDraw` (`core/SelectionDraw.hpp`): rings and order lines as `WorldShapes`, a marquee as overlay lines in the world or as four `UIShapeComponent` lines on the game's own entities, mirrored for a right-to-left HUD |
+| Not built | Outlines through walls (HS20), a minimap's clicks (HS13), the commands (HS10), a script verb (no ABI block), pinch and three-finger gestures |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
