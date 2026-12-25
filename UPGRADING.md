@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A lockstep game in turns of commands: `TurnSession` (HS16)    the HS16 commits, 25 December 2026
+Level:      Build and Compile (additive: a new class in `core/TurnSession.hpp`)
+Changed:    New `TurnSession` over `Net::LockstepSession`: `ticksPerTurn` run ticks are a turn (default 6), each player says in turn T what it wants done in turn T + `delayTurns` (default 2) with `Submit`, its `Provider()` (the host's input) refuses a turn's first tick until every player's turn has arrived (`Waiting()` and `StatusLine()` say who is awaited), and the game's layer gets that turn's commands, in (player, sequence) order, from `Due` at the turn's first tick. A turn packet is up to `ticksPerTurn * 255 - 64` bytes of commands, cut into one piece per tick.
+Affects:    No game: neither uses the network code or commands.
+To do:      Nothing. A game that adopts it follows the usage written at the top of `core/TurnSession.hpp`.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed: nothing runs unless a game constructs a `TurnSession`.
+Verified:   `test_turnsession` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux, over a loopback network with simulated bad links). Not run on Windows, MSVC, Android or Apple, over a real network, nor against either game.
+
 ### The lockstep layer's own commands: types 32 to 47 (HS16)    the HS16 commits, 25 December 2026
 Level:      Build and Compile (additive: a new header `core/TurnSession.hpp`)
 Changed:    Command types 32 to 47, which nothing used, are reserved for the lockstep session layer: `Pause` 32, `Resume` 33, `Speed` 34, `Delay` 35, `Seed` 36, `Drop` 37 (`SessionCommand`). New `ApplySessionCommands(registry, commands)` carries them out and takes them out of the list: pause and resume set the world's hold, speed the time dial, seed reseeds `RandomService`, drop writes the hashed `GlobalState` entries `lockstep.dropped` and `lockstep.ai` (read by `IsPlayerDropped` and `IsPlayerAi`). Nothing calls it unless a game does.

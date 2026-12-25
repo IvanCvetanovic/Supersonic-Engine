@@ -3,13 +3,25 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Application.hpp"
+#include "core/CommandRecording.hpp"
 #include "core/Commands.hpp"
+#include "core/Components.hpp"
+#include "core/EngineLayer.hpp"
+#include "core/EntityIds.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/Input.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/OrderSystem.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/GlobalState.hpp"
 #include "core/RandomService.hpp"
 #include "core/StateHash.hpp"
 #include "core/TickInputProvider.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TurnSession.hpp"
+#include "core/net/LinkSimulator.hpp"
 #include "core/net/LockstepSession.hpp"
 #include "core/net/LoopbackTransport.hpp"
 #include "core/net/NetClock.hpp"
@@ -20,6 +32,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -429,6 +444,491 @@ void testADroppedPlayerIsInTheHashedStateWithItsPolicy() {
     CHECK(!IsPlayerDropped(wrong, 2) && !IsPlayerDropped(wrong, 0));
 }
 
+// ---- a match of turns on real hosts --------------------------------------------------------------------------------------------
+
+constexpr float kTick = 1.0f / 60.0f;
+namespace fs = std::filesystem;
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+fs::path scratch(const std::string& name) {
+    const fs::path folder = fs::temp_directory_path() / ("ss_hs16_" + name);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+using Ids = std::vector<std::vector<EntityIds::Id>>;   // by player
+
+// Three units a player, in a row of its own.
+fs::path writeMatchScene(const fs::path& root, int players, Ids& ids) {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    ids.assign(static_cast<size_t>(players), {});
+    for (int p = 0; p < players; ++p) {
+        for (int i = 0; i < 3; ++i) {
+            const entt::entity e = registry.create();
+            registry.emplace<TagComponent>(e, TagComponent{"Unit " + std::to_string(p) + "." + std::to_string(i)});
+            registry.emplace<TransformComponent>(e).position = {2.0f * static_cast<float>(i), 0.0f, 6.0f * static_cast<float>(p)};
+            registry.emplace<NavAgentComponent>(e);
+            if (p != 0) registry.emplace<OwnerComponent>(e, OwnerComponent{static_cast<PlayerId>(p), static_cast<PlayerId>(p)});
+            ids[static_cast<size_t>(p)].push_back(EntityIds::Assign(registry, e));
+        }
+    }
+    const fs::path scene = root / "turns.scene";
+    CHECK(SceneSerializer::Serialize(registry, scene.string()).ok);
+    return scene;
+}
+
+std::unique_ptr<SimulationHost> makeHost(const fs::path& scene) {
+    static const GameManifest manifest;
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = 1000000;
+    options.fixedDelta = kTick;
+    return std::make_unique<SimulationHost>(options, &manifest);
+}
+
+// What one run of the game saw, tick by tick.
+struct Seen {
+    std::map<uint64_t, uint64_t> hashes;                             // at the first tick of each turn, before its commands
+    std::vector<std::pair<uint64_t, Command>> executed;               // every command, with the tick it was carried out at
+    std::map<uint64_t, bool> held;                                    // at the first tick of each turn: the world's hold
+    std::map<uint64_t, float> scale;                                  // at the first tick of each turn: the dial
+    std::map<uint64_t, uint64_t> draws;                               // at the first tick of each turn: the next number of the game's stream
+};
+
+// The game: what the layer does every tick. `turns` is the live session; a replay gets its commands from the log instead. Units of a player that was dropped with the AI policy are told where
+// to go by the game itself, from the tick and the state, which every peer does alike.
+struct MatchLayer final : public EngineLayer {
+    TurnSession* turns{nullptr};
+    CommandSession* log{nullptr};
+    uint64_t ticksPerTurn{6};
+    const Ids* ids{nullptr};
+    std::shared_ptr<Seen> seen = std::make_shared<Seen>();
+    std::function<void(entt::registry&, uint64_t)> poke;   // a test changing the world by hand
+    OrderWorld world;
+
+    const char* Name() const override { return "turn-match"; }
+
+    void OnFixedUpdate(entt::registry& registry, float dt) override {
+        const uint64_t tick = Commands::CurrentTick(registry);
+        std::vector<Command> due = turns ? turns->Due(registry, tick) : std::vector<Command>{};
+        if (log) log->Step(registry, tick, due);
+        const bool first = tick % ticksPerTurn == 0;
+        if (first) {
+            seen->hashes[tick] = StateHash::Compute(registry);
+            seen->held[tick] = TimeControl::Find(registry) != nullptr && TimeControl::Find(registry)->worldHeld;
+            seen->scale[tick] = TimeControl::Get(registry).scale;
+        }
+        for (const Command& command : due) seen->executed.emplace_back(tick, command);
+        ApplySessionCommands(registry, due);
+        if (first) seen->draws[tick] = RandomService::Get(registry).Stream("match").NextU64();
+        for (size_t p = 0; p < ids->size(); ++p) {
+            if (!IsPlayerAi(registry, static_cast<PlayerId>(p)) || tick % 90 != 0) continue;
+            Command c;
+            c.type = static_cast<uint8_t>(CommandType::Move);
+            c.player = static_cast<PlayerId>(p);
+            c.sequence = static_cast<uint32_t>(tick);
+            c.units = (*ids)[p];
+            c.point = {static_cast<int32_t>((tick / 90) % 5) * 64 * 3, 0, static_cast<int32_t>(p) * 64 * 6};
+            due.push_back(c);
+        }
+        OrderSystem::Update(registry, due, world);
+        const TimeControl* dial = TimeControl::Find(registry);
+        if (dial == nullptr || !dial->worldHeld) NavAgentSystem::Update(registry, world.nav, dt);
+        if (poke) poke(registry, tick);
+    }
+};
+
+struct TurnPeer {
+    std::unique_ptr<LinkSimulator> link;
+    std::unique_ptr<Cut> cut;
+    std::unique_ptr<TurnSession> turns;           // outlives the host, whose input it feeds
+    std::unique_ptr<SimulationHost> host;
+    std::unique_ptr<CommandSession> log;
+    MatchLayer* layer{nullptr};
+    std::shared_ptr<Seen> seen;
+    std::map<uint32_t, uint64_t> submitted;       // this player's sequence numbers, and the turn each was submitted in
+    uint64_t waitingFrames{0};
+    uint64_t longestWait{0};
+    uint64_t waitingNow{0};
+    bool dead{false};
+};
+
+struct MatchSetup {
+    int players{2};
+    const char* profile{"wifi"};
+    TurnConfig config;                                           // link.* is filled in per peer
+    std::function<void(int slot, TurnConfig&)> each;           // changes one peer's configuration
+};
+
+struct Match {
+    VirtualTime time;
+    LoopbackNetwork network{time};
+    std::vector<std::unique_ptr<TurnPeer>> peers;
+    std::vector<std::unique_ptr<LoopbackTransport>> none;
+    Ids ids;
+    fs::path root;
+    fs::path scene;
+    MatchSetup setup;
+    uint64_t frames{0};
+    std::function<void(Match&, int slot)> bot;                   // called for each live peer at each frame, before it runs
+
+    Match(const std::string& name, MatchSetup s) : setup(std::move(s)) {
+        restProcess();
+        root = scratch(name);
+        scene = writeMatchScene(root, setup.players, ids);
+        LinkProfile profile;
+        CHECK(LinkProfile::Named(setup.profile, profile));
+        std::vector<LoopbackTransport*> ends;
+        std::vector<Address> addresses;
+        for (int i = 0; i < setup.players; ++i) {
+            ends.push_back(&network.Open());
+            addresses.push_back(ends.back()->LocalAddress());
+        }
+        for (int i = 0; i < setup.players; ++i) {
+            auto peer = std::make_unique<TurnPeer>();
+            peer->link = std::make_unique<LinkSimulator>(*ends[static_cast<size_t>(i)], time, profile, 0x7000u + static_cast<uint64_t>(i));
+            peer->cut = std::make_unique<Cut>(*peer->link);
+            TurnConfig config = setup.config;
+            config.link.localSlot = static_cast<uint8_t>(i);
+            config.link.playerCount = static_cast<uint8_t>(setup.players);
+            config.link.peers = addresses;
+            if (setup.each) setup.each(i, config);
+            peer->turns = std::make_unique<TurnSession>(*peer->cut, time, config);
+            CHECK_MSG(peer->turns->Valid(), peer->turns->Problem());
+            peer->host = makeHost(scene);
+            CHECK(peer->host->Session().SetInputProvider(peer->turns->Provider()));
+            peer->log = std::make_unique<CommandSession>();
+            peer->log->StartRecording(kTick);
+            auto layer = std::make_unique<MatchLayer>();
+            layer->turns = peer->turns.get();
+            layer->log = peer->log.get();
+            layer->ticksPerTurn = config.ticksPerTurn;
+            layer->ids = &ids;
+            layer->world.nav = {};
+            peer->layer = layer.get();
+            peer->seen = layer->seen;
+            peer->host->PushLayer(std::move(layer));
+            peers.push_back(std::move(peer));
+        }
+    }
+
+    ~Match() {
+        for (auto& p : peers) p->host.reset();
+        peers.clear();
+        fs::remove_all(root);
+        restProcess();
+    }
+
+    TurnPeer& at(int slot) { return *peers[static_cast<size_t>(slot)]; }
+
+    bool submit(int slot, Command command) {
+        TurnPeer& p = at(slot);
+        const bool ok = p.turns->Submit(std::move(command));
+        if (ok) p.submitted[p.turns->LastSequence()] = p.turns->TurnOf(p.host->Tick());
+        return ok;
+    }
+
+    void frame() {
+        ++frames;
+        time.Advance(17000);
+        for (auto& p : peers) p->link->Pump();
+        for (size_t i = 0; i < peers.size(); ++i) {
+            TurnPeer& p = *peers[i];
+            if (p.dead) continue;
+            p.turns->Pump(p.host->Tick());
+            if (bot) bot(*this, static_cast<int>(i));
+            p.host->RunFrame(p.host->Step());
+            p.turns->Pump(p.host->Tick());
+            if (p.turns->Waiting().waiting) {
+                ++p.waitingFrames;
+                p.longestWait = std::max(p.longestWait, ++p.waitingNow);
+            } else {
+                p.waitingNow = 0;
+            }
+        }
+    }
+
+    // Frames until every live peer has run `ticks` ticks; false when `limit` frames were not enough.
+    bool runTo(uint64_t ticks, uint64_t limit = 100000) {
+        for (uint64_t n = 0; n < limit; ++n) {
+            bool all = true;
+            for (auto& p : peers) all = all && (p->dead || p->host->Tick() >= ticks);
+            if (all) return true;
+            frame();
+        }
+        return false;
+    }
+
+    // The first turn start below `ticks` at which two of the named peers differ (or one has not reached it); ~0 for none.
+    uint64_t firstDifference(const std::vector<int>& slots, uint64_t ticks) {
+        for (const auto& [tick, hash] : at(slots[0]).seen->hashes) {
+            if (tick >= ticks) break;
+            for (size_t i = 1; i < slots.size(); ++i) {
+                const auto found = at(slots[i]).seen->hashes.find(tick);
+                if (found == at(slots[i]).seen->hashes.end() || found->second != hash) return tick;
+            }
+        }
+        return ~uint64_t{0};
+    }
+
+    // Every command carried out before `ticks`, as one string.
+    std::string executed(int slot, uint64_t ticks) {
+        std::string out;
+        for (const auto& [tick, c] : at(slot).seen->executed) {
+            if (tick >= ticks) continue;
+            out += std::to_string(tick) + ":" + std::to_string(c.player) + "/" + std::to_string(c.type) + "/" + std::to_string(c.sequence) + "/" + std::to_string(c.point.x) + "/" +
+                   std::to_string(c.point.z) + " ";
+        }
+        return out;
+    }
+};
+
+// A player's own script: every few turns, move its units somewhere that depends on the turn and the player.
+void movingBot(Match& match, int slot) {
+    TurnPeer& p = match.at(slot);
+    const uint64_t turn = p.turns->TurnOf(p.host->Tick());
+    if (turn % 4 != static_cast<uint64_t>(slot) % 4 || (!p.submitted.empty() && std::prev(p.submitted.end())->second == turn)) return;
+    Command c;
+    c.type = static_cast<uint8_t>(CommandType::Move);
+    c.units = match.ids[static_cast<size_t>(slot)];
+    c.point = {static_cast<int32_t>((turn * 7 + static_cast<uint64_t>(slot) * 3) % 11) * 64, 0, static_cast<int32_t>((turn * 5) % 7) * 64};
+    CHECK(match.submit(slot, c));
+}
+
+MatchSetup setupOf(int players, const char* profile) {
+    MatchSetup s;
+    s.players = players;
+    s.profile = profile;
+    return s;
+}
+
+// ---- the turn packet ----------------------------------------------------------------------------------------------------------
+
+Command padded(uint32_t sequence, size_t units) {
+    Command c;
+    c.type = static_cast<uint8_t>(CommandType::Move);
+    c.player = 1;
+    c.sequence = sequence;
+    for (size_t i = 0; i < units; ++i) c.units.push_back(1 + i);
+    return c;
+}
+
+void testATurnPacketIsCutIntoTheTicksOfItsTurn() {
+    TurnPacket empty;
+    std::vector<std::vector<uint8_t>> chunks;
+    CHECK(EncodeTurnPacket(empty, 6, chunks));
+    CHECK_EQ(chunks.size(), 6u);
+    for (const auto& c : chunks) CHECK(c.empty());
+    TurnPacket back;
+    CHECK(DecodeTurnPacket(1, chunks, back));
+    CHECK(back.hashes.empty() && back.commands.empty());
+
+    TurnPacket p;
+    p.hashes = {{10, 0x1122334455667788ull}, {20, ~uint64_t{0}}};
+    p.commands = {padded(1, 200), padded(2, 200), padded(3, 100)};
+    CHECK(EncodeTurnPacket(p, 6, chunks));
+    CHECK_EQ(chunks.size(), 6u);
+    CHECK_MSG(!chunks[0].empty() && !chunks[1].empty() && chunks[0].size() == 255, "it takes more than one tick: " + std::to_string(chunks[0].size()));
+    for (const auto& c : chunks) CHECK(c.size() <= 255);
+    CHECK(DecodeTurnPacket(1, chunks, back));
+    CHECK(back.hashes == p.hashes);
+    CHECK(back.commands == p.commands);
+
+    CHECK_MSG(!DecodeTurnPacket(2, chunks, back), "the commands are not the sender's");
+    CHECK(back.commands.empty() && back.hashes.empty());
+    std::vector<std::vector<uint8_t>> broken = chunks;
+    broken[1].pop_back();
+    CHECK_MSG(!DecodeTurnPacket(1, broken, back), "a short chunk in the middle is not how it is cut");
+    broken = chunks;
+    broken.back().push_back(0);
+    CHECK(!DecodeTurnPacket(1, broken, back));
+    broken = {{1}, {}, {}, {}, {}, {}};
+    CHECK(!DecodeTurnPacket(1, broken, back));
+    broken = {{}, {2}, {}, {}, {}, {}};
+    CHECK_MSG(!DecodeTurnPacket(1, broken, back), "bytes after an empty tick are not a packet");
+
+    TurnPacket big;
+    big.commands = {padded(1, 1000), padded(2, 1000)};
+    CHECK_MSG(!EncodeTurnPacket(big, 6, chunks), "it does not fit a turn");
+    CHECK_EQ(TurnCommandBytes(6), 6u * 255u - 64u);
+    CHECK_EQ(TurnCommandBytes(1), 255u - 64u);
+}
+
+// ---- the match ----------------------------------------------------------------------------------------------------------------
+
+void everyPeerCarriesOutTheSameTurnsAtTheSameTicks(int players, const char* profile) {
+    Match match("same" + std::to_string(players), setupOf(players, profile));
+    match.bot = movingBot;
+    CHECK_MSG(match.runTo(600), "the match ran");
+    std::vector<int> everyone;
+    for (int i = 0; i < players; ++i) everyone.push_back(i);
+    CHECK_MSG(match.firstDifference(everyone, 600) == ~uint64_t{0}, "the same state at every turn: first difference at " + std::to_string(match.firstDifference(everyone, 600)));
+    CHECK(match.at(0).seen->hashes.size() >= 100);
+    for (int i = 1; i < players; ++i) CHECK(match.executed(i, 600) == match.executed(0, 600));
+
+    size_t commands = 0;
+    std::set<uint64_t> turnsWith;
+    for (const auto& [tick, c] : match.at(0).seen->executed) {
+        if (tick >= 600) continue;
+        ++commands;
+        CHECK_MSG(tick % 6 == 0, "a command is carried out at the first tick of a turn");
+        const auto& submitted = match.at(c.player).submitted;
+        const auto found = submitted.find(c.sequence);
+        CHECK(found != submitted.end());
+        if (found != submitted.end()) {
+            // Said in turn R, after the turns up to R + 2 had been said, so it goes with turn R + 3.
+            const uint64_t turn = tick / 6;
+            CHECK_MSG(turn == found->second + 3, "said in turn " + std::to_string(found->second) + ", carried out in turn " + std::to_string(turn));
+        }
+    }
+    CHECK_MSG(commands >= static_cast<size_t>(players) * 8, "players issued orders: " + std::to_string(commands));
+    CHECK_MSG(match.at(0).link->Link().droppedLoss + match.at(0).link->Link().droppedBurst > 0 || std::string(profile) == "lan", "the link lost something");
+}
+
+void testAWithheldPacketStallsTheOthersAtATurnAndNamesWhoHoldsIt() {
+    Match match("hold", setupOf(3, "lan"));
+    match.bot = movingBot;
+    CHECK(match.runTo(60));
+    CHECK_MSG(match.at(0).longestWait <= 2, "with nothing withheld nobody waits: " + std::to_string(match.at(0).longestWait));
+    for (int i = 0; i < 3; ++i) match.at(2).cut->blocked.insert(match.at(i).cut->LocalAddress());
+    for (int i = 0; i < 90; ++i) match.frame();
+    CHECK_MSG(match.at(0).turns->Waiting().waiting && match.at(1).turns->Waiting().waiting, "the others are held");
+    CHECK_EQ(match.at(0).turns->Waiting().missingSlots, 1u << 2);
+    CHECK_MSG(match.at(0).host->Tick() % 6 == 0, "at a turn's first tick: " + std::to_string(match.at(0).host->Tick()));
+    CHECK(match.at(0).turns->StatusLine().find("player 2") != std::string::npos);
+    const uint64_t stuck = match.at(0).host->Tick();
+    for (int i = 0; i < 30; ++i) match.frame();
+    CHECK_MSG(match.at(0).host->Tick() == stuck, "the simulation stands while frames are drawn");
+    CHECK(match.at(0).longestWait > 60);
+
+    match.at(2).cut->blocked.clear();
+    CHECK(match.runTo(600));
+    CHECK(!match.at(0).turns->Waiting().waiting && match.at(0).turns->StatusLine().empty());
+    CHECK(match.firstDifference({0, 1, 2}, 600) == ~uint64_t{0});
+}
+
+void testWhatAPeerCannotSayIsNothingToEveryPeer() {
+    // Player 1 of two is not a TurnSession but the bare exchange, saying what it likes.
+    MatchSetup setup = setupOf(2, "lan");
+    Match match("rogue", setup);
+    match.at(1).dead = true;
+    QueuedInputProvider sink;
+    LockstepConfig config;
+    config.localSlot = 1;
+    config.playerCount = 2;
+    config.inputDelayTicks = 0;
+    config.peers = {match.at(0).cut->LocalAddress(), match.at(1).cut->LocalAddress()};
+    std::map<uint64_t, std::vector<uint8_t>> chunks;   // by tick
+    const auto say = [&](uint64_t turn, std::vector<Command> commands) {
+        TurnPacket packet;
+        packet.commands = std::move(commands);
+        std::vector<std::vector<uint8_t>> cut;
+        CHECK(EncodeTurnPacket(packet, 6, cut));
+        for (size_t i = 0; i < cut.size(); ++i) chunks[turn * 6 + i] = cut[i];
+    };
+    Command seed = MakeSeedCommand(12345);
+    seed.player = 1;
+    Command delay = MakeSessionCommand(SessionCommand::Delay, 1, 5);
+    delay.point.x = 4;
+    Command drop = MakeDropCommand(1, DropPolicy::Remove);
+    drop.player = 1;
+    say(3, {seed, delay, drop, MakeSessionCommand(SessionCommand::Pause, 1, 9)});
+    for (size_t i = 0; i < 6; ++i) chunks[4 * 6 + i] = std::vector<uint8_t>(i == 0 ? 40 : 0, 0x5A);   // turn 4: junk
+    LockstepSession raw(*match.at(1).cut, match.time, sink, config, [](uint64_t, const std::vector<std::vector<uint8_t>>&) { return Input::TickInput{}; });
+    CHECK_MSG(raw.Valid(), raw.Problem());
+    entt::registry registry;
+    uint64_t tick = 0;
+    for (int i = 0; i < 200; ++i) {
+        while (raw.NextLocalTick() < match.at(0).host->Tick() + 30) {
+            const auto found = chunks.find(raw.NextLocalTick());
+            if (!raw.PushLocal(found == chunks.end() ? std::vector<uint8_t>{} : found->second)) break;
+        }
+        raw.Pump(tick);
+        match.frame();
+        raw.Pump(tick);
+        while (tick < raw.ComposedThrough()) sink.BeginTick(registry, tick++);
+    }
+    CHECK_MSG(match.at(0).host->Tick() >= 120, "it ran on: " + std::to_string(match.at(0).host->Tick()));
+    const TurnCounters& counters = match.at(0).turns->Counters();
+    CHECK_EQ(counters.commandsForbidden, 3u);
+    CHECK_EQ(counters.packetsMalformed, 1u);
+    CHECK_EQ(match.at(0).turns->DelayTurns(), 2u);
+    CHECK_MSG(match.at(0).seen->held.at(3 * 6 + 6), "what a player may say was carried out, so the rest was not dropped whole");
+    CHECK(RandomService::Get(match.at(0).host->Registry()).RootSeed() != 12345ull);
+    CHECK(!IsPlayerDropped(match.at(0).host->Registry(), 1));
+}
+
+void testACommandTooBigForATurnIsRefusedAndAFullTurnSpills() {
+    MatchSetup setup = setupOf(2, "perfect");
+    setup.config.ticksPerTurn = 1;
+    Match match("spill", setup);
+    CHECK_MSG(!match.submit(0, padded(0, 300)), "300 units do not fit a turn of one tick");
+    CHECK_EQ(match.at(0).turns->Counters().commandsRefused, 1u);
+    CHECK_MSG(!match.submit(0, MakeDropCommand(1, DropPolicy::Remove)), "a player does not send a drop");
+    CHECK_MSG(!match.submit(0, MakeSeedCommand(3)), "nor a seed");
+    CHECK_MSG(!match.submit(1, MakeSessionCommand(SessionCommand::Delay, 1, 1)), "nor a joiner a delay");
+    for (uint32_t i = 0; i < 6; ++i) CHECK(match.submit(0, padded(0, 100)));
+    CHECK(match.runTo(60));
+    std::vector<uint64_t> ticks;
+    for (const auto& [tick, c] : match.at(1).seen->executed)
+        if (c.player == 0 && c.units.size() == 100) ticks.push_back(tick);
+    CHECK_EQ(ticks.size(), 6u);
+    for (size_t i = 1; i < ticks.size(); ++i) CHECK_MSG(ticks[i] == ticks[i - 1] + 1, "one a turn, in order");
+    CHECK(match.executed(0, 60) == match.executed(1, 60));
+
+    // A turn of six ticks holds more, and what does not fit one is cut across its ticks and then spills into the next turns.
+    Match six("spill6", setupOf(2, "wifi"));
+    for (uint32_t i = 0; i < 30; ++i) CHECK(six.submit(1, padded(0, 100)));
+    CHECK(six.runTo(120));
+    size_t arrived = 0;
+    std::set<uint64_t> turns;
+    for (const auto& [tick, c] : six.at(0).seen->executed) {
+        if (c.player != 1) continue;
+        ++arrived;
+        turns.insert(tick / 6);
+        CHECK_EQ(c.units.size(), 100u);
+    }
+    CHECK_EQ(arrived, 30u);
+    CHECK_MSG(turns.size() >= 2 && turns.size() <= 4, "over a few turns: " + std::to_string(turns.size()));
+    CHECK(six.executed(0, 120) == six.executed(1, 120));
+}
+
+void testASessionWithSettingsThatCannotWorkSaysSo() {
+    VirtualTime time;
+    LoopbackNetwork network(time);
+    LoopbackTransport& a = network.Open();
+    LoopbackTransport& b = network.Open();
+    const auto build = [&](const std::function<void(TurnConfig&)>& change) {
+        TurnConfig config;
+        config.link.peers = {a.LocalAddress(), b.LocalAddress()};
+        change(config);
+        return std::make_unique<TurnSession>(a, time, config);
+    };
+    CHECK(build([](TurnConfig&) {})->Valid());
+    CHECK(!build([](TurnConfig& c) { c.ticksPerTurn = 0; })->Valid());
+    CHECK(!build([](TurnConfig& c) { c.ticksPerTurn = 33; })->Valid());
+    CHECK(!build([](TurnConfig& c) { c.delayTurns = 0; })->Valid());
+    CHECK_MSG(!build([](TurnConfig& c) { c.ticksPerTurn = 6; c.delayTurns = 20; })->Valid(), "6 * 22 ticks would not fit the exchange's ring");
+    CHECK(build([](TurnConfig& c) { c.ticksPerTurn = 6; c.delayTurns = 19; })->Valid());
+    CHECK(!build([](TurnConfig& c) { c.link.playerCount = 1; })->Valid());
+}
+
 void runTests() {
     aSilentPlayerIsDroppedForEveryoneAtOneTick(1);
     aSilentPlayerIsDroppedForEveryoneAtOneTick(0);
@@ -441,6 +941,14 @@ void runTests() {
     testPauseIsAWorldHoldAndSpeedIsTheDial();
     testTheSeedComesFromTheHostWhole();
     testADroppedPlayerIsInTheHashedStateWithItsPolicy();
+    testATurnPacketIsCutIntoTheTicksOfItsTurn();
+    everyPeerCarriesOutTheSameTurnsAtTheSameTicks(2, "wifi");
+    everyPeerCarriesOutTheSameTurnsAtTheSameTicks(3, "congested");
+    everyPeerCarriesOutTheSameTurnsAtTheSameTicks(4, "hostile");
+    testAWithheldPacketStallsTheOthersAtATurnAndNamesWhoHoldsIt();
+    testWhatAPeerCannotSayIsNothingToEveryPeer();
+    testACommandTooBigForATurnIsRefusedAndAFullTurnSpills();
+    testASessionWithSettingsThatCannotWorkSaysSo();
 }
 
 TEST_MAIN("test_turnsession", 1)

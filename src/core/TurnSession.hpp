@@ -1,17 +1,39 @@
 #pragma once
 
 #include "core/Commands.hpp"
+#include "core/TickInputProvider.hpp"
+#include "core/net/LockstepSession.hpp"
 
 #include <entt/entity/fwd.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <string>
 #include <vector>
 
 // THE LOCKSTEP SESSION LAYER (card HS16): a game of commands in turns over S26's exchange of bytes (core/net/LockstepSession.hpp).
 //
-// What is here so far is the SESSION'S OWN COMMANDS: what the players agree on that is not an order to a unit. They travel in the turns, are logged with the orders and are carried out by
-// ApplySessionCommands, which the live peers and a replay of the command log both call, so that both arrive at the same state.
+// A TURN is `ticksPerTurn` run ticks. Each player says in turn T what it wants done in turn T + `delayTurns`: a list of commands (core/Commands.hpp), which may be empty. No player's tick of turn
+// T runs before every player's turn T has arrived, and when it has, every player carries out the same commands at the same tick, in (player, sequence) order. So the only thing that crosses the
+// network is what the players said; the world is made by each peer alone, identically.
+//
+// HOW A GAME USES IT.
+//   - Build a TurnSession over its Transport (after the handshake, with its slot and the others' addresses), and give the host its input: host.Session().SetInputProvider(session.Provider()). The
+//     session must outlive the host.
+//   - Every frame: session.Pump(host.Tick()), the host's frame, session.Pump(host.Tick()) again.
+//   - What the local player wants: session.Submit(command), from OnUpdate or the frame loop, never from the tick.
+//   - In the game layer's OnFixedUpdate, FIRST: auto due = session.Due(registry, Commands::CurrentTick(registry)); then record it (CommandSession::Step) if the match is logged, then
+//     ApplySessionCommands(registry, due), then OrderSystem::Update(registry, due, ...) and the game's own systems, which skip themselves while TimeControl's worldHeld is set (a paused match).
+// A replay of the command log is the same layer with no TurnSession: it takes its commands from the CommandSession.
+//
+// THE DEMANDS ON A GAME are lockstep's own: everything in the tick is a function of the world and of the due commands, nothing reads the clock or a device, and no collider sits under a moving
+// parent (core/net/LockstepSession.hpp, H1).
+//
+// THE SESSION'S OWN COMMANDS are what the players agree on that is not an order to a unit. They travel in the turns, are logged with the orders and are carried out by ApplySessionCommands, which
+// the live peers and a replay of the command log both call, so that both arrive at the same state.
 namespace Supersonic {
 
 // ---- the session's commands --------------------------------------------------------------------------------------------------
@@ -55,5 +77,126 @@ std::size_t ApplySessionCommands(entt::registry& registry, std::vector<Command>&
 
 bool IsPlayerDropped(const entt::registry& registry, PlayerId player);
 bool IsPlayerAi(const entt::registry& registry, PlayerId player);
+
+// ---- what one player says for one turn ----------------------------------------------------------------------------------------
+
+// The state a peer had at the first tick of a turn, before its commands (StateHash::Compute).
+struct TurnHash {
+    uint64_t turn{0};
+    uint64_t hash{0};
+    bool operator==(const TurnHash&) const = default;
+};
+
+struct TurnPacket {
+    std::vector<TurnHash> hashes;    // at most kMaxTurnHashes
+    std::vector<Command> commands;
+};
+
+inline constexpr std::size_t kMaxTurnHashes = 2;
+// The bytes of a turn's commands (Commands::Encode): what `ticksPerTurn` ticks of at most Net::kMaxPayloadBytes carry, less room for the flags and the hashes.
+std::size_t TurnCommandBytes(uint32_t ticksPerTurn);
+
+// The packet cut into one piece per tick of the turn, each at most Net::kMaxPayloadBytes, the earlier full before the later is used. A packet that says nothing is `ticksPerTurn` empty pieces.
+// False (and `chunks` empty) for more than kMaxTurnHashes, commands that do not fit TurnCommandBytes, or no ticks.
+bool EncodeTurnPacket(const TurnPacket& packet, uint32_t ticksPerTurn, std::vector<std::vector<uint8_t>>& chunks);
+// False (and `out` empty) for pieces that are not exactly what EncodeTurnPacket makes, and for a command that names a player other than `from`.
+bool DecodeTurnPacket(PlayerId from, const std::vector<std::vector<uint8_t>>& chunks, TurnPacket& out);
+
+// ---- the session -------------------------------------------------------------------------------------------------------------
+
+struct TurnConfig {
+    Net::LockstepConfig link;                 // the exchange's: slot, players, start tick, addresses. Its input delay and silence are the session's own and are set by it
+    uint32_t ticksPerTurn{6};                 // 1 to 32; at 60 Hz, 6 is ten turns a second
+    uint32_t delayTurns{2};                   // 1 and up, with ticksPerTurn * (delayTurns + 2) at most 128
+};
+
+// What the run waits for, when it waits.
+struct TurnWaiting {
+    bool waiting{false};
+    uint64_t turn{0};
+    uint32_t missingSlots{0};     // bit s: player s has not said all of `turn`
+};
+
+struct TurnCounters {
+    uint64_t turnsCommitted{0};
+    uint64_t turnsAssembled{0};
+    uint64_t commandsSubmitted{0};
+    uint64_t commandsRefused{0};      // by Submit: not the player's to give, or too big for a turn
+    uint64_t commandsForbidden{0};    // received, and not the sender's to give (a delay or a seed from a joiner, a drop from anybody)
+    uint64_t packetsMalformed{0};     // turn packets received that do not decode: read as nothing, on every peer alike
+};
+
+class TurnSession {
+public:
+    static constexpr uint32_t kMaxTicksPerTurn = 32;
+    static constexpr std::size_t kMaxPending = 4096;
+
+    // `transport` and `time` are borrowed and must outlive the session. A configuration out of range leaves it inert and Problem() says why.
+    TurnSession(Net::Transport& transport, const Net::NetTimeSource& time, TurnConfig config);
+    ~TurnSession();
+    TurnSession(const TurnSession&) = delete;
+    TurnSession& operator=(const TurnSession&) = delete;
+
+    bool Valid() const { return m_problem.empty(); }
+    const std::string& Problem() const { return m_problem; }
+
+    // What feeds the host's ticks (RecordingSession::SetInputProvider). It refuses the first tick of a turn that not every player has said; the session must outlive it.
+    std::unique_ptr<TickInputProvider> Provider();
+
+    // Receive, say the turns that are due to be said, send. `runTick` is the host's next tick. Call at the top of a frame and again after its ticks.
+    void Pump(uint64_t runTick);
+
+    // The commands the turn that starts at `tick` carries out, in (player, sequence) order; empty for every other tick, and for a turn already taken. Call it first in the game layer's
+    // OnFixedUpdate, before anything of the tick has changed the world.
+    std::vector<Command> Due(const entt::registry& registry, uint64_t tick);
+
+    // The local player's command: its player and its sequence are set here. False, and counted, for a command the player may not give or that does not fit a turn.
+    bool Submit(Command command);
+    uint32_t LastSequence() const { return m_sequence; }
+    bool Pause() { return Submit(MakeSessionCommand(SessionCommand::Pause, 0, 0)); }
+    bool Resume() { return Submit(MakeSessionCommand(SessionCommand::Resume, 0, 0)); }
+    bool SetSpeed(float scale) { return Submit(MakeSpeedCommand(0, 0, scale)); }
+    // The host's only: the turns between saying and doing, for everyone, from the turn that carries it out.
+    bool SetDelay(uint32_t turns) { return Submit(MakeDelayCommand(0, turns)); }
+    uint32_t DelayTurns() const { return m_delay; }
+
+    uint64_t TurnOf(uint64_t tick) const;
+    const TurnWaiting& Waiting() const { return m_waiting; }
+    // One line for a player: what the game is waiting for; empty when it is not.
+    std::string StatusLine() const;
+
+    const Net::LockstepSession& Link() const { return *m_link; }
+    const TurnCounters& Counters() const { return m_counters; }
+
+private:
+    class Gate;
+    struct Turn {
+        std::vector<Command> commands;
+    };
+
+    bool beginTick(entt::registry& registry, uint64_t runTick);
+    void compose(uint64_t tick, const std::vector<std::vector<uint8_t>>& payloads);
+    void assemble(uint64_t turn);
+    void commit(uint64_t turn);
+    void flush();
+    uint32_t missingFor(uint64_t turn) const;
+    uint32_t maxDelay() const;
+
+    TurnConfig m_config;
+    std::string m_problem;
+    const Net::NetTimeSource* m_time{nullptr};
+    QueuedInputProvider m_queue;
+    std::unique_ptr<Net::LockstepSession> m_link;
+
+    uint32_t m_delay{0};
+    uint32_t m_sequence{0};
+    uint64_t m_nextCommit{0};                          // the next turn to be said
+    std::deque<std::vector<uint8_t>> m_outbox;         // said turns, a chunk a tick, not yet taken by the exchange
+    std::deque<Command> m_pending;                     // the local player's commands waiting for a turn
+    std::map<uint64_t, std::vector<std::vector<std::vector<uint8_t>>>> m_chunks;   // [turn][tick in turn][slot], as the ticks are composed
+    std::map<uint64_t, Turn> m_turns;                  // assembled, not yet taken by Due
+    TurnWaiting m_waiting;
+    TurnCounters m_counters;
+};
 
 } // namespace Supersonic
