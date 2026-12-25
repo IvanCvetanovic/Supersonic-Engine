@@ -3487,7 +3487,7 @@ Rows of S34 and of S20's runtime snapshot mode, built in the cloud on 24 Decembe
 
 Built in the cloud after the Wave 5 rows; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU. The W6.L codes are section 6 of [2026-11-27-plan/items-wave-6.md](2026-11-27-plan/items-wave-6.md).
 
-**Shader batch W6-1** (HK12 emissive map, HK11 blended soils, HK7 height mist, HK8 four spot and four point shadow lamps) is nine held patches with their own handoff, [../handoffs/shaders/2026-12-25-wave-6-1.md](../handoffs/shaders/2026-12-25-wave-6-1.md). **On hold: do not run that handoff yet.** Since S21 was merged its step 1 does not apply (`git am` stops at patch 0002, with or without HK8, and patch 0007 would conflict after it); the cloud has to make the patches and the handoff again on this tree. When they are here: run it after Phase 3 (it needs the first sitting's lock), and on the second laptop it follows Phase 4. The rows below that name batch W6-1 are run after it lands, and its patches add the rest of them.
+**Shader batch W6-1** (HK12 emissive map, HK11 blended soils, HK7 height mist, HK8 four spot and four point shadow lamps) is nine held patches with their own handoff, [../handoffs/shaders/2026-12-25-wave-6-1.md](../handoffs/shaders/2026-12-25-wave-6-1.md). Run it after Phase 3 (it needs the first sitting's lock); on the second laptop it follows Phase 4. The rows below that name batch W6-1 are run after it lands, and its patches add the rest of them.
 
 #### HK5, shadow settings (lane w1, branch `cloud/w6-frame`)
 

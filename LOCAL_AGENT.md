@@ -24,10 +24,7 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
   probes loaded in a job with a disk cache. No shader source changed. Its rows are W6.S21.01 to .06 in the testing queue.
 - Shader batch W6-1 (HK7, HK8, HK11, HK12): the GLSL, C++ and tests are written and are **not applied to the branch**.
   They are nine patches with their own handoff, `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, because they need blobs that
-  only the pinned compiler may make. **Do not run that handoff yet: its step 1 no longer applies to this branch.** `git am`
-  stops at patch 0002 (a row of `README.md` and a line of the testing queue, both changed when S21 was merged), with or
-  without HK8, and patch 0007 then conflicts on a check floor in `tests/test_launchoptions.cpp`. The patches and the
-  handoff have to be made again on this tree, by the cloud.
+  only the pinned compiler may make.
 
 Some handoffs, cards and queue headings say a thing was built on a `cloud/...` branch. Those branches were never
 pushed: all of their commits are on this one.
@@ -36,7 +33,6 @@ pushed: all of their commits are on this one.
 
 - What Wave 6 left out (above), and the next shader batch, W6-2 (HK9's sample shaders, the colour grade of HK6, HK14's soft
   particles, HK10's second stage): the cloud writes the GLSL of a batch, and you compile it when its handoff arrives.
-- The new patch set and handoff for batch W6-1 (above).
 - The rest of the post stack (S21 group B: the new tone-map operators and finishing, FXAA and their held patches) and of
   the backlog (`docs/planning/2026-11-27-plan/hidden-rows.md`): the owner asked for every open row. A row that reads "in
   review" in `docs/planning/2026-11-27-plan-tracker.md` is on the branch; of S21, group A only.
@@ -57,9 +53,8 @@ pushed: all of their commits are on this one.
 2. **Implement what only these machines can**, as the queue reaches it:
    - Shader blobs: the pinned compiler session (Phase 3, then Phase 4). Never compile a committed `.spv` with another
      `glslc`.
-   - Batch W6-1 comes after that, but **not from the patches that are here now** (above): wait for the new patch set and
-     handoff. It will need the lock that Phase 3 writes. Rows that name batch W6-1 wait with it; the rest of the queue
-     does not.
+   - Then batch W6-1, by `docs/handoffs/shaders/2026-12-25-wave-6-1.md`. It needs the lock that Phase 3 writes; its step 1
+     makes the branch from the patches.
    - Whatever MSVC rejects (Phase 5). Nothing here has ever been compiled with it. The Windows half of
      `src/core/net/UdpTransport.cpp`, the XAudio2 and XInput paths and round B's Windows branches (logging, hot
      reload, audio counters) were written blind.
