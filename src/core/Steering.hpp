@@ -28,9 +28,9 @@ glm::vec2 Limit(const glm::vec2& v, float maxLength);
 // Straight at the target at full speed. (0, 0) on the target.
 glm::vec2 Seek(const glm::vec2& position, const glm::vec2& target, float maxSpeed);
 
-// As Seek, slowing to stop on the target: the speed is at most what can be braked from in the distance left
-// (sqrt(2 * maxAcceleration * distance)) and at most what reaches it in one step of `dt` (no overshoot). An acceleration or a dt
-// of 0 or less does not limit.
+// As Seek, slowing to stop on the target: the speed is at most what a thing stepped in ticks of `dt`, braking by maxAcceleration * dt a
+// tick, can stop from in the distance left (sqrt((a dt / 2)^2 + 2 a distance) - a dt / 2, which is sqrt(2 a distance) at a dt of 0) and
+// at most what reaches it in one step of `dt` (no overshoot). An acceleration or a dt of 0 or less does not limit.
 glm::vec2 Arrive(const glm::vec2& position, const glm::vec2& target, float maxSpeed, float maxAcceleration, float dt);
 
 // Straight away from the threat at full speed. (0, 0) on the threat.

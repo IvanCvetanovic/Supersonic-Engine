@@ -39,8 +39,12 @@ glm::vec2 Arrive(const glm::vec2& position, const glm::vec2& target, float maxSp
     if (!finite(position) || !finite(target) || !usable(maxSpeed)) return glm::vec2(0.0f);
     const float distance = length(target - position);
     float speed = maxSpeed;
-    // What can be braked from in the distance left, and what a step of dt would not overshoot.
-    if (maxAcceleration > 0.0f) speed = std::min(speed, std::sqrt(2.0f * maxAcceleration * distance));
+    // What can be braked from in the distance left, and what a step of dt would not overshoot. A thing stepped in ticks moves v dt at v and then
+    // brakes by a dt a tick, v^2 / 2a - v dt / 2 more, so the fastest that stops in the distance is sqrt((a dt / 2)^2 + 2 a d) - a dt / 2.
+    if (maxAcceleration > 0.0f) {
+        const float half = dt > 0.0f ? 0.5f * maxAcceleration * dt : 0.0f;
+        speed = std::min(speed, std::sqrt(half * half + 2.0f * maxAcceleration * distance) - half);
+    }
     if (dt > 0.0f) speed = std::min(speed, distance / dt);
     return Seek(position, target, speed);
 }

@@ -5,11 +5,15 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/Application.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/HeightfieldCache.hpp"
+#include "core/NavClearance.hpp"
+#include "core/NavGrid.hpp"
 #include "core/Input.hpp"
 #include "core/NavAgentSystem.hpp"
 #include "core/RandomService.hpp"
@@ -19,10 +23,12 @@
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
 #include "core/Steering.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -136,7 +142,22 @@ static void testLimitSeekAndFlee() {
 static void testArriveBrakesAndDoesNotOvershoot() {
     // Far away: full speed. The control beside it: near, it is not.
     CHECK_VEC(Steering::Arrive({0, 0}, {10, 0}, 4.0f, 16.0f, 0.05f), glm::vec2(4, 0));
-    CHECK_VEC(Steering::Arrive({0, 0}, {0.25f, 0}, 4.0f, 16.0f, 0.05f), glm::vec2(std::sqrt(8.0f), 0));
+    // What a unit stepped in ticks can stop from: v dt + (v^2 / 2a - v dt / 2) = d, so v = sqrt((a dt / 2)^2 + 2 a d) - a dt / 2.
+    CHECK_VEC(Steering::Arrive({0, 0}, {0.25f, 0}, 4.0f, 16.0f, 0.05f), glm::vec2(std::sqrt(8.16f) - 0.4f, 0));
+    // Braking by a dt a tick from that speed ends on the target, not past it.
+    {
+        float at = 0.0f;
+        float speed = 4.0f;
+        float furthest = 0.0f;
+        for (int tick = 0; tick < 60; ++tick) {
+            const float wanted = Steering::Arrive({at, 0}, {3.0f, 0}, 4.0f, 16.0f, 0.05f).x;
+            speed += std::max(-0.8f, std::min(0.8f, wanted - speed));
+            at += speed * 0.05f;
+            furthest = std::max(furthest, at);
+        }
+        CHECK_MSG(furthest < 3.02f, "overshot to " + std::to_string(furthest));
+        CHECK_NEAR(at, 3.0f);
+    }
     // The last step: no further than the target.
     CHECK_VEC(Steering::Arrive({0, 0}, {0.01f, 0}, 4.0f, 16.0f, 0.05f), glm::vec2(0.2f, 0));
     CHECK_VEC(Steering::Arrive({0, 0}, {0, -0.01f}, 4.0f, 16.0f, 0.05f), glm::vec2(0, -0.2f));
@@ -377,6 +398,337 @@ static void testACheckpointBringsTheRunningStateBack() {
     fs::remove_all(root, ec);
 }
 
+// ---- movement -------------------------------------------------------------------------------------------------------------------
+
+constexpr float kTick = 0.05f;   // the design rate, 20 Hz
+constexpr float kHalfPi = 1.5707963267948966f;
+
+const NavAgentWorld kOpen{};   // no grid: nothing to walk into
+
+glm::vec3 positionOf(const entt::registry& registry, entt::entity e) { return registry.get<TransformComponent>(e).position; }
+const NavAgentComponent::State& stateOf(const entt::registry& registry, entt::entity e) { return registry.get<NavAgentComponent>(e).state; }
+
+static void testAUnitSpeedsUpAtItsLimit() {
+    for (const float accel : {16.0f, 0.0f}) {
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {0, 0, 0});
+        registry.get<NavAgentComponent>(unit).maxAcceleration = accel;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {0, 0, 100}));
+        float expectedZ = 0.0f;
+        for (int tick = 1; tick <= 8; ++tick) {
+            NavAgentSystem::Update(registry, kOpen, kTick);
+            const float speed = accel > 0.0f ? std::min(4.0f, 0.8f * static_cast<float>(tick)) : 4.0f;
+            expectedZ += speed * kTick;
+            CHECK_VEC(stateOf(registry, unit).velocity, glm::vec2(0.0f, speed));
+            CHECK_NEAR(positionOf(registry, unit).z, expectedZ);
+            CHECK_NEAR(positionOf(registry, unit).x, 0.0f);
+            CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Moving);
+        }
+        CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.y, 0.0f);
+    }
+}
+
+static void testAUnitTurnsAtItsRateAndSlowsWhileItDoes() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {0, 0, 0});
+    auto& agent = registry.get<NavAgentComponent>(unit);
+    agent.maxTurnRate = 3.14159265f;   // 180 degrees a second: 9 a tick
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {100, 0, 0}));
+    NavAgentSystem::Update(registry, kOpen, kTick);
+    const float nine = 9.0f * 3.14159265f / 180.0f;
+    CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.y, nine);
+    CHECK_VEC(stateOf(registry, unit).heading, glm::vec2(std::sin(nine), std::cos(nine)));
+    // The speed asked for is the one the heading covers (cos of the 81 degrees left), under the acceleration's 0.8.
+    CHECK_NEAR(glm::length(stateOf(registry, unit).velocity), 4.0f * std::cos(81.0f * 3.14159265f / 180.0f));
+    for (int tick = 2; tick <= 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.y, kHalfPi);
+    CHECK_VEC(stateOf(registry, unit).heading, glm::vec2(1, 0));
+    // Turned about: 180 degrees takes twenty ticks, always the same way round, and it stays put while it faces away.
+    {
+        auto& state = registry.get<NavAgentComponent>(unit).state;
+        state.heading = {1.0f, 0.0f};
+        state.velocity = glm::vec2(0.0f);
+        registry.get<TransformComponent>(unit).position = glm::vec3(0.0f);
+    }
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {-100, 0, 0}));
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK_VEC(stateOf(registry, unit).heading, glm::vec2(0, 1));
+    CHECK_MSG(glm::length(positionOf(registry, unit)) < 1e-5f, "it drove off while facing away");
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK_VEC(stateOf(registry, unit).heading, glm::vec2(-1, 0));
+    CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.y, -kHalfPi);
+
+    // The control: no turn limit, and the first tick faces the goal.
+    entt::registry other;
+    const entt::entity quick = makeUnit(other, "Unit", {0, 0, 0});
+    other.get<NavAgentComponent>(quick).maxTurnRate = 0.0f;
+    CHECK(NavAgentSystem::MoveTo(other, quick, {100, 0, 0}));
+    NavAgentSystem::Update(other, kOpen, kTick);
+    CHECK_NEAR(other.get<TransformComponent>(quick).rotation.y, kHalfPi);
+    CHECK_VEC(stateOf(other, quick).velocity, glm::vec2(0.8f, 0));
+
+    // A turret keeps its own rotation.
+    entt::registry turret;
+    const entt::entity gun = makeUnit(turret, "Unit", {0, 0, 0});
+    turret.get<NavAgentComponent>(gun).faceHeading = false;
+    turret.get<TransformComponent>(gun).rotation = {0.25f, 3.0f, 0.5f};
+    CHECK(NavAgentSystem::MoveTo(turret, gun, {100, 0, 0}));
+    for (int tick = 0; tick < 20; ++tick) NavAgentSystem::Update(turret, kOpen, kTick);
+    CHECK(turret.get<TransformComponent>(gun).rotation == glm::vec3(0.25f, 3.0f, 0.5f));
+    CHECK(positionOf(turret, gun).x > 1.0f);
+}
+
+static void testAnIdleUnitIsLeftAlone() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.25f, 2.5f, -3.0f});
+    registry.get<TransformComponent>(unit).rotation = {0.0f, 4.0f, 0.0f};
+    const uint64_t before = StateHash::Compute(registry);
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(positionOf(registry, unit) == glm::vec3(1.25f, 2.5f, -3.0f));
+    CHECK(registry.get<TransformComponent>(unit).rotation == glm::vec3(0.0f, 4.0f, 0.0f));
+    CHECK(sameState(stateOf(registry, unit), NavAgentComponent::State{}));
+    CHECK(StateHash::Compute(registry) == before);
+}
+
+static void testStopBrakesAUnit() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {0, 0, 0});
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {0, 0, 100}));
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK_VEC(stateOf(registry, unit).velocity, glm::vec2(0, 4));
+    CHECK(NavAgentSystem::Stop(registry, unit));
+    CHECK(stateOf(registry, unit).goal == NavAgentComponent::Goal::None && stateOf(registry, unit).status == NavAgentComponent::Status::Idle);
+    for (int tick = 1; tick <= 5; ++tick) {
+        NavAgentSystem::Update(registry, kOpen, kTick);
+        CHECK_VEC(stateOf(registry, unit).velocity, glm::vec2(0, 4.0f - 0.8f * static_cast<float>(tick)));
+    }
+    const glm::vec3 rested = positionOf(registry, unit);
+    for (int tick = 0; tick < 5; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(positionOf(registry, unit) == rested);
+
+    // Orders are refused without a unit or for a point that is not a number.
+    const entt::entity plain = registry.create();
+    registry.emplace<TransformComponent>(plain);
+    CHECK(!NavAgentSystem::MoveTo(registry, plain, {1, 0, 1}));
+    CHECK(!NavAgentSystem::Stop(registry, plain));
+    CHECK(!NavAgentSystem::MoveTo(registry, unit, {kNan, 0, 1}));
+    CHECK(!NavAgentSystem::MoveTo(registry, entt::null, {1, 0, 1}));
+    CHECK(stateOf(registry, unit).goal == NavAgentComponent::Goal::None);
+}
+
+static void testUnitsThatAreNotMoved() {
+    entt::registry registry;
+    const entt::entity parent = registry.create();
+    registry.emplace<TransformComponent>(parent);
+    const entt::entity child = makeUnit(registry, "Child", {0, 0, 0});
+    registry.emplace<HierarchyComponent>(child).parent = parent;
+    const entt::entity body = makeUnit(registry, "Body", {2, 0, 0});
+    registry.emplace<RigidBodyComponent>(body);
+    const entt::entity kinematic = makeUnit(registry, "Kinematic", {4, 0, 0});
+    registry.emplace<RigidBodyComponent>(kinematic).isKinematic = true;
+    const entt::entity off = makeUnit(registry, "Off", {6, 0, 0});
+    Activation::SetActive(registry, off, false);
+    for (const entt::entity e : {child, body, kinematic, off}) CHECK(NavAgentSystem::MoveTo(registry, e, positionOf(registry, e) + glm::vec3(0, 0, 10)));
+    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(positionOf(registry, child).z == 0.0f);
+    CHECK(positionOf(registry, body).z == 0.0f);
+    CHECK(positionOf(registry, off).z == 0.0f);
+    CHECK_MSG(positionOf(registry, kinematic).z > 1.0f, "the control: a kinematic body is moved");
+
+    // A step that is not one is nothing.
+    for (const float dt : {0.0f, -0.05f, kNan}) NavAgentSystem::Update(registry, kOpen, dt);
+    CHECK(positionOf(registry, child).z == 0.0f);
+}
+
+// ---- walls -------------------------------------------------------------------------------------------------------------------------
+
+// A square grid of unit cells with its corner at the origin, row y at z in [y, y + 1).
+struct Field {
+    NavGrid grid;
+    NavClearance classes;
+    NavAgentWorld world;
+    Field(uint32_t width, uint32_t height) {
+        CHECK(grid.Resize(width, height));
+        world.grid = &grid;
+        world.classes = &classes;
+    }
+    void wall(uint32_t x, uint32_t y) { grid.SetCost(x, y, NavGrid::kBlocked); }
+    bool blockedAt(const glm::vec3& at, const NavCostMap& map) const {
+        uint32_t x = 0, y = 0;
+        if (!world.bounds.CellAt(at, map.Width(), map.Height(), x, y)) return true;
+        return map.Blocked(x, y);
+    }
+    // Ticks a unit and checks, every tick, that its middle stands on an open cell of its class's map. Returns how many ticks did not.
+    int run(entt::registry& registry, entt::entity unit, int ticks) {
+        const uint32_t radius = registry.get<NavAgentComponent>(unit).sizeClass;
+        int inWall = 0;
+        for (int tick = 0; tick < ticks; ++tick) {
+            NavAgentSystem::Update(registry, world, kTick);
+            if (blockedAt(positionOf(registry, unit), classes.Map(grid.CostMap(), radius))) ++inWall;
+        }
+        return inWall;
+    }
+};
+
+static void testAUnitDoesNotGoThroughAWallAndSlidesAlongIt() {
+    // Column 5 is a wall from z = 0 to 9, with row 9 open.
+    for (const bool walls : {true, false}) {
+        Field field(12, 10);
+        for (uint32_t y = 0; y < 9; ++y) field.wall(5, y);
+        if (!walls) field.world.grid = nullptr;
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {8.5f, 0, 2.5f}));
+        const int inWall = field.run(registry, unit, 80);
+        const glm::vec3 at = positionOf(registry, unit);
+        if (walls) {
+            CHECK_EQ(inWall, 0);
+            CHECK_MSG(at.x > 4.5f && at.x < 5.0f, "pressed against the wall, at " + std::to_string(at.x));
+            CHECK_MSG(std::fabs(at.z - 2.5f) < 0.01f, "it stayed on its line, at " + std::to_string(at.z));
+        } else {
+            CHECK_MSG(inWall > 0, "the control: with no grid it walks through");
+            CHECK_MSG(std::fabs(at.x - 8.5f) <= 0.25f, "it arrived, at " + std::to_string(at.x));
+        }
+    }
+
+    // A diagonal goal: the unit slides down the wall, finds the gap at row 9 and arrives.
+    Field field(12, 10);
+    for (uint32_t y = 0; y < 9; ++y) field.wall(5, y);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 6.5f});
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {9.5f, 0, 9.9f}));
+    CHECK_EQ(field.run(registry, unit, 200), 0);
+    CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+    CHECK(glm::distance(positionOf(registry, unit), glm::vec3(9.5f, 0, 9.9f)) < 0.35f);
+}
+
+static void testAUnitDoesNotSqueezeBetweenTwoWallsAtACorner() {
+    for (const bool corners : {true, false}) {
+        Field field(3, 3);
+        if (corners) {
+            field.wall(1, 0);
+            field.wall(0, 1);
+        }
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {0.5f, 0, 0.5f});
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {1.5f, 0, 1.5f}));
+        CHECK_EQ(field.run(registry, unit, 60), 0);
+        const glm::vec3 at = positionOf(registry, unit);
+        if (corners) {
+            CHECK_MSG(at.x < 1.0f && at.z < 1.0f, "stayed in its cell");
+        } else {
+            CHECK_MSG(at.x > 1.0f && at.z > 1.0f, "the control: with the corner open it goes");
+        }
+    }
+}
+
+static void testAFastUnitDoesNotGoThroughAWall() {
+    for (const float speed : {100.0f, 1.0e9f}) {
+        Field field(40, 3);
+        for (uint32_t y = 0; y < 3; ++y) field.wall(10, y);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {1.5f, 0, 1.5f});
+        auto& agent = registry.get<NavAgentComponent>(unit);
+        agent.maxSpeed = speed;
+        agent.maxAcceleration = 0.0f;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {30.5f, 0, 1.5f}));
+        CHECK_EQ(field.run(registry, unit, 40), 0);
+        CHECK_MSG(positionOf(registry, unit).x < 10.0f, "stopped before the wall");
+    }
+}
+
+static void testAUnitInAWallMayLeaveItAndNoUnitLeavesTheGrid() {
+    Field field(6, 6);
+    field.wall(2, 2);
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {2.5f, 0, 2.5f});
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {4.5f, 0, 2.5f}));
+    field.run(registry, unit, 60);
+    CHECK_MSG(std::fabs(positionOf(registry, unit).x - 4.5f) <= 0.25f, "it got out and arrived");
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {20.0f, 0, -20.0f}));
+    CHECK_EQ(field.run(registry, unit, 200), 0);
+    const glm::vec3 at = positionOf(registry, unit);
+    CHECK_MSG(at.x < 6.0f && at.z >= 0.0f, "held by the edge of the grid");
+    CHECK_MSG(at.x > 5.9f && at.z < 0.1f, "and pushed into its corner");
+}
+
+static void testALargerSizeClassKeepsOffTheWalls() {
+    // A wall across the middle with a gap one cell wide: a point goes through, a unit of class 1 does not.
+    for (const uint32_t radius : {0u, 1u}) {
+        Field field(9, 11);
+        for (uint32_t x = 0; x < 9; ++x) {
+            if (x != 4) field.wall(x, 5);
+        }
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {4.5f, 0, 2.5f});
+        registry.get<NavAgentComponent>(unit).sizeClass = radius;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {4.5f, 0, 8.5f}));
+        CHECK_EQ(field.run(registry, unit, 120), 0);
+        if (radius == 0) {
+            CHECK_MSG(std::fabs(positionOf(registry, unit).z - 8.5f) <= 0.25f, "through the gap and arrived");
+        } else {
+            CHECK_MSG(positionOf(registry, unit).z < 5.0f, "the gap is too narrow for it");
+        }
+    }
+}
+
+// ---- ground and planes ---------------------------------------------------------------------------------------------------------
+
+static void testAUnitStandsOnTheTerrain() {
+    for (const bool follow : {true, false}) {
+        entt::registry registry;
+        const entt::entity ground = registry.create();
+        registry.emplace<TransformComponent>(ground).position = {16.0f, 1.0f, 16.0f};
+        auto& terrain = registry.emplace<HeightfieldColliderComponent>(ground);
+        terrain.width = 32;
+        terrain.depth = 32;
+        terrain.heightScale = 2.0f;
+        TransformSystem::UpdateWorldTransforms(registry);
+        const Heightfield* field = HeightfieldCache::For(registry).Get(terrain);
+        CHECK(field != nullptr);
+        if (field == nullptr) return;
+
+        const entt::entity unit = makeUnit(registry, "Unit", {10.25f, 7.0f, 12.5f});
+        registry.get<NavAgentComponent>(unit).followGround = follow;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {22.0f, 0.0f, 19.0f}));
+        std::vector<float> heights;
+        for (int tick = 0; tick < 60; ++tick) {
+            NavAgentSystem::Update(registry, kOpen, kTick);
+            const glm::vec3 at = positionOf(registry, unit);
+            float local = 0.0f;
+            CHECK(field->HeightAt(at.x - 16.0f, at.z - 16.0f, local));
+            if (follow) {
+                CHECK_NEAR(at.y, 1.0f + local);
+            } else {
+                CHECK_NEAR(at.y, 7.0f);
+            }
+            heights.push_back(local);
+        }
+        CHECK_MSG(*std::max_element(heights.begin(), heights.end()) - *std::min_element(heights.begin(), heights.end()) > 0.05f, "the ground it crossed is not flat");
+        float out = -1.0f;
+        CHECK(NavAgentSystem::GroundHeight(registry, 100.0f, 100.0f, out) == false && out == -1.0f);
+        CHECK(NavAgentSystem::GroundHeight(registry, 16.5f, 16.5f, out));
+        // A trigger is nobody's ground, and nor is one that is switched off.
+        registry.get<HeightfieldColliderComponent>(ground).isTrigger = true;
+        CHECK(!NavAgentSystem::GroundHeight(registry, 16.5f, 16.5f, out));
+    }
+}
+
+static void testAUnitOnTheXYPlane() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {1.0f, 1.0f, 5.0f});
+    registry.get<NavAgentComponent>(unit).maxTurnRate = 0.0f;
+    NavAgentWorld flat;
+    flat.bounds.plane = NavBounds::Plane::XY;
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {1.0f, 4.0f, 0.0f}));
+    for (int tick = 0; tick < 40; ++tick) NavAgentSystem::Update(registry, flat, kTick);
+    CHECK_NEAR(positionOf(registry, unit).x, 1.0f);
+    CHECK_MSG(std::fabs(positionOf(registry, unit).y - 4.0f) <= 0.25f, "arrived along y");
+    CHECK_NEAR(positionOf(registry, unit).z, 5.0f);
+    CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.z, kHalfPi);
+    CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.y, 0.0f);
+}
+
 void runTests() {
     testLimitSeekAndFlee();
     testArriveBrakesAndDoesNotOvershoot();
@@ -386,6 +738,18 @@ void runTests() {
     testTheSceneKeepsTheAuthoredFieldsAndNotTheRunningState();
     testEveryFieldOfTheRunningStateMovesTheHash();
     testACheckpointBringsTheRunningStateBack();
+    testAUnitSpeedsUpAtItsLimit();
+    testAUnitTurnsAtItsRateAndSlowsWhileItDoes();
+    testAnIdleUnitIsLeftAlone();
+    testStopBrakesAUnit();
+    testUnitsThatAreNotMoved();
+    testAUnitDoesNotGoThroughAWallAndSlidesAlongIt();
+    testAUnitDoesNotSqueezeBetweenTwoWallsAtACorner();
+    testAFastUnitDoesNotGoThroughAWall();
+    testAUnitInAWallMayLeaveItAndNoUnitLeavesTheGrid();
+    testALargerSizeClassKeepsOffTheWalls();
+    testAUnitStandsOnTheTerrain();
+    testAUnitOnTheXYPlane();
 }
 
 TEST_MAIN("test_navagent", 1)

@@ -3,10 +3,21 @@
 #include <cstdint>
 #include <vector>
 
+#include <entt/entt.hpp>
 #include <glm/glm.hpp>
+
+#include "core/NavClearance.hpp"
+#include "core/NavGrid.hpp"
 
 // AGENTS THAT MOVE (card HS5). A unit is an entity with a transform and a NavAgentComponent: no collider and no rigid body, so the solver never
 // sees it. NavAgentSystem moves it on the fixed tick, when a game calls Update from its layer's OnFixedUpdate (the `layers` step of the tick).
+//
+// A UNIT MOVES IN THE PLANE OF THE GRID it is given (NavBounds::Plane): x and z on an XZ ground, x and y on an XY one, yaw only (rotation.y with
+// +Z forward on XZ, rotation.z with +X forward on XY). Every tick it turns and speeds up within its limits, never takes its middle into a blocked
+// cell of its class's map (nor off the grid), slides along a wall it meets, and on an XZ grid stands on the terrain under it. Units are moved in
+// stable-id order, each reading the start of the tick. A unit that is inactive, has a parent or has a dynamic rigid body is not moved.
+//
+// DETERMINISTIC (+ - * / sqrt and core/DetMath), and every rule is in seconds, so 20 Hz and 60 Hz behave alike.
 //
 // Nothing here does anything, and nothing is created, for a registry with no NavAgentComponent.
 namespace Supersonic {
@@ -45,5 +56,32 @@ struct NavAgentComponent {
     };
     State state{};
 };
+
+// What the game's world is to the units it moves: where the grid is, its walls, the maps of the larger size classes and the flow fields. Values
+// and pointers the game owns. A null grid means no walls; null classes mean every unit is a point to the walls; null flows mean FlowTo is refused.
+struct NavAgentWorld {
+    NavBounds bounds{};
+    const NavGrid* grid{nullptr};
+    NavClearance* classes{nullptr};
+};
+
+namespace NavAgentSystem {
+
+// Orders. Each returns false, and changes nothing, for an entity with no NavAgentComponent or a point that is not finite. A new order keeps the
+// unit's velocity and heading: it turns from them.
+
+// Straight there, braking to a stop on it (a direct seek: walls are slid along, not gone round; give a path or a field to go round them).
+bool MoveTo(entt::registry& registry, entt::entity entity, const glm::vec3& point);
+// No goal any more: the unit brakes to a stop.
+bool Stop(entt::registry& registry, entt::entity entity);
+
+// One tick of every unit that has a transform. Call it from a layer's OnFixedUpdate with the tick's dt. Does nothing for a dt that is not a
+// positive finite number.
+void Update(entt::registry& registry, const NavAgentWorld& world, float dt);
+
+// The highest upright heightfield terrain (not a trigger, active) under (x, z), placed as the nav stamp places it. False where there is none.
+bool GroundHeight(entt::registry& registry, float x, float z, float& outHeight);
+
+} // namespace NavAgentSystem
 
 } // namespace Supersonic
