@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "core/CameraFeel.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -10,23 +11,24 @@ namespace Supersonic::CameraPresentation {
 namespace {
 
 CameraComponent build(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,
-                      uint32_t targetWidth, uint32_t targetHeight, bool withShake) {
+                      uint32_t targetWidth, uint32_t targetHeight, bool withShake, bool withFeelShake) {
     if (cameraEntity == entt::null || !registry.valid(cameraEntity)) return source;
     const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity);
-    if (rig == nullptr) return source;
+    const bool feels = registry.all_of<CameraFeelComponent>(cameraEntity);
+    if (rig == nullptr && !feels) return source;
 
     CameraComponent drawn = source;
     const bool ortho = drawn.isOrthographic();
 
     // 1. FIT: the height that makes the picture whole pixels (or shows the whole design area). An orthographic camera only.
-    if (ortho) {
+    if (rig != nullptr && ortho) {
         const float fitted = CameraFollow::FitOrthoHeight(rig->fit, rig->designSize, rig->pixelsPerUnit, targetWidth, targetHeight);
         if (fitted > 0.0f) drawn.orthoHeight = fitted;
     }
 
     // 2. SHAKE: the tick's trauma, along the camera's own right and up, at the time the frame is at (the tick and how far into
     // the next one: smooth between ticks, a pure function of the tick and alpha, still while no tick runs (a pause, a hit-stop); under S7's world hold a held tick still counts, so the noise keeps moving while the trauma, which only the rig's step decays, stands still).
-    if (withShake && rig->trauma > 0.0f) {
+    if (rig != nullptr && withShake && rig->trauma > 0.0f) {
         if (const auto* clock = registry.ctx().find<SimulationClock>()) {
             const double t = (static_cast<double>(clock->tick) - 1.0 + static_cast<double>(clock->alpha)) * static_cast<double>(clock->fixedDelta);
             const glm::vec2 offset = CameraFollow::ShakeOffset(rig->shakeSeed, rig->trauma, rig->shakeMaxOffset, rig->shakeFrequency, t);
@@ -36,9 +38,12 @@ CameraComponent build(const entt::registry& registry, entt::entity cameraEntity,
         }
     }
 
+    // THE FIRST-PERSON FEEL (HP10, core/CameraFeel.hpp): the bob, the field of view kick and, when asked, the shake. Before the snap, so a pixel-art picture stays on its grid.
+    if (feels) CameraFeelSystem::Present(registry, cameraEntity, drawn, withFeelShake);
+
     // 3. SNAP: the view plane's position rounded to a whole target pixel, so that a pixel-art picture is not resampled between
     // two grids. Orthographic with a known target height only.
-    if (rig->pixelSnap && ortho && targetHeight > 0 && drawn.orthoHeight > 0.0f) {
+    if (rig != nullptr && rig->pixelSnap && ortho && targetHeight > 0 && drawn.orthoHeight > 0.0f) {
         const float texel = drawn.orthoHeight / static_cast<float>(targetHeight);
         drawn.position = CameraFollow::SnapCameraPosition(drawn.position, drawn.right, drawn.up, texel);
     }
@@ -49,7 +54,7 @@ CameraComponent build(const entt::registry& registry, entt::entity cameraEntity,
 
 CameraComponent Make(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,
                      uint32_t targetWidth, uint32_t targetHeight) {
-    return build(registry, cameraEntity, source, targetWidth, targetHeight, true);
+    return build(registry, cameraEntity, source, targetWidth, targetHeight, true, true);
 }
 
 CameraComponent PickingCamera(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& source,
@@ -58,7 +63,7 @@ CameraComponent PickingCamera(const entt::registry& registry, entt::entity camer
     if (cameraEntity != entt::null && registry.valid(cameraEntity)) {
         if (const auto* rig = registry.try_get<const CameraFollowComponent>(cameraEntity)) withShake = rig->shakeAffectsPicking;
     }
-    return build(registry, cameraEntity, source, targetWidth, targetHeight, withShake);
+    return build(registry, cameraEntity, source, targetWidth, targetHeight, withShake, false);
 }
 
 float PixelStep(const entt::registry& registry, entt::entity cameraEntity, const CameraComponent& drawn, uint32_t targetHeight) {

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### `CameraFeelComponent`: shake, field of view kick and view bob, drawn only (HP10)    the commit that carries this entry, 25 December 2026
+Level:      Data (new optional key `"CameraFeel"`); Compile (new component and system, `core/CameraFeel.hpp`)
+Changed:    `CameraFeelSystem::Step` (the tick), `AddTrauma`, `AddFovKick`, `Walk`, `Present`. `CameraPresentation::Make` now draws a `CameraFeelComponent` onto the camera copy (after the 2D rig's steps, before the pixel snap), and `PickingCamera` draws its bob and kick but not its shake. A camera without the component, or with every offset at 0, is drawn bit for bit as before. The feel is in no state hash, no recording and no checkpoint; a scene writes the authored numbers only.
+Affects:    Nothing unless a camera has the component.
+To do:      To use it, add the component to the camera, call `Step` from the game's layer and `AddTrauma` / `AddFovKick` / `Walk` when something happens.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_playeraim`, `test_camera`, `test_camera2d`, `test_camerarig`, `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run; not seen on a screen.
+
 ### `PlayerAimSystem`: the tick's look, recoil and spread (HP10)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new class in `core/PlayerAim.hpp`)
 Changed:    `PlayerAimSystem::Update(registry, dt)` turns each active aim by the tick's mouse movement (`Input::TickMouseDelta`) and the `LookX` / `LookY` axes, springs the recoil offset back and writes the camera (degrees, and vectors built with `DetMath`, not by `CameraComponent::updateCameraVectors`). `Look`, `Kick`, `Direction`, `Spread` (two draws of the simulation stream `"aim.spread"`, keyed per entity) and `MirrorCamera` are the rest. Nothing in the engine calls any of them: a game's layer does, in `OnFixedUpdate`.

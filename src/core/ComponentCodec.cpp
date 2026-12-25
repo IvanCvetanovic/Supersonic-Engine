@@ -1,4 +1,5 @@
 #include "core/ComponentCodec.hpp"
+#include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
@@ -1284,6 +1285,21 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // The first-person camera feel's authored fields (HP10); its trauma, kick and bob are presentation and are written nowhere.
+    if (const auto* feel = registry.try_get<CameraFeelComponent>(entity)) {
+        out << indent << "\"CameraFeel\": {\n";
+        out << indent << "  \"ShakeMaxAngle\": " << jsonSafe(feel->shakeMaxAngle, "CameraFeel ShakeMaxAngle") << ",\n";
+        out << indent << "  \"ShakeFrequency\": " << jsonSafe(feel->shakeFrequency, "CameraFeel ShakeFrequency") << ",\n";
+        out << indent << "  \"ShakeSeed\": " << feel->shakeSeed << ",\n";
+        out << indent << "  \"TraumaDecay\": " << jsonSafe(feel->traumaDecay, "CameraFeel TraumaDecay") << ",\n";
+        out << indent << "  \"FovRecovery\": " << jsonSafe(feel->fovRecovery, "CameraFeel FovRecovery") << ",\n";
+        out << indent << "  \"BobHeight\": " << jsonSafe(feel->bobHeight, "CameraFeel BobHeight") << ",\n";
+        out << indent << "  \"BobWidth\": " << jsonSafe(feel->bobWidth, "CameraFeel BobWidth") << ",\n";
+        out << indent << "  \"BobStride\": " << jsonSafe(feel->bobStride, "CameraFeel BobStride") << ",\n";
+        out << indent << "  \"BobFade\": " << jsonSafe(feel->bobFade, "CameraFeel BobFade") << "\n";
+        out << indent << "},\n";
+    }
+
     // The 2D camera rig's authored fields (S16): `CameraFollow` and `Parallax`, in core/CameraRigCodec.cpp. Nothing for an entity that has neither.
     CameraRigCodec::Write(registry, entity, out, indent);
 
@@ -2346,6 +2362,21 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         const RecoilComponent fresh{};
         recoil.recovery = r["Recovery"].AsFloat(fresh.recovery);
         recoil.resetTicks = asCount(r["ResetTicks"].AsNumber(static_cast<double>(fresh.resetTicks)));
+    }
+
+    if (node.Has("CameraFeel")) {
+        const auto& f = node["CameraFeel"];
+        auto& feel = registry.emplace_or_replace<CameraFeelComponent>(entity);
+        const CameraFeelComponent fresh{};
+        feel.shakeMaxAngle = f["ShakeMaxAngle"].AsFloat(fresh.shakeMaxAngle);
+        feel.shakeFrequency = f["ShakeFrequency"].AsFloat(fresh.shakeFrequency);
+        feel.shakeSeed = asU32(f["ShakeSeed"].AsNumber(static_cast<double>(fresh.shakeSeed)));
+        feel.traumaDecay = f["TraumaDecay"].AsFloat(fresh.traumaDecay);
+        feel.fovRecovery = f["FovRecovery"].AsFloat(fresh.fovRecovery);
+        feel.bobHeight = f["BobHeight"].AsFloat(fresh.bobHeight);
+        feel.bobWidth = f["BobWidth"].AsFloat(fresh.bobWidth);
+        feel.bobStride = f["BobStride"].AsFloat(fresh.bobStride);
+        feel.bobFade = f["BobFade"].AsFloat(fresh.bobFade);
     }
 
     CameraRigCodec::Read(registry, entity, node);   // the 2D camera rig (S16): `CameraFollow` and `Parallax`

@@ -21,6 +21,7 @@
 #include "core/NineSliceSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RandomService.hpp"
@@ -456,6 +457,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(ProjectileComponent, "Projectile", Carry::Scene, ""),
         SS_STORAGE(PlayerAimComponent, "PlayerAim", Carry::Scene, ""),
         SS_STORAGE(RecoilComponent, "Recoil", Carry::Scene, ""),
+        SS_STORAGE(CameraFeelComponent, "CameraFeel", Carry::Scene, ""),
         SS_STORAGE(SpriteAnimationComponent, "SpriteAnimation", Carry::Scene, ""),
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),

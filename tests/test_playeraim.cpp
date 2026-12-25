@@ -6,6 +6,8 @@
 #include "TestHarness.hpp"
 
 #include "core/Application.hpp"
+#include "core/CameraFeel.hpp"
+#include "core/CameraPresentation.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
 #include "core/EntityIds.hpp"
@@ -18,6 +20,7 @@
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
 
@@ -681,6 +684,238 @@ static void testTheSpreadComesFromTheSimulationStream() {
     CHECK(!PlayerAimSystem::Spread(bare.registry, bare.eye, half, untouched) && untouched == glm::vec3(1.0f, 2.0f, 3.0f));
 }
 
+// ---- the camera feel (presentation only) ---------------------------------------------------------------------------------------
+
+bool sameCamera(const CameraComponent& a, const CameraComponent& b) {
+    return sameBits(a.position, b.position) && sameBits(a.front, b.front) && sameBits(a.right, b.right) && sameBits(a.up, b.up) &&
+           bits(a.fov) == bits(b.fov) && bits(a.yaw) == bits(b.yaw) && bits(a.pitch) == bits(b.pitch) && bits(a.orthoHeight) == bits(b.orthoHeight);
+}
+
+struct FeelWorld {
+    entt::registry registry;
+    entt::entity eye{entt::null};
+    CameraComponent source;
+    FeelWorld() {
+        EntityIds::Attach(registry);
+        eye = makeEye(registry);
+        auto& clock = registry.ctx().emplace<SimulationClock>();
+        clock.tick = 10;
+        clock.alpha = 0.3f;
+        source.yaw = 17.0f;
+        source.pitch = 3.0f;
+        source.updateCameraVectors();
+        source.fov = 71.0f;
+        source.position = glm::vec3(1.25f, 2.5f, -3.75f);
+        registry.get<CameraComponent>(eye) = source;
+    }
+    SimulationClock& clock() { return registry.ctx().get<SimulationClock>(); }
+    CameraFeelComponent& feel() { return registry.get<CameraFeelComponent>(eye); }
+    CameraComponent drawn() { return CameraPresentation::Make(registry, eye, source, 640, 360); }
+    CameraComponent picking() { return CameraPresentation::PickingCamera(registry, eye, source, 640, 360); }
+    // One tick: the game says `walk`, then the feel is stepped.
+    void tick(float walk = 0.0f) {
+        ++clock().tick;
+        if (walk > 0.0f) CameraFeelSystem::Walk(registry, eye, walk);
+        CameraFeelSystem::Step(registry, kTick);
+    }
+};
+
+static void testAFeelAtRestDrawsTheSameCamera() {
+    FeelWorld w;
+    CHECK(sameCamera(w.drawn(), w.source));
+    CHECK(!CameraFeelSystem::AddTrauma(w.registry, w.eye, 0.5f));   // no component yet
+    CHECK(!CameraFeelSystem::AddFovKick(w.registry, w.eye, 5.0f));
+    CHECK(!CameraFeelSystem::Walk(w.registry, w.eye, 1.0f));
+    w.registry.emplace<CameraFeelComponent>(w.eye);
+    w.tick();
+    CHECK(sameCamera(w.drawn(), w.source));
+    CHECK(sameCamera(w.picking(), w.source));
+    CameraComponent copy = w.source;
+    CHECK(!CameraFeelSystem::Present(w.registry, w.eye, copy, true));
+    // CONTROL: a camera with trauma is not the same one.
+    CHECK(CameraFeelSystem::AddTrauma(w.registry, w.eye, 0.8f));
+    CHECK(!sameCamera(w.drawn(), w.source));
+}
+
+static void testTheShakeTurnsThePictureAndDiesAway() {
+    FeelWorld w;
+    w.registry.emplace<CameraFeelComponent>(w.eye);
+    CHECK(CameraFeelSystem::AddTrauma(w.registry, w.eye, 1.0f));
+    const float limit = w.feel().shakeMaxAngle * 1.4143f + 1e-4f;
+    float widest = 0.0f;
+    bool orthonormal = true, onlyTurns = true;
+    for (int i = 0; i < 40; ++i) {
+        w.clock().tick = 100 + static_cast<uint64_t>(i);
+        const CameraComponent drawn = w.drawn();
+        const float turn = static_cast<float>(angleBetween(w.source.front, drawn.front));
+        widest = std::max(widest, turn);
+        orthonormal = orthonormal && std::fabs(glm::length(drawn.front) - 1.0f) < 1e-5f && std::fabs(glm::length(drawn.right) - 1.0f) < 1e-5f &&
+                      std::fabs(glm::length(drawn.up) - 1.0f) < 1e-5f && std::fabs(glm::dot(drawn.front, drawn.right)) < 1e-5f &&
+                      std::fabs(glm::dot(drawn.front, drawn.up)) < 1e-5f;
+        onlyTurns = onlyTurns && sameBits(drawn.position, w.source.position) && bits(drawn.fov) == bits(w.source.fov);
+        CHECK(turn <= limit);
+        CHECK(sameCamera(w.picking(), w.source));   // picking goes through the camera without the shake
+    }
+    CHECK_MSG(widest > 0.01f, "it shakes: " + std::to_string(widest));
+    CHECK(orthonormal);
+    CHECK(onlyTurns);
+    // The same tick and alpha draw the same bits; another alpha draws others (smooth between ticks).
+    w.clock().tick = 120;
+    w.clock().alpha = 0.25f;
+    const CameraComponent a = w.drawn();
+    CHECK(sameCamera(a, w.drawn()));
+    w.clock().alpha = 0.75f;
+    CHECK(!sameCamera(a, w.drawn()));
+    // Two seconds of 1.5 a second is past all the trauma there can be.
+    for (int i = 0; i < 60; ++i) w.tick();
+    CHECK(w.feel().trauma == 0.0f);
+    CHECK(sameCamera(w.drawn(), w.source));
+}
+
+static void testTheFieldOfViewKickSpringsBack() {
+    FeelWorld w;
+    w.registry.emplace<CameraFeelComponent>(w.eye);
+    CHECK(CameraFeelSystem::AddFovKick(w.registry, w.eye, 6.0f));
+    CHECK(bits(w.drawn().fov) == bits(w.source.fov + 6.0f));
+    CHECK(sameBits(w.drawn().front, w.source.front) && sameBits(w.drawn().position, w.source.position));
+    CHECK(bits(w.picking().fov) == bits(w.source.fov + 6.0f));
+
+    // A tick, and a frame between the two: from where the tick started to where it ended.
+    w.tick();
+    const float current = w.feel().fovKick;
+    CHECK(current < 6.0f && current > 0.0f);
+    w.clock().alpha = 0.0f;
+    CHECK(std::fabs(w.drawn().fov - (w.source.fov + 6.0f)) < 1e-4f);
+    w.clock().alpha = 1.0f;
+    CHECK(std::fabs(w.drawn().fov - (w.source.fov + current)) < 1e-4f);
+    w.clock().alpha = 0.5f;
+    CHECK(std::fabs(w.drawn().fov - (w.source.fov + 0.5f * (6.0f + current))) < 1e-4f);
+    for (int i = 0; i < 180; ++i) w.tick();
+    CHECK(w.feel().fovKick == 0.0f);
+    CHECK(sameCamera(w.drawn(), w.source));
+}
+
+static void testTheViewBobFollowsTheWalk() {
+    FeelWorld w;
+    w.registry.emplace<CameraFeelComponent>(w.eye);
+    for (int i = 0; i < 30; ++i) w.tick(0.0f);
+    CHECK(sameCamera(w.drawn(), w.source));   // CONTROL: standing still never moves it
+
+    float highest = 0.0f, widest = 0.0f;
+    bool inside = true, onlyMoves = true;
+    w.clock().alpha = 0.6f;
+    for (int i = 0; i < 90; ++i) {
+        w.tick(4.0f * kTick);   // four units a second
+        const CameraComponent drawn = w.drawn();
+        const glm::vec3 offset = drawn.position - w.source.position;
+        const float side = glm::dot(offset, w.source.right);
+        const float rise = offset.y - side * w.source.right.y;
+        highest = std::max(highest, std::fabs(rise));
+        widest = std::max(widest, std::fabs(side));
+        inside = inside && std::fabs(rise) <= w.feel().bobHeight + 1e-5f && std::fabs(side) <= w.feel().bobWidth + 1e-5f;
+        onlyMoves = onlyMoves && sameBits(drawn.front, w.source.front) && bits(drawn.fov) == bits(w.source.fov);
+        CHECK(sameBits(w.picking().position, drawn.position));
+    }
+    CHECK(inside);
+    CHECK(onlyMoves);
+    CHECK_MSG(highest > 0.8f * w.feel().bobHeight, "it bobs: " + std::to_string(highest));
+    CHECK_MSG(widest > 0.8f * w.feel().bobWidth, "it sways: " + std::to_string(widest));
+    CHECK(w.feel().bobAmount == 1.0f);
+    for (int i = 0; i < 60; ++i) w.tick();
+    CHECK(w.feel().bobAmount == 0.0f);
+    CHECK(sameCamera(w.drawn(), w.source));
+}
+
+static void testTheFeelIsInNoHashAndStopsWithItsEntity() {
+    FeelWorld w;
+    const uint64_t without = StateHash::Compute(w.registry);
+    w.registry.emplace<CameraFeelComponent>(w.eye);
+    CameraFeelSystem::AddTrauma(w.registry, w.eye, 0.5f);
+    CameraFeelSystem::AddFovKick(w.registry, w.eye, 3.0f);
+    w.tick(1.0f);
+    CHECK(StateHash::Compute(w.registry) == without);
+
+    Activation::SetActive(w.registry, w.eye, false);
+    const float trauma = w.feel().trauma;
+    w.tick();
+    CHECK(bits(w.feel().trauma) == bits(trauma));
+    Activation::SetActive(w.registry, w.eye, true);
+    w.tick();
+    CHECK(w.feel().trauma < trauma);
+    const float kept = w.feel().trauma;
+    CameraFeelSystem::Step(w.registry, 0.0f);
+    CHECK(bits(w.feel().trauma) == bits(kept));
+    // A number that is not finite is refused.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!CameraFeelSystem::AddTrauma(w.registry, w.eye, nan));
+    CHECK(!CameraFeelSystem::AddFovKick(w.registry, w.eye, nan));
+    CHECK(!CameraFeelSystem::Walk(w.registry, w.eye, nan));
+}
+
+static void testTheFeelRoundTripsAScene() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity eye = makeEye(registry);
+    CameraFeelComponent feel;
+    feel.shakeMaxAngle = 0.11f;
+    feel.shakeFrequency = 9.5f;
+    feel.shakeSeed = 4000000001u;
+    feel.traumaDecay = 0.75f;
+    feel.fovRecovery = 3.5f;
+    feel.bobHeight = 0.08f;
+    feel.bobWidth = 0.02f;
+    feel.bobStride = 2.25f;
+    feel.bobFade = 4.5f;
+    feel.trauma = 0.9f;   // running: not written
+    registry.emplace<CameraFeelComponent>(eye, feel);
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    entt::registry back;
+    EntityIds::Attach(back);
+    const SerializationResult loaded = SceneSerializer::DeserializeFromString(back, text);
+    CHECK_MSG(loaded.ok, loaded.message);
+    const auto* read = back.try_get<CameraFeelComponent>(byTag(back, "Eye"));
+    CHECK(read != nullptr);
+    if (read == nullptr) return;
+    CHECK(bits(read->shakeMaxAngle) == bits(0.11f) && bits(read->shakeFrequency) == bits(9.5f) && read->shakeSeed == 4000000001u);
+    CHECK(bits(read->traumaDecay) == bits(0.75f) && bits(read->fovRecovery) == bits(3.5f) && bits(read->bobHeight) == bits(0.08f));
+    CHECK(bits(read->bobWidth) == bits(0.02f) && bits(read->bobStride) == bits(2.25f) && bits(read->bobFade) == bits(4.5f));
+    CHECK(read->trauma == 0.0f);
+    entt::registry plain;
+    EntityIds::Attach(plain);
+    makeEye(plain);
+    CHECK(SceneSerializer::SerializeSnapshot(plain).find("CameraFeel") == std::string::npos);
+}
+
+static void testTheBobIsSnappedWithA2DRig() {
+    FeelWorld w;
+    w.source.projection = CameraComponent::Projection::Orthographic;
+    w.source.orthoHeight = 10.0f;
+    w.source.yaw = -90.0f;
+    w.source.pitch = 0.0f;
+    w.source.updateCameraVectors();
+    w.source.position = glm::vec3(0.0f, 0.0f, 10.0f);
+    w.registry.get<CameraComponent>(w.eye) = w.source;
+    auto& rig = w.registry.emplace<CameraFollowComponent>(w.eye);
+    rig.pixelSnap = true;
+    auto& feel = w.registry.emplace<CameraFeelComponent>(w.eye);
+    feel.bobHeight = 0.33f;
+    const float texel = 10.0f / 100.0f;
+    bool onTheGrid = true, moved = false, offWithout = false;
+    for (int i = 0; i < 60; ++i) {
+        w.tick(4.0f * kTick);
+        const float y = CameraPresentation::Make(w.registry, w.eye, w.source, 160, 100).position.y / texel;
+        onTheGrid = onTheGrid && std::fabs(y - std::round(y)) < 1e-4f;
+        moved = moved || std::fabs(y) > 0.5f;
+        w.registry.get<CameraFollowComponent>(w.eye).pixelSnap = false;
+        const float free = CameraPresentation::Make(w.registry, w.eye, w.source, 160, 100).position.y / texel;
+        offWithout = offWithout || std::fabs(free - std::round(free)) > 1e-2f;
+        w.registry.get<CameraFollowComponent>(w.eye).pixelSnap = true;
+    }
+    CHECK(onTheGrid);
+    CHECK(moved);
+    CHECK_MSG(offWithout, "control: without the snap the bob is between pixels");
+}
+
 static void runTests() {
     testTheForwardTableIsReproducedBitForBit();
     testForwardIsTheCamerasConvention();
@@ -696,6 +931,13 @@ static void runTests() {
     testWhatDoesNotTurn();
     testAKickIsAnOffsetThatSpringsBack();
     testTheSpreadComesFromTheSimulationStream();
+    testAFeelAtRestDrawsTheSameCamera();
+    testTheShakeTurnsThePictureAndDiesAway();
+    testTheFieldOfViewKickSpringsBack();
+    testTheViewBobFollowsTheWalk();
+    testTheFeelIsInNoHashAndStopsWithItsEntity();
+    testTheFeelRoundTripsAScene();
+    testTheBobIsSnappedWithA2DRig();
 }
 
 TEST_MAIN("test_playeraim", 60)
