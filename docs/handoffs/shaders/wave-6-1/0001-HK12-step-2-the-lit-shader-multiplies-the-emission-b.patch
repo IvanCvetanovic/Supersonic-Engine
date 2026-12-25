@@ -1,4 +1,4 @@
-From 23ed2607823bad041cafef9deafa4dd7b330113b Mon Sep 17 00:00:00 2001
+From 84a9c75ea704851322f221923d533051d9a66dd9 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Fri, 25 Dec 2026 01:25:19 +0000
 Subject: [PATCH 1/9] HK12, step 2: the lit shader multiplies the emission by
@@ -21,10 +21,10 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  7 files changed, 46 insertions(+), 29 deletions(-)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 1ef8fa7..19275e7 100644
+index b6da5545..e3179988 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -769,10 +769,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
+@@ -779,10 +779,11 @@ says so on the renderable (`emissiveMapped`), and `BuildRecord` sets
  the switch and the picture it reads cannot disagree for a frame. The emission is
  then the texel times `emissive.rgb`. An unlit surface, a sprite among them, keeps
  its overlay; so does a surface shader's draw, and a mesh with several surfaces
@@ -41,7 +41,7 @@ index 1ef8fa7..19275e7 100644
  **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
  instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 57b23c4..c02107c 100644
+index 66597316..a095f2c2 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
@@ -58,11 +58,11 @@ index 57b23c4..c02107c 100644
 +Switch:     remove the `EmissiveTexture` key.
 +Verified:   `test_gpupass` (the picture against texel x colour x strength, seen failing with the older blobs), `test_materials`, the `emissive_map` fixture, with scratch blobs (not the pinned compiler's). Game suites not run.
 +
- ### "Package Standalone Game" names the project's input map    the commit that carries this entry, 25 December 2026
- Level:      Behaviour (the one-click package's `game.manifest`, only for a project with `assets/input/default.inputmap`)
- Changed:    The one-click package copied `assets/input/default.inputmap` but did not name it in its manifest, and a packaged game applies only the map its manifest names, so a project that had edited its default map played with the built-in bindings in that package and with its own in the editor. The manifest now names it, as the default export preset does.
+ ### An interactive run loads an HDRI or a reflection probe in the background    the commit that carries this entry, 25 December 2026
+ Level:      Behaviour (the first seconds of an interactive editor or game run whose scene names an HDRI or a probe, and an edited one); source-compatible API additions
+ Changed:    The convolution of an HDRI ran inside the frame that first asked for it, seconds of work with nothing on screen. A run a person watches (no `--frames`, `--fixed-step`, `--screenshot`, `--record`, `--replay` or `--hidden`) now does it in a job: the scene is lit as without the HDRI (the analytic hemisphere), or by the previous environment, until the result is swapped in, and a reflection probe lights nothing until its own file is in. What a job computed is kept as `cache/ibl/<16 hex>.ibl` (about 6.3 MB each, at most sixteen, and a half-written one that a killed process left is swept a day later by the next write) under the user data folder, the manifest's title for a game, "Supersonic Engine" for the editor, and a later start reads it. New: `VulkanRenderer::SetEnvironmentLoading`, `GetEnvironmentSlots`, `EnvironmentLoadPending`, `EnvironmentProbe::Adopt`, `core/EnvironmentBake.hpp`, `core/EnvironmentCache.hpp`, `LaunchOptions::loadsEnvironmentsInBackground`; `EnvironmentMap::Irradiance` and `Prefilter` take an optional `Rows` (with a `beforeRow` hook for a suite), `LoadRadiance` an optional cancel flag, `EnvironmentProbe::Load` an optional `EnvironmentBake::Sizes`, and `VulkanRenderer::SetEnvironmentBakeSizes` (for a suite) replaces the sizes a renderer bakes at; the default and the "Loaded ... into a 256 cube" log line are as before.
 diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
-index 5818faf..7089b16 100644
+index 5818faf1..7089b163 100644
 --- a/assets/shaders/shader.frag
 +++ b/assets/shaders/shader.frag
 @@ -53,7 +53,8 @@ layout(set = 1, binding = 1) uniform sampler2D normalMap;
@@ -105,10 +105,10 @@ index 5818faf..7089b16 100644
      // Distance fog, applied last and in LINEAR space.
      //
 diff --git a/src/core/Components.hpp b/src/core/Components.hpp
-index 038c7fd..812fe5e 100644
+index 2d2e3e5d..e2dc7a7c 100644
 --- a/src/core/Components.hpp
 +++ b/src/core/Components.hpp
-@@ -993,13 +993,13 @@ struct MaterialComponent {
+@@ -994,13 +994,13 @@ struct MaterialComponent {
      // texel x emissiveColor x emissiveStrength and nothing else. Read by LIT surfaces only, and it takes the overlay slot of the material set (no new
      // sampler): on a lit material that names both, this wins. An unlit material, a sprite included, ignores it, as does a draw made with a surface
      // shader (which owns its pixel and its overlay slot) and a surface of a mesh with several surfaces (which draws the file's maps). Per entity, like the
@@ -126,10 +126,10 @@ index 038c7fd..812fe5e 100644
          const bool first = emissiveTexturePath.empty() && !path.empty();
          emissiveTexturePath = path;
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index 6306d73..21b9aa7 100644
+index 5fca2396..fa7e1d6e 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
-@@ -1096,19 +1096,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
+@@ -1102,19 +1102,12 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
              // Where it glows (HK12): a picture the emission above is multiplied by. Lit surfaces only, since an unlit one adds no emission.
              if (!material.unlit) {
                  std::string mapPath = material.emissiveTexturePath;
@@ -151,7 +151,7 @@ index 6306d73..21b9aa7 100644
  
              ImGui::Checkbox("Transparent", &material.transparent);
 diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
-index d2158ac..26e650a 100644
+index d2158ac1..26e650a0 100644
 --- a/src/renderer/VulkanPipeline.hpp
 +++ b/src/renderer/VulkanPipeline.hpp
 @@ -245,14 +245,14 @@ struct PushConstantData {
@@ -174,7 +174,7 @@ index d2158ac..26e650a 100644
      static constexpr bool kSoilBlendSampled = false;
  
 diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
-index 4db320b..57cd783 100644
+index 4db320b8..57cd7835 100644
 --- a/tests/test_materials.cpp
 +++ b/tests/test_materials.cpp
 @@ -2821,15 +2821,14 @@ static void testAnEmissiveMapIsOneBitOfTheRecord() {

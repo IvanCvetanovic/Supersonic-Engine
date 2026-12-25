@@ -1,4 +1,4 @@
-From b4fd3616dc84c6f4764fd3fea1c46384fa082c0b Mon Sep 17 00:00:00 2001
+From 9fde4040da4e736729dbd684c044e122d7dbe2c0 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Fri, 25 Dec 2026 03:55:59 +0000
 Subject: [PATCH 8/9] HK8, step 3: four point lamps may cast a shadow
@@ -41,7 +41,7 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  21 files changed, 144 insertions(+), 49 deletions(-)
 
 diff --git a/AGENTS.md b/AGENTS.md
-index 12c0fbf..35c722c 100644
+index 03c912ca..46287b92 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
 @@ -348,7 +348,7 @@ with the compact scene set of a GPU that allows few storage buffers, on any GPU
@@ -54,10 +54,10 @@ index 12c0fbf..35c722c 100644
  maps are made for the number (none: a 16-texel placeholder), so a smaller budget costs less memory and fewer depth passes.
  
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 7260223..32d68cb 100644
+index ce9e49b2..163b5cc1 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -523,8 +523,8 @@ nothing visible.
+@@ -533,8 +533,8 @@ nothing visible.
  |---|---|---|---|
  | Placement | `direction`, pointing **toward** the light | world position | world position, `direction` for aim |
  | Shadow target | 4 layers of one 2048² array image | one 1024² cube per caster | one 1024² array layer per caster |
@@ -68,7 +68,7 @@ index 7260223..32d68cb 100644
  | Slot index | implicit: index 0 | `attenuation.y`, or -1 | `attenuation.w`, or -1 |
  
  Placement goes through `LightWorldPosition`, which reads
-@@ -568,10 +568,10 @@ manifest's (`ShadowMapSizes`: the sun's cascades, the lamps' cubes, the spot arr
+@@ -578,10 +578,10 @@ manifest's (`ShadowMapSizes`: the sun's cascades, the lamps' cubes, the spot arr
  `ShadowSettings::MemoryBytes` says what another choice costs), and `VulkanRenderer::ApplyShadowResolution` replaces them while running:
  each map builds its replacement image and framebuffers against the render pass it already has (no pipeline is rebuilt), the GPU is waited for,
  they are swapped, bindings 1, 3 and 4 are written again and the shadow cache forgets everything. A request that fails keeps the old maps.
@@ -81,7 +81,7 @@ index 7260223..32d68cb 100644
  given in `SelectLights` order, so a lamp past the number simply does not cast; a map left past the budget is cleared once and its passes are not counted
  as saved. The lamps' maps are made for the budget (step 4): one cube and one layer of the spot array (a 2D_ARRAY view even of one, which is what the
  shader declares) per lamp that may cast, and one of the smallest size where none may, since the shader's descriptors must name an image; the elements of
-@@ -746,8 +746,11 @@ Set 1 is albedo, a tangent-space normal map, one packed map holding
+@@ -756,8 +756,11 @@ Set 1 is albedo, a tangent-space normal map, one packed map holding
  occlusion, roughness and metallic in R, G and B - the channels glTF packs them
  into - an additive **overlay** (binding 3) and a **gloss** map (binding 4). A
  single set is what previously forced every object to sample one globally bound
@@ -95,7 +95,7 @@ index 7260223..32d68cb 100644
  
  The overlay is `MaterialComponent::overlayTexturePath`: a map sampled at the
  surface's own coordinates and added after everything that multiplies the albedo,
-@@ -993,8 +996,8 @@ with the three other declarations of it — a mismatch nothing diagnoses.
+@@ -1003,8 +1006,8 @@ with the three other declarations of it — a mismatch nothing diagnoses.
  
  ### 4d. Recording the depth passes, and not recording them
  
@@ -107,7 +107,7 @@ index 7260223..32d68cb 100644
  Every one of them used to walk the registry from scratch — two component
  lookups per entity, a mesh-registry lookup, a `try_get` for the skin, and an
 diff --git a/README.md b/README.md
-index 4cce4ae..7202455 100644
+index b86714d9..adac2776 100644
 --- a/README.md
 +++ b/README.md
 @@ -333,7 +333,7 @@ as clicks and loads its first level. What that took, all of it under
@@ -120,7 +120,7 @@ index 4cce4ae..7202455 100644
    text, off by default) with a flag each (`--gpu-timers`, `--debug-labels`). `gpuTimers` stamps a timestamp between the passes
    of every frame, reads it two frames late, and shows where the GPU's own time went (shadows, scene, post-process, overlay, UI):
 diff --git a/UPGRADING.md b/UPGRADING.md
-index f115389..5b86164 100644
+index 2659b567..d4a886dd 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -92,12 +92,22 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
@@ -148,7 +148,7 @@ index f115389..5b86164 100644
  Switch:     the budget (default two).
  Verified:   `test_gpupass` (four spot lamps, each with its own slab and its own place in its own map, at budgets two, four, three and two again, and a renderer built at four; only the shadows past the second change; twenty depth passes): seen failing before the C++ and with the older blobs (the third and fourth shadows), and failing with the spot map left at two layers or the new lamps sampled with `texture()`. `test_materials` (the block's std140 offsets; every blob declares the whole block), `test_gameruntime`, `test_launchoptions`, with scratch blobs (not the pinned compiler's). Game suites not run.
 diff --git a/assets/shaders/scene_ubo.glsl b/assets/shaders/scene_ubo.glsl
-index 152037e..8774986 100644
+index 152037ea..87749862 100644
 --- a/assets/shaders/scene_ubo.glsl
 +++ b/assets/shaders/scene_ubo.glsl
 @@ -31,7 +31,7 @@
@@ -161,7 +161,7 @@ index 152037e..8774986 100644
  struct Light {
      vec4 positionOrDirection;   // xyz, w = type (0 = directional, 1 = point, 2 = spot)
 diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
-index fe7c059..118d817 100644
+index fe7c0593..118d8179 100644
 --- a/assets/shaders/shader.frag
 +++ b/assets/shaders/shader.frag
 @@ -32,6 +32,8 @@ layout(set = 0, binding = 1) uniform sampler2DArray shadowMaps;
@@ -254,7 +254,7 @@ index fe7c059..118d817 100644
          }
  
 diff --git a/docs/planning/2026-11-27-plan/cards/HK8.md b/docs/planning/2026-11-27-plan/cards/HK8.md
-index e2f1d40..bedc866 100644
+index e2f1d40a..bedc866a 100644
 --- a/docs/planning/2026-11-27-plan/cards/HK8.md
 +++ b/docs/planning/2026-11-27-plan/cards/HK8.md
 @@ -2,8 +2,8 @@
@@ -323,19 +323,19 @@ index e2f1d40..bedc866 100644
 -- Step 2: the batch's blobs from the pinned compiler, the four-spot case on each real driver, and four spot lamps looked at in a window.
 +- Steps 2 and 3: the batch's blobs from the pinned compiler, the four-lamp cases on each real driver, four lamps of each kind looked at in a window, and what the third and fourth cost.
 diff --git a/docs/planning/2026-12-05-local-testing-queue.md b/docs/planning/2026-12-05-local-testing-queue.md
-index 03b3dd2..d9732e2 100644
+index 7ad1d2e8..1921444b 100644
 --- a/docs/planning/2026-12-05-local-testing-queue.md
 +++ b/docs/planning/2026-12-05-local-testing-queue.md
 @@ -68,7 +68,7 @@ Section 8 also holds the Wave 4 rows, W4.01 to W4.223: 223 rows in eight phases,
  
  Section 8 also holds the Wave 5 rows, W5.01 to W5.153: 153 rows in six phases, W5-A to W5-F, counted apart from the 674 of Section 3, from the 299 of Wave 1, from the 161 of Wave 2, from the 158 of Wave 3 and from the 223 of Wave 4. 143 are to tick and 10 are information-only `[n/a]` rows (W5.29, which says ThreadSanitizer is not repeated because no lane added a thread, W5.33, which points at the Wave 6 batch, and W5.55, W5.104, W5.105, W5.142, W5.145, W5.146, W5.147 and W5.148: what the three lanes did not build or nobody has run, kept so that it is not lost). The three Wave 5 handoffs, S24, S25 and S26, are listed above for their codes; their counts (22, 52 and 42) are the rows of each item's own phase, W5-C to W5-E, and they add up with the 33 shared rows of Phases W5-A and W5-B and the 4 records of Phase W5-F to the 153 (22 + 52 + 42 + 33 + 4), so no row is counted under two codes; the shared rows carry what the three handoffs have in common (their V1 or L1 build and suites, the pins, the device suites and the games) and name each handoff in their Source. None of the three has a rows-for-the-queue table, so their counts are the rows of this document built from their checklists (S24 V1 to V6, S25 V1 to V9 and S26 L1 to L14, the last across its three rounds). The table that closes the Wave 5 section (the rows of earlier waves that read differently at the Wave 5 tip) is not counted in the 153; the code under test is the merged tip 407bccd on branch wave5/int. The round A rows, RA.01 to RA.11 (24 December 2026), follow Wave 5 at the end of the section, and after them come the 33 round B rows, LT.01 to LT.13, B2.01 to B2.11 and B3.01 to B3.09.
  
--Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 88 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 8, HK7 6, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
-+Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 89 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 9, HK7 6, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
+-Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 94 rows, all to tick, in eight groups (HK5 6, HK13 6, HK8 8, HK7 6, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28; S21 6), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group, and W6.S21.<nn> for S21. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
++Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 95 rows, all to tick, in eight groups (HK5 6, HK13 6, HK8 9, HK7 6, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 32; HK2, HK15, HK17, HK18 and HK19 together 28; S21 6), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group, and W6.S21.<nn> for S21. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
  
- ## 2. How to use this
+ Section 8 also holds the backlog rows, under `### Backlog` after the Wave 6 rows, with ids BK.<item>.<nn>, counted apart from all the rows above. The owner decisions they raise are in the second table of Section 5.
  
-@@ -1237,7 +1237,7 @@ Merged and deduplicated. Every one has a default in force that the code or the p
+@@ -1239,7 +1239,7 @@ Merged and deduplicated. Every one has a default in force that the code or the p
  | HK6: does the depth prepass stay on demand only, and is ambient occlusion (stage C) scheduled? (D11, D12) | As built: opaque surfaces only, recorded only while something asks (nothing shipped does), no cut-out blob (step 10) and no occlusion. Other way: decide after step 9's measurements; step 10 if HUSK's smoke sits behind leaf cards; stage C 2.5 to 4.5 weeks and a third shader batch. | HK6 card, plan D11 and D12, W6.L07a, W6.L07b |
  | HK7, HK9: did the uniform block grow the right way? (D3) | As built: option A, new members appended at the end of the block in C++ (the fog's and the surface clock's), so the seven shader jobs that include it get new bytes in their batch. Other way: option B, the free scalar lanes, which lie about their names and cannot hold HK8's spot matrices; it must be decided before the W6-1 GLSL is written. | HK7 and HK9 cards, plan D3 |
  | HK8: should every shadow map read in the light loop be at level 0? | As built: only spot lamps past the second. The sun's, the point lamps' and the first two spot lamps' samples take implicit derivatives inside the loop, which GLSL leaves undefined; lavapipe draws wrong shadow pixels where neighbouring pixels are on different lamps (2 in the four-lamp test scene, before HK8 step 2 too). Other way: `textureLod` (or `textureGrad` from derivatives taken outside the loop) for all of them, which moves today's shadow edges (174 pixels of the `spot_shadow` fixture with level 0). | HK8 card, W6.HK8.03 |
@@ -344,7 +344,7 @@ index 03b3dd2..d9732e2 100644
  | HK9, HK10: the lit hook, the fog of war and the projected decal? (D13) | As built: HK9 stage A only (its own shaders, unlit; samples in batch W6-2), no lit hook (stage B) and no projected decal (HK10 stage B, which needs HK6's depth, HK9 and a blob). Other way: stage B after HUSK has used stage A on a real shader and said whether its fog of war depends on world position only (then a screen pass from HK6's depth) or on the surface (then the hook). | HK9 and HK10 cards (Not built), plan D13, W6.HK9.03 |
  | HK11, HK12: a detail map for any lit mesh, and glTF emissive maps per section? | As built: neither (HK11 step 6, HK12 step 5): each is built only on a need, the second only if HUSK's glow comes from models. Other way: ask HUSK. | HK11 and HK12 cards (Not built) |
  | HK15 step 4: a filled quad in the world? (D14) | As built: not built. The default is to ask HUSK first whether the depth-tested lines of `WorldShapes` (`AddGroundRect`, `AddLine`) are enough. Other way: build `AddFilledQuad` if tinted squares are wanted. | HK15 card (Not built), plan D14 |
-@@ -3442,7 +3442,7 @@ Card: [HK13.md](2026-11-27-plan/cards/HK13.md). `hud_update_host` (tests/) is th
+@@ -3519,7 +3519,7 @@ Card: [HK13.md](2026-11-27-plan/cards/HK13.md). `hud_update_host` (tests/) is th
  
  #### HK8, the shadowed-lamp budget and its memory (lane w1, branch `cloud/w6-frame`)
  
@@ -353,7 +353,7 @@ index 03b3dd2..d9732e2 100644
  
  | Done | Where | Who | Row | Expect |
  |---|---|---|---|---|
-@@ -3451,9 +3451,10 @@ Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 (branch `cloud/w6-fr
+@@ -3528,9 +3528,10 @@ Card: [HK8.md](2026-11-27-plan/cards/HK8.md). Steps 1 and 4 (branch `cloud/w6-fr
  | [ ] | the integrated chip, both laptops and the R9700 | agent | W6.L10c Shadow cost per lamp: a scene with a sun, two point lamps and two spot lamps casting and something moving, `--hidden --frames 300 --fixed-step --window 1920x1080 --gpu-timers`, with `--shadow-casters 0`, `1` and `2` | The `[Gpu]` Shadow row falls with the budget; recorded, never gated. With 0 and 1 the `Shadow casters:` log line says 64 and 92 MiB of shadow maps; 2 is the default and prints no shadow memory line (by `ShadowSettings::MemoryBytes` it is 120 MiB) |
  | [ ] | one laptop | person | W6.L10d Eyes: the same scene in a window with `--shadow-casters 1`, walking between the lamps | The one shadow jumps from lamp to lamp when the nearest changes. Say whether that popping needs hysteresis |
  | [ ] | one laptop | person | W6.L10e A game asking `ShadowQualityControl::RequestCasterBudget` mid-play, raising from 0 to 2 and lowering back (HUSK when it adopts) | One hitch of a frame or a few on the raise, a `Shadow maps replaced:` line, shadows right from the next frame; nothing on the lowering |
@@ -367,7 +367,7 @@ index 03b3dd2..d9732e2 100644
  #### HK7, height fog (lane w1, branch `cloud/w6-frame`; steps 4 and 5 on `cloud/w6-shaders`, shader batch W6-1)
  
 diff --git a/src/core/GameRuntime.hpp b/src/core/GameRuntime.hpp
-index d79981c..b72d8cd 100644
+index d79981c9..b72d8cd2 100644
 --- a/src/core/GameRuntime.hpp
 +++ b/src/core/GameRuntime.hpp
 @@ -222,7 +222,7 @@ struct GameManifest {
@@ -380,10 +380,10 @@ index d79981c..b72d8cd 100644
      // and a running game changes it through ShadowQualityControl. Not read from or written to game.manifest's text.
      ShadowCasterBudget shadowCasterBudget{};
 diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
-index 65e70db..b49e166 100644
+index a6ad614b..e80e748a 100644
 --- a/src/core/LaunchOptions.cpp
 +++ b/src/core/LaunchOptions.cpp
-@@ -141,7 +141,7 @@ const char* LaunchOptions::Usage() {
+@@ -147,7 +147,7 @@ const char* LaunchOptions::Usage() {
             "                  instead of the manifest's: the sun's, then the point and spot lamps'\n"
             "                  (one number is every map's)\n"
             "  --shadow-casters <points>[,<spots>]  how many point lamps and spot lamps may cast a\n"
@@ -393,7 +393,7 @@ index 65e70db..b49e166 100644
             "  --windowed      open in a window, even if the manifest says fullscreen\n"
             "  --hidden        never show the window or take focus, and read no live\n"
 diff --git a/src/core/LaunchOptions.hpp b/src/core/LaunchOptions.hpp
-index 05ce8fe..73ad566 100644
+index bb74e82f..3c642db8 100644
 --- a/src/core/LaunchOptions.hpp
 +++ b/src/core/LaunchOptions.hpp
 @@ -96,7 +96,7 @@ struct LaunchOptions {
@@ -406,7 +406,7 @@ index 05ce8fe..73ad566 100644
  
      // --fullscreen and --windowed: open covering the monitor, or in a window,
 diff --git a/src/core/ShadowQualityControl.hpp b/src/core/ShadowQualityControl.hpp
-index da6fca1..e45db45 100644
+index da6fca15..e45db45c 100644
 --- a/src/core/ShadowQualityControl.hpp
 +++ b/src/core/ShadowQualityControl.hpp
 @@ -39,7 +39,7 @@ public:
@@ -419,7 +419,7 @@ index da6fca1..e45db45 100644
      // old number and says so in the log.
      void RequestCasterBudget(uint32_t point, uint32_t spot) {
 diff --git a/src/core/ShadowSettings.hpp b/src/core/ShadowSettings.hpp
-index f2d33d3..7463d8f 100644
+index f2d33d3d..7463d8f5 100644
 --- a/src/core/ShadowSettings.hpp
 +++ b/src/core/ShadowSettings.hpp
 @@ -36,7 +36,7 @@ inline constexpr uint32_t kMaxMapSize = 4096;
@@ -432,7 +432,7 @@ index f2d33d3..7463d8f 100644
  
  // Each number brought to the renderer's capacity.
 diff --git a/src/renderer/PointShadow.hpp b/src/renderer/PointShadow.hpp
-index 4a37805..c134f96 100644
+index 4a378057..c134f96f 100644
 --- a/src/renderer/PointShadow.hpp
 +++ b/src/renderer/PointShadow.hpp
 @@ -29,7 +29,10 @@ inline constexpr uint32_t kFaceCount = 6;
@@ -448,7 +448,7 @@ index 4a37805..c134f96 100644
  // Near plane for every face. Small enough not to clip geometry hugging the
  // light, large enough that the depth range stays usable.
 diff --git a/src/renderer/SceneLimits.hpp b/src/renderer/SceneLimits.hpp
-index d405495..d91bc16 100644
+index d4054956..d91bc16b 100644
 --- a/src/renderer/SceneLimits.hpp
 +++ b/src/renderer/SceneLimits.hpp
 @@ -29,8 +29,10 @@ inline constexpr uint32_t kCompactFragmentOutputResources = kCompactFragmentStor
@@ -465,7 +465,7 @@ index d405495..d91bc16 100644
  static_assert(kSceneFragmentSampledImages <= 16, "past the sixteen sampled images a stage every device guarantees");
  
 diff --git a/src/renderer/SurfaceContract.hpp b/src/renderer/SurfaceContract.hpp
-index 0a53346..8142989 100644
+index 0a533468..81429892 100644
 --- a/src/renderer/SurfaceContract.hpp
 +++ b/src/renderer/SurfaceContract.hpp
 @@ -38,7 +38,7 @@ inline constexpr const char* kRealClockLane = "surfaceClock.y";
@@ -479,7 +479,7 @@ index 0a53346..8142989 100644
  
  } // namespace Supersonic::SurfaceContract
 diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
-index e3e1d1b..6d601cc 100644
+index e3e1d1be..6d601ccf 100644
 --- a/src/renderer/VulkanPipeline.hpp
 +++ b/src/renderer/VulkanPipeline.hpp
 @@ -562,9 +562,11 @@ public:
@@ -497,7 +497,7 @@ index e3e1d1b..6d601cc 100644
      static_assert(kSamplersPerSceneSet + kMaterialBindingCount == kSceneFragmentSamplers, "SceneLimits.hpp counts the layouts");
      static_assert(kSamplersPerSceneSet + kMaterialBindingCount + kSampledImagesPerSceneSet == kSceneFragmentSampledImages,
 diff --git a/tests/test_gameruntime.cpp b/tests/test_gameruntime.cpp
-index c439536..3e4a857 100644
+index c4395366..3e4a8577 100644
 --- a/tests/test_gameruntime.cpp
 +++ b/tests/test_gameruntime.cpp
 @@ -3244,7 +3244,7 @@ static void testTheShadowMapsFlagIsTheManifestsTwoNumbersForOneRun() {
@@ -520,10 +520,10 @@ index c439536..3e4a857 100644
      GameManifest manifest;
      manifest.shadowCasterBudget = ShadowCasterBudget{1, 7};
 diff --git a/tests/test_gpupass.cpp b/tests/test_gpupass.cpp
-index 340f4c1..6866f7b 100644
+index 6a2f5a45..672ac740 100644
 --- a/tests/test_gpupass.cpp
 +++ b/tests/test_gpupass.cpp
-@@ -4352,6 +4352,7 @@ int main() {
+@@ -4647,6 +4647,7 @@ int main() {
          guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
          guarded("shadow lamp memory", [&] { testTheLampShadowMapsAreMadeForTheBudget(f); });
          guarded("four spot shadows", [&] { testFourLampsCastTheirOwnShadows(f, LightType::Spot); });
@@ -532,10 +532,10 @@ index 340f4c1..6866f7b 100644
          guarded("depth prepass geometry", [&] { testTheDepthPrepassDrawsTheLevelAndTheBlendedGroundTheSceneDraws(f); });
          guarded("depth prepass", [&] { testTheDepthPrepassRunsOnlyWhenAskedAndChangesNoPicture(f); });
 diff --git a/tests/test_launchoptions.cpp b/tests/test_launchoptions.cpp
-index 874ca0e..957284f 100644
+index 45cf2097..b2d61a7a 100644
 --- a/tests/test_launchoptions.cpp
 +++ b/tests/test_launchoptions.cpp
-@@ -403,7 +403,7 @@ static void testShadowMapSizesAreParsedAndRefusedByName() {
+@@ -440,7 +440,7 @@ static void testShadowMapSizesAreParsedAndRefusedByName() {
      CHECK_MSG(!bare.ok && bare.error.find("--shadow-maps") != std::string::npos, "a bare --shadow-maps is refused: " + bare.error);
  }
  
@@ -544,7 +544,7 @@ index 874ca0e..957284f 100644
  static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
      const auto parse = [](std::initializer_list<const char*> args) {
          std::vector<const char*> argv{"engine"};
-@@ -420,12 +420,14 @@ static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
+@@ -457,12 +457,14 @@ static void testShadowCasterBudgetsAreParsedAndRefusedByName() {
      CHECK_MSG(zero.ok && zero.shadowCasters == (ShadowCasterBudget{0, 0}), "0 is a budget, not an absent flag: " + zero.error);
      const auto swapped = parse({"--shadow-casters", "0,2"});
      CHECK_MSG(swapped.ok && swapped.shadowCasters == (ShadowCasterBudget{0, 2}), swapped.error);
@@ -564,7 +564,7 @@ index 874ca0e..957284f 100644
          CHECK_MSG(!options.ok && options.error.find("--shadow-casters") != std::string::npos, std::string("'") + bad + "' is refused by name: " + options.error);
      }
 diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
-index dc2aa6f..dd73405 100644
+index dc2aa6fa..dd734053 100644
 --- a/tests/test_materials.cpp
 +++ b/tests/test_materials.cpp
 @@ -2131,8 +2131,8 @@ static void testTheSceneSetGivesTheDepthASampledImageAndNoSampler() {

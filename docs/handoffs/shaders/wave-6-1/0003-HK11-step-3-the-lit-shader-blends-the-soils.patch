@@ -1,4 +1,4 @@
-From 18c3dda6e30b728f39cd490cb93c48d823ebead9 Mon Sep 17 00:00:00 2001
+From f21c6cf38dfdefced5f4576368ebce5adb952b41 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Fri, 25 Dec 2026 02:02:26 +0000
 Subject: [PATCH 3/9] HK11, step 3: the lit shader blends the soils
@@ -24,10 +24,10 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  11 files changed, 91 insertions(+), 53 deletions(-)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 19275e7..c3ad280 100644
+index e3179988..a5f47c2b 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -781,13 +781,20 @@ is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
+@@ -791,13 +791,20 @@ is on and names a weight map (`RenderSystem::UsesSoilBlend`), the sync loads
  the weight map as DATA into binding 0 and soils A to D as colour into bindings
  1 to 4 (`soilBlended`), and `BuildRecord` sets `PushConstantData::kSoilBlend`
  (bit 29) with the soil scale in `skinJointCount` as a float's bits, the UV slot
@@ -56,7 +56,7 @@ index 19275e7..c3ad280 100644
  The gloss map is `MaterialComponent::glossTexturePath`, sampled as **data** by
  the 2D sprite path's highlight alone (below): white when unnamed, so a specular
 diff --git a/README.md b/README.md
-index d938029..e4b689d 100644
+index 75c191d7..3e82a586 100644
 --- a/README.md
 +++ b/README.md
 @@ -68,7 +68,7 @@ code quietly contradicts.
@@ -69,7 +69,7 @@ index d938029..e4b689d 100644
  | **Ground bias for decals** | A blended mesh that lies on another one (a ring under a unit, a scorch mark) flickers by rounding; `Ground Bias` in the material inspector draws it with a small depth bias toward the camera, so it wins the tie and nothing else changes. The recipe: a mesh that follows the ground, Transparent on, a sorting layer below zero, Ground Bias on. Off by default, and no pipeline is built until something asks ([ARCHITECTURE.md](ARCHITECTURE.md)) |
  | **2D draw order and nine-slice** | A **sorting layer** is the first key of both passes (in the blended pass it overrules depth, so a HUD strip sits over a nearer sprite; in the opaque pass it only reorders the calls, since depth still decides what is in front), **y-sort** ranks a draw by its origin's world y plus an offset so a lower sprite is drawn later, and a scene that sets neither is drawn in the order it always was. A **world nine-slice** (`NineSliceComponent`) is a panel or a ground strip of up to nine quads whose corners keep their pixel size while its edges stretch to a box of any size; its size is the box, so the scale tool writes the size and leaves the scale alone. A sheet of 64 cells is one draw call and 64 separate PNGs are 64 (counted device-free in `test_renderplan`). A texture's filter, wrap, mip chain and alpha border can be set in the editor's **Texture Import** panel (click a texture in the Content Browser; *Pixel art* is nearest, clamped, one mip level), which writes the `.meta` keeping its identity |
 diff --git a/UPGRADING.md b/UPGRADING.md
-index c02107c..e4c109c 100644
+index a095f2c2..ccb5c4bb 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
@@ -90,7 +90,7 @@ index c02107c..e4c109c 100644
  Level:      Behaviour (the picture of a lit material that names an `EmissiveTexture`), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
  Changed:    `shader.frag` multiplies the emission (colour x strength) of a lit material that names a map by that map's texel, at the surface's UV (tiling and offset included). `PushConstantData::kEmissiveMapSampled` is true, and the editor's "Emissive Map" box now turns a black emission white at strength 1 on the first map chosen (a colour or strength already chosen is kept); it no longer says the map is not sampled.
 diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
-index 7089b16..656e41d 100644
+index 7089b163..656e41df 100644
 --- a/assets/shaders/shader.frag
 +++ b/assets/shaders/shader.frag
 @@ -38,7 +38,8 @@ layout(set = 0, binding = 3) uniform samplerCube pointShadowMaps[POINT_SHADOW_CA
@@ -188,10 +188,10 @@ index 7089b16..656e41d 100644
      vec3 V = normalize(ubo.cameraPosition.xyz - fragWorldPos);
      vec3 F0 = mix(vec3(0.04), albedo, metallic);
 diff --git a/src/core/Components.hpp b/src/core/Components.hpp
-index 812fe5e..948528a 100644
+index e2dc7a7c..caf8a530 100644
 --- a/src/core/Components.hpp
 +++ b/src/core/Components.hpp
-@@ -1016,8 +1016,8 @@ struct MaterialComponent {
+@@ -1017,8 +1017,8 @@ struct MaterialComponent {
      // overlay, gloss and the emissive map are ignored (the slots are taken), and so is the UV transform: the weight map is read at the mesh's own UV and
      // each soil at that UV times `scale`. A map saved without an alpha channel reads alpha 1 everywhere, which is a full share of soil D: paint D's share
      // into the alpha channel. A missing weight map file is white (an even mix of the four), a missing soil file the checkerboard, an unnamed soil white.
@@ -203,7 +203,7 @@ index 812fe5e..948528a 100644
          bool enabled{false};
          std::string weightMapPath;
 diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
-index 87dc388..7300813 100644
+index 87dc388c..73008133 100644
 --- a/src/core/RenderSystem.cpp
 +++ b/src/core/RenderSystem.cpp
 @@ -784,9 +784,6 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
@@ -229,7 +229,7 @@ index 87dc388..7300813 100644
          // Both texture paths used to be fields nothing read.
          if (const auto* material = materialComponent; material && renderable.soilBlended) {
 diff --git a/src/core/RenderSystem.hpp b/src/core/RenderSystem.hpp
-index 8ab3da0..d3507ee 100644
+index 8ab3da03..d3507eed 100644
 --- a/src/core/RenderSystem.hpp
 +++ b/src/core/RenderSystem.hpp
 @@ -597,12 +597,6 @@ public:
@@ -246,10 +246,10 @@ index 8ab3da0..d3507ee 100644
      // the probe, the material (or its defaults), an imported surface when
      // `surface` is one (ResolveSurface), a 2D sprite's packing, and the skin's
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index 21b9aa7..ef77ffe 100644
+index fa7e1d6e..b3afb688 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
-@@ -1248,9 +1248,6 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
+@@ -1254,9 +1254,6 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                      if (ImGui::IsItemHovered()) {
                          ImGui::SetTooltip("How many times each soil repeats across the mesh's UV square.");
                      }
@@ -260,7 +260,7 @@ index 21b9aa7..ef77ffe 100644
              }
  
 diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
-index 26e650a..fc3d8bc 100644
+index 26e650a0..fc3d8bc8 100644
 --- a/src/renderer/VulkanPipeline.hpp
 +++ b/src/renderer/VulkanPipeline.hpp
 @@ -252,9 +252,9 @@ struct PushConstantData {
@@ -276,10 +276,10 @@ index 26e650a..fc3d8bc 100644
      // The low byte is switches; the twelve bits above it are a UV transform
      // slot. The packing itself, and the reasons for its shape, are in
 diff --git a/tests/test_device.cpp b/tests/test_device.cpp
-index b30d890..ae6358e 100644
+index 04188456..478870e7 100644
 --- a/tests/test_device.cpp
 +++ b/tests/test_device.cpp
-@@ -706,9 +706,8 @@ static void testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(DeviceFixture& f)
+@@ -710,9 +710,8 @@ static void testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(DeviceFixture& f)
      f.device->GetDevice().destroyDescriptorSetLayout(layout);
  }
  
@@ -291,7 +291,7 @@ index b30d890..ae6358e 100644
      const vk::DescriptorSetLayout layout = makeMaterialLayout(f.device->GetDevice());
      {
          TextureRegistry textures(*f.device, f.pool, layout);
-@@ -748,24 +747,24 @@ static void testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(DeviceFixture&
+@@ -752,24 +751,24 @@ static void testASoilBlendTakesTheFiveSlotsWhenTheShaderSamplesIt(DeviceFixture&
              return std::array<uint32_t, 5>{r.albedoTextureID, r.normalTextureID, r.ormTextureID, r.overlayTextureID, r.glossTextureID};
          };
  
@@ -322,7 +322,7 @@ index b30d890..ae6358e 100644
          const entt::entity first = ground(registry);
          const entt::entity second = ground(registry);
          TransformSystem::UpdateWorldTransforms(registry);
-@@ -1990,7 +1989,7 @@ int main() {
+@@ -2430,7 +2429,7 @@ int main() {
      testTheGatherHandsTheSortsTheLayerAndTheRankOfEachRenderable(*fixture);
      testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
      testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
@@ -332,7 +332,7 @@ index b30d890..ae6358e 100644
      testAReplacedMeshKeepsItsId(*fixture);
      testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
 diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
-index 57cd783..55db1b2 100644
+index 57cd7835..55db1b2c 100644
 --- a/tests/test_materials.cpp
 +++ b/tests/test_materials.cpp
 @@ -2970,12 +2970,15 @@ static void testASoilBlendIsOneBitOfTheRecordAndItsScale() {

@@ -1,4 +1,4 @@
-From cbe77e8e8f08c4c5fbba490f9fa2ff7255559e04 Mon Sep 17 00:00:00 2001
+From f549623efedca9f07f16a4ba0f919694705f1ca4 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Fri, 25 Dec 2026 02:27:26 +0000
 Subject: [PATCH 5/9] HK7, step 4: the mist is drawn, by the stock shader and
@@ -28,10 +28,10 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  create mode 100644 assets/shaders/fog.glsl
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index c3ad280..fb9e6d5 100644
+index a5f47c2b..399e6889 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -1290,7 +1290,7 @@ no projected decal yet (stage B of HK10, after S21).
+@@ -1310,7 +1310,7 @@ no projected decal yet (stage B of HK10, after S21).
  
  **A game's own surface shaders (HK9).** `MaterialComponent::surfaceShaderPath` names a compiled fragment shader (`.spv`) that draws that material's surface instead of the engine's, with the stock vertex
  shader. The contract it is written against is `src/renderer/surface/surface_interface.glsl` (the six varyings and the record index, the scene block, the five material maps, the material's three `vec4`
@@ -41,7 +41,7 @@ index c3ad280..fb9e6d5 100644
  `RenderSystem::SyncResources` first meets it (so no first draw waits), and `ScenePipelines` binds it: an opaque batch and a blended run are cut where the shader changes, never regrouped, and a draw that names
  none is bound and recorded exactly as before. A path that cannot be built is logged once, drawn with the stock shader and counted (`Surface shader fallbacks` in `[Counts]`, only when a frame had one). It is not
 diff --git a/README.md b/README.md
-index 607c29e..1ede08f 100644
+index ea2331a7..20431d37 100644
 --- a/README.md
 +++ b/README.md
 @@ -66,7 +66,7 @@ code quietly contradicts.
@@ -54,7 +54,7 @@ index 607c29e..1ede08f 100644
  | **Blended soils** | A lit material may blend four soil pictures by a weight map (`SoilBlend`: red, green, blue and alpha are soils A to D, each repeated `Scale` times across the mesh's UV), for a ground that is one mesh. The blend takes the place of the albedo, normal and ORM maps: the surface is flat-shaded by its own normal |
  | **2D sprites** | An unlit material can be drawn as a 2D sprite: its texel times its tint times an ambient, plus an additive overlay map (a baked lightmap) that the tint does not dim, clamped per draw as an 8-bit target would — carried in the per-draw record's unused fields, so the record stays 128 bytes. Lit by 2D point lights through a normal map, lying flat or standing up (an upright statue lit up its height), with an optional Blinn highlight from a gloss map |
 diff --git a/UPGRADING.md b/UPGRADING.md
-index e4c109c..4108268 100644
+index ccb5c4bb..f8f0928c 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
@@ -74,7 +74,7 @@ index e4c109c..4108268 100644
  ### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
  Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
  Changed:    `shader.frag` draws a surface with the block on as the blend `core/SoilBlend.hpp` states: the weight map's red, green, blue and alpha as the shares of soils A to D, each soil at the mesh UV times `Scale`, the mix taking the albedo map's place before the vertex colour and the tint, on the compact scene set too, with the surface's own normal and its roughness, metallic and AO constants. The weight map is read at its base level, half a texel inside. `PushConstantData::kSoilBlendSampled` is true, the editor no longer says the block is not sampled, and `RenderSystem::SoilSampling` (the switch that let a suite run the sync before the shader) is removed.
-@@ -192,9 +202,9 @@ Migrator:   none.
+@@ -582,9 +592,9 @@ Migrator:   none.
  Switch:     do not ask.
  Verified:   `test_gpupass` on lavapipe (the pictures bit for bit the same with and without the prepass; the depth read back at analytic values, orthographic and perspective, after a resize, asked both ways), the same suite with the Khronos validation layer and synchronization validation forced on (no message); `test_speed`; no game suite run.
  
@@ -86,7 +86,7 @@ index e4c109c..4108268 100644
  Affects:    A game whose own shader declares the scene block keeps working (it reads a prefix). A game that fills a `UniformBufferObject` by position, or compares its size, sees one more member.
  To do:      Nothing.
  Fallout:    None.
-@@ -202,11 +212,11 @@ Migrator:   none.
+@@ -592,11 +602,11 @@ Migrator:   none.
  Switch:     none needed: a falloff of 0 (the default) leaves the lanes zero.
  Verified:   `test_materials` (every committed blob's declared members at C++'s offsets), `test_gpupass` on lavapipe (the lanes written, and zeros when there is no layer), `test_cascades` (the closed form and the lanes); `tools/fixtures.py diff` against the tree before this wave.
  
@@ -101,7 +101,7 @@ index e4c109c..4108268 100644
  Fallout:    None.
  Migrator:   none.
  Switch:     leave the falloff at 0.
-@@ -446,7 +456,7 @@ Verified:   `test_device` holds the records of every draw of AllPasses and MainS
+@@ -836,7 +846,7 @@ Verified:   `test_device` holds the records of every draw of AllPasses and MainS
  
  ### HK9, step 1: the contract a game's own surface shader is written against    the commit that carries this entry, 24 December 2026
  Level:      Additive (a GLSL include and a header; nothing includes them yet)
@@ -112,7 +112,7 @@ index e4c109c..4108268 100644
  Fallout:    none: no shader job includes the file, so no `.spv` changes.
 diff --git a/assets/shaders/fog.glsl b/assets/shaders/fog.glsl
 new file mode 100644
-index 0000000..1617d5f
+index 00000000..1617d5fd
 --- /dev/null
 +++ b/assets/shaders/fog.glsl
 @@ -0,0 +1,66 @@
@@ -183,7 +183,7 @@ index 0000000..1617d5f
 +
 +#endif // SUPERSONIC_FOG_GLSL
 diff --git a/assets/shaders/scene_ubo.glsl b/assets/shaders/scene_ubo.glsl
-index 330d007..93ccbd2 100644
+index 330d0075..93ccbd26 100644
 --- a/assets/shaders/scene_ubo.glsl
 +++ b/assets/shaders/scene_ubo.glsl
 @@ -51,6 +51,8 @@ layout(set = 0, binding = 0) uniform UniformBufferObject {
@@ -196,7 +196,7 @@ index 330d007..93ccbd2 100644
  
  // The froxel grid. Must match core/ClusterGrid.hpp.
 diff --git a/assets/shaders/shader.frag b/assets/shaders/shader.frag
-index 656e41d..e74827d 100644
+index 656e41df..e74827df 100644
 --- a/assets/shaders/shader.frag
 +++ b/assets/shaders/shader.frag
 @@ -14,6 +14,7 @@ layout(location = 0) out vec4 outColor;
@@ -238,7 +238,7 @@ index 656e41d..e74827d 100644
      outColor = vec4(color, albedoTex.a * instances[fragInstance].albedoColor.a);
  
 diff --git a/src/core/RenderSettings.hpp b/src/core/RenderSettings.hpp
-index 550a74c..77c457c 100644
+index 550a74c7..77c457c8 100644
 --- a/src/core/RenderSettings.hpp
 +++ b/src/core/RenderSettings.hpp
 @@ -143,8 +143,8 @@ struct RenderSettings {
@@ -253,10 +253,10 @@ index 550a74c..77c457c 100644
      float fogHeightFalloff{0.0f};
  
 diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
-index ef77ffe..821fc54 100644
+index b3afb688..b5bff49e 100644
 --- a/src/editor/InspectorPanel.cpp
 +++ b/src/editor/InspectorPanel.cpp
-@@ -385,7 +385,7 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
+@@ -391,7 +391,7 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
      ImGui::DragFloat("Base Height", &rendering.fogBaseHeight, 0.05f, -10000.0f, 10000.0f, "%.2f");
      ImGui::EndDisabled();
      ImGui::TextDisabled("Above zero the fog lies in hollows: full up to the base height, "
@@ -266,7 +266,7 @@ index ef77ffe..821fc54 100644
      ImGui::Spacing();
      ImGui::SeparatorText("Sun Shadows");
 diff --git a/src/renderer/FogHeight.hpp b/src/renderer/FogHeight.hpp
-index fc7b9cb..a6b5f34 100644
+index fc7b9cb0..a6b5f34e 100644
 --- a/src/renderer/FogHeight.hpp
 +++ b/src/renderer/FogHeight.hpp
 @@ -7,9 +7,8 @@
@@ -282,7 +282,7 @@ index fc7b9cb..a6b5f34 100644
  // The density at height y is 1 at and below `base`, and exp(-falloff (y - base)) above it: a layer that fills the
  // hollows and thins upward. A surface's fog thickness is f = distance * density * m, where m is the mean of that
 diff --git a/src/renderer/SurfaceContract.hpp b/src/renderer/SurfaceContract.hpp
-index dfddab4..0a53346 100644
+index dfddab4b..0a533468 100644
 --- a/src/renderer/SurfaceContract.hpp
 +++ b/src/renderer/SurfaceContract.hpp
 @@ -32,8 +32,7 @@ inline constexpr const char* kParam1Member = "material";
@@ -296,7 +296,7 @@ index dfddab4..0a53346 100644
  inline constexpr const char* kRealClockLane = "surfaceClock.y";
  
 diff --git a/src/renderer/VulkanPipeline.hpp b/src/renderer/VulkanPipeline.hpp
-index fc3d8bc..e2713cf 100644
+index fc3d8bc8..e2713cf6 100644
 --- a/src/renderer/VulkanPipeline.hpp
 +++ b/src/renderer/VulkanPipeline.hpp
 @@ -110,13 +110,13 @@ struct UniformBufferObject {
@@ -317,7 +317,7 @@ index fc3d8bc..e2713cf 100644
  
      // The light array USED to live here, a fixed eight of them. It is a storage
 diff --git a/src/renderer/surface/surface_interface.glsl b/src/renderer/surface/surface_interface.glsl
-index 504ca4d..9b51421 100644
+index 504ca4da..9b51421e 100644
 --- a/src/renderer/surface/surface_interface.glsl
 +++ b/src/renderer/surface/surface_interface.glsl
 @@ -14,7 +14,7 @@
@@ -365,7 +365,7 @@ index 504ca4d..9b51421 100644
  
  #endif // SUPERSONIC_SURFACE_INTERFACE_GLSL
 diff --git a/tests/test_materials.cpp b/tests/test_materials.cpp
-index 55db1b2..a6f49d7 100644
+index 55db1b2c..a6f49d71 100644
 --- a/tests/test_materials.cpp
 +++ b/tests/test_materials.cpp
 @@ -23,6 +23,7 @@

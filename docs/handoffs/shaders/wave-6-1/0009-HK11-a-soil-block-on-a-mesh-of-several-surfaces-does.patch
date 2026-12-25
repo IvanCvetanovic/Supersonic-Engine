@@ -1,4 +1,4 @@
-From 100be6eaaae0ad07ed4864d05d45dc587b2f4776 Mon Sep 17 00:00:00 2001
+From ea11b26fbae1fe5d16ec986039258cf0c8148324 Mon Sep 17 00:00:00 2001
 From: IvanCvetanovic <icvetanovic99@gmail.com>
 Date: Fri, 25 Dec 2026 04:29:30 +0000
 Subject: [PATCH 9/9] HK11: a soil block on a mesh of several surfaces does
@@ -24,10 +24,10 @@ Claude-Session: https://claude.ai/code/session_01XacYHyiZgzfHjwQN68wjpf
  7 files changed, 92 insertions(+), 10 deletions(-)
 
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 32d68cb..0437c62 100644
+index 163b5cc1..9dd31807 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -782,9 +782,14 @@ scene set has no lit surface, so it has no emissive map either.
+@@ -792,9 +792,14 @@ scene set has no lit surface, so it has no emissive map either.
  
  **Blended soils** (`MaterialComponent::soilBlend`, HK11) take all five slots
  instead. On a LIT surface, not skinned, drawn by the stock shader, whose block
@@ -46,7 +46,7 @@ index 32d68cb..0437c62 100644
  cleared and no cut-out; the set repeats, and the shadow caster is solid.
  `shader.frag`'s `soilAlbedo` is `core/SoilBlend.hpp` on the GPU: the weight
 diff --git a/UPGRADING.md b/UPGRADING.md
-index 5b86164..2db2e26 100644
+index d4a886dd..faf276d2 100644
 --- a/UPGRADING.md
 +++ b/UPGRADING.md
 @@ -125,7 +125,7 @@ Verified:   `test_gpupass` (the drawn mist against `FogVisibility` within 1/255
@@ -59,7 +59,7 @@ index 5b86164..2db2e26 100644
  Fallout:    a game's picture goldens of a scene with a soil blend move. The fifteen pictures the engine's fixtures and reference scenes had before draw byte for byte as before, on the full and the compact scene set (scratch blobs on lavapipe).
  Migrator:   none.
 diff --git a/docs/planning/2026-11-27-plan/cards/HK11.md b/docs/planning/2026-11-27-plan/cards/HK11.md
-index 73fcde2..1543967 100644
+index 73fcde2b..1543967e 100644
 --- a/docs/planning/2026-11-27-plan/cards/HK11.md
 +++ b/docs/planning/2026-11-27-plan/cards/HK11.md
 @@ -8,7 +8,7 @@ Built in the cloud on 24 December 2026 on branch `cloud/w6-gather`, commits `HK1
@@ -72,10 +72,10 @@ index 73fcde2..1543967 100644
  - **The editor.** A "Soil Blend" section for lit materials with its own slot names, and a note that the shader does not sample it yet.
  
 diff --git a/src/core/Components.hpp b/src/core/Components.hpp
-index 948528a..2e4bacd 100644
+index caf8a530..fe3e2ae8 100644
 --- a/src/core/Components.hpp
 +++ b/src/core/Components.hpp
-@@ -1016,8 +1016,9 @@ struct MaterialComponent {
+@@ -1017,8 +1017,9 @@ struct MaterialComponent {
      // overlay, gloss and the emissive map are ignored (the slots are taken), and so is the UV transform: the weight map is read at the mesh's own UV and
      // each soil at that UV times `scale`. A map saved without an alpha channel reads alpha 1 everywhere, which is a full share of soil D: paint D's share
      // into the alpha channel. A missing weight map file is white (an even mix of the four), a missing soil file the checkerboard, an unnamed soil white.
@@ -88,7 +88,7 @@ index 948528a..2e4bacd 100644
          bool enabled{false};
          std::string weightMapPath;
 diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
-index 7300813..c642585 100644
+index 73008133..c6425859 100644
 --- a/src/core/RenderSystem.cpp
 +++ b/src/core/RenderSystem.cpp
 @@ -911,8 +911,11 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
@@ -106,7 +106,7 @@ index 7300813..c642585 100644
          // Both texture paths used to be fields nothing read.
          if (const auto* material = materialComponent; material && renderable.soilBlended) {
 diff --git a/src/core/RenderSystem.hpp b/src/core/RenderSystem.hpp
-index d3507ee..ec99187 100644
+index d3507eed..ec991878 100644
 --- a/src/core/RenderSystem.hpp
 +++ b/src/core/RenderSystem.hpp
 @@ -594,7 +594,8 @@ public:
@@ -120,10 +120,10 @@ index d3507ee..ec99187 100644
  
      // The 128 bytes one draw writes into the instance buffer: the model matrix,
 diff --git a/tests/test_device.cpp b/tests/test_device.cpp
-index ae6358e..1419241 100644
+index 478870e7..f4189a5a 100644
 --- a/tests/test_device.cpp
 +++ b/tests/test_device.cpp
-@@ -833,6 +833,77 @@ static void testASoilBlendTakesTheFiveSlots(DeviceFixture& f) {
+@@ -837,6 +837,77 @@ static void testASoilBlendTakesTheFiveSlots(DeviceFixture& f) {
      f.device->GetDevice().destroyDescriptorSetLayout(layout);
  }
  
@@ -201,7 +201,7 @@ index ae6358e..1419241 100644
  // HK9: A DRAW THAT NAMES NO SURFACE SHADER WRITES THE RECORD IT WROTE BEFORE. The digests were taken with the gather and the record builder as they stood
  // before this item (the builder only moved, out of RenderSystem.cpp's anonymous namespace), over every draw of the two reference scenes, expanded by
  // section as the pass expands them. A digest covers what the material decides (colour, factors, emission, flags, probe, skin); the model matrix is
-@@ -1990,6 +2061,7 @@ int main() {
+@@ -2430,6 +2501,7 @@ int main() {
      testTheReferenceScenesWriteTheRecordsTheyWroteBefore(*fixture);
      testAnEmissiveMapTakesTheOverlaySlotOfALitSurface(*fixture);
      testASoilBlendTakesTheFiveSlots(*fixture);
