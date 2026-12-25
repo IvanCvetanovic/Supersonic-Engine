@@ -4,6 +4,7 @@
 // runs its --check), and never from the C++ under test.
 
 #include "TestHarness.hpp"
+#include "NavFixtures.hpp"
 
 #include "core/Activation.hpp"
 #include "core/Application.hpp"
@@ -12,6 +13,8 @@
 #include "core/EntityIds.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/NavGrid.hpp"
+#include "core/NavSystem.hpp"
 #include "core/PathFollowerSystem.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
@@ -1059,6 +1062,66 @@ void testTheHashSeesAFollower() {
     CHECK(StateHash::Compute(moved.registry) == base);
 }
 
+// ---- routes: a navigation path walked --------------------------------------------------------------------------------------------
+
+void testANavigationRouteIsWalked() {
+    // Five by four, a wall down the middle column with a gap at the bottom row.
+    const NavGrid grid = navfix::FromPicture({"..#..", "..#..", "..#..", "....."});
+    NavBounds bounds;
+    bounds.origin = glm::vec3(0.0f);
+    bounds.cellSize = 1.0f;
+    const glm::vec3 from = bounds.CellCenter(0, 0) + glm::vec3(0.3f, 0.0f, -0.2f);
+    const glm::vec3 to = bounds.CellCenter(4, 0);
+    const NavRoute route = NavSystem::FindRoute(grid, bounds, from, to);
+    CHECK(route.found && route.waypoints.size() >= 3u);
+    if (!route.found) return;
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity unit = makeEntity(registry, "Unit", from);
+    PathFollowerSystem::RouteOptions options;
+    options.offset = glm::vec3(0.0f, 0.5f, 0.0f);
+    options.facing = PathFacing::Yaw;
+    CHECK(PathFollowerSystem::FollowRoute(registry, unit, route.waypoints, 3.0f, options));
+    if (!registry.all_of<PathFollowerComponent>(unit)) return;
+    const auto& follower = registry.get<PathFollowerComponent>(unit);
+    CHECK(follower.route.size() == route.waypoints.size() + 1u);
+    CHECK(sameBits(follower.route.front(), from));   // it starts where it is: the offset is for the route's points
+    CHECK(sameBits(follower.route[1], route.waypoints[0] + options.offset));
+    const float length = PathFollowerSystem::PathOf(registry, unit).Length();
+    float walked = 0.0f;
+    glm::vec3 last = from;
+    int ticks = 0;
+    while (!registry.get<PathFollowerComponent>(unit).finished && ticks < 600) {
+        PathFollowerSystem::Update(registry, 1.0f / 60.0f);
+        const glm::vec3 now = registry.get<TransformComponent>(unit).position;
+        walked += gap(now, last);
+        last = now;
+        ++ticks;
+    }
+    CHECK_MSG(std::fabs(static_cast<float>(ticks) - length / 3.0f * 60.0f) <= 1.5f, std::to_string(ticks));
+    // The straight line between two ticks cuts a corner: never longer than the route, and short by at most (1 - 1/sqrt 2) of a step (0.05) at each turn of up to 90 degrees.
+    CHECK_MSG(walked <= length + 1e-4f && walked >= length - 0.015f * static_cast<float>(registry.get<PathFollowerComponent>(unit).route.size() - 2u),
+              std::to_string(walked) + " " + std::to_string(length));
+    CHECK(sameBits(last, route.waypoints.back() + options.offset));
+
+    // Without starting at the entity, the first point is the route's.
+    options.fromEntity = false;
+    CHECK(PathFollowerSystem::FollowRoute(registry, unit, route.waypoints, 3.0f, options));
+    CHECK(registry.get<PathFollowerComponent>(unit).route.size() == route.waypoints.size());
+    CHECK(registry.get<PathFollowerComponent>(unit).distance == 0.0f && !registry.get<PathFollowerComponent>(unit).finished);
+
+    // Refusals change nothing.
+    const std::vector<glm::vec3> before = registry.get<PathFollowerComponent>(unit).route;
+    CHECK(!PathFollowerSystem::FollowRoute(registry, unit, {}, 3.0f));
+    CHECK(!PathFollowerSystem::FollowRoute(registry, unit, {{0, 0, std::numeric_limits<float>::quiet_NaN()}}, 3.0f));
+    CHECK(!PathFollowerSystem::FollowRoute(registry, unit, std::vector<glm::vec3>(kMaxSplinePoints, glm::vec3(0.0f)), 3.0f));   // one more with its own place
+    CHECK(!PathFollowerSystem::FollowRoute(registry, registry.create(), route.waypoints, 3.0f));   // no transform
+    CHECK(registry.get<PathFollowerComponent>(unit).route == before);
+    CHECK(PathFollowerSystem::FollowRoute(registry, unit, {bounds.CellCenter(4, 3)}, 3.0f));   // one point: there, from here
+    CHECK(registry.get<PathFollowerComponent>(unit).route.size() == 2u);
+}
+
 static void runTests() {
     testTheTablesAreTheReferences();
     testArcLengthsAreTheKnownOnes();
@@ -1087,6 +1150,7 @@ static void runTests() {
     testAReplayIsHeldToTheFollowers();
     testASaveMidWalkGoesOn();
     testTheHashSeesAFollower();
+    testANavigationRouteIsWalked();
 }
 
-TEST_MAIN("test_spline", 750)
+TEST_MAIN("test_spline", 775)

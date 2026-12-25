@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A route can be walked: `PathFollowerSystem::FollowRoute` (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Compile. A new static function; nothing existing changes.
+**Changed:** `PathFollowerSystem::FollowRoute(registry, entity, points, speed, options)` gives an entity a route of world points (`NavRoute::waypoints`, for one) and starts it at distance 0: the entity's own position is put before the first point (`options.fromEntity`), `options.offset` is added to every point, `mode` and `facing` are set, and any spline reference is dropped. It returns false, changing nothing, for no Transform, no points, a point that is not finite, or more than 4096. There is no script ABI block: a script writes the component's fields, a game calls the function.
+**Affects:** nothing that does not call it.
+**To do:** nothing.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** opt-in.
+**Verified:** `test_spline` (a route from `NavSystem::FindRoute` walked to its last waypoint in length/speed ticks).
+
 ### Path followers move in the tick (HU8)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only for a world with a `PathFollowerComponent`, which no earlier scene has.

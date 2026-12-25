@@ -32,6 +32,19 @@ public:
 
     // The path a follower walks, in world space: its route, else its spline's, else its parent's. Empty when it has none.
     static SplinePath PathOf(const entt::registry& registry, entt::entity follower);
+
+    struct RouteOptions {
+        PathMode mode{PathMode::Once};
+        PathFacing facing{PathFacing::None};
+        // Added to every route point (a unit's half height above the floor of its cells).
+        glm::vec3 offset{0.0f};
+        // Walk from where the entity is now: its position is put before the first point.
+        bool fromEntity{true};
+    };
+    // Gives `entity` a route of world points (NavRoute::waypoints, for one) and starts it at distance 0, adding the component if it has none and forgetting its spline.
+    // False, and nothing changes, when the entity has no Transform or the points are empty or not finite.
+    static bool FollowRoute(entt::registry& registry, entt::entity entity, const std::vector<glm::vec3>& points, float speed, const RouteOptions& options);
+    static bool FollowRoute(entt::registry& registry, entt::entity entity, const std::vector<glm::vec3>& points, float speed);
 };
 
 } // namespace Supersonic

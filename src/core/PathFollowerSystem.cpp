@@ -211,4 +211,31 @@ void PathFollowerSystem::Update(entt::registry& registry, float gameTick) {
     }
 }
 
+bool PathFollowerSystem::FollowRoute(entt::registry& registry, entt::entity entity, const std::vector<glm::vec3>& points, float speed, const RouteOptions& options) {
+    if (!registry.valid(entity) || !registry.all_of<TransformComponent>(entity) || points.empty()) return false;
+    std::vector<glm::vec3> route;
+    route.reserve(points.size() + 1);
+    if (options.fromEntity) route.push_back(glm::vec3(TransformSystem::CurrentWorldMatrix(registry, entity)[3]));
+    for (const glm::vec3& point : points) route.push_back(point + options.offset);
+    for (const glm::vec3& point : route) {
+        if (!finite3(point)) return false;
+    }
+    if (route.size() > kMaxSplinePoints) return false;
+
+    auto& follower = registry.get_or_emplace<PathFollowerComponent>(entity);
+    follower.spline = EntityRef{};
+    follower.route = std::move(route);
+    follower.speed = speed;
+    follower.mode = options.mode;
+    follower.facing = options.facing;
+    follower.distance = 0.0f;
+    follower.backwards = false;
+    follower.finished = false;
+    return true;
+}
+
+bool PathFollowerSystem::FollowRoute(entt::registry& registry, entt::entity entity, const std::vector<glm::vec3>& points, float speed) {
+    return FollowRoute(registry, entity, points, speed, RouteOptions{});
+}
+
 } // namespace Supersonic
