@@ -21,6 +21,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/CharacterController.hpp"
 #include "core/Components.hpp"
+#include "core/ConvexHull.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/WorldShapes.hpp"
@@ -729,6 +730,106 @@ void testBoxContactsAgreeWithIntersection() {
     }
     CHECK_MSG(met > 80 && missed > 80, "met " + std::to_string(met) + " missed " + std::to_string(missed));
     CHECK_MSG(facesAloneWrong > 0, "the control: without the edge pairs some separated boxes look like they meet");
+}
+
+// The same for a general hull: any convex shape that meets a triangle is told so. The oracle clips the triangle, in doubles, by every plane through three
+// of the hull's corners that has all the others behind it. It asks the hull for its corners only: ConvexHull's faces are merged with a tolerance, and a
+// merged face can lie a centimetre off one of its own corners.
+bool hullMeetsTriangle(const std::vector<glm::vec3>& corners, const std::array<glm::vec3, 3>& tri, double grow) {
+    glm::dvec3 centre(0.0);
+    for (const glm::vec3& v : corners) centre += glm::dvec3(v);
+    centre /= static_cast<double>(corners.size());
+    std::vector<glm::dvec3> grown;
+    for (const glm::vec3& v : corners) grown.push_back(centre + (glm::dvec3(v) - centre) * grow);
+    std::vector<glm::dvec3> polygon(tri.begin(), tri.end());
+    for (size_t i = 0; i < grown.size(); ++i) {
+        for (size_t j = i + 1; j < grown.size(); ++j) {
+            for (size_t k = j + 1; k < grown.size(); ++k) {
+                glm::dvec3 normal = glm::cross(grown[j] - grown[i], grown[k] - grown[i]);
+                if (glm::length(normal) < 1e-12) continue;
+                normal = glm::normalize(normal);
+                double low = 0.0;
+                double high = 0.0;
+                for (const glm::dvec3& v : grown) {
+                    low = std::min(low, glm::dot(normal, v - grown[i]));
+                    high = std::max(high, glm::dot(normal, v - grown[i]));
+                }
+                if (high > 1e-9 && low < -1e-9) continue;   // corners on both sides: not a face
+                if (high > 1e-9) normal = -normal;
+                std::vector<glm::dvec3> kept;
+                for (size_t n = 0; n < polygon.size(); ++n) {
+                    const glm::dvec3 a = polygon[n];
+                    const glm::dvec3 b = polygon[(n + 1) % polygon.size()];
+                    const double da = glm::dot(normal, a - grown[i]);
+                    const double db = glm::dot(normal, b - grown[i]);
+                    if (da <= 0.0) kept.push_back(a);
+                    if ((da > 0.0) != (db > 0.0)) kept.push_back(a + (b - a) * (da / (da - db)));
+                }
+                polygon = kept;
+                if (polygon.empty()) return false;
+            }
+        }
+    }
+    return true;
+}
+
+void testHullContactsAgreeWithClipping() {
+    Lcg rng{1u};
+    int met = 0;
+    int apart = 0;
+    int silent = 0;
+    for (int round = 0; round < 60000 && met < 20000; ++round) {
+        std::vector<glm::vec3> points;
+        const int count = 4 + static_cast<int>(rng.next() % 5u);
+        for (int i = 0; i < count; ++i) points.push_back(rng.point(1.0f));
+        ConvexHull hull;
+        if (!hull.Build(points)) continue;
+        const std::array<glm::vec3, 3> tri{rng.point(1.5f), rng.point(1.5f), rng.point(1.5f)};
+        Level level;
+        if (!level.mesh.Build({tri[0], tri[1], tri[2]}, {0, 1, 2}).empty()) continue;
+        CHECK(MeshCollision::Place(level.mesh, glm::mat4(1.0f), true, level.placed));
+        CollisionHull::Instance instance;
+        instance.hull = &hull;
+        const std::vector<glm::vec3>& vertices = hull.vertices();
+        const bool meets = hullMeetsTriangle(vertices, tri, 0.99);
+        const bool misses = !hullMeetsTriangle(vertices, tri, 1.01);
+        if (!meets && !misses) continue;
+        MeshCollision::Collector collector;
+        collector.Hull(level.placed, instance, 0.0f);
+        const MeshCollision::Manifold manifold = collector.Reduce();
+        float deepest = -1.0f;
+        for (int i = 0; i < manifold.count; ++i) deepest = std::max(deepest, manifold.points[static_cast<size_t>(i)].penetration);
+        if (misses) {
+            ++apart;
+            CHECK_MSG(deepest < 0.02f, "round " + std::to_string(round) + " apart, but " + std::to_string(deepest) + " deep");
+            continue;
+        }
+        ++met;
+        if (deepest < 0.0f) {
+            ++silent;
+            continue;
+        }
+        // Pushed out along the deepest contact, again and again as a solver would, it comes free.
+        CollisionHull::Instance moved = instance;
+        bool free = false;
+        for (int step = 0; step < 32 && !free; ++step) {
+            MeshCollision::Collector again;
+            again.Hull(level.placed, moved, 0.0f);
+            const MeshCollision::Manifold now = again.Reduce();
+            const MeshCollision::Contact* worst = nullptr;
+            for (int i = 0; i < now.count; ++i) {
+                const MeshCollision::Contact& contact = now.points[static_cast<size_t>(i)];
+                if (worst == nullptr || contact.penetration > worst->penetration) worst = &contact;
+            }
+            if (worst != nullptr && worst->penetration > 0.0f) moved.origin += worst->normal * (worst->penetration + 0.005f);
+            std::vector<glm::vec3> at;
+            for (const glm::vec3& v : vertices) at.push_back(v + moved.origin);
+            free = !hullMeetsTriangle(at, tri, 0.99);
+        }
+        CHECK_MSG(free, "round " + std::to_string(round) + " never came free");
+    }
+    CHECK_MSG(met > 5000 && apart > 5000, "met " + std::to_string(met) + " apart " + std::to_string(apart));
+    CHECK_MSG(silent == 0, std::to_string(silent) + " of " + std::to_string(met) + " overlapping hulls were told of nothing");
 }
 
 // The face test lets a point lie over an edge by a hair. On a thin triangle a slack on each edge's half-plane runs far past the tip, so that a
@@ -1992,6 +2093,7 @@ void runTests() {
     testOneSidedAndMirrored();
     testAGapIsKeptForTheNearestSurfaceOnly();
     testBoxContactsAgreeWithIntersection();
+    testHullContactsAgreeWithClipping();
     testABoxOnAFloorRestsOnItsCorners();
     testABoxInACornerAndOverARidge();
     testTheCacheBuildsOnceAndRemembersFailure();

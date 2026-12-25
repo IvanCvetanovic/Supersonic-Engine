@@ -398,8 +398,10 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
             }
         }
 
+        bool touching = false;
         const auto push = [&](const glm::vec3& normal, const glm::vec3& point, float penetration) {
             if (penetration < -margin) return;
+            touching = touching || penetration >= 0.0f;
             Candidate candidate;
             candidate.contact = Contact{normal, point, penetration, triangle.index};
             candidate.vertex = triangle.vertex;
@@ -455,6 +457,24 @@ void Collector::Hull(const Placed& placed, const CollisionHull::Instance& instan
                                                        triangle.p[static_cast<size_t>(best.side)],
                                                        triangle.p[static_cast<size_t>((best.side + 1) % 3)], onHull, onTriangle);
             push(best.direction, onTriangle, -best.separation);
+        }
+
+        // Each of the three looks for the overlap on one feature, and a hull can meet a triangle somewhere else: through a side face, or with no
+        // corner over it. Where the axes say the two meet and nothing touching was found, the triangle cut down to the inside of the hull is where,
+        // and the axis is how deep. (Cut to nothing, they do not meet: an edge axis is measured on one side only.)
+        if (!touching && best.separation < 0.0f) {
+            Polygon polygon;
+            Polygon scratch;
+            polygon.count = 3;
+            for (int k = 0; k < 3; ++k) polygon.p[static_cast<size_t>(k)] = triangle.p[static_cast<size_t>(k)];
+            for (size_t f = 0; f < faces.size() && polygon.count > 0; ++f) {
+                clip(polygon, hull.vertices[hull.hull->indices()[faces[f].first]], hull.faceNormals[f], 0.0f, scratch);
+                polygon = scratch;
+            }
+            glm::vec3 middle(0.0f);
+            for (int i = 0; i < polygon.count; ++i) middle += polygon.p[static_cast<size_t>(i)];
+            if (polygon.count > 0) push(best.direction, middle / static_cast<float>(polygon.count), -best.separation);
+            for (int i = 0; i < polygon.count; ++i) push(best.direction, polygon.p[static_cast<size_t>(i)], -best.separation);
         }
     }
 }

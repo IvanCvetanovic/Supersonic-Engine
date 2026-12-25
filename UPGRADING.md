@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A hull that meets a triangle of a mesh is always told so (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a convex hull against a `MeshCollider`)
+Changed:    A hull could overlap a triangle through a side face, or with no corner over it, and get no contact (7 of 20,000 overlapping random pairs). Where the separating axes say the two meet and no touching contact was found, the part of the triangle inside the hull now gives the contacts, as deep as the axis says.
+Affects:    Only scenes with a mesh collider and convex hull colliders.
+To do:      Nothing.
+Fallout:    none: no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` (20,000 random hulls against triangles) on GCC 13.3; no game suite run.
+
 ### A thin triangle of a mesh ends at its tip (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a scene with a `MeshCollider` that has thin triangles)
 Changed:    A point counts as over a triangle's face when it is within 0.1 mm of the triangle. It used to be within 0.1 mm of the far side of each edge's line, which on a thin triangle reaches far past the tip: spheres, capsules and boxes were held there, and casts stopped there, on nothing.
