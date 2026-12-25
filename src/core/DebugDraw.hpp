@@ -62,6 +62,9 @@ struct DebugDrawSettings {
     // the drawing fits kHeightfieldLineBudget lines. 1 is every vertex.
     uint32_t heightfieldStride{4};
 
+    // With the colliders on, the boxes of the leaves of each triangle mesh's tree as well (HP11).
+    bool meshBvh{false};
+
     // A contact's arrow is 0.25 plus its penetration times this long.
     float contactScale{1.0f};
 
@@ -121,6 +124,9 @@ namespace DebugDraw {
 
 // The most lines one heightfield may take, whatever its size: a 64 x 64 field must not eat the buffer.
 constexpr uint32_t kHeightfieldLineBudget = 4096;
+
+// The most edge lines one triangle mesh takes (every n-th edge past it), and the most lines its leaf boxes take.
+constexpr uint32_t kMeshLineBudget = 8192;
 
 // A hinge's arc is drawn this far from its anchor, and the spoke at the current angle reaches this far; the axis arrow is
 // kHingeAxisLength long. World units, so they are small beside a door and large beside a hair clip: a debug aid.

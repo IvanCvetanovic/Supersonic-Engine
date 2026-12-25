@@ -43,6 +43,15 @@ public:
 
     static constexpr size_t kMaxMeshes = 32;
 
+    // What the last physics step did with the static meshes: how many triangles the meshes it gathered hold, and what its narrowphase walked. Diagnostic only
+    // (the guardrail against a level that is tested whole): no part of the state hash, a save or a replay. A query is not counted.
+    struct Stats {
+        uint64_t trianglesGathered{0};
+        uint64_t nodesVisited{0};
+        uint64_t trianglesTested{0};
+    };
+    Stats lastStep;
+
     size_t size() const { return m_meshes.size(); }
     void Clear() { m_meshes.clear(); }
 

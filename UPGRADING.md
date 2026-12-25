@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The editor and the debug view show a mesh collider (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Source (a new enumerator); editor only otherwise
+Changed:    `ColliderGeometry::Kind` gains `Mesh` (last), so a game that switches on it gets a compiler warning until it has a case. Debug Draw > Colliders draws a mesh's triangle edges (at most 8,192 lines per mesh), and "Mesh collider tree leaves" (`DebugDrawSettings::meshBvh`) its tree's leaf boxes. The inspector has a Mesh Collider section and menu entry. `MeshColliderCache::lastStep` counts the triangles gathered, the tree nodes visited and the triangles tested by the last physics step.
+Affects:    A game that switches on `ColliderGeometry::Kind`.
+To do:      Add the case.
+Fallout:    none: no hash, recording or bench checksum moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider`, `test_debugdraw`, `test_collideredit` on GCC 13.3; the inspector section was compiled, not looked at.
+
 ### Queries, casts and projectiles see triangle meshes (HP11)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a scene with a `MeshCollider`); `ShapeCastHit::part` and `OverlapHit::part` can name a triangle
 Changed:    Rays (either face, the normal toward the ray), overlaps (the solver's own rules, `part` the triangle), shape casts (seams filtered, a one-sided mesh not met from behind), `IsGrounded`, the character controller and projectiles see a `MeshColliderComponent`; a point is never inside one. `ShapeCastOptions::acceptPart` is asked about a mesh's triangles as about a map's cells. A piercing projectile meets each separate wall of a mesh once (a triangle sharing a corner with a passed one is the same wall). The queries under `approximateShapes` see the triangles, not their box.

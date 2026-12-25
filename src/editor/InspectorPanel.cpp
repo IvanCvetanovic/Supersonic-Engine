@@ -43,6 +43,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/ConvexHullCache.hpp"
+#include "core/MeshColliderCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
 #include "core/UIFonts.hpp"
@@ -1564,6 +1565,53 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // 4c-iii. MeshColliderComponent (HP11): the triangles of a mesh, as level geometry.
+    if (registry.all_of<MeshColliderComponent>(entity)) {
+        if (removableHeader<MeshColliderComponent>("Mesh Collider", registry, entity)) {
+            auto& collider = registry.get<MeshColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Mesh);
+
+            if (collider.sourcePath.empty() && collider.sourcePrimitive.empty()) {
+                const auto* mesh = registry.try_get<MeshComponent>(entity);
+                ImGui::TextDisabled("Source: this entity's mesh (%s)",
+                                    mesh ? (mesh->filePath.empty() ? mesh->primitiveType.c_str() : mesh->filePath.c_str()) : "none");
+                if (!mesh) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No mesh on this entity, so there are no triangles to collide with.");
+                }
+            } else {
+                ImGui::TextDisabled("Source: %s", collider.sourcePath.empty() ? collider.sourcePrimitive.c_str() : collider.sourcePath.c_str());
+                if (ImGui::Button("Follow the mesh##meshcollider")) {
+                    collider.sourcePath.clear();
+                    collider.sourcePrimitive.clear();
+                }
+            }
+
+            std::string dropped;
+            if (acceptAssetDrop("SUPERSONIC_MODEL", dropped)) {
+                collider.sourcePath = dropped;
+                collider.sourcePrimitive.clear();
+            }
+            ImGui::TextDisabled("Drop a model here to collide with another mesh than the one seen.");
+
+            if (const TriangleMesh* built = MeshColliderCache::For(registry).Get(registry, entity, collider)) {
+                uint32_t leaves = 0;
+                for (const TriangleMesh::Node& node : built->nodes()) leaves += node.count > 0 ? 1u : 0u;
+                ImGui::Text("%zu triangles, %zu vertices, %u tree leaves", built->triangles().size(), built->vertices().size(), leaves);
+            } else {
+                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "This source has no triangles the collider can use, so it does nothing.");
+            }
+
+            if (registry.all_of<RigidBodyComponent>(entity)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A mesh is static level geometry: the body does not move what it collides.");
+            }
+            ImGui::Checkbox("Double Sided##meshcollider", &collider.doubleSided);
+            ImGui::Checkbox("Is Trigger##meshcollider", &collider.isTrigger);
+            drawCollisionLayers(registry, collider.layer, collider.collidesWith);
+        }
+    }
+
+    ImGui::Spacing();
+
     // 4d. HeightfieldColliderComponent
     if (registry.all_of<HeightfieldColliderComponent>(entity)) {
         if (removableHeader<HeightfieldColliderComponent>("Heightfield Collider", registry, entity)) {
@@ -2352,7 +2400,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             auto& oneWay = registry.get<OneWayPlatformComponent>(entity);
             Theme::DrawVec3Control("Normal##oneway", oneWay.normal, 0.0f);
             ImGui::TextDisabled("The side a mover may stand on, in this entity's own frame (up is +Y). From below, and from the sides, it passes through.");
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a one-way platform is a rule for a collider that is there.");
             }
         }
@@ -2369,7 +2417,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Needs a Rigid Body that is Kinematic: nothing else can be moved along a path.");
                 if (ImGui::Button("Make it Kinematic##platform")) registry.get_or_emplace<RigidBodyComponent>(entity).isKinematic = true;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a platform nothing can stand on.");
             }
             ImGui::TextDisabled("Waypoints, in the parent's frame. The entity starts at the first. The parent must not move.");
@@ -3334,6 +3382,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             registry.emplace<ConvexHullColliderComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
+        if (!registry.all_of<MeshColliderComponent>(entity) && ImGui::MenuItem("Mesh Collider")) {
+            registry.emplace<MeshColliderComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
         if (!registry.all_of<JointComponent>(entity) && ImGui::MenuItem("Joint")) {
             registry.emplace<JointComponent>(entity);
             ImGui::CloseCurrentPopup();
@@ -3434,7 +3486,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (!MovingPlatformSystem::Attach(registry, entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity whose Rigid Body is not Kinematic: the body is left as it is, and the platform does not move until it is made Kinematic (the Moving Platform section has the button)." << std::endl;
             }
-            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent, MeshColliderComponent>(entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity with no collider: nothing can stand on it until it has one." << std::endl;
             }
             ImGui::CloseCurrentPopup();
@@ -3545,7 +3597,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 void InspectorPanel::drawColliderNote(entt::registry& registry, entt::entity entity, ColliderEdit::Kind kind) {
     const ColliderEdit::Kind effective = ColliderEdit::Effective(registry, entity);
     if (effective == kind || effective == ColliderEdit::Kind::None) return;
-    // The solver collides an entity as ONE collider, in the order Box, Capsule, Sphere, Hull, Heightfield (the stronger hides the others
+    // The solver collides an entity as ONE collider, in the order Box, Capsule, Sphere, Hull, Heightfield, Mesh (the stronger hides the others
     // from it), and says so here because the component is otherwise indistinguishable from one that works.
     const char* name = "Box";
     switch (effective) {
@@ -3553,6 +3605,7 @@ void InspectorPanel::drawColliderNote(entt::registry& registry, entt::entity ent
     case ColliderEdit::Kind::Sphere: name = "Sphere"; break;
     case ColliderEdit::Kind::Hull: name = "Convex Hull"; break;
     case ColliderEdit::Kind::Heightfield: name = "Heightfield"; break;
+    case ColliderEdit::Kind::Mesh: name = "Mesh"; break;
     default: break;
     }
     ImGui::TextColored(Brand::Warn, "Not used: the solver collides this entity as its %s collider.", name);

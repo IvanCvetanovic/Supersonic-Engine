@@ -789,6 +789,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                     ImGui::MenuItem("Contacts (last tick)", nullptr, &debugDraw->contacts);
                     ImGui::Separator();
                     ImGui::MenuItem("Through geometry", nullptr, &debugDraw->throughGeometry);
+                    ImGui::MenuItem("Mesh collider tree leaves", nullptr, &debugDraw->meshBvh);
                     ImGui::EndMenu();
                 }
             }

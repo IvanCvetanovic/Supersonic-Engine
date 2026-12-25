@@ -28,7 +28,7 @@ namespace Supersonic {
 // outline, in a real physics step, with the shape solid and as a trigger).
 namespace ColliderEdit {
 
-// The editor's view of "which collider": the solver's precedence (ColliderGeometry::Kind). A Hull or a Heightfield is a kind the
+// The editor's view of "which collider": the solver's precedence (ColliderGeometry::Kind). A Hull, a Heightfield or a Mesh is a kind the
 // outline can show and nothing can edit (Editable is false): their shape is the asset's.
 using Kind = ColliderGeometry::Kind;
 
@@ -47,7 +47,7 @@ constexpr float kParallelEpsilon = 7e-4f;
 // The collider the solver uses for the entity (None when it has none). The same function the debug view and the solver's gather agree on.
 Kind Effective(const entt::registry& registry, entt::entity entity);
 
-// Box, Capsule and Sphere have handles; a Hull and a Heightfield are outline-only.
+// Box, Capsule and Sphere have handles; a Hull, a Heightfield and a Mesh are outline-only.
 bool Editable(Kind kind);
 
 // The colliders the entity carries that the solver does NOT use (it collides as the Effective one only), in the solver's order:

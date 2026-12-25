@@ -1478,8 +1478,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // index. The last of the one-collider precedence: an entity with any other collider is that and not a mesh. Static whatever else is on the entity, as
     // terrain is, and more so: no rigid body is looked up, so a contact reads no velocity from it and it wakes nothing.
     std::vector<MeshCollision::Placed> placedMeshes;
+    MeshColliderCache::Stats* meshStats = nullptr;
+    if (auto* counted = registry.ctx().find<MeshColliderCache>()) counted->lastStep = {};
     if (auto meshes = registry.view<MeshColliderComponent>(); !meshes.empty()) {
         MeshColliderCache& cache = MeshColliderCache::For(registry);
+        meshStats = &cache.lastStep;
         cache.Trim();
         for (auto entity : meshes) {
             if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
@@ -1498,6 +1501,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
             MeshCollision::Placed placed;
             if (!MeshCollision::Place(*mesh, world, collider.doubleSided, placed)) continue;   // a scale of zero has no triangles
+            cache.lastStep.trianglesGathered += mesh->triangles().size();
 
             Body body;
             body.entity = entity;
@@ -1783,22 +1787,24 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             const MeshCollision::Placed& placed = placedMeshes[level.placed];
 
             meshContacts.Clear();
+            uint64_t* const visits = &meshStats->nodesVisited;   // a mesh pair has a mesh, so the counters are there
+            uint64_t* const tests = &meshStats->trianglesTested;
             if (shape.shape == Shape::Hull) {
                 const glm::vec3 worldOrigin = glm::vec3(shape.centre) - shape.hullBasis * ((shape.pieces->boundsMin() + shape.pieces->boundsMax()) * 0.5f);
                 for (const ConvexHull& piece : shape.pieces->pieces()) {
                     CollisionHull::Instance instance;
                     if (!CollisionHull::MakeInstance(piece, worldOrigin, shape.hullBasis, instance)) continue;
-                    meshContacts.Hull(placed, instance, pairMargin);
+                    meshContacts.Hull(placed, instance, pairMargin, visits, tests);
                 }
             } else if (shape.shape == Shape::Box) {
-                meshContacts.Hull(placed, CollisionHull::InstanceFromObb(obbOf(shape)), pairMargin);
+                meshContacts.Hull(placed, CollisionHull::InstanceFromObb(obbOf(shape)), pairMargin, visits, tests);
             } else if (shape.shape == Shape::Sphere) {
-                meshContacts.Sphere(placed, shape.centre, shape.radius, pairMargin);
+                meshContacts.Sphere(placed, shape.centre, shape.radius, pairMargin, visits, tests);
             } else {
                 glm::vec3 endA(0.0f);
                 glm::vec3 endB(0.0f);
                 capsuleEnds(shape, endA, endB);
-                meshContacts.Capsule(placed, endA, endB, shape.radius, pairMargin);
+                meshContacts.Capsule(placed, endA, endB, shape.radius, pairMargin, visits, tests);
             }
 
             const MeshCollision::Manifold manifold = meshContacts.Reduce();

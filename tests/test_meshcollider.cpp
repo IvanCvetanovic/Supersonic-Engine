@@ -21,6 +21,10 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/CharacterController.hpp"
 #include "core/Components.hpp"
+#include "core/DebugDraw.hpp"
+#include "core/TransformSystem.hpp"
+#include "core/WorldShapes.hpp"
+#include "editor/ColliderEdit.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/RuntimeState.hpp"
@@ -1784,6 +1788,102 @@ void testAPiercingShotMeetsEachWallOfAMeshOnce() {
     }
 }
 
+// ---- The counters, the debug view and the editor ----
+
+// A ball on a floor of 20,000 triangles asks the tree about a handful of them: the guardrail is counts, not milliseconds.
+void testTheCountersCountWhatWasWalked() {
+    Field field;
+    const entt::entity floor = field.addMesh(grid(100, 0.5f), "counted");
+    field.sphere({0.1f, 0.5f, 0.2f}, 0.5f);   // resting on it
+    field.step(2);
+    MeshColliderCache& cache = MeshColliderCache::For(field.registry);
+    CHECK_MSG(cache.lastStep.trianglesGathered == 20000u, std::to_string(cache.lastStep.trianglesGathered));
+    CHECK_MSG(cache.lastStep.trianglesTested > 0 && cache.lastStep.trianglesTested < 64, std::to_string(cache.lastStep.trianglesTested));
+    CHECK_MSG(cache.lastStep.nodesVisited > 0 && cache.lastStep.nodesVisited < 300, std::to_string(cache.lastStep.nodesVisited));
+
+    // The control: a ball as wide as the level walks all of it.
+    Field all;
+    all.addMesh(grid(100, 0.5f), "counted_all");
+    all.sphere({0.0f, 30.0f, 0.0f}, 40.0f);
+    all.step(1);
+    CHECK_MSG(MeshColliderCache::For(all.registry).lastStep.trianglesTested == 20000u,
+              std::to_string(MeshColliderCache::For(all.registry).lastStep.trianglesTested));
+
+    // A query is not a step.
+    const MeshColliderCache::Stats before = cache.lastStep;
+    CHECK(PhysicsSystem::Raycast(field.registry, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 5.0f).hit);
+    CHECK(cache.lastStep.trianglesTested == before.trianglesTested && cache.lastStep.nodesVisited == before.nodesVisited);
+
+    // The last step only: with the floor gone there is nothing to count.
+    field.registry.destroy(floor);
+    field.step(1);
+    CHECK(cache.lastStep.trianglesGathered == 0u && cache.lastStep.trianglesTested == 0u && cache.lastStep.nodesVisited == 0u);
+}
+
+void testTheDebugViewDrawsTheMesh() {
+    Field field;
+    const entt::entity mesh = field.addMesh(grid(4, 1.0f), "drawn", {0.0f, 2.0f, 0.0f});
+    TransformSystem::UpdateWorldTransforms(field.registry);
+    DebugDrawSettings settings;
+    WorldShapes shapes;
+    // 20 edges along x, 20 along z and 16 diagonals, each once.
+    uint32_t drawn = DebugDraw::EmitColliders(field.registry, shapes, settings);
+    CHECK_MSG(drawn == 56u, std::to_string(drawn));
+    CHECK(!shapes.OverlayVertices().empty() && std::fabs(shapes.OverlayVertices().front().position.y - 2.0f) < 1e-5f);
+    const DebugDrawPalette palette;
+    CHECK(shapes.OverlayVertices().front().color == palette.staticBody);
+
+    // The tree's leaves, on request.
+    const TriangleMesh* triangles = MeshColliderCache::For(field.registry).Get(field.registry, mesh, field.registry.get<MeshColliderComponent>(mesh));
+    CHECK(triangles != nullptr);
+    uint32_t leaves = 0;
+    for (const TriangleMesh::Node& node : triangles->nodes()) leaves += node.count > 0 ? 1u : 0u;
+    settings.meshBvh = true;
+    shapes.Clear();
+    drawn = DebugDraw::EmitColliders(field.registry, shapes, settings);
+    CHECK_MSG(drawn == 56u + 12u * leaves, std::to_string(drawn) + " for " + std::to_string(leaves) + " leaves");
+
+    // A trigger is the trigger colour.
+    settings.meshBvh = false;
+    field.registry.get<MeshColliderComponent>(mesh).isTrigger = true;
+    shapes.Clear();
+    CHECK(DebugDraw::EmitColliderOf(field.registry, shapes, mesh, settings) == 56u);
+    CHECK(shapes.OverlayVertices().front().color == palette.trigger);
+
+    // A large mesh is held to a budget, and still drawn all over it.
+    Field large;
+    large.addMesh(grid(80, 1.0f), "drawn_large");
+    TransformSystem::UpdateWorldTransforms(large.registry);
+    shapes.Clear();
+    const uint32_t lines = DebugDraw::EmitColliders(large.registry, shapes, settings);
+    CHECK_MSG(lines <= DebugDraw::kMeshLineBudget && lines > DebugDraw::kMeshLineBudget / 2, std::to_string(lines));
+    float farthest = 0.0f;
+    for (const WorldShapes::Vertex& vertex : shapes.OverlayVertices()) farthest = std::max(farthest, vertex.position.z);
+    CHECK_MSG(farthest > 38.0f, std::to_string(farthest));
+}
+
+void testTheEditorKnowsAMeshCollider() {
+    Field field;
+    const entt::entity mesh = field.addMesh(grid(4, 1.0f), "edited");
+    TransformSystem::UpdateWorldTransforms(field.registry);
+    CHECK(ColliderEdit::Effective(field.registry, mesh) == ColliderEdit::Kind::Mesh);
+    CHECK(!ColliderEdit::Editable(ColliderEdit::Kind::Mesh));
+    std::vector<ColliderEdit::Segment> outline;
+    CHECK(ColliderEdit::Outline(field.registry, mesh, ColliderEdit::Kind::Mesh, outline) && outline.size() == 56u);
+
+    // A contact with it has a place: the middle of where the two bounds overlap.
+    const entt::entity ball = field.sphere({1.0f, 0.45f, 1.0f}, 0.5f);
+    TransformSystem::UpdateWorldTransforms(field.registry);
+    glm::vec3 point(0.0f);
+    CHECK(DebugDraw::ContactPoint(field.registry, {ball, mesh}, point) && std::fabs(point.y) < 0.1f && std::fabs(point.x - 1.0f) < 0.1f);
+
+    // With a box beside it the box is what collides, and the mesh is shadowed.
+    field.registry.emplace<BoxColliderComponent>(mesh);
+    CHECK(ColliderEdit::Effective(field.registry, mesh) == ColliderEdit::Kind::Box);
+    const std::vector<ColliderEdit::Kind> shadowed = ColliderEdit::Shadowed(field.registry, mesh);
+    CHECK(shadowed.size() == 1u && shadowed[0] == ColliderEdit::Kind::Mesh);
+}
+
 void runTests() {
     testBuildWeldsAndRefuses();
     testEdgesKnowRidgesFromSeams();
@@ -1829,6 +1929,9 @@ void runTests() {
     testCastsSlideOverSeamsAndStopAtSteps();
     testACharacterWalksOnAMesh();
     testAPiercingShotMeetsEachWallOfAMeshOnce();
+    testTheCountersCountWhatWasWalked();
+    testTheDebugViewDrawsTheMesh();
+    testTheEditorKnowsAMeshCollider();
 }
 
 } // namespace
