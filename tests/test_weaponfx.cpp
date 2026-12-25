@@ -14,6 +14,7 @@
 #include "core/AnimationFeedback.hpp"
 #include "core/EntityIds.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/LightSelection.hpp"
 #include "core/MaterialLibrary.hpp"
 #include "core/RandomService.hpp"
 #include "core/ScriptEngine.hpp"
@@ -1145,6 +1146,34 @@ void testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe() {
     }
 }
 
+// A light on the struck surface lights none of it (N.L is 0 all over that plane), so a sample impact's flash has to stand off it, on a wall as on a floor. Looked at both right after the
+// effect is played, when a layer may draw before the next Advance, and after one.
+void testASampleImpactsLightStandsOffTheSurfaceItHit() {
+    entt::registry sim;
+    size_t lit = 0;
+    for (SurfaceId surface : {SurfaceId{1}, SurfaceId{2}, SurfaceId{3}}) {
+        for (const glm::vec3& normal : {glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)}) {
+            EffectsWorld::For(sim).Clear();
+            WeaponEffects::ImpactSite site;
+            site.point = glm::vec3(3.0f, 2.0f, 1.0f);
+            site.normal = normal;
+            site.surface = surface;
+            site.table = "assets/materials/weapons.surfaces";
+            CHECK(WeaponEffects::Impact(sim, site) != entt::null);
+            for (int advanced = 0; advanced < 2; ++advanced) {
+                if (advanced != 0) EffectsWorld::Advance(sim, 0.01f);
+                const EffectsWorld& effects = EffectsWorld::For(sim);
+                for (const entt::entity light : effects.Lights(8)) {
+                    const float off = glm::dot(LightWorldPosition(effects.Registry(), light) - site.point, normal);
+                    CHECK_MSG(off > 0.1f, "surface " + std::to_string(surface) + ", " + std::to_string(off) + " m off it, advanced " + std::to_string(advanced));
+                    ++lit;
+                }
+            }
+        }
+    }
+    CHECK_EQ(lit, size_t{4});   // the metal hit's, on the wall and on the floor, twice each: a test with no light would pass empty
+}
+
 void testTheSampleSceneShootsThreeWalls() {
     LaunchOptions options;
     options.headless = true;
@@ -1204,6 +1233,7 @@ void runTests() {
     testAHitLeavesADecalOnWhatItStruck();
     testImpactLeavesADecalForAHitscanGame();
     testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe();
+    testASampleImpactsLightStandsOffTheSurfaceItHit();
     testTheSampleSceneShootsThreeWalls();
 }
 

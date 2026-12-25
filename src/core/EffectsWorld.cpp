@@ -111,6 +111,8 @@ entt::entity EffectsWorld::Play(const std::string& prefab, const glm::vec3& posi
         emitter->seed = static_cast<std::uint32_t>(PresentationRandom::Draw(key, 0)) | 1u;
     }
     ++m_plays;
+    // A child's world matrix now, so that a light or a beam below the root is where it belongs even if it is drawn before the next Advance.
+    if (members.size() > 1) TransformSystem::UpdateWorldTransforms(*m_registry);
 
     Effect effect;
     effect.root = root;

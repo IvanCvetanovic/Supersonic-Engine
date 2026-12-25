@@ -154,7 +154,7 @@ Verified:   `test_weaponfx` (one flash per shot, none for a shot that will not m
 
 ### A muzzle flash's light, `LightPulseComponent`, and effects lights (HP9)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour only for a game that uses it; new component and codec key
-Changed:    A prefab played in the effects world may hold point and spot lights; the renderer adds them after the simulation's lights, into the slots those left (newest effect first), and they cast no shadow. `LightPulseComponent` (codec key `"LightPulse": {"Duration": s}`) fades such a light from its authored intensity to nothing over the duration. It is `Carry::Scene` in the runtime state. A light in the simulation registry is not pulsed.
+Changed:    A prefab played in the effects world may hold point and spot lights; the renderer adds them after the simulation's lights, into the slots those left (newest effect first), and they cast no shadow. `Impact` places an effect's root on the struck surface, where a point light lights none of it, so the sample metal hit is a two-entity prefab with its light on a child lifted 0.15 m along +Y (the surface normal), and a game's own impact prefab wants the same; `Play` resolves the world transforms of a prefab with children at once, so such a light is in place before the next `Advance`. `LightPulseComponent` (codec key `"LightPulse": {"Duration": s}`) fades such a light from its authored intensity to nothing over the duration. It is `Carry::Scene` in the runtime state. A light in the simulation registry is not pulsed.
 Affects:    Nothing until an effect with a light is played. A scene that already fills all the light slots shows none of them.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.

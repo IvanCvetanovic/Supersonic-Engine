@@ -5725,7 +5725,7 @@ What a shot looks and sounds like, all of it presentation: nothing here is in a 
 |---|---|
 | The beam | `BeamComponent` (`core/Beam.hpp`): a quad from `start` to `end` turned about its own axis toward the eye, on the particle pass (sorted with the particles; its own model matrix). With `trail` above 0 on a projectile it is a tracer behind it |
 | The effects world | `EffectsWorld` (`core/EffectsWorld.hpp`): a second registry in the simulation registry's context. Prefabs played there draw emitters, beams and lights only; they age by the world delta, end by their `Lifetime`, number at most 256 (the oldest is dropped) and are emptied when the scene is replaced. A tracer of a hitscan shot and following an entity or a joint are here |
-| Lights | `LightPulseComponent` fades an effect's light; effect lights fill only the slots the scene leaves and cast no shadow |
+| Lights | `LightPulseComponent` fades an effect's light; effect lights fill only the slots the scene leaves and cast no shadow. An impact's root stands on the struck surface, where a point light lights none of it: give an impact prefab's light a child lifted along +Y, as `impact_metal.prefab` does |
 | The glue | `WeaponEffects` (`core/WeaponEffects.hpp`): `Muzzle` and `Impact` (the surface table's `impactEffect`, `impactCue` and `decal` (8o), 7u). A `WeaponFeedbackComponent` on a projectile has the tick call them: a flash on the tick the mover first moves it, an impact per non-trigger hit, inside the `physics` step |
 | Not built | Trails and ribbons, ground bounce of shells, soft particles, a script verb, effects in a save or replay |
 
