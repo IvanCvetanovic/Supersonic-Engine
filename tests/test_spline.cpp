@@ -25,6 +25,11 @@
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
 #include "editor/EditHistory.hpp"
+#include "editor/SplineEdit.hpp"
+#include "editor/SplineGizmo.hpp"
+#include "editor/Theme.hpp"
+#include "editor/ColliderEdit.hpp"
+#include "editor/ViewportTool.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -1122,6 +1127,343 @@ void testANavigationRouteIsWalked() {
     CHECK(registry.get<PathFollowerComponent>(unit).route.size() == 2u);
 }
 
+// ---- the editor's Path tool (its arithmetic) ----------------------------------------------------------------------------------------
+
+CameraComponent topCamera() {
+    CameraComponent camera;
+    camera.position = {0.0f, 20.0f, 0.0f};
+    camera.front = {0.0f, -1.0f, 0.0f};
+    camera.right = {1.0f, 0.0f, 0.0f};
+    camera.up = {0.0f, 0.0f, -1.0f};
+    return camera;
+}
+
+Ray rayTo(const glm::vec3& target, const glm::vec3& from = {0.0f, 20.0f, 0.0f}) { return Ray{from, glm::normalize(target - from)}; }
+
+void testTheEditorFindsAndDragsPoints() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity rail = makeEntity(registry, "Rail", {1.0f, 2.0f, 3.0f});
+    auto& transform = registry.get<TransformComponent>(rail);
+    transform.rotation.y = 0.5f;
+    transform.scale = {2.0f, 2.0f, 2.0f};
+    auto& spline = registry.emplace<SplineComponent>(rail);
+    spline.type = SplineType::Polyline;
+    spline.points = {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}};
+    const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, rail);
+
+    std::vector<SplineEdit::Handle> handles = SplineEdit::HandlesFor(registry, rail);
+    CHECK(handles.size() == 3u);
+    if (handles.size() != 3u) return;
+    CHECK(handles[1].role == SplineEdit::Handle::Role::Point && gap(handles[1].position, glm::vec3(world * glm::vec4(1, 0, 0, 1))) < 1e-6f);
+
+    // A drag: the handle follows the mouse in the plane across the view, and the point is that place in the rail's own frame.
+    const Ray press = rayTo(handles[1].position);
+    const SplineEdit::DragState state = SplineEdit::BeginDrag(registry, rail, handles[1], press, {0.0f, -1.0f, 0.0f});
+    CHECK(state.valid);
+    CHECK(!SplineEdit::ApplyDrag(registry, rail, state, press));   // a click writes nothing
+    CHECK(sameBits(registry.get<SplineComponent>(rail).points[1], {1, 0, 0}));
+    const glm::vec3 moved = handles[1].position + glm::vec3(0.75f, 0.0f, -0.25f);
+    CHECK(SplineEdit::ApplyDrag(registry, rail, state, rayTo(moved)));
+    const glm::vec3 local = registry.get<SplineComponent>(rail).points[1];
+    CHECK_MSG(gap(glm::vec3(world * glm::vec4(local, 1.0f)), moved) < 1e-4f, std::to_string(local.x) + " " + std::to_string(local.z));
+    CHECK(sameBits(registry.get<SplineComponent>(rail).points[0], {0, 0, 0}));
+    // Stateless: applying the same mouse twice is applying it once.
+    CHECK(SplineEdit::ApplyDrag(registry, rail, state, rayTo(moved)));
+    CHECK(sameBits(registry.get<SplineComponent>(rail).points[1], local));
+
+    // Snapping rounds the local numbers the drag moved.
+    CHECK(SplineEdit::ApplyDrag(registry, rail, state, rayTo(moved), glm::vec3(0.5f)));
+    const glm::vec3 snapped = registry.get<SplineComponent>(rail).points[1];
+    CHECK(std::fabs(snapped.x * 2.0f - std::round(snapped.x * 2.0f)) < 1e-6f && std::fabs(snapped.z * 2.0f - std::round(snapped.z * 2.0f)) < 1e-6f);
+
+    // A ray that runs along the plane, and a point that is gone, write nothing.
+    CHECK(!SplineEdit::ApplyDrag(registry, rail, state, Ray{{0, 5, 0}, {1, 0, 0}}));
+    registry.get<SplineComponent>(rail).points.clear();
+    CHECK(!SplineEdit::ApplyDrag(registry, rail, state, rayTo(moved)));
+    CHECK(!SplineEdit::BeginDrag(registry, rail, handles[1], press, {0, -1, 0}).valid);
+}
+
+void testBezierAndHermiteHandles() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity bezier = makeEntity(registry, "Bezier");
+    auto& spline = registry.emplace<SplineComponent>(bezier);
+    spline.type = SplineType::Bezier;
+    spline.points = {{0, 0, 0}, {1, 1, 0}, {2, 1, 0}, {3, 0, 0}};
+    auto handles = SplineEdit::HandlesFor(registry, bezier);
+    CHECK(handles.size() == 4u);
+    if (handles.size() != 4u) return;
+    CHECK(handles[0].role == SplineEdit::Handle::Role::Point && handles[3].role == SplineEdit::Handle::Role::Point);
+    CHECK(handles[1].role == SplineEdit::Handle::Role::Control && sameBits(handles[1].anchor, {0, 0, 0}));
+    CHECK(handles[2].role == SplineEdit::Handle::Role::Control && sameBits(handles[2].anchor, {3, 0, 0}));
+
+    const entt::entity hermite = makeEntity(registry, "Hermite", {0, 0, 0});
+    auto& h = registry.emplace<SplineComponent>(hermite);
+    h.type = SplineType::Hermite;
+    h.points = {{0, 0, 0}, {3, 0, 0}, {3, 0, 0}, {0, 3, 0}};
+    handles = SplineEdit::HandlesFor(registry, hermite);
+    CHECK(handles.size() == 4u);
+    if (handles.size() != 4u) return;
+    CHECK(handles[1].role == SplineEdit::Handle::Role::Tangent && sameBits(handles[1].position, {1, 0, 0}) && sameBits(handles[1].anchor, {0, 0, 0}));
+    // Dragging a tangent handle by d changes the tangent by 3 d, and leaves its point.
+    const SplineEdit::DragState state = SplineEdit::BeginDrag(registry, hermite, handles[1], Ray{{1, 0, 10}, {0, 0, -1}}, {0, 0, -1});
+    CHECK(SplineEdit::ApplyDrag(registry, hermite, state, Ray{{1.0f, 0.5f, 10}, {0, 0, -1}}));
+    CHECK(gap(h.points[1], {3.0f, 1.5f, 0.0f}) < 1e-5f && sameBits(h.points[0], {0, 0, 0}));
+
+    std::vector<SplineEdit::Line> curve, controls;
+    CHECK(SplineEdit::Outline(registry, bezier, curve, controls));
+    CHECK(curve.size() == static_cast<size_t>(kSplineSubdivisions) && controls.size() == 2u);
+    CHECK(!SplineEdit::Outline(registry, registry.create(), curve, controls));
+}
+
+// A Bezier anchor takes its two controls with it, so the curve through it keeps its shape; a control moves alone.
+void testAnAnchorCarriesItsControls() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity rail = makeEntity(registry, "Chain");
+    auto& spline = registry.emplace<SplineComponent>(rail);
+    spline.type = SplineType::Bezier;
+    spline.points = {{0, 0, 0}, {1, 0, 1}, {2, 0, 1}, {3, 0, 0}, {4, 0, -1}, {5, 0, -1}, {6, 0, 0}};
+    const std::vector<glm::vec3> before = spline.points;
+    const glm::vec3 step{0.5f, 0.0f, -0.25f};
+
+    const auto drag = [&](size_t index) {
+        registry.get<SplineComponent>(rail).points = before;
+        const auto handles = SplineEdit::HandlesFor(registry, rail);
+        if (handles.size() != before.size()) return false;
+        const Ray press = rayTo(handles[index].position);
+        const auto state = SplineEdit::BeginDrag(registry, rail, handles[index], press, {0.0f, -1.0f, 0.0f});
+        return state.valid && SplineEdit::ApplyDrag(registry, rail, state, rayTo(handles[index].position + step));
+    };
+    const auto movedBy = [&](size_t index) { return registry.get<SplineComponent>(rail).points[index] - before[index]; };
+    const auto near = [&](size_t index, const glm::vec3& by) { return gap(movedBy(index), by) < 1e-4f; };
+    const auto still = [&](size_t index) { return sameBits(registry.get<SplineComponent>(rail).points[index], before[index]); };
+
+    CHECK(drag(3));   // the middle anchor
+    CHECK(near(3, step) && near(2, step) && near(4, step));
+    CHECK(still(0) && still(1) && still(5) && still(6));
+    CHECK(drag(0));   // the first anchor has only the control after it (the chain is open)
+    CHECK(near(0, step) && near(1, step) && still(2) && still(6));
+    CHECK(drag(2));   // a control moves alone
+    CHECK(near(2, step) && still(3) && still(1) && still(4));
+
+    // A closed chain: the first anchor's other control is the last point.
+    auto& closedSpline = registry.get<SplineComponent>(rail);
+    closedSpline.closed = true;
+    closedSpline.points = {{0, 0, 0}, {1, 0, 1}, {2, 0, 1}, {3, 0, 0}, {2, 0, -1}, {1, 0, -1}};
+    const auto closedBefore = closedSpline.points;
+    const auto handles = SplineEdit::HandlesFor(registry, rail);
+    CHECK(handles.size() == 6u);
+    if (handles.size() != 6u) return;
+    const auto state = SplineEdit::BeginDrag(registry, rail, handles[0], rayTo(handles[0].position), {0.0f, -1.0f, 0.0f});
+    CHECK(SplineEdit::ApplyDrag(registry, rail, state, rayTo(handles[0].position + step)));
+    const auto& after = registry.get<SplineComponent>(rail).points;
+    CHECK(gap(after[5] - closedBefore[5], step) < 1e-4f && gap(after[1] - closedBefore[1], step) < 1e-4f);
+    CHECK(sameBits(after[2], closedBefore[2]) && sameBits(after[4], closedBefore[4]));
+}
+
+// ---- The ImGui layer, through a headless context (the collider tool's way): the gizmo submits no item, so what it drew is what is in ImDrawData ----
+
+const glm::vec2 kViewPos{100.0f, 50.0f};
+const glm::vec2 kViewSize{800.0f, 600.0f};
+
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.ConfigInputTrickleEventQueue = false;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+// One frame with the gizmo drawing into a window that is the viewport. Returns the vertices drawn.
+std::vector<ImDrawVert> runFrame(SplineGizmo& gizmo, entt::registry& registry, entt::entity selected, const CameraComponent& camera, bool editing,
+                                 bool hovered = true) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(kViewPos.x, kViewPos.y));
+    ImGui::SetNextWindowSize(ImVec2(kViewSize.x, kViewSize.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoBackground);
+    const int clipStackBefore = ImGui::GetWindowDrawList()->_ClipRectStack.Size;
+    gizmo.Draw(registry, selected, camera, ImVec2(kViewPos.x, kViewPos.y), ImVec2(kViewSize.x, kViewSize.y), editing, hovered, glm::vec3(0.0f));
+    CHECK(ImGui::GetWindowDrawList()->_ClipRectStack.Size == clipStackBefore);
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::Render();
+    std::vector<ImDrawVert> vertices;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int n = 0; n < data->CmdListsCount; ++n) {
+        const ImDrawList* list = data->CmdLists[n];
+        vertices.insert(vertices.end(), list->VtxBuffer.Data, list->VtxBuffer.Data + list->VtxBuffer.Size);
+    }
+    return vertices;
+}
+
+size_t countColour(const std::vector<ImDrawVert>& vertices, const ImVec4& colour) {
+    const ImU32 want = ImGui::ColorConvertFloat4ToU32(colour) & 0x00FFFFFFu;
+    size_t count = 0;
+    for (const ImDrawVert& vertex : vertices) {
+        if ((vertex.col & 0x00FFFFFFu) == want && static_cast<int>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) >= 200) ++count;
+    }
+    return count;
+}
+
+void testTheGizmoDrawsAndDrags() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity rail = makeEntity(registry, "Rail");
+    auto& spline = registry.emplace<SplineComponent>(rail);
+    spline.type = SplineType::Polyline;
+    spline.points = {{-2, 0, 0}, {0, 0, 0}, {2, 0, 0}};
+    CameraComponent camera = topCamera();
+    camera.aspect = kViewSize.x / kViewSize.y;
+    camera.fov = 50.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 200.0f;   // no updateCameraVectors: it would overwrite the straight-down front with one from yaw and pitch
+    const glm::mat4 viewProj = camera.getProjectionMatrix() * camera.getViewMatrix();
+
+    SplineGizmo gizmo;
+    std::vector<ImDrawVert> frame = runFrame(gizmo, registry, rail, camera, true);
+    CHECK(countColour(frame, Brand::Good) > 0);   // the curve
+    CHECK(countColour(frame, Brand::Text) > 0);   // the handles
+    CHECK(gizmo.Handles().size() == 3u && !gizmo.OwnsPointer() && !gizmo.Dragging());
+
+    // Play: the lines and no handles.
+    frame = runFrame(gizmo, registry, rail, camera, false);
+    CHECK(countColour(frame, Brand::Good) > 0 && countColour(frame, Brand::Text) == 0 && gizmo.Handles().empty());
+
+    // Over the middle point: it lights and owns the pointer; a press starts a drag, moving drags the point, letting go ends it.
+    glm::vec2 middle(0.0f);
+    CHECK(ColliderEdit::ProjectPoint(viewProj, kViewPos, kViewSize, glm::vec3(0.0f), middle));
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(middle.x, middle.y);
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    CHECK(gizmo.HoveredHandle() == 1 && gizmo.OwnsPointer() && countColour(frame, Brand::Amber) > 0);
+    frame = runFrame(gizmo, registry, rail, camera, true, /*hovered=*/false);
+    CHECK(gizmo.HoveredHandle() == -1 && !gizmo.OwnsPointer());
+
+    io.AddMouseButtonEvent(0, true);
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    CHECK(gizmo.Dragging() && sameBits(registry.get<SplineComponent>(rail).points[1], {0, 0, 0}));
+    glm::vec2 target(0.0f);
+    CHECK(ColliderEdit::ProjectPoint(viewProj, kViewPos, kViewSize, glm::vec3(0.0f, 0.0f, -1.0f), target));
+    io.AddMousePosEvent(target.x, target.y);
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    const glm::vec3 dragged = registry.get<SplineComponent>(rail).points[1];
+    CHECK_MSG(gap(dragged, {0.0f, 0.0f, -1.0f}) < 0.05f, std::to_string(dragged.x) + " " + std::to_string(dragged.y) + " " + std::to_string(dragged.z));
+    CHECK(gizmo.OwnsPointer());
+    io.AddMouseButtonEvent(0, false);
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    CHECK(!gizmo.Dragging());
+
+    // A drag does not follow the selection to another spline: its point keeps its bits although the mouse moves with the button down.
+    const entt::entity other = makeEntity(registry, "Other", {0.0f, 0.0f, 0.0f});
+    auto& otherSpline = registry.emplace<SplineComponent>(other);
+    otherSpline.type = SplineType::Polyline;
+    otherSpline.points = {{-2, 0, 0}, {0, 0, 2}, {2, 0, 0}};
+    io.AddMousePosEvent(target.x, target.y);   // where the rail's middle point now is
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    io.AddMouseButtonEvent(0, true);
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    CHECK(gizmo.Dragging());
+    io.AddMousePosEvent(middle.x, middle.y);
+    frame = runFrame(gizmo, registry, other, camera, true);
+    CHECK(sameBits(registry.get<SplineComponent>(other).points[1], {0, 0, 2}) && !gizmo.Dragging());
+    io.AddMouseButtonEvent(0, false);
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    CHECK(!gizmo.Dragging());
+
+    // A drag is dropped when the selection goes, and a path that is only walked has lines and no handles.
+    io.AddMouseButtonEvent(0, true);
+    const glm::vec3 kept = registry.get<SplineComponent>(rail).points[1];
+    frame = runFrame(gizmo, registry, rail, camera, true);
+    const entt::entity walker = makeEntity(registry, "Walker");
+    registry.emplace<PathFollowerComponent>(walker).route = {{-2, 0, 1}, {2, 0, 1}};
+    frame = runFrame(gizmo, registry, walker, camera, true);
+    CHECK(!gizmo.Dragging() && gizmo.Handles().empty() && countColour(frame, Brand::Warn) > 0);
+    CHECK(sameBits(registry.get<SplineComponent>(rail).points[1], kept));
+    frame = runFrame(gizmo, registry, entt::null, camera, true);
+    CHECK(countColour(frame, Brand::Warn) == 0 && !gizmo.OwnsPointer());
+}
+
+void testTheToolKeys() {
+    using ViewportToolRules::AfterKeys;
+    for (const ViewportTool from : {ViewportTool::Transform, ViewportTool::Collider, ViewportTool::Path}) {
+        CHECK(AfterKeys(from, false, false, false, false, false) == from);
+        CHECK(AfterKeys(from, false, false, false, false) == from);
+        CHECK(AfterKeys(from, false, false, false, false, true) == ViewportTool::Path);
+        CHECK(AfterKeys(from, true, false, false, false, false) == ViewportTool::Transform);
+        CHECK(AfterKeys(from, false, false, false, true, false) == ViewportTool::Collider);
+        CHECK(AfterKeys(from, true, true, true, true, true) == ViewportTool::Path);
+    }
+    // While the path tool is the tool the transform gizmo is not drawn, and its stale "over" means nothing.
+    CHECK(!ViewportToolRules::DrawsTransformGizmo(ViewportTool::Path));
+    CHECK(ViewportToolRules::ClickPicks(false, false, true, ViewportTool::Path, true));
+    CHECK(!ViewportToolRules::ClickPicks(false, true, true, ViewportTool::Path, false));
+}
+
+void testAddingAndRemovingPoints() {
+    SplineComponent line;
+    line.type = SplineType::Polyline;
+    CHECK(SplineEdit::PointsPerStep(SplineType::Polyline) == 1u && SplineEdit::PointsPerStep(SplineType::Bezier) == 3u &&
+          SplineEdit::PointsPerStep(SplineType::Hermite) == 2u);
+    CHECK(SplineEdit::AddPoint(line) && SplineEdit::AddPoint(line) && SplineEdit::AddPoint(line));
+    CHECK(line.points.size() == 3u);
+    if (line.points.size() != 3u) return;
+    CHECK(sameBits(line.points[1], {1, 0, 0}) && sameBits(line.points[2], {2, 0, 0}));
+    CHECK(!SplineEdit::RemovePoint(line, 7));
+    CHECK(SplineEdit::RemovePoint(line, 1) && line.points.size() == 2u);
+    CHECK(SplineEdit::RemovePoint(line, 0) && line.points.size() == 1u);
+    CHECK(!SplineEdit::RemovePoint(line, 0));   // the first point stays
+
+    SplineComponent bezier;
+    bezier.type = SplineType::Bezier;
+    CHECK(SplineEdit::AddPoint(bezier) && bezier.points.size() == 1u);
+    if (bezier.points.size() != 1u) return;
+    CHECK(SplineEdit::AddPoint(bezier) && SplineEdit::AddPoint(bezier) && bezier.points.size() == 7u);
+    CHECK(SplinePath::Build(SplineType::Bezier, false, bezier.points).Segments() == 2u);
+    CHECK(SplineEdit::RemovePoint(bezier, 3) && bezier.points.size() == 4u);   // the middle anchor joins its two segments
+    CHECK(SplinePath::Build(SplineType::Bezier, false, bezier.points).Segments() == 1u);
+    CHECK(SplineEdit::AddPoint(bezier) && SplineEdit::RemovePoint(bezier, 6) && bezier.points.size() == 4u);
+    CHECK(SplineEdit::AddPoint(bezier) && SplineEdit::RemovePoint(bezier, 0) && bezier.points.size() == 4u);
+    bezier.points.push_back({9, 9, 9});   // a file may stop short of a segment: adding keeps what it said
+    CHECK(SplineEdit::AddPoint(bezier) && bezier.points.size() == 10u && sameBits(bezier.points[4], {9, 9, 9}));
+
+    // Which points go: the middle anchor takes the control on each side of it, the last one its whole segment. The points are numbered to see it.
+    SplineComponent numbered;
+    numbered.type = SplineType::Bezier;
+    for (int i = 0; i < 10; ++i) numbered.points.push_back({static_cast<float>(i), 0.0f, 0.0f});
+    CHECK(SplineEdit::RemovePoint(numbered, 2));   // the second control of the first segment belongs to anchor 3
+    CHECK(numbered.points.size() == 7u);
+    if (numbered.points.size() != 7u) return;
+    const float middle[7] = {0, 1, 5, 6, 7, 8, 9};
+    for (size_t i = 0; i < 7; ++i) CHECK(numbered.points[i].x == middle[i]);
+    CHECK(SplineEdit::RemovePoint(numbered, 6) && numbered.points.size() == 4u && numbered.points[3].x == 6.0f);
+
+    SplineComponent hermite;
+    hermite.type = SplineType::Hermite;
+    CHECK(SplineEdit::AddPoint(hermite) && SplineEdit::AddPoint(hermite) && hermite.points.size() == 4u);
+    if (hermite.points.size() != 4u) return;
+    CHECK(sameBits(hermite.points[2], {1, 0, 0}) && sameBits(hermite.points[3], {1, 0, 0}));
+    CHECK(SplineEdit::RemovePoint(hermite, 3) && hermite.points.size() == 2u);
+    CHECK(!SplineEdit::RemovePoint(hermite, 0));
+
+    SplineComponent full;
+    full.type = SplineType::Polyline;
+    full.points.assign(kMaxSplinePoints, glm::vec3(0.0f));
+    CHECK(!SplineEdit::AddPoint(full) && full.points.size() == kMaxSplinePoints);
+}
+
 static void runTests() {
     testTheTablesAreTheReferences();
     testArcLengthsAreTheKnownOnes();
@@ -1151,6 +1493,12 @@ static void runTests() {
     testASaveMidWalkGoesOn();
     testTheHashSeesAFollower();
     testANavigationRouteIsWalked();
+    testTheEditorFindsAndDragsPoints();
+    testBezierAndHermiteHandles();
+    testAddingAndRemovingPoints();
+    testAnAnchorCarriesItsControls();
+    testTheToolKeys();
+    testTheGizmoDrawsAndDrags();
 }
 
-TEST_MAIN("test_spline", 775)
+TEST_MAIN("test_spline", 880)

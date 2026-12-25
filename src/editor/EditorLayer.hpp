@@ -25,6 +25,7 @@
 #include "editor/EditorCamera.hpp"
 #include "editor/EditHistory.hpp"
 #include "editor/ColliderGizmo.hpp"
+#include "editor/SplineGizmo.hpp"
 #include "editor/ViewportTool.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -326,6 +327,7 @@ private:
     PlayMode* m_playMode{nullptr};
     ViewportTool m_tool{ViewportTool::Transform};
     ColliderGizmo m_colliderGizmo;
+    SplineGizmo m_splineGizmo;
     EditorCamera m_editorCamera;
     EditHistory m_history;
     MaterialLibrary* m_materialLibrary{nullptr};

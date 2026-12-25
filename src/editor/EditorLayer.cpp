@@ -212,6 +212,19 @@ void EditorLayer::drawViewportOverlay(const ImVec2& viewportPos, const ImVec2& v
                                   "Hold Ctrl to snap to 0.25.");
             }
         }
+        ImGui::SameLine();
+
+        // The path tool (card HU8): drag the points and tangents of the selected entity's spline.
+        {
+            const bool active = m_tool == ViewportTool::Path;
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, Brand::Amber);
+            if (ImGui::Button(ICON_FA_DIAGRAM "##pathTool", ImVec2(34.0f, 28.0f))) m_tool = ViewportTool::Path;
+            if (active) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Path  (P)\nDrag the selected spline's points, controls and tangents.\n"
+                                  "Snaps with the translate step when snapping is on (Ctrl flips it).");
+            }
+        }
 
         // The placement row (card S23): snapping, the space the handles lie in and where they sit. Words and not icons, because the icon
         // font is a subset and each of these is a state to read, not a verb. None of it is in a scene or persisted.
@@ -732,6 +745,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             if (ImGui::MenuItem(ICON_FA_ROTATE "  Rotate (E)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE); m_tool = ViewportTool::Transform; }
             if (ImGui::MenuItem(ICON_FA_MAXIMIZE "  Scale (R)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE); m_tool = ViewportTool::Transform; }
             if (ImGui::MenuItem(ICON_FA_SQUARE "  Collider (C)", nullptr, m_tool == ViewportTool::Collider)) { m_tool = ViewportTool::Collider; }
+            if (ImGui::MenuItem(ICON_FA_DIAGRAM "  Path (P)", nullptr, m_tool == ViewportTool::Path)) { m_tool = ViewportTool::Path; }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("View")) {
@@ -1004,8 +1018,8 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             if (keyW) m_inspectorPanel.SetGizmoOperation(ImGuizmo::TRANSLATE);
             if (keyE) m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE);
             if (keyR) m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE);
-            // C: the collider tool (card S22b). W, E and R take the viewport back to the transform gizmo, as they always switched it.
-            m_tool = ViewportToolRules::AfterKeys(m_tool, keyW, keyE, keyR, ImGui::IsKeyPressed(ImGuiKey_C));
+            // C: the collider tool (card S22b). P: the path tool (card HU8). W, E and R take the viewport back to the transform gizmo, as they always switched it.
+            m_tool = ViewportToolRules::AfterKeys(m_tool, keyW, keyE, keyR, ImGui::IsKeyPressed(ImGuiKey_C), ImGui::IsKeyPressed(ImGuiKey_P));
 
             // F frames the selection, Delete deletes it. Both existed as code
             // - EditorCamera::FocusOn, the hierarchy's deferred delete - and
@@ -1313,6 +1327,18 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             m_colliderGizmo.Cancel();
         }
 
+        // The path tool (card HU8), in the same place and for the same reason: a click on a point is the start of a drag and never a pick.
+        bool splineOwnsClick = false;
+        if (m_tool == ViewportTool::Path) {
+            const bool editingNow = !m_playMode || m_playMode->IsEditing();
+            const Placement::SnapSettings& snap = m_inspectorPanel.GetGizmoSettings().snap;
+            const glm::vec3 step = Placement::SnapActive(snap, io.KeyCtrl) ? snap.step : glm::vec3(0.0f);
+            m_splineGizmo.Draw(registry, selectedEntity, pickingCamera(registry), viewportPos, viewportPanelSize, editingNow, imageHovered && !altOrbit, step);
+            splineOwnsClick = m_splineGizmo.OwnsPointer();
+        } else {
+            m_splineGizmo.Cancel();
+        }
+
         // The 2D camera rig's overlay (S16): for a selected camera that has one, the dead zone, the bounds, the view and the target. It draws into the
         // same draw list and submits no item, and draws nothing for any other selection.
         CameraRigGizmo::Draw(registry, selectedEntity, pickingCamera(registry), viewportPos, viewportPanelSize);
@@ -1327,11 +1353,11 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // it keeps painting.
         const bool uiOwnsTheClick = UIInput::PointerOwner(registry).owned;
         const bool brushOwnsClick =
-            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, altOrbit, viewportPos, viewportPanelSize);
+            !colliderOwnsClick && !splineOwnsClick && paintTiles(registry, selectedEntity, imageHovered && !uiOwnsTheClick, altOrbit, viewportPos, viewportPanelSize);
 
         // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
         // called): ViewportToolRules::ClickPicks says whether this click picks.
-        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick && !altOrbit, m_tool, ImGuizmo::IsOver())) {
+        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick || splineOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left) && !uiOwnsTheClick && !altOrbit, m_tool, ImGuizmo::IsOver())) {
             const ImVec2 mousePos = ImGui::GetMousePos();
             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
 

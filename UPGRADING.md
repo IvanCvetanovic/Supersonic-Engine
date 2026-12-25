@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The editor edits splines: the Path tool (HU8)    the commits that carry this entry, 25 December 2026
+
+**Level:** Compile (the editor only). `ViewportTool` gains `Path`, and `ViewportToolRules::AfterKeys` takes a sixth argument for its key, defaulted to false.
+**Changed:** the editor has a third viewport tool (`P`, a toolbar button, a menu item): the points, Bezier controls and Hermite tangents of the selected entity's spline are drawn and dragged on the plane that faces the camera, snapped with the translate step, one undo step per drag, outline only in Play. The inspector has Spline and Path Follower sections and Add Component entries; removing a Path Follower zeroes a kinematic body's velocity as removing a Moving Platform does.
+**Affects:** a game or tool that switches over every `ViewportTool` value, or that uses the `P` key in the editor viewport.
+**To do:** nothing for a game that does not extend the editor.
+**Fallout:** none. A packaged game and Play draw no handles.
+**Migrator:** none.
+**Switch:** opt-in: nothing happens until the tool is chosen.
+**Verified:** `test_spline` (the arithmetic and one headless ImGui frame of the layer), `test_collideredit`. What the tool looks and feels like on a real window is not held: the local testing queue has it.
+
 ### A route can be walked: `PathFollowerSystem::FollowRoute` (HU8)    the commits that carry this entry, 25 December 2026
 
 **Level:** Compile. A new static function; nothing existing changes.
@@ -106,7 +117,7 @@ cards landing on the joined engine, newest group first.
 ### Path followers move in the tick (HU8)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only for a world with a `PathFollowerComponent`, which no earlier scene has.
-**Changed:** `core/PathFollowerSystem` runs once a tick inside the `physics` step, after the moving platforms. It moves every follower along its path by `speed` times the game tick (hit-stop and time scale slow it; a held tick stops it): a kinematic body by `PhysicsSystem::MoveKinematic`, so riders are carried, a static or bodiless entity by writing its Transform, a dynamic body not at all (one warning). `Loop` on an open path jumps back to the start and snaps the interpolation; `PingPong` turns round; `Once` stops and sets `finished`. The follower's state (distance, direction, finished, speed, mode, facing, spline, route) is folded into the state hash, for an entity that has the component only.
+**Changed:** `core/PathFollowerSystem` runs once a tick inside the `physics` step, after the moving platforms. It moves every follower along its path by `speed` times the game tick (a hit-stop, a pause or a smaller time scale runs fewer ticks, so it slows or stops with them; a held tick stops it): a kinematic body by `PhysicsSystem::MoveKinematic`, so riders are carried, a static or bodiless entity by writing its Transform, a dynamic body not at all (one warning). `Loop` on an open path jumps back to the start and snaps the interpolation; `PingPong` turns round; `Once` stops and sets `finished`. The follower's state (distance, direction, finished, speed, mode, facing, spline, route) is folded into the state hash, for an entity that has the component only.
 **Affects:** a game with a component or system of its own that moves entities with a follower: the follower writes the Transform after the platforms and before the solver.
 **To do:** nothing.
 **Fallout:** none for a world without followers: every pinned hash and recording is what it was (MainScene's four checkpoints held).
