@@ -137,4 +137,7 @@ Found by review after the closing commit, each written as a test first and seen 
   ever, `Moving`. It is now checked each tick (the hops still to be walked, on the cells the largest member fits) and searched again when a wall is on
   one or on the leader; a closed way is `Stuck`. The path is also searched among the cells the largest member fits, not over the grid's own map, which
   led a group of big units into gaps they do not fit and held it `Moving`.
+- **A slot in a thin wall.** The spiral of `NavNearestFree` takes the lower column or row first, so a slot inside a wall could send its member to the far
+  side of it, to walk round it, or stand `Stuck` against a closed one. A cell just as near that the leader can walk to straight is now taken instead.
+  `kFormationPin` moved with it, 14329845502060357789 to 657677819654489692 (only slots whose first pick the leader could not walk to are changed).
 

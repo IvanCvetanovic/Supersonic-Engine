@@ -169,8 +169,9 @@ bool cellOf(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& at,
 glm::vec2 centreOf(const NavBounds& bounds, const NavCell& cell) { return planar(bounds.plane, bounds.CellCenter(cell.x, cell.y)); }
 
 // A place a unit of this map can be sent to: `at` where its cell is open, else the middle of the nearest open cell (NavNearestFree's fixed spiral) from
-// the cell it is in, or from the grid's cell nearest to it when it is off the grid. False when the map has no open cell.
-bool openPlace(const NavBounds& bounds, const NavCostMap& map, glm::vec2& at) {
+// the cell it is in, or from the grid's cell nearest to it when it is off the grid. With `side`, a cell just as near that can be walked to straight from
+// there is taken instead, so that a place in a thin wall is not moved through to the far side of it. False when the map has no open cell.
+bool openPlace(const NavBounds& bounds, const NavCostMap& map, glm::vec2& at, const glm::vec2* side = nullptr) {
     NavCell cell{};
     if (cellOf(bounds, map, at, cell)) {
         if (!map.Blocked(cell.x, cell.y)) return true;
@@ -185,6 +186,14 @@ bool openPlace(const NavBounds& bounds, const NavCostMap& map, glm::vec2& at) {
     }
     NavCell free{};
     if (!NavNearestFree(map, cell, free)) return false;
+    if (side != nullptr) {
+        // As near as the first cell the spiral met (the same ring round the place), so that only the choice of side changes.
+        const auto apart = [](uint32_t a, uint32_t b) { return a > b ? a - b : b - a; };
+        const uint32_t ring = std::max(apart(free.x, cell.x), apart(free.y, cell.y));
+        NavCell own{};
+        const auto seen = [&](const NavCell& c) { return NavAgentSystem::Walkable(bounds, map, *side, centreOf(bounds, c)); };
+        if (NavNearestFree(map, cell, own, ring, nullptr, seen)) free = own;
+    }
     at = centreOf(bounds, free);
     return true;
 }
@@ -430,7 +439,7 @@ void follow(entt::registry& registry, Formation& formation, const std::vector<en
         const NavCostMap* walls = wallsFor(world, agent.sizeClass);
         Aim& out = aims[i];
         out.slot = FormationSlotPosition(world.bounds.plane, formation.leader, formation.heading, slots[formation.members[i].slot].offset);
-        out.open = walls == nullptr || openPlace(world.bounds, *walls, out.slot);
+        out.open = walls == nullptr || openPlace(world.bounds, *walls, out.slot, &formation.leader);
         if (!out.open) continue;
         out.target = out.slot;
         if (speed > 0.0f) {

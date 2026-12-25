@@ -672,6 +672,33 @@ void testABlockedSlotMovesToTheNearestOpenCell() {
     CHECK_MSG(moved == 1, std::to_string(moved) + " targets at (" + std::to_string(center.x) + ", " + std::to_string(center.z) + ")");
 }
 
+// A slot inside a thin wall goes to the open cell on the leader's side of it, not through to the other, though the other is met first by the spiral.
+void testASlotInAThinWallStaysOnItsSide() {
+    for (const bool closed : {false, true}) {
+        for (const float x : {18.5f, 22.5f}) {
+            Ground ground(60, 40, false);
+            for (uint32_t y = 0; y < (closed ? 40u : 36u); ++y) ground.wall(20, y);
+            entt::registry registry;
+            std::vector<entt::entity> units;
+            for (int i = 0; i < 3; ++i) units.push_back(makeUnit(registry, x, 9.5f + static_cast<float>(i)));
+            FormationStore store;
+            const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 2.0f));
+            CHECK(store.Move(group, {x, 0.0f, 14.5f}));
+            int across = 0;
+            for (int i = 0; i < 60 * 30; ++i) {
+                step(registry, store, ground.world);
+                for (const entt::entity unit : units) across += (planeOf(registry, unit).x < 20.5f) != (x < 20.0f) ? 1 : 0;
+            }
+            const std::string name = std::string(closed ? "closed" : "open far end") + (x < 20.0f ? ", west" : ", east");
+            CHECK_MSG(across == 0, name + ": " + std::to_string(across) + " unit-ticks on the other side of the wall");
+            CHECK_MSG(store.Find(group)->status == FormationStatus::Arrived, name);
+            for (const entt::entity unit : units) {
+                CHECK_MSG(registry.get<NavAgentComponent>(unit).state.status == NavAgentComponent::Status::Arrived, name + ": " + text(planeOf(registry, unit)));
+            }
+        }
+    }
+}
+
 // Two slots that a wall pushes into one cell: their members share the place and crowd round it, so the one further off than its arrive radius is not
 // sent in again, and the group says it has arrived.
 void testMembersSharingAPlaceSettle() {
@@ -1448,7 +1475,7 @@ Soaked soak(bool backwards, int slowedAt = -1) {
 
 // The long run's snapshots folded (FNV-1a), read on GCC 13.3, Linux x64: the value the same run must give on another compiler or CPU. It moves only when
 // formations, the movement or the flow fields move.
-constexpr uint64_t kFormationPin = 14329845502060357789ull;
+constexpr uint64_t kFormationPin = 657677819654489692ull;
 
 uint64_t folded(const std::vector<std::string>& states) {
     uint64_t hash = 14695981039346656037ull;
@@ -1544,6 +1571,7 @@ static void runTests() {
     testTheHeadingTurns();
     testAGroupGoesThroughAGap();
     testABlockedSlotMovesToTheNearestOpenCell();
+    testASlotInAThinWallStaysOnItsSide();
     testMembersSharingAPlaceSettle();
     testAGoalNothingReachesIsStuck();
     testAWallBuiltOnTheLeadersPathIsFoundOut();
