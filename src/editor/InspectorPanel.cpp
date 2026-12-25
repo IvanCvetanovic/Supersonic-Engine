@@ -1602,7 +1602,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             }
 
             if (registry.all_of<RigidBodyComponent>(entity)) {
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A mesh is static level geometry: the body does not move what it collides.");
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A mesh is static level geometry: a Rigid Body moves the entity but the mesh gives nothing a velocity.");
             }
             ImGui::Checkbox("Double Sided##meshcollider", &collider.doubleSided);
             ImGui::Checkbox("Is Trigger##meshcollider", &collider.isTrigger);
