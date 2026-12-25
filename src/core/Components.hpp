@@ -3225,6 +3225,9 @@ struct UIButtonComponent {
     // A caption wider than the button less 10 units a side (HU5): Visible runs out of it, as before; the others cut, mark or shrink it.
     UIText::Overflow overflow{UIText::Overflow::Visible};
 
+    // Which way the caption reads, as UITextComponent::direction (HU5): AsIs draws the string as it is stored.
+    UIText::Direction direction{UIText::Direction::Auto};
+
     bool visible{true};
 
     // A disabled button still draws - greyed - because a menu item that
@@ -3336,6 +3339,9 @@ struct UITextFieldComponent {
     // As UITextComponent::textKey and args (HU4), for the PLACEHOLDER only: `text` is what the player typed and is never translated.
     std::string textKey;
     std::vector<TextArg> args;
+
+    // As UITextComponent::direction (HU5), for the PLACEHOLDER only: what was typed is always drawn as stored.
+    UIText::Direction direction{UIText::Direction::Auto};
 };
 
 // A toggle (S14): a box, a mark and a label that flips when it is clicked. Group 0 is a CHECKBOX (it flips alone); a group above zero is a RADIO group: checking one
@@ -3355,6 +3361,9 @@ struct UIToggleComponent {
     float fontSize{26.0f};
     // The label's face (core/UIFonts.hpp); empty is the ImGui default font.
     std::string font;
+
+    // Which way the label reads, as UITextComponent::direction (HU5): AsIs draws the string as it is stored.
+    UIText::Direction direction{UIText::Direction::Auto};
 
     bool checked{false};
 

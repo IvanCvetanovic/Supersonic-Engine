@@ -6151,7 +6151,7 @@ sizes down to `minFontScale`), and aligns each line (`Align::Start` is the right
 **The canvas takes this path only when a label needs it** (`UIText::NeedsLayout`: a right-to-left or Arabic character, a direction set to right to left, CJK with a wrap
 width, a line limit, an overflow with a width, an alignment other than start or left, or a right-to-left canvas with a wrap width or a line break); every other label is measured and drawn by the same ImGui calls as
 before HU5, which `test_textlayout` holds vertex for vertex. `MeasureText` and the stack layout measure through the same function the draw does. Captions, toggle labels
-and placeholders are shaped too; a text field's typed contents are drawn as stored, because its caret is counted in the order typed. World-space `BitmapFont` text (10e) is
+and placeholders are shaped too, and each has a `direction` of its own (`AsIs` draws it as stored); a text field's typed contents are drawn as stored, because its caret is counted in the order typed. World-space `BitmapFont` text (10e) is
 not shaped.
 
 **Right to left is one reflection** (`UICanvas::UIDirectionSettings` in the registry context, or `"UIDirection"` in the manifest and `--ui-direction`): the layout is made

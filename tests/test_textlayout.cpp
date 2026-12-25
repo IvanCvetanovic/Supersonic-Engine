@@ -654,11 +654,41 @@ bool stable(entt::registry& loaded) {
 
 } // namespace
 
+// A button, a toggle and a placeholder can ask to be drawn as stored too: a game that shaped or reversed its captions itself has them reordered a second time otherwise.
+// Read from the scene's text, as a game writes it.
+static void testACaptionAndAPlaceholderCanBeDrawnAsStored() {
+    Fixture f;
+    const std::string logical = utf8(U"\u0628\u0628");
+    const auto scene = [&](const std::string& component, const std::string& keys) {
+        return std::string(R"({"Version": 3, "Entities": [{")") + component + R"(": {)" + keys +
+               R"(, "Anchor": 0, "Offset": [100, 100], "Size": [320, 64], "FontSize": 32, "Font": "arabic", "Direction": "AsIs"}}]})";
+    };
+    const auto load = [&](const std::string& component, const std::string& keys) {
+        f.registry.clear();
+        const auto report = SceneSerializer::DeserializeFromString(f.registry, scene(component, keys));
+        CHECK_MSG(report.ok, scene(component, keys));
+    };
+    const std::string colour = [](int index) {
+        const ImVec4 c = ImGui::ColorConvertU32ToFloat4(systemColour(index));
+        return "[" + std::to_string(c.x) + ", " + std::to_string(c.y) + ", " + std::to_string(c.z) + ", " + std::to_string(c.w) + "]";
+    }(0);
+
+    load("UIButton", R"("Label": ")" + logical + R"(", "TextColor": )" + colour);
+    const float wide = widthOf("arabic", logical);
+    CHECK_MSG(drawsAs(f.registry, 0, "arabic", glm::vec2(260.0f - wide * 0.5f, 116.0f), {{logical, 0.0f}}), "a button's caption, centred, as stored");
+    load("UIToggle", R"("Label": ")" + logical + R"(", "TextColor": )" + colour);
+    CHECK_MSG(drawsAs(f.registry, 0, "arabic", glm::vec2(174.0f, 116.0f), {{logical, 0.0f}}), "a toggle's caption as stored");
+    load("UITextField", R"("Placeholder": ")" + logical + R"(", "PlaceholderColor": )" + colour);
+    CHECK_MSG(drawsAs(f.registry, 0, "arabic", glm::vec2(110.0f, 116.0f), {{logical, 0.0f}}), "a placeholder as stored");
+}
+
 static void testTheNewKeysAreSavedOnlyWhenSet() {
     entt::registry registry;
     EntityIds::Attach(registry);
     registry.emplace<UITextComponent>(registry.create());
     registry.emplace<UIButtonComponent>(registry.create());
+    registry.emplace<UIToggleComponent>(registry.create());
+    registry.emplace<UITextFieldComponent>(registry.create());
     const std::string plain = SceneSerializer::SerializeToString(registry);
     for (const char* key : {"Overflow", "MaxLines", "MaxWidth", "MinFontScale", "ParagraphAlign", "Direction"}) {
         CHECK_MSG(plain.find(std::string("\"") + key + "\"") == std::string::npos, std::string("a default component writes no ") + key);
@@ -677,6 +707,9 @@ static void testTheNewKeysAreSavedOnlyWhenSet() {
     auto& button = authored.emplace<UIButtonComponent>(authored.create());
     button.label = "set";
     button.overflow = UIText::Overflow::Clip;
+    button.direction = UIText::Direction::AsIs;
+    authored.emplace<UIToggleComponent>(authored.create()).direction = UIText::Direction::RightToLeft;
+    authored.emplace<UITextFieldComponent>(authored.create()).direction = UIText::Direction::LeftToRight;
     const std::string scene = SceneSerializer::SerializeToString(authored);
     entt::registry back;
     EntityIds::Attach(back);
@@ -689,8 +722,10 @@ static void testTheNewKeysAreSavedOnlyWhenSet() {
     }
     for (auto [e, b] : back.view<UIButtonComponent>().each()) {
         ++buttons;
-        CHECK(b.overflow == UIText::Overflow::Clip);
+        CHECK(b.overflow == UIText::Overflow::Clip && b.direction == UIText::Direction::AsIs);
     }
+    for (auto [e, t] : back.view<UIToggleComponent>().each()) CHECK(t.direction == UIText::Direction::RightToLeft);
+    for (auto [e, f] : back.view<UITextFieldComponent>().each()) CHECK(f.direction == UIText::Direction::LeftToRight);
     CHECK(labels == 1 && buttons == 1);
     CHECK_MSG(stable(back), scene);
     for (const UIText::Overflow overflow : {UIText::Overflow::Clip, UIText::Overflow::Ellipsis}) {
@@ -960,6 +995,7 @@ static void runTests() {
     testLineLimitsAndCutsOnTheCanvas();
     testACaptionFittedIntoItsButton();
     testCaptionsAndPlaceholdersAreShapedButTypedTextIsNot();
+    testACaptionAndAPlaceholderCanBeDrawnAsStored();
     testTheNewKeysAreSavedOnlyWhenSet();
     testWhichWayTheHudReads();
     testAMirroredCanvas();

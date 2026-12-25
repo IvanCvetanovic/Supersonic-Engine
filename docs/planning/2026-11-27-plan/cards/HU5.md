@@ -76,6 +76,7 @@ Built on `cloud/bk-ui` after HU4, 25 December 2026, GCC 13.3, Linux x64, Release
 ### Where it differs from the design above
 
 - **Navigation is not reflected element by element.** The candidates are reflected back into the left-to-right layout and the frame's left and right are swapped, which covers focus movement, the first focus, wrapping and a slider's steps with one rule.
+- **`direction` is on the button, the toggle and the field too** (a review found the captions and placeholders shaped with no way to say otherwise): `"Direction"` on `UIButton`, `UIToggle` and `UITextField` (the placeholder), written only when set, with a combo in the inspector.
 - **The packager carries the project manifest's `UIDirection`**, as it carries the joint palette's size; an export preset has no key of its own for it.
 - **The FriBidi comparison leaves out** code points that are unassigned or newer than the library's tables, a combining mark on a directing character, and a mark on a neutral directly before a bracket (FriBidi loses the pair there; the engine's answer is held by hand cases).
 - **A text field's placeholder** is shaped but, like the typed text, stays at the left of its box in a mirrored canvas.

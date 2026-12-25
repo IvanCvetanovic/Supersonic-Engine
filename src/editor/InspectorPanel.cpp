@@ -537,6 +537,13 @@ bool drawImagePathField(const char* label, std::string& path) {
     return changed;
 }
 
+// HU5: which way a string reads (core/UIText.hpp Direction), for a label, a caption or a placeholder.
+void drawDirectionCombo(const char* label, UIText::Direction& direction) {
+    static const char* const names[] = {"Auto", "Left To Right", "Right To Left", "As Stored"};
+    int picked = static_cast<int>(direction);
+    if (ImGui::Combo(label, &picked, names, IM_ARRAYSIZE(names))) direction = static_cast<UIText::Direction>(picked);
+}
+
 // The face a UI label, button or field is drawn in (core/UIFonts.hpp): "(default)" is the empty name, and a name the table does not define is kept and shown
 // as such rather than silently rewritten, because the scene may be authored against a table this run was not given (--fonts, or a game's manifest).
 bool drawFontCombo(const char* label, std::string& font) {
@@ -2942,9 +2949,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             const char* paragraphNames[] = {"Start", "Left", "Center", "Right", "End"};
             int paragraph = static_cast<int>(text.paragraphAlign);
             if (ImGui::Combo("Paragraph Align", &paragraph, paragraphNames, IM_ARRAYSIZE(paragraphNames))) text.paragraphAlign = static_cast<UIText::Align>(paragraph);
-            const char* directionNames[] = {"Auto", "Left To Right", "Right To Left", "As Stored"};
-            int direction = static_cast<int>(text.direction);
-            if (ImGui::Combo("Direction", &direction, directionNames, IM_ARRAYSIZE(directionNames))) text.direction = static_cast<UIText::Direction>(direction);
+            drawDirectionCombo("Direction", text.direction);
             ImGui::Checkbox("World Space", &text.worldSpace);
             ImGui::TextDisabled("Follows the entity's point in the world (a name plate, a damage "
                                 "number) instead of hanging from a screen edge.");
@@ -3169,6 +3174,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             const char* captionOverflow[] = {"Visible", "Clip", "Ellipsis", "Shrink To Fit"};
             int buttonOverflow = static_cast<int>(button.overflow);
             if (ImGui::Combo("Caption Overflow##button", &buttonOverflow, captionOverflow, IM_ARRAYSIZE(captionOverflow))) button.overflow = static_cast<UIText::Overflow>(buttonOverflow);
+            drawDirectionCombo("Caption Direction##button", button.direction);
 
             ImGui::ColorEdit4("Normal", glm::value_ptr(button.color));
             ImGui::ColorEdit4("Hovered", glm::value_ptr(button.hoverColor));
@@ -3234,6 +3240,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                 field.placeholder = buffer;
             }
             drawTextKey(registry, "textKey##field", field.textKey, field.args);
+            drawDirectionCombo("Placeholder Direction##field", field.direction);
 
             drawAnchorCombo("Anchor##field", field.anchor);
             ImGui::DragFloat2("Offset##field", glm::value_ptr(field.offset), 1.0f, -4000.0f, 4000.0f);
@@ -3288,6 +3295,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat2("Size##toggle", glm::value_ptr(toggle.size), 1.0f, 8.0f, 4000.0f);
             ImGui::DragFloat("Font Size##toggle", &toggle.fontSize, 0.5f, 4.0f, 300.0f);
             drawFontCombo("Font##toggle", toggle.font);
+            drawDirectionCombo("Label Direction##toggle", toggle.direction);
 
             ImGui::ColorEdit4("Box##toggle", glm::value_ptr(toggle.boxColor));
             ImGui::ColorEdit4("Hovered##toggle", glm::value_ptr(toggle.hoverColor));

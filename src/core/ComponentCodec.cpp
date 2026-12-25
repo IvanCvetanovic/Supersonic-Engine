@@ -890,6 +890,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"TextColor\": [" << button->textColor.x << ", " << button->textColor.y << ", "
              << button->textColor.z << ", " << button->textColor.w << "],\n";
         if (button->overflow != UIText::Overflow::Visible) out << indent << "  \"Overflow\": \"" << kOverflowWords[static_cast<size_t>(button->overflow)] << "\",\n";
+        if (button->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(button->direction)] << "\",\n";
         out << indent << "  \"Enabled\": " << (button->enabled ? "true" : "false") << ",\n";
         if (!button->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14: written only when it is not the default, so a scene that never mentions it saves byte for byte
         if (button->skin.any()) {
@@ -947,6 +948,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
              << field->placeholderColor.w << "],\n";
         out << indent << "  \"Enabled\": " << (field->enabled ? "true" : "false") << ",\n";
         if (!field->blocksGame) out << indent << "  \"BlocksGame\": false,\n";   // S14, as the button's
+        if (field->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(field->direction)] << "\",\n";
         writeTextKey(out, indent, field->textKey, field->args);
         out << indent << "  \"Visible\": " << (field->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
@@ -963,6 +965,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "  \"Size\": [" << jsonSafe(toggle->size.x, "UIToggle") << ", " << jsonSafe(toggle->size.y, "UIToggle") << "],\n";
         out << indent << "  \"FontSize\": " << jsonSafe(toggle->fontSize, "UIToggle") << ",\n";
         if (!toggle->font.empty()) out << indent << "  \"Font\": \"" << Json::Escape(toggle->font) << "\",\n";
+        if (toggle->direction != UIText::Direction::Auto) out << indent << "  \"Direction\": \"" << kDirectionWords[static_cast<size_t>(toggle->direction)] << "\",\n";
         out << indent << "  \"Checked\": " << (toggle->checked ? "true" : "false") << ",\n";
         if (toggle->group != 0) out << indent << "  \"Group\": " << toggle->group << ",\n";
         out << indent << "  \"BoxColor\": [" << jsonSafe(toggle->boxColor.x, "UIToggle") << ", " << jsonSafe(toggle->boxColor.y, "UIToggle") << ", " << jsonSafe(toggle->boxColor.z, "UIToggle") << ", " << jsonSafe(toggle->boxColor.w, "UIToggle") << "],\n";
@@ -1960,6 +1963,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         button.disabledColor = readVec4(b["DisabledColor"], button.disabledColor);
         button.textColor = readVec4(b["TextColor"], button.textColor);
         button.overflow = readWord(b["Overflow"], kOverflowWords, UIText::Overflow::Visible);
+        button.direction = readWord(b["Direction"], kDirectionWords, UIText::Direction::Auto);
         button.enabled = b["Enabled"].AsBool(true);
         button.blocksGame = b["BlocksGame"].AsBool(true);
         if (b.Has("Skin")) {   // S14: absent is no skin, the colour fill every scene before it was drawn with
@@ -2005,6 +2009,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         field.blocksGame = f["BlocksGame"].AsBool(true);
         field.textKey = f["TextKey"].AsString("");
         field.args = readArgs(f["Args"]);
+        field.direction = readWord(f["Direction"], kDirectionWords, UIText::Direction::Auto);
         field.visible = f["Visible"].AsBool(true);
 
         // The caret follows the text rather than being restored: a scene that
@@ -2023,6 +2028,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         toggle.size = readVec2(t["Size"], toggle.size);
         toggle.fontSize = t["FontSize"].AsFloat(26.0f);
         toggle.font = t["Font"].AsString("");
+        toggle.direction = readWord(t["Direction"], kDirectionWords, UIText::Direction::Auto);
         toggle.checked = t["Checked"].AsBool(false);
         toggle.group = asI32(t["Group"].AsFloat(0.0f));
         toggle.boxColor = readVec4(t["BoxColor"], toggle.boxColor);

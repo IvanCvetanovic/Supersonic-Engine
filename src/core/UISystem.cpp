@@ -1072,6 +1072,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
             if (size >= 1.0f) {
                 ImFont* face = faceOr(button.font, font);
                 UIText::Style style = captionStyle(size, flow);
+                style.direction = button.direction;
                 if (button.overflow != UIText::Overflow::Visible) {
                     style.overflow = button.overflow;
                     style.maxWidth = std::max(1.0f, rect.size().x - 20.0f * scale);   // a margin of ten units a side
@@ -1135,7 +1136,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         const float size = toggle.fontSize * scale;
         if (!toggle.label.empty() && size >= 1.0f) {
             ImFont* face = faceOr(toggle.font, font);
-            const FittedText fitted = fitText(face, toggle.label, captionStyle(size, flow));
+            UIText::Style style = captionStyle(size, flow);
+            style.direction = toggle.direction;
+            const FittedText fitted = fitText(face, toggle.label, style);
             const float left = stacked.mirrored ? box.min.x - 10.0f * scale - fitted.size.x : box.max.x + 10.0f * scale;
             const glm::vec2 origin(left, (rect.min.y + rect.max.y) * 0.5f - fitted.size.y * 0.5f);
             drawFitted(draw, face, fitted, toggle.label, origin, toColor(withAlpha(toggle.textColor, dim)));
@@ -1221,7 +1224,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         ImFont* face = faceOr(field.font, font);   // the text, the placeholder and the caret are all measured in the field's own face
         // The placeholder is shaped like any caption; what was typed is drawn as stored, because the caret is counted in the order it was typed (HU5).
         UIText::Style style = captionStyle(size, flow);
-        if (!empty) style.direction = UIText::Direction::AsIs;
+        style.direction = empty ? field.direction : UIText::Direction::AsIs;
         const FittedText fitted = fitText(face, shown, style);
         const float baseline = (rect.min.y + rect.max.y) * 0.5f - fitted.size.y * 0.5f;
         const ImVec2 origin(rect.min.x + padding, baseline);
