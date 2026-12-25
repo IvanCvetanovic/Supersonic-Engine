@@ -385,7 +385,6 @@ bool railGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
     const SplinePath path = PathFollowerSystem::SplineInWorld(s.registry, rail);
     if (path.Empty()) return false;
     CameraRigState& state = rig.state;
-    const bool fresh = !state.initialised;
 
     // What it looks at, eased: a rail camera looks at its target, or along the way with none.
     const entt::entity target = targetOf(s.registry, s.rigEntity, rig, s.cameraEntity);
@@ -398,7 +397,6 @@ bool railGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {
     } else {
         state.initialised = true;
     }
-    if (fresh) state.railDistance = 0.0f;
 
     const float length = path.Length();
     if (seen && rig.railTracksTarget) {
@@ -469,6 +467,7 @@ void stepRig(entt::registry& registry, entt::entity rigEntity, entt::entity came
     }
     if (takingOver) {
         if (rig.mode != CameraRigMode::Rts) state.initialised = false;
+        state.railDistance = 0.0f;   // a rail rig that takes a camera over starts its fly-through; a cut (which only unsets `initialised`) does not
         state.boom = 1.0f;   // a camera taken over starts from the whole boom and is pulled in at once if it must
     }
 

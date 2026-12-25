@@ -1253,6 +1253,15 @@ void testTheRailAdvances() {
     for (int i = 0; i < 9; ++i) w.tick();
     CHECK(gap(w.cam().position, {1, 5, 0}) < 1e-4f);
     CHECK_MSG(glm::length(w.cam().front - glm::vec3(1, 0, 0)) < 1e-4f, "along the tangent");
+    CHECK(CameraRig3DSystem::Cut(w.registry, w.camera));
+    w.tick();
+    CHECK_MSG(gap(w.cam().position, {1.1f, 5, 0}) < 1e-4f, "a cut does not start the fly-through again");
+    // CONTROL: a rig that gives the camera up and takes it again does start over.
+    Activation::SetActive(w.registry, w.rig3d, false);
+    w.tick();
+    Activation::SetActive(w.registry, w.rig3d, true);
+    w.tick();
+    CHECK_MSG(std::fabs(w.get(w.rig3d).state.railDistance - 0.1f) < 1e-4f, std::to_string(w.get(w.rig3d).state.railDistance));   // the camera itself blends back to it
     for (int i = 0; i < 400; ++i) w.tick();
     CHECK_MSG(gap(w.cam().position, {10, 5, 10}) < 1e-4f, "an open rail stops at its end");
 
