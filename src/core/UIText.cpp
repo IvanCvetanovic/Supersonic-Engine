@@ -269,6 +269,12 @@ bool NeedsLayout(std::string_view utf8, const Style& style) {
     if (style.overflow != Overflow::Visible && (style.maxWidth > 0.0f || style.wrapWidth > 0.0f)) return true;
     if (style.align != Align::Start && style.align != Align::Left) return true;
     if (style.canvasRightToLeft && (style.wrapWidth > 0.0f || utf8.find('\n') != std::string_view::npos)) return true;
+    // In a right-to-left canvas a paragraph with no strong character reads from the right, on one line as on several ("-5" is drawn "5-").
+    if (style.canvasRightToLeft && style.direction == Direction::Auto) {
+        const std::u32string neutral = TextShaping::DecodeUtf8(utf8);
+        const TextShaping::VisualOptions options{TextShaping::Direction::Auto, TextShaping::Direction::RightToLeft, style.hyphenJoinsNumbers, {}};
+        if (std::none_of(neutral.begin(), neutral.end(), isLetter) && TextShaping::Visual(neutral, options) != neutral) return true;
+    }
     // Past ASCII only: an ASCII label has no right-to-left letter and nothing that breaks anywhere.
     if (std::all_of(utf8.begin(), utf8.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) return false;
     const std::u32string text = TextShaping::DecodeUtf8(utf8);

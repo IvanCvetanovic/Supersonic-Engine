@@ -70,7 +70,7 @@ struct Result {
 Result Layout(std::string_view utf8, const Style& style, const Metrics& metrics);
 
 // Whether this label would be drawn other than by ImGui's own measure and draw: it has right-to-left letters (and is not AsIs) or is forced right to left, it wraps and holds
-// Japanese or Chinese (a wide symbol or an emoji in a Latin label does not count), a line limit or an overflow that bites, an alignment that is not the left one, or lines in a right-to-left canvas.
+// Japanese or Chinese (a wide symbol or an emoji in a Latin label does not count), a line limit or an overflow that bites, an alignment that is not the left one, or lines in a right-to-left canvas (or one line with no strong letter there that reads another way from the right).
 bool NeedsLayout(std::string_view utf8, const Style& style);
 
 // The characters kinsoku keeps from starting or from ending a line.

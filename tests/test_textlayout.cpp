@@ -495,6 +495,19 @@ static void testWhichLabelsNeedTheLayout() {
     CHECK(needs("x\ny", how));
     how.wrapWidth = 100.0f;
     CHECK(needs("x y", how));
+    // Nothing strong takes the canvas's direction on one line as on several: "-5" and "12 - 34" read as they would when wrapped.
+    how = style();
+    how.canvasRightToLeft = true;
+    for (const char* text : {"12 - 34", "-5", "+1", "! 3"}) CHECK_MSG(needs(text, how), text);
+    CHECK(!needs("abc 12!", how) && !needs("12345", how));
+    how.direction = Direction::LeftToRight;
+    CHECK(!needs("-5", how));
+    how.direction = Direction::AsIs;
+    CHECK(!needs("-5", how));
+    CHECK(!needs("-5", style()));
+    UIText::Style single = style();
+    single.canvasRightToLeft = true;
+    checkLines("12 - 34", single, {"34 - 12"}, "one line reads as a wrapped one does");
 }
 
 // --- what the canvas draws, measures and saves ------------------------------------------------------------------------------------------------------------
