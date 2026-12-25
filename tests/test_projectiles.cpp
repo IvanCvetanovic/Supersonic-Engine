@@ -263,6 +263,17 @@ static void testASpawnInsideOneStepOfAWallAndInsideAWall() {
         }
         CHECK_MSG(sameBits(w.position(shot), glm::vec3(0.1f, 0.0f, 0.0f)), "and it did not move");
     }
+    {
+        // Nor does a ricochet count come out of it: a spawn inside is a stop.
+        World w;
+        w.box("Wall", glm::vec3(0.0f), glm::vec3(0.5f, 4.0f, 4.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.1f, 0.0f, 0.0f), glm::vec3(-400.0f, 0.0f, 0.0f));
+        w.projectile(shot).bounceCount = 3;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 1);
+        if (!w.hits().empty()) CHECK(w.hits().front().startsOverlapping && w.hits().front().outcome == ProjectileOutcome::Stopped);
+        CHECK(w.projectile(shot).bounced == 0u);
+    }
 }
 
 static void testLifetimeGravityAndDrag() {
@@ -453,6 +464,24 @@ static void testRicochets() {
             if (!w.hits().empty()) CHECK_MSG(w.hits().front().normal.y > 0.99f, "off the flank: " + std::to_string(w.hits().front().normal.y));
         }
     }
+    {
+        // No speed kept off the surface: the shot slides along it, a hair clear of it, and does not meet it again.
+        World w;
+        w.box("Floor", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(100.0f, 1.0f, 4.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f, 0.03f, 0.0f), glm::vec3(100.0f, -1.2f, 0.0f));
+        w.projectile(shot).bounceCount = 1;
+        w.projectile(shot).restitution = 0.0f;
+        std::size_t total = 0;
+        for (int i = 0; i < 6; ++i) {
+            w.tick();
+            total += w.hits().size();
+        }
+        CHECK_MSG(total == 1 && w.alive(shot), std::to_string(total));
+        if (w.alive(shot)) {
+            CHECK_CLOSE(w.projectile(shot).velocity.y, 0.0f, 1e-4);
+            CHECK_CLOSE(w.position(shot).y, 0.02f + kProjectileSkin, 2e-4);
+        }
+    }
     // A corridor, faces at x = -1 and +1, crossed several times in one tick: the bounces are counted, and the next contact stops.
     for (const uint32_t bounces : {0u, 2u, 3u}) {
         World w;
@@ -622,10 +651,10 @@ static void testTileMaps() {
             CHECK(w.hits()[1].part == 5u && w.hits()[1].outcome == ProjectileOutcome::Stopped);
         }
     }
-    {
-        // A slow shot that ends a tick inside a passed cell does not meet it again.
+    // A slow shot that ends a tick inside a passed cell does not meet it again, nor the next cell of the same run of them.
+    for (const std::vector<uint32_t>& columns : {std::vector<uint32_t>{1}, std::vector<uint32_t>{1, 2}}) {
         World w;
-        tileWall(w, {1});
+        tileWall(w, columns);
         const entt::entity shot = w.shot("Shot", from, glm::vec3(75.0f, 0.0f, 0.0f));
         w.projectile(shot).pierceCount = 1;
         std::size_t total = 0;
@@ -633,8 +662,8 @@ static void testTileMaps() {
             w.tick();
             total += w.hits().size();
         }
-        CHECK_MSG(total == 1 && w.alive(shot), std::to_string(total));
-        if (w.alive(shot)) CHECK(w.position(shot).x > 2.0f);
+        CHECK_MSG(total == 1 && w.alive(shot), std::to_string(total) + " with " + std::to_string(columns.size()) + " cells");
+        if (w.alive(shot)) CHECK(w.position(shot).x > 3.0f);
     }
 }
 
@@ -649,6 +678,18 @@ static void testHitsPushWhatIsDynamic() {
         const RigidBodyComponent& body = w.registry.get<RigidBodyComponent>(crate);
         CHECK_CLOSE(body.velocity.x, pushMass * 100.0f / 2.0f, 1e-4);
         CHECK(body.velocity.y == 0.0f && body.velocity.z == 0.0f);
+    }
+    {
+        // A trigger takes nothing, though it moves as a body would.
+        World w;
+        const entt::entity zone = w.box("Zone", glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        w.registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        w.registry.emplace<RigidBodyComponent>(zone);
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(100.0f, 0.0f, 0.0f));
+        w.projectile(shot).hitTriggers = true;
+        w.projectile(shot).pushMass = 0.1f;
+        for (int i = 0; i < 3; ++i) w.tick();
+        CHECK(w.registry.get<RigidBodyComponent>(zone).velocity == glm::vec3(0.0f) && !w.alive(shot));
     }
     // A kinematic body and a static one take nothing and the shot is stopped by them as by anything.
     for (const bool kinematic : {true, false}) {
@@ -682,4 +723,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_projectiles", 140)
+TEST_MAIN("test_projectiles", 160)
