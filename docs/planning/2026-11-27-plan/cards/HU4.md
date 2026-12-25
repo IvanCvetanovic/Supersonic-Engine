@@ -82,6 +82,7 @@ Built on `cloud/bk-ui` from `b763724`, 25 December 2026, GCC 13.3, Linux x64, Re
 
 - **`setText` and a field.** It takes the key back from a label and a button. A text field's key is its placeholder's, and `setText` writes what the player typed, so it keeps it.
 - **A headless run** accepts `--language` and loads no table, as it loads no font table.
+- **After review:** an `en.json` that cannot be read and names `"language"` and `"strings"` is a broken table, said at load, and not a game's own file; the packager reads the tables it ships and refuses (a preset) or reports partial; `_` and `-` spell one tag; the checker does not ask a regional table for what its language has, and asks for the plural forms a one-string translation of a counted key lacks; the three text-key widgets have their own ids.
 
 ### Seen to fail first, and controls
 
