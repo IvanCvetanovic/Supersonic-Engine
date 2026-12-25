@@ -35,11 +35,12 @@ void Rings(WorldShapes& shapes, const entt::registry& registry, std::span<const 
     }
 }
 
-void OrderLine(WorldShapes& shapes, const glm::vec3& from, const glm::vec3& to, const OrderLineStyle& style) {
+void OrderLine(WorldShapes& shapes, std::span<const glm::vec3> path, const OrderLineStyle& style) {
+    if (path.size() < 2) return;
     const glm::vec3 lift = style.up * style.lift;
-    shapes.AddLine(from + lift, to + lift, style.color, style.pass);
+    for (std::size_t i = 1; i < path.size(); ++i) shapes.AddLine(path[i - 1] + lift, path[i] + lift, style.color, style.pass);
     if (style.markerRadius > 0.0f) {
-        shapes.AddCircle(to + lift, style.markerRadius, style.color, style.segments, style.up, style.pass);
+        shapes.AddCircle(path.back() + lift, style.markerRadius, style.color, style.segments, style.up, style.pass);
     }
 }
 

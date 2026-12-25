@@ -93,8 +93,8 @@ private:
     bool m_hasLastTap{false};
 };
 
-// Feeds `gestures` from the engine's input and view: Input's contacts, refused where they land outside ViewportInfo's rect, or over a
-// panel (a lone contact when !pointerOverGame), or where `also` says no (a game's HUD). Everything in progress is cancelled while the
+// Feeds `gestures` from the engine's input and view: Input's contacts, refused where they land outside ViewportInfo's rect, or over the
+// HUD or a panel (a lone contact when !pointerOverGame, which the UI lowers), or where `also` says no. Everything in progress is cancelled while the
 // window has no focus, the pointer is locked or the host holds it. With no ViewportInfo in the context, every contact may start.
 // FRAME level, once a rendered frame.
 void UpdateFromInput(PointerGestures& gestures, const entt::registry& registry, float dt, std::vector<GestureEvent>& out,

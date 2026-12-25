@@ -34,6 +34,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -1048,14 +1049,19 @@ void testRingsAndOrderLines() {
     line.lift = 0.5f;
     line.markerRadius = 1.0f;
     line.segments = 6;
-    SelectionDraw::OrderLine(order, {0.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 3.0f}, line);
-    CHECK_EQ(order.Vertices().size(), size_t{14});   // the line and six segments
-    CHECK(order.Vertices().size() == 14 && order.Vertices()[0].position == glm::vec3(0.0f, 0.5f, 0.0f) &&
-          order.Vertices()[1].position == glm::vec3(4.0f, 0.5f, 3.0f));
-    CHECK(order.Vertices().size() == 14 && std::fabs(glm::length(order.Vertices()[2].position - glm::vec3(4.0f, 0.5f, 3.0f)) - 1.0f) < 1e-4f);
+    const std::vector<glm::vec3> path{{0.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 3.0f}, {4.0f, 1.0f, 8.0f}};
+    SelectionDraw::OrderLine(order, path, line);
+    CHECK_EQ(order.Vertices().size(), size_t{16});   // two legs and six segments
+    const auto& o = order.Vertices();
+    CHECK(o.size() == 16 && o[0].position == glm::vec3(0.0f, 0.5f, 0.0f) && o[1].position == glm::vec3(4.0f, 0.5f, 3.0f) &&
+          o[2].position == glm::vec3(4.0f, 0.5f, 3.0f) && o[3].position == glm::vec3(4.0f, 1.5f, 8.0f));
+    CHECK_MSG(o.size() == 16 && std::fabs(glm::length(o[4].position - glm::vec3(4.0f, 1.5f, 8.0f)) - 1.0f) < 1e-4f, "the ring is at the last point");
     WorldShapes plain;
     line.markerRadius = 0.0f;
-    SelectionDraw::OrderLine(plain, {0.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 3.0f}, line);
+    SelectionDraw::OrderLine(plain, std::span<const glm::vec3>(path).first(2), line);
+    CHECK_EQ(plain.Vertices().size(), size_t{2});
+    SelectionDraw::OrderLine(plain, std::span<const glm::vec3>(path).first(1), line);
+    SelectionDraw::OrderLine(plain, {}, line);
     CHECK_EQ(plain.Vertices().size(), size_t{2});
 }
 

@@ -94,7 +94,7 @@ cards landing on the joined engine, newest group first.
 
 ### Selection rings, order lines and a drag rectangle (HS11)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new functions
-Changed:    `core/SelectionDraw.hpp`: `Rings` and `OrderLine` emit `WorldShapes` lines; `Marquee` draws a screen rectangle as overlay lines in the world; `MarqueeShapes` returns four `UIShapeComponent` lines that land on the rectangle's pixels at the HUD's scale, also under a right-to-left HUD (the game puts them on four entities of its own).
+Changed:    `core/SelectionDraw.hpp`: `Rings` (under each unit) and `OrderLine` (through a path of points, a ring at the last) emit `WorldShapes` lines; `Marquee` draws a screen rectangle as overlay lines in the world; `MarqueeShapes` returns four `UIShapeComponent` lines that land on the rectangle's pixels at the HUD's scale, also under a right-to-left HUD (the game puts them on four entities of its own).
 Affects:    Nothing that does not call them.
 To do:      Nothing.
 Fallout:    none. No pinned value moves.

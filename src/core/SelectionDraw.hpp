@@ -50,8 +50,9 @@ namespace SelectionDraw {
 void Rings(WorldShapes& shapes, const entt::registry& registry, std::span<const entt::entity> entities,
            const SelectionRingStyle& style = SelectionRingStyle{}, const std::function<float(entt::entity)>& radiusOf = {});
 
-// A line from `from` to `to` and the destination's ring.
-void OrderLine(WorldShapes& shapes, const glm::vec3& from, const glm::vec3& to, const OrderLineStyle& style = OrderLineStyle{});
+// A line through `path` (a unit's position, then where it was sent and any waypoints after), with a ring at the last point. Fewer
+// than two points draw nothing.
+void OrderLine(WorldShapes& shapes, std::span<const glm::vec3> path, const OrderLineStyle& style = OrderLineStyle{});
 
 // The screen rectangle between the two corners (clipped to the view) drawn as four overlay lines in the world, just in front of the
 // camera, so it shows over everything without a HUD.
