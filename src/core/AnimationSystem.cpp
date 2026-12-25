@@ -568,7 +568,7 @@ void finishPose(entt::registry& registry, const AnimationLibrary& library, entt:
     }
 
     // Inverse kinematics (HP6), over the clip and the overrides: a hand on a rail, feet on a step. The picture's alone.
-    if (registry.any_of<IKComponent, FootIKComponent>(entity)) InverseKinematics::Apply(registry, entity, skeleton, pose);
+    if (registry.any_of<IKComponent, FootIKComponent>(entity)) InverseKinematics::Apply(registry, entity, skeleton, pose, &library);
 
     AnimationSystem::PoseToLocals(pose, locals);
     AnimationSystem::ComposePose(skeleton, locals, skin.jointMatrices);

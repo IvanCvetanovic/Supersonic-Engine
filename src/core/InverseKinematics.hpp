@@ -27,6 +27,8 @@
 
 namespace Supersonic {
 
+class AnimationLibrary;
+
 enum class IKType : std::uint8_t { TwoBone = 0, LookAt = 1, Aim = 2 };
 
 // One chain of an IKComponent.
@@ -68,8 +70,10 @@ namespace InverseKinematics {
 
 // What the picture does with an entity's IKComponent and FootIKComponent: the feet first, then the chains in order, on its pose in the
 // model's space, from where the entity, its targets and the ground are when the frame is drawn. Nothing for an entity with neither.
-// The frame path calls it (AnimationSystem::EvaluatePoses); nothing on the tick does.
-void Apply(entt::registry& registry, entt::entity entity, const Skeleton& skeleton, std::vector<JointPose>& pose);
+// The frame path calls it (AnimationSystem::EvaluatePoses); nothing on the tick does. With `library`, a target or an entity that rides a
+// bone socket is read where the picture has it, and a socket on the entity being posed from `pose` itself.
+void Apply(entt::registry& registry, entt::entity entity, const Skeleton& skeleton, std::vector<JointPose>& pose,
+           const AnimationLibrary* library = nullptr);
 
 // Moves `joint` by `offset` in the model's space.
 void MoveJoint(const Skeleton& skeleton, std::vector<JointPose>& pose, int joint, const glm::vec3& offset);

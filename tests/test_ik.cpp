@@ -550,6 +550,89 @@ void testChainsReachPointsAndEntitiesOnTheDrawnPose() {
     CHECK(glm::length(scene.joint(a, kHand) - point) < 1.0e-4f);
 }
 
+// Where an entity is drawn, its socket placed if it rides one.
+glm::vec3 drawnAt(Scene& scene, entt::entity entity) {
+    return glm::vec3(scene.registry.get<WorldTransformComponent>(entity).matrix[3]);
+}
+
+glm::vec3 drawnJoint(Scene& scene, entt::entity entity, int index) {
+    const auto& skin = scene.registry.get<SkinnedMeshComponent>(entity);
+    const Skeleton& skeleton = *scene.library->GetSkeleton(skin.skeletonID);
+    const glm::mat4 model = AnimationSystem::JointModelMatrix(skeleton, skin.jointMatrices, static_cast<std::size_t>(index));
+    return glm::vec3(scene.registry.get<WorldTransformComponent>(entity).matrix * model[3]);
+}
+
+// A weapon riding `joint` of `holder`, far from where it would be without the socket, and a grip on it.
+entt::entity gripOnAWeapon(Scene& scene, entt::entity holder, const std::string& joint, const glm::vec3& offset) {
+    const entt::entity weapon = scene.place(glm::vec3(50.0f));
+    auto& attach = scene.registry.emplace<BoneAttachComponent>(weapon);
+    attach.skinned.id = EntityIds::Assign(scene.registry, holder);
+    attach.joint = joint;
+    attach.offsetPosition = offset;
+    const entt::entity grip = scene.place(glm::vec3(0.1f, 0.0f, 0.0f));
+    scene.registry.emplace<HierarchyComponent>(grip).parent = weapon;
+    return grip;
+}
+
+// A prop in a hand is where the picture has the hand, not where the transform pass left it: a chain that reaches for something on it
+// reaches the drawn place - on the very character being solved (from the pose as it is being solved, chains before it included), on
+// another, and from a character that rides one itself.
+void testChainsReachForWhatRidesASocket() {
+    const auto frame = [](Scene& scene) {
+        SocketSystem::Restore(scene.registry);
+        TransformSystem::UpdateWorldTransforms(scene.registry);
+        scene.draw();
+        SocketSystem::Apply(scene.registry, *scene.library);
+    };
+    {
+        Scene scene;
+        const entt::entity a = scene.actor("arm", "Still", glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.7f, 0.0f));
+        const entt::entity grip = gripOnAWeapon(scene, a, "root", glm::vec3(0.5f, 1.2f, 0.4f));
+        // The first chain turns the whole arm and what it holds; the second reaches for the grip.
+        auto& chains = scene.registry.emplace<IKComponent>(a).chains;
+        IKChain turn = reach("root", glm::vec3(10.0f, 0.0f, 0.0f));
+        turn.type = IKType::LookAt;
+        chains.push_back(turn);
+        chains.push_back(reach("hand", glm::vec3(0.0f)));
+        chains.back().target.id = EntityIds::Assign(scene.registry, grip);
+        for (int i = 0; i < 2; ++i) {   // the first frame has no palette yet
+            frame(scene);
+            const float miss = glm::length(drawnJoint(scene, a, kHand) - drawnAt(scene, grip));
+            CHECK_MSG(miss < 1.0e-3f, std::to_string(i) + ": " + std::to_string(miss));
+        }
+        // CONTROL: without the socket the grip is far out of reach.
+        CHECK(glm::length(drawnJoint(scene, a, kHand) - glm::vec3(TransformSystem::CurrentWorldMatrix(scene.registry, grip)[3])) > 10.0f);
+    }
+    {
+        Scene scene;
+        const entt::entity holder = scene.actor("arm", "Still", glm::vec3(0.0f));
+        const entt::entity grip = gripOnAWeapon(scene, holder, "root", glm::vec3(2.0f, 1.2f, 0.4f));
+        const entt::entity a = scene.actor("arm", "Still", glm::vec3(1.5f, 0.0f, 0.0f));
+        scene.registry.emplace<IKComponent>(a).chains.push_back(reach("hand", glm::vec3(0.0f)));
+        scene.registry.get<IKComponent>(a).chains.back().target.id = EntityIds::Assign(scene.registry, grip);
+        frame(scene);
+        frame(scene);
+        const float miss = glm::length(drawnJoint(scene, a, kHand) - drawnAt(scene, grip));
+        CHECK_MSG(miss < 1.0e-3f, std::to_string(miss));
+    }
+    {
+        Scene scene;
+        const entt::entity mount = scene.actor("arm", "Still", glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        const entt::entity rider = scene.actor("arm", "Still", glm::vec3(50.0f));
+        auto& attach = scene.registry.emplace<BoneAttachComponent>(rider);
+        attach.skinned.id = EntityIds::Assign(scene.registry, mount);
+        attach.joint = "root";
+        attach.offsetPosition = glm::vec3(2.0f, 0.0f, 0.0f);
+        frame(scene);
+        frame(scene);
+        const glm::vec3 point = drawnJoint(scene, rider, kShoulder) + glm::vec3(0.3f, -0.4f, 0.3f);
+        scene.registry.emplace<IKComponent>(rider).chains.push_back(reach("hand", point));
+        frame(scene);
+        const float miss = glm::length(drawnJoint(scene, rider, kHand) - point);
+        CHECK_MSG(miss < 1.0e-3f, std::to_string(miss));
+    }
+}
+
 FootIKComponent bipedFeet() {
     FootIKComponent feet;
     feet.hips = "hips";
@@ -919,6 +1002,7 @@ void runTests() {
     testTheClampAndTheWeightHoldTheTurnBack();
     testAimPointsTheLineToTheTip();
     testChainsReachPointsAndEntitiesOnTheDrawnPose();
+    testChainsReachForWhatRidesASocket();
     testFeetStandOnStepsAndInPits();
     testTheCharactersOwnColliderAndAWallAreNotGround();
     testTheStateHashIsTheSameWithAndWithoutIK();

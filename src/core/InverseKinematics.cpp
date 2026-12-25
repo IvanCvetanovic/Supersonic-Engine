@@ -5,6 +5,7 @@
 #include "core/EntityIds.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/SocketSystem.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -180,8 +181,18 @@ void placeFeet(entt::registry& registry, entt::entity entity, const glm::mat4& w
     }
 }
 
-void solveChain(entt::registry& registry, const glm::mat4& toModel, const Skeleton& skeleton, std::vector<JointPose>& pose,
-                const IKChain& chain, bool& warned) {
+// Where an entity is drawn: in the hand it rides, on the socket it rides (with the pose being solved, when that is its holder's), or
+// where its transform puts it. Between frames the world matrices are the transform pass's, so a socket has to be asked for.
+glm::mat4 drawnWorld(const entt::registry& registry, const AnimationLibrary* library, entt::entity entity,
+                     const SocketSystem::LivePose* live) {
+    if (library != nullptr) {
+        if (const std::optional<glm::mat4> ridden = SocketSystem::SocketedWorld(registry, *library, entity, live)) return *ridden;
+    }
+    return TransformSystem::CurrentWorldMatrix(registry, entity);
+}
+
+void solveChain(entt::registry& registry, const AnimationLibrary* library, const SocketSystem::LivePose& live, const glm::mat4& toModel,
+                const Skeleton& skeleton, std::vector<JointPose>& pose, const IKChain& chain, bool& warned) {
     const int joint = jointNamed(skeleton, chain.joint);
     if (joint < 0) {
         warnOnce(warned, "An IK chain names a joint the rig does not have: '" + chain.joint + "'.");
@@ -192,7 +203,7 @@ void solveChain(entt::registry& registry, const glm::mat4& toModel, const Skelet
         const entt::entity target = chain.target.Resolve(registry);
         // A target that is gone or switched off is nothing to reach for.
         if (target == entt::null || (Activation::Any(registry) && !Activation::IsActive(registry, target))) return;
-        point = glm::vec3(TransformSystem::CurrentWorldMatrix(registry, target)[3]);
+        point = glm::vec3(drawnWorld(registry, library, target, &live)[3]);
     }
     const glm::vec3 goal = glm::vec3(toModel * glm::vec4(point, 1.0f));
     switch (chain.type) {
@@ -212,20 +223,22 @@ void solveChain(entt::registry& registry, const glm::mat4& toModel, const Skelet
 
 } // namespace
 
-void Apply(entt::registry& registry, entt::entity entity, const Skeleton& skeleton, std::vector<JointPose>& pose) {
+void Apply(entt::registry& registry, entt::entity entity, const Skeleton& skeleton, std::vector<JointPose>& pose,
+           const AnimationLibrary* library) {
     const auto* chains = registry.try_get<IKComponent>(entity);
     auto* feet = registry.try_get<FootIKComponent>(entity);
     if (chains == nullptr && feet == nullptr) return;
     // Where the frame draws it: between two ticks the transform holds the picture's pose.
-    const glm::mat4 world = TransformSystem::CurrentWorldMatrix(registry, entity);
+    const glm::mat4 world = drawnWorld(registry, library, entity, nullptr);
     if (!(std::fabs(glm::determinant(glm::mat3(world))) > 1.0e-12f)) return;
     const glm::mat4 toModel = glm::inverse(world);
 
     if (feet != nullptr) placeFeet(registry, entity, world, glm::mat3(toModel), skeleton, pose, *feet);
     if (chains == nullptr) return;
     bool warned = chains->warned;
+    const SocketSystem::LivePose live{entity, &skeleton, &pose};
     for (std::size_t i = 0; i < chains->chains.size() && i < kMaxIKChains; ++i) {
-        solveChain(registry, toModel, skeleton, pose, chains->chains[i], warned);
+        solveChain(registry, library, live, toModel, skeleton, pose, chains->chains[i], warned);
     }
     if (warned && !chains->warned) registry.get<IKComponent>(entity).warned = true;
 }
