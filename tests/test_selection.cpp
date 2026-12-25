@@ -566,6 +566,8 @@ void testSameTypeOnScreen() {
     registry.destroy(knight);
     SelectionPick::SameTypeOnScreen(index, registry, camera, kView, knight, typeOf, out);
     CHECK(out.empty());
+    // A unit the index was built with twice is one unit.
+    CHECK_EQ(box(indexOf(registry, {archerA, archerB, archerA}, 0.5f), registry, camera, kView.min, kView.max).size(), size_t{2});
 
     // A box of no size at a unit's pixel takes it only if it is on the pixel; a box off the view takes nothing.
     const auto pixel = ownScreen(camera, {-2.0f, 0.0f, 0.0f});
@@ -792,6 +794,18 @@ void testTwoFingersAndCancel() {
         s.step({down(2, 10, 10)});
         s.step({up(2, 10, 10)});
         checkLog(s, "TwoBegin TwoMove TwoEnd Tap1 ", "then it starts afresh");
+    }
+    {
+        Script s;   // while one of the two still rests, a finger coming back is not a new press
+        s.step({down(1, 0, 0), down(2, 50, 0)});
+        s.step({at(1, 0, 0), up(2, 50, 0)});
+        s.step({at(1, 0, 0), down(2, 50, 0)});
+        s.step({at(1, 0, 0), up(2, 50, 0)});
+        s.step({up(1, 0, 0)});
+        checkLog(s, "TwoBegin TwoEnd ", "spent until the other lifts");
+        s.step({down(3, 0, 0)});
+        s.step({up(3, 0, 0)});
+        checkLog(s, "TwoBegin TwoEnd Tap1 ", "CONTROL: once it has, a press taps");
     }
     {
         Script s;   // both at once
