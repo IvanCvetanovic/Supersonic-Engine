@@ -1325,6 +1325,7 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP9: is the kit part of the engine or a game's sample? | As built: Engine-supplied and optional: components, functions and sample assets. | [HP9](2026-11-27-plan/cards/HP9.md) |
 | HP9: do effect lights cast shadows or take a scene light's slot? | As built: Neither: they fill only the light slots the scene leaves and cast no shadow. | [HP9](2026-11-27-plan/cards/HP9.md) |
 | HP9: a script verb for effects, muzzle and impact? | As built: None yet (no script ABI block): a later row can add one. | [HP9](2026-11-27-plan/cards/HP9.md) |
+| HP9: the row asks for shell and debris spawns; build them? | As built: No: nothing spawns a shell or a piece of debris; the impact prefabs' particle bursts are the only debris-like effect. | [HP9](2026-11-27-plan/cards/HP9.md) |
 | HP4: are decals entities of the simulation (with a filter that keeps them out of the hash), or a pool beside it? | As built: A pool in the registry's context: nothing hashes, saves, checkpoints or replays it, so a Runtime save loses the holes. Entities with a `CosmeticComponent` filter stay possible. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: should a scene author decals (a `DecalComponent`, its gizmo and a scene key)? | As built: No: an authored mark is a flat quad with `groundBias`; the pool is for what code spawns. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: one cap for all decals, or also a cap per surface? | As built: 256 in all, the oldest dropped. A cap per entity can be added inside the pool. | [HP4](2026-11-27-plan/cards/HP4.md) |
@@ -1334,6 +1335,7 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP4: is there a decal on a character? | As built: No: not on a skinned or animated entity, one with such a child, or one with hit zones. A blood mark on a body would need a projected or skinned decal. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: how does a decal from a surface table blend? | As built: By alpha (a `.material` has no blend mode); code that spawns its own may ask Additive or Premultiplied. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: should a shot's hole be switchable apart from its effect and cue? | As built: No: `WeaponFeedbackComponent::impacts` covers all three; an entry without `Decal` leaves none. | [HP4](2026-11-27-plan/cards/HP4.md) |
+| HP4: should a headless host skip decals and effects (the row's step 5, HP17)? | As built: No: it makes them as a windowed run does, bounded at 256 decals and 256 effects (never advanced there, so the oldest is dropped); nothing is hashed. A skip would need the host to say it is headless. | [HP4](2026-11-27-plan/cards/HP4.md) |
 
 ## 6. What the cloud already ran
 
@@ -3756,7 +3758,7 @@ Card: [HP9.md](2026-11-27-plan/cards/HP9.md). A beam and tracer primitive, a cos
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HP9.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_weaponfx`, `test_checkpoint`, `test_assetwatcher`, `test_projectiles`, `test_hitboxes`, `test_simdriver`, and `test_gpupass` where there is a device | No warning, 0 failures; `test_weaponfx` 270 checks (238 from HP9, the rest HP4's). A check or a hash that differs from GCC's is a finding to report, not a value to move |
+| [ ] | PC | agent | BK.HP9.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_weaponfx`, `test_checkpoint`, `test_assetwatcher`, `test_projectiles`, `test_hitboxes`, `test_simdriver`, and `test_gpupass` where there is a device | No warning, 0 failures; `test_weaponfx` 389 checks (HP9's, HP4's and the review fixes'). A check or a hash that differs from GCC's is a finding to report, not a value to move |
 | [ ] | both laptops | agent | BK.HP9.02: a build with the validation layers on, then `SupersonicEngine --hidden --frames 90 --fixed-step --scene assets/scenes/WeaponEffects.scene --screenshot shot.png` | `[Engine] Clean exit with validation active.` and no validation error |
 | [ ] | one laptop | person | BK.HP9.03: the editor on `assets/scenes/WeaponEffects.scene`, Play; Pause; Step; Stop; Play again | Three flashes as the shots leave, a tracer behind each, a red beam across; sparks on the metal wall, dust on the dirt bank and the concrete; the floor lights up with a flash and with the metal hit and goes dark again; Pause holds them still; Stop takes them all away; no flash or beam is drawn in the wrong place as the camera turns |
 | [ ] | one laptop | person | BK.HP9.04: the same with sound on | A ping at the metal hit, a thud at the dirt, a chip at the concrete, each once, from their side of the screen |
@@ -3768,7 +3770,7 @@ Card: [HP4.md](2026-11-27-plan/cards/HP4.md). Bullet holes and scorch marks in a
 
 | Done | Where | Who | Row | Expect |
 |---|---|---|---|---|
-| [ ] | PC | agent | BK.HP4.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_decals`, `test_weaponfx`, `test_surfaces`, `test_speed`, and `test_gpupass` where there is a device | No warning, 0 failures; `test_decals` 240 checks. A check that differs from GCC's is a finding to report, not a value to move |
+| [ ] | PC | agent | BK.HP4.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_decals`, `test_weaponfx`, `test_surfaces`, `test_speed`, and `test_gpupass` where there is a device | No warning, 0 failures; `test_decals` 252 checks. A check that differs from GCC's is a finding to report, not a value to move |
 | [ ] | both laptops | agent | BK.HP4.02: a build with the validation layers on, then `SupersonicEngine --hidden --frames 90 --fixed-step --scene assets/scenes/WeaponEffects.scene --screenshot shot.png` | `[Engine] Clean exit with validation active.`, no validation error, and `Decals: 3 (worst 3)` in `[Counts]` |
 | [ ] | both laptops | person | BK.HP4.03: the editor on `assets/scenes/WeaponEffects.scene`, Play, then fly the camera up to each wall, far back, and to a grazing angle | A ringed hole in the metal wall, a ragged dark crater in the dirt, a chipped and cracked hole in the concrete, lying flat on their walls; none flickers or swims against its wall at any distance or angle, and none floats off it |
 | [ ] | one laptop | person | BK.HP4.04: in the Surfaces window, open the metal entry, drag Decal Size and Decal Ticks, save, Play | The next holes are of the new size and last the new time (60 ticks a second), fading at the end; the saved file has `DecalSize` and `DecalTicks` |

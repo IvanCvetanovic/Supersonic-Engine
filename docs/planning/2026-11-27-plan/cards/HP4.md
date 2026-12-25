@@ -41,7 +41,7 @@ A bullet hole on a wall and a scorch mark on a floor, spawned where something hi
 - Riding: a moved and turned entity (with a non-uniform scale) keeps the decal at the same place on its surface; destroyed, gone; switched off, hidden; skinned, not spawned. **Control**: with no anchor the decal stays where it was.
 - Cleared by a new generation, settings kept.
 - The surface helper and the glue: an entry's decal, size and ticks; no decal, unknown id, unreadable material, a hitbox hit, a trigger, `impacts` off: nothing. The roll differs between two hits and repeats for the same history.
-- **Isolation**: the state hash is unchanged by spawns, and a headless scene with decals ends on the hash of the same scene without them. **Control**: a changed projectile velocity changes it.
+- **Isolation**: the state hash is unchanged by spawns, and (in `test_weaponfx`) two headless runs of one scene, with and without the weapon feedback, end every frame on the same hash. **Control**: a changed projectile velocity changes it.
 - The surface table keys: parse, refuse, round trip, defaults write the old bytes; the inspector's boxes (`test_surfaces`).
 - `test_gpupass`: a decal is on the wall where its placement says, over it and under nothing nearer, fainter when faded, carried by a moved anchor; counted in `Stats`. **Control**: without the pool the wall is bare.
 - The samples: every decal the weapon table names loads and has its picture.
@@ -58,7 +58,7 @@ A bullet hole on a wall and a scorch mark on a floor, spawned where something hi
 9. `WeaponFeedbackComponent`'s `impacts` covers the decal too.
 
 **Not built**
-Projected decals (they need scene depth and a shader); the row's `layerMask` and `maxNormalAngle` (filters of a projection); a per-surface cap; a `DecalComponent`, its gizmo and a scene key; distance culling (frustum only); a script verb; decals in a save, checkpoint or replay; decals on skins.
+Projected decals (they need scene depth and a shader); the row's `layerMask` and `maxNormalAngle` (filters of a projection); a per-surface cap; a `DecalComponent`, its gizmo and a scene key; distance culling (frustum only); a script verb; decals in a save, checkpoint or replay; decals on skins; the row's skip of runtime decals on a headless host (below).
 
 ## As built
 
@@ -71,8 +71,11 @@ Built on `cloud/bk-effects` in the order of the steps above: 9f4c7f0 (card), ab4
 - The pool also refuses an entity that has a skinned or animated one below it (a character whose capsule is the root and whose mesh is a child). Only the animated entities are walked up.
 - Decals in one sort layer are given an infinite view depth, so they are the first of that layer and keep spawn order among themselves; `AppendDecalDraws` takes no view position.
 - A decal's material is read once per path and kept by the pool: an edited `.material` is seen again only after the scene is replaced.
+- The row skips runtime decals on a headless host (HP17). Nothing here does: nothing in the registry says that a host is headless, and `SimulationHost` is also how the suites run the glue. A headless run spawns decals (the pool holds 256) and effect prefabs (the effects world holds 256 and is never advanced there, so each later shot drops the oldest) as a windowed run does. None of it is hashed.
 
 **Tests.** `test_decals` (240 checks, floor 236): placement, roll, pool and eviction, ticks and fade, riding, clearing, the state hash, the surface helpers, the push record. `test_weaponfx`: a hit through the mover and through `Impact`, what gets none, the hash unchanged by the glue with a decal, a headless run, the sample materials. `test_surfaces`: the two keys and the inspector. `test_gpupass`: a decal on its wall, under what is nearer, over a tie by the bias, faded, additive, carried by a moved wall, under a pane of glass, with its picture, counted and culled; also run with the validation and synchronization layers on. `test_speed`: the row. Each was seen to fail first against a stub or a missing file, and mutants were seen to fail (for example the face flipped, the id not checked, held ticks ignored, the newest dropped, the roll not drawn from the count of spawns, the skin walk removed, the decal made after the effect's early return, the struck entity not passed on, the depth bias off).
+
+**Review fixes.** A decal that lives shorter than the pool's fade (a surface's `DecalTicks` under 120) was born see-through: it now fades over its whole life, from opaque, and a `DecalSpawn` that gives `fadeTicks` is taken at its word. The headless hash comparison the plan names did not exist and is now `testAHeadlessRunWithEffectsAndDecalsHashesAsWithout` in `test_weaponfx`. `test_decals` has 252 checks (floor 248).
 
 **Looked at.** A packaged-game frame of the sample scene on lavapipe: a ringed hole in the metal wall, a dark crater in the dirt, a chipped hole in the concrete, each on its wall. Not looked at on a real GPU (z-fighting at distance and at grazing angles is BK.HP4).
 

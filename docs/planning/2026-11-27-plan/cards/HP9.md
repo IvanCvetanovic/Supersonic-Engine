@@ -60,7 +60,7 @@ A game with guns wants three things it can turn on from data: a tracer that show
 8. No script ABI block: a script has no verb for any of this yet.
 
 **Not built**
-Trails and ribbons; shell and debris bounce; soft particles; decals (HP4 is not built, so `SurfaceEntry::decal` is read by nothing here); a light on a sim-registry entity is not pulsed; meshes in effects-world effects are not drawn; a script verb; effects-world effects are not saved, checkpointed or replayed (a load makes a fresh world).
+Trails and ribbons; shell and debris spawns (the row asks for them: nothing spawns a shell or a piece of debris, and the particle bursts of the impact prefabs are the only debris-like effect) and their bounce; soft particles; decals (HP4 is not built, so `SurfaceEntry::decal` is read by nothing here); a light on a sim-registry entity is not pulsed; meshes in effects-world effects are not drawn; a script verb; effects-world effects are not saved, checkpointed or replayed (a load makes a fresh world).
 
 ## As built
 
@@ -74,7 +74,9 @@ Built on `cloud/bk-effects` in the order of the steps above: b42cfcd (card), c9c
 
 **Looked at.** Frames of the sample scene on lavapipe (packaged mode): flashes, tracers, the beam, sparks, puffs and the floor lit by a flash and by a metal hit. The cube walls show the engine cube's own colours. Audio was not heard.
 
-**Not built.** Trails and ribbons, ground bounce of shells, soft particles, decals (the surface table names one; nothing draws it), a script verb, effects in a save, checkpoint or replay, a pulse on a light in the simulation, meshes in effects.
+**Review fixes.** A replaced scene's effects are not drawn before the next `Advance` (`EffectsWorld::Find` empties a world from an earlier scene, `For` and `Advance` as before). A tracer to a target nearer than a frame's travel is drawn once. A projectile's trail stops where its leg of flight began, at the spawn or the last bounce (`BeamComponent::legStart`, runtime only, noted around the mover), so it no longer runs through what it bounced off. The metal hit's light is on a child lifted 0.15 m off the surface (on the surface it lit none of it), and `Play` resolves a multi-entity prefab's world transforms at once. `test_weaponfx` has 389 checks (floor 370), HP4's among them.
+
+**Not built.** Trails and ribbons, shell and debris spawns (the row asks for them) and the ground bounce of shells, soft particles, decals (the surface table names one; nothing draws it), a script verb, effects in a save, checkpoint or replay, a pulse on a light in the simulation, meshes in effects.
 
 **Not verified.** MSVC, a real GPU, the validation layers on the sample scene, audio by ear, and the editor's sections by a person: queue rows BK.HP9.01 to .05. The full gate runs at integration.
 

@@ -617,4 +617,4 @@ static void runTests() {
     testDecalsAreOutsideTheStateHash();
 }
 
-TEST_MAIN("test_decals", 236)
+TEST_MAIN("test_decals", 248)

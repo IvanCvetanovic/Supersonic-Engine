@@ -5727,7 +5727,7 @@ What a shot looks and sounds like, all of it presentation: nothing here is in a 
 | The effects world | `EffectsWorld` (`core/EffectsWorld.hpp`): a second registry in the simulation registry's context. Prefabs played there draw emitters, beams and lights only; they age by the world delta, end by their `Lifetime`, number at most 256 (the oldest is dropped) and are emptied when the scene is replaced. A tracer of a hitscan shot and following an entity or a joint are here |
 | Lights | `LightPulseComponent` fades an effect's light; effect lights fill only the slots the scene leaves and cast no shadow. An impact's root stands on the struck surface, where a point light lights none of it: give an impact prefab's light a child lifted along +Y, as `impact_metal.prefab` does |
 | The glue | `WeaponEffects` (`core/WeaponEffects.hpp`): `Muzzle` and `Impact` (the surface table's `impactEffect`, `impactCue` and `decal` (8o), 7u). A `WeaponFeedbackComponent` on a projectile has the tick call them: a flash on the tick the mover first moves it, an impact per non-trigger hit, inside the `physics` step |
-| Not built | Trails and ribbons, ground bounce of shells, soft particles, a script verb, effects in a save or replay |
+| Not built | Trails and ribbons, shell and debris spawns or their bounce, soft particles, a script verb, effects in a save or replay |
 
 ### 8o. Decals (HP4)
 
@@ -5739,7 +5739,7 @@ A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a 
 | Bounds | At most `DecalSettings::capacity` (256), the oldest dropped. A life of `lifetimeTicks` in world ticks (`SimulationClock::tick` less what a hit stop held), fading over the last `fadeTicks`. A replaced scene empties the pool; a destroyed surface takes its decals with it, a switched-off one hides them |
 | Riding | A decal is stored in the space of the entity it lies on, from its current local transforms, and drawn with that entity's resolved (interpolated) world matrix. An entity with a skin, hit zones or an animated child takes none: a flat quad cannot follow a skin |
 | Drawing | `RenderSystem::AppendDecalDraws`: a blended quad with the depth bias of `groundBias` (HK10), in sort layer -1, first in its layer and among themselves in spawn order, culled by the frustum, lit (or not) as its spawn says, reading the reflection probe of what it lies on. `[Counts]` has a `Decals` row when a frame drew one |
-| Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, an authored `DecalComponent` (a game authors a flat quad with `groundBias` today), a script verb, decals on skins |
+| Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, an authored `DecalComponent` (a game authors a flat quad with `groundBias` today), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
 
 ### 9. Game runtime and packaging
 

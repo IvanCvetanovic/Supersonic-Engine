@@ -1286,4 +1286,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_weaponfx", 250)
+TEST_MAIN("test_weaponfx", 370)
