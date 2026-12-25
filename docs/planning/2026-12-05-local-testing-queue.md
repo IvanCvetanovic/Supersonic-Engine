@@ -1406,6 +1406,11 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP4: how does a decal from a surface table blend? | As built: By alpha (a `.material` has no blend mode); code that spawns its own may ask Additive or Premultiplied. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: should a shot's hole be switchable apart from its effect and cue? | As built: No: `WeaponFeedbackComponent::impacts` covers all three; an entry without `Decal` leaves none. | [HP4](2026-11-27-plan/cards/HP4.md) |
 | HP4: should a headless host skip decals and effects (the row's step 5, HP17)? | As built: No: it makes them as a windowed run does, bounded at 256 decals and 256 effects (never advanced there, so the oldest is dropped); nothing is hashed. A skip would need the host to say it is headless. | [HP4](2026-11-27-plan/cards/HP4.md) |
+| HS19: should the engine own an RTS camera, or leave it to games? | As built: An opt-in helper (`StrategyCamera`, `StrategyCameraSystem`) with no component and no scene data; games with their own rig keep it. Other way: an authored camera component with an inspector and a script verb. | [HS19](2026-11-27-plan/cards/HS19.md) |
+| HS19: should the physics queries also stop missing a terrain cell at a far edge? | As built: No: `Heightfield::Raycast` (and `PhysicsSystem::Raycast`) answers as before, bit for bit; only `TerrainPick` marches exactly. Over a small rough grid, 41 to 44 of 600 seeded rays (most start outside it) are answered farther or not at all by the queries: rays that reach it at its +x or +z edge going negative. Fixing it changes what such a ray returns, and a recording that used one would diverge. | [HS19](2026-11-27-plan/cards/HS19.md) |
+| HS19: what does focusing on a selection do? | As built: Looks at the middle of the selection's bounds and keeps the zoom. Other way: zoom to fit it. | [HS19](2026-11-27-plan/cards/HS19.md) |
+| HS19: which controls does the camera read? | As built: `MoveX`/`MoveY` pan, the screen edge, `LookX` turns, `LookY` and the wheel zoom, `AltFire` held turns and tilts, the middle button or a bound `CameraDrag` drags; no default tilt keys. Names are settings. | [HS19](2026-11-27-plan/cards/HS19.md) |
+| HS19: what do the bounds hold, and what may the camera stand on? | As built: The bounds hold the focus, not the visible ground; ground following is off by default; the pick and the ground see heightfields only, else a plane. Other way: hold the view inside the bounds; pick meshes too. | [HS19](2026-11-27-plan/cards/HS19.md) |
 
 ## 6. What the cloud already ran
 
@@ -3940,3 +3945,14 @@ Card: [HP4.md](2026-11-27-plan/cards/HP4.md). Bullet holes and scorch marks in a
 | [ ] | both laptops | agent | BK.HP4.02: a build with the validation layers on, then `SupersonicEngine --hidden --frames 90 --fixed-step --scene assets/scenes/WeaponEffects.scene --screenshot shot.png` | `[Engine] Clean exit with validation active.`, no validation error, and `Decals: 3 (worst 3)` in `[Counts]` |
 | [ ] | both laptops | person | BK.HP4.03: the editor on `assets/scenes/WeaponEffects.scene`, Play, then fly the camera up to each wall, far back, and to a grazing angle | A ringed hole in the metal wall, a ragged dark crater in the dirt, a chipped and cracked hole in the concrete, lying flat on their walls; none flickers or swims against its wall at any distance or angle, and none floats off it |
 | [ ] | one laptop | person | BK.HP4.04: in the Surfaces window, open the metal entry, drag Decal Size and Decal Ticks, save, Play | The next holes are of the new size and last the new time (60 ticks a second), fading at the end; the saved file has `DecalSize` and `DecalTicks` |
+
+#### HS19, the strategy camera and the terrain pick (branch `cloud/bk-view`)
+
+Card: [HS19.md](2026-11-27-plan/cards/HS19.md). An RTS camera a game's layer drives once a frame, and a pick that walks only the heightfields. No shipped scene or game uses either, so the mouse rows wait for the first layer that does.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS19.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_strategycamera`, `test_camerarig3d`, `test_heightmap` and `test_physics` | No warning, 0 failures; `test_strategycamera` 258 checks. A check that differs from GCC's is a finding to report: the pick compares floats within a tolerance, never a recorded value |
+| [ ] | one laptop | person | BK.HS19.02: in a game layer that calls `StrategyCameraSystem::Drive` on a camera with its fly controls off (the first that does), over a terrain: WASD, the screen edges, the wheel, the arrows, a right-button turn and a middle-button drag, windowed and fullscreen | The ground under the pointer stays under it while dragged; the edge pans only while the window is focused and the pointer is over the game view; the wheel over a HUD panel does nothing; the zoom and the pan feel smooth at 60 and at 144 Hz |
+| [ ] | one laptop | person | BK.HS19.03: the same with `CursorMode::Confined` and the pointer held on each edge and corner | The view pans while the pointer rests on the edge, and stops when it leaves |
+

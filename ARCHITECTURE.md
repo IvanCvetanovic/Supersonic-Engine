@@ -5875,6 +5875,17 @@ A bullet hole or a scorch mark is a flat quad laid on the surface it hit, not a 
 | Drawing | `RenderSystem::AppendDecalDraws`: a blended quad with the depth bias of `groundBias` (HK10), in sort layer -1, first in its layer and among themselves in spawn order, culled by the frustum, lit (or not) as its spawn says, reading the reflection probe of what it lies on. `[Counts]` has a `Decals` row when a frame drew one |
 | Not built | Projected decals (they need the scene's depth and a shader), a per-surface cap, an authored `DecalComponent` (a game authors a flat quad with `groundBias` today), a script verb, decals on skins, a skip on a headless host (a headless run makes decals and effects as a windowed one does; none is hashed) |
 
+### 8r. The strategy camera and the terrain pick (HS19)
+
+An RTS camera a game drives itself, once a frame, and a question it asks the ground. Both are presentation: no component, no scene data, nothing saved, hashed or replayed, and nothing in a game that calls neither. A command the game sends carries the picked point, never the camera (HS10).
+
+| | |
+|---|---|
+| Arithmetic | `core/StrategyCamera.hpp`: a `StrategyCameraState` (focus, yaw, pitch, distance, trauma), settings, and `Update` with one frame's `StrategyCameraInput`. Pan by keys and the screen edge, zoom a fraction per notch with a half-life, turn and tilt inside limits, drag the ground, hold the focus in a ground rectangle, follow the ground, shake. It reuses `CameraRig3D` (basis, edge pan, ground axes, bounds) and `CameraFollow` (smoothing, trauma, shake noise) |
+| Driver | `StrategyCameraSystem::Drive` (`core/StrategyCameraSystem.hpp`), from a layer's `OnUpdate` (after the fly camera and every tick, so it is the last writer). Takes the camera over without moving the picture, reads `Input` and `ViewportInfo`, writes the `CameraComponent` only. It refuses a camera a follow or rig system, or interpolation, owns |
+| Pick | `TerrainPick` (`core/TerrainPick.hpp`): `Raycast`, `GroundPoint` (with a plane fallback) and `HeightUnder` over the heightfields only, filtered by a `QueryFilter`. It marches with `Heightfield::RaycastExact`, which measures the first step from the starting cell and tests triangles in doubles; `Heightfield::Raycast` (the queries') keeps its answers and can miss a cell for a ray that reaches a terrain at its far edge. It reads `HeightfieldCache::Read`, so call it between ticks |
+| Not built | A scene-authored camera component, its inspector or a script verb; zoom to fit a selection; look-ahead; a minimap (HS21) |
+
 ### 9. Game runtime and packaging
 
 #### The manifest
