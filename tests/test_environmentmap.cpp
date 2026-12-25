@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -594,15 +595,19 @@ void testAFlagSetWhileTheRowsRunStopsTheConvolutionAtTheNextRow() {
         std::atomic<bool> cancel{false};
         std::atomic<uint32_t> computed{0};
         uint32_t setAt = kSetAt;
+        std::mutex counting;
         EnvironmentMap::Rows rows;
         rows.parallel = parallel;
         rows.cancel = &cancel;
+        // The count and the set are one step, so that the other worker cannot run rows in the gap between them.
         rows.beforeRow = [&] {
+            const std::lock_guard<std::mutex> lock(counting);
             if (++computed == setAt) cancel = true;
         };
 
-        // On workers, the other of the two groups may already have passed its check when the flag is set; the serial loop has no such row.
-        const uint32_t mayFollow = parallel ? 5u : 0u;
+        // With three workers there are two groups. The other one may already have passed its check when the flag is set, and computes that one row; the serial
+        // loop has no such row.
+        const uint32_t mayFollow = parallel ? 1u : 0u;
 
         Cubemap irradiance;
         CHECK_MSG(!EnvironmentMap::Irradiance(source, 4, irradiance, rows), std::string("a flag set during the third row: irradiance not done") + where);
