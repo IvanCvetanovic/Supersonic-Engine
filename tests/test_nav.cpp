@@ -2651,6 +2651,41 @@ static void testAMeshesFloorIsWalkedOnAndItsFacesThatAreNotGroundBlock() {
     CHECK_EQ(NavSystem::StampColliders(registry, NavBounds{}, grid), 0u);
 }
 
+// A rotation leaves a wall on a grid line a rounding off it (cos of a quarter turn is not zero in a float), which must not move it into the
+// column beside or block both.
+static void testARotatedMeshesWallOnAGridLineBlocksTheSameColumn() {
+    constexpr float kQuarter = 1.5707963267948966f;
+    const float centre = 6.0f;
+    for (const float line : { 1.0f, 3.0f, 6.0f, 8.0f, 11.0f }) {
+        for (const bool alongX : { false, true }) {
+            const glm::vec2 a = alongX ? glm::vec2(2.0f, line) : glm::vec2(line, 2.0f);
+            const glm::vec2 b = alongX ? glm::vec2(8.0f, line) : glm::vec2(line, 8.0f);
+            const std::string plain = meshPicture(MeshLevel{}.wall(a.x, a.y, b.x, b.y), "plainline");
+            CHECK(plain != kNothing);
+            for (int turns = 1; turns <= 3; ++turns) {
+                // Written so that turning it `turns` quarters about its centre puts it back: the inverse turn, with exact quarter values.
+                const auto local = [turns, centre](glm::vec2 point) {
+                    glm::vec2 at = point - glm::vec2(centre);
+                    for (int i = 0; i < turns; ++i) at = { -at.y, at.x };
+                    return at;
+                };
+                const glm::vec2 la = local(a);
+                const glm::vec2 lb = local(b);
+                entt::registry registry;
+                const entt::entity entity = addMesh(registry, MeshLevel{}.wall(la.x, la.y, lb.x, lb.y), "turnedline");
+                TransformComponent& transform = registry.get<TransformComponent>(entity);
+                transform.position = { centre, 0.0f, centre };
+                transform.rotation.y = kQuarter * static_cast<float>(turns);
+                TransformSystem::UpdateWorldTransforms(registry);
+                NavGrid grid = stampGrid();
+                NavSystem::StampColliders(registry, NavBounds{}, grid);
+                CHECK_MSG(wallPicture(grid) == plain, "line " + std::to_string(line) + (alongX ? " along x" : " along z") + " turned " +
+                                                          std::to_string(turns) + " quarters:" + wallPicture(grid) + "not" + plain);
+            }
+        }
+    }
+}
+
 static void testAMeshesWallBlocksTheColumnItStandsInAndOneColumnOnly() {
     // A wall along x = 5.5 from z = 2 to z = 8 over a floor: cells 2 to 7 of column 5 (a cell is [z, z+1), and the wall ends at
     // z = 8, which opens cell 8 and does not enter it).
@@ -2927,6 +2962,7 @@ int main() {
     testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptions();
 
     testAMeshesFloorIsWalkedOnAndItsFacesThatAreNotGroundBlock();
+    testARotatedMeshesWallOnAGridLineBlocksTheSameColumn();
     testAMeshesWallBlocksTheColumnItStandsInAndOneColumnOnly();
     testAMeshWallAcrossTheWholeGridCannotBeSteppedThroughDiagonally();
     testAMeshRampBlocksOnlyWhenItIsSteeperThanTheLimit();

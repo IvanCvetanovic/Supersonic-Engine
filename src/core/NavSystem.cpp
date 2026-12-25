@@ -130,6 +130,14 @@ int clipHeight(const glm::dvec3* in, int count, double bound, bool keepAbove, gl
 // meets the cell at (x, y), by the separating axis test over the grid's two axes and the polygon's edges. Where the footprint
 // has width along an axis it must reach into the cell, so touching a neighbour at an edge or a corner is not being in it; where
 // it is flat there, the line it lies on is in the cell that line opens.
+// A turned mesh's vertices come out a float's rounding off the grid lines they were laid on (a quarter turn's cosine is not zero), which would
+// move a wall on a line into the column beside it, or block both: within a thousandth of a cell of a line is on it.
+double onLine(double at) {
+    constexpr double kNear = 1.0 / 1024.0;
+    const double line = std::round(at);
+    return std::fabs(at - line) <= kNear ? line : at;
+}
+
 bool footprintInCell(const glm::dvec2* points, int count, double x, double y) {
     const auto spans = [&](double axisX, double axisY, bool alongGrid) {
         double low = std::numeric_limits<double>::max();
@@ -206,7 +214,7 @@ uint32_t stampMesh(const NavBounds& bounds, NavGrid& grid, const NavStampOptions
         glm::dvec2 low(std::numeric_limits<double>::max());
         glm::dvec2 high(std::numeric_limits<double>::lowest());
         for (int i = 0; i < count; ++i) {
-            footprint[i] = glm::dvec2(polygon[i].x, polygon[i].y);
+            footprint[i] = glm::dvec2(onLine(polygon[i].x), onLine(polygon[i].y));
             low = glm::min(low, footprint[i]);
             high = glm::max(high, footprint[i]);
         }
