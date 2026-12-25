@@ -515,6 +515,39 @@ void testABlendSpaceMixesItsClips() {
     }
 }
 
+// Two samples a few degrees apart across the half turn, and a third that is opposite both: a weight too small to matter does not turn
+// the mix round. The other samples' hemisphere is the heaviest sample's, so the mix goes to it as the third's weight goes to nothing.
+void testABlendNearTheHalfTurnDoesNotSnapWhenASampleFades() {
+    std::vector<AnimationClip> clips;
+    for (const auto& [name, degrees] : {std::pair<const char*, float>{"Ahead", 0.0f}, {"Left", 170.0f}, {"Right", -170.0f}}) {
+        AnimationClip clip;
+        clip.name = name;
+        clip.duration = 1.0f;
+        clip.channels.push_back(channel(0, AnimPath::Rotation, {{0.0f, stored(aboutZ(degrees))}}));
+        clips.push_back(clip);
+    }
+    const AnimationGraphParse parsed = ParseAnimationGraph(graphText(baseOf(R"({ "Name": "S", "Blend2D": { "X": "speed", "Y": "upper", "Points": [
+        { "Clip": "Ahead", "At": [0, 0] }, { "Clip": "Left", "At": [1, 0] }, { "Clip": "Right", "At": [0, 1] } ] } })"), kSpeed));
+    CHECK_MSG(parsed.ok, parsed.error);
+    const AnimationGraph graph = parsed.graph;
+    const auto turned = [&](double x, double y) {
+        AnimationGraphComponent component;
+        AnimationGraphSystem::SetParameter(component, "speed", x);
+        AnimationGraphSystem::SetParameter(component, "upper", y);
+        std::vector<JointPose> out;
+        AnimationGraphSystem::Pose(graph, puppet(), clips, component, {at("S")}, out);
+        out.resize(4);
+        const glm::vec3 looks = out[0].rotation * glm::vec3(1.0f, 0.0f, 0.0f);
+        return std::fabs(std::atan2(looks.y, looks.x)) * 180.0f / glm::pi<float>();
+    };
+    // Towards the Left-Right edge the first sample's weight goes to nothing: 0.2, 0.09, 0.05, 0.
+    for (const double edge : {0.75, 0.9, 0.95, 1.0}) {
+        CHECK_MSG(turned(edge, edge) > 150.0f, std::to_string(edge) + ": " + std::to_string(turned(edge, edge)));
+    }
+    // CONTROL: with the third the heaviest, the mix looks the way it does.
+    CHECK_MSG(turned(0.05, 0.05) < 30.0f, std::to_string(turned(0.05, 0.05)));
+}
+
 std::string masked(const std::string& joint, const std::string& weight = "1", const std::string& extra = "") {
     return graphText(baseOf(R"({ "Name": "S", "Clip": "A" })") +
                      ", { \"Name\": \"Top\", \"Mask\": [ { \"Joint\": \"" + joint + "\", \"Weight\": " + weight + " } ], " + extra +
@@ -1621,6 +1654,7 @@ void runTests() {
     testTheOneDimensionalWeightsAreTheTwoNeighbours();
     testTheTwoDimensionalWeightsAreGradientBands();
     testABlendSpaceMixesItsClips();
+    testABlendNearTheHalfTurnDoesNotSnapWhenASampleFades();
     testJointsTheMaskDoesNotReachAreTheBaseBitForBit();
     testAnAdditiveLayerAddsWhatItsClipChangedSinceItsFirstFrame();
     testACrossFadeIsBetweenTheTwoStates();

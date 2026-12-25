@@ -52,14 +52,25 @@ void sampleMix(const Skeleton& skeleton, const std::vector<Mixed>& mix, double p
     if (mix.size() == 1) return;
 
     double total = 0.0;
-    for (const Mixed& m : mix) total += m.weight;
-    const float first = static_cast<float>(mix.front().weight / total);
+    size_t heaviest = 0;
+    for (size_t i = 0; i < mix.size(); ++i) {
+        total += mix[i].weight;
+        if (mix[i].weight > mix[heaviest].weight) heaviest = i;
+    }
+    // q and -q are one orientation: every sample is taken on the side of the heaviest one's, or the sum would cancel. The heaviest, not
+    // the first, so that a sample whose weight goes to nothing takes nothing with it.
     std::vector<glm::quat> reference(out.size());
+    if (heaviest != 0) {
+        AnimationSystem::SamplePoseDet(skeleton, *mix[heaviest].clip,
+                                       static_cast<float>(phase * static_cast<double>(mix[heaviest].clip->duration)), scratch, needed);
+    }
+    const float first = static_cast<float>(mix.front().weight / total);
     for (size_t j = 0; j < out.size(); ++j) {
-        reference[j] = out[j].rotation;
+        reference[j] = heaviest != 0 ? scratch[j].rotation : out[j].rotation;
+        const float side = glm::dot(out[j].rotation, reference[j]) < 0.0f ? -first : first;
         out[j].translation *= first;
         out[j].scale *= first;
-        out[j].rotation = out[j].rotation * first;
+        out[j].rotation = out[j].rotation * side;
     }
     for (size_t i = 1; i < mix.size(); ++i) {
         AnimationSystem::SamplePoseDet(skeleton, *mix[i].clip, static_cast<float>(phase * static_cast<double>(mix[i].clip->duration)),
@@ -68,7 +79,6 @@ void sampleMix(const Skeleton& skeleton, const std::vector<Mixed>& mix, double p
         for (size_t j = 0; j < out.size(); ++j) {
             out[j].translation += scratch[j].translation * w;
             out[j].scale += scratch[j].scale * w;
-            // q and -q are one orientation: take the one on the same side as the first clip's, or the sum would cancel.
             const float side = glm::dot(scratch[j].rotation, reference[j]) < 0.0f ? -w : w;
             out[j].rotation = out[j].rotation + scratch[j].rotation * side;
         }
