@@ -8,7 +8,11 @@
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/FlowFieldCache.hpp"
 #include "core/Formations.hpp"
+#include "core/NavAgentSystem.hpp"
+#include "core/NavClearance.hpp"
+#include "core/NavGrid.hpp"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -49,6 +53,35 @@ float jitter(uint32_t& seed) {
     return static_cast<float>((seed >> 16) % 2001u) / 1000.0f - 1.0f;
 }
 
+// A world with a grid of `width` x `height` one-metre cells from (0, 0) on the ground, its flow fields when `flows`.
+struct Ground {
+    NavGrid grid;
+    NavClearance classes;
+    FlowFieldCache flows;
+    NavAgentWorld world;
+    Ground(uint32_t width, uint32_t height, bool withFlows) {
+        CHECK(grid.Resize(width, height));
+        world.grid = &grid;
+        world.classes = &classes;
+        if (withFlows) world.flows = &flows;
+    }
+    Ground(const Ground&) = delete;
+    Ground& operator=(const Ground&) = delete;
+    void wall(uint32_t x, uint32_t y) { grid.SetCost(x, y, NavGrid::kBlocked); }
+};
+
+// One tick as a game runs it: the formations, then the units, then the fields.
+void step(entt::registry& registry, FormationStore& store, const NavAgentWorld& world, float dt = kTick) {
+    store.Update(registry, world, dt);
+    NavAgentSystem::Update(registry, world, dt);
+    if (world.flows != nullptr) world.flows->Step(100000);
+}
+
+glm::vec2 planeOf(const entt::registry& registry, entt::entity e) {
+    const glm::vec3 p = registry.get<TransformComponent>(e).position;
+    return {p.x, p.z};
+}
+
 // The slot each unit holds, by entity; -1 when it is in no group.
 int slotOf(const FormationStore& store, const entt::registry& registry, uint32_t group, entt::entity e) {
     const Formation* formation = store.Find(group);
@@ -57,6 +90,13 @@ int slotOf(const FormationStore& store, const entt::registry& registry, uint32_t
         if (member.unit == idOf(registry, e)) return static_cast<int>(member.slot);
     }
     return -1;
+}
+
+// Where a member's slot is now, from the formation's own leader and heading.
+glm::vec2 slotPosition(const FormationStore& store, const entt::registry& registry, uint32_t group, entt::entity e) {
+    const Formation& formation = *store.Find(group);
+    const std::vector<FormationSlot> slots = FormationSlots(formation.shape, static_cast<uint32_t>(formation.members.size()));
+    return FormationSlotPosition(NavBounds::Plane::XZ, formation.leader, formation.heading, slots[static_cast<size_t>(slotOf(store, registry, group, e))].offset);
 }
 
 std::string text(const glm::vec2& v) { return "(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ")"; }
@@ -434,6 +474,242 @@ void testSlotsAreKeptUntilTheGroupChanges() {
     CHECK(!store.SetShape(group + 1, shaped(FormationShape::Line, 1.0f)));
 }
 
+// ---- the leader and the following ------------------------------------------------------------------------------------------------------------
+
+void testTheLeaderGoesAtTheSlowestsPace() {
+    entt::registry registry;
+    const entt::entity quick = makeUnit(registry, -1.0f, 0.0f);
+    const entt::entity slow = makeUnit(registry, 1.0f, 0.0f);
+    const entt::entity still = makeUnit(registry, 0.0f, 1.0f);
+    registry.get<NavAgentComponent>(slow).maxSpeed = 2.0f;
+    registry.get<NavAgentComponent>(still).maxSpeed = 0.0f;   // cannot move: not counted
+    FormationStore store;
+    const uint32_t group = store.Form(registry, std::vector<entt::entity>{quick, slow, still}, shaped(FormationShape::Line, 2.0f));
+    NavAgentWorld world;
+    store.Update(registry, world, kTick);
+    const glm::vec2 start = store.Find(group)->leader;
+    CHECK(store.Move(group, {start.x, 0.0f, 100.0f}));
+    for (int i = 0; i < 60; ++i) step(registry, store, world);
+    const glm::vec2 led = store.Find(group)->leader - start;
+    CHECK_MSG(std::fabs(led.y - 0.85f * 2.0f) < 0.01f && std::fabs(led.x) < 1e-4f, text(led));
+    CHECK(store.Find(group)->status == FormationStatus::Moving);
+}
+
+// A group given a goal goes there in its shape and every member ends in its slot.
+void testMembersArriveInTheirSlots() {
+    entt::registry registry;
+    uint32_t seed = 3u;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 9; ++i) units.push_back(makeUnit(registry, 3.0f * jitter(seed), 3.0f * jitter(seed)));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Box, 2.0f));
+    NavAgentWorld world;
+    CHECK(store.Move(group, {0.0f, 0.0f, 40.0f}));
+    float behind = 0.0f;   // the furthest any member is from its slot once the group is under way
+    int arrivedAt = -1;
+    for (int i = 0; i < 900; ++i) {
+        step(registry, store, world);
+        const Formation& formation = *store.Find(group);
+        if (i >= 240 && !formation.leaderThere) {
+            for (const entt::entity unit : units) behind = std::max(behind, glm::length(planeOf(registry, unit) - slotPosition(store, registry, group, unit)));
+        }
+        if (formation.status == FormationStatus::Arrived) {
+            arrivedAt = i;
+            // "Arrived" is said of the group, so of every member.
+            for (const entt::entity unit : units) CHECK(registry.get<NavAgentComponent>(unit).state.status == NavAgentComponent::Status::Arrived);
+            break;
+        }
+    }
+    CHECK_MSG(arrivedAt > 0, "the group never arrived");
+    CHECK_MSG(behind < 0.15f, "members run " + std::to_string(behind) + " m behind their slots");
+    CHECK(glm::length(store.Find(group)->leader - glm::vec2(0.0f, 40.0f)) < 1e-3f);
+    for (int i = 0; i < 60; ++i) step(registry, store, world);
+    for (const entt::entity unit : units) {
+        const float off = glm::length(planeOf(registry, unit) - slotPosition(store, registry, group, unit));
+        CHECK_MSG(off <= 0.26f, "a member ends " + std::to_string(off) + " m from its slot");
+        CHECK(registry.get<NavAgentComponent>(unit).state.status == NavAgentComponent::Status::Arrived);
+    }
+}
+
+// A group nobody has sent anywhere forms up round where it is.
+void testAGroupFormsUpWhereItIs() {
+    entt::registry registry;
+    uint32_t seed = 11u;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 6; ++i) units.push_back(makeUnit(registry, 5.0f * jitter(seed), 5.0f * jitter(seed)));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Circle, 2.0f));
+    NavAgentWorld world;
+    for (int i = 0; i < 600; ++i) step(registry, store, world);
+    for (const entt::entity unit : units) {
+        CHECK(glm::length(planeOf(registry, unit) - slotPosition(store, registry, group, unit)) <= 0.26f);
+    }
+    CHECK(store.Find(group)->status == FormationStatus::Holding);
+}
+
+// The heading turns at its rate along a path, and a new goal turns it at once.
+void testTheHeadingTurns() {
+    Ground ground(30, 30, false);
+    for (uint32_t x = 0; x < 30; ++x) {
+        for (uint32_t y = 0; y < 30; ++y) {
+            const bool corridor = (y >= 2 && y <= 5 && x >= 2 && x <= 22) || (x >= 19 && x <= 22 && y >= 2 && y <= 26);
+            if (!corridor) ground.wall(x, y);
+        }
+    }
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, 3.5f, 3.5f);
+    FormationStore store;
+    const uint32_t group = store.Form(registry, std::vector<entt::entity>{unit}, shaped(FormationShape::Line, 1.0f));
+    store.Update(registry, ground.world, kTick);
+    CHECK(store.Move(group, {20.5f, 0.0f, 25.5f}));
+    store.Update(registry, ground.world, kTick);
+    glm::vec2 last = store.Find(group)->heading;
+    CHECK_MSG(last.x > 0.9f, "the heading is not turned to the way at once: " + text(last));
+    float most = 0.0f;
+    for (int i = 0; i < 900; ++i) {
+        step(registry, store, ground.world);
+        const glm::vec2 heading = store.Find(group)->heading;
+        const float angle = std::acos(std::min(1.0f, glm::dot(heading, last)));
+        most = std::max(most, angle);
+        last = heading;
+    }
+    CHECK_MSG(most <= 2.5f * kTick + 1e-3f, "the heading turned " + std::to_string(most) + " rad in a tick");
+    CHECK_MSG(last.y > 0.99f, text(last));
+    CHECK(store.Find(group)->status == FormationStatus::Arrived);
+    CHECK(glm::length(planeOf(registry, unit) - glm::vec2(20.5f, 25.5f)) <= 0.3f);
+}
+
+// The oracle of the walls: no unit's middle is ever in a blocked cell.
+int inWalls(const entt::registry& registry, const Ground& ground, const std::vector<entt::entity>& units) {
+    int bad = 0;
+    for (const entt::entity unit : units) {
+        const glm::vec2 at = planeOf(registry, unit);
+        const uint32_t x = static_cast<uint32_t>(std::floor(at.x));
+        const uint32_t y = static_cast<uint32_t>(std::floor(at.y));
+        if (ground.grid.Blocked(x, y)) ++bad;
+    }
+    return bad;
+}
+
+void testAGroupGoesThroughAGap() {
+    for (const bool flows : {true, false}) {
+        Ground ground(40, 40, flows);
+        for (uint32_t x = 0; x < 40; ++x) {
+            if (x < 18 || x > 20) ground.wall(x, 20);
+        }
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 9; ++i) units.push_back(makeUnit(registry, 8.0f + static_cast<float>(i % 3), 6.0f + static_cast<float>(i / 3)));
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(FormationShape::Box, 1.5f));
+        store.Update(registry, ground.world, kTick);
+        CHECK(store.Move(group, {10.5f, 0.0f, 32.5f}));
+        int walls = 0;
+        int led = 0;   // ticks with the leader in a wall
+        bool arrived = false;
+        for (int i = 0; i < 3000 && !arrived; ++i) {
+            step(registry, store, ground.world);
+            walls += inWalls(registry, ground, units);
+            const glm::vec2 leader = store.Find(group)->leader;
+            if (ground.grid.Blocked(static_cast<uint32_t>(std::floor(leader.x)), static_cast<uint32_t>(std::floor(leader.y)))) ++led;
+            arrived = store.Find(group)->status == FormationStatus::Arrived;
+        }
+        const std::string name = flows ? "flow field" : "path";
+        CHECK_MSG(arrived, name + ": never arrived");
+        CHECK_MSG(walls == 0, name + ": " + std::to_string(walls) + " unit-ticks in a wall");
+        CHECK_MSG(led == 0, name + ": the leader was in a wall for " + std::to_string(led) + " ticks");
+        for (const entt::entity unit : units) {
+            const float off = glm::length(planeOf(registry, unit) - slotPosition(store, registry, group, unit));
+            CHECK_MSG(off <= 0.3f, name + ": " + std::to_string(off) + " m from its slot");
+            CHECK_MSG(planeOf(registry, unit).y > 25.0f, name + ": a unit stayed behind the wall");
+        }
+    }
+}
+
+// A slot that would be in a wall is moved to the nearest open cell, by the fixed spiral of the size classes.
+void testABlockedSlotMovesToTheNearestOpenCell() {
+    Ground ground(20, 20, false);
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 3; ++i) units.push_back(makeUnit(registry, 8.5f + static_cast<float>(i), 9.5f));
+    FormationStore store;
+    CHECK(store.Form(registry, units, shaped(FormationShape::Line, 3.0f)) != 0);
+    store.Update(registry, ground.world, kTick);
+    // The leader is at (9.5, 9.5), facing +Z; the line's ends are at x 12.5 and 6.5.
+    ground.wall(12, 9);
+    ground.wall(12, 8);
+    store.Update(registry, ground.world, kTick);
+    NavCell expected{};
+    CHECK(NavNearestFree(ground.grid.CostMap(), NavCell{12, 9}, expected));
+    const glm::vec3 center = ground.world.bounds.CellCenter(expected.x, expected.y);
+    int moved = 0;
+    for (const entt::entity unit : units) {
+        const glm::vec3 target = registry.get<NavAgentComponent>(unit).state.target;
+        const uint32_t x = static_cast<uint32_t>(std::floor(target.x));
+        const uint32_t y = static_cast<uint32_t>(std::floor(target.z));
+        CHECK(!ground.grid.Blocked(x, y));
+        if (target.x == center.x && target.z == center.z) ++moved;
+    }
+    CHECK_MSG(moved == 1, std::to_string(moved) + " targets at (" + std::to_string(center.x) + ", " + std::to_string(center.z) + ")");
+}
+
+// A goal that no way leads to: the group is stuck and stays where it is.
+void testAGoalNothingReachesIsStuck() {
+    for (const bool flows : {true, false}) {
+        Ground ground(20, 20, flows);
+        for (uint32_t x = 12; x < 17; ++x) {
+            ground.wall(x, 12);
+            ground.wall(x, 16);
+        }
+        for (uint32_t y = 12; y < 17; ++y) {
+            ground.wall(12, y);
+            ground.wall(16, y);
+        }
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, 3.5f, 3.5f);
+        FormationStore store;
+        const uint32_t group = store.Form(registry, std::vector<entt::entity>{unit}, shaped(FormationShape::Line, 1.0f));
+        CHECK(store.Move(group, {14.5f, 0.0f, 14.5f}));
+        for (int i = 0; i < 30; ++i) step(registry, store, ground.world);
+        CHECK(store.Find(group)->status == FormationStatus::Stuck);
+        CHECK(glm::length(planeOf(registry, unit) - glm::vec2(3.5f, 3.5f)) < 0.3f);
+        CHECK(!store.Move(group, {kNan, 0.0f, 0.0f}));
+        CHECK(store.Move(group, {6.5f, 0.0f, 3.5f}));
+        for (int i = 0; i < 300; ++i) step(registry, store, ground.world);
+        CHECK(store.Find(group)->status == FormationStatus::Arrived);
+    }
+}
+
+// Retargeting a unit that goes straight keeps its stuck window, so a unit pushing on a wall gives up; a new order every tick never does.
+void testRetargetKeepsTheStuckWindow() {
+    for (const bool retarget : {true, false}) {
+        Ground ground(20, 20, false);
+        for (uint32_t y = 0; y < 20; ++y) ground.wall(10, y);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, 9.5f, 10.5f);
+        bool gaveUp = false;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {14.5f, 0.0f, 10.5f}));
+        for (int i = 0; i < 600 && !gaveUp; ++i) {
+            const glm::vec3 point{14.5f + 0.001f * static_cast<float>(i % 2), 0.0f, 10.5f};
+            CHECK(retarget ? NavAgentSystem::Retarget(registry, unit, point) : NavAgentSystem::MoveTo(registry, unit, point));
+            NavAgentSystem::Update(registry, ground.world, kTick);
+            gaveUp = registry.get<NavAgentComponent>(unit).state.status == NavAgentComponent::Status::Stuck;
+        }
+        CHECK_MSG(gaveUp == retarget, retarget ? "a retargeted unit did not give up" : "a unit ordered again every tick gave up");
+    }
+    entt::registry registry;
+    CHECK(!NavAgentSystem::Retarget(registry, registry.create(), {1.0f, 0.0f, 0.0f}));
+}
+
+void testWalkableIsTheUnitsWalk() {
+    Ground ground(10, 10, false);
+    ground.wall(5, 5);
+    const NavBounds bounds;
+    CHECK(NavAgentSystem::Walkable(bounds, ground.grid.CostMap(), {1.5f, 5.5f}, {4.5f, 5.5f}));
+    CHECK(!NavAgentSystem::Walkable(bounds, ground.grid.CostMap(), {1.5f, 5.5f}, {8.5f, 5.5f}));
+    CHECK(NavAgentSystem::Walkable(bounds, ground.grid.CostMap(), {1.5f, 1.5f}, {8.5f, 1.5f}));
+}
+
 } // namespace
 
 static void runTests() {
@@ -452,6 +728,15 @@ static void runTests() {
     testTheCrossingOracleCanFail();
     testALargeCircleGoesRoundInOrder();
     testSlotsAreKeptUntilTheGroupChanges();
+    testTheLeaderGoesAtTheSlowestsPace();
+    testMembersArriveInTheirSlots();
+    testAGroupFormsUpWhereItIs();
+    testTheHeadingTurns();
+    testAGroupGoesThroughAGap();
+    testABlockedSlotMovesToTheNearestOpenCell();
+    testAGoalNothingReachesIsStuck();
+    testRetargetKeepsTheStuckWindow();
+    testWalkableIsTheUnitsWalk();
 }
 
 TEST_MAIN("test_formations", 1)

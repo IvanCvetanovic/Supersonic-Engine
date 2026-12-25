@@ -11,6 +11,12 @@
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/FlowFieldCache.hpp"
+#include "core/NavClearance.hpp"
+#include "core/NavGrid.hpp"
+#include "core/NavSystem.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/Steering.hpp"
 
 namespace Supersonic {
 
@@ -106,11 +112,16 @@ glm::vec2 FormationSlotPosition(NavBounds::Plane plane, const glm::vec2& leader,
 
 namespace {
 
+// The leader is at its goal within this.
+constexpr float kThere = 1.0e-3f;
+
 bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 glm::vec2 planar(NavBounds::Plane plane, const glm::vec3& world) {
     return plane == NavBounds::Plane::XY ? glm::vec2(world.x, world.y) : glm::vec2(world.x, world.z);
 }
+
+float lengthOf(const glm::vec2& v) { return std::sqrt(v.x * v.x + v.y * v.y); }
 
 // Whether the unit can be a member: there, switched on, with an agent and a place.
 bool canBeMember(const entt::registry& registry, entt::entity entity) {
@@ -128,6 +139,277 @@ glm::vec2 facingOf(const entt::registry& registry, entt::entity entity, NavBound
     float c = 1.0f;
     DetMath::sincos(plane == NavBounds::Plane::XY ? rotation.z : rotation.y, s, c);
     return plane == NavBounds::Plane::XY ? glm::vec2(c, s) : glm::vec2(s, c);
+}
+
+// The place in the world of a point of the plane (the plane's normal at the grid's origin).
+glm::vec3 inWorld(const NavBounds& bounds, const glm::vec2& at) {
+    glm::vec3 world = bounds.origin;
+    world.x = at.x;
+    (bounds.plane == NavBounds::Plane::XY ? world.y : world.z) = at.y;
+    return world;
+}
+
+// The walls a unit of `sizeClass` sees: the grid's map, eroded for a larger class. Null with no grid.
+const NavCostMap* wallsFor(const NavAgentWorld& world, uint32_t sizeClass) {
+    if (world.grid == nullptr) return nullptr;
+    const NavCostMap& base = world.grid->CostMap();
+    if (base.CellCount() == 0) return nullptr;
+    const uint32_t radius = std::min(sizeClass, kNavAgentMaxSizeClass);
+    if (radius == 0 || world.classes == nullptr) return &base;
+    return &world.classes->Map(base, radius);
+}
+
+bool cellOf(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& at, NavCell& cell) {
+    return bounds.CellAt(inWorld(bounds, at), map.Width(), map.Height(), cell.x, cell.y);
+}
+
+glm::vec2 centreOf(const NavBounds& bounds, const NavCell& cell) { return planar(bounds.plane, bounds.CellCenter(cell.x, cell.y)); }
+
+// A place a unit of this map can be sent to: `at` where its cell is open, else the middle of the nearest open cell (NavNearestFree's fixed spiral) from
+// the cell it is in, or from the grid's cell nearest to it when it is off the grid. False when the map has no open cell.
+bool openPlace(const NavBounds& bounds, const NavCostMap& map, glm::vec2& at) {
+    NavCell cell{};
+    if (cellOf(bounds, map, at, cell)) {
+        if (!map.Blocked(cell.x, cell.y)) return true;
+    } else {
+        const float originV = bounds.plane == NavBounds::Plane::XY ? bounds.origin.y : bounds.origin.z;
+        const float column = (at.x - bounds.origin.x) / bounds.cellSize;
+        const float row = (bounds.plane == NavBounds::Plane::XY ? originV - at.y : at.y - originV) / bounds.cellSize;
+        const auto clamped = [](float v, uint32_t size) {
+            return static_cast<uint32_t>(std::clamp(v, 0.0f, static_cast<float>(size - 1u)));
+        };
+        cell = NavCell{clamped(column, map.Width()), clamped(row, map.Height())};
+    }
+    NavCell free{};
+    if (!NavNearestFree(map, cell, free)) return false;
+    at = centreOf(bounds, free);
+    return true;
+}
+
+// `heading` turned toward `toward` (a unit vector) by at most `maxAngle` radians; 0 or less is no limit. A turn right about goes to +.
+glm::vec2 turned(const glm::vec2& heading, const glm::vec2& toward, float maxAngle) {
+    if (!(maxAngle > 0.0f) || maxAngle >= kPi || heading == glm::vec2(0.0f)) return toward;
+    if (heading.x * toward.x + heading.y * toward.y >= DetMath::cos(maxAngle)) return toward;
+    const float cross = heading.x * toward.y - heading.y * toward.x;
+    float s = 0.0f;
+    float c = 1.0f;
+    DetMath::sincos(cross >= 0.0f ? maxAngle : -maxAngle, s, c);
+    const glm::vec2 h(heading.x * c - heading.y * s, heading.x * s + heading.y * c);
+    const float size = lengthOf(h);
+    return size > 0.0f ? h / size : toward;
+}
+
+// What the slowest of a group allows its leader, and what walls the biggest of it keeps off.
+struct Pace {
+    float speed{0.0f};          // the leader's, metres a second
+    float acceleration{0.0f};   // the leader brakes at; 0 is no limit
+    uint32_t sizeClass{0};
+};
+
+Pace paceOf(const entt::registry& registry, const std::vector<entt::entity>& members, const FormationSettings& settings) {
+    Pace pace;
+    float slowest = 0.0f;
+    for (const entt::entity entity : members) {
+        const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
+        const auto positive = [](float v) { return std::isfinite(v) && v > 0.0f; };
+        if (positive(agent.maxSpeed) && (slowest == 0.0f || agent.maxSpeed < slowest)) slowest = agent.maxSpeed;
+        if (positive(agent.maxAcceleration) && (pace.acceleration == 0.0f || agent.maxAcceleration < pace.acceleration)) {
+            pace.acceleration = agent.maxAcceleration;
+        }
+        pace.sizeClass = std::max(pace.sizeClass, std::min(agent.sizeClass, kNavAgentMaxSizeClass));
+    }
+    const float fraction = std::isfinite(settings.speedFraction) && settings.speedFraction > 0.0f ? settings.speedFraction : 0.0f;
+    pace.speed = slowest * fraction;
+    return pace;
+}
+
+// Where the leader heads this tick and how far it has to go; nothing to head along while it waits for a field.
+struct Way {
+    glm::vec2 direction{0.0f};
+    float remaining{0.0f};
+    glm::vec2 end{0.0f};       // where it stops
+    bool straight{false};      // nothing stands between the leader and the end
+    bool stuck{false};
+};
+
+Way straightTo(const glm::vec2& leader, const glm::vec2& end) {
+    Way way;
+    way.end = end;
+    way.straight = true;
+    const glm::vec2 to = end - leader;
+    way.remaining = lengthOf(to);
+    if (way.remaining > 0.0f) way.direction = to / way.remaining;
+    return way;
+}
+
+// The way along the leader's own path (a world without flow fields): searched once from where it stands, a corner passed when the next one can be
+// walked to.
+Way alongRoute(Formation& formation, const NavAgentWorld& world, const NavCostMap& walls, const glm::vec2& end, float step) {
+    Way way;
+    way.end = end;
+    if (formation.route.empty()) {
+        NavRoute found = NavSystem::FindRoute(*world.grid, world.bounds, inWorld(world.bounds, formation.leader), inWorld(world.bounds, end));
+        if (!found.found) {
+            way.stuck = true;
+            return way;
+        }
+        found.waypoints.back() = inWorld(world.bounds, end);
+        formation.route = std::move(found.waypoints);
+        formation.cursor = 0;
+    }
+    formation.cursor = std::min<uint32_t>(formation.cursor, static_cast<uint32_t>(formation.route.size() - 1));
+    while (formation.cursor + 1u < formation.route.size()) {
+        const glm::vec2 point = planar(world.bounds.plane, formation.route[formation.cursor]);
+        const glm::vec2 next = planar(world.bounds.plane, formation.route[formation.cursor + 1u]);
+        if (lengthOf(point - formation.leader) > step && !NavAgentSystem::Walkable(world.bounds, walls, formation.leader, next)) break;
+        ++formation.cursor;
+    }
+    glm::vec2 from = planar(world.bounds.plane, formation.route[formation.cursor]);
+    way = straightTo(formation.leader, from);
+    way.end = end;
+    way.straight = formation.cursor + 1u == formation.route.size();
+    for (size_t i = formation.cursor + 1u; i < formation.route.size(); ++i) {
+        const glm::vec2 to = planar(world.bounds.plane, formation.route[i]);
+        way.remaining += lengthOf(to - from);
+        from = to;
+    }
+    return way;
+}
+
+// Where the leader heads: down the flow field of its goal, or straight where nothing stands between, or along a path.
+Way wayFor(Formation& formation, const NavAgentWorld& world, const Pace& pace, uint64_t tick, float step) {
+    const glm::vec2 goal = planar(world.bounds.plane, formation.goal);
+    const NavCostMap* walls = wallsFor(world, pace.sizeClass);
+    if (walls == nullptr) return straightTo(formation.leader, goal);
+    Way way;
+    NavCell target{};
+    glm::vec2 end = goal;
+    if (!cellOf(world.bounds, *walls, goal, target) || !openPlace(world.bounds, *walls, end) || !cellOf(world.bounds, *walls, end, target)) {
+        way.stuck = true;
+        return way;
+    }
+    NavCell here{};
+    if (!cellOf(world.bounds, *walls, formation.leader, here)) return straightTo(formation.leader, end);
+    if (walls->Blocked(here.x, here.y)) {
+        // It walks out of a wall a building put on it before it goes on.
+        NavCell free{};
+        if (!NavNearestFree(*walls, here, free)) {
+            way.stuck = true;
+            return way;
+        }
+        way = straightTo(formation.leader, centreOf(world.bounds, free));
+        way.end = end;
+        way.straight = false;
+        way.remaining += lengthOf(end - centreOf(world.bounds, free));
+        return way;
+    }
+    if (here == target || NavAgentSystem::Walkable(world.bounds, *walls, formation.leader, end)) return straightTo(formation.leader, end);
+    if (world.flows == nullptr) return alongRoute(formation, world, *walls, end, step);
+    const FlowFieldCache::Result result = world.flows->Request(*walls, {target}, tick, pace.sizeClass);
+    const uint32_t distance = result.field ? result.field->DistanceAt(here.x, here.y) : NavCostMap::kUnreachable;
+    way.end = end;
+    if (distance == NavCostMap::kUnreachable) {
+        way.stuck = result.field != nullptr && result.current;   // else it waits for the field
+        return way;
+    }
+    const glm::vec2 direction = planar(world.bounds.plane, world.bounds.Direction(result.field->FlowDirection(here.x, here.y)));
+    const float size = lengthOf(direction);
+    if (size > 0.0f) way.direction = direction / size;
+    way.remaining = static_cast<float>(distance) * world.bounds.cellSize / static_cast<float>(NavCostMap::kStraightStep);
+    return way;
+}
+
+// The leader's tick. Returns the velocity it went at.
+glm::vec2 moveLeader(Formation& formation, const NavAgentWorld& world, const Pace& pace, const FormationSettings& settings, uint64_t tick, float dt) {
+    if (formation.status != FormationStatus::Moving || !formation.hasGoal || formation.leaderThere) return glm::vec2(0.0f);
+    const Way way = wayFor(formation, world, pace, tick, pace.speed * dt);
+    if (way.stuck) {
+        formation.status = FormationStatus::Stuck;
+        return glm::vec2(0.0f);
+    }
+    if (way.direction == glm::vec2(0.0f)) {
+        if (way.straight && way.remaining <= kThere) formation.leaderThere = true;
+        return glm::vec2(0.0f);
+    }
+    if (formation.snapHeading) {
+        formation.heading = way.direction;
+        formation.snapHeading = false;
+    } else {
+        formation.heading = turned(formation.heading, way.direction, std::max(0.0f, settings.turnRate) * dt);
+    }
+    const glm::vec2 wanted = Steering::Arrive(formation.leader, formation.leader + way.direction * way.remaining, pace.speed, pace.acceleration, dt);
+    float travel = lengthOf(wanted) * dt;
+    // Never a cell in a tick: the flow directions are safe for steps shorter than one.
+    if (world.grid != nullptr) travel = std::min(travel, 0.9f * world.bounds.cellSize);
+    if (!(travel > 0.0f)) return glm::vec2(0.0f);
+    if (way.straight && way.remaining - travel <= kThere) {
+        formation.leader = way.end;
+        formation.leaderThere = true;
+    } else {
+        formation.leader += way.direction * travel;
+    }
+    return way.direction * (travel / dt);
+}
+
+// Sends a member to `target`: nothing when it has it already and is on its way or there.
+bool command(entt::registry& registry, entt::entity entity, FormationMember& member, const NavAgentWorld& world, const glm::vec2& slot,
+             const glm::vec2& target, const NavCostMap* walls, const FormationSettings& settings, bool leaderThere) {
+    const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
+    const NavAgentComponent::State& state = agent.state;
+    const glm::vec3 to = inWorld(world.bounds, target);
+    const bool gaveUp = state.status == NavAgentComponent::Status::Stuck;
+    if (member.issued && state.target == to && (!gaveUp || leaderThere)) return false;
+
+    const glm::vec2 from = planar(world.bounds.plane, registry.get<TransformComponent>(entity).position);
+    if (walls == nullptr || NavAgentSystem::Walkable(world.bounds, *walls, from, target)) {
+        NavAgentSystem::Retarget(registry, entity, to);
+    } else {
+        // Round something: a path to the slot, searched again only when the slot has gone some way from its end, or the unit has given up.
+        const bool onPath = member.issued && state.goal == NavAgentComponent::Goal::Path && state.status == NavAgentComponent::Status::Moving;
+        const float far = std::max(0.0f, settings.repathCells) * world.bounds.cellSize;
+        if (onPath && lengthOf(planar(world.bounds.plane, state.target) - slot) <= far) return false;
+        NavRoute route = NavSystem::FindRoute(*world.grid, world.bounds, registry.get<TransformComponent>(entity).position, to);
+        if (route.found) {
+            route.waypoints.back() = to;
+            NavAgentSystem::FollowPath(registry, entity, route.waypoints);
+        } else {
+            NavAgentSystem::Retarget(registry, entity, to);
+        }
+    }
+    member.issued = true;
+    member.issuedGoal = agent.state.goal;
+    member.issuedTarget = agent.state.target;
+    return true;
+}
+
+// Every member sent to its slot, the point it is aimed at a little ahead of the slot so that, at the slot, it goes the leader's way at its speed.
+void follow(entt::registry& registry, Formation& formation, const std::vector<entt::entity>& entities, const NavAgentWorld& world,
+            const glm::vec2& velocity, const FormationSettings& settings, float dt) {
+    const std::vector<FormationSlot> slots = FormationSlots(formation.shape, static_cast<uint32_t>(formation.members.size()));
+    if (slots.size() != formation.members.size()) return;
+    const float speed = lengthOf(velocity);
+    bool sent = false;
+    bool settled = true;
+    for (size_t i = 0; i < formation.members.size(); ++i) {
+        FormationMember& member = formation.members[i];
+        const entt::entity entity = entities[i];
+        const NavAgentComponent& agent = registry.get<NavAgentComponent>(entity);
+        const NavCostMap* walls = wallsFor(world, agent.sizeClass);
+        glm::vec2 slot = FormationSlotPosition(world.bounds.plane, formation.leader, formation.heading, slots[member.slot].offset);
+        if (walls != nullptr && !openPlace(world.bounds, *walls, slot)) continue;
+        glm::vec2 target = slot;
+        if (speed > 0.0f) {
+            const float acceleration = std::isfinite(agent.maxAcceleration) && agent.maxAcceleration > 0.0f ? agent.maxAcceleration : 0.0f;
+            const float lead = (acceleration > 0.0f ? speed * speed / (2.0f * acceleration) : 0.0f) + 0.5f * speed * dt;
+            const glm::vec2 aim = slot + velocity * (lead / speed);
+            NavCell cell{};
+            if (walls == nullptr || (cellOf(world.bounds, *walls, aim, cell) && !walls->Blocked(cell.x, cell.y))) target = aim;
+        }
+        const NavAgentComponent::Status status = agent.state.status;
+        if (command(registry, entity, member, world, slot, target, walls, settings, formation.leaderThere)) sent = true;
+        if (status != NavAgentComponent::Status::Arrived && status != NavAgentComponent::Status::Stuck) settled = false;
+    }
+    if (formation.status == FormationStatus::Moving && formation.leaderThere && !sent && settled) formation.status = FormationStatus::Arrived;
 }
 
 // Which member takes which slot. `positions[i]` is member i's place in the plane, members in ascending unit id.
@@ -344,6 +626,8 @@ bool FormationStore::Disband(uint32_t group) { return m_groups.erase(group) != 0
 void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world, float dt) {
     if (!(dt > 0.0f) || !std::isfinite(dt)) return;
     const NavBounds::Plane plane = world.bounds.plane;
+    const auto* clock = registry.ctx().find<const SimulationClock>();
+    const uint64_t tick = clock != nullptr ? clock->tick : 0u;
     for (auto it = m_groups.begin(); it != m_groups.end();) {
         Formation& formation = it->second;
         std::vector<entt::entity> entities;
@@ -377,10 +661,13 @@ void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world
             formation.placed = true;
             formation.reassign = true;
         }
-        const float turned = formation.heading.x * formation.assignedHeading.x + formation.heading.y * formation.assignedHeading.y;
-        if (formation.reassign || turned < DetMath::cos(std::max(0.0f, m_settings.reassignAngle))) {
+        const Pace pace = paceOf(registry, entities, m_settings);
+        const glm::vec2 velocity = moveLeader(formation, world, pace, m_settings, tick, dt);
+        const float kept = formation.heading.x * formation.assignedHeading.x + formation.heading.y * formation.assignedHeading.y;
+        if (formation.reassign || kept < DetMath::cos(std::max(0.0f, m_settings.reassignAngle))) {
             assignSlots(formation, positions, plane, m_settings);
         }
+        follow(registry, formation, entities, world, velocity, m_settings, dt);
     }
 }
 

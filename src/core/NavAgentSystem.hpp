@@ -103,6 +103,14 @@ bool FlowTo(entt::registry& registry, entt::entity entity, const glm::vec3& poin
 // No goal any more: the unit brakes to a stop.
 bool Stop(entt::registry& registry, entt::entity entity);
 
+// A MoveTo for a point that moves: a unit already going straight to a point only has the point moved, and keeps its stuck window, so that one
+// pushing at a wall gives up although its goal is renewed every tick. Anything else is MoveTo. What a formation hands its members (core/Formations.hpp).
+bool Retarget(entt::registry& registry, entt::entity entity, const glm::vec3& point);
+
+// Whether the straight walk from `from` to `to` (positions in the plane) enters only open cells of `map` and squeezes between no two walls, as a
+// unit moves; the cell it starts in is not asked, and off the grid nothing is in the way.
+bool Walkable(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to);
+
 // One tick of every unit that has a transform. Call it from a layer's OnFixedUpdate with the tick's dt. Does nothing for a dt that is not a
 // positive finite number.
 void Update(entt::registry& registry, const NavAgentWorld& world, float dt);

@@ -93,8 +93,8 @@ the pin move and the verification moves them under that hash (rule 5). Entries a
 cards landing on the joined engine, newest group first.
 
 ### Formations: slot shapes for groups of units, core/Formations (HS7)    the HS7 commits, 25 December 2026
-Level:      Build and Compile (additive: a new header `core/Formations.hpp` and a suite)
-Changed:    New `core/Formations.hpp`: the shapes (line, column, box, wedge, circle and a game's own offsets) as `FormationSlots`, and where a slot is in the world. `FormationStore`, a value a game owns, holds groups of agent units by stable id and gives each a slot (nearest-first for up to 24 units, in projection order above that), kept until the heading turns or the group or its shape changes. Nothing calls any of it unless a game does.
+Level:      Build and Compile (additive: a new header `core/Formations.hpp`, two functions in `NavAgentSystem` and a suite)
+Changed:    New `core/Formations.hpp`: the shapes (line, column, box, wedge, circle and a game's own offsets) as `FormationSlots`, and where a slot is in the world. `FormationStore`, a value a game owns, holds groups of agent units by stable id and gives each a slot (nearest-first for up to 24 units, in projection order above that), kept until the heading turns or the group or its shape changes. `FormationStore::Update`, called by the game before `NavAgentSystem::Update`, moves a virtual leader at 85 percent of the slowest member's speed (down a flow field, straight, or along a path) and hands each member its slot (a slot in a wall goes to the nearest open cell). `NavAgentSystem` gains `Retarget` (move a straight goal without restarting the stuck window) and `Walkable` (the unit's own straight-walk test). Nothing calls any of it unless a game does.
 Affects:    No game.
 To do:      Nothing. A game that already has its own `Supersonic::FormationShape`, `FormationTemplate`, `FormationSlot` or `FormationStore` would have to rename them; neither live game does.
 Fallout:    none. No pinned value moves.

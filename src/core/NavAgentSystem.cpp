@@ -752,6 +752,21 @@ bool Stop(entt::registry& registry, entt::entity entity) {
     return true;
 }
 
+bool Retarget(entt::registry& registry, entt::entity entity, const glm::vec3& point) {
+    NavAgentComponent* agent = agentOf(registry, entity);
+    if (agent == nullptr || !finite(point)) return false;
+    if (agent->state.goal == Goal::Direct && agent->state.status == Status::Moving) {
+        agent->state.target = point;
+        return true;
+    }
+    order(agent->state, Goal::Direct, point);
+    return true;
+}
+
+bool Walkable(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to) {
+    return walkable(bounds, map, from, to);
+}
+
 void Update(entt::registry& registry, const NavAgentWorld& world, float dt) {
     // Nothing at all for a registry with no unit.
     const auto* pool = std::as_const(registry).storage<NavAgentComponent>();
