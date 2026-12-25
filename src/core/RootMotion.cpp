@@ -292,6 +292,28 @@ std::optional<RootMotion::Motion> motionOf(entt::registry& registry, AnimationLi
     return motion;
 }
 
+// The body's heading turned by `turn` about +Y, the way the clip turned whichever way its Euler angles write it. A rotation with no
+// pitch is turned by adding to its yaw, which is exact. One with a pitch is composed as matrices: TransformComponent::EulerFromRotation
+// (physics, the gizmo) writes a yaw past a right angle as a pitch and a roll of pi, and adding to the middle angle of that turns the
+// body the other way. A body that stands level is written as a heading alone, which stays exact near a right angle.
+void turnBody(TransformComponent& transform, float turn) {
+    if (turn == 0.0f) return;
+    if (transform.rotation.x == 0.0f) {
+        transform.rotation.y += turn;
+        return;
+    }
+    float s = 0.0f, c = 1.0f;
+    DetMath::sincos(turn, s, c);
+    const glm::mat3 about(glm::vec3(c, 0.0f, -s), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(s, 0.0f, c));
+    const glm::mat3 turned = about * transform.getRotationMatrix();
+    constexpr float kLevel = 1.0e-5f;
+    if (turned[1][1] > 0.0f && std::fabs(turned[1][0]) < kLevel && std::fabs(turned[1][2]) < kLevel) {
+        transform.rotation = glm::vec3(0.0f, DetMath::atan2(turned[2][0], turned[2][2]), 0.0f);
+        return;
+    }
+    transform.rotation = TransformComponent::EulerFromRotation(turned);
+}
+
 // Takes back the velocity root motion gave `body`, once it moves it no further. Another writer's velocity is not touched.
 void release(entt::registry& registry, entt::entity body, RootMotionComponent& component) {
     if (component.givenVelocity == glm::vec3(0.0f)) return;
@@ -330,7 +352,7 @@ bool moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& 
         if (component.useGravity && ((state.grounded && component.verticalSpeed <= 0.0f) || (state.onCeiling && component.verticalSpeed > 0.0f))) {
             component.verticalSpeed = 0.0f;
         }
-        if (auto* transform = registry.try_get<TransformComponent>(body)) transform->rotation.y += turn;
+        if (auto* transform = registry.try_get<TransformComponent>(body)) turnBody(*transform, turn);
         return remember();
     }
 
@@ -363,7 +385,7 @@ bool moveBody(entt::registry& registry, entt::entity body, RootMotionComponent& 
     } else {
         transform->position += inParent(delta);
     }
-    registry.get<TransformComponent>(body).rotation.y += turn;
+    turnBody(registry.get<TransformComponent>(body), turn);
     return written ? remember() : false;
 }
 

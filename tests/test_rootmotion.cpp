@@ -822,6 +822,54 @@ void testAParentedKinematicBodyIsMovedByItsMotionAlone() {
     }
 }
 
+// The body's heading turns the way the clip turns whichever way its Euler angles write it: physics and the gizmo write a yaw past a
+// right angle as a pitch and a roll of pi, and adding to the middle angle of that form turns the body the other way.
+void testTheTurnIsTheSameWhateverWayTheRotationIsWritten() {
+    const AnimationClip turning = [] {
+        AnimationClip clip = spinClip("Turning", 90.0, glm::vec3(0.0f, 1.0f, 0.0f));
+        clip.channels.push_back(channel(0, AnimPath::Translation, {0.0f, 1.0f}, {glm::vec4(0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f)}));
+        return clip;
+    }();
+    const auto headingOf = [](const TransformComponent& t) {
+        const glm::mat3 r = t.getRotationMatrix();
+        return std::atan2(r[2][0], r[2][2]);
+    };
+    for (const double start : {0.0, 80.0, 150.0, -100.0, -170.0, 90.0}) {
+        World world;
+        world.library->Insert("turner", walker(), {turning});
+        const float yaw = static_cast<float>(start * kPi / 180.0);
+        const glm::mat3 pure = glm::mat3(glm::mat4_cast(glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f))));
+        const auto make = [&](const glm::vec3& rotation) {
+            const entt::entity entity = place(world, glm::vec3(0.0f), rotation);
+            give(world, entity, "Turning");
+            world.registry.get<MeshComponent>(entity).filePath = "turner";
+            return entity;
+        };
+        const entt::entity plain = make(glm::vec3(0.0f, yaw, 0.0f));
+        const entt::entity composed = make(TransformComponent::EulerFromRotation(pure));
+        world.run(30);
+        const float expected = yaw + static_cast<float>(45.0 * kPi / 180.0);
+        for (const entt::entity e : {plain, composed}) {
+            const float got = headingOf(world.registry.get<TransformComponent>(e));
+            CHECK_MSG(std::fabs(std::remainder(got - expected, static_cast<float>(2.0 * kPi))) < 1.0e-3f,
+                      std::to_string(start) + ": " + std::to_string(got) + " against " + std::to_string(expected));
+        }
+        CHECK_MSG(close(world.position(composed), world.position(plain), 2.0e-3f),
+                  std::to_string(start) + ": " + std::to_string(world.position(composed).x) + " " + std::to_string(world.position(plain).x));
+    }
+    // A body that is pitched and turns about the world's up keeps its pitch.
+    World world;
+    const entt::entity tipped = actor(world, glm::vec3(0.0f), "Corner", glm::vec3(0.3f, 0.5f, 0.0f));
+    const glm::mat3 before = world.registry.get<TransformComponent>(tipped).getRotationMatrix();
+    world.run(30);
+    const float turned = static_cast<float>(45.0 * kPi / 180.0);
+    const glm::mat3 about = glm::mat3(glm::mat4_cast(glm::angleAxis(turned, glm::vec3(0.0f, 1.0f, 0.0f))));
+    const glm::mat3 after = world.registry.get<TransformComponent>(tipped).getRotationMatrix();
+    float worst = 0.0f;
+    for (int c = 0; c < 3; ++c) worst = std::max(worst, glm::length(after[c] - (about * before)[c]));
+    CHECK_MSG(worst < 1.0e-3f, std::to_string(worst));
+}
+
 // ---- persistence, the hash and a headless run -------------------------------------------------------------------------------------
 
 namespace fs = std::filesystem;
@@ -1102,6 +1150,7 @@ void runTests() {
     testAStoppedKinematicBodyStops();
     testACharacterRootMotionDoesNotDriveIsTheGames();
     testAParentedKinematicBodyIsMovedByItsMotionAlone();
+    testTheTurnIsTheSameWhateverWayTheRotationIsWritten();
     testAComponentIsSavedWithItsScene();
     testTheHashHoldsTheComponentOnlyWhereThereIsOne();
     testARuntimeCheckpointCarriesTheFall();
