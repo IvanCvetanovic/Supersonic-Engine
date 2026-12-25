@@ -16,6 +16,7 @@
 #include "core/Components.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/NavAgentSystem.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/SocketSystem.hpp"
@@ -1384,6 +1385,23 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << " },\n";
     }
 
+    // A movement agent (HS5): the AUTHORED fields. The running state (orders, velocity, heading, path) is not scene data: Stop, load and undo make it new, and a
+    // checkpoint carries it (core/RuntimeState.cpp). Nothing for an entity without the component.
+    if (const auto* agent = registry.try_get<NavAgentComponent>(entity)) {
+        out << indent << "\"NavAgent\": {\n";
+        out << indent << "  \"Radius\": " << jsonSafe(agent->radius, "NavAgent Radius") << ",\n";
+        out << indent << "  \"MaxSpeed\": " << jsonSafe(agent->maxSpeed, "NavAgent MaxSpeed") << ",\n";
+        out << indent << "  \"MaxAcceleration\": " << jsonSafe(agent->maxAcceleration, "NavAgent MaxAcceleration") << ",\n";
+        out << indent << "  \"MaxTurnRate\": " << jsonSafe(agent->maxTurnRate, "NavAgent MaxTurnRate") << ",\n";
+        out << indent << "  \"ArriveRadius\": " << jsonSafe(agent->arriveRadius, "NavAgent ArriveRadius") << ",\n";
+        out << indent << "  \"StuckSeconds\": " << jsonSafe(agent->stuckSeconds, "NavAgent StuckSeconds") << ",\n";
+        out << indent << "  \"SizeClass\": " << agent->sizeClass << ",\n";
+        out << indent << "  \"FaceHeading\": " << (agent->faceHeading ? "true" : "false") << ",\n";
+        out << indent << "  \"FollowGround\": " << (agent->followGround ? "true" : "false") << ",\n";
+        out << indent << "  \"GroupArrival\": " << (agent->groupArrival ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+
     // A game's own components, under one member of their own. Written before
     // HasRenderable so the engine's last member keeps its no-trailing-comma
     // contract untouched.
@@ -2469,6 +2487,23 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
     CameraRigCodec::Read(registry, entity, node);   // the 2D camera rig (S16): `CameraFollow` and `Parallax`
     CameraRig3DCodec::Read(registry, entity, node);   // the 3D camera rig (HU18): `CameraRig3D`
     SplineCodec::Read(registry, entity, node);      // curves and path followers (HU8): `Spline` and `PathFollower`
+
+    // A movement agent (HS5). A missing field is its default; a size class past the largest is the largest.
+    if (node.Has("NavAgent")) {
+        const auto& a = node["NavAgent"];
+        auto& agent = registry.emplace_or_replace<NavAgentComponent>(entity);
+        const NavAgentComponent fresh{};
+        agent.radius = a["Radius"].AsFloat(fresh.radius);
+        agent.maxSpeed = a["MaxSpeed"].AsFloat(fresh.maxSpeed);
+        agent.maxAcceleration = a["MaxAcceleration"].AsFloat(fresh.maxAcceleration);
+        agent.maxTurnRate = a["MaxTurnRate"].AsFloat(fresh.maxTurnRate);
+        agent.arriveRadius = a["ArriveRadius"].AsFloat(fresh.arriveRadius);
+        agent.stuckSeconds = a["StuckSeconds"].AsFloat(fresh.stuckSeconds);
+        agent.sizeClass = std::min(asCount(a["SizeClass"].AsNumber(0.0)), kNavAgentMaxSizeClass);
+        agent.faceHeading = a["FaceHeading"].AsBool(fresh.faceHeading);
+        agent.followGround = a["FollowGround"].AsBool(fresh.followGround);
+        agent.groupArrival = a["GroupArrival"].AsBool(fresh.groupArrival);
+    }
 
     if (node.Has("Animator")) {
         const auto& a = node["Animator"];

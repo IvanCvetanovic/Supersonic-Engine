@@ -798,3 +798,9 @@ set_tests_properties(test_spline PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}
 add_engine_test(test_camerarig3d)
 # WORKING_DIRECTORY: its replay cases load tests/smoke/camerarig3d.scene.
 set_tests_properties(test_camerarig3d PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Agent movement and steering (HS5, core/Steering.hpp, core/NavAgentSystem.hpp). CPU only, no device. WORKING_DIRECTORY: its replay case loads the built-in input bindings from the repository.
+add_engine_test(test_navagent)
+set_tests_properties(test_navagent PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Local avoidance and the crowd store (HS6, core/CrowdAvoidance.hpp). CPU only, no device. WORKING_DIRECTORY: its replay case loads the built-in input bindings from the repository.
+add_engine_test(test_crowd)
+set_tests_properties(test_crowd PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

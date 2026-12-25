@@ -92,6 +92,36 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Local avoidance: a crowd for NavAgentSystem, core/CrowdAvoidance (HS6)    the HS6 commits, 25 December 2026
+Level:      Build (additive: a pair of engine files, a suite, and a member at the end of `NavAgentWorld`)
+Changed:    New `core/CrowdAvoidance.hpp`: the pure functions of reciprocal avoidance (`Orca::PairLine`, `Orca::Solve`, and `Orca::WallLines` for the blocked cells of a navigation map), written from the ORCA paper with no third-party code, and `CrowdStore`, the structure-of-arrays crowd it works over, whose `Solve` splits over `JobSystem` in groups of 64 and gives the same bits with no pool or any number of workers. `NavAgentWorld` has a new last member `CrowdStore* crowd`, null by default: with one, `NavAgentSystem::Update` hands every unit's wanted velocity to the store and applies the turn and acceleration limits to what comes back; a unit that wanted nothing and is given something makes way without turning. The store holds nothing that is not taken from the components each tick, so scenes, checkpoints, replays and the state hash have no new fields.
+Affects:    No game: nothing has a `NavAgentComponent`. A null crowd (the default) moves units as HS5 did, bit for bit.
+To do:      Nothing. To use it, keep a `CrowdStore` beside the `NavAgentWorld` and point `crowd` at it. A unit held still in a queue for longer than its `stuckSeconds` gives up as before; set `stuckSeconds` longer (or 0) where queues are part of play, and above all where two streams of units meet in a gap too narrow to pass (neither side has priority, so they jam and untangle slowly). Units with a low acceleration or turn rate overlap more, since those limits are applied after the avoidance.
+Fallout:    none. No pinned value moves. A new one: `StateHash` of 500 units crossing for 600 ticks with a crowd is 541505962062787365 (`kCrowdPin`), the same with no pool, one worker and three (GCC 13.3). On its branch, before any game had it, the pin moved once from 1037022945795545856: a unit that turns on the spot now writes its yaw while it turns, and three units of the run had turned and given up facing an old way (every position, velocity, heading and status is unchanged).
+Migrator:   none.
+Switch:     leave `NavAgentWorld::crowd` null.
+Verified:   `test_crowd` (oracles for the geometry, the solve, the walls and the store; pool sizes; the movement system with a crowd) and `test_navagent` (unchanged, its pins hold) on GCC 13.3; no game suite run, and no person has watched a crowd move.
+
+### Agents that move: NavAgentComponent, NavAgentSystem and steering (HS5)    the HS5 commits, 25 December 2026
+Level:      Data (additive: a `NavAgent` key in a scene that has one, and a `NavAgents` block in a runtime checkpoint of a world that has one)
+Changed:    New engine component `NavAgentComponent` (`core/NavAgentSystem.hpp`): the authored radius, speed, acceleration, turn rate, arrive radius, stuck time, size class and three flags, and a running state (orders, velocity, heading) that is in the state hash and the runtime checkpoint and not in a scene or a gameplay save. `NavAgentSystem` (a game calls `Update` from a tick; nothing in the engine does) moves them: `MoveTo`, `FollowPath`, `FlowTo` and `Stop`; walls of a `NavGrid`, size classes, the ground of a heightfield, arriving in a crowd and giving up when stuck. A runtime checkpoint does not hold the game's `FlowFieldCache`: after a restore a game with `FlowTo` units clears it and builds the fields again before the first tick, or those units wait for them and the run parts from the uninterrupted one. A unit that steers somewhere turns its yaw with its heading (on the spot too); one that wants nothing leaves the rotation to the game. A unit keeps out of its class's margin around walls, and one that stands in it or in a wall (spawned there, or a building stamped on it) walks out first and never through a wall. New pure functions in `core/Steering.hpp`. The editor's Inspector has a Nav Agent section and an Add Component entry.
+Affects:    No game: nothing has the component. A world without it has the same hash, scene text and checkpoint bytes as before.
+To do:      Nothing.
+Fallout:    none in a game, and no value that was pinned before the card moves. One of the card's own trace pins moved on its branch, before any game had it: the stuck trace of `test_navagent` is 7e09be76298f3177 (it was 6856a55443799e82 as first recorded, when a path unit passed a waypoint it had not reached and cut into the wall of its new route).
+Migrator:   none.
+Switch:     do not add the component.
+Verified:   `test_navagent` (with a replay of a run whose layer orders units, and three pinned traces), `test_checkpoint`, `test_assetwatcher` on GCC 13.3; no game suite run, and no person has watched a unit move in the editor.
+
+### A navigation grid is stamped from triangle-mesh colliders (HP11 with S24)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a world with a `MeshColliderComponent` and a game that calls `NavSystem::StampColliders`); Compile (a member at the end of `NavStampOptions`)
+Changed:    `StampColliders` read no mesh collider, so a level whose walls are one mesh left the grid open. It now stamps them by default, as it does boxes and spheres: a triangle that faces up and is no steeper than `NavStampOptions::meshSlopeLimitThousandths` (1036, 46 degrees) is ground and never blocks, every other one blocks the cells its footprint crosses (a vertex within a thousandth of a cell of a grid line counts as on it, so a wall turned a quarter or half turn blocks as the unturned one does), under the same layer mask, height window and trigger and activation rules. A mesh on an entity with another collider is not read, as the solver does not collide it.
+Affects:    No game: neither has a mesh collider.
+To do:      Nothing. A game that blocked a mesh's cells itself blocks them twice, which changes nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none (move the mesh's collider to a layer the mask does not name to leave it out).
+Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.3; no game suite run.
+
 ### The editor edits 3D camera rigs (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Compile (the editor only, additive): the inspector has a "Camera Rig (3D)" section and an Add Component entry.

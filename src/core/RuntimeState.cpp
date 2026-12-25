@@ -26,6 +26,7 @@
 #include "core/CameraFeel.hpp"
 #include "core/PlayerAim.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/NavAgentSystem.hpp"
 #include "core/SimAnimator.hpp"
 #include "core/HitboxSystem.hpp"
 #include "core/RandomService.hpp"
@@ -394,6 +395,7 @@ struct Block {
     Records<Projectile> projectiles;
     Records<Recoil> recoils;
     Records<SimAnimator> simAnimators;
+    Records<NavAgentComponent::State> agents;
     Records<Rig> rigs;
     Records<CameraRigState> rigs3d;
     Records<Lens> riggedCameras;
@@ -491,6 +493,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),
         SS_STORAGE(AnimatorComponent, "Animator", Carry::Scene, ""),
         SS_STORAGE(SimAnimatorComponent, "SimAnimator", Carry::Block, ""),
+        SS_STORAGE(NavAgentComponent, "NavAgent", Carry::Scene, ""),
         SS_STORAGE(BoneAttachComponent, "BoneAttach", Carry::Scene, ""),
         SS_STORAGE(CameraFollowComponent, "CameraFollow", Carry::Scene, ""),
         SS_STORAGE(ParallaxComponent, "Parallax", Carry::Scene, ""),
@@ -784,6 +787,34 @@ void writeComponents(const entt::registry& registry, Out& out) {
             out.f(clock.lastTime);
             out.f(clock.lastFromTime);
             out.f(clock.lastRemaining);
+            out.close();
+        }
+        out.end();
+    }
+
+    // Written only when there is a movement agent (HS5), as the projectiles are, and read as optional.
+    if (const auto view = registry.view<const NavAgentComponent>(); view.size() != 0) {
+        out.begin("NavAgents");
+        for (auto [e, agent] : view.each()) {
+            const NavAgentComponent::State& s = agent.state;
+            out.where = "a movement agent";
+            out.open();
+            out.entity(e);
+            out.f(s.velocity.x);
+            out.f(s.velocity.y);
+            out.f(s.heading.x);
+            out.f(s.heading.y);
+            out.integer(static_cast<long long>(s.goal));
+            out.integer(static_cast<long long>(s.status));
+            out.v3(s.target);
+            out.integer(s.cursor);
+            out.integer(s.windowTicks);
+            out.f(s.windowStart.x);
+            out.f(s.windowStart.y);
+            out.f(s.windowRemaining);
+            out.integer(s.repaths);
+            out.integer(static_cast<long long>(s.path.size()));
+            for (const glm::vec3& point : s.path) out.v3(point);
             out.close();
         }
         out.end();
@@ -1353,6 +1384,24 @@ bool parseComponents(const Json::Value& block, const std::unordered_set<entt::en
                      s.clock.lastRemaining = in.f();
                      out.simAnimators.emplace_back(e, std::move(s));
                  })) &&
+           (!block.Has("NavAgents") ||
+            each("NavAgents",
+                 [&](In& in, entt::entity e) {
+                     NavAgentComponent::State s;
+                     s.velocity = in.v2();
+                     s.heading = in.v2();
+                     s.goal = static_cast<NavAgentComponent::Goal>(in.whole(static_cast<std::uint64_t>(NavAgentComponent::Goal::Flow)));
+                     s.status = static_cast<NavAgentComponent::Status>(in.whole(static_cast<std::uint64_t>(NavAgentComponent::Status::Stuck)));
+                     s.target = in.v3();
+                     s.cursor = in.u32();
+                     s.windowTicks = in.u32();
+                     s.windowStart = in.v2();
+                     s.windowRemaining = in.f();
+                     s.repaths = in.u32();
+                     const std::uint32_t points = in.u32();
+                     for (std::uint32_t i = 0; i < points && in.ok(); ++i) s.path.push_back(in.v3());
+                     out.agents.emplace_back(e, std::move(s));
+                 })) &&
            each("Rigs",
                 [&](In& in, entt::entity e) {
                     Rig r;
@@ -1829,6 +1878,9 @@ void ApplyRegistry(entt::registry& registry, const Block& block) {
     }
     // After the recoil, which is part of where an aimed camera looks (PlayerAimSystem::RestoreCamera).
     for (auto [entity, aim, camera] : registry.view<const PlayerAimComponent, const CameraComponent>().each()) PlayerAimSystem::RestoreCamera(registry, entity);
+    for (const auto& [e, state] : block.agents) {
+        if (auto* agent = registry.try_get<NavAgentComponent>(e)) agent->state = state;
+    }
     for (const auto& [e, s] : block.simAnimators) {
         registry.emplace_or_replace<SimAnimatorComponent>(e, s.clock);
         if (auto* animator = registry.try_get<AnimatorComponent>(e)) {

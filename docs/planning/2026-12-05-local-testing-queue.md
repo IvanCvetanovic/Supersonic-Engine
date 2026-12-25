@@ -1334,6 +1334,29 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HU18: script ABI calls for rigs | As built: none (the ABI stays 14.16); a game calls `CameraRig3DSystem` from a layer. Other way: an ABI block for priority, trauma, cut and focus with the next revision. | [HU18](2026-11-27-plan/cards/HU18.md) |
 | HU18: default values (blend 30 ticks InOutSine, damping 0.15 s, distances, speeds, shake) | As built: chosen without a game to tune against. Other way: change the defaults in `core/CameraRig3D.hpp`; a scene keeps its own values and writes only what differs. | [HU18](2026-11-27-plan/cards/HU18.md) |
 | HU18: a camera with both a 2D follow rig (S16) and a 3D rig | As built: the 3D rig runs after and wins the pose. Other way: refuse the pair in the inspector. | [HU18](2026-11-27-plan/cards/HU18.md) |
+| HS5: does a cell's cost slow a unit? | As built: no; cost steers a route or a field, and a unit keeps its speed in mud. Other way: speed scaled by the cost of the cell underfoot. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: the design tick | As built: rules in seconds, checked at 20 Hz (the design rate) and 60 Hz; a game's tick rate is its own. Other way: a fixed crowd tick under the game's. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: what turns with a unit | As built: yaw only (rotation.y on the XZ plane, rotation.z on XY); no pitch or roll with a slope. Other way: tilt to the ground's normal. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: flyers and naval units | As built: neither; a unit walks a grid and stands on terrain. Other way: a flyer flag that ignores walls and keeps a height, and a water layer. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: do units push or avoid each other? | As built: no; they overlap. Avoidance is HS6, with `Steering::Separate` ready. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: what the turn rate turns | As built: the heading the unit drives along, which slows it while it turns; with rate 0 it turns at once. Other way: turn the picture only and move straight. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: the arrival disc of a crowd | As built: `arriveRadius + 1.2 * radius * sqrt(units already arrived)`, only with nothing between on the grid. Other way: ring slots given out by the order layer (HS10, HS7). | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: when is a unit stuck? | As built: over `stuckSeconds`, neither moved nor shortened its way by `min(0.25 * maxSpeed * stuckSeconds, max(radius, 0.1))`; a path unit of size class 0 re-routes twice, others give up. Other way: a larger class re-routes on its eroded map, or a game is told and decides. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: may a unit walk out of a wall put where it stands? | As built: yes, any way until it is out. Other way: push it to the nearest free cell. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: orders in a gameplay save | As built: not kept (a runtime checkpoint keeps them, a gameplay save and a scene file do not). Other way: keep goals as gameplay data. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: which ground a unit stands on | As built: the highest upright, non-trigger heightfield under it; boxes and meshes are walls in the grid, not ground. Other way: a ground mask, or a ray down onto any collider. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS5: units with a parent or a dynamic body | As built: skipped. Other way: move them in the parent's frame, or set a velocity on the body and let the solver move it. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS6: float or fixed point for the avoidance? | As built: float, with `+ - * / sqrt` only and contraction off, the pinned hash held at three pool sizes on GCC 13.3. Other way: fixed point, if another compiler or an arm64 machine gives another hash. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: is bit-equality across thread counts a hard requirement? | As built: yes, there is no Fast mode. Other way: a mode that lets a job read what another has written. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: how many neighbours, how far, how long ahead | As built: 10 neighbours within 5 m between edges, 1.5 s ahead, walls 0.5 s ahead, designed for 2,000 to 5,000 units; all are `CrowdSettings` of the game's store. Other way: other defaults, or per unit. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: which side do two units that face each other take? | As built: the wanted velocity of a unit somebody is in the way of is turned by 1 per cent to the same side as everyone's. Other way: a side per pair from the ids, or none (two that face each other then only brake). | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: does a unit that makes way turn? | As built: no; a unit that wanted nothing strafes and keeps its heading, and an arrived unit that is pushed stays where it was pushed. Other way: it faces where it goes, or returns to its goal. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: the stuck rule in a queue | As built: HS5's rule unchanged, so a unit held still in a jam for `stuckSeconds` (1.5 s) gives up; in the pinned 500-unit run, 190 of the 333 units with that default had given up after 600 ticks. Other way: do not count the window while the crowd holds a unit back, with a longer limit. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: two streams through a narrow gap | As built: no priorities, so they jam and untangle slowly; with the default `stuckSeconds` many give up. Other way: yielding by priority (the lower id gives way, or the stream with fewer waiting), or a game raises `stuckSeconds`. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: units with low turn or acceleration limits overlap | As built: the limits are applied after the avoidance, which assumes a velocity is taken at once, so slow units overlap more in crossings. Other way: solve within what a unit can reach in one tick, or give such units more room and a longer horizon. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS5: who rebuilds the flow fields after a Runtime restore? | As built: the game clears its `FlowFieldCache` and builds the fields its units follow before the first tick; a run restored without that does not continue bit for bit on a `FlowTo` order. Other way: the engine saves the cache's requests, or builds a restored field to the end on first use. | [HS5](2026-11-27-plan/cards/HS5.md) |
+| HS6: walls keep a unit's middle out, not its radius | As built: HS5's rule (the size class keeps a big unit off a wall). Other way: erode by the radius, or put the radius into the wall half-planes. | [HS6](2026-11-27-plan/cards/HS6.md) |
+| HS6: who is not avoided, and who cannot opt out | As built: units HS5 does not move (parent, dynamic body, switched off) are not in the crowd; every unit HS5 moves avoids when the world has a crowd. Other way: a per-unit flag, or obstacles for the others. | [HS6](2026-11-27-plan/cards/HS6.md) |
 
 ## 6. What the cloud already ran
 
@@ -3777,3 +3800,22 @@ Card: [HU18.md](2026-11-27-plan/cards/HU18.md). `tests/smoke/camerarig3d.scene` 
 | [ ] | one laptop | person | BK.HU18.06: Add Component > Camera Rig (3D) on a new entity, switch Mode through all five, set the references, save, reopen, undo, redo | The section shows the fields the mode uses with readable tooltips; a saved rig comes back as it was; one undo step per edit |
 | [ ] | one laptop | person | BK.HU18.07: a follow rig with `FollowYaw` on a unit walked by a `PathFollower` with facing Yaw, over hilly terrain and past walls the unit brushes | The camera stays behind the unit, does not go under the ground or through a hill, and does not jump to the pivot beside a wall; say if the changes of boom length read well |
 
+#### HS5, agent movement and steering (branch `cloud/bk-crowds`)
+
+Card: [HS5.md](2026-11-27-plan/cards/HS5.md). `NavAgentComponent` units move over a navigation grid. A game orders them from a layer, so no scene moves on its own.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_navagent`, `test_nav`, `test_checkpoint`, `test_assetwatcher`, `test_replay`, `test_determinism`, `test_statebreakdown` | No warning, 0 failures; `test_navagent` 2,180 checks. It pins three traces read under GCC 13.3 (`5c749c0a0fc78bbb`, `50d4e3ea23996028`, `7e09be76298f3177`): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | one laptop | person | BK.HS5.02: a game layer that orders units on a grid with a wall (or `AgentLayer` of `test_navagent` in a scratch program), watched in the editor or a game window; the Nav Agent section in the inspector | Units turn at their rate, brake onto the goal, slide along walls, settle in a disc without jitter and give up rather than push a wall for ever; the section reads well and says what a parent or a Rigid Body does |
+
+#### HS6, local avoidance and the crowd (branch `cloud/bk-crowds`)
+
+Card: [HS6.md](2026-11-27-plan/cards/HS6.md). A game opts a `CrowdStore` into `NavAgentWorld`; nothing moves differently without one.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS6.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_crowd`, `test_navagent`, `test_spatialgrid`, `test_jobs` | No warning, 0 failures. `test_crowd` pins the state hash of 500 units for 600 ticks (`541505962062787365`, GCC 13.3): another value on MSVC is a finding about floating point to report, never a value to move |
+| [ ] | both laptops | agent | BK.HS6.02: a Release build, `test_crowd` | 0 failures, the same pinned hash (the check runs it with no pool, one worker and three) |
+| [ ] | one laptop | agent | BK.HS6.03: `cmake -DSUPERSONIC_BUILD_BENCHMARKS=ON`, `crowd_bench`, on a machine doing nothing else | No `MISMATCH` line and exit 0; report the two columns of microseconds a unit at 2,000 and 5,000 units (the cloud's loaded 4-core box: about 1.2 store, 1.7 system) and the pooled ones |
+| [ ] | one laptop | person | BK.HS6.04: a layer that owns a `CrowdStore` beside its `NavAgentWorld` and sends two groups across each other, a crowd to one point and a group through a gap, watched in the editor or a game window | Units pass each other smoothly, do not jitter or stack, stay out of walls; say whether standing units should be pushed and turn, whether too many give up in a queue, and whether 10 neighbours and a 1.5 s horizon look right |

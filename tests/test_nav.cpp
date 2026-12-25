@@ -2566,6 +2566,321 @@ static void testAHullIsTheBoxAroundItsLocalBoundsWhereverTheMeshSitsAboutItsOrig
     std::filesystem::remove(path, ignored);
 }
 
+// --- stamping a triangle mesh (the gap found at integration) ----------------------------------------------------
+//
+// A level whose walls are ONE MESH (MeshColliderComponent, HP11) left the grid open. A mesh is a SURFACE, so the rule differs from
+// the box rule in two ways, both forced by it: a wall has no thickness (no cell CENTRE is ever inside its footprint), so a cell is
+// blocked when the footprint CROSSES it (cells are [left, right) by [top, bottom), so a wall lying on a grid line blocks the column
+// that line opens); and the ground a unit walks on is part of the same mesh, so a triangle that faces up and is no steeper than the
+// limit never blocks. Everything else in the height window does, cut to the window.
+
+namespace {
+
+// One mesh from faces written as loops of points, counter-clockwise seen from the front (the OBJ convention), as an entity with a
+// MeshColliderComponent at the origin of an otherwise empty registry. The file lives in the temp folder under a name of its own.
+struct MeshLevel {
+    std::vector<std::vector<glm::vec3>> faces;
+
+    MeshLevel& quad(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec3& d) {
+        faces.push_back({ a, b, c, d });
+        return *this;
+    }
+    // Ground over [0, width] by [0, depth] at height 0, facing up.
+    MeshLevel& floor(float width, float depth) {
+        return quad({ 0, 0, 0 }, { 0, 0, depth }, { width, 0, depth }, { width, 0, 0 });
+    }
+    // A vertical face from (ax, az) to (bx, bz), between the heights `low` and `high`.
+    MeshLevel& wall(float ax, float az, float bx, float bz, float low = 0.0f, float high = 2.0f) {
+        return quad({ ax, low, az }, { bx, low, bz }, { bx, high, bz }, { ax, high, az });
+    }
+    // Every file written, so that main() can remove them: a suite leaves nothing in the temp folder.
+    static std::vector<std::filesystem::path>& written() {
+        static std::vector<std::filesystem::path> paths;
+        return paths;
+    }
+    std::filesystem::path write(const std::string& name) const {
+        const std::filesystem::path path = std::filesystem::temp_directory_path() / ("supersonic_test_nav_" + name + ".obj");
+        written().push_back(path);
+        std::ofstream out(path);
+        for (const auto& face : faces) {
+            for (const glm::vec3& point : face) out << "v " << point.x << ' ' << point.y << ' ' << point.z << '\n';
+        }
+        uint32_t next = 1;
+        for (const auto& face : faces) {
+            out << 'f';
+            for (size_t i = 0; i < face.size(); ++i) out << ' ' << next++;
+            out << '\n';
+        }
+        return path;
+    }
+};
+
+entt::entity addMesh(entt::registry& registry, const MeshLevel& level, const std::string& name) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshColliderComponent>(entity).sourcePath = level.write(name).string();
+    return entity;
+}
+
+std::string meshPicture(const MeshLevel& level, const std::string& name, const NavStampOptions& options = NavStampOptions{}) {
+    entt::registry registry;
+    addMesh(registry, level, name);
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavGrid grid = stampGrid();
+    NavSystem::StampColliders(registry, NavBounds{}, grid, options);
+    return wallPicture(grid);
+}
+
+} // namespace
+
+static void testAMeshesFloorIsWalkedOnAndItsFacesThatAreNotGroundBlock() {
+    CHECK_MSG(meshPicture(MeshLevel{}.floor(12, 12), "floor") == kNothing, "a floor the grid stands on walls nothing");
+    CHECK_MSG(meshPicture(MeshLevel{}.floor(12, 12), "floorw", heightWindow(0.0f, 2.0f)) == kNothing, "with a walker's window too");
+
+    // The control: the same quad wound the other way faces DOWN, which is a ceiling and not ground, so it blocks every cell it
+    // covers. The floor rule reads which way the triangle faces and not only that it is flat.
+    const MeshLevel ceiling = MeshLevel{}.quad({ 0, 0, 0 }, { 12, 0, 0 }, { 12, 0, 12 }, { 0, 0, 12 });
+    CHECK_MSG(meshPicture(ceiling, "ceiling") == kEverything, "a single-sided face looking down is not ground");
+
+    // Double-sided, the same face is ground from above, whatever its winding.
+    entt::registry registry;
+    const entt::entity entity = addMesh(registry, ceiling, "doublesided");
+    registry.get<MeshColliderComponent>(entity).doubleSided = true;
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavGrid grid = stampGrid();
+    CHECK_EQ(NavSystem::StampColliders(registry, NavBounds{}, grid), 0u);
+}
+
+// A rotation leaves a wall on a grid line a rounding off it (cos of a quarter turn is not zero in a float), which must not move it into the
+// column beside or block both.
+static void testARotatedMeshesWallOnAGridLineBlocksTheSameColumn() {
+    constexpr float kQuarter = 1.5707963267948966f;
+    const float centre = 6.0f;
+    for (const float line : { 1.0f, 3.0f, 6.0f, 8.0f, 11.0f }) {
+        for (const bool alongX : { false, true }) {
+            const glm::vec2 a = alongX ? glm::vec2(2.0f, line) : glm::vec2(line, 2.0f);
+            const glm::vec2 b = alongX ? glm::vec2(8.0f, line) : glm::vec2(line, 8.0f);
+            const std::string plain = meshPicture(MeshLevel{}.wall(a.x, a.y, b.x, b.y), "plainline");
+            CHECK(plain != kNothing);
+            for (int turns = 1; turns <= 3; ++turns) {
+                // Written so that turning it `turns` quarters about its centre puts it back: the inverse turn, with exact quarter values.
+                const auto local = [turns, centre](glm::vec2 point) {
+                    glm::vec2 at = point - glm::vec2(centre);
+                    for (int i = 0; i < turns; ++i) at = { -at.y, at.x };
+                    return at;
+                };
+                const glm::vec2 la = local(a);
+                const glm::vec2 lb = local(b);
+                entt::registry registry;
+                const entt::entity entity = addMesh(registry, MeshLevel{}.wall(la.x, la.y, lb.x, lb.y), "turnedline");
+                TransformComponent& transform = registry.get<TransformComponent>(entity);
+                transform.position = { centre, 0.0f, centre };
+                transform.rotation.y = kQuarter * static_cast<float>(turns);
+                TransformSystem::UpdateWorldTransforms(registry);
+                NavGrid grid = stampGrid();
+                NavSystem::StampColliders(registry, NavBounds{}, grid);
+                CHECK_MSG(wallPicture(grid) == plain, "line " + std::to_string(line) + (alongX ? " along x" : " along z") + " turned " +
+                                                          std::to_string(turns) + " quarters:" + wallPicture(grid) + "not" + plain);
+            }
+        }
+    }
+}
+
+static void testAMeshesWallBlocksTheColumnItStandsInAndOneColumnOnly() {
+    // A wall along x = 5.5 from z = 2 to z = 8 over a floor: cells 2 to 7 of column 5 (a cell is [z, z+1), and the wall ends at
+    // z = 8, which opens cell 8 and does not enter it).
+    const std::string column5 = rowsPicture({ "............", "............", ".....#......", ".....#......", ".....#......", ".....#......",
+                                              ".....#......", ".....#......", "............", "............", "............", "............" });
+    const std::string got = meshPicture(MeshLevel{}.floor(12, 12).wall(5.5f, 2.0f, 5.5f, 8.0f), "wall");
+    CHECK_MSG(got == column5, "a wall of no thickness blocks the column it stands in:" + got);
+
+    // On the grid line x = 6 it is the column that line opens, and only that one, whichever way the wall faces.
+    const std::string column6 = rowsPicture({ "............", "............", "......#.....", "......#.....", "......#.....", "......#.....",
+                                              "......#.....", "......#.....", "............", "............", "............", "............" });
+    const std::string onLine = meshPicture(MeshLevel{}.wall(6.0f, 2.0f, 6.0f, 8.0f), "online");
+    CHECK_MSG(onLine == column6, "a wall on a grid line:" + onLine);
+    const std::string reversed = meshPicture(MeshLevel{}.wall(6.0f, 8.0f, 6.0f, 2.0f), "onlinereversed");
+    CHECK_MSG(reversed == column6, "and facing the other way:" + reversed);
+
+    // A wall along x: the row, and the columns it spans.
+    const std::string along = meshPicture(MeshLevel{}.wall(2.0f, 3.5f, 6.0f, 3.5f), "along");
+    CHECK_MSG(along == rowsPicture({ "............", "............", "............", "..####......", "............", "............",
+                                     "............", "............", "............", "............", "............", "............" }),
+              "a wall along x:" + along);
+
+    // The count is the number of cells newly blocked, and stamping again blocks nothing new.
+    entt::registry registry;
+    addMesh(registry, MeshLevel{}.wall(5.5f, 2.0f, 5.5f, 8.0f), "count");
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavGrid grid = stampGrid();
+    CHECK_EQ(NavSystem::StampColliders(registry, NavBounds{}, grid), 6u);
+    CHECK_EQ(NavSystem::StampColliders(registry, NavBounds{}, grid), 0u);
+}
+
+static void testAMeshWallAcrossTheWholeGridCannotBeSteppedThroughDiagonally() {
+    // A diagonal wall from one corner of the grid to the other: the cells on it are blocked, the cells beside it that it only
+    // touches at a corner are not, and with no corner cutting that is enough that nothing gets across.
+    entt::registry registry;
+    addMesh(registry, MeshLevel{}.floor(12, 12).wall(0.0f, 0.0f, 12.0f, 12.0f), "diagonal");
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavGrid grid = stampGrid();
+    NavSystem::StampColliders(registry, NavBounds{}, grid);
+    CHECK_EQ(wallCount(grid), size_t{ 12 });
+    for (uint32_t i = 0; i < 12; ++i) CHECK_MSG(grid.Blocked(i, i), "cell (" + std::to_string(i) + ", " + std::to_string(i) + ")");
+    CHECK_MSG(!grid.FindPath({ 0, 11 }, { 11, 0 }).found, "no path crosses the wall");
+
+    // The control: the floor alone leaves the same two cells connected.
+    entt::registry open2;
+    addMesh(open2, MeshLevel{}.floor(12, 12), "diagonalcontrol");
+    TransformSystem::UpdateWorldTransforms(open2);
+    NavGrid openGrid = stampGrid();
+    NavSystem::StampColliders(open2, NavBounds{}, openGrid);
+    CHECK(openGrid.FindPath({ 0, 11 }, { 11, 0 }).found);
+
+    // And a wall a little off the diagonal cannot be crossed either, whatever cells it happens to pass through.
+    entt::registry skew;
+    addMesh(skew, MeshLevel{}.wall(0.25f, 0.0f, 11.75f, 12.0f), "skew");
+    TransformSystem::UpdateWorldTransforms(skew);
+    NavGrid skewGrid = stampGrid();
+    NavSystem::StampColliders(skew, NavBounds{}, skewGrid);
+    CHECK_MSG(!skewGrid.FindPath({ 0, 11 }, { 11, 0 }).found, "no path crosses a skew wall:" + wallPicture(skewGrid));
+}
+
+static void testAMeshRampBlocksOnlyWhenItIsSteeperThanTheLimit() {
+    // A ramp two metres wide in z from 2 to 6, rising from x = 2 by `rise` over two metres.
+    const auto ramp = [](float rise) {
+        return MeshLevel{}.floor(12, 12).quad({ 2, 0, 2 }, { 2, 0, 6 }, { 4, rise, 6 }, { 4, rise, 2 });
+    };
+    const std::string footprint = rowsPicture({ "............", "............", "..##........", "..##........", "..##........", "..##........",
+                                                "............", "............", "............", "............", "............", "............" });
+    CHECK_MSG(meshPicture(ramp(1.1547f), "ramp30") == kNothing, "30 degrees is walked up");
+    CHECK_MSG(meshPicture(ramp(3.4641f), "ramp60") == footprint, "60 degrees is a wall:" + meshPicture(ramp(3.4641f), "ramp60b"));
+
+    // The default is the character controller's 46 degrees (1036 thousandths), so an exact 45 degree tile is ground; the limit is
+    // the rise over the run in thousandths, exactly at it walkable, one thousandth under it not.
+    CHECK_EQ(NavStampOptions{}.meshSlopeLimitThousandths, 1036u);
+    CHECK_MSG(meshPicture(ramp(2.0f), "ramp45") == kNothing, "45 degrees by default");
+    NavStampOptions at;
+    at.meshSlopeLimitThousandths = 1000;
+    CHECK_MSG(meshPicture(ramp(2.0f), "ramp45at", at) == kNothing, "exactly at the limit");
+    NavStampOptions under;
+    under.meshSlopeLimitThousandths = 999;
+    CHECK_MSG(meshPicture(ramp(2.0f), "ramp45under", under) == footprint, "a thousandth under it:" + meshPicture(ramp(2.0f), "ramp45under2", under));
+
+    // A vertical face is steep under any limit, the largest included.
+    NavStampOptions any;
+    any.meshSlopeLimitThousandths = 0xFFFFFFFFu;
+    CHECK_MSG(meshPicture(MeshLevel{}.wall(6.0f, 2.0f, 6.0f, 3.0f), "vertical", any) !=
+                  kNothing, "a wall is a wall under the largest limit");
+}
+
+static void testAMeshHasTheHeightBandOfTheOtherShapesAndItsFacesAreCutToIt() {
+    const NavStampOptions window = heightWindow(0.0f, 2.0f);
+    const MeshLevel above = MeshLevel{}.wall(5.5f, 2.0f, 5.5f, 4.0f, 3.0f, 5.0f);
+    CHECK_MSG(meshPicture(above, "above", window) == kNothing, "a wall over the walker's head is not in the way");
+    CHECK_MSG(meshPicture(above, "abovefree") != kNothing, "with no window it is");
+    const MeshLevel below = MeshLevel{}.wall(5.5f, 2.0f, 5.5f, 4.0f, -1.0f, 0.0f);
+    CHECK_MSG(meshPicture(below, "below", window) == kNothing, "a face that ends at the walker's feet is not in the way");
+    CHECK_MSG(meshPicture(below, "belowfree") != kNothing, "with no window it is");
+
+    // A steep slope from height 0 at x = 2 to 10 at x = 4 (five up for one along), and a window from 0 to 1: only the part under
+    // one metre is in the way, x from 2 to 2.2, so one column and not two.
+    const MeshLevel slope = MeshLevel{}.quad({ 2, 0, 2 }, { 2, 0, 4 }, { 4, 10, 4 }, { 4, 10, 2 });
+    CHECK_MSG(meshPicture(slope, "clipped", heightWindow(0.0f, 1.0f)) ==
+                  rowsPicture({ "............", "............", "..#.........", "..#.........", "............", "............",
+                                "............", "............", "............", "............", "............", "............" }),
+              "cut to the window:" + meshPicture(slope, "clipped2", heightWindow(0.0f, 1.0f)));
+    CHECK_MSG(meshPicture(slope, "uncut") == rowsPicture({ "............", "............", "..##........", "..##........", "............", "............",
+                                                           "............", "............", "............", "............", "............", "............" }),
+              "and without one the whole footprint:" + meshPicture(slope, "uncut2"));
+}
+
+static void testAClosedCrateMeshBlocksItsSidesAndWithoutAWindowItsBaseToo() {
+    // The entity's own mesh (a unit cube) scaled to 3 x 2 x 3 and stood on the floor: x and z from 4.5 to 7.5, height 0 to 2. Its
+    // vertical faces cross columns 4 and 7 and rows 4 and 7; the top is ground (it faces up) and the base faces down.
+    const auto crate = [](const NavStampOptions& options) {
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(entity);
+        transform.position = glm::vec3(6.0f, 1.0f, 6.0f);
+        transform.scale = glm::vec3(3.0f, 2.0f, 3.0f);
+        registry.emplace<MeshComponent>(entity).primitiveType = "Cube";
+        registry.emplace<MeshColliderComponent>(entity);
+        TransformSystem::UpdateWorldTransforms(registry);
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, NavBounds{}, grid, options);
+        return wallPicture(grid);
+    };
+    const std::string ring = rowsPicture({ "............", "............", "............", "............", "....####....", "....#..#....",
+                                           "....#..#....", "....####....", "............", "............", "............", "............" });
+    CHECK_MSG(crate(heightWindow(0.0f, 2.0f)) == ring,
+              "the sides, and the cells inside the ring stay open though no path reaches them:" + crate(heightWindow(0.0f, 2.0f)));
+    const std::string solid = rowsPicture({ "............", "............", "............", "............", "....####....", "....####....",
+                                            "....####....", "....####....", "............", "............", "............", "............" });
+    CHECK_MSG(crate(NavStampOptions{}) == solid, "with no window the base, which faces down, blocks the middle too:" + crate(NavStampOptions{}));
+}
+
+static void testAMeshColliderKeepsTheRulesOfTheOtherShapesAndTheOnePhysicsHasOfIt() {
+    const MeshLevel wall = MeshLevel{}.wall(5.5f, 2.0f, 5.5f, 8.0f);
+    const auto stampedWith = [&](const auto& change, const NavStampOptions& options = NavStampOptions{}) {
+        entt::registry registry;
+        const entt::entity entity = addMesh(registry, wall, "rules");
+        change(registry, entity);
+        TransformSystem::UpdateWorldTransforms(registry);
+        NavGrid grid = stampGrid();
+        NavSystem::StampColliders(registry, NavBounds{}, grid, options);
+        return wallCount(grid);
+    };
+    const auto none = [](entt::registry&, entt::entity) {};
+    CHECK_EQ(stampedWith(none), size_t{ 6 });
+    CHECK_MSG(stampedWith([](entt::registry& r, entt::entity e) { r.get<MeshColliderComponent>(e).isTrigger = true; }) == 0u, "a trigger");
+    CHECK_MSG(stampedWith([](entt::registry& r, entt::entity e) { Activation::SetActive(r, e, false); }) == 0u, "switched off");
+    CHECK_MSG(stampedWith([](entt::registry& r, entt::entity e) { r.get<MeshColliderComponent>(e).layer = 2u; }, layersOf(1u)) == 0u,
+              "on a layer the mask leaves out");
+    CHECK_EQ(stampedWith([](entt::registry& r, entt::entity e) { r.get<MeshColliderComponent>(e).layer = 2u; }, layersOf(2u)), size_t{ 6 });
+    // The solver collides an entity with another collider as that and not as a mesh, so the stamp does too: the box (one metre in
+    // the middle of cell (10, 10)) is what is blocked.
+    CHECK_EQ(stampedWith([](entt::registry& r, entt::entity e) {
+                 r.get<TransformComponent>(e).position = glm::vec3(0.0f);
+                 auto& box = r.emplace<BoxColliderComponent>(e);
+                 box.center = glm::vec3(10.5f, 0.5f, 10.5f);
+                 box.size = glm::vec3(1.0f);
+             }),
+             size_t{ 1 });
+    // A mesh that cannot be built (no file) stamps nothing and is not an error.
+    CHECK_EQ(stampedWith([](entt::registry& r, entt::entity e) {
+                 r.get<MeshColliderComponent>(e).sourcePath = "tests/fixtures/there_is_no_such_mesh.obj";
+             }),
+             size_t{ 0 });
+    // A mirrored entity keeps its faces' fronts: the floor stays ground.
+    entt::registry mirrored;
+    const entt::entity floor = addMesh(mirrored, MeshLevel{}.floor(12, 12), "mirrored");
+    mirrored.get<TransformComponent>(floor).scale = glm::vec3(-1.0f, 1.0f, 1.0f);
+    mirrored.get<TransformComponent>(floor).position = glm::vec3(12.0f, 0.0f, 0.0f);
+    TransformSystem::UpdateWorldTransforms(mirrored);
+    NavGrid grid = stampGrid();
+    CHECK_EQ(NavSystem::StampColliders(mirrored, NavBounds{}, grid), 0u);
+}
+
+static void testAMeshOnTheXYPlaneHasZForUp() {
+    // A level drawn in the screen plane: its floor lies in XY facing +z, its walls stand up in z. Rows count down the screen.
+    NavBounds sheet;
+    sheet.plane = NavBounds::Plane::XY;
+    entt::registry registry;
+    addMesh(registry,
+            MeshLevel{}
+                .quad({ 0, 0, 0 }, { 0, -12, 0 }, { 12, -12, 0 }, { 12, 0, 0 })
+                .quad({ 5.5f, -2, 0 }, { 5.5f, -8, 0 }, { 5.5f, -8, 2 }, { 5.5f, -2, 2 }),
+            "sheet");
+    TransformSystem::UpdateWorldTransforms(registry);
+    NavGrid grid = stampGrid();
+    NavSystem::StampColliders(registry, sheet, grid);
+    const std::string got = wallPicture(grid);
+    CHECK_MSG(got == rowsPicture({ "............", "............", ".....#......", ".....#......", ".....#......", ".....#......",
+                                   ".....#......", ".....#......", "............", "............", "............", "............" }),
+              "the floor is ground in z, the wall blocks its column:" + got);
+}
+
 int main() {
     testTheHashSeesAWallMoveAndACostChange();
     testTheHashSeesTheGoalsAndWhetherTheFieldStillMatchesThem();
@@ -2646,10 +2961,25 @@ int main() {
     testAHullIsTheBoxAroundItsLocalBoundsWhereverTheMeshSitsAboutItsOrigin();
     testTriggersAndInactiveEntitiesAreSkippedWhateverTheShapeAndTheOptions();
 
+    testAMeshesFloorIsWalkedOnAndItsFacesThatAreNotGroundBlock();
+    testARotatedMeshesWallOnAGridLineBlocksTheSameColumn();
+    testAMeshesWallBlocksTheColumnItStandsInAndOneColumnOnly();
+    testAMeshWallAcrossTheWholeGridCannotBeSteppedThroughDiagonally();
+    testAMeshRampBlocksOnlyWhenItIsSteeperThanTheLimit();
+    testAMeshHasTheHeightBandOfTheOtherShapesAndItsFacesAreCutToIt();
+    testAClosedCrateMeshBlocksItsSidesAndWithoutAWindowItsBaseToo();
+    testAMeshColliderKeepsTheRulesOfTheOtherShapesAndTheOnePhysicsHasOfIt();
+    testAMeshOnTheXYPlaneHasZForUp();
+
     testARouteInWorldPositionsIsThePathSmoothedAndPlaced();
     testARouteOnTheXYPlaneIsTheSameRouteLaidOutDownTheScreen();
     testARouteIsNotFoundWhereThePathIsNotAndSaysNothingMore();
     testDrawPathDrawsLinesBetweenCellMiddlesAndARingOnTheEnd();
+
+    for (const std::filesystem::path& path : MeshLevel::written()) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
 
     // The floor is the count the suite measures (GCC 13.3, Release; the same in every configuration, since nothing here depends on the machine, a
     // device or a sanitizer): it was 80 and a whole group of cases could fall out of main() with the suite still green. S24 raised it with its cases: the
@@ -2658,7 +2988,9 @@ int main() {
     // that is a trigger or is switched off, a cell size of zero): 428. The review pass of the same day added the cases its findings asked for: a
     // collider at an infinite height under the default window, a capsule's local centre, a hull off its origin, a step off every cost from 2 to
     // 65,535, grids whose mud spans every magnitude, a route whose open entries pass 2^32, a row of a million cells, the wrap of the search
-    // number, the limit of the digital line's price and a gap in the list Smooth is given: 482. Nothing here depends on the machine, a device or
-    // a locale, so the count is the same in every configuration (measured: GCC 13.3, Release).
-    return test::summary("test_nav", 482);
+    // number, the limit of the digital line's price and a gap in the list Smooth is given: 482. The triangle meshes' cases (ground and faces, the
+    // column a wall stands in, a diagonal no unit can cross, the slope limit, the cut to the height band, a closed crate, the rules of the other
+    // shapes and the XY plane) made it 532. Nothing here depends on the machine, a device or a locale, so the count is the same in every
+    // configuration (measured: GCC 13.3, Release).
+    return test::summary("test_nav", 525);
 }

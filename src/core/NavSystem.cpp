@@ -15,6 +15,8 @@
 #include "core/Heightfield.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/Log.hpp"
+#include "core/MeshColliderCache.hpp"
+#include "core/MeshContacts.hpp"
 #include "core/NavObstacles.hpp"
 #include "core/StateHash.hpp"
 #include "core/WorldShapes.hpp"
@@ -89,6 +91,147 @@ bool CellRange(const NavBounds& bounds, const NavGrid& grid, const glm::vec3& ce
     maxY = static_cast<uint32_t>(std::min(static_cast<float>(grid.Height() - 1),
                                           std::floor(hiAlong)));
     return true;
+}
+
+// ---- Triangle meshes (MeshColliderComponent) -----------------------------------------------------------------
+//
+// A mesh is a surface and not a solid, so the box rule does not serve it: a wall has no thickness, and no cell CENTRE is ever
+// inside its footprint. A cell is blocked when the footprint of a triangle that is not ground CROSSES it, cells being
+// [x, x + 1) by [y, y + 1) in cell units, so a wall on a grid line blocks the one column that line opens.
+
+// Ground: a face that looks up (either way for a double-sided collider) and rises over its run by no more than the limit, in
+// thousandths. `p` is in world space, wound so that its front is the cross product (MeshCollision::Triangle's promise).
+bool meshGround(const glm::dvec3 (&p)[3], NavBounds::Plane plane, bool doubleSided, uint32_t limitThousandths) {
+    const glm::dvec3 normal = glm::cross(p[1] - p[0], p[2] - p[0]);
+    const bool xy = plane == NavBounds::Plane::XY;
+    const double up = xy ? normal.z : normal.y;
+    if (!(doubleSided ? up != 0.0 : up > 0.0)) return false;
+    const double other = xy ? normal.y : normal.z;
+    const double run = static_cast<double>(limitThousandths);
+    return (normal.x * normal.x + other * other) * 1000000.0 <= run * run * (up * up);
+}
+
+// The part of a polygon on one side of a height: `z` is the height, `keepAbove` which side stays. At most one point more than
+// came in. The points are (across, along, height).
+int clipHeight(const glm::dvec3* in, int count, double bound, bool keepAbove, glm::dvec3* out) {
+    int kept = 0;
+    for (int i = 0; i < count; ++i) {
+        const glm::dvec3& a = in[i];
+        const glm::dvec3& b = in[(i + 1) % count];
+        const double da = keepAbove ? a.z - bound : bound - a.z;
+        const double db = keepAbove ? b.z - bound : bound - b.z;
+        if (da >= 0.0) out[kept++] = a;
+        if ((da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0)) out[kept++] = a + (b - a) * (da / (da - db));
+    }
+    return kept;
+}
+
+// Whether a footprint (a convex polygon on the grid, in cell units, possibly flat: a vertical face seen from above is a segment)
+// meets the cell at (x, y), by the separating axis test over the grid's two axes and the polygon's edges. Where the footprint
+// has width along an axis it must reach into the cell, so touching a neighbour at an edge or a corner is not being in it; where
+// it is flat there, the line it lies on is in the cell that line opens.
+// A turned mesh's vertices come out a float's rounding off the grid lines they were laid on (a quarter turn's cosine is not zero), which would
+// move a wall on a line into the column beside it, or block both: within a thousandth of a cell of a line is on it.
+double onLine(double at) {
+    constexpr double kNear = 1.0 / 1024.0;
+    const double line = std::round(at);
+    return std::fabs(at - line) <= kNear ? line : at;
+}
+
+bool footprintInCell(const glm::dvec2* points, int count, double x, double y) {
+    const auto spans = [&](double axisX, double axisY, bool alongGrid) {
+        double low = std::numeric_limits<double>::max();
+        double high = std::numeric_limits<double>::lowest();
+        for (int i = 0; i < count; ++i) {
+            const double at = axisX * points[i].x + axisY * points[i].y;
+            low = std::min(low, at);
+            high = std::max(high, at);
+        }
+        const double base = axisX * x + axisY * y;
+        const double cellLow = base + std::min(0.0, axisX) + std::min(0.0, axisY);
+        const double cellHigh = base + std::max(0.0, axisX) + std::max(0.0, axisY);
+        if (high > low) return low < cellHigh && high > cellLow;
+        return (alongGrid ? low >= cellLow : low > cellLow) && low < cellHigh;
+    };
+    if (!spans(1.0, 0.0, true) || !spans(0.0, 1.0, true)) return false;
+    for (int i = 0; i < count; ++i) {
+        const glm::dvec2 edge = points[(i + 1) % count] - points[i];
+        // An edge along the grid is one of the two axes above; a point is no edge.
+        if (edge.x == 0.0 || edge.y == 0.0) continue;
+        if (!spans(-edge.y, edge.x, false)) return false;
+    }
+    return true;
+}
+
+// Blocks what one placed mesh stands on, and returns how many cells it blocked.
+uint32_t stampMesh(const NavBounds& bounds, NavGrid& grid, const NavStampOptions& options, const MeshCollision::Placed& placed,
+                   bool doubleSided) {
+    if (!(bounds.cellSize > 0.0f) || grid.Width() == 0 || grid.Height() == 0) return 0;
+    const bool xy = bounds.plane == NavBounds::Plane::XY;
+    constexpr float kInfinity = std::numeric_limits<float>::infinity();
+    const bool above = options.minHeight > -kInfinity;
+    const bool below = options.maxHeight < kInfinity;
+    const double side = bounds.cellSize;
+    const uint32_t triangles = static_cast<uint32_t>(placed.mesh->triangles().size());
+
+    uint32_t blocked = 0;
+    for (uint32_t index = 0; index < triangles; ++index) {
+        MeshCollision::WorldTriangle triangle;
+        if (!MeshCollision::Triangle(placed, index, triangle)) continue;
+
+        const glm::dvec3 world[3] = { triangle.p[0], triangle.p[1], triangle.p[2] };
+        if (meshGround(world, bounds.plane, doubleSided, options.meshSlopeLimitThousandths)) continue;
+
+        glm::dvec3 polygon[8];
+        bool finite = true;
+        double lowest = std::numeric_limits<double>::max();
+        double highest = std::numeric_limits<double>::lowest();
+        for (int k = 0; k < 3; ++k) {
+            const glm::dvec3 local = world[k] - glm::dvec3(bounds.origin);
+            polygon[k] = glm::dvec3(local.x / side, (xy ? -local.y : local.z) / side, xy ? world[k].z : world[k].y);
+            finite = finite && std::isfinite(polygon[k].x) && std::isfinite(polygon[k].y) && std::isfinite(polygon[k].z);
+            lowest = std::min(lowest, polygon[k].z);
+            highest = std::max(highest, polygon[k].z);
+        }
+        if (!finite) continue;
+        // THE BAND, as for the other shapes: open at both ends, a bound at infinity not compared. A triangle that is in it is cut
+        // to it, since only the part of a face between a walker's feet and head is in its way.
+        if (above && highest <= options.minHeight) continue;
+        if (below && lowest >= options.maxHeight) continue;
+        int count = 3;
+        glm::dvec3 cut[8];
+        if (above) {
+            count = clipHeight(polygon, count, options.minHeight, true, cut);
+            std::copy(cut, cut + count, polygon);
+        }
+        if (below) {
+            count = clipHeight(polygon, count, options.maxHeight, false, cut);
+            std::copy(cut, cut + count, polygon);
+        }
+        if (count == 0) continue;
+
+        glm::dvec2 footprint[8];
+        glm::dvec2 low(std::numeric_limits<double>::max());
+        glm::dvec2 high(std::numeric_limits<double>::lowest());
+        for (int i = 0; i < count; ++i) {
+            footprint[i] = glm::dvec2(onLine(polygon[i].x), onLine(polygon[i].y));
+            low = glm::min(low, footprint[i]);
+            high = glm::max(high, footprint[i]);
+        }
+        if (high.x < 0.0 || high.y < 0.0 || low.x >= grid.Width() || low.y >= grid.Height()) continue;
+        const uint32_t minX = static_cast<uint32_t>(std::max(0.0, std::floor(low.x)));
+        const uint32_t minY = static_cast<uint32_t>(std::max(0.0, std::floor(low.y)));
+        const uint32_t maxX = static_cast<uint32_t>(std::min<double>(grid.Width() - 1, std::floor(high.x)));
+        const uint32_t maxY = static_cast<uint32_t>(std::min<double>(grid.Height() - 1, std::floor(high.y)));
+        for (uint32_t y = minY; y <= maxY; ++y) {
+            for (uint32_t x = minX; x <= maxX; ++x) {
+                if (grid.Blocked(x, y) || !footprintInCell(footprint, count, x, y)) continue;
+                grid.SetCost(x, y, NavGrid::kBlocked);
+                ++blocked;
+            }
+        }
+    }
+    return blocked;
 }
 
 } // namespace
@@ -235,6 +378,27 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
             WorldAabb(world.matrix, localCenter, localHalf, center, half);
             stamp(center, half);
         }
+    }
+
+    // TRIANGLE MESHES, last: level geometry, stamped by default as boxes and spheres are (see the helpers above and
+    // NavStampOptions::meshSlopeLimitThousandths). An entity with another collider is collided as that and not as a mesh
+    // (PhysicsSystem's gather), so it is stamped as that and not as a mesh.
+    for (auto [entity, world, collider] :
+         registry.view<const WorldTransformComponent, const MeshColliderComponent>().each()) {
+        if (collider.isTrigger) continue;
+        if (!onLayer(collider.layer)) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                            HeightfieldColliderComponent, TilemapColliderComponent>(entity)) continue;
+
+        // The one const_cast, for a cache that is not state (MeshColliderCache::DigestOf does the same): asking it loads what
+        // is not loaded, and the answer is the same cold or warm.
+        auto& mutableRegistry = const_cast<entt::registry&>(registry);
+        const TriangleMesh* mesh = MeshColliderCache::For(mutableRegistry).Get(mutableRegistry, entity, collider);
+        if (!mesh) continue;
+        MeshCollision::Placed placed;
+        if (!MeshCollision::Place(*mesh, world.matrix, collider.doubleSided, placed)) continue;
+        blocked += stampMesh(bounds, grid, options, placed, collider.doubleSided);
     }
 
     return blocked;

@@ -14,6 +14,7 @@
 #include "core/PlayerAim.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
+#include "core/NavAgentSystem.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
@@ -2552,6 +2553,36 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 7g'. A movement agent (HS5)
+    if (registry.all_of<NavAgentComponent>(entity)) {
+        if (removableHeader<NavAgentComponent>("Nav Agent", registry, entity)) {
+            auto& agent = registry.get<NavAgentComponent>(entity);
+            if (const auto* body = registry.try_get<RigidBodyComponent>(entity); body != nullptr && !body->isKinematic) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A dynamic Rigid Body is moved by the solver: this unit is not.");
+            }
+            if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity); hierarchy != nullptr && hierarchy->parent != entt::null) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A unit with a parent is not moved.");
+            }
+            ImGui::DragFloat("Radius##navagent", &agent.radius, 0.01f, 0.0f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Max Speed##navagent", &agent.maxSpeed, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Max Acceleration##navagent", &agent.maxAcceleration, 0.1f, 0.0f, 10000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            float turn = glm::degrees(agent.maxTurnRate);
+            if (ImGui::DragFloat("Turn Rate##navagent", &turn, 1.0f, 0.0f, 36000.0f, "%.0f deg/s", ImGuiSliderFlags_AlwaysClamp)) agent.maxTurnRate = glm::radians(turn);
+            ImGui::DragFloat("Arrive Radius##navagent", &agent.arriveRadius, 0.01f, 0.0f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Stuck Seconds##navagent", &agent.stuckSeconds, 0.05f, 0.0f, 600.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("0 is no limit for the acceleration and the turn rate, and never stuck.");
+            const uint32_t pointClass = 0, mostClass = kNavAgentMaxSizeClass;
+            ImGui::DragScalar("Size Class##navagent", ImGuiDataType_U32, &agent.sizeClass, 0.05f, &pointClass, &mostClass, "%u", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Face Heading##navagent", &agent.faceHeading);
+            ImGui::Checkbox("Follow Ground##navagent", &agent.followGround);
+            ImGui::Checkbox("Group Arrival##navagent", &agent.groupArrival);
+            static const char* const kGoals[] = {"no goal", "a point", "a path", "a flow field"};
+            static const char* const kStatuses[] = {"idle", "moving", "arrived", "stuck"};
+            ImGui::TextDisabled("Sent to %s, %s, %.2f m/s.", kGoals[static_cast<int>(agent.state.goal)], kStatuses[static_cast<int>(agent.state.status)],
+                                glm::length(agent.state.velocity));
+        }
+    }
+
     // 7h. First-person aim, recoil and camera feel (HP10)
     if (registry.all_of<PlayerAimComponent>(entity)) {
         if (removableHeader<PlayerAimComponent>("Player Aim", registry, entity)) {
@@ -3665,6 +3696,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<ProjectileComponent>(entity) && ImGui::MenuItem("Projectile")) {
             registry.emplace<ProjectileComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<NavAgentComponent>(entity) && ImGui::MenuItem("Nav Agent")) {
+            registry.emplace<NavAgentComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<PlayerAimComponent>(entity) && ImGui::MenuItem("Player Aim")) {
