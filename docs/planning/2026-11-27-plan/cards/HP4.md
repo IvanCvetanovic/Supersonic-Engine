@@ -59,3 +59,21 @@ A bullet hole on a wall and a scorch mark on a floor, spawned where something hi
 
 **Not built**
 Projected decals (they need scene depth and a shader); the row's `layerMask` and `maxNormalAngle` (filters of a projection); a per-surface cap; a `DecalComponent`, its gizmo and a scene key; distance culling (frustum only); a script verb; decals in a save, checkpoint or replay; decals on skins.
+
+## As built
+
+Built on `cloud/bk-effects` in the order of the steps above: 9f4c7f0 (card), ab41c7f (pool), 1263107 (drawing), ddb65ca (surface keys, helpers, weapon glue), f782f04 (sample holes) and the closing commit.
+
+**What a game gets.** `core/Decals.hpp`: `DecalPool` with `Spawn`, `Prune`, `Gather`, `DecalSettings`, and `Decals::Placement`, `WorldTick`, `Fade`, `SpawnForSurface` and `SpawnForHit`; `SurfaceEntry::decalSize` and `decalTicks` (`DecalSize`, `DecalTicks` in a `.surfaces` file, written only when set) with their inspector drags; `WeaponEffects::ImpactSite::on`; `RenderSystem::DecalRecord` and `AppendDecalDraws`, `Stats::decalsDrawn` and the `Decals` row of `[Counts]`; bullet holes for metal, dirt and concrete in the sample assets; ARCHITECTURE.md 8o. No new shader, no new component, no scene key, no script ABI block.
+
+**Where it differs from the plan.**
+- `ImpactSite` gained `on` only, not `decal`: the pool itself refuses an entity with hit zones, so a zone hit leaves none without the glue having to say so.
+- The pool also refuses an entity that has a skinned or animated one below it (a character whose capsule is the root and whose mesh is a child). Only the animated entities are walked up.
+- Decals in one sort layer are given an infinite view depth, so they are the first of that layer and keep spawn order among themselves; `AppendDecalDraws` takes no view position.
+- A decal's material is read once per path and kept by the pool: an edited `.material` is seen again only after the scene is replaced.
+
+**Tests.** `test_decals` (240 checks, floor 236): placement, roll, pool and eviction, ticks and fade, riding, clearing, the state hash, the surface helpers, the push record. `test_weaponfx`: a hit through the mover and through `Impact`, what gets none, the hash unchanged by the glue with a decal, a headless run, the sample materials. `test_surfaces`: the two keys and the inspector. `test_gpupass`: a decal on its wall, under what is nearer, over a tie by the bias, faded, additive, carried by a moved wall, under a pane of glass, with its picture, counted and culled; also run with the validation and synchronization layers on. `test_speed`: the row. Each was seen to fail first against a stub or a missing file, and mutants were seen to fail (for example the face flipped, the id not checked, held ticks ignored, the newest dropped, the roll not drawn from the count of spawns, the skin walk removed, the decal made after the effect's early return, the struck entity not passed on, the depth bias off).
+
+**Looked at.** A packaged-game frame of the sample scene on lavapipe: a ringed hole in the metal wall, a dark crater in the dirt, a chipped hole in the concrete, each on its wall. Not looked at on a real GPU (z-fighting at distance and at grazing angles is BK.HP4).
+
+**Not built.** As listed above. Also: no decal material hot reload.
