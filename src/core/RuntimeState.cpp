@@ -23,6 +23,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/SimAnimator.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/RandomService.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneMembership.hpp"
@@ -456,6 +457,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(OneWayPlatformComponent, "OneWayPlatform", Carry::Scene, ""),
         SS_STORAGE(MovingPlatformComponent, "MovingPlatform", Carry::Scene, ""),
         SS_STORAGE(ProjectileComponent, "Projectile", Carry::Scene, ""),
+        SS_STORAGE(HitboxSetComponent, "HitboxSet", Carry::Scene, ""),
         SS_STORAGE(SpriteAnimationComponent, "SpriteAnimation", Carry::Scene, ""),
         SS_STORAGE(SpriteEventsComponent, "SpriteEvents", Carry::Scene, ""),
         SS_STORAGE(NineSliceComponent, "NineSlice", Carry::Scene, ""),

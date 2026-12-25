@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A list of hit zones bound to joints: `HitboxSetComponent` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new header) and Data (a new optional scene object); no existing value changes
+Changed:    New `core/HitboxSystem.hpp` with `Hitbox` and `HitboxSetComponent`: spheres, capsules and boxes bound by name to joints of an entity's rig, with a hit group, a damage multiplier and a layer. A scene or prefab may carry a `"HitboxSet"` object (at most 256 zones). A Runtime checkpoint keeps the component with the scene. Nothing is hashed. What reads the zones is in the HP7 entries above.
+Affects:    No game: nothing has the component. A game with a type of its own called `Hitbox`, `HitboxSetComponent` or `HitboxShape` inside `namespace Supersonic` now clashes with the engine's.
+To do:      Nothing.
+Fallout:    none. No pinned value moves; a scene without the component is written byte for byte as before.
+Migrator:   none.
+Switch:     none (do not add the component).
+Verified:   `test_hitboxes`, `test_checkpoint`, `test_assetwatcher`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### A simulated animator is in the state hash (HP5)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a world with an animator marked `simulated`)
 Changed:    `StateHash::Compute` folds, for an animator marked `simulated`, the clip names, clocks, fade, switches, its tick count and anchor, and a digest of the rig's content, its events left out (`AnimationLibrary::DigestOf`, new), loaded on demand so a cold run hashes as a warm one and a headless run as a windowed one. A frame-clocked animator stays out of the hash.

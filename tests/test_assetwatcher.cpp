@@ -1323,6 +1323,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/PersistOnLoad.hpp",  // S19 (merged after this table was written): an empty tag, no path; on the list so that the lint below can say every component header is scanned
         "src/core/ProjectileSystem.hpp",  // HP1: no path either
         "src/core/SimAnimator.hpp",       // HP5: the tick clock of an animator, no path
+        "src/core/HitboxSystem.hpp",      // HP7: hit zones bound to joint names, no path
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});

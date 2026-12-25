@@ -337,6 +337,10 @@ target_sources(test_assert PRIVATE assert_mode_on.cpp assert_mode_off.cpp)
 add_engine_test(test_projectiles)
 # WORKING_DIRECTORY: its last case loads tests/smoke/projectiles.scene, which resolves against the repository root.
 set_tests_properties(test_projectiles PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Hit zones that follow a skeleton (HP7, core/HitboxSystem.hpp): the zones in the world, the ray query and its tie order, the history, projectiles,
+# generation from a skeleton, the editor, and a headless run. WORKING_DIRECTORY: its cases load assets and tests/smoke scenes.
+add_engine_test(test_hitboxes)
+set_tests_properties(test_hitboxes PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # Surface types (HP14): the id on a collider, what carries it, the table and its editor. CPU only, no device.
 add_engine_test(test_surfaces)
 add_engine_test(test_platform)
