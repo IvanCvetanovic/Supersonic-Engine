@@ -14,6 +14,7 @@
 #include "core/AnimationSystem.hpp"
 #include "core/Lod.hpp"
 #include "core/RenderSystem.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/LightSelection.hpp"
 #include "core/ClusterGrid.hpp"
@@ -2300,8 +2301,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     MaterialSystem::GatherUvTransforms(
         registry, m_uvTransformScratch, kMaxUvTransforms, &uvTransformsDropped);
     // The atlas cells of textured particles take the slots after the materials' (HK14).
-    const uint32_t particleCellsDropped =
+    uint32_t particleCellsDropped =
         RenderSystem::GatherParticleUvTransforms(registry, m_uvTransformScratch, kMaxUvTransforms);
+    // And of the effects world (HP9), after them.
+    if (EffectsWorld* effects = EffectsWorld::Find(registry)) {
+        particleCellsDropped += RenderSystem::GatherParticleUvTransforms(effects->Registry(), m_uvTransformScratch, kMaxUvTransforms);
+    }
     uvTransformsDropped += std::min(particleCellsDropped, std::numeric_limits<uint32_t>::max() - uvTransformsDropped);
     const uint32_t uvTransformCount = static_cast<uint32_t>(m_uvTransformScratch.size());
 

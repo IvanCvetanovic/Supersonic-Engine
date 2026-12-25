@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The effects world: cosmetic effects outside the simulation (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour only for a game that calls it; source-compatible API addition
+Changed:    `EffectsWorld` (`core/EffectsWorld.hpp`) is a second registry held by the simulation registry's context. `EffectsWorld::For(registry).Play(prefab, position, ...)` makes a prefab there, `Tracer` a beam that travels, `Follow` keeps one on an entity or a joint. It is drawn with the simulation's particles and beams and is in no state hash, save, checkpoint or recording; it ages by the world's delta (frozen by a pause, a hit-stop or a hold), holds at most 256 effects (the oldest is dropped) and is emptied when the scene is replaced. `RenderSystem::GatherEffectDraws` takes an optional effects registry.
+Affects:    Nothing until it is called. A prefab played there draws only particle emitters and beams: meshes, colliders, sounds and scripts in it do nothing.
+To do:      Nothing. A game that wants a cosmetic effect uses this in place of `Effects::Play` (S27), whose entities are simulation entities and are in the state hash.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the hash and the scene text unmoved, lifetimes, the cap, a replaced scene, seeds, following, tracers, the gather), `test_gpupass` (an effects-world tracer on the screen, with a control). No game suite run.
+
 ### A beam or tracer: `BeamComponent`, a stretched quad between two points (HP9)    the commit that carries this entry, 25 December 2026
 Level:      Data (a new scene and prefab key, additive); Behaviour only for a scene that uses it
 Changed:    A new component `BeamComponent` (`core/Beam.hpp`, scene key `"Beam"`: `Start`, `End`, `Width`, `Color`, `TexturePath`, `Blend`, `Unlit`, `Trail`) draws a quad between two points of the entity's space, turned to face the eye, in the particle pass and sorted with the particles. On a projectile, `Trail` makes it a tracer behind it. It is not part of the state hash. `AssetRefs` has a row for its picture, a Runtime save carries it, and `RenderSystem::GatherEffectDraws` is the gather the particle pass records.

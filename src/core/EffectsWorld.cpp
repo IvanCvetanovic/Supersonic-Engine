@@ -1,0 +1,206 @@
+#include "core/EffectsWorld.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "core/AnimationLibrary.hpp"
+#include "core/EntityIds.hpp"
+#include "core/ParticleSystem.hpp"
+#include "core/PresentationRandom.hpp"
+#include "core/SocketSystem.hpp"
+#include "core/TransformSystem.hpp"
+
+namespace Supersonic {
+
+namespace {
+
+// The cue id of the effects world's seeds in the presentation stream (any constant: it keeps them apart from the sounds').
+constexpr std::uint64_t kSeedStream = 0x48503965u;   // "HP9e"
+
+std::uint64_t generationOf(const entt::registry& registry) {
+    const auto* generation = registry.ctx().find<SceneGeneration>();
+    return generation != nullptr ? generation->value : 0;
+}
+
+// The root's `Lifetime` parameter in seconds, a second without one; a lifetime that is not above zero or not finite ends at once.
+float lifetimeOf(const entt::registry& registry, entt::entity root) {
+    float seconds = Effects::kDefaultLifetimeSeconds;
+    if (const auto* script = registry.try_get<ScriptComponent>(root)) {
+        for (const auto& [name, value] : script->parameters) {
+            if (name == Effects::kLifetimeParameter) seconds = value;
+        }
+    }
+    return seconds > 0.0f && std::isfinite(seconds) ? seconds : 0.0f;
+}
+
+} // namespace
+
+EffectsWorld::EffectsWorld() : m_registry(std::make_unique<entt::registry>()) {}
+
+void EffectsWorld::refresh(const entt::registry& simulation) {
+    const std::uint64_t generation = generationOf(simulation);
+    if (generation != m_generation) {
+        Clear();
+        m_generation = generation;
+    }
+}
+
+EffectsWorld& EffectsWorld::For(entt::registry& simulation) {
+    EffectsWorld* world = simulation.ctx().find<EffectsWorld>();
+    if (world == nullptr) {
+        world = &simulation.ctx().emplace<EffectsWorld>();
+        world->m_generation = generationOf(simulation);
+    }
+    world->refresh(simulation);
+    return *world;
+}
+
+EffectsWorld* EffectsWorld::Find(entt::registry& simulation) { return simulation.ctx().find<EffectsWorld>(); }
+
+const EffectsWorld* EffectsWorld::Find(const entt::registry& simulation) { return simulation.ctx().find<EffectsWorld>(); }
+
+void EffectsWorld::Advance(entt::registry& simulation, float deltaTime, const AnimationLibrary* library) {
+    EffectsWorld* world = Find(simulation);
+    if (world == nullptr) return;
+    world->refresh(simulation);
+    world->advance(simulation, deltaTime, library);
+}
+
+void EffectsWorld::Clear() {
+    m_registry = std::make_unique<entt::registry>();
+    m_effects.clear();
+}
+
+void EffectsWorld::destroy(const Effect& effect) {
+    if (m_registry->valid(effect.root)) TransformSystem::DestroySubtree(*m_registry, effect.root);
+}
+
+void EffectsWorld::add(Effect effect) {
+    if (m_effects.size() >= kMaxEffects) {
+        destroy(m_effects.front());
+        m_effects.erase(m_effects.begin());
+        ++m_dropped;
+    }
+    m_effects.push_back(std::move(effect));
+}
+
+entt::entity EffectsWorld::Play(const std::string& prefab, const glm::vec3& position, const glm::vec3* rotation, const Effects::Parameters* parameters) {
+    const entt::entity root = Effects::Play(*m_registry, prefab, position, parameters);
+    if (root == entt::null) return entt::null;
+    if (rotation != nullptr) m_registry->get<TransformComponent>(root).rotation = *rotation;
+
+    std::vector<entt::entity> members;
+    TransformSystem::CollectSubtree(*m_registry, root, members);
+    std::uint64_t ordinal = 0;
+    for (const entt::entity member : members) {
+        auto* emitter = m_registry->try_get<ParticleEmitterComponent>(member);
+        if (emitter == nullptr || emitter->seed != 0u) continue;
+        const std::uint64_t key = PresentationRandom::Key(kSeedStream, m_plays, 0, ordinal++);
+        emitter->seed = static_cast<std::uint32_t>(PresentationRandom::Draw(key, 0)) | 1u;
+    }
+    ++m_plays;
+
+    Effect effect;
+    effect.root = root;
+    effect.lifetime = lifetimeOf(*m_registry, root);
+    add(std::move(effect));
+    return root;
+}
+
+entt::entity EffectsWorld::Tracer(const glm::vec3& from, const glm::vec3& to, float speed, const BeamComponent& style) {
+    // A tracer half way down its path shows one that would: what is not a tracer at all is refused here, not made and dropped a frame later.
+    if (!Beams::TracerSegment(from, to, speed, style.trail, 0.0f)) return entt::null;
+    const entt::entity entity = m_registry->create();
+    m_registry->emplace<TransformComponent>(entity);
+    BeamComponent& beam = m_registry->emplace<BeamComponent>(entity, style);
+    beam.start = from;
+    beam.end = from;
+    beam.trail = 0.0f;
+    beam.textureID = 0;
+    beam.quadMeshID = 0;
+
+    Effect effect;
+    effect.root = entity;
+    effect.lifetime = std::numeric_limits<float>::infinity();
+    effect.tracer = true;
+    effect.from = from;
+    effect.to = to;
+    effect.speed = speed;
+    effect.length = style.trail;
+    add(std::move(effect));
+    return entity;
+}
+
+bool EffectsWorld::Follow(entt::entity effect, entt::entity target, std::string joint) {
+    for (Effect& live : m_effects) {
+        if (live.root != effect) continue;
+        live.target = target;
+        live.joint = std::move(joint);
+        return true;
+    }
+    return false;
+}
+
+// The root moved to `world`'s position and orientation, keeping its own scale.
+void EffectsWorld::place(entt::entity root, const glm::mat4& world) {
+    const auto* transform = m_registry->try_get<TransformComponent>(root);
+    const glm::vec3 scale = transform != nullptr ? transform->scale : glm::vec3(1.0f);
+    glm::mat3 basis(world);
+    for (int column = 0; column < 3; ++column) {
+        const float length = glm::length(basis[column]);
+        if (!(length > 1e-8f) || !std::isfinite(length)) return;
+        basis[column] /= length;
+    }
+    glm::mat4 placed = glm::mat4(basis);
+    placed[0] *= scale.x;
+    placed[1] *= scale.y;
+    placed[2] *= scale.z;
+    placed[3] = glm::vec4(glm::vec3(world[3]), 1.0f);
+    TransformSystem::SetWorldMatrix(*m_registry, root, placed);
+}
+
+void EffectsWorld::advance(entt::registry& simulation, float deltaTime, const AnimationLibrary* library) {
+    const float dt = deltaTime > 0.0f && std::isfinite(deltaTime) ? deltaTime : 0.0f;
+
+    for (std::size_t i = 0; i < m_effects.size();) {
+        Effect& effect = m_effects[i];
+        effect.age += dt;
+        bool ended = !m_registry->valid(effect.root) || !(effect.age < effect.lifetime);
+        if (!ended && effect.tracer) {
+            const std::optional<Beams::Segment> segment = Beams::TracerSegment(effect.from, effect.to, effect.speed, effect.length, effect.age);
+            if (!segment) ended = true;
+            else if (auto* beam = m_registry->try_get<BeamComponent>(effect.root)) {
+                beam->start = segment->tail;
+                beam->end = segment->head;
+            }
+        }
+        if (ended) {
+            destroy(effect);
+            m_effects.erase(m_effects.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+
+        if (effect.target != entt::null && simulation.valid(effect.target)) {
+            std::optional<glm::mat4> world;
+            if (!effect.joint.empty()) {
+                world = library != nullptr ? SocketSystem::JointWorld(simulation, *library, effect.target, effect.joint)
+                                           : SocketSystem::JointWorld(simulation, effect.target, effect.joint);
+            } else if (const auto* resolved = simulation.try_get<WorldTransformComponent>(effect.target)) {
+                world = resolved->matrix;
+            } else if (simulation.all_of<TransformComponent>(effect.target)) {
+                world = TransformSystem::CurrentWorldMatrix(simulation, effect.target);
+            }
+            if (world) place(effect.root, *world);
+        }
+
+        ++i;
+    }
+
+    TransformSystem::UpdateWorldTransforms(*m_registry);
+    ParticleSystem::Update(*m_registry, dt, nullptr);
+}
+
+} // namespace Supersonic

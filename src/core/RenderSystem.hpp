@@ -669,9 +669,10 @@ public:
     };
 
     // Every draw of the particle pass (HK14, HP9) into `draws` and `models` (both cleared first): the particles of `registry` as GatherParticleDraws makes them, then the beams of the
-    // registry (core/Beam.hpp), each as one draw whose `model` indexes `models`. With no beam the draws are exactly GatherParticleDraws'.
+    // registry (core/Beam.hpp), each as one draw whose `model` indexes `models`. With no beam and no `effects` (the effects world's registry, core/EffectsWorld.hpp, whose
+    // particles and beams are added after the registry's own) the draws are exactly GatherParticleDraws'.
     static void GatherEffectDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
-                                  std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models);
+                                  std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models, const entt::registry* effects = nullptr);
 
     // The runs of `sorted`, in order, into `out` (cleared first): consecutive particles with an equal key. The sorted order is never regrouped, so emitters of
     // different textures or blends still interleave as their depths say. None for no particles. Pure, so a suite reads it with no device.
@@ -692,6 +693,11 @@ public:
     // the tie-break needs. Out here, and static, so that what is gathered can be held without a device.
     static void GatherParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
                                     const glm::vec3& viewDirection, std::vector<ParticleDraw>& out);
+    // The same without clearing `out`, and the beams of a registry as GatherEffectDraws adds them (HP9).
+    static void AppendParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
+                                    const glm::vec3& viewDirection, std::vector<ParticleDraw>& out);
+    static void AppendBeamDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
+                                std::vector<ParticleDraw>& out, std::vector<glm::mat4>& models);
 
     // Orders particles back to front, then by gather order. Total, static and
     // pure, for the reason SortTransparentDraws is.

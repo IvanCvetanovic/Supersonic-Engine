@@ -6,6 +6,10 @@
 #include "TestHarness.hpp"
 
 #include "core/Beam.hpp"
+#include "core/Effects.hpp"
+#include "core/EffectsWorld.hpp"
+#include "core/SceneManager.hpp"
+#include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/RenderSystem.hpp"
@@ -15,6 +19,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -32,6 +38,12 @@ bool nearVec(const glm::vec3& a, const glm::vec3& b, float eps = 1e-5f) {
 std::string show(const glm::vec3& v) { return "(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ", " + std::to_string(v.z) + ")"; }
 
 glm::vec3 apply(const glm::mat4& m, const glm::vec3& local) { return glm::vec3(m * glm::vec4(local, 1.0f)); }
+
+// A camera five metres up the +Z axis looking down -Z.
+Frustum perspectiveView() {
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    return Frustum::FromMatrix(glm::perspectiveRH_ZO(1.0f, 1.0f, 0.1f, 100.0f) * view);
+}
 
 // --- the geometry ------------------------------------------------------------------------------------------------------------------------
 
@@ -281,6 +293,230 @@ void testTheBeamIsWrittenToASceneAndReadBack() {
     CHECK(SceneSerializer::SerializeToString(none).find("Beam") == std::string::npos);
 }
 
+// ---- the effects world (HP9, step 3) ----------------------------------------------------------------------------------------------
+
+// A prefab written into a folder of this process's own: a root with a burst of `count` particles and a Lifetime of `lifetime` seconds (none when below zero).
+std::string writeEffectPrefab(const std::string& stem, float lifetime, uint32_t count = 6, uint32_t seed = 0) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "supersonic_test_weaponfx";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / (stem + ".prefab");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << "{\n \"Version\": 2, \"Tag\": \"" << stem << "\",\n"
+        << " \"Transform\": {\"Position\": [0,0,0], \"Rotation\": [0,0,0], \"Scale\": [1,1,1]},\n";
+    if (lifetime >= 0.0f) out << " \"Script\": {\"Name\": \"TimedDestroyScript\", \"Enabled\": true, \"Parameters\": {\"Lifetime\": " << lifetime << "}},\n";
+    out << " \"ParticleEmitter\": {\"MaxParticles\": 32, \"EmitRate\": 0, \"ParticleLifetime\": 1.0, \"VelocityRange\": [0.5, 0.5, 0.5], \"Loop\": false,\n"
+        << "  \"Bursts\": [{\"Time\": 0, \"Count\": " << count << ", \"Cycles\": 1, \"Interval\": 0.1}]" << (seed ? ", \"Seed\": " + std::to_string(seed) : "") << "},\n"
+        << " \"HasRenderable\": false\n}\n";
+    return path.generic_string();
+}
+
+size_t liveParticles(const entt::registry& registry) {
+    size_t n = 0;
+    for (auto [entity, emitter] : registry.view<ParticleEmitterComponent>().each()) {
+        for (const Particle& particle : emitter.particles) n += particle.active ? 1 : 0;
+    }
+    return n;
+}
+
+size_t entityCount(const entt::registry& registry) {
+    size_t n = 0;
+    for (const entt::entity entity : registry.view<entt::entity>()) { (void)entity; ++n; }
+    return n;
+}
+
+void testAnEffectIsNotInTheSimulationAndCannotMoveItsHash() {
+    const std::string prefab = writeEffectPrefab("spark", 0.5f);
+    entt::registry sim;
+    const entt::entity box = sim.create();
+    sim.emplace<TransformComponent>(box).position = {1.0f, 2.0f, 3.0f};
+    sim.emplace<TagComponent>(box, TagComponent{"Box"});
+    const uint64_t before = StateHash::Compute(sim);
+    const std::string scene = SceneSerializer::SerializeToString(sim);
+
+    CHECK(EffectsWorld::Find(sim) == nullptr);   // nothing is made for a registry that never asks
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK(EffectsWorld::Find(sim) == nullptr);
+
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    const entt::entity root = effects.Play(prefab, {4.0f, 5.0f, 6.0f});
+    CHECK(root != entt::null && effects.Registry().valid(root));
+    if (root == entt::null) return;
+    CHECK(effects.Registry().get<TransformComponent>(root).position == glm::vec3(4.0f, 5.0f, 6.0f));
+    CHECK_EQ(effects.Live(), size_t{1});
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK_EQ(liveParticles(effects.Registry()), size_t{6});   // the burst is alive in the effects world
+    CHECK_EQ(entityCount(sim), size_t{1});
+    CHECK(StateHash::Compute(sim) == before);
+    CHECK(SceneSerializer::SerializeToString(sim) == scene);
+
+    // The control: the same effect played into the simulation does move the hash.
+    entt::registry other;
+    const entt::entity copy = other.create();
+    other.emplace<TransformComponent>(copy).position = {1.0f, 2.0f, 3.0f};
+    other.emplace<TagComponent>(copy, TagComponent{"Box"});
+    CHECK(StateHash::Compute(other) == before);
+    CHECK(Effects::Play(other, prefab, {4.0f, 5.0f, 6.0f}) != entt::null);
+    CHECK(StateHash::Compute(other) != before);
+}
+
+void testAnEffectEndsWithItsLifetime() {
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    const entt::entity quarter = effects.Play(writeEffectPrefab("quarter", 0.25f), {});
+    const entt::entity plain = effects.Play(writeEffectPrefab("plain", -1.0f), {});
+    CHECK_EQ(effects.Live(), size_t{2});
+    for (int i = 0; i < 100; ++i) EffectsWorld::Advance(sim, 0.0f);   // no time, no ageing: a pause, a hit-stop
+    CHECK_EQ(effects.Live(), size_t{2});
+    EffectsWorld::Advance(sim, 0.1f);
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK(effects.Registry().valid(quarter));
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK(!effects.Registry().valid(quarter));   // 0.3 s of 0.25
+    CHECK(effects.Registry().valid(plain));
+    CHECK_EQ(effects.Live(), size_t{1});
+    for (int i = 0; i < 6; ++i) EffectsWorld::Advance(sim, 0.1f);
+    CHECK(effects.Registry().valid(plain));      // 0.9 s: no parameter is a second
+    EffectsWorld::Advance(sim, 0.2f);
+    CHECK(!effects.Registry().valid(plain));
+    CHECK_EQ(effects.Live(), size_t{0});
+}
+
+void testTheOldestEffectIsDroppedPastTheCap() {
+    const std::string prefab = writeEffectPrefab("many", 10.0f, 1);
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    std::vector<entt::entity> roots;
+    for (size_t i = 0; i < EffectsWorld::kMaxEffects; ++i) roots.push_back(effects.Play(prefab, {}));
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(effects.Dropped(), uint64_t{0});   // the control: at the cap nothing is dropped
+    for (size_t i = 0; i < 3; ++i) roots.push_back(effects.Play(prefab, {}));
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);
+    CHECK_EQ(effects.Dropped(), uint64_t{3});
+    CHECK(!effects.Registry().valid(roots[0]) && !effects.Registry().valid(roots[2]));
+    CHECK(effects.Registry().valid(roots[3]) && effects.Registry().valid(roots.back()));
+    CHECK(effects.Play("no/such/file.prefab", {}) == entt::null);
+    CHECK_EQ(effects.Live(), EffectsWorld::kMaxEffects);   // one that cannot be had drops nothing
+}
+
+void testANewSceneClearsTheEffects() {
+    const std::string prefab = writeEffectPrefab("cleared", 10.0f);
+    entt::registry sim;
+    sim.ctx().emplace<SceneGeneration>().value = 3;
+    EffectsWorld::For(sim).Play(prefab, {});
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK_EQ(EffectsWorld::Find(sim)->Live(), size_t{1});
+    ++sim.ctx().get<SceneGeneration>().value;   // a load, an undo, a Stop
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK_EQ(EffectsWorld::Find(sim)->Live(), size_t{0});
+    CHECK(EffectsWorld::For(sim).Play(prefab, {}) != entt::null);
+    CHECK_EQ(EffectsWorld::Find(sim)->Live(), size_t{1});
+}
+
+void testEveryEffectHasItsOwnSeedAndTheSameRunTheSameOnes() {
+    const std::string free = writeEffectPrefab("free", 1.0f);
+    const std::string seeded = writeEffectPrefab("seeded", 1.0f, 6, 7);
+    const auto seeds = [&](const std::string& prefab) {
+        entt::registry sim;
+        EffectsWorld& effects = EffectsWorld::For(sim);
+        std::vector<uint32_t> out;
+        for (int i = 0; i < 4; ++i) {
+            const entt::entity root = effects.Play(prefab, {});
+            out.push_back(root == entt::null ? 0u : effects.Registry().get<ParticleEmitterComponent>(root).seed);
+        }
+        return out;
+    };
+    const std::vector<uint32_t> first = seeds(free);
+    CHECK(first[0] != 0 && first[0] != first[1] && first[1] != first[2] && first[2] != first[3]);
+    CHECK(seeds(free) == first);
+    CHECK(seeds(seeded) == std::vector<uint32_t>(4, 7u));   // an authored seed is kept
+}
+
+void testAnEffectFollowsItsTarget() {
+    const std::string prefab = writeEffectPrefab("follow", 5.0f);
+    entt::registry sim;
+    const entt::entity gun = sim.create();
+    auto& transform = sim.emplace<TransformComponent>(gun);
+    transform.position = {1.0f, 2.0f, 3.0f};
+    transform.rotation = {0.0f, 1.5707963f, 0.0f};
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    const entt::entity root = effects.Play(prefab, {});
+    CHECK(root != entt::null);
+    if (root == entt::null) return;
+    effects.Registry().get<TransformComponent>(root).scale = glm::vec3(2.0f);
+    CHECK(effects.Follow(root, gun));
+    CHECK(!effects.Follow(entt::null, gun));
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK(nearVec(effects.Registry().get<TransformComponent>(root).position, {1.0f, 2.0f, 3.0f}));
+    CHECK(nearVec(effects.Registry().get<TransformComponent>(root).scale, glm::vec3(2.0f)));
+    CHECK(nearVec(effects.Registry().get<TransformComponent>(root).rotation, {0.0f, 1.5707963f, 0.0f}, 1e-4f));
+    sim.get<TransformComponent>(gun).position = {4.0f, 0.0f, 0.0f};
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK(nearVec(effects.Registry().get<TransformComponent>(root).position, {4.0f, 0.0f, 0.0f}));
+    sim.destroy(gun);
+    EffectsWorld::Advance(sim, 0.1f);
+    CHECK(effects.Registry().valid(root));   // a dead target leaves it where it was
+    CHECK(nearVec(effects.Registry().get<TransformComponent>(root).position, {4.0f, 0.0f, 0.0f}));
+}
+
+void testATracerEffectTravelsAndEnds() {
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    BeamComponent style;
+    style.width = 0.1f;
+    style.trail = 2.0f;
+    style.color = {5.0f, 3.0f, 1.0f, 1.0f};
+    CHECK(effects.Tracer({}, {}, 10.0f, style) == entt::null);
+    CHECK(effects.Tracer({}, {0.0f, 0.0f, -8.0f}, 0.0f, style) == entt::null);
+    CHECK_EQ(effects.Live(), size_t{0});
+    const entt::entity tracer = effects.Tracer({}, {0.0f, 0.0f, -8.0f}, 10.0f, style);
+    CHECK(tracer != entt::null);
+    if (tracer == entt::null) return;
+    EffectsWorld::Advance(sim, 0.3f);
+    const BeamComponent& beam = effects.Registry().get<BeamComponent>(tracer);
+    CHECK(nearVec(beam.start, {0.0f, 0.0f, -1.0f}) && nearVec(beam.end, {0.0f, 0.0f, -3.0f}));
+    CHECK(beam.color == style.color && beam.width == style.width);
+    EffectsWorld::Advance(sim, 0.5f);
+    CHECK(effects.Registry().valid(tracer));   // 8 m travelled of 8 + 2
+    EffectsWorld::Advance(sim, 0.3f);
+    CHECK(!effects.Registry().valid(tracer));
+    CHECK_EQ(effects.Live(), size_t{0});
+}
+
+void testTheRendererReadsBothWorlds() {
+    const std::string prefab = writeEffectPrefab("drawn", 5.0f, 3);
+    entt::registry sim;
+    const Frustum frustum = perspectiveView();
+    const glm::vec3 camera(0.0f, 0.0f, 5.0f);
+    const entt::entity emitterEntity = sim.create();
+    sim.emplace<TransformComponent>(emitterEntity);
+    ParticleEmitterComponent& emitter = sim.emplace<ParticleEmitterComponent>(emitterEntity);
+    Particle particle;
+    particle.active = true;
+    particle.maxLifetime = 1.0f;
+    particle.lifetime = 1.0f;
+    emitter.particles.push_back(particle);
+
+    std::vector<RenderSystem::ParticleDraw> draws;
+    std::vector<glm::mat4> models;
+    RenderSystem::GatherEffectDraws(sim, frustum, camera, draws, models, nullptr);
+    CHECK_EQ(draws.size(), size_t{1});
+
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    effects.Play(prefab, {0.0f, 1.0f, 0.0f});
+    BeamComponent style;
+    effects.Tracer({}, {4.0f, 0.0f, 0.0f}, 8.0f, style);
+    EffectsWorld::Advance(sim, 0.1f);
+    RenderSystem::GatherEffectDraws(sim, frustum, camera, draws, models, &effects.Registry());
+    CHECK_EQ(draws.size(), size_t{1 + 3 + 1});
+    CHECK_EQ(models.size(), size_t{1});
+    size_t beams = 0;
+    for (size_t i = 0; i < draws.size(); ++i) {
+        CHECK_EQ(draws[i].gathered, static_cast<uint32_t>(i));
+        beams += draws[i].model >= 0 ? 1 : 0;
+    }
+    CHECK_EQ(beams, size_t{1});
+}
+
 void runTests() {
     testTheBeamQuadRunsFromTailToHead();
     testTheBeamQuadIsAcrossTheEyeAtAnyAngle();
@@ -291,8 +527,16 @@ void runTests() {
     testABeamIsReadInItsEntitysSpace();
     testTheBeamIsGatheredWithTheParticlePass();
     testTheBeamIsWrittenToASceneAndReadBack();
+    testAnEffectIsNotInTheSimulationAndCannotMoveItsHash();
+    testAnEffectEndsWithItsLifetime();
+    testTheOldestEffectIsDroppedPastTheCap();
+    testANewSceneClearsTheEffects();
+    testEveryEffectHasItsOwnSeedAndTheSameRunTheSameOnes();
+    testAnEffectFollowsItsTarget();
+    testATracerEffectTravelsAndEnds();
+    testTheRendererReadsBothWorlds();
 }
 
 } // namespace
 
-TEST_MAIN("test_weaponfx", 76)
+TEST_MAIN("test_weaponfx", 138)

@@ -3,6 +3,7 @@
 #include "core/FloatOrdering.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/Beam.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
 #include "core/Lod.hpp"
 #include "core/NineSliceSystem.hpp"
@@ -11,6 +12,7 @@
 #include "core/SpriteAnimationSystem.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <bit>
 #include <cstring>
 #include <limits>
@@ -403,7 +405,11 @@ void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstant
 void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
                                         const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
     particles.clear();
+    AppendParticleDraws(registry, viewPosition, viewDirection, particles);
+}
 
+void RenderSystem::AppendParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
+                                       const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
     // Reserved against every emitter's POOL, not against the live count. A pool
     // is what the emitter has already paid for, so the upper bound is free to
     // read and the alternative is a second pass over the same memory. Twenty
@@ -414,7 +420,7 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
         for (auto entity : registry.view<ParticleEmitterComponent>()) {
             pooled += registry.get<ParticleEmitterComponent>(entity).particles.size();
         }
-        particles.reserve(pooled);
+        particles.reserve(particles.size() + pooled);
     }
 
     const bool anyInactive = Activation::Any(registry);
@@ -463,11 +469,18 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
 }
 
 void RenderSystem::GatherEffectDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
-                                     std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models) {
+                                     std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models, const entt::registry* effects) {
     models.clear();
     const glm::vec3 viewDirection = frustum.ViewDirection();
     GatherParticleDraws(registry, viewPosition, viewDirection, draws);
+    if (effects != nullptr) AppendParticleDraws(*effects, viewPosition, viewDirection, draws);
+    AppendBeamDraws(registry, frustum, viewPosition, draws, models);
+    if (effects != nullptr) AppendBeamDraws(*effects, frustum, viewPosition, draws, models);
+}
 
+void RenderSystem::AppendBeamDraws(const entt::registry& registry, const Frustum& frustum, const glm::vec3& viewPosition,
+                                   std::vector<ParticleDraw>& draws, std::vector<glm::mat4>& models) {
+    const glm::vec3 viewDirection = frustum.ViewDirection();
     const bool anyInactive = Activation::Any(registry);
     for (auto entity : registry.view<BeamComponent>()) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
@@ -808,21 +821,24 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     const bool anyInactive = Activation::Any(registry);
 
     // Textured emitters (HK14): their picture, acquired like a material's albedo, and the unit quad their particles are drawn as. Here because both may upload.
-    for (auto entity : registry.view<ParticleEmitterComponent>()) {
-        ParticleEmitterComponent& emitter = registry.get<ParticleEmitterComponent>(entity);
-        if (emitter.texturePath.empty() || (anyInactive && !Activation::IsActive(registry, entity))) continue;
-        emitter.textureID = textures.Acquire(emitter.texturePath, decodeColour, textures.GetCheckerTexture());
-        emitter.quadMeshID = meshes.Acquire("Quad", "");
-    }
-
-    // Beams (HP9): their picture (white without one) and the same unit quad.
-    for (auto entity : registry.view<BeamComponent>()) {
-        BeamComponent& beam = registry.get<BeamComponent>(entity);
-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
-        beam.textureID = beam.texturePath.empty() ? textures.GetWhiteTexture()
-                                                  : textures.Acquire(beam.texturePath, decodeColour, textures.GetCheckerTexture());
-        beam.quadMeshID = meshes.Acquire("Quad", "");
-    }
+    // Beams (HP9): their picture (white without one) and the same quad. Of the simulation registry and of the effects world's.
+    const auto resolveEffects = [&](entt::registry& source, bool sourceHasInactive) {
+        for (auto entity : source.view<ParticleEmitterComponent>()) {
+            ParticleEmitterComponent& emitter = source.get<ParticleEmitterComponent>(entity);
+            if (emitter.texturePath.empty() || (sourceHasInactive && !Activation::IsActive(source, entity))) continue;
+            emitter.textureID = textures.Acquire(emitter.texturePath, decodeColour, textures.GetCheckerTexture());
+            emitter.quadMeshID = meshes.Acquire("Quad", "");
+        }
+        for (auto entity : source.view<BeamComponent>()) {
+            BeamComponent& beam = source.get<BeamComponent>(entity);
+            if (sourceHasInactive && !Activation::IsActive(source, entity)) continue;
+            beam.textureID = beam.texturePath.empty() ? textures.GetWhiteTexture()
+                                                      : textures.Acquire(beam.texturePath, decodeColour, textures.GetCheckerTexture());
+            beam.quadMeshID = meshes.Acquire("Quad", "");
+        }
+    };
+    resolveEffects(registry, anyInactive);
+    if (EffectsWorld* effects = EffectsWorld::Find(registry)) resolveEffects(effects->Registry(), Activation::Any(effects->Registry()));
 
     const SoilSampling* sampling = registry.ctx().find<SoilSampling>();
     const bool soilSampled = sampling ? sampling->sampled : PushConstantData::kSoilBlendSampled;
@@ -2213,7 +2229,8 @@ void RenderSystem::Render(
 
     static thread_local std::vector<ParticleDraw> particles;
     static thread_local std::vector<glm::mat4> beamModels;
-    GatherEffectDraws(registry, frustum, viewPosition, particles, beamModels);
+    const EffectsWorld* effects = EffectsWorld::Find(std::as_const(registry));
+    GatherEffectDraws(registry, frustum, viewPosition, particles, beamModels, effects != nullptr ? &effects->Registry() : nullptr);
 
     if (particles.empty()) return;
 

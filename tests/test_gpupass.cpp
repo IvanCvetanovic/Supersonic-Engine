@@ -43,6 +43,7 @@
 
 #include "core/Components.hpp"
 #include "core/Beam.hpp"
+#include "core/EffectsWorld.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
 #include "core/EnvironmentSettings.hpp"
@@ -2977,6 +2978,24 @@ void testABeamIsAQuadFromItsTailToItsHead(FrameHarness& h) {
     CHECK_MSG(largestDifference(backward, quad) > 20, "and drawn from the other end it is turned round");
     CHECK_MSG(backward.At(45, 45, 0) > backward.At(45, 45, 1) + 20 && backward.At(45, 45, 0) > backward.At(45, 45, 2) + 20,
               "the red texel is at the tail's end, turned half a turn: " + describePixel(backward, 45, 45));
+    // The effects world's beams (a tracer there) are resolved and drawn as the simulation's are.
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), background);
+    BeamComponent style;
+    style.width = 2.0f;
+    style.blend = MaterialComponent::BlendMode::Alpha;
+    style.unlit = false;
+    style.texturePath = picture.generic_string();
+    EffectsWorld::For(h.Registry()).Clear();
+    EffectsWorld::For(h.Registry()).Tracer(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 20.0f, style);
+    EffectsWorld::Advance(h.Registry(), 0.1f);
+    h.Render(sceneCamera());
+    const Image8 effect = h.Composited();
+    CHECK_MSG(largestDifference(effect, forward) <= 1, "a tracer of the effects world is the same picture: largest difference " + std::to_string(largestDifference(effect, forward)));
+    EffectsWorld::For(h.Registry()).Clear();
+    h.Render(sceneCamera());
+    CHECK_MSG(largestDifference(h.Composited(), forward) > 20, "and gone when the effects are cleared");
+
     // Unlit (the default) the picture is its own colours, whatever the light.
     const Image8 glowing = beamOf(-1.0f, true);
     CHECK_MSG(glowing.At(18, 18, 0) > 245 && glowing.At(18, 18, 1) < 10, "unlit, the red texel is red: " + describePixel(glowing, 18, 18));
