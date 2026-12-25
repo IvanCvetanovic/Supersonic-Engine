@@ -36,7 +36,9 @@ glm::vec3 Forward(float yawDegrees, float pitchDegrees) {
 
 void SetBasis(CameraComponent& camera) {
     camera.front = Forward(camera.yaw, camera.pitch);
-    camera.right = unit(glm::cross(camera.front, camera.worldUp), glm::vec3(1.0f, 0.0f, 0.0f));
+    // Looking straight along the up there is no cross to take: the yaw's own right is the one the basis tends to, so nothing turns at the pole.
+    const glm::vec3 level = unit(glm::cross(Forward(camera.yaw, 0.0f), camera.worldUp), glm::vec3(1.0f, 0.0f, 0.0f));
+    camera.right = unit(glm::cross(camera.front, camera.worldUp), level);
     camera.up = unit(glm::cross(camera.right, camera.front), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 

@@ -112,6 +112,19 @@ void testTheMathsIsTheCameras() {
     }
     CHECK(gap(cr::Forward(-90.0f, 0.0f), {0.0f, 0.0f, -1.0f}) < 1e-6f);
     CHECK(gap(cr::Forward(0.0f, 0.0f), {1.0f, 0.0f, 0.0f}) < 1e-6f);
+    // Straight down or up the basis keeps the yaw's right: nothing turns when the last fraction of a degree goes.
+    for (const float yaw : {0.0f, 37.5f, 123.0f, -90.0f}) {
+        for (const float pole : {-90.0f, 90.0f}) {
+            CameraComponent at;
+            at.yaw = yaw;
+            at.pitch = pole;
+            CameraComponent near = at;
+            near.pitch = pole > 0.0f ? 89.999f : -89.999f;
+            cr::SetBasis(at);
+            cr::SetBasis(near);
+            CHECK_MSG(gap(at.right, near.right) < 1e-3f && gap(at.up, near.up) < 1e-3f, std::to_string(yaw) + " " + std::to_string(pole));
+        }
+    }
 }
 
 void testLookingAt() {
