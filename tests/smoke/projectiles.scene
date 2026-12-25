@@ -29,7 +29,7 @@
       0.68
     ]
   },
-  "NextEntityId": 15,
+  "NextEntityId": 16,
   "Entities": [
     {
       "Id": 1,
@@ -634,6 +634,42 @@
         "GravityScale": 0.0,
         "Radius": 0.06,
         "LifetimeTicks": 100
+      }
+    },
+    {
+      "Id": 15,
+      "Tag": "Sun",
+      "Transform": {
+        "Position": [
+          0,
+          5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [
+          0.5,
+          1.0,
+          0.3
+        ],
+        "Color": [
+          1,
+          1,
+          1
+        ],
+        "Intensity": 2.0,
+        "CastsShadow": false
       }
     }
   ]
