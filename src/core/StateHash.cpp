@@ -70,14 +70,26 @@ uint64_t stableIdOf(const entt::registry& registry, entt::entity entity) {
 // nothing about where it sits, so the same world hashes the same in a registry whose slots
 // were reused and one whose slots were not. An entity with none keeps the 4-byte index seed
 // byte for byte, which is what every recording and kCanonical were made against.
-uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
-    if (const uint64_t stable = stableIdOf(registry, entity); stable != 0) {
+uint64_t seedFor(const IdComponent* identity, entt::entity entity) {
+    if (const uint64_t stable = identity != nullptr ? identity->value : 0u; stable != 0) {
         const uint64_t hash = mix(kSeed, &kIdSeedDomain, sizeof(kIdSeedDomain));
         return mix(hash, &stable, sizeof(stable));
     }
     const auto index = static_cast<uint32_t>(entt::to_entity(entity));
     return mix(kSeed, &index, sizeof(index));
 }
+
+uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
+    return seedFor(registry.try_get<const IdComponent>(entity), entity);
+}
+
+// One component's storage, looked up once. of() answers as registry.try_get does.
+template <class T>
+struct Column {
+    decltype(std::declval<const entt::registry&>().template storage<T>()) storage;
+    explicit Column(const entt::registry& registry) : storage(registry.template storage<T>()) {}
+    const T* of(entt::entity entity) const { return storage != nullptr && storage->contains(entity) ? &storage->get(entity) : nullptr; }
+};
 
 // Ahead of an entity's group names and of the pending-event fold, so neither can be confused with
 // another term that happens to be the same bytes ("GROUPS" and "EVENTS" in ASCII).
@@ -444,6 +456,22 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
     const auto* terrainStorage = registry.storage<HeightfieldColliderComponent>();
     const bool anyTerrain = terrainStorage != nullptr && !terrainStorage->empty();
 
+    // Each component's storage, looked up ONCE: try_get on the registry looks it up by type on every call, which this walk would do a dozen
+    // times for every entity.
+    const Column<TransformComponent> transforms{registry};
+    const Column<RigidBodyComponent> bodies{registry};
+    const Column<CharacterControllerComponent> controllers{registry};
+    const Column<ProjectileComponent> projectiles{registry};
+    const Column<MovingPlatformComponent> platforms{registry};
+    const Column<CameraFollowComponent> rigs{registry};
+    const Column<ScriptComponent> scripts{registry};
+    const Column<SpriteAnimationComponent> sprites{registry};
+    const Column<TweenComponent> tweenSets{registry};
+    const Column<TilemapComponent> tilemaps{registry};
+    const Column<GroupsComponent> groupSets{registry};
+    const Column<HeightfieldColliderComponent> terrains{registry};
+    const Column<IdComponent> identities{registry};
+
     for (auto entity : registry.view<entt::entity>()) {
         // Seeded with the entity, so a value found on a different entity is a
         // different state - two crates swapping positions is not the same
@@ -478,16 +506,16 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // two (a game creating entities by hand in an in-use registry) hashes the
         // id-less ones by index, and for those the defect remains: the engine does not
         // mint behind a game's back, and EntityIds::Assign is the way to close it.
-        Chain<Watch> chain{seedFor(registry, entity), watch};
+        Chain<Watch> chain{seedFor(identities.of(entity), entity), watch};
         watch.beginEntity(registry, entity, chain.hash);
 
-        if (const auto* transform = registry.try_get<const TransformComponent>(entity)) {
+        if (const auto* transform = transforms.of(entity)) {
             chain.vec3("Transform.position", transform->position);
             chain.vec3("Transform.rotation", transform->rotation);
             chain.vec3("Transform.scale", transform->scale);
         }
 
-        if (const auto* body = registry.try_get<const RigidBodyComponent>(entity)) {
+        if (const auto* body = bodies.of(entity)) {
             chain.vec3("RigidBody.velocity", body->velocity);
             chain.vec3("RigidBody.angularVelocity", body->angularVelocity);
             chain.f32("RigidBody.mass", body->mass);
@@ -511,7 +539,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // A CHARACTER CONTROLLER'S STATE (S2), only for an entity that has the component. Everything of State is hashed, not only what the next Move reads, because game code reads
         // grounded and floorVelocity on a later tick (the rule at the top of StateHash.hpp). The authored half (slope limit, skin, step height) is not state. The floor is named by the
         // entity's stable id when it has one and its index otherwise, as an entity's own seed is (an index alone is a slot, and slots are reused); all ones when there is none.
-        if (const auto* controller = registry.try_get<const CharacterControllerComponent>(entity)) {
+        if (const auto* controller = controllers.of(entity)) {
             const auto& state = controller->state;
             chain.marker("CharacterController", kCharacterDomain);
             chain.u8("CharacterController.grounded", state.grounded ? 1u : 0u);
@@ -537,7 +565,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // A PROJECTILE'S RUNNING STATE (HP1), only for an entity that has the component: the velocity the next tick moves it by, the ticks it has moved, the pierces and bounces it
         // has used and what it has passed through. Its tuning (radius, drag, counts, mask, owner) is authored and no tick writes it; its place is hashed above as any transform's.
         // A scene with none contributes nothing, so no pinned value moves.
-        if (const auto* projectile = registry.try_get<const ProjectileComponent>(entity)) {
+        if (const auto* projectile = projectiles.of(entity)) {
             chain.marker("Projectile", kProjectileDomain);
             chain.vec3("Projectile.velocity", projectile->velocity);
             chain.u32("Projectile.ticksAlive", projectile->ticksAlive);
@@ -561,7 +589,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // left, and the next tick reads them, so they are state by the rule at the top of StateHash.hpp. The path, the speed and the pause are authored and are not
         // (the table of a tile collider and a character controller's slope limit are not either); the platform's transform and velocity are hashed above, as any
         // body's. A scene with none contributes nothing, so no pinned value moves.
-        if (const auto* platform = registry.try_get<const MovingPlatformComponent>(entity)) {
+        if (const auto* platform = platforms.of(entity)) {
             chain.marker("MovingPlatform", kPlatformDomain);
             chain.u32("MovingPlatform.segment", platform->segment);
             chain.f32("MovingPlatform.along", platform->along);
@@ -573,7 +601,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // the zoom it heads for). A tick writes all of it and the next reads it, so it is state by the rule at the top of StateHash.hpp. What a scene authors and
         // no tick writes (the model, the smoothing, the dead zone, the bounds, the shake and pixel settings) is not, and nothing the renderer makes of it
         // (the shake's offset, the snap, the fit, parallax) ever is. A scene with no rig contributes nothing, so no pinned value moves.
-        if (const auto* rig = registry.try_get<const CameraFollowComponent>(entity)) {
+        if (const auto* rig = rigs.of(entity)) {
             chain.marker("CameraFollow", kCameraRigDomain);
             chain.u8("CameraFollow.flags", static_cast<uint8_t>((rig->initialised ? 1u : 0u) | (rig->zoomInitialised ? 2u : 0u) | (rig->hasLastTarget ? 4u : 0u)));
             chain.vec2("CameraFollow.position", rig->position);
@@ -603,7 +631,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // `state` is the order the script wrote its names in, and two runs
         // that wrote the same names in a different order have not agreed -
         // that IS a divergence, and the one case where order is the state.
-        if (const auto* script = registry.try_get<const ScriptComponent>(entity)) {
+        if (const auto* script = scripts.of(entity)) {
             for (size_t i = 0; i < script->state.size(); ++i) {
                 const auto& [name, value] = script->state[i];
                 // The name is in the path too, so a difference reads as the script's own word for it.
@@ -631,7 +659,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // divergence. `playing` is in here because a non-looping animation
         // clears it on the tick it finishes, which makes it a tick's output and
         // not a setting.
-        if (const auto* sprite = registry.try_get<const SpriteAnimationComponent>(entity)) {
+        if (const auto* sprite = sprites.of(entity)) {
             chain.u32("SpriteAnimation.frame", sprite->frame);
             chain.f32("SpriteAnimation.elapsed", sprite->elapsed);
             chain.u8("SpriteAnimation.playing", sprite->playing ? 1u : 0u);
@@ -642,7 +670,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // (which the system removes with the last tween), so a world that never tweens contributes not one byte more
         // than it did. All of it is runtime state - nothing here is authored - so all of it is folded, the name of a
         // state value included: two runs that tween different entries have not agreed.
-        if (const auto* tweens = registry.try_get<const TweenComponent>(entity)) {
+        if (const auto* tweens = tweenSets.of(entity)) {
             chain.marker("Tween", kTweenDomain);
             chain.u32("Tween.nextId", tweens->nextId);
             chain.u32("Tween.count", static_cast<uint32_t>(tweens->tweens.size()));
@@ -683,7 +711,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // must hash alike too: it is the logical content that is state, not
         // the length of the vector holding it. Bounded by the cap, past which
         // nothing allocates or draws and the size already tells the maps apart.
-        if (const auto* tilemap = registry.try_get<const TilemapComponent>(entity)) {
+        if (const auto* tilemap = tilemaps.of(entity)) {
             chain.u32("Tilemap.width", tilemap->width);
             chain.u32("Tilemap.height", tilemap->height);
             // The count is 64-bit, because a map whose size was written directly
@@ -715,7 +743,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // existed before groups - contributes what it always did. TagComponent is NOT here and stays
         // out: the name is authored display data, and hashing it would report a rename as a
         // divergence; a game that renames at run time and looks up by name registers a contributor.
-        if (const auto* groups = registry.try_get<const GroupsComponent>(entity)) {
+        if (const auto* groups = groupSets.of(entity)) {
             foldGroups(chain, *groups);
         }
 
@@ -752,7 +780,7 @@ uint64_t fold(const entt::registry& registry, Watch& watch, std::vector<Contribu
         // run that recorded against one file and a replay that finds another, or none, diverges at the first checkpoint, which is before the first step reads a surface. The authored
         // numbers (scale, thickness, layers) stay unhashed, as every collider's do. The digest decodes on demand through the registry's cache, so the same file hashes alike cold and warm.
         if (anyTerrain) {
-            if (const auto* terrain = registry.try_get<const HeightfieldColliderComponent>(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
+            if (const auto* terrain = terrains.of(entity); terrain != nullptr && !terrain->sourcePath.empty()) {
                 const HeightfieldCache::SourceDigest digest = HeightfieldCache::DigestOf(registry, *terrain);
                 chain.marker("Heightmap", kHeightmapDomain);
                 chain.u8("Heightmap.read", digest.ok ? 1u : 0u);
