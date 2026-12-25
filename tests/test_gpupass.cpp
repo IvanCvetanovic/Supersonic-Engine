@@ -60,6 +60,7 @@
 #include "renderer/CompositeMath.hpp"
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
+#include "renderer/PostPlan.hpp"
 #include "renderer/ScreenCapture.hpp"
 #include "renderer/SurfaceShaders.hpp"
 #include "renderer/UIImageStore.hpp"
@@ -1892,6 +1893,45 @@ void testTheBloomChainAddsWhatTheTwinSays(DeviceFixture& f) {
     CHECK_MSG(!noKnee.Identical(), "control: the picture is not the one of a bright pass with no knee: " + noKnee.Describe());
     std::printf("  post chain bloom at the threshold: %s from the closed form; without the bloom %g levels away, without the knee %g\n",
                 describePixel(kneePicture, 16, 16).c_str(), noBloom.maxDelta, noKnee.maxDelta);
+}
+
+// Which passes a frame records. A chain that records its bright and blur passes where the plan leaves them out draws the same picture, because the composite
+// is sent no bloom to add there, so the pictures above cannot hold this.
+void testTheChainRecordsThePassesOfItsPlan(DeviceFixture& f) {
+    KnownPicture flat(16, 16);
+    VulkanImage image(*f.device, flat.width, flat.height, vk::Format::eR16G16B16A16Sfloat,
+                      vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst, vk::ImageAspectFlagBits::eColor);
+    image.CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
+    const vk::DeviceSize bytes = flat.halves.size() * sizeof(uint16_t);
+    VulkanBuffer staging(f.device->GetAllocator(), bytes, vk::BufferUsageFlagBits::eTransferSrc, VMA_MEMORY_USAGE_CPU_ONLY);
+    staging.UploadData(flat.halves.data(), bytes);
+    vk::BufferImageCopy region{};
+    region.imageSubresource = vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    region.imageExtent = vk::Extent3D{flat.width, flat.height, 1};
+    VulkanImage::UploadLayeredImage(*f.device, f.pool, staging.GetBuffer(), image.GetImage(), 1, 1, {region});
+
+    BloomPass bloom(*f.device, flat.width, flat.height, image.GetImageView(), image.GetSampler());
+    std::vector<PostStage> recorded;
+    bloom.SetPassObserver([&recorded](PostStage step) { recorded.push_back(step); });
+
+    const std::vector<PostStage> chain{PostStage::Bright, PostStage::BlurAcross, PostStage::BlurDown, PostStage::CompositeWithBloom};
+    const std::vector<PostStage> alone{PostStage::CompositeSceneOnly};
+    const auto passesOf = [&](const BloomPass::Settings& settings) {
+        bloom.SetSettings(settings);
+        recorded.clear();
+        OneShot(f, [&](vk::CommandBuffer cmd) { bloom.Record(cmd); });
+        return recorded;
+    };
+
+    BloomPass::Settings settings{};   // the engine's own: LinearHdr with bloom
+    CHECK_MSG(passesOf(settings) == chain, "a scene with bloom records the bright pass, the two blurs and the composite with them");
+    settings.encoding = RenderSettings::SceneEncoding::DisplayEncoded;
+    CHECK_MSG(passesOf(settings) == alone, "a DisplayEncoded scene records the composite alone");
+    settings = {};
+    settings.intensity = 0.0f;
+    CHECK_MSG(passesOf(settings) == alone, "and so does a bloom of exactly nothing");
+    // And back, on the same pass: the plan is read at every record and not once.
+    CHECK_MSG(passesOf(BloomPass::Settings{}) == chain, "turning the bloom on again records the chain again");
 }
 
 // An edge through the middle of a pixel, drawn at four samples: the scene's resolve averages the radiance BEFORE the composite tone maps it, so a half covered
@@ -3993,6 +4033,7 @@ int main() {
         guarded("composite against its twin", [&] { testTheCompositeAgreesWithItsCpuTwin(f); });
         guarded("bloom against its twin", [&] { testTheBloomChainAddsWhatTheTwinSays(f); });
         guarded("resolve before the tone map", [&] { testAHalfCoveredEdgeIsResolvedBeforeTheToneMap(f); });
+        guarded("passes of the plan", [&] { testTheChainRecordsThePassesOfItsPlan(f); });
         guarded("point shadow sizes", [&] { testAPointLampsShadowIsWhereTheGeometrySaysAtEveryCubeSize(f); });
         guarded("shadow resize", [&] { testTheShadowMapsAreReplacedAtRunTime(f); });
         guarded("shadow lamp budget", [&] { testTheLampBudgetDecidesWhoCasts(f); });
@@ -4003,5 +4044,5 @@ int main() {
     });
 
     CheckValidationSilent();
-    return ::test::summary("test_gpupass", 287);
+    return ::test::summary("test_gpupass", 291);
 }

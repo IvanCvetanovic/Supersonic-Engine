@@ -51,6 +51,10 @@ public:
     // (renderer/PostPlan.hpp), in its order.
     void Record(vk::CommandBuffer commandBuffer) const;
 
+    // For a suite: told each pass as it is recorded, in order. A chain that records a pass too many draws the same picture (the composite is sent no bloom),
+    // so nothing but this can hold that Record records the plan and nothing else.
+    void SetPassObserver(std::function<void(PostStage)> observer) { m_passObserver = std::move(observer); }
+
     // Opens a pass over the composited, encoded image - loaded, not cleared -
     // hands it to `draw`, and closes it. After Record, on the same command
     // buffer. This is where the screen overlay goes (core/ScreenOverlay.hpp):
@@ -135,6 +139,7 @@ public:
 
 private:
     Settings m_settings{};
+    std::function<void(PostStage)> m_passObserver;
 
     // 16 bytes, well inside the guaranteed push constant range. Every stage in
     // the chain takes four floats and interprets them for itself; a stage is

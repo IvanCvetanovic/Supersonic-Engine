@@ -492,6 +492,9 @@ BloomPass::Params BloomPass::paramsFor(PostStage step) const {
 }
 
 void BloomPass::recordStage(vk::CommandBuffer cmd, const Stage& stage, const Params& params) const {
+    // The stage's row is its PostStage.
+    if (m_passObserver) m_passObserver(static_cast<PostStage>(&stage - m_stages.data()));
+
     vk::RenderPassBeginInfo begin{};
     begin.renderPass = stage.renderPass;
     begin.framebuffer = stage.framebuffer;
