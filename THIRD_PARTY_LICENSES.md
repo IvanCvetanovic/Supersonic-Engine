@@ -219,6 +219,9 @@ Marked `SUPERSONIC PATCH` in the source, so an upgrade can find and re-apply or 
   pointer: a segmentation fault on a damaged file. The count now says only what is allocated and set to NULL, a count
   over 2^20 and a length that is negative or past 0x7ffffff0 are refused as `VORBIS_invalid_setup`. Nothing on the
   path of a valid file changed. Held by `testADamagedOggCommentHeaderIsRefusedAndNeverCrashes` in `tests/test_audio.cpp`.
+- `third_party/stb/stb_vorbis.c`, `crc32_init`: the CRC table is filled once, behind a function-local static, instead of
+  on every open. An open rewrote it while a streaming voice's thread was reading it: a data race that ThreadSanitizer
+  reported in `test_audio`. The values are the same. Held by `tools/check.sh tsan`.
 
 Dear ImGui embeds the ProggyClean bitmap font by Tristan Grimmer, covered by
 ImGui's own MIT licence.

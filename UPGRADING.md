@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The Ogg decoder fills its CRC table once    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (a data race removed; no output, API or file change)
+Changed:    The vendored Ogg decoder rewrote its shared CRC table on every open. With a streaming voice reading the table on the audio thread (or a level preparing decodes on workers) while another thread opened a file, that was a data race. The table is now filled once. The values written were the same every time, so no audible difference is expected.
+Affects:    A game that opens Ogg files while streaming or preparing Ogg audio: nothing it can notice.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `tools/check.sh tsan` (`test_audio` reported the race before the change and not after), `test_audio`.
+
 ### "Package Standalone Game" names the project's input map    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the one-click package's `game.manifest`, only for a project with `assets/input/default.inputmap`)
 Changed:    The one-click package copied `assets/input/default.inputmap` but did not name it in its manifest, and a packaged game applies only the map its manifest names, so a project that had edited its default map played with the built-in bindings in that package and with its own in the editor. The manifest now names it, as the default export preset does.

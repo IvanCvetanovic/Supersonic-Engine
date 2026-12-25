@@ -989,7 +989,7 @@ static void setup_temp_free(vorb *f, void *p, int sz)
 #define CRC32_POLY    0x04c11db7   // from spec
 
 static uint32 crc_table[256];
-static void crc32_init(void)
+static void crc32_fill(void)
 {
    int i,j;
    uint32 s;
@@ -998,6 +998,15 @@ static void crc32_init(void)
          s = (s << 1) ^ (s >= (1U<<31) ? CRC32_POLY : 0);
       crc_table[i] = s;
    }
+}
+
+// SUPERSONIC PATCH: every open calls this, and it rewrote the shared table while another thread's decoder was reading it (a
+// data race: a streaming voice seeks on its thread while the main thread opens a file). The table is filled once, and a
+// function-local static makes every later caller wait for that once. Compiled as C++ here (StbVorbisImplementation.cpp).
+static void crc32_init(void)
+{
+   static const bool filled = (crc32_fill(), true);
+   (void) filled;
 }
 
 static __forceinline uint32 crc32_update(uint32 crc, uint8 byte)
