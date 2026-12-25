@@ -1,4 +1,5 @@
 #include "core/ColliderGeometry.hpp"
+#include "core/CompoundCollider.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +20,7 @@ Kind KindOf(const entt::registry& registry, entt::entity entity) {
     if (!field && registry.all_of<ConvexHullColliderComponent>(entity)) return Kind::Hull;
     if (field) return Kind::Heightfield;
     if (registry.all_of<MeshColliderComponent>(entity) && !registry.all_of<TilemapColliderComponent>(entity)) return Kind::Mesh;
+    if (CompoundCollider::Active(registry, entity)) return Kind::Compound;
     return Kind::None;
 }
 
@@ -47,6 +49,15 @@ bool IsTrigger(const entt::registry& registry, entt::entity entity, Kind kind) {
     case Kind::Mesh: {
         const auto* component = registry.try_get<MeshColliderComponent>(entity);
         return component != nullptr && component->isTrigger;
+    }
+    case Kind::Compound: {
+        // A trigger only when every part of it is.
+        const auto* component = registry.try_get<CompoundColliderComponent>(entity);
+        if (component == nullptr || CompoundCollider::Count(*component) == 0) return false;
+        for (std::size_t i = 0; i < CompoundCollider::Count(*component); ++i) {
+            if (!component->parts[i].isTrigger) return false;
+        }
+        return true;
     }
     case Kind::None:
         break;
@@ -162,6 +173,7 @@ bool Describe(const entt::registry& registry, entt::entity entity, Kind kind, Wo
     case Kind::Hull:
     case Kind::Heightfield:
     case Kind::Mesh:
+    case Kind::Compound:
         return false;
     }
     out = shape;

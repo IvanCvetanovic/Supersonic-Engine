@@ -539,6 +539,7 @@ const std::vector<StorageRule>& EngineStorages() {
         SS_STORAGE(RootMotionComponent, "RootMotion", Carry::Scene, ""),
         SS_STORAGE(IKComponent, "IK", Carry::Scene, ""),
         SS_STORAGE(FootIKComponent, "FootIK", Carry::Scene, ""),
+        SS_STORAGE(CompoundColliderComponent, "CompoundCollider", Carry::Scene, ""),
     };
     return rules;
 }

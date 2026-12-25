@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Compound colliders: several boxes, spheres and capsules on one body (HP12)    the commit that carries this entry, 25 December 2026
+Level:      Additive (opt-in; nothing changes without the component)
+Changed:    A new component, `CompoundCollider` in a scene file (`core/CompoundCollider.hpp`): a list of parts (`Box`, `Sphere` or `Capsule`, each with a centre, a turn, its own size, trigger flag, layer, mask and surface) on one `RigidBody`. An entity with any other collider (Box, Capsule, Sphere, Hull, Heightfield, Mesh or a tile map) ignores its compound. At most 32 parts are used. A Runtime checkpoint and a scene file carry it.
+Affects:    Nothing without the component: no hash, file, picture or checkpoint moves. `ColliderGeometry::Kind` gains `Compound` after `Mesh`: a game's own `switch` over it that names every value without a `default` now warns.
+To do:      Nothing. To use it, add the component to the entity.
+Fallout:    none.
+Migrator:   none.
+Switch:     do not add the component.
+Verified:   `test_compound` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux); no game suite run.
+
 ### Root motion yields a body to a path follower or a NavAgent (HP6)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only an entity with `RootMotion` whose body has a `PathFollowerComponent` with a path or a `NavAgentComponent`; no scene in the repository has one)
 Changed:    Such a body is now placed by one system: the precedence is `PathFollower`, then `NavAgent`, then root motion. Root motion does not move or turn a body whose follower has a path (a route or a spline, finished or still) or that has a `NavAgentComponent` (with an order or not, whether or not the game calls `NavAgentSystem::Update`), and a character body does not fall by it (`verticalSpeed` is held at 0). The clip is still posed in place, and `motion` and `turned` still answer what the clip did. A velocity root motion had given a kinematic body is taken back when an agent takes it; a follower writes its own. Before, two systems wrote one position: the clip's step was added on every tick on top of the follower's place or the agent's steering.

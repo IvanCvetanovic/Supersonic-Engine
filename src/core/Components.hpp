@@ -1791,6 +1791,31 @@ struct CapsuleColliderComponent {
     uint32_t collidesWith{CollisionLayer::kAll};
 };
 
+// SEVERAL SHAPES ON ONE BODY (HP12, core/CompoundCollider.hpp). A table with a top and four legs, a ship's hull, an L-shaped crate: one RigidBody, one velocity, mass and inertia summed
+// from the parts. Used only when the entity has no other collider (Box, Capsule, Sphere, Hull, Heightfield, Mesh and Tilemap all win), and at most
+// CompoundCollider::kMaxParts parts of it.
+struct ColliderPart {
+    enum class Shape : uint32_t { Box = 0, Sphere = 1, Capsule = 2 };
+    Shape shape{Shape::Box};
+
+    glm::vec3 center{0.0f};   // in the entity's local space
+    glm::vec3 rotation{0.0f}; // Euler radians, the transform's convention; a capsule stands along the part's local Y
+    glm::vec3 size{1.0f};     // Box: full extents
+    float radius{0.5f};       // Sphere and Capsule
+    float height{2.0f};       // Capsule: total, caps included
+
+    bool isTrigger{false};
+    uint32_t layer{CollisionLayer::kDefault};
+    uint32_t collidesWith{CollisionLayer::kAll};
+
+    // What this part is made of (HP14, core/SurfaceId.hpp); 0 is the entity's (PhysicsMaterialComponent).
+    SurfaceId surface{kDefaultSurface};
+};
+
+struct CompoundColliderComponent {
+    std::vector<ColliderPart> parts;
+};
+
 // A constraint holding this body to another, or to a point in the world.
 //
 // The gap this closes was named in the README: nothing held one body to

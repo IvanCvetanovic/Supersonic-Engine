@@ -1,4 +1,5 @@
 #include "core/ComponentCodec.hpp"
+#include "core/CompoundCollider.hpp"
 
 #include "core/AnimationGraphSystem.hpp"
 #include "core/JsonWriter.hpp"
@@ -695,6 +696,26 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << ", \"IsTrigger\": " << (capsule->isTrigger ? "true" : "false")
             << ", \"Layer\": " << capsule->layer
             << ", \"CollidesWith\": " << capsule->collidesWith << " },\n";
+    }
+
+    if (const auto* compound = registry.try_get<CompoundColliderComponent>(entity)) {
+        // HP12. Every part's every field that its shape reads.
+        out << indent << "\"CompoundCollider\": { \"Parts\": [";
+        const std::size_t count = CompoundCollider::Count(*compound);
+        for (std::size_t i = 0; i < count; ++i) {
+            const ColliderPart& part = compound->parts[i];
+            out << (i == 0 ? "\n" : ",\n") << indent << "    { \"Shape\": \""
+                << (part.shape == ColliderPart::Shape::Sphere ? "Sphere" : part.shape == ColliderPart::Shape::Capsule ? "Capsule" : "Box") << "\", \"Center\": ";
+            writeVec3(out, part.center, "CompoundCollider.center");
+            out << ", \"Rotation\": ";
+            writeVec3(out, part.rotation, "CompoundCollider.rotation");
+            out << ", \"Size\": ";
+            writeVec3(out, part.size, "CompoundCollider.size");
+            out << ", \"Radius\": " << jsonSafe(part.radius, "CompoundCollider.radius") << ", \"Height\": " << jsonSafe(part.height, "CompoundCollider.height")
+                << ", \"IsTrigger\": " << (part.isTrigger ? "true" : "false") << ", \"Layer\": " << part.layer << ", \"CollidesWith\": " << part.collidesWith
+                << ", \"Surface\": " << static_cast<uint32_t>(part.surface) << " }";
+        }
+        out << (count == 0 ? "" : "\n" + indent + "  ") << "] },\n";
     }
 
     if (const auto* joint = registry.try_get<JointComponent>(entity)) {
@@ -1924,6 +1945,27 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             node["CapsuleCollider"]["Layer"].AsNumber(CollisionLayer::kDefault));
         capsule.collidesWith = asU32(
             node["CapsuleCollider"]["CollidesWith"].AsNumber(CollisionLayer::kAll));
+    }
+
+    if (node.Has("CompoundCollider")) {
+        auto& compound = registry.emplace_or_replace<CompoundColliderComponent>(entity);
+        compound.parts.clear();
+        for (const Json::Value& p : node["CompoundCollider"]["Parts"].AsArray()) {
+            if (compound.parts.size() >= CompoundCollider::kMaxParts) break;
+            ColliderPart part;
+            const std::string shape = p["Shape"].AsString("Box");
+            part.shape = shape == "Sphere" ? ColliderPart::Shape::Sphere : shape == "Capsule" ? ColliderPart::Shape::Capsule : ColliderPart::Shape::Box;
+            part.center = readVec3(p["Center"], glm::vec3(0.0f));
+            part.rotation = readVec3(p["Rotation"], glm::vec3(0.0f));
+            part.size = readVec3(p["Size"], glm::vec3(1.0f));
+            part.radius = p["Radius"].AsFloat(0.5f);
+            part.height = p["Height"].AsFloat(2.0f);
+            part.isTrigger = p["IsTrigger"].AsBool(false);
+            part.layer = asU32(p["Layer"].AsNumber(CollisionLayer::kDefault));
+            part.collidesWith = asU32(p["CollidesWith"].AsNumber(CollisionLayer::kAll));
+            part.surface = static_cast<SurfaceId>(std::min<uint32_t>(asCount(p["Surface"].AsNumber(0.0)), std::numeric_limits<SurfaceId>::max()));
+            compound.parts.push_back(part);
+        }
     }
 
     if (node.Has("Joint")) {
