@@ -1,0 +1,88 @@
+# HS7: Formations
+
+Part of the [detailed plan](../../2026-11-27-detailed-plan.md); [all cards](../README.md); [tracker](../../2026-11-27-plan-tracker.md).
+The row is `#### HS7:` in [hidden-rows.md](../hidden-rows.md). Costs are guesses. Re-open every file the card cites: line numbers move.
+
+Backlog (unplaced) | lane: cloud | 2-3.5 person-weeks (guess, the row's) | depends on: HS5, HS6, HS10 | UPGRADING entry: additive
+
+## Built today (checked against the code at `b0e02bb`)
+
+- **Agents (HS5).** `core/NavAgentSystem.hpp`: `NavAgentComponent` (radius, maxSpeed, maxAcceleration, arriveRadius, sizeClass, state with
+  velocity, heading, goal, status, target, path, stuck window), `MoveTo`, `FollowPath`, `FlowTo`, `Stop`, `Update`. Every order goes through the
+  private `order()`, which resets the stuck window, so a caller that repeats `MoveTo` every tick to a moving point never has a unit give up.
+  The waypoint and straight-line walk test (`walkable`) is private to the .cpp. A unit with a path follower is left alone.
+- **Crowd (HS6).** `core/CrowdAvoidance.hpp` through `NavAgentWorld::crowd`: nothing for this card to change.
+- **Commands and orders (HS10).** `core/Commands.hpp`, `core/OrderSystem.hpp`: a game's command types (64 and up) go to `OrderHandlers`, one call
+  per unit that is alive, owned and switched on. A queue leaves a unit alone whose agent was given another target. `OrderSystem::Clear` empties a queue.
+- **Flow fields and paths.** `core/FlowFieldCache.hpp` (`Request` shared by goal and size class, `Step` once a tick), `FlowField::FlowDirection`
+  (safe from anywhere in a cell for a step under a cell), `NavSystem::FindRoute`, `NavGrid::LineOfSight`, `NavClearance::Map`, `NavNearestFree`
+  (the fixed spiral of HS4).
+- **State outside components.** `StateHash::RegisterContributor` with a `RuntimeState::RegisterContributor` of the same name, or a Runtime save
+  refuses (`core/RuntimeState.cpp`). Gameplay saves carry neither agents' running state nor anything of the game's.
+- **Tick.** A system a game calls from `OnFixedUpdate` runs in the `layers` step; no tick step is added.
+
+## Design
+
+1. **A value the game owns.** `core/Formations.hpp`: `FormationStore` holds groups by a counter id (1 up, never reused), iterated in id order. The game
+   calls `Update(registry, world, dt)` from `OnFixedUpdate`, BEFORE `NavAgentSystem::Update`, with the same `NavAgentWorld`. No component, no tick step.
+2. **Members** are stable ids (`core/EntityIds.hpp`), kept ascending. A unit is in at most one group (`Form` takes it from its old one). A member
+   whose entity is gone, switched off or without a `NavAgentComponent` is removed at the next `Update`; an empty group is erased. **The formation does
+   not fight the game**: each member remembers what it was handed (goal kind and target); a member whose agent holds something else (another caller
+   ordered or stopped it) leaves the group.
+3. **Templates** (`formationSlots(template, count)`, pure): `Line`, `Column` and `Box` are ranks of files (files: all, one and the smallest F with
+   F*F >= count, or `columns` when set), ranks `spacing` apart behind the front, a short last rank centred; `Wedge` is a filled triangle (rank r holds
+   r + 1); `Circle` puts them evenly on a ring, clockwise from the front, neighbours `spacing` apart; `Custom` takes the game's offsets as written
+   (and refuses fewer offsets than units). The engine's shapes are centred on their mean, so the leader is the middle of the group; Custom is not.
+   Offsets are (right, forward) of the leader's heading; right is what a viewer above sees (from +Y on XZ, from +Z on XY).
+4. **The leader** is a point with a heading. It is placed at the members' centroid facing as the lowest-id member does. With a goal it moves at
+   `speedFraction` (0.85) of the slowest member's top speed (members that cannot move are not counted), braking to the goal at the least positive
+   acceleration: down the flow field of the goal cell (size class the largest member's) when the world has one, straight when nothing stands between,
+   else along a `FindRoute` path computed once, else straight (no grid). A goal in a blocked cell is the nearest open cell (the spiral); one the
+   field or the search cannot reach makes the group `Stuck`. A new `Move` turns the heading to the way at once; after that it turns at `turnRate`.
+5. **Slots** are assigned over the members in stable-id order. Up to `smallGroup` (24) units: each slot in template order takes the nearest unit not
+   yet taken by (squared distance, id). Above: units and slots ordered by projection on the formation axis (front first, then left to right; a circle
+   by angle), cut into the slots' ranks and paired, so no paths cross; ties by id and slot index. They are kept until the heading has turned more
+   than `reassignAngle` (45 degrees) since they were made, or the group or its template changes.
+6. **Following.** A slot in a blocked cell of the member's class map, or off the grid, moves to the middle of the nearest open cell. The member is
+   sent to its slot plus a lead along the leader's way (`v*v/(2a) + v*dt/2`), so that at the slot it goes the leader's speed. When the walk there is
+   clear it goes straight (`NavAgentSystem::Retarget`, new: the goal moves and the stuck window stays); else it follows a `FindRoute` path, searched
+   again only when the slot has gone more than `repathCells` (2) from the path's end or the unit has given up.
+7. **States.** `Holding` (no goal; members take their slots), `Moving`, `Arrived` (leader there and every member arrived or given up), `Stuck`,
+   `Broken`. `Break` (a game's combat, on contact or when an attack-move acquires a target) stops the formation steering its members: their orders are
+   then the game's, and no member leaves. `Reform` (or a new `Move`) takes them back, with the leader at their centroid. `Stop` holds where the leader
+   is. `SetShape` reassigns. `Disband` forgets the group.
+8. **State and saves.** `Encode`/`Decode` are the whole store (settings are not state). `FormationStore::Publish` and `RegisterContributor` register the
+   hash contributor AND the runtime checkpoint partner under one name. Gameplay saves and scenes do not carry formations (as they do not carry agents'
+   running state). A game that replaces a scene calls `Clear()`.
+9. **Commands.** No built-in command type. A game maps its own type (64 and up) through `OrderHandlers`: the handler collects the units, and the game
+   clears their order queues, forms the group and calls `Move` after `OrderSystem::Update` (the suite does exactly this).
+
+## Steps
+
+1. Suite `test_formations` (registered, README, counts) and the templates: pinned slot tables.
+2. The store: groups, membership, assignment (both kinds), placement in the world.
+3. Leader motion, following, walls, `Retarget` and `Walkable`.
+4. Break, reform, release, commands.
+5. `Encode`/`Decode`, hash and checkpoint registration, soak and determinism.
+6. UPGRADING, ARCHITECTURE 12h, README, testing queue rows, tracker, As built.
+
+## Tests and controls
+
+- Slot tables for each shape against numbers worked out by hand; refused spacings and short custom lists. Control: the table comparison fails on a
+  table with one slot moved.
+- Assignment: nearest-first with id ties, large groups with no crossing, kept while straight and on a small turn, remade past the threshold. Controls
+  by editing the code once each (greedy tie by entity handle; no reassign; reassign every tick) and seeing the named check fail.
+- Motion: leader speed, turn limit, arrival at slots, the lag under it, blocked slots on the spiral, a gap in a wall with nobody in a wall.
+- Break, reform, release, pruning; a command through `OrderSystem`.
+- State: round trip, truncations refused, hash moves with the state, a Runtime slot restored bit for bit (control: the Gameplay one is not), two
+  10,000-tick runs the same, and a run whose entities were created in the reverse order the same.
+
+## Owner decisions
+
+See the As built section; each is in the local testing queue, Section 5.
+
+## Not built
+
+A final facing at the goal; a leash that slows the leader for stragglers; hollow boxes and V-shaped wedges as engine shapes (Custom does both); a
+built-in formation command; combat (who breaks, and when, is the game's); per-unit slots by role (ranged behind); formations of formations; scene or
+gameplay-save persistence; a script ABI block.
