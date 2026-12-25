@@ -903,7 +903,9 @@ namespace {
 
 constexpr float kStep = 0.05f;
 // Five hundred units, 600 ticks, two armies and a field between them, read on GCC 13.3. It moves only when the avoidance or the movement moves.
-constexpr uint64_t kCrowdPin = 1037022945795545856ull;
+// Moved once, with the review fix that writes a turning unit's yaw (UPGRADING, HS6): three units that turn on the spot and give up face
+// their heading now.
+constexpr uint64_t kCrowdPin = 541505962062787365ull;
 
 // A square of ground with a grid, an optional wall with a gap, and units on it.
 struct Park {

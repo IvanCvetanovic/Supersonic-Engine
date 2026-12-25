@@ -649,7 +649,9 @@ void moveUnit(const entt::registry& registry, const NavAgentWorld& world, Step& 
             if (groundAt(terrains, step.position.x, step.position.z, height)) step.position.y = height;
         }
     }
-    step.turns = !makingWay && agent.faceHeading && (moving || wanted > 0.0f) && state.heading != glm::vec2(0.0f);
+    // Its yaw is its heading while it steers somewhere, turning on the spot included. A unit that wants nothing, braking or making way, leaves
+    // the rotation alone, so that a game may turn it.
+    step.turns = !makingWay && agent.faceHeading && target != glm::vec2(0.0f) && state.heading != glm::vec2(0.0f);
     if (step.turns) {
         step.yaw = world.bounds.plane == NavBounds::Plane::XY ? DetMath::atan2(state.heading.y, state.heading.x)
                                                               : DetMath::atan2(state.heading.x, state.heading.y);

@@ -475,7 +475,12 @@ static void testAUnitTurnsAtItsRateAndSlowsWhileItDoes() {
         registry.get<TransformComponent>(unit).position = glm::vec3(0.0f);
     }
     CHECK(NavAgentSystem::MoveTo(registry, unit, {-100, 0, 0}));
-    for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    for (int tick = 0; tick < 10; ++tick) {
+        NavAgentSystem::Update(registry, kOpen, kTick);
+        // Its yaw follows its heading while it turns on the spot, not only once it drives off.
+        CHECK_NEAR(registry.get<TransformComponent>(unit).rotation.y,
+                   std::atan2(stateOf(registry, unit).heading.x, stateOf(registry, unit).heading.y));
+    }
     CHECK_VEC(stateOf(registry, unit).heading, glm::vec2(0, 1));
     CHECK_MSG(glm::length(positionOf(registry, unit)) < 1e-5f, "it drove off while facing away");
     for (int tick = 0; tick < 10; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
@@ -500,6 +505,22 @@ static void testAUnitTurnsAtItsRateAndSlowsWhileItDoes() {
     for (int tick = 0; tick < 20; ++tick) NavAgentSystem::Update(turret, kOpen, kTick);
     CHECK(turret.get<TransformComponent>(gun).rotation == glm::vec3(0.25f, 3.0f, 0.5f));
     CHECK(positionOf(turret, gun).x > 1.0f);
+}
+
+// A unit that wants nothing keeps the rotation the game gives it, even while it brakes off the speed it had.
+static void testABrakingUnitKeepsTheRotationItIsGiven() {
+    entt::registry registry;
+    const entt::entity unit = makeUnit(registry, "Unit", {0, 0, 0});
+    registry.get<NavAgentComponent>(unit).maxAcceleration = 2.0f;
+    CHECK(NavAgentSystem::MoveTo(registry, unit, {100, 0, 0}));
+    for (int tick = 0; tick < 40; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(std::abs(registry.get<TransformComponent>(unit).rotation.y - kHalfPi) < 0.01f);
+    CHECK(NavAgentSystem::Stop(registry, unit));
+    registry.get<TransformComponent>(unit).rotation.y = 3.0f;
+    for (int tick = 0; tick < 60; ++tick) NavAgentSystem::Update(registry, kOpen, kTick);
+    CHECK(stateOf(registry, unit).velocity == glm::vec2(0.0f));
+    CHECK(positionOf(registry, unit).x > 6.0f);
+    CHECK_EQ(registry.get<TransformComponent>(unit).rotation.y, 3.0f);
 }
 
 static void testAnIdleUnitIsLeftAlone() {
@@ -1732,6 +1753,7 @@ void runTests() {
     testACheckpointedRunContinuesTheSame();
     testAUnitSpeedsUpAtItsLimit();
     testAUnitTurnsAtItsRateAndSlowsWhileItDoes();
+    testABrakingUnitKeepsTheRotationItIsGiven();
     testAnIdleUnitIsLeftAlone();
     testStopBrakesAUnit();
     testUnitsThatAreNotMoved();
