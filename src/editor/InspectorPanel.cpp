@@ -1,5 +1,6 @@
 #include "editor/InspectorPanel.hpp"
 #include "core/CameraFollow.hpp"
+#include "core/CameraRig3D.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
@@ -33,6 +34,7 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/TransformSystem.hpp"
 #include "editor/PlacementCommands.hpp"
+#include "editor/CameraRig3DInspector.hpp"
 #include "editor/SplineEdit.hpp"
 #include "renderer/VulkanPipeline.hpp"   // LightType
 
@@ -2327,6 +2329,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     if (registry.all_of<ParallaxComponent>(entity)) {
         if (removableHeader<ParallaxComponent>("Parallax", registry, entity)) CameraRigInspector::DrawParallax(registry, entity);
     }
+    // The 3D camera rig (HU18); its body is in editor/CameraRig3DInspector.cpp, which a headless frame can run.
+    if (registry.all_of<CameraRig3DComponent>(entity)) {
+        if (removableHeader<CameraRig3DComponent>("Camera Rig (3D)", registry, entity)) CameraRig3DInspector::Draw(registry, entity);
+    }
 
     ImGui::Spacing();
 
@@ -3606,6 +3612,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (!registry.all_of<CameraFollowComponent>(entity) && ImGui::MenuItem("Camera Follow")) {
             // The 2D camera rig (S16). An entity with no camera is given an orthographic one, which the rig needs to have anything to move.
             CameraRigInspector::AddFollow(registry, entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<CameraRig3DComponent>(entity) && ImGui::MenuItem("Camera Rig (3D)")) {
+            registry.emplace<CameraRig3DComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<ParallaxComponent>(entity) && ImGui::MenuItem("Parallax")) {

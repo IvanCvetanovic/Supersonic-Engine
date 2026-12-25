@@ -92,6 +92,17 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The editor edits 3D camera rigs (HU18)    the commits that carry this entry, 25 December 2026
+
+**Level:** Compile (the editor only, additive): the inspector has a "Camera Rig (3D)" section and an Add Component entry.
+**Changed:** `editor/CameraRig3DInspector` shows the fields the rig's mode uses, with entity ids for the camera, target and rail; add, remove and undo work as for any component.
+**Affects:** nothing that does not use the editor.
+**To do:** nothing.
+**Fallout:** none.
+**Migrator:** none.
+**Switch:** nothing happens until a rig is added.
+**Verified:** `test_camerarig3d` (a headless frame for each mode changes nothing untouched, and undo takes a rig out and brings it back), `test_camerarig`. What the section looks like on a real window is not held: the local testing queue has it.
+
 ### 3D camera rigs shake the picture (HU18)    the commits that carry this entry, 25 December 2026
 
 **Level:** Behaviour, only when `CameraRig3DSystem::AddTrauma` has given a rig trauma.

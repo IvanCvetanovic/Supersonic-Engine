@@ -3,12 +3,12 @@
 
 #include "TestHarness.hpp"
 
-#include "core/CameraRig3D.hpp"
-#include "core/CameraRig3DSystem.hpp"
-#include "core/CameraFollow.hpp"
-#include "core/CameraPresentation.hpp"
 #include "core/Activation.hpp"
 #include "core/Application.hpp"
+#include "core/CameraFollow.hpp"
+#include "core/CameraPresentation.hpp"
+#include "core/CameraRig3D.hpp"
+#include "core/CameraRig3DSystem.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
 #include "core/EngineLayer.hpp"
@@ -18,31 +18,32 @@
 #include "core/LaunchOptions.hpp"
 #include "core/PathFollowerSystem.hpp"
 #include "core/PlayerAim.hpp"
-#include "core/PlayerAim.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SceneSwitch.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SimulationHost.hpp"
 #include "core/SplineComponents.hpp"
-#include "core/SplineComponents.hpp"
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/ViewportInfo.hpp"
+#include "editor/CameraRig3DInspector.hpp"
+#include "editor/EditHistory.hpp"
 
+#include "imgui.h"
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <chrono>
 #include <cstring>
-#include <memory>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <memory>
 #include <random>
 #include <sstream>
-#include <limits>
 #include <string>
 #include <vector>
 
@@ -1303,6 +1304,85 @@ void testShakeIsPresentationOnly() {
     checkSameCamera(CameraPresentation::Make(w.registry, w.camera, w.cam(), 1280, 720), kept);
 }
 
+// ---- the editor ----------------------------------------------------------------------------------------------------------------------
+
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 2000.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+// One frame with the section in a window; `vertices` is how much it drew.
+bool drawInspector(entt::registry& registry, entt::entity entity, int& vertices) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize(ImVec2(500.0f, 1900.0f));
+    ImGui::Begin("Inspector");
+    const bool edited = CameraRig3DInspector::Draw(registry, entity);
+    ImGui::End();
+    ImGui::Render();
+    vertices = ImGui::GetDrawData() != nullptr ? ImGui::GetDrawData()->TotalVtxCount : 0;
+    return edited;
+}
+
+void testTheInspectorChangesNothingUntouched() {
+    HeadlessImGui imgui;
+    int plain = 0;
+    int drawn[kCameraRigModes] = {};
+    for (int mode = 0; mode < kCameraRigModes; ++mode) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity rig = makeEntity(registry, "Rig");
+        const entt::entity hero = makeEntity(registry, "Hero");
+        auto& component = registry.emplace<CameraRig3DComponent>(rig, fullRig());
+        component.mode = static_cast<CameraRigMode>(mode);
+        component.target = ref(registry, hero);
+        const std::string before = SceneSerializer::SerializeSnapshot(registry);
+        CHECK_MSG(!drawInspector(registry, rig, drawn[mode]), "mode " + std::to_string(mode));
+        CHECK_MSG(SceneSerializer::SerializeSnapshot(registry) == before, "mode " + std::to_string(mode) + " wrote something untouched");
+        CHECK(drawn[mode] > 500);
+        // CONTROL: the comparison sees a change.
+        registry.get<CameraRig3DComponent>(rig).priority += 1;
+        CHECK(SceneSerializer::SerializeSnapshot(registry) != before);
+        CHECK_MSG(!drawInspector(registry, hero, plain), "an entity with no rig");
+        CHECK(!registry.all_of<CameraRig3DComponent>(hero));
+    }
+    CHECK_MSG(drawn[static_cast<int>(CameraRigMode::Rts)] > drawn[static_cast<int>(CameraRigMode::FirstPerson)], "a mode shows the fields it uses");
+}
+
+void testUndoTakesARigOutAndBringsItBack() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity rig = makeEntity(registry, "Rig");
+    EditHistory history;
+    history.Reset(registry);
+    registry.emplace<CameraRig3DComponent>(rig);   // what Add Component does
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    CHECK(byTag(registry, "Rig") != entt::null && !registry.all_of<CameraRig3DComponent>(byTag(registry, "Rig")));
+    CHECK(history.Redo(registry));
+    entt::entity back = byTag(registry, "Rig");
+    CHECK(back != entt::null && registry.all_of<CameraRig3DComponent>(back));
+    if (back == entt::null || !registry.all_of<CameraRig3DComponent>(back)) return;
+    registry.get<CameraRig3DComponent>(back).mode = CameraRigMode::Orbit;
+    registry.get<CameraRig3DComponent>(back).distance = 12.5f;
+    CHECK(history.CommitIfChanged(registry));
+    registry.remove<CameraRig3DComponent>(back);   // what Remove Component does
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    back = byTag(registry, "Rig");
+    CHECK(back != entt::null && registry.all_of<CameraRig3DComponent>(back) && registry.get<CameraRig3DComponent>(back).distance == 12.5f &&
+          registry.get<CameraRig3DComponent>(back).mode == CameraRigMode::Orbit);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1334,6 +1414,8 @@ void runTests() {
     testWhatPushesTheCameraAndWhatDoesNot();
     testWhichModesPushIn();
     testShakeIsPresentationOnly();
+    testTheInspectorChangesNothingUntouched();
+    testUndoTakesARigOutAndBringsItBack();
 }
 
 }   // namespace
