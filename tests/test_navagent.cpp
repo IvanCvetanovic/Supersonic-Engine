@@ -675,6 +675,94 @@ static void testAUnitInAWallMayLeaveItAndNoUnitLeavesTheGrid() {
     CHECK_MSG(at.x > 5.9f && at.z < 0.1f, "and pushed into its corner");
 }
 
+// A unit can stand in a blocked cell of its class's map while the grid's own cell is open (spawned beside a wall, or a building stamped next
+// to it). That lets it walk out of the margin, and never through a wall.
+static void testAUnitInItsClassesMarginNeverGoesThroughAWall() {
+    // Beside a full-height wall, sent across it: it walks out of the margin and stays on its side.
+    for (const uint32_t radius : {1u, 2u}) {
+        for (const float from : {4.5f, 2.5f}) {
+            Field field(12, 12);
+            for (uint32_t y = 0; y < 12; ++y) field.wall(5, y);
+            entt::registry registry;
+            const entt::entity unit = makeUnit(registry, "Unit", {from, 0, 5.5f});
+            registry.get<NavAgentComponent>(unit).sizeClass = radius;
+            CHECK(NavAgentSystem::MoveTo(registry, unit, {9.5f, 0, 5.5f}));
+            float furthest = 0.0f;
+            for (int tick = 0; tick < 300; ++tick) {
+                NavAgentSystem::Update(registry, field.world, kTick);
+                furthest = std::max(furthest, positionOf(registry, unit).x);
+            }
+            CHECK_MSG(furthest < 5.0f, "class " + std::to_string(radius) + " from " + std::to_string(from) + " reached " + std::to_string(furthest));
+            CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Stuck);
+        }
+    }
+    // A building stamped beside it, sent past it: round nothing, so it stops, and it never stands inside.
+    {
+        Field field(20, 12);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {8.5f, 0, 5.5f});
+        registry.get<NavAgentComponent>(unit).sizeClass = 1;
+        for (uint32_t y = 2; y < 9; ++y) {
+            for (uint32_t x = 9; x < 12; ++x) field.wall(x, y);
+        }
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {16.5f, 0, 5.5f}));
+        int inside = 0;
+        for (int tick = 0; tick < 200; ++tick) {
+            NavAgentSystem::Update(registry, field.world, kTick);
+            inside += field.blockedAt(positionOf(registry, unit), field.grid.CostMap()) ? 1 : 0;
+        }
+        CHECK_EQ(inside, 0);
+    }
+    // At the edge of the grid (in the margin), sent off it: it stays on the grid.
+    {
+        Field field(10, 10);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {0.5f, 0, 5.5f});
+        registry.get<NavAgentComponent>(unit).sizeClass = 1;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {-20.0f, 0, 5.5f}));
+        for (int tick = 0; tick < 300; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+        CHECK_MSG(positionOf(registry, unit).x >= 0.0f, "off the grid at " + std::to_string(positionOf(registry, unit).x));
+    }
+    // And from the margin it walks out and on: beside the wall, sent away from it, it arrives.
+    {
+        Field field(12, 12);
+        for (uint32_t y = 0; y < 12; ++y) field.wall(5, y);
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {4.5f, 0, 5.5f});
+        registry.get<NavAgentComponent>(unit).sizeClass = 1;
+        CHECK(NavAgentSystem::MoveTo(registry, unit, {1.5f, 0, 5.5f}));
+        for (int tick = 0; tick < 100; ++tick) NavAgentSystem::Update(registry, field.world, kTick);
+        CHECK(stateOf(registry, unit).status == NavAgentComponent::Status::Arrived);
+    }
+}
+
+// A unit inside a wall (a building placed on it) walks out by the nearest side, and not through to the far one.
+static void testAUnitInAThickWallLeavesByTheNearSide() {
+    for (const bool flow : {false, true}) {
+        Field field(20, 12);
+        for (uint32_t y = 0; y < 12; ++y) {
+            for (uint32_t x = 8; x < 11; ++x) field.wall(x, y);
+        }
+        FlowFieldCache cache;
+        field.world.flows = &cache;
+        entt::registry registry;
+        const entt::entity unit = makeUnit(registry, "Unit", {8.5f, 0, 5.5f});
+        if (flow) {
+            CHECK(NavAgentSystem::FlowTo(registry, unit, {16.5f, 0, 5.5f}));
+        } else {
+            CHECK(NavAgentSystem::MoveTo(registry, unit, {16.5f, 0, 5.5f}));
+        }
+        float furthest = 0.0f;
+        for (int tick = 0; tick < 200; ++tick) {
+            NavAgentSystem::Update(registry, field.world, kTick);
+            cache.Step(1000);
+            furthest = std::max(furthest, positionOf(registry, unit).x);
+        }
+        CHECK_MSG(furthest < 9.0f, "went deeper, to " + std::to_string(furthest));
+        CHECK_MSG(positionOf(registry, unit).x < 8.0f, "out by the near side, at " + std::to_string(positionOf(registry, unit).x));
+    }
+}
+
 static void testALargerSizeClassKeepsOffTheWalls() {
     // A wall across the middle with a gap one cell wide: a point goes through, a unit of class 1 does not.
     for (const uint32_t radius : {0u, 1u}) {
@@ -1583,6 +1671,8 @@ void runTests() {
     testAFastUnitDoesNotGoThroughAWall();
     testAUnitInAWallMayLeaveItAndNoUnitLeavesTheGrid();
     testALargerSizeClassKeepsOffTheWalls();
+    testAUnitInItsClassesMarginNeverGoesThroughAWall();
+    testAUnitInAThickWallLeavesByTheNearSide();
     testAUnitStandsOnTheTerrain();
     testTheHighestTerrainUnderAUnitWins();
     testAUnitOnTheXYPlane();

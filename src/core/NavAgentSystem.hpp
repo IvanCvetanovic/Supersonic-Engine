@@ -14,9 +14,12 @@
 // sees it. NavAgentSystem moves it on the fixed tick, when a game calls Update from its layer's OnFixedUpdate (the `layers` step of the tick).
 //
 // A UNIT MOVES IN THE PLANE OF THE GRID it is given (NavBounds::Plane): x and z on an XZ ground, x and y on an XY one, yaw only (rotation.y with
-// +Z forward on XZ, rotation.z with +X forward on XY). Every tick it turns and speeds up within its limits, never takes its middle into a blocked
-// cell of its class's map (nor off the grid), slides along a wall it meets, and on an XZ grid stands on the terrain under it. Units are moved in
-// stable-id order, each reading the start of the tick. A unit that is inactive, has a parent or has a dynamic rigid body is not moved.
+// +Z forward on XZ, rotation.z with +X forward on XY). Every tick it turns and speeds up within its limits, never takes its middle into a wall of
+// the grid or off the grid, slides along a wall it meets, and on an XZ grid stands on the terrain under it. It never takes its middle into a
+// blocked cell of its class's map (the margin that size keeps off walls) either, unless it already stands in one (spawned beside a wall, or a
+// building stamped on or next to it), which it walks out of before going on with its order: by the grid's nearest open cell from inside a
+// wall, by the nearest cell open to its class from the margin (searched 16 cells each way). Units are moved in stable-id order, each reading
+// the start of the tick. A unit that is inactive, has a parent or has a dynamic rigid body is not moved.
 //
 // DETERMINISTIC (+ - * / sqrt and core/DetMath), and every rule is in seconds, so 20 Hz and 60 Hz behave alike.
 //

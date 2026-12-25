@@ -1,6 +1,7 @@
 #include "core/NavAgentSystem.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -35,6 +36,8 @@ constexpr float kGroupSpread = 1.2f;
 constexpr int kMostPassed = 2;
 // How near a waypoint counts as on it, in cells: there the unit goes on whatever it sees.
 constexpr float kOnWaypoint = 0.1f;
+// How far, in cells each way, a unit in its class's margin looks for the way out of it. NavClearance's margin is about the class in cells.
+constexpr int kWayOutReach = 16;
 // Times a stuck path unit asks for another route before it gives up.
 constexpr uint32_t kMostRepaths = 2;
 
@@ -65,26 +68,92 @@ bool cellOf(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& at,
     return bounds.CellAt(inWorld(bounds, at), map.Width(), map.Height(), x, y);
 }
 
-// Whether a unit whose middle is at `from` may go to `to`, a substep under half a cell along each axis: into an open cell, not off the grid,
-// and not diagonally between two walls. A unit that stands in a wall may move anywhere (that is how it gets out); one that is off the grid may
-// move anywhere off it and onto open cells.
-bool mayMove(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to) {
+// Whether a unit whose middle is at `from` may go to `to`, a substep under half a cell along each axis. Never off the grid from on it, nor into
+// a wall of the grid (`ground`), nor diagonally between two. Never into a blocked cell of its class's map (`walls`, which holds the grid's walls)
+// unless it already stands in one, which it is walking out of. A unit inside a wall of the grid (a building placed on it) only comes nearer
+// `out`, so it does not cross to the far side. A unit that is off the grid may move anywhere off it and onto open cells.
+bool mayMove(const NavBounds& bounds, const NavCostMap& ground, const NavCostMap& walls, const glm::vec2* out, const glm::vec2& from,
+             const glm::vec2& to) {
     uint32_t fx = 0, fy = 0, tx = 0, ty = 0;
-    const bool fromIn = cellOf(bounds, map, from, fx, fy);
-    if (fromIn && map.Blocked(fx, fy)) return true;
-    const bool toIn = cellOf(bounds, map, to, tx, ty);
+    const bool fromIn = cellOf(bounds, ground, from, fx, fy);
+    const bool toIn = cellOf(bounds, ground, to, tx, ty);
     if (!toIn) return !fromIn;
-    if (map.Blocked(tx, ty)) return false;
-    return !fromIn || fx == tx || fy == ty || (!map.Blocked(fx, ty) && !map.Blocked(tx, fy));
+    if (!fromIn) return !walls.Blocked(tx, ty);
+    if (ground.Blocked(fx, fy)) {
+        if (out == nullptr) return !ground.Blocked(tx, ty);
+        const glm::vec2 before = from - *out;
+        const glm::vec2 after = to - *out;
+        return after.x * after.x + after.y * after.y < before.x * before.x + before.y * before.y;
+    }
+    const bool diagonal = fx != tx && fy != ty;
+    if (ground.Blocked(tx, ty) || (diagonal && (ground.Blocked(fx, ty) || ground.Blocked(tx, fy)))) return false;
+    if (walls.Blocked(fx, fy)) return true;
+    return !walls.Blocked(tx, ty) && (!diagonal || (!walls.Blocked(fx, ty) && !walls.Blocked(tx, fy)));
+}
+
+// The middle of a cell, in the plane.
+glm::vec2 middle(const NavBounds& bounds, uint32_t x, uint32_t y) { return planar(bounds, bounds.CellCenter(x, y)); }
+
+// Where a unit that stands in a blocked cell of its class's map goes to get out: from inside a wall of the grid, the nearest open cell of the
+// grid; from its class's margin, the nearest cell open to its class that the grid lets it walk to (breadth first, straight before diagonal,
+// within kWayOutReach). False where it stands in no blocked cell, or there is none.
+bool wayOut(const NavBounds& bounds, const NavCostMap& ground, const NavCostMap& walls, const glm::vec2& at, glm::vec2& out) {
+    NavCell here{};
+    if (!cellOf(bounds, walls, at, here.x, here.y) || !walls.Blocked(here.x, here.y)) return false;
+    if (ground.Blocked(here.x, here.y)) {
+        NavCell free{};
+        if (!NavNearestFree(ground, here, free)) return false;
+        out = middle(bounds, free.x, free.y);
+        return true;
+    }
+    const int width = static_cast<int>(ground.Width());
+    const int height = static_cast<int>(ground.Height());
+    const int centreX = static_cast<int>(here.x);
+    const int centreY = static_cast<int>(here.y);
+    const auto open = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < width && y < height && !ground.Blocked(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+    };
+    static constexpr int kNeighbours[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+    constexpr int kSide = 2 * kWayOutReach + 1;
+    std::array<bool, kSide * kSide> seen{};
+    std::array<NavCell, kSide * kSide> queue;
+    seen[kWayOutReach * kSide + kWayOutReach] = true;
+    queue[0] = here;
+    int count = 1;
+    for (int head = 0; head < count; ++head) {
+        const int x = static_cast<int>(queue[head].x);
+        const int y = static_cast<int>(queue[head].y);
+        for (const auto& d : kNeighbours) {
+            const int nx = x + d[0];
+            const int ny = y + d[1];
+            if (std::abs(nx - centreX) > kWayOutReach || std::abs(ny - centreY) > kWayOutReach) continue;
+            if (!open(nx, ny) || (d[0] != 0 && d[1] != 0 && (!open(nx, y) || !open(x, ny)))) continue;
+            bool& was = seen[static_cast<size_t>((ny - centreY + kWayOutReach) * kSide + (nx - centreX + kWayOutReach))];
+            if (was) continue;
+            was = true;
+            const NavCell next{static_cast<uint32_t>(nx), static_cast<uint32_t>(ny)};
+            if (!walls.Blocked(next.x, next.y)) {
+                out = middle(bounds, next.x, next.y);
+                return true;
+            }
+            queue[static_cast<size_t>(count++)] = next;
+        }
+    }
+    return false;
 }
 
 // Moves `position` by `velocity * dt` against the walls, sliding along one that stops it, and takes out of `velocity` the part a wall stopped.
-void moveAgainstWalls(const NavBounds& bounds, const NavCostMap* walls, glm::vec2& position, glm::vec2& velocity, float dt) {
+void moveAgainstWalls(const NavBounds& bounds, const NavCostMap* ground, const NavCostMap* walls, glm::vec2& position, glm::vec2& velocity, float dt) {
     glm::vec2 delta = velocity * dt;
-    if (walls == nullptr || !(bounds.cellSize > 0.0f)) {
+    if (ground == nullptr || walls == nullptr || !(bounds.cellSize > 0.0f)) {
         position += delta;
         return;
     }
+    // Where a unit inside a wall may still go.
+    glm::vec2 way(0.0f);
+    uint32_t x = 0, y = 0;
+    const bool inWall = cellOf(bounds, *ground, position, x, y) && ground->Blocked(x, y) && wayOut(bounds, *ground, *walls, position, way);
+    const glm::vec2* out = inWall ? &way : nullptr;
     const float limit = kSubstepCells * bounds.cellSize;
     const float largest = std::max(std::fabs(delta.x), std::fabs(delta.y));
     int substeps = 1;
@@ -96,7 +165,7 @@ void moveAgainstWalls(const NavBounds& bounds, const NavCostMap* walls, glm::vec
     }
     glm::vec2 step = delta / static_cast<float>(substeps);
     for (int i = 0; i < substeps; ++i) {
-        if (mayMove(bounds, *walls, position, position + step)) {
+        if (mayMove(bounds, *ground, *walls, out, position, position + step)) {
             position += step;
             continue;
         }
@@ -107,8 +176,8 @@ void moveAgainstWalls(const NavBounds& bounds, const NavCostMap* walls, glm::vec
         const glm::vec2 first = xFirst ? alongX : alongY;
         const glm::vec2 second = xFirst ? alongY : alongX;
         glm::vec2 kept(0.0f);
-        if (first != glm::vec2(0.0f) && mayMove(bounds, *walls, position, position + first)) kept = first;
-        else if (second != glm::vec2(0.0f) && mayMove(bounds, *walls, position, position + second)) kept = second;
+        if (first != glm::vec2(0.0f) && mayMove(bounds, *ground, *walls, out, position, position + first)) kept = first;
+        else if (second != glm::vec2(0.0f) && mayMove(bounds, *ground, *walls, out, position, position + second)) kept = second;
         if (kept == glm::vec2(0.0f)) {
             velocity = glm::vec2(0.0f);
             return;
@@ -408,14 +477,8 @@ Want downField(const NavAgentComponent& agent, const NavAgentWorld& world, Share
     // Off the grid, where nothing stands: straight for the goal.
     if (!cellOf(world.bounds, *map, at, here.x, here.y)) return toward(agent, world, shared, at, end, state, dt);
     if (map->Blocked(here.x, here.y)) {
-        NavCell free{};
-        if (!NavNearestFree(*map, here, free)) {
-            state.status = Status::Stuck;
-            return {};
-        }
+        // It walks out first (planUnit): no field is asked for from in here.
         Want out;
-        const glm::vec2 point = planar(world.bounds, world.bounds.CellCenter(free.x, free.y));
-        out.velocity = Steering::Seek(at, point, usable(agent.maxSpeed));
         out.remaining = length(end - at);
         return out;
     }
@@ -513,6 +576,13 @@ Step planUnit(const entt::registry& registry, const NavAgentWorld& world, Shared
     const glm::vec2 start = planar(world.bounds, step.position);
 
     Want want = wantFor(agent, world, shared, start, step.state, dt);
+    // A unit that stands where it may not (a building placed on it, a spawn beside a wall) walks out before it goes on with its order.
+    glm::vec2 out(0.0f);
+    const NavCostMap* walls = wallsFor(world, agent.sizeClass);
+    if (step.state.status == Status::Moving && walls != nullptr && wayOut(world.bounds, world.grid->CostMap(), *walls, start, out)) {
+        want.velocity = Steering::Seek(start, out, usable(agent.maxSpeed));
+        want.waiting = false;
+    }
     watchProgress(agent, world, start, want, step.state, dt);
     step.desired = step.state.status == Status::Moving ? want.velocity : glm::vec2(0.0f);
     return step;
@@ -544,7 +614,8 @@ void moveUnit(const entt::registry& registry, const NavAgentWorld& world, Step& 
     const bool moving = state.velocity != glm::vec2(0.0f);
     if (moving) {
         glm::vec2 at = start;
-        moveAgainstWalls(world.bounds, wallsFor(world, agent.sizeClass), at, state.velocity, dt);
+        const NavCostMap* walls = wallsFor(world, agent.sizeClass);
+        moveAgainstWalls(world.bounds, walls != nullptr ? &world.grid->CostMap() : nullptr, walls, at, state.velocity, dt);
         place(world.bounds, step.position, at);
         if (agent.followGround && world.bounds.plane == NavBounds::Plane::XZ) {
             float height = 0.0f;
@@ -564,9 +635,13 @@ void avoid(const entt::registry& registry, const NavAgentWorld& world, const std
     crowd.Clear();
     for (const Step& step : steps) {
         const NavAgentComponent& agent = registry.get<NavAgentComponent>(step.entity);
-        // The maps of the larger classes are built here, before the parallel part: NavClearance is not thread-safe.
-        crowd.Add(SpatialKey(registry, step.entity), planar(world.bounds, step.position), agent.state.velocity, step.desired, usable(agent.radius),
-                  usable(agent.maxSpeed), wallsFor(world, agent.sizeClass));
+        const glm::vec2 at = planar(world.bounds, step.position);
+        // The maps of the larger classes are built here, before the parallel part: NavClearance is not thread-safe. A unit in its class's margin
+        // is kept out of the grid's walls instead: the crowd gives no wall lines for the cell a unit stands in.
+        const NavCostMap* walls = wallsFor(world, agent.sizeClass);
+        uint32_t x = 0, y = 0;
+        if (walls != nullptr && cellOf(world.bounds, *walls, at, x, y) && walls->Blocked(x, y)) walls = &world.grid->CostMap();
+        crowd.Add(SpatialKey(registry, step.entity), at, agent.state.velocity, step.desired, usable(agent.radius), usable(agent.maxSpeed), walls);
     }
     crowd.Solve(world.bounds, dt);
 }
