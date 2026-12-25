@@ -590,6 +590,7 @@ void testARuntimeSlotCarriesTheTickClockMidFade() {
     };
     TickState original;
     TickState saved;
+    std::uint64_t originalHash = 0;
     for (const sg::SnapshotMode mode : {sg::SnapshotMode::Runtime, sg::SnapshotMode::Gameplay}) {
         restProcess();
         SimulationHost host(headlessOptions(scene));
@@ -602,12 +603,14 @@ void testARuntimeSlotCarriesTheTickClockMidFade() {
         saved = tickState(host.Registry());
         host.RunFrames(4);
         original = tickState(host.Registry());
+        originalHash = host.Hash();
     }
     restProcess();
     CHECK_MSG(saved.remaining > 0.0f && saved.from == "Bend" && saved.active == "Twist", "saved in the middle of a fade: " + described(saved));
 
     for (const sg::SnapshotMode mode : {sg::SnapshotMode::Runtime, sg::SnapshotMode::Gameplay}) {
         TickState restored;
+        std::uint64_t restoredHash = 0;
         {
             SimulationHost host(headlessOptions(scene));
             sg::RestoreOptions options;
@@ -619,13 +622,16 @@ void testARuntimeSlotCarriesTheTickClockMidFade() {
             host.RunFrames(1);
             host.RunFrames(4);
             restored = tickState(host.Registry());
+            restoredHash = host.Hash();
         }
         restProcess();
         if (mode == sg::SnapshotMode::Runtime) {
             CHECK_MSG(sameTickState(restored, original), "restored " + described(restored) + "\n  original " + described(original));
+            CHECK_EQ(restoredHash, originalHash);
         } else {
             // The control: a Gameplay slot holds the scene and not the running state, so the fade is lost.
             CHECK_MSG(!sameTickState(restored, original), "a Gameplay slot resumed the run: " + described(restored));
+            CHECK(restoredHash != originalHash);
         }
     }
 }

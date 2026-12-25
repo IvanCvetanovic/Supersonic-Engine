@@ -1280,6 +1280,12 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HP14: the penetration factor | As built: data only; HP1's mover does not read it. Other way: the mover pierces by it. | HP14 card |
 | HP14: the surface of a contact Exit | As built: 0, like its normal and point. Other way: the last Stay's. | HP14 card |
 | HP14: where the table's path lives | As built: `assets/materials/default.surfaces` or `SurfaceLibrary::SetPath`; in no scene or manifest, and not watched. Other way: a manifest key and a reload on change. | HP14 card |
+| HP5: the opt-in is a flag on `AnimatorComponent`, or a component of its own? | As built: the flag, written to a scene as `"Simulated": true`. Other way: a separate authored component; the tick state is already one. | [HP5](2026-11-27-plan/cards/HP5.md) |
+| HP5: a simulated pose is drawn between the last two ticks, or ahead of the last tick by `alpha`? | As built: between, as interpolated transforms are, so a prop or a body moves in step with its pose. Other way: ahead, which is one tick fresher and runs past a clip that stops. | [HP5](2026-11-27-plan/cards/HP5.md) |
+| HP5: the hash folds it in `StateHash::Compute` behind the flag, or first through `RegisterExtendedCoverage`, as the row says? | As built: `Compute`. No existing content sets the flag, so no pinned value moves. | [HP5](2026-11-27-plan/cards/HP5.md) |
+| HP5: a footstep or a hit window of a simulated clip: on the tick, or only in the frame's list? | As built: crossed on the tick, listed by the next frame, no script sees it. Tick-scope events (damage windows) are not built. | [HP5](2026-11-27-plan/cards/HP5.md) |
+| HP5: are a clip's authored events part of the rig digest in the hash? | As built: no, nothing in the simulation reads them, so editing a sound cue keeps a recording good. It must change if events move onto the tick. | [HP5](2026-11-27-plan/cards/HP5.md) |
+| HP5: a normalised lerp (no `acos`) against the frame path's `slerp` | As built: nlerp on the tick and in a simulated animator's picture; 0.9 degrees apart a quarter of the way through keys 90 degrees apart, more for wider keys. Other way: a `DetMath` slerp. | [HP5](2026-11-27-plan/cards/HP5.md) |
 
 ## 6. What the cloud already ran
 
@@ -3620,3 +3626,14 @@ Card: [HP14.md](2026-11-27-plan/cards/HP14.md). A collider's surface is a number
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HP14.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_surfaces`, `test_checkpoint`, `test_contacts`, `test_physics`, `test_projectiles`, `test_raycast`, `test_shapecast` | No warning, 0 failures; `test_surfaces` 334 checks |
 | [ ] | one laptop | person | BK.HP14.02: the editor: add a Physics Material to a floor and a crate, open "Surface table", Add twice and rename, drag a prefab, a material and a `.cue` from the content browser onto the boxes of one entry, set Penetration, Save; pick a surface in the combo; save the scene, close and reopen the editor; then add a stray comma to the file and press Reload | Each drop fills the box it is let go on; Save writes `assets/materials/default.surfaces`; after reopening the table reads back and the combo shows the names and the chosen one; the scene keeps `"Surface"`; undo takes back the combo choice; with the stray comma the error shows, Add and Save are greyed out and the file is left as it was |
+
+#### HP5, skeletal animation on the tick (branch `cloud/bk-anim`)
+
+Card: [HP5.md](2026-11-27-plan/cards/HP5.md). `tests/smoke/simanimation.scene` has two copies of the bending bar, the left one marked `Simulated`.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP5.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_simanimation`, `test_skeletal`, `test_blending`, `test_checkpoint`, `test_simdriver`, `test_determinism` | No warning, 0 failures; `test_simanimation` 139 checks. A check or a hash that differs from GCC's is a finding about floating point to report, not a value to move |
+| [ ] | PC and a laptop | agent | BK.HP5.02: from the repository root, `SupersonicHeadless --scene tests/smoke/simanimation.scene --frames 600 --record sim.replay` on one, `--replay sim.replay` on the other | `Replay reproduced 600 of 600 recorded tick(s) across 11 checkpoint(s)`. The cloud's result line (GCC 13.3, x64) has `hash=63c6fbd494a7f282` |
+| [ ] | one laptop | person | BK.HP5.03: the editor on `tests/smoke/simanimation.scene`, Play; Pause and Step; during Play change the left bar's Speed, untick and tick its Simulated box | The two bars bend alike (to the eye); both hold when paused; a step moves the left one a tick; nothing snaps when the box is changed |
+| [ ] | the laptop with the fastest screen | person | BK.HP5.04: the same scene in Play at the screen's own refresh rate (above 60 Hz) | The simulated bar moves as smoothly as the other: it is drawn between ticks, so it must not step at 60 Hz |
