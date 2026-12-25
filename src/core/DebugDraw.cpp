@@ -8,6 +8,7 @@
 
 #include "core/ColliderGeometry.hpp"
 #include "core/Components.hpp"
+#include "core/HitboxSystem.hpp"
 #include "core/ConvexDecomposition.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/Heightfield.hpp"
@@ -587,6 +588,34 @@ uint32_t EmitContacts(entt::registry& registry, WorldShapes& shapes, const Debug
     return linesSince(shapes, before);
 }
 
+namespace {
+
+// HP7: the zones as the ray query sees them now.
+uint32_t emitHitboxLines(entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& settings, const DebugDrawPalette& palette) {
+    const size_t before = shapes.LineCount();
+    std::vector<HitShape> zones;
+    HitboxSystem::Gather(registry, zones);
+    const WorldShapePass pass = passOf(settings);
+    for (const HitShape& zone : zones) {
+        switch (zone.shape) {
+        case HitboxShape::Sphere:
+            shapes.AddSphere(zone.centre, zone.radius, palette.hitbox, 24, pass);
+            break;
+        case HitboxShape::Capsule:
+            shapes.AddCapsule(zone.endA, zone.endB, zone.radius, palette.hitbox, 24, pass);
+            break;
+        case HitboxShape::Box:
+            shapes.AddOrientedBox(zone.centre,
+                                  glm::mat3(zone.axes[0] * zone.halfExtent.x, zone.axes[1] * zone.halfExtent.y, zone.axes[2] * zone.halfExtent.z),
+                                  palette.hitbox, pass);
+            break;
+        }
+    }
+    return linesSince(shapes, before);
+}
+
+} // namespace
+
 DebugDrawStats Emit(entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& settings,
                     const std::vector<PhysicsSystem::Contact>* held, const DebugDrawPalette& palette) {
     DebugDrawStats stats;
@@ -595,6 +624,7 @@ DebugDrawStats Emit(entt::registry& registry, WorldShapes& shapes, const DebugDr
     if (settings.colliders) stats.colliderLines = EmitColliders(registry, shapes, settings, palette);
     if (settings.joints) stats.jointLines = EmitJoints(registry, shapes, settings, palette);
     if (settings.contacts && held != nullptr) stats.contactLines = EmitContacts(registry, shapes, settings, *held, palette);
+    if (settings.hitboxes) stats.hitboxLines = emitHitboxLines(registry, shapes, settings, palette);
 
     stats.droppedVertices = static_cast<uint32_t>(shapes.DroppedVertices() - droppedBefore);
     return stats;
@@ -614,6 +644,7 @@ std::string FormatDebugDrawBlock(const std::vector<DebugDrawStats>& frames, cons
     if (settings.colliders) row("Collider lines", &DebugDrawStats::colliderLines);
     if (settings.joints) row("Joint lines", &DebugDrawStats::jointLines);
     if (settings.contacts) row("Contact lines", &DebugDrawStats::contactLines);
+    if (settings.hitboxes) row("Hitbox lines", &DebugDrawStats::hitboxLines);
 
     // Left out when nothing was refused, as every other row that is zero all run is: its presence is the finding.
     if (columnOf(frames, &DebugDrawStats::droppedVertices).worst > 0) row("Dropped vertices", &DebugDrawStats::droppedVertices);

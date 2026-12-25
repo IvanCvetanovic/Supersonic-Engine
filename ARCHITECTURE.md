@@ -3740,7 +3740,7 @@ Nothing showed what the solver was colliding with. A crate that would not fall, 
 never fired were all "the physics is wrong", and the shape, and where it was, had to be inferred from motion. `core/DebugDraw`
 draws it, into the world-space shape buffer (`core/WorldShapes.hpp`) once a frame, just before the renderer consumes it.
 
-**Opt-in, and nowhere the simulation can see.** `--debug-draw colliders,joints,contacts|all`, a `DebugDrawSettings` object in the
+**Opt-in, and nowhere the simulation can see.** `--debug-draw colliders,joints,contacts,hitboxes|all` (the fourth is HP7's hit zones, 8m), a `DebugDrawSettings` object in the
 registry's context (the editor's View > Debug Draw menu is bound to it), and nothing else: it is not a component, not a
 `RenderSettings` field (written into scenes: a scene must not be able to ship with debug lines on) and not a `PhysicsSettings`
 field (read by `StateHash`: the hash must not see a view option). The context survives a scene load. The emitter only READS the

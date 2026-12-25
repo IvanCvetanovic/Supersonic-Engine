@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The debug view draws hit zones: `--debug-draw hitboxes` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (a member at the end of `DebugDrawSettings`, `DebugDrawStats` and `DebugDrawPalette`, a member of `LaunchOptions`); Behaviour only for a run that asks
+Changed:    A fifth switch, `hitboxes` (View > Debug Draw > Hit zones, `--debug-draw hitboxes`), draws every zone as the ray query sees it. `--debug-draw all` now includes it, so a `--frames` run with `all` prints one more `[DebugDraw]` row, "Hitbox lines" (0 for a world without a set).
+Affects:    No game: the flag is a development tool.
+To do:      Nothing.
+Fallout:    none. No picture without the switch moves; with `all`, the `[DebugDraw]` block has one more row.
+Migrator:   none.
+Switch:     name the other words instead of `all`.
+Verified:   `test_hitboxes`, `test_debugdraw`, `test_launchoptions`; the smoke scene rendered on lavapipe with the switch.
+
 ### Capsules generated from a skeleton: `HitboxSystem::GenerateFromSkeleton` (HP7)    the commit that carries this entry, 25 December 2026
 Level:      Compile (a new function)
 Changed:    One capsule per bone of a rig, from parent to child joint in the bind pose, bound to the parent: radius a fifth of the bone's length, group 0, multiplier 1. A leaf joint (a head, usually) gets none.

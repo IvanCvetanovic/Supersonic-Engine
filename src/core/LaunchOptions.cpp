@@ -158,8 +158,8 @@ const char* LaunchOptions::Usage() {
            "                  mix time, underruns) as an [Audio] block at the end of a --frames run\n"
            "  --debug-labels  name every pass for RenderDoc, Nsight and AGI (asks the instance\n"
            "                  for VK_EXT_debug_utils if the loader offers it)\n"
-           "  --debug-draw <list>  draw the physics world: a comma list of colliders, joints and\n"
-           "                  contacts, or all (a --frames run also prints a [DebugDraw] block)\n"
+           "  --debug-draw <list>  draw the physics world: a comma list of colliders, joints,\n"
+           "                  contacts and hitboxes, or all (a --frames run also prints a [DebugDraw] block)\n"
            "  --present <p>[,<q>]  start with a present mode: auto (the default: Mailbox where the\n"
            "                  surface offers it, else FIFO), vsync, adaptive or uncapped; with a\n"
            "                  second word, switch to it once mid-run (needs --frames of 6 or more\n"
@@ -340,9 +340,9 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             options.debugLabels = true;
         } else if (arg == "--debug-draw") {
             std::string raw;
-            if (!value(raw)) return fail("--debug-draw needs a list: colliders, joints and contacts, comma separated, or all");
+            if (!value(raw)) return fail("--debug-draw needs a list: colliders, joints, contacts and hitboxes, comma separated, or all");
 
-            // Each word is one of the four, exactly as the usage spells it. An empty word (a doubled or trailing comma, or no
+            // Each word is one of the five, exactly as the usage spells it. An empty word (a doubled or trailing comma, or no
             // value at all) is a typo, and a view that quietly drew less than was asked is the failure this is here to refuse.
             std::size_t start = 0;
             while (true) {
@@ -354,10 +354,12 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
                     options.debugDrawJoints = true;
                 } else if (word == "contacts") {
                     options.debugDrawContacts = true;
+                } else if (word == "hitboxes") {
+                    options.debugDrawHitboxes = true;
                 } else if (word == "all") {
-                    options.debugDrawColliders = options.debugDrawJoints = options.debugDrawContacts = true;
+                    options.debugDrawColliders = options.debugDrawJoints = options.debugDrawContacts = options.debugDrawHitboxes = true;
                 } else {
-                    return fail("--debug-draw wants colliders, joints and contacts, comma separated, or all; got '" +
+                    return fail("--debug-draw wants colliders, joints, contacts and hitboxes, comma separated, or all; got '" +
                                 (word.empty() ? raw : word) + "'");
                 }
                 if (comma == std::string::npos) break;
@@ -550,7 +552,7 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             {options.gpuTimers, "--gpu-timers", "there is no GPU to time"},
             {options.audioStats, "--audio-stats", "there is no audio to report on"},
             {options.debugLabels, "--debug-labels", "there is no pass to name for a capture tool"},
-            {options.debugDrawColliders || options.debugDrawJoints || options.debugDrawContacts, "--debug-draw", "nothing is drawn"},
+            {options.debugDrawColliders || options.debugDrawJoints || options.debugDrawContacts || options.debugDrawHitboxes, "--debug-draw", "nothing is drawn"},
             {options.presentGiven, "--present", "there is no swapchain to present on"},
             {options.maxFpsGiven, "--max-fps", "there is no frame to pace: a headless run steps in virtual time"},
             {options.cursorModeGiven, "--cursor-mode", "there is no window whose cursor could be asked for"},

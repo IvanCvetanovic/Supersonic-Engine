@@ -9,6 +9,8 @@
 #include "core/AnimationLibrary.hpp"
 #include "core/Application.hpp"
 #include "core/Components.hpp"
+#include "core/DebugDraw.hpp"
+#include "core/WorldShapes.hpp"
 #include "core/EntityIds.hpp"
 #include "core/HeadlessRun.hpp"
 #include "core/HitboxSystem.hpp"
@@ -809,6 +811,51 @@ void testCapsulesGeneratedFromASkeleton() {
     CHECK(HitboxSystem::GenerateFromSkeleton(Skeleton{}).empty());
 }
 
+// ---- the debug view --------------------------------------------------------------------------------------------------------------------
+
+void testTheDebugViewDrawsTheZones() {
+    Rig rig;
+    const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), {sphereOn("j2", glm::vec3(0.0f, 0.5f, 0.0f), 0.2f)});
+    DebugDrawSettings settings;
+    settings.hitboxes = true;
+    const auto draw = [&](const DebugDrawSettings& with, WorldShapes& shapes) { return DebugDraw::Emit(rig.registry, shapes, with, nullptr); };
+
+    WorldShapes shapes;
+    const DebugDrawStats drawn = draw(settings, shapes);
+    CHECK(drawn.hitboxLines > 0 && drawn.colliderLines == 0 && drawn.TotalLines() == drawn.hitboxLines);
+    // Round the zone the query sees: every vertex on the sphere of radius 0.2 at (0, 2.5, 0).
+    std::size_t vertices = 0;
+    bool onIt = true;
+    for (const auto* list : {&shapes.Vertices(), &shapes.OverlayVertices()}) {
+        for (const auto& vertex : *list) {
+            ++vertices;
+            onIt = onIt && std::abs(glm::length(glm::vec3(vertex.position) - glm::vec3(0.0f, 2.5f, 0.0f)) - 0.2f) < 1e-4f;
+        }
+    }
+    CHECK_MSG(vertices == 2u * drawn.hitboxLines && onIt, "drawn where it is: " + std::to_string(vertices));
+
+    // A capsule and a box are drawn too.
+    rig.registry.get<HitboxSetComponent>(hero).hitboxes = chainZones();
+    WorldShapes all;
+    const DebugDrawStats three = draw(settings, all);
+    CHECK(three.hitboxLines > drawn.hitboxLines + 12u);
+
+    // The other switches do not draw them, and nothing draws them for a world without a set or for a frame-clocked animator.
+    DebugDrawSettings colliders;
+    colliders.colliders = true;
+    WorldShapes other;
+    CHECK(draw(colliders, other).hitboxLines == 0 && other.Vertices().empty() && other.OverlayVertices().empty());
+    rig.registry.get<AnimatorComponent>(hero).simulated = false;
+    WorldShapes none;
+    CHECK(draw(settings, none).hitboxLines == 0);
+
+    DebugDrawStats sample;
+    sample.hitboxLines = 36;
+    const std::string block = DebugDraw::FormatDebugDrawBlock({sample}, settings);
+    CHECK_MSG(block.find("\n  Hitbox lines: 36 (worst 36)\n") != std::string::npos, block);
+    CHECK(DebugDraw::FormatDebugDrawBlock({sample}, colliders).find("Hitbox") == std::string::npos);
+}
+
 // ---- the run ----------------------------------------------------------------------------------------------------------------------------
 
 void restProcess() {
@@ -880,6 +927,7 @@ void runTests() {
     testWhoseColliderAZonedCharacterKeeps();
     testTheSwitchIsWrittenOnlyWhenSet();
     testCapsulesGeneratedFromASkeleton();
+    testTheDebugViewDrawsTheZones();
 }
 
 TEST_MAIN("test_hitboxes", 1)

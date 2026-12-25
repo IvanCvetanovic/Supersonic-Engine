@@ -377,7 +377,7 @@ regions nest is counted by `test_gpupass`, not by a validated run. Neither chang
     --debug-draw colliders,joints,contacts --screenshot shot.png
 ```
 
-`--debug-draw <list>` takes `colliders`, `joints` and `contacts` in a comma list, or `all` (repeated, the lists add up; an empty or unknown
+`--debug-draw <list>` takes `colliders`, `joints`, `contacts` and `hitboxes` (HP7: the zones bound to skeletons) in a comma list, or `all` (repeated, the lists add up; an empty or unknown
 word is refused with the flag's name). Each is a switch of `DebugDrawSettings` (`core/DebugDraw.hpp`), which lives in the registry's context
 and is bound to the editor's View > Debug Draw menu: a view option, in no scene and in no hash. Colliders are drawn by what the solver collides
 as (the colour is the class: level geometry, awake, asleep, kinematic, trigger, joint, contact; the owner chooses the palette) and by default

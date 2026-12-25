@@ -750,6 +750,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         debugView.colliders = m_options.debugDrawColliders;
         debugView.joints = m_options.debugDrawJoints;
         debugView.contacts = m_options.debugDrawContacts;
+        debugView.hitboxes = m_options.debugDrawHitboxes;
         m_registry.ctx().insert_or_assign<DebugDrawSettings>(std::move(debugView));
         m_registry.ctx().insert_or_assign<DebugDrawStats>(DebugDrawStats{});
     }
