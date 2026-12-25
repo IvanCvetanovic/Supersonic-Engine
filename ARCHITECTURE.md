@@ -5740,7 +5740,7 @@ An animator plays one clip and cross-fades to the next when its name changes. A 
 
 | | |
 |---|---|
-| Parameters | `Float`, `Int`, `Bool`, `Trigger`. A scene, a script, the Inspector or C++ (`AnimationGraphSystem::SetParameter`) sets them; a trigger stays until a taken transition has read it, and every layer looks before it is cleared |
+| Parameters | `Float`, `Int`, `Bool`, `Trigger`. A scene (a Bool as `true`, `false`, 1 or 0), a script, the Inspector or C++ (`AnimationGraphSystem::SetParameter`) sets them; a trigger stays until a taken transition has read it, and every layer looks before it is cleared |
 | A state | `Clip`, `Blend1D`, `Blend2D` (`X`, `Y`, points `"At": [x, y]`) or nothing; `Speed`, `SpeedParameter`, `Loop` |
 | A transition | `From` a state or `*`, `To`, `When` (all must hold: `>`, `<`, `>=`, `<=`, `==`, `!=`; a trigger or a bool by name), `Duration` of the cross-fade, `ExitTime` (a phase in (0, 1], once a lap for a looping state; one the state went past while it was still fading in is taken when the fade ends), `StartPhase`. The first ready one in the file is taken; a cross-fade is not interrupted |
 | A layer | The first is the whole body. Later ones have a `Mask` of joints (each covers its subtree, with a weight), `Weight`, `WeightParameter` (clamped to 0..1) and `Mode`: `Override`, or `Additive` (the change from the first frame of each clip, added). A joint a layer weighs 0 is not written, so **an unmasked joint is the base layer's bit for bit** |

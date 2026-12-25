@@ -1022,6 +1022,25 @@ void testAGraphIsSavedWithItsSceneAndOnlyWhatWasAuthored() {
     CHECK(SceneSerializer::SerializeToString(registry).find("AnimationGraph") == std::string::npos);
 }
 
+// A Bool written as true or false in a scene is 1 or 0, as a .animgraph writes its defaults; anything else is left to the default.
+void testASceneSaysABoolAsTrueOrFalse() {
+    entt::registry registry;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(registry, R"({ "Entities": [
+        { "Tag": "walker", "AnimationGraph": { "Asset": "graphs/walker.animgraph",
+          "Parameters": { "grounded": true, "flag": false, "speed": 2, "broken": "yes", "list": [1] } } } ] })");
+    CHECK_MSG(result.ok, result.message);
+    const entt::entity found = tagged(registry, "walker");
+    CHECK(found != entt::null && registry.all_of<AnimationGraphComponent>(found));
+    if (found == entt::null || !registry.all_of<AnimationGraphComponent>(found)) return;
+    const auto& driven = registry.get<AnimationGraphComponent>(found);
+    double value = -1.0;
+    CHECK(AnimationGraphSystem::FindParameter(driven, "grounded", value) && value == 1.0);
+    CHECK(AnimationGraphSystem::FindParameter(driven, "flag", value) && value == 0.0);
+    CHECK(AnimationGraphSystem::FindParameter(driven, "speed", value) && value == 2.0);
+    CHECK(!AnimationGraphSystem::FindParameter(driven, "broken", value));
+    CHECK(!AnimationGraphSystem::FindParameter(driven, "list", value));
+}
+
 void testARuntimeSaveHasARuleForTheComponent() {
     // Without one a Runtime checkpoint of a world with a graph is refused.
     bool carried = false;
@@ -1671,6 +1690,7 @@ void runTests() {
     testAStateTheGraphLostIsTheEntryAndBetweenTwoStepsIsTheirMiddle();
     testTwoRunsOfTheSameStepsAreTheSameBits();
     testAGraphIsSavedWithItsSceneAndOnlyWhatWasAuthored();
+    testASceneSaysABoolAsTrueOrFalse();
     testARuntimeSaveHasARuleForTheComponent();
     testTheClipsAGraphNamesThatTheRigLacksAreListed();
     testAnAnimatorWithAGraphIsPosedByItsGraph();

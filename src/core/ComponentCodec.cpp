@@ -2621,7 +2621,13 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         auto& driven = registry.emplace_or_replace<AnimationGraphComponent>(entity);
         driven.graphPath = g["Asset"].AsString("");
         if (g["Parameters"].IsObject()) {
-            for (const auto& [name, value] : g["Parameters"].AsObject()) AnimationGraphSystem::SetParameter(driven, name, value.AsNumber(0.0));
+            for (const auto& [name, value] : g["Parameters"].AsObject()) {
+                // A Bool is written true or false, as a .animgraph writes a Bool's default, or as 1 or 0.
+                if (value.IsBool()) AnimationGraphSystem::SetParameter(driven, name, value.AsBool() ? 1.0 : 0.0);
+                else if (value.IsNumber()) AnimationGraphSystem::SetParameter(driven, name, value.AsNumber(0.0));
+                else SUPERSONIC_LOG_WARN("ComponentCodec") << "The animation graph parameter \"" << name
+                                                           << "\" is neither a number nor true or false; the graph's default holds." << std::endl;
+            }
         }
     }
 
