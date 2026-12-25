@@ -824,3 +824,6 @@ set_tests_properties(test_textshaping PROPERTIES SKIP_RETURN_CODE 77)
 # Commands, order queues and the command log (HS10). WORKING_DIRECTORY: its pinned run reads nothing from disk, but its replay case writes a scene under the temp folder.
 add_engine_test(test_orders)
 set_tests_properties(test_orders PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The lockstep session layer (HS16): turns of commands over S26's exchange and the agreed drop of a player. The match case writes a scene under the temp folder.
+add_engine_test(test_turnsession)
+set_tests_properties(test_turnsession PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")

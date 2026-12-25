@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,8 @@ namespace Supersonic::Net {
 //
 // WHAT IT IS AND WHAT IT IS NOT. It is the model of a lockstep game and nothing about the game: the payload is the game's own bytes (the engine never looks inside), and the one place a game
 // decides what they mean is the compose function. It is not a handshake (the peers' addresses and slots come in the configuration; round 3's reliable channel will fill them), not a
-// lobby, not drop-in, not a desync check, not rollback: a player who goes silent leaves the run stalled, and the session REPORTS that and never invents an input for them.
+// lobby, not drop-in, not a desync check, not rollback: a player who goes silent leaves the run stalled, and the session REPORTS that and never invents an input for them. The one way out is
+// THE AGREED DROP below, which the host (slot 0) starts and every peer ends at the same tick.
 //
 // THE RULE IT EXISTS FOR: the simulation does not advance without every player's input for the tick. A tick is composed and pushed to the QueuedInputProvider only when every slot's payload for it
 // is in the ring, in tick order, never earlier, and never with a placeholder; the provider answers false for a tick that is not there, and the driver's `input-phase` step ends the tick on that.
@@ -72,6 +74,14 @@ namespace Supersonic::Net {
 // THE ECHO of the clock exchange is the newest sync the peer sent, by the peer's own stamp. A stamp that is not a time (past NetClock::kMaxMicros) is never the newest, so one such sync cannot pin the echo;
 // a peer whose clock is set back INSIDE the range is, by that rule, not echoed until it passes the old stamp (held, not repaired: a clock is monotonic and a peer that starts over is a new session).
 
+// THE AGREED DROP (HS16). A player who has stopped can be taken out, and every peer must take it out at the same tick or their worlds part. Only the host (slot 0) starts it, and never for
+// itself (a host that goes silent stalls everyone: there is no host migration). RequestDrop isolates the slot: nothing more is taken from it or sent to it. The host says so in its sync
+// packets with what it holds of that player's stream; every peer that reads it isolates the slot too and says what IT holds. When the host has heard from all of them it chooses THE CUT,
+// the highest of those holdings, and every tick below it is real for everybody (a peer that lacks some is sent them by a peer that has them, as input packets naming the dropped slot, taken
+// only while that slot is being dropped and only from another player's address) and every tick from it on is empty for that player. No peer can have composed a tick at or after the cut with
+// that player's bytes, because it composes a tick only when it holds them and nobody held one there. Holdings differ by no more than the ticks in flight, far inside the ring. A second player
+// may be dropped while the first drop is running; a player being dropped is no longer asked about another. The dropped player, if it is still listening, reads the host's word and Removed()
+// is true from then on. The `policy` byte is the game's own and travels with the cut.
 struct LockstepConfig {
     uint8_t localSlot{0};
     uint8_t playerCount{2};                  // 2 to 16
@@ -123,6 +133,9 @@ struct LockstepCounters {
     uint64_t syncPacketsSent{0};
     uint64_t bytesSent{0};
     uint64_t ackBeyondNewest{0};      // a peer acked a tick that was never scheduled: clamped
+    uint64_t relayPacketsSent{0};     // ticks of a dropped player sent on to a peer that lacked them
+    uint64_t relayedTicks{0};         // ticks of a dropped player stored from another peer
+    uint64_t refusedDropped{0};       // a packet from a player being dropped, or naming one from an address that may not
 };
 
 class LockstepSession {
@@ -157,6 +170,18 @@ public:
     // Send only (what a frame's ticks pushed, and what is due again): no receive, no report, so a frame that pumps at its top and flushes after its ticks counts once.
     void Flush();
 
+    // Starts the agreed drop of `slot` (above). False, and nothing changed, unless this is slot 0 and `slot` is another player that is not already being dropped.
+    bool RequestDrop(uint8_t slot, uint8_t policy);
+    // Whether `slot` is being or has been dropped; the first tick it says nothing for, once the host has chosen it; and the byte the host sent with it.
+    bool Dropping(uint8_t slot) const { return slot < m_drops.size() && m_drops[slot].active; }
+    std::optional<uint64_t> DroppedFrom(uint8_t slot) const {
+        if (!Dropping(slot) || !m_drops[slot].hasCut) return std::nullopt;
+        return m_drops[slot].cut;
+    }
+    uint8_t DroppedPolicy(uint8_t slot) const { return Dropping(slot) ? m_drops[slot].policy : 0; }
+    // The host has dropped this player.
+    bool Removed() const { return m_removed; }
+
     // Whether every player's payload for `tick` is held, or the tick has already been composed.
     bool Complete(uint64_t tick) const;
     // The lowest tick not yet composed; and, per REMOTE slot, the lowest tick of theirs not yet held contiguously (the ack that goes out). The local slot's entry is not kept: it reads startTick.
@@ -176,7 +201,18 @@ private:
         bool present{false};
         std::vector<uint8_t> payload;
     };
+    struct Drop {
+        bool active{false};
+        bool hasCut{false};
+        uint64_t cut{0};
+        uint8_t policy{0};
+        std::vector<uint64_t> have;          // by slot: what that player said it holds of this one ...
+        std::vector<bool> heard;             // ... and whether it has said
+        std::vector<uint64_t> relayedFrom;   // by slot: where the last relay to that player began ...
+        std::vector<uint64_t> relayedAt;     // ... and when
+    };
     struct Peer {
+        bool news{false};           // something of a drop changed: say so soon
         bool inputSent{false};
         bool gapSent{false};
         bool syncSent{false};
@@ -197,6 +233,18 @@ private:
     Cell& cell(uint8_t slot, uint64_t tick) { return m_ring[slot][static_cast<size_t>(tick % kRingTicks)]; }
     const Cell& cell(uint8_t slot, uint64_t tick) const { return m_ring[slot][static_cast<size_t>(tick % kRingTicks)]; }
     bool holds(uint8_t slot, uint64_t tick) const;
+    // The tick is in the ring (not a tick that is empty because its player was dropped).
+    bool stored(uint8_t slot, uint64_t tick) const {
+        const Cell& c = cell(slot, tick);
+        return c.present && c.tick == tick;
+    }
+    // A player another player's drop is counted with: not the local one, not the one being dropped, and not itself being dropped.
+    bool participant(uint8_t slot, uint8_t dropped) const { return slot != m_config.localSlot && slot != dropped && !Dropping(slot); }
+    void startDrop(uint8_t slot, uint8_t policy);
+    void settleDrops();
+    void tellNews();
+    void relay(uint64_t now);
+    void storeTicks(uint8_t slot, const InputPacket& packet, bool relayed);
     bool bindSlot(const Address& from, uint8_t slot, uint64_t now);
     void receiveAll(uint64_t now);
     void handleInput(const Address& from, const InputPacket& packet, uint64_t now);
@@ -223,6 +271,8 @@ private:
     std::vector<uint64_t> m_nextNeeded;         // per slot: the lowest tick not yet held contiguously (the local slot's entry is never updated or read: it stays at startTick, and the local stream is m_localBase to m_localNext)
     std::vector<uint64_t> m_peerAck;            // per slot: what that peer has acked of this player's stream
     std::vector<Peer> m_peers;
+    std::vector<Drop> m_drops;                  // by slot
+    bool m_removed{false};
     std::vector<NetClock> m_clocks;
     uint64_t m_floor{0};                        // the lowest tick not yet composed
     std::deque<std::vector<uint8_t>> m_local;   // this player's payloads from m_localBase (the slowest ack) to m_localNext

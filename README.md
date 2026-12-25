@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-125%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-126%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -666,7 +666,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-125 suites, each a plain executable with no test framework behind it —
+126 suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -858,6 +858,7 @@ verified by a screenshot of geometry it never touched.
 | `test_textlayout` | What the canvas does with a label's characters (HU5): a label that needs no layout (no right-to-left or Arabic letter, no CJK to wrap, no overflow or line limit, start alignment) is drawn by the same ImGui calls as before, vertex for vertex, held against those calls written out in the test (with a control that a one-pixel shift and a changed digit are seen); wrapping with kinsoku, the line limit, ellipsis, shrink, alignment and which labels take the layout; what the canvas draws, measures and saves for Arabic, Japanese and cut text; and the right-to-left settings and the mirrored canvas (drawing, clicks, sliders, navigation, Stop), in a headless ImGui over the two fixture faces |
 | `test_textshaping` | What happens to a label's characters before they are drawn (HU5, `core/TextShaping.hpp`): UTF-8 in and out with every malformed case, the joining types, the Arabic presentation forms and lam-alef (harakat, ZWJ, ZWNJ, a face that lacks a form), the simplified bidirectional order (hand cases, brackets, marks and the hyphen option), and, where `libfribidi.so.0` is installed (loaded at run time, never linked), the character tables compared over every code point and the shaping and the order over seeded random text, with a control each that a difference is seen (without the library those cases are NOT CHECKED and the suite is Skipped) |
 | `test_orders` | Commands and orders for a strategy game (HS10, `core/Commands.hpp`, `core/OrderSystem.hpp`, `core/CommandRecording.hpp`): a point quantised to whole 1/64 units, the order commands run in whatever order they arrive, the one encoding of the bytes for a lockstep payload with every truncation and bit flip, the sender check and the buffer by tick; the owner and order queue components in scenes, checkpoints and the state hash; applying, dropping and counting, move, patrol, stop, hold and resume, game command types; the command log with every malformed line refused and corrupted checkpoints caught at their tick; a match in lockstep over a lossy loopback network, hash for hash equal to a lone host, recorded and replayed through `RunHeadless` with a pinned hash; and the inspector sections |
+| `test_turnsession` | The lockstep session layer (HS16). The agreed drop of a player in `Net::LockstepSession` over a network the test cuts: a silent player taken out for every peer at one tick with the ticks some lacked relayed to them (with the host as the one that lacked them), who may ask, a dropped player told, one that never spoke, two silent at once, and the sync packet's drop section with its one encoding |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

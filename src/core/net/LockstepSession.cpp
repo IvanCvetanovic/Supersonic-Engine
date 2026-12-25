@@ -53,6 +53,7 @@ LockstepSession::LockstepSession(Transport& transport, const NetTimeSource& time
     m_nextNeeded.assign(players, c.startTick);
     m_peerAck.assign(players, c.startTick);
     m_peers.assign(players, Peer{});
+    m_drops.assign(players, Drop{});
     m_clocks.assign(players, NetClock{});
     m_floor = c.startTick;
     m_localBase = c.startTick;
@@ -76,8 +77,8 @@ const NetClock& LockstepSession::Clock(uint8_t slot) const {
 
 bool LockstepSession::holds(uint8_t slot, uint64_t tick) const {
     if (slot == m_config.localSlot) return tick >= m_localBase && tick < m_localNext;
-    const Cell& c = cell(slot, tick);
-    return c.present && c.tick == tick;
+    if (m_drops[slot].active && m_drops[slot].hasCut && tick >= m_drops[slot].cut) return true;   // from the cut on the player says nothing
+    return stored(slot, tick);
 }
 
 const std::vector<uint8_t>& LockstepSession::localPayload(uint64_t tick) const {
@@ -157,9 +158,27 @@ bool LockstepSession::bindSlot(const Address& from, uint8_t slot, uint64_t now) 
 }
 
 void LockstepSession::handleInput(const Address& from, const InputPacket& packet, uint64_t now) {
+    if (Dropping(packet.slot)) {
+        // Only a relay from a player that stays may speak for one that is being dropped, and it speaks of the ticks it holds.
+        for (uint8_t slot = 0; slot < m_config.playerCount; ++slot) {
+            if (participant(slot, packet.slot) && from == m_config.peers[slot]) {
+                m_peers[slot].lastHeard = now;
+                ++m_counters.inputPackets;
+                storeTicks(packet.slot, packet, true);
+                return;
+            }
+        }
+        ++m_counters.refusedDropped;
+        return;
+    }
     if (!bindSlot(from, packet.slot, now)) return;
     ++m_counters.inputPackets;
-    Peer& peer = m_peers[packet.slot];
+    storeTicks(packet.slot, packet, false);
+}
+
+void LockstepSession::storeTicks(uint8_t slot, const InputPacket& packet, bool relayed) {
+    Peer& peer = m_peers[slot];
+    const uint64_t needed = m_nextNeeded[slot];
     for (size_t k = 0; k < packet.payloads.size(); ++k) {
         const uint64_t tick = packet.newestTick - k;
         if (tick < m_config.startTick) {
@@ -176,7 +195,9 @@ void LockstepSession::handleInput(const Address& from, const InputPacket& packet
             ++m_counters.ticksAhead;
             continue;
         }
-        Cell& c = cell(packet.slot, tick);
+        // Nothing past the cut of a dropped player is wanted: from there on it says nothing.
+        if (relayed && m_drops[slot].hasCut && tick >= m_drops[slot].cut) continue;
+        Cell& c = cell(slot, tick);
         if (c.present && c.tick == tick) {
             // FIRST WINS. The same bytes again is what redundancy and a doubling link make; other bytes are counted and never applied.
             if (c.payload == packet.payloads[k]) {
@@ -191,15 +212,43 @@ void LockstepSession::handleInput(const Address& from, const InputPacket& packet
         c.tick = tick;
         c.payload = packet.payloads[k];
         ++m_counters.ticksStored;
+        if (relayed) ++m_counters.relayedTicks;
     }
     // The ack is the first tick of theirs not held, with everything below it held.
-    while (holds(packet.slot, m_nextNeeded[packet.slot])) ++m_nextNeeded[packet.slot];
+    while (stored(slot, m_nextNeeded[slot])) ++m_nextNeeded[slot];
+    if (relayed && m_nextNeeded[slot] != needed) tellNews();
 }
 
 void LockstepSession::handleSync(const Address& from, const SyncPacket& packet, uint64_t now) {
+    if (Dropping(packet.slot)) {
+        ++m_counters.refusedDropped;
+        return;
+    }
     if (!bindSlot(from, packet.slot, now)) return;
     ++m_counters.syncPackets;
     Peer& peer = m_peers[packet.slot];
+
+    // THE DROPS the sender sees. Only the host starts one or chooses its cut; every participant says what it holds.
+    for (const SyncDrop& d : packet.drops) {
+        if (d.slot == m_config.localSlot) {
+            if (packet.slot == 0) m_removed = true;
+            continue;
+        }
+        if (d.slot >= m_config.playerCount || d.slot == 0 || d.slot == packet.slot) continue;
+        Drop& drop = m_drops[d.slot];
+        if (!drop.active) {
+            if (packet.slot != 0) continue;
+            startDrop(d.slot, d.policy);
+        }
+        drop.have[packet.slot] = drop.heard[packet.slot] ? std::max(drop.have[packet.slot], d.have) : d.have;
+        drop.heard[packet.slot] = true;
+        if (packet.slot == 0 && d.hasCut && !drop.hasCut) {
+            drop.hasCut = true;
+            drop.cut = d.cut;
+            drop.policy = d.policy;
+            tellNews();
+        }
+    }
 
     // THE ACK moves forward only (a late datagram carries an old one), and cannot go past what was scheduled.
     uint64_t ack = packet.nextNeeded;
@@ -237,10 +286,90 @@ void LockstepSession::handleSync(const Address& from, const SyncPacket& packet, 
 // Compose
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// The agreed drop
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+bool LockstepSession::RequestDrop(uint8_t slot, uint8_t policy) {
+    if (!Valid() || m_config.localSlot != 0 || slot == 0 || slot >= m_config.playerCount || Dropping(slot)) return false;
+    startDrop(slot, policy);
+    return true;
+}
+
+void LockstepSession::startDrop(uint8_t slot, uint8_t policy) {
+    Drop& drop = m_drops[slot];
+    const size_t players = m_config.playerCount;
+    drop.active = true;
+    drop.policy = policy;
+    drop.have.assign(players, 0);
+    drop.heard.assign(players, false);
+    drop.relayedFrom.assign(players, 0);
+    drop.relayedAt.assign(players, 0);
+    tellNews();
+    trimLocal();
+}
+
+void LockstepSession::tellNews() {
+    for (Peer& peer : m_peers) peer.news = true;
+}
+
+void LockstepSession::settleDrops() {
+    if (m_config.localSlot != 0) return;
+    for (uint8_t slot = 1; slot < m_config.playerCount; ++slot) {
+        Drop& drop = m_drops[slot];
+        if (!drop.active || drop.hasCut) continue;
+        uint64_t highest = m_nextNeeded[slot];
+        bool all = true;
+        for (uint8_t other = 0; other < m_config.playerCount && all; ++other) {
+            if (!participant(other, slot)) continue;
+            if (!drop.heard[other]) all = false;
+            else highest = std::max(highest, drop.have[other]);
+        }
+        if (!all) continue;
+        drop.hasCut = true;
+        drop.cut = highest;
+        tellNews();
+    }
+}
+
+void LockstepSession::relay(uint64_t now) {
+    for (uint8_t dropped = 0; dropped < m_config.playerCount; ++dropped) {
+        Drop& drop = m_drops[dropped];
+        if (!drop.active || !drop.hasCut) continue;
+        const uint64_t limit = std::min(m_nextNeeded[dropped], drop.cut);
+        for (uint8_t slot = 0; slot < m_config.playerCount; ++slot) {
+            if (!participant(slot, dropped) || !drop.heard[slot] || drop.have[slot] >= limit) continue;
+            const uint64_t first = drop.have[slot];
+            if (first == drop.relayedFrom[slot] && drop.relayedAt[slot] != 0 && since(now, drop.relayedAt[slot]) < m_config.resendMicros) continue;
+            uint64_t last = std::min(first + m_config.redundancy, limit) - 1;
+            std::vector<uint8_t> bytes;
+            for (;;) {
+                InputPacket packet;
+                packet.slot = dropped;
+                packet.newestTick = last;
+                bool whole = true;
+                for (uint64_t tick = last + 1; tick > first && whole; --tick) {
+                    if (stored(dropped, tick - 1)) packet.payloads.push_back(cell(dropped, tick - 1).payload);
+                    else whole = false;
+                }
+                if (whole && EncodeInputPacket(packet, m_config.protocolId, bytes)) break;
+                bytes.clear();
+                if (last == first) break;
+                --last;   // too big for a datagram, or older than the ring holds: ask for less
+            }
+            if (bytes.empty()) continue;
+            sendBytes(slot, bytes);
+            ++m_counters.relayPacketsSent;
+            drop.relayedFrom[slot] = first;
+            drop.relayedAt[slot] = now == 0 ? 1 : now;
+        }
+    }
+}
+
 void LockstepSession::trimLocal() {
     uint64_t limit = m_floor;
     for (uint8_t slot = 0; slot < m_config.playerCount; ++slot)
-        if (slot != m_config.localSlot) limit = std::min(limit, m_peerAck[slot]);
+        if (slot != m_config.localSlot && !Dropping(slot)) limit = std::min(limit, m_peerAck[slot]);
     while (m_localBase < limit && !m_local.empty()) {
         m_local.pop_front();
         ++m_localBase;
@@ -249,10 +378,14 @@ void LockstepSession::trimLocal() {
 
 void LockstepSession::compose() {
     const size_t players = m_config.playerCount;
+    settleDrops();
     // THE RULE: a tick is composed only when EVERY player's payload for it is held, in tick order, and never with a payload that is not theirs.
     while (Complete(m_floor)) {
         std::vector<std::vector<uint8_t>> payloads(players);
-        for (uint8_t slot = 0; slot < players; ++slot) payloads[slot] = slot == m_config.localSlot ? localPayload(m_floor) : cell(slot, m_floor).payload;
+        for (uint8_t slot = 0; slot < players; ++slot) {
+            if (slot == m_config.localSlot) payloads[slot] = localPayload(m_floor);
+            else if (const std::optional<uint64_t> cut = DroppedFrom(slot); !cut || m_floor < *cut) payloads[slot] = cell(slot, m_floor).payload;
+        }
         Input::TickInput input = m_compose ? m_compose(m_floor, payloads) : Input::TickInput{};
         if (!m_sink.Push(m_floor, std::move(input))) {
             ++m_counters.composeRefused;
@@ -297,6 +430,10 @@ void LockstepSession::sendSync(uint8_t slot, uint64_t now) {
     packet.slot = m_config.localSlot;
     packet.nextNeeded = m_nextNeeded[slot];
     packet.sentAt = now;
+    for (uint8_t dropped = 0; dropped < m_config.playerCount; ++dropped) {
+        const Drop& drop = m_drops[dropped];
+        if (drop.active) packet.drops.push_back(SyncDrop{dropped, m_nextNeeded[dropped], drop.hasCut, drop.hasCut ? drop.cut : 0, drop.policy});
+    }
     if (peer.hasEcho) {
         packet.hasEcho = true;
         packet.echoSentAt = peer.echoSentAt;
@@ -310,6 +447,7 @@ void LockstepSession::sendSync(uint8_t slot, uint64_t now) {
     peer.lastSync = now;
     peer.lastAckSent = packet.nextNeeded;
     peer.dupSeen = false;
+    peer.news = false;
 }
 
 void LockstepSession::sendAll(uint64_t now) {
@@ -321,7 +459,7 @@ void LockstepSession::sendAll(uint64_t now) {
         // THE INPUT. What the peer has not acked, newest first: the newest window whenever there is a new tick or the resend interval has passed, and, when the peer is more than a window
         // behind, the oldest tick it needs, once an interval, so that a long loss closes.
         const uint64_t needed = m_peerAck[slot];
-        if (needed < m_localNext) {
+        if (!Dropping(slot) && needed < m_localNext) {
             const uint64_t newest = m_localNext - 1;
             uint64_t first = std::max(needed, newest + 1 > redundancy ? newest + 1 - redundancy : uint64_t(0));
             uint64_t last = newest;
@@ -351,10 +489,11 @@ void LockstepSession::sendAll(uint64_t now) {
         }
 
         // THE ACK AND THE CLOCK. When an ack has advanced or the peer repeated what I hold (at most once an ack interval), and at least every sync interval.
-        const bool ackWanted = m_nextNeeded[slot] != peer.lastAckSent || peer.dupSeen;
+        const bool ackWanted = m_nextNeeded[slot] != peer.lastAckSent || peer.dupSeen || peer.news;
         const uint64_t quiet = since(now, peer.lastSync);
         if (!peer.syncSent || quiet >= m_config.syncMicros || (ackWanted && quiet >= m_config.ackMicros)) sendSync(slot, now);
     }
+    relay(now);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -399,7 +538,7 @@ void LockstepSession::updateReport(uint64_t runTick, uint64_t now) {
     r.silentSlots = 0;
     if (m_config.silenceMicros != 0) {
         for (uint8_t slot = 0; slot < m_config.playerCount; ++slot)
-            if (slot != m_config.localSlot && since(now, m_peers[slot].lastHeard) >= m_config.silenceMicros) r.silentSlots |= uint32_t(1) << slot;
+            if (slot != m_config.localSlot && !Dropping(slot) && since(now, m_peers[slot].lastHeard) >= m_config.silenceMicros) r.silentSlots |= uint32_t(1) << slot;
     }
 }
 

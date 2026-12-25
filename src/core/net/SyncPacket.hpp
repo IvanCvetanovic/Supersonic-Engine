@@ -23,6 +23,18 @@ namespace Supersonic::Net {
 
 constexpr unsigned kKindSync = 2;
 
+// ONE PLAYER BEING DROPPED (HS16; core/net/LockstepSession.hpp, "THE AGREED DROP"), as one participant sees it. A packet carries them only while a drop is on (flag bit 2), so a game that
+// never drops anybody sends the bytes it always did.
+struct SyncDrop {
+    uint8_t slot{0};          // the player being dropped
+    uint64_t have{0};         // the sender holds every tick of that player below this one
+    bool hasCut{false};       // the host (slot 0) has chosen where that player's stream ends
+    uint64_t cut{0};          // the first tick it says nothing for; 0 without hasCut
+    uint8_t policy{0};        // the game's own byte: what the drop means
+
+    bool operator==(const SyncDrop&) const = default;
+};
+
 struct SyncPacket {
     uint8_t slot{0};
     uint64_t nextNeeded{0};
@@ -30,13 +42,16 @@ struct SyncPacket {
     bool hasEcho{false};
     uint64_t echoSentAt{0};
     uint64_t echoRecvAt{0};
+    std::vector<SyncDrop> drops;   // slots ascending, each once
 
     bool operator==(const SyncPacket& other) const {
-        return slot == other.slot && nextNeeded == other.nextNeeded && sentAt == other.sentAt && hasEcho == other.hasEcho && echoSentAt == other.echoSentAt && echoRecvAt == other.echoRecvAt;
+        return slot == other.slot && nextNeeded == other.nextNeeded && sentAt == other.sentAt && hasEcho == other.hasEcho && echoSentAt == other.echoSentAt && echoRecvAt == other.echoRecvAt &&
+               drops == other.drops;
     }
 };
 
-// The packet without its seal. False (and `out` empty) for a slot of 16 or more, an echo's numbers set without the flag (they could not be said), or a body that would not leave room for its seal.
+// The packet without its seal. False (and `out` empty) for a slot of 16 or more, an echo's numbers set without the flag (they could not be said), drops that are not slots below 16 in ascending
+// order or a cut without hasCut, or a body that would not leave room for its seal.
 bool EncodeSyncBody(const SyncPacket& packet, std::vector<uint8_t>& out);
 DecodeStatus DecodeSyncBody(const uint8_t* data, size_t size, SyncPacket& out);
 
