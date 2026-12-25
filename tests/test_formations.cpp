@@ -731,6 +731,113 @@ void testAGoalNothingReachesIsStuck() {
     }
 }
 
+// Ticks in which the leader stands in a wall of the grid.
+int leaderInWall(const FormationStore& store, const Ground& ground, uint32_t group) {
+    const glm::vec2 leader = store.Find(group)->leader;
+    return ground.grid.Blocked(static_cast<uint32_t>(std::floor(leader.x)), static_cast<uint32_t>(std::floor(leader.y))) ? 1 : 0;
+}
+
+// A building lands across the path a group without flow fields set off along: the leader finds another way, or says there is none, instead of walking
+// into the wall and out of it again for ever.
+void testAWallBuiltOnTheLeadersPathIsFoundOut() {
+    for (const bool anotherWay : {true, false}) {
+        Ground ground(60, 40, false);
+        for (uint32_t y = 0; y < 40; ++y) {
+            if (y < 4 || y > 6) ground.wall(20, y);
+        }
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 4; ++i) units.push_back(makeUnit(registry, 4.5f + static_cast<float>(i), 20.5f));
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 1.0f));
+        CHECK(store.Move(group, {45.5f, 0.0f, 20.5f}));
+        for (int i = 0; i < 120; ++i) step(registry, store, ground.world);
+        for (uint32_t y = 4; y <= 6; ++y) ground.wall(20, y);
+        if (anotherWay) {
+            for (uint32_t y = 33; y <= 36; ++y) CHECK(ground.grid.SetCost(20, y, NavGrid::kNormal));
+        }
+        const FormationStatus wanted = anotherWay ? FormationStatus::Arrived : FormationStatus::Stuck;
+        int led = 0;
+        for (int i = 0; i < 60 * 60 && store.Find(group)->status != wanted; ++i) {
+            step(registry, store, ground.world);
+            led += leaderInWall(store, ground, group);
+        }
+        const std::string name = anotherWay ? "another way" : "no way";
+        CHECK_MSG(store.Find(group)->status == wanted, name + ": leader at " + text(store.Find(group)->leader));
+        CHECK_MSG(led == 0, name + ": the leader was in a wall for " + std::to_string(led) + " ticks");
+        if (anotherWay) CHECK_MSG(glm::length(store.Find(group)->leader - glm::vec2(45.5f, 20.5f)) < 0.01f, text(store.Find(group)->leader));
+    }
+}
+
+// The path of a group of big units is searched among the cells they fit, so it takes the wide gap further off, not the narrow one near.
+void testABigGroupsPathFitsItsUnits() {
+    for (const bool flows : {true, false}) {
+        Ground ground(40, 30, flows);
+        for (uint32_t y = 0; y < 30; ++y) {
+            if (y != 5 && (y < 20 || y > 24)) ground.wall(20, y);
+        }
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 3; ++i) {
+            units.push_back(makeUnit(registry, 4.5f + static_cast<float>(i), 5.5f));
+            registry.get<NavAgentComponent>(units.back()).sizeClass = 1;
+        }
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(FormationShape::Box, 1.5f));
+        CHECK(store.Move(group, {35.5f, 0.0f, 5.5f}));
+        for (int i = 0; i < 60 * 60 && store.Find(group)->status != FormationStatus::Arrived; ++i) step(registry, store, ground.world);
+        CHECK_MSG(store.Find(group)->status == FormationStatus::Arrived,
+                  std::string(flows ? "flow field" : "path") + ": leader at " + text(store.Find(group)->leader));
+    }
+}
+
+// Walls that land and are lifted at random while groups without flow fields walk: once they stop changing, no group is left Moving.
+void testMovingWallsNeverLeaveAGroupMoving() {
+    for (const uint32_t sizeClass : {0u, 1u}) {
+        int moving = 0;
+        std::string which;
+        for (uint32_t seed = 1; seed <= 40; ++seed) {
+            uint32_t state = seed * 7919u;
+            const auto next = [&state](uint32_t n) {
+                state = state * 1103515245u + 12345u;
+                return (state >> 16) % n;
+            };
+            Ground ground(24, 24, false);
+            for (int i = 0; i < 40; ++i) {
+                const uint32_t x = next(24), y = next(24);
+                if (x > 4 || y > 4) ground.wall(x, y);
+            }
+            entt::registry registry;
+            std::vector<entt::entity> units;
+            for (int i = 0; i < 4; ++i) {
+                units.push_back(makeUnit(registry, 1.5f + static_cast<float>(i % 2), 1.5f + static_cast<float>(i / 2)));
+                registry.get<NavAgentComponent>(units.back()).sizeClass = sizeClass;
+            }
+            FormationStore store;
+            const uint32_t group = store.Form(registry, units, shaped(FormationShape::Box, 1.0f));
+            store.Move(group, {20.5f, 0.0f, 20.5f});
+            for (int i = 0; i < 600; ++i) {
+                if (i % 30 == 0) {
+                    const uint32_t x = 2 + next(20), y = 2 + next(20), length = 2 + next(8);
+                    const bool horizontal = next(2) == 1;
+                    const bool lift = next(4) == 0;
+                    for (uint32_t k = 0; k < length; ++k) {
+                        const uint32_t cx = horizontal ? x + k : x, cy = horizontal ? y : y + k;
+                        if (cx < 22 && cy < 22) ground.grid.SetCost(cx, cy, lift ? NavGrid::kNormal : NavGrid::kBlocked);
+                    }
+                }
+                step(registry, store, ground.world);
+            }
+            for (int i = 0; i < 60 * 30 && store.Find(group)->status == FormationStatus::Moving; ++i) step(registry, store, ground.world);
+            if (store.Find(group)->status == FormationStatus::Moving) {
+                ++moving;
+                which += " " + std::to_string(seed);
+            }
+        }
+        CHECK_MSG(moving == 0, "size " + std::to_string(sizeClass) + ": " + std::to_string(moving) + " of 40 still Moving, seeds" + which);
+    }
+}
+
 // Retargeting a unit that goes straight keeps its stuck window, so a unit pushing on a wall gives up; a new order every tick never does.
 void testRetargetKeepsTheStuckWindow() {
     for (const bool retarget : {true, false}) {
@@ -1439,6 +1546,9 @@ static void runTests() {
     testABlockedSlotMovesToTheNearestOpenCell();
     testMembersSharingAPlaceSettle();
     testAGoalNothingReachesIsStuck();
+    testAWallBuiltOnTheLeadersPathIsFoundOut();
+    testABigGroupsPathFitsItsUnits();
+    testMovingWallsNeverLeaveAGroupMoving();
     testRetargetKeepsTheStuckWindow();
     testWalkableIsTheUnitsWalk();
     testABrokenFormationLeavesItsMembersAlone();

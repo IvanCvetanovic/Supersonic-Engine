@@ -245,20 +245,39 @@ Way straightTo(const glm::vec2& leader, const glm::vec2& end) {
     return way;
 }
 
-// The way along the leader's own path (a world without flow fields): searched once from where it stands, a corner passed when the next one can be
-// walked to.
+// Whether the path the leader set off along still holds: it ends where the leader is sent, and no wall has come to stand on a hop it has yet to
+// walk. Asked each tick, as the path does not know of a building that lands after it was found.
+bool routeHolds(const Formation& formation, const NavBounds& bounds, const NavCostMap& walls, const glm::vec2& end) {
+    if (formation.route.empty() || planar(bounds.plane, formation.route.back()) != end) return false;
+    const size_t cursor = std::min<size_t>(formation.cursor, formation.route.size() - 1u);
+    const size_t first = cursor > 0u ? cursor - 1u : 0u;
+    NavCell from{};
+    if (!cellOf(bounds, walls, planar(bounds.plane, formation.route[first]), from) || walls.Blocked(from.x, from.y)) return false;
+    for (size_t i = first + 1u; i < formation.route.size(); ++i) {
+        NavCell to{};
+        if (!cellOf(bounds, walls, planar(bounds.plane, formation.route[i]), to) || !NavLineOfSight(walls, from, to)) return false;
+        from = to;
+    }
+    return true;
+}
+
+// The way along the leader's own path (a world without flow fields): searched among the cells its units fit, again only when a wall has come onto
+// it, a corner passed when the next one can be walked to.
 Way alongRoute(Formation& formation, const NavAgentWorld& world, const NavCostMap& walls, const glm::vec2& end, float step) {
     Way way;
     way.end = end;
-    if (formation.route.empty()) {
-        NavRoute found = NavSystem::FindRoute(*world.grid, world.bounds, inWorld(world.bounds, formation.leader), inWorld(world.bounds, end));
+    if (!routeHolds(formation, world.bounds, walls, end)) {
+        formation.route.clear();
+        formation.cursor = 0;
+        const glm::vec3 from = inWorld(world.bounds, formation.leader);
+        NavRoute found = &walls == &world.grid->CostMap() ? NavSystem::FindRoute(*world.grid, world.bounds, from, inWorld(world.bounds, end))
+                                                          : NavSystem::FindRoute(NavGrid(walls), world.bounds, from, inWorld(world.bounds, end));
         if (!found.found) {
             way.stuck = true;
             return way;
         }
         found.waypoints.back() = inWorld(world.bounds, end);
         formation.route = std::move(found.waypoints);
-        formation.cursor = 0;
     }
     formation.cursor = std::min<uint32_t>(formation.cursor, static_cast<uint32_t>(formation.route.size() - 1));
     while (formation.cursor + 1u < formation.route.size()) {
@@ -294,7 +313,10 @@ Way wayFor(Formation& formation, const NavAgentWorld& world, const Pace& pace, u
     NavCell here{};
     if (!cellOf(world.bounds, *walls, formation.leader, here)) return straightTo(formation.leader, end);
     if (walls->Blocked(here.x, here.y)) {
-        // It walks out of a wall a building put on it before it goes on.
+        // It walks out of a wall a building put on it before it goes on, and looks for its path again from where it comes out: the wall may stand
+        // between there and the rest of the old one.
+        formation.route.clear();
+        formation.cursor = 0;
         NavCell free{};
         if (!NavNearestFree(*walls, here, free)) {
             way.stuck = true;

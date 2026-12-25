@@ -9,6 +9,10 @@
 
 namespace Supersonic {
 
+// Whether a straight line between the middles of two cells of `map` passes over open ground only, as NavGrid::LineOfSight says below, for a map that is
+// not a grid's (a size class's).
+bool NavLineOfSight(const NavCostMap& map, const NavCell& a, const NavCell& b);
+
 // A grid of integer movement costs, and the flow field that solves it.
 //
 // WHY A FLOW FIELD AND NOT A* PER AGENT. The shape of game this engine has in
@@ -129,6 +133,10 @@ public:
         std::vector<uint32_t> m_parent;
         uint32_t m_search{0};
     };
+
+    NavGrid() = default;
+    // A grid of the costs of `map`, for a search over one that is not a grid's own: a size class's (core/NavClearance.hpp).
+    explicit NavGrid(const NavCostMap& map) : m_map(map) {}
 
     // Sizes the grid and sets every cell to ordinary ground. Refuses a grid
     // past the cap or with a zero side, leaving the grid as it was.

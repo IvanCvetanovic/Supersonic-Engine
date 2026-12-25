@@ -120,8 +120,7 @@ the tests were made to see them.
 **Owner decisions** (the local testing queue, Section 5): which shapes are the engine's; formations in a save; a built-in formation order; break on
 contact per group or per unit; a member ordered elsewhere; stragglers; the facing at the end; the numbers.
 
-**Limits.** A leader without flow fields walks a path over the grid's own map (as the engine's agent paths do), so a large size class may be led
-through a gap it cannot use. Where the leader goes down a flow field, a restored checkpoint resumes bit for bit only when the game rebuilds its fields
+**Limits.** Where the leader goes down a flow field, a restored checkpoint resumes bit for bit only when the game rebuilds its fields
 first (as for `FlowTo`). `FormationSettings` are not state.
 
 **Checks at the tip** (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux): every target builds; `test_formations` 3,972 checks (floor 3,900);
@@ -129,3 +128,13 @@ first (as for `FlowTo`). `FormationSettings` are not state.
 `bash tools/check.sh docs` passes. No pinned value, golden or recording moved; the one new pin is the long run's. The full gate runs at integration.
 
 **Left.** MSVC, Windows, a second machine and a look at it on screen (BK.HS7.01 to BK.HS7.03).
+
+## Review fixes
+
+Found by review after the closing commit, each written as a test first and seen to fail.
+
+- **A wall on the leader's path (no flow fields).** The path was searched once, so a building on it sent the leader into the wall and out of it for
+  ever, `Moving`. It is now checked each tick (the hops still to be walked, on the cells the largest member fits) and searched again when a wall is on
+  one or on the leader; a closed way is `Stuck`. The path is also searched among the cells the largest member fits, not over the grid's own map, which
+  led a group of big units into gaps they do not fit and held it `Moving`.
+
