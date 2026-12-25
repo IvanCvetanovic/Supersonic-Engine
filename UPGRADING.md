@@ -112,6 +112,56 @@ Migrator:   none.
 Switch:     none.
 Verified:   `test_spatialgrid`. Not run against Penumbra or Magic Portals: their repositories are not here.
 
+### The inspector edits a collider's surface and the surface table (HP14)    the commit that carries this entry, 25 December 2026
+Level:      Source (the editor); nothing a running game computes changes
+Changed:    The Physics Material section has a Surface combo, a Surface Id box and a "Surface table" tree (entries, their files, penetration, Add, Remove, Save, Reload; Add and Save are off while the file at the path is not the one the table was read from). The content browser drags `.cue` and `.surfaces` files (payloads `SUPERSONIC_CUE`, `SUPERSONIC_SURFACES`). `DragPayloadFor` (`editor/ContentBrowserPanel.hpp`) and the namespace `SurfaceInspector` (`editor/SurfaceInspector.hpp`) are new.
+Affects:    A game with names of its own called `DragPayloadFor` or `SurfaceInspector` inside `namespace Supersonic`.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_surfaces` (headless ImGui frames; no window or device) on GCC 13.3; no game suite run.
+
+### A surface table and the library that reads it (HP14)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new header); no existing value or file changes
+Changed:    New `core/SurfaceTable.hpp`: `SurfaceEntry`, `SurfaceTable` (parse, write, `Find`, `Get`, `Named`, `Set`, `Add`, `Remove`) and `SurfaceLibrary` in the registry's context, which reads `assets/materials/default.surfaces` (or `SetPath`) on first use and on `Reload`. A missing default file is silent. `Save` writes the table over a file only when the table was read from it (or written to it) or the file is not there (`CanSave`), so a file refused for a typo, or another file named by mistake, is not replaced. The engine plays and spawns nothing from the table.
+Affects:    No game: nothing reads it until a game asks. A game with a type of its own called `SurfaceTable`, `SurfaceEntry` or `SurfaceLibrary` inside `namespace Supersonic` now clashes.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_surfaces` on GCC 13.3; no game suite run.
+
+### A contact, a contact event and a projectile hit say what they touched (HP14)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new struct members); Data (a checkpoint of a world with surfaces is read by this engine only); no existing value changes
+Changed:    `PhysicsSystem::Contact` gains `surfaceA` and `surfaceB` (appended), `ContactTracker::Event` gains `surface` (appended; what `other` is made of, 0 on an Exit) and `ProjectileHit` gains `surface`. A Runtime checkpoint writes an event's surface only when it is not 0, so the checkpoint of a world with no surface is byte for byte what it was; a checkpoint that has one is refused by an older engine.
+Affects:    A game that builds a `Contact`, `ContactTracker::Event` or `ProjectileHit` positionally with ALL of its members (none known).
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_surfaces`, `test_checkpoint`, `test_contacts`, `test_physics`, `test_simdriver` on GCC 13.3; no game suite run.
+
+### A surface id on a collider, and what a query says of it (HP14)    the commit that carries this entry, 25 December 2026
+Level:      Data (a new optional key) and Compile (new header, new struct members); no existing value changes
+Changed:    New `core/SurfaceId.hpp` (`SurfaceId`, a `uint16_t`; `kDefaultSurface` is 0). `PhysicsMaterialComponent` gains `surface` as its LAST member; it is read for any collider, rigid body or not (friction and restitution stay ignored under a rigid body) and is not in the state hash. `RayHit`, `OverlapHit` and `ShapeCastHit` gain `surface` as their last member, `PhysicsSystem::SurfaceOf(registry, entity)` is new, and a scene writes `"Surface": <id>` inside `"PhysicsMaterial"` only when it is not 0. A scene without it is written and read as before, and no simulation value moves.
+Affects:    A game that builds a `PhysicsMaterialComponent`, `RayHit`, `OverlapHit` or `ShapeCastHit` positionally with ALL of its members (none known): `{friction, restitution}` still compiles. A game with a type of its own called `SurfaceId` inside `namespace Supersonic` now clashes.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_surfaces` on GCC 13.3; no game suite run.
+
+### A ProjectileComponent, and what a scene, the hash and a checkpoint say of it (HP1)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new header) and Data (a new optional scene object); no existing value changes
+Changed:    New `core/ProjectileSystem.hpp` with `ProjectileComponent`, `ProjectileHit`, `ProjectileHits` and `ProjectileSystem`, which moves a projectile by a swept sphere (gravity and drag, pierce, ricochet, stop, lifetime, a hit list in stable-id order, pushes on dynamic bodies, queued destroy). The sweep sees the world where the tick's solver left it, so a surface moving toward a shot can stop it (`startsOverlapping`) with ricochets left. It never hits itself, its owner, or anything under either. With `HitTriggers` a trigger stops it or is pierced as a solid is, except that nothing reflects off it and one it started inside is reported (`Pierced`) and gone through with no pierce spent. The tick calls it at the end of its physics step for a registry that has a projectile. A scene or prefab may carry a `"Projectile"` object (authored fields only; a count too large for 32 bits reads as the largest one, a negative one as 0). `StateHash` folds a projectile's velocity and running state for an entity that has the component, and a Runtime checkpoint carries the running state in an optional `Projectiles` list. Its `owner` follows a load that renumbers entities (additive, Switch), as the other references do. A scene without the component is written, hashed and checkpointed byte for byte as before.
+Affects:    No game: nothing has the component, and the tick does nothing for it where no component exists. A game with a type of its own called `ProjectileComponent` or `ProjectileHit` inside `namespace Supersonic` now clashes with the engine's.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_projectiles`, `test_checkpoint`, `test_simdriver`, every suite on GCC 13.3; the replay pins, the corpus and `physics_bench` unchanged; no game suite run.
+
 ### The Ogg decoder fills its CRC table once    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (a data race removed; no output, API or file change)
 Changed:    The vendored Ogg decoder rewrote its shared CRC table on every open. With a streaming voice reading the table on the audio thread (or a level preparing decodes on workers) while another thread opened a file, that was a data race. The table is now filled once. The values written were the same every time, so no audible difference is expected.

@@ -14,6 +14,7 @@
 #include "core/Log.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/Profiler.hpp"
 #include "core/RecordingSession.hpp"
 #include "core/RuntimeState.hpp"
@@ -196,6 +197,10 @@ void SimulationDriver::Simulate(const FrameInput& in) {
                 }
                 m_approaching.insert(m_approaching.end(), m_stepApproaching.begin(), m_stepApproaching.end());
             }
+
+            // THE PROJECTILES' TICK (HP1), once, after the solver's steps and inside this step's own block: each is swept from where it is to where it will be, so it meets the targets where
+            // this tick's solver left them, and the layers and scripts that run next read the hits. It does nothing at all in a registry with no ProjectileComponent.
+            ProjectileSystem::Update(m_p.registry, gameTick);
         } else {
             // HELD: the solver does not run, and it is the solver that clears this list, so the
             // last step's contacts would be appended to this tick's below as if they had just
@@ -203,6 +208,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             m_stepContacts.clear();
             m_stepApproaching.clear();
             m_approaching.clear();
+            ProjectileSystem::ClearHits(m_p.registry);
         }
 
         // The simulation's own clock, advanced once per TICK and never

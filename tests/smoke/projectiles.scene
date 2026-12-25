@@ -1,0 +1,676 @@
+{
+  "Version": 3,
+  "Scene": "projectiles",
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Simulation": {
+    "TickRate": 60
+  },
+  "Environment": {
+    "Hdri": "",
+    "Intensity": 1
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ]
+  },
+  "NextEntityId": 16,
+  "Entities": [
+    {
+      "Id": 1,
+      "Tag": "Floor",
+      "Transform": {
+        "Position": [
+          0,
+          -0.5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          12,
+          1,
+          12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 2,
+      "Tag": "Ceiling",
+      "Transform": {
+        "Position": [
+          0,
+          6.5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          12,
+          1,
+          12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 3,
+      "Tag": "WallEast",
+      "Transform": {
+        "Position": [
+          6.5,
+          3,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          6,
+          12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 4,
+      "Tag": "WallWest",
+      "Transform": {
+        "Position": [
+          -6.5,
+          3,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          6,
+          12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 5,
+      "Tag": "WallNorth",
+      "Transform": {
+        "Position": [
+          0,
+          3,
+          -6.5
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          12,
+          6,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 6,
+      "Tag": "WallSouth",
+      "Transform": {
+        "Position": [
+          0,
+          3,
+          6.5
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          12,
+          6,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 7,
+      "Tag": "PlateNear",
+      "Transform": {
+        "Position": [
+          2,
+          1.5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.05,
+          3,
+          2
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.3,
+          0.5,
+          0.9
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 8,
+      "Tag": "PlateFar",
+      "Transform": {
+        "Position": [
+          3,
+          1.5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.05,
+          3,
+          2
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.3,
+          0.5,
+          0.9
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "Id": 9,
+      "Tag": "Crate",
+      "Transform": {
+        "Position": [
+          -2,
+          0.55,
+          1
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.6,
+          0.4,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.8
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ]
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 3.0,
+        "UseGravity": true,
+        "IsKinematic": false
+      }
+    },
+    {
+      "Id": 10,
+      "Tag": "Ricochet",
+      "Transform": {
+        "Position": [
+          0,
+          3,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.12,
+          0.12,
+          0.12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.8,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.4
+      },
+      "Projectile": {
+        "Velocity": [
+          170.0,
+          35.0,
+          120.0
+        ],
+        "GravityScale": 0.25,
+        "Radius": 0.06,
+        "LifetimeTicks": 0,
+        "BounceCount": 200,
+        "Restitution": 0.98
+      }
+    },
+    {
+      "Id": 11,
+      "Tag": "Lob",
+      "Transform": {
+        "Position": [
+          -4,
+          4,
+          -3
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.12,
+          0.12,
+          0.12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.8,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.4
+      },
+      "Projectile": {
+        "Velocity": [
+          7.0,
+          2.0,
+          3.0
+        ],
+        "GravityScale": 1.0,
+        "Radius": 0.06,
+        "LifetimeTicks": 0,
+        "BounceCount": 20,
+        "Restitution": 0.5
+      }
+    },
+    {
+      "Id": 12,
+      "Tag": "Piercer",
+      "Transform": {
+        "Position": [
+          -1,
+          1.5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.12,
+          0.12,
+          0.12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.8,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.4
+      },
+      "Projectile": {
+        "Velocity": [
+          40.0,
+          0.0,
+          0.0
+        ],
+        "GravityScale": 0.0,
+        "Radius": 0.06,
+        "LifetimeTicks": 0,
+        "PierceCount": 2
+      }
+    },
+    {
+      "Id": 13,
+      "Tag": "Pusher",
+      "Transform": {
+        "Position": [
+          -5,
+          0.6,
+          1
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.12,
+          0.12,
+          0.12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.8,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.4
+      },
+      "Projectile": {
+        "Velocity": [
+          9.0,
+          0.0,
+          0.0
+        ],
+        "GravityScale": 0.0,
+        "Radius": 0.06,
+        "LifetimeTicks": 0,
+        "PushMass": 2.0
+      }
+    },
+    {
+      "Id": 14,
+      "Tag": "Fuse",
+      "Transform": {
+        "Position": [
+          0,
+          5,
+          -5
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.12,
+          0.12,
+          0.12
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          1.0,
+          0.8,
+          0.2
+        ],
+        "Metallic": 0.0,
+        "Roughness": 0.4
+      },
+      "Projectile": {
+        "Velocity": [
+          0.5,
+          0.0,
+          0.0
+        ],
+        "GravityScale": 0.0,
+        "Radius": 0.06,
+        "LifetimeTicks": 100
+      }
+    },
+    {
+      "Id": 15,
+      "Tag": "Sun",
+      "Transform": {
+        "Position": [
+          0,
+          5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [
+          0.5,
+          1.0,
+          0.3
+        ],
+        "Color": [
+          1,
+          1,
+          1
+        ],
+        "Intensity": 2.0,
+        "CastsShadow": false
+      }
+    }
+  ]
+}

@@ -19,6 +19,7 @@
 // different getProjectionMatrix() bodies across translation units.
 #include <glm/glm.hpp>
 
+#include "core/SurfaceId.hpp"
 #include "core/UICanvas.hpp"
 #include "core/DetMath.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -1714,6 +1715,10 @@ struct CharacterControllerComponent {
 struct PhysicsMaterialComponent {
     float friction{0.4f};
     float restitution{0.3f};
+
+    // What the collider is made of (HP14, core/SurfaceId.hpp; 0 is "default"). Read for ANY collider, a rigid body or not, and hashed by nothing: queries, casts, contacts and
+    // projectile hits carry it, and a SurfaceTable says what it means.
+    SurfaceId surface{kDefaultSurface};
 };
 
 // Collision layers.

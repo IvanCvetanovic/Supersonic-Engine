@@ -70,6 +70,8 @@ Section 8 also holds the Wave 5 rows, W5.01 to W5.153: 153 rows in six phases, W
 
 Section 8 also holds the Wave 6 rows, under `### Wave 6` after the round B rows: 80 rows, all to tick, in seven groups (HK5 6, HK13 6, HK8 5, HK7 3, HK6 2; HK1, HK3, HK9 to HK12 and HK14 together 30; HK2, HK15, HK17, HK18 and HK19 together 28), counted apart from the 674 of Section 3, from the Wave 1 to Wave 5 rows and from the round A and round B rows. Their codes are W6.L<nn> and W6.HK<item>.<nn>, or HK<item>.<nn> in the audio, interface and animation group. Wave 6 has no handoff of its own: each group names its cards. The code under test is the branch tip.
 
+Section 8 also holds the backlog rows, under `### Backlog` after the Wave 6 rows, with ids BK.<item>.<nn>, counted apart from all the rows above. The owner decisions they raise are in the second table of Section 5.
+
 ## 2. How to use this
 
 **The three kinds of work.** The Who column says which.
@@ -1243,7 +1245,7 @@ Merged and deduplicated. Every one has a default in force that the code or the p
 
 The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's, the thirty-five before those Wave 4's, the nine before those Wave 3's and the eight before those Wave 2's. Section 8's paragraphs "Owner decisions of Wave 2", "Owner decisions of Wave 3", "Owner decisions of Wave 4" and "Owner decisions of Wave 5" list them with the rows that give each its numbers. Wave 6 has no such paragraph: its rows name their own.
 
-**Backlog (built after Wave 6).** Each raised by its card; the default is in force until the owner says otherwise. The counts above do not include these.
+**Backlog (built after Wave 6).** Rows raised by the backlog lanes, each by its card, apart from the table above so that its counts stay true; the default is in force until the owner says otherwise.
 
 | Decision | Default in use | Source |
 |---|---|---|
@@ -1260,6 +1262,24 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS3: the cache's cap | Soft, 16 goal sets: nothing asked for in the latest tick is dropped, so one tick may hold more | [HS3](2026-11-27-plan/cards/HS3.md) |
 | HS3: a cache across a save or a snapshot | Not carried: `Clear()` and ask again, and the fields arrive over the following ticks, which is not what the saved run saw. Carrying it would mean serialising half-built searches | [HS3](2026-11-27-plan/cards/HS3.md) |
 | HS3: threads | None: fields are independent and could be built on workers later without changing what they are | [HS3](2026-11-27-plan/cards/HS3.md) |
+| HP1: build the continuous-body flag (`RigidBodyComponent::continuous`, a pre-pass that clamps a fast dynamic body against static and kinematic colliders)? | As built: no, only the projectile mover; the backlog row itself recommends the flag only if a game asks. Other way: build it (a branch in the integrate loop, off by default, with `test_mp_routes` unchanged as its check). | HP1 card (Not built) |
+| HP1: with `HitTriggers`, does a trigger volume stop a shot or cost it a pierce? | As built: yes, a trigger is a target (hurtbox volumes work); nothing reflects off one, and one a shot started inside is reported and gone through with no pierce spent. Other way: triggers only ever reported, never stopping or spending. | HP1 card |
+| HP1: substeps per projectile, or one straight sweep a tick? | As built: one sweep a tick, gravity integrated once a tick (an 800 m/s round moves 13 m a tick). Other way: a substep count on the component. | HP1 card |
+| HP1: is the owner ignored by entity or by a layer rule? | As built: by entity, with what hangs under it; team rules through the projectile's `layerMask`. Other way: a rule from the layer matrix, and the `owner` field stays for the hit list. | HP1 card |
+| HP1: what a stopped or expired projectile does | As built: it is always destroyed at the end of the tick. Other way: a flag that leaves it where it stopped (a stuck arrow), which a game can do today by reading the hit and spawning its own. | HP1 card |
+| HP1: pierce and ricochet rules | As built: pierces are spent before ricochets, a pierced target is not hit again for the rest of the flight (ricochets included), a wall further along the same tile map is a new hit (a hit says the surface of what it hit, since HP14). Other way: per-target rules, or a passed list cleared at a ricochet. | HP1 card |
+| HP1: script ABI calls and engine events for hits | As built: neither; a layer or a game reads `ProjectileSystem::Hits`. Other way: add them with the next ABI revision. | HP1 card |
+| HP1: the order projectiles move in | As built: by stable id (`EntityIds::Before`), where the backlog row said ascending entity index, so that a load that renumbers slots cannot change the order. Other way: by slot, which a checkpoint would then have to keep. | HP1 card |
+| HP1: what is not moved, and what can be missed | As built: a projectile with a dynamic rigid body or a parent is left alone (the inspector says so), and a target that moves farther than its size in one tick can be missed, because the sweep sees the world where this tick's solver left it; for the same reason a moving platform or door that advances into a ricochet shot stops it with its bounces unspent. Other way: a relative-motion sweep against moving bodies, which fixes both. | HP1 card |
+| HP1: a save taken with a shot in flight | As built: a Gameplay-mode save keeps the velocity and restarts the counts (age, pierces, bounces, what was passed); a Runtime-mode checkpoint carries all of it. Other way: make the running state scene data. | HP1 card |
+| HP1: the component's defaults | As built: gravity scale 1, drag 0, radius 0.05, lifetime 600 ticks, restitution 1, push mass 0 (no push). Other way: other numbers, before a game saves a scene that leaves them out. | HP1 card |
+| HP14: a surface per collider only, or per triangle, submesh or tile? | As built: per collider; a tile map or a heightfield is one surface, and a hit's `part` says which cell. Other way: a per-cell table for tile maps, and per-triangle ids through HP11's material ranges. | HP14 card |
+| HP14: a script ABI call for the surface | As built: none; a native layer reads it from the hit, or `SurfaceOf`. The backlog row expected an out parameter with the next ABI revision. Other way: add it then. | HP14 card |
+| HP14: does the engine play or spawn anything from the table? | As built: nothing; a game reads `Get(hit.surface)` and calls `Effects::Play` or its cue itself. Other way: a default impact response on projectile hits. | HP14 card |
+| HP14: does the character controller report the floor's surface? | As built: no; a short ray down does. Other way: a field on `CharacterMoveResult`. | HP14 card |
+| HP14: the penetration factor | As built: data only; HP1's mover does not read it. Other way: the mover pierces by it. | HP14 card |
+| HP14: the surface of a contact Exit | As built: 0, like its normal and point. Other way: the last Stay's. | HP14 card |
+| HP14: where the table's path lives | As built: `assets/materials/default.surfaces` or `SurfaceLibrary::SetPath`; in no scene or manifest, and not watched. Other way: a manifest key and a reload on change. | HP14 card |
 
 ## 6. What the cloud already ran
 
@@ -3562,7 +3582,7 @@ Rows of the Wave 6 items of this lane, built in the cloud. They add to the rows 
 
 ### Backlog
 
-Items of the backlog rows ([hidden-rows.md](2026-11-27-plan/hidden-rows.md)), built in the cloud after Wave 6. Nothing here was compiled by MSVC.
+Items of the backlog rows ([hidden-rows.md](2026-11-27-plan/hidden-rows.md)), built in the cloud by the backlog lanes after Wave 6; each lane adds its rows below. Nothing here was compiled by MSVC or run on a real GPU.
 
 #### HS1, the spatial grid (branch `cloud/bk-strategy`)
 
@@ -3581,3 +3601,22 @@ Card: [HS3.md](2026-11-27-plan/cards/HS3.md).
 |---|---|---|---|---|
 | [ ] | PC | agent | BK.HS3.01: build the tip with MSVC and `-DSUPERSONIC_WERROR=ON`; run `test_flowfield`, `test_nav`, `test_determinism`, `test_replay` | No warning; 0 failures in each. `test_flowfield` holds `NavGrid`'s distances, flow steps and hashes to values read under GCC 13.3 before the change: one that differs on MSVC is a finding to report, not a value to move |
 | [ ] | both laptops | agent | BK.HS3.02: a Release tree with `-DSUPERSONIC_BUILD_BENCHMARKS=ON`, then `flowfield_bench --rounds 7` | Record the six rows per machine, never gated. The last line should read `checksum 18d98650b7480247` as under GCC 13.3; another value is a finding to report |
+
+#### HP1, fast projectiles (branch `cloud/bk-shooter`)
+
+Card: [HP1.md](2026-11-27-plan/cards/HP1.md). `tests/smoke/projectiles.scene` is a closed box with ricocheting shots, one through two thin plates, one into a crate and one that runs out of time.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP1.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_projectiles`, `test_checkpoint`, `test_simdriver`, `test_sceneload` | No warning, 0 failures; `test_projectiles` 259 checks. A hit point or a hash that differs from GCC's is a finding about floating point, never a value to adjust |
+| [ ] | PC and a laptop | agent | BK.HP1.02: from the repository root, `SupersonicHeadless --scene tests/smoke/projectiles.scene --frames 600 --record projectiles.replay` on one, `--replay projectiles.replay` on the other | `Replay reproduced 600 of 600`. The cloud's result line (GCC 13.3, x64) ends `hash=b51f6661e8527f35`: record the machines' own and say whether they equal it |
+| [ ] | one laptop | person | BK.HP1.03: the editor on `tests/smoke/projectiles.scene`, Play; then on any entity Add Component > Projectile, give it a velocity, Play | Shots bounce inside the box, the slow ones drop, one goes through both blue plates, the crate is pushed, the small ones disappear when they stop; the section reads well and warns on a dynamic body or a parent; no jitter that looks wrong |
+
+#### HP14, surface types (branch `cloud/bk-shooter`)
+
+Card: [HP14.md](2026-11-27-plan/cards/HP14.md). A collider's surface is a number, carried by every query, contact and projectile hit; a table (`assets/materials/default.surfaces`) says what a number means.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HP14.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_surfaces`, `test_checkpoint`, `test_contacts`, `test_physics`, `test_projectiles`, `test_raycast`, `test_shapecast` | No warning, 0 failures; `test_surfaces` 334 checks |
+| [ ] | one laptop | person | BK.HP14.02: the editor: add a Physics Material to a floor and a crate, open "Surface table", Add twice and rename, drag a prefab, a material and a `.cue` from the content browser onto the boxes of one entry, set Penetration, Save; pick a surface in the combo; save the scene, close and reopen the editor; then add a stray comma to the file and press Reload | Each drop fills the box it is let go on; Save writes `assets/materials/default.surfaces`; after reopening the table reads back and the combo shows the names and the chosen one; the scene keeps `"Surface"`; undo takes back the combo choice; with the stray comma the error shows, Add and Save are greyed out and the file is left as it was |

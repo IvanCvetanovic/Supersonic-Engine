@@ -90,6 +90,7 @@
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/MovingPlatformSystem.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PlayMode.hpp"
@@ -2713,6 +2714,67 @@ void testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick
     // The crate was stepped after the platform moved: it rode along (within the offset a rider settles into) and did not fall off the back.
     const float offset = w.registry.get<TransformComponent>(crate).position.x - platformX[79];
     CHECK_MSG(std::fabs(offset) < 0.5f && w.registry.get<TransformComponent>(crate).position.y > 0.4f, "the crate rides it: offset " + std::to_string(offset));
+}
+
+// HP1: what a layer reads of this tick's projectile hits, each tick it runs in.
+struct HitProbe final : EngineLayer {
+    std::vector<std::pair<uint64_t, size_t>> rows;   // (clock tick, hits)
+    const char* Name() const override { return "HitProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override { rows.emplace_back(clockTick(registry), ProjectileSystem::Hits(registry).size()); }
+};
+
+// HP1: projectiles are moved once a game tick, after the solver's steps and inside the physics step's own block, so a layer of the same tick reads the hits; a held tick (the world hold) moves none and its
+// list is empty; and the tick's twenty step names are unchanged.
+void testProjectilesMoveInThePhysicsStepAndNotInAHeldTick() {
+    restInput();
+    DriverWorld w;
+    const auto wall = [&w](const glm::vec3& centre) {
+        const entt::entity entity = w.registry.create();
+        w.registry.emplace<TransformComponent>(entity).position = centre;
+        w.registry.emplace<BoxColliderComponent>(entity).size = glm::vec3(0.02f, 1.0f, 1.0f);
+    };
+    wall(glm::vec3(0.5f, 0.0f, 0.0f));
+    wall(glm::vec3(1.2f, 5.0f, 0.0f));
+    const auto shoot = [&w](const glm::vec3& from) {
+        const entt::entity entity = w.registry.create();
+        w.registry.emplace<TransformComponent>(entity).position = from;
+        auto& projectile = w.registry.emplace<ProjectileComponent>(entity);
+        projectile.velocity = glm::vec3(6.0f, 0.0f, 0.0f);
+        projectile.gravityScale = 0.0f;
+        projectile.radius = 0.02f;
+        return entity;
+    };
+    // 0.1 m a tick: the near one meets its wall (contact at 0.47) in the fifth tick that moves it, the far one (contact at 1.17) in the twelfth.
+    const entt::entity near = shoot(glm::vec3(0.0f));
+    const entt::entity far = shoot(glm::vec3(0.0f, 5.0f, 0.0f));
+    auto holder = std::make_unique<HoldAsker>();
+    holder->atTick = 5;
+    holder->ticks = 10;
+    auto probe = std::make_unique<HitProbe>();
+    HitProbe* read = probe.get();
+    w.layers.Push(std::move(holder), w.registry);
+    w.layers.Push(std::move(probe), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    std::vector<float> farX;
+    for (int frame = 0; frame < 30; ++frame) {
+        appFrame(w, in);
+        farX.push_back(w.registry.valid(far) ? w.registry.get<TransformComponent>(far).position.x : -1.0f);
+    }
+    restInput();
+    CHECK_MSG(!w.registry.valid(near) && !w.registry.valid(far), "both are destroyed, by the tick's commands step");
+    std::vector<uint64_t> hitTicks;
+    for (const auto& [tick, count] : read->rows) {
+        if (count != 0) hitTicks.push_back(tick);
+        CHECK(count <= 1u);
+    }
+    // Tick 5 moves the near one into its wall (the hold it asks for starts at tick 6, ten ticks); the far one has moved five times by then and needs seven more: ticks 16 to 22.
+    CHECK_MSG(hitTicks == (std::vector<uint64_t>{5u, 22u}), "hits at " + std::to_string(hitTicks.size()) + " ticks, first " + std::to_string(hitTicks.empty() ? 0u : hitTicks.front()) +
+                                                                " last " + std::to_string(hitTicks.empty() ? 0u : hitTicks.back()));
+    bool still = true;
+    for (int i = 5; i < 15; ++i) still = still && farX[static_cast<size_t>(i)] == farX[4];
+    CHECK_MSG(still && std::fabs(farX[4] - 0.5f) < 1.0e-4f, "a held tick moves no projectile: x " + std::to_string(farX[4]));
 }
 
 // What a layer reads of a tween, each tick it runs in.
@@ -9791,6 +9853,7 @@ static void runTests() {
     testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName();
     testATickRunsItsStepsInTheAppsOrder();
     testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick();
+    testProjectilesMoveInThePhysicsStepAndNotInAHeldTick();
     testATweenStepsOnceATickWithTheFlipbooksAndStandsStillInAHeldTick();
     testSpriteEventsAreThisTicksAndAHeldTickHasNone();
     testASpriteEventNamedFxMakesItsEffectInTheTicksCommandsAndAHeldTickMakesNone();
@@ -9941,4 +10004,5 @@ static void runTests() {
 // S29: the case that shows --fail-on-ensure failing a headless run only when asked (5 checks): 4191 with no plugin beside the binary and 4229 where there is one.
 // S30: a game asking for the script plugin (two checks that need no plugin, and one more, a fifth plugin case, where there is one): 4194 with no plugin beside the binary (measured by copying the
 // binary to a folder of its own) and 4232 where there is one, and the floor is the first.
-TEST_MAIN("test_simdriver", 4194)
+// HP1: projectiles move in the physics step and not in a held tick (33 checks, none needing the plugin): 4227 with no plugin beside the binary and 4265 where there is one, and the floor is the first.
+TEST_MAIN("test_simdriver", 4227)

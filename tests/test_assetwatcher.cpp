@@ -1321,6 +1321,7 @@ static void testTheTableAndTheHeadersAgree() {
         "src/core/Components.hpp",    "src/core/EnvironmentSettings.hpp", "src/core/CameraFollow.hpp", "src/core/Light2D.hpp",     "src/core/SpriteEvents.hpp", "src/core/TweenComponent.hpp",
         "src/core/SocketSystem.hpp",  "src/core/NineSliceSystem.hpp",     "src/core/TransformMemo.hpp", "src/core/PhysicsSettings.hpp", "src/core/RenderSettings.hpp",
         "src/core/PersistOnLoad.hpp",  // S19 (merged after this table was written): an empty tag, no path; on the list so that the lint below can say every component header is scanned
+        "src/core/ProjectileSystem.hpp",  // HP1: no path either
     };
     std::vector<AssetRefs::HeaderText> headers;
     for (const char* path : kScanned) headers.push_back({path, readHeader(path)});

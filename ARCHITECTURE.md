@@ -3237,6 +3237,7 @@ solver's own kinematic contacts already ask.
   are merged: the first decides the phase, normal, point and trigger flag, impulses are
   summed, the closing speed is the largest, and events come out in first-seen order;
   the default Exit order is the unordered set's own, the order recordings were made against.
+  Each event also says the SURFACE of the other entity (0 on an Exit): 7u.
 - A layer finds the tracker in `registry.ctx()` as a `ContactTracker*`, which `SimulationDriver::PublishContext`
   inserts; a script reaches it through the ABI's `contactCount`, `contactAt` and
   (14.5) `contactAtEx`. **Since S1 a layer's `FixedUpdate` reads THIS tick's events**: the contact
@@ -3410,7 +3411,7 @@ spheres, hulls, terrain, then tile maps.
 **Tile maps are seen by every query (S35, 7q).** A ray walks the cells it crosses in order and tests each exactly; an overlap collides the probe with the cells under it by the
 solver's own functions; a point is inside a cell's own shape; a shape cast sweeps the shape against each cell under its swept box with the seam rule on the hit and a graze test, so a cast
 along a floor does not stop at the corner of the next cell. A hit and an overlap say WHICH cell: `ShapeCastHit::part` and `OverlapHit::part` are `row * width + column` (`kNoPart`
-for a collider that is one shape), which the character controller reads to tell a `OneWayTop` cell from a solid one.
+for a collider that is one shape), which the character controller reads to tell a `OneWayTop` cell from a solid one. Every hit and overlap also says the surface of what it found (7u).
 
 **Placement is copied, and held by a differential.** Placing a collider (the
 frame from the world matrix's columns, the scaled extents, a capsule's segment, a
@@ -4193,6 +4194,61 @@ Cost, measured on the cloud box by `spatial_bench` (GCC 13.3, Release, a 200 by 
 the number): a rebuild of 5,000 entries takes 0.1 to 0.2 ms and of 20,000 0.3 to 0.6 ms; a 6 metre radius query 1 to 5 µs; nearest-8 asked from a unit's own position 1.5 to
 5.5 µs. A nearest-8 asked from far from every cluster is the dear case, 11 to 36 µs, because the search disc doubles until
 it holds eight and overshoots into a whole cluster; a ring-by-ring search would be the fix if a game asks from empty ground often.
+
+### 7t. Fast projectiles: a swept sphere a tick (HP1)
+
+The solver integrates a body before it looks for contacts, so a body that begins a step within one step's travel of a thin collider is moved through it. At 60 Hz a 400 m/s bullet moves 6.7 m a tick. A projectile is therefore not a rigid body: a `ProjectileComponent` (`core/ProjectileSystem.hpp`) is a velocity, gravity scale, drag, radius, lifetime in ticks, layer mask, owner (`EntityRef`), pierce and bounce counts, restitution, whether triggers are hit and a push mass, and `ProjectileSystem::Update` moves it once a tick by sweeping a sphere from where it is to where it will be (`PhysicsSystem::ShapeCastAll`, so tile maps, hulls and heightmaps behave as for any other cast). It runs inside the tick's `physics` step after the solver's substeps, with the game tick as `dt`, and only for a registry that has the component: without one it creates no context entry and no pool, so nothing in an existing game, hash, replay or checkpoint moves. An entity with a parent or a dynamic rigid body is left where it is (the solver moves the second; the first has a frame the mover does not know).
+
+**A tick of one projectile.** Gravity, then drag (`DetMath::pow`, as the solver's damping), then the sweep. With `hitTriggers` a trigger volume is a target like a solid (it is pierced or it stops the shot), with two differences, because it is no surface: nothing reflects off it, and one the shot started inside (a zone round a muzzle or a target) is reported as `Pierced` and gone through with no pierce spent. At a hit it pierces (while `pierced < pierceCount`), else reflects (while `bounced < bounceCount`, never off something it started inside; at most `kProjectileMaxBouncesPerTick` a tick, so a corner cannot hold the tick), else stops a `kProjectileSkin` short. A target it has pierced is not hit again for the rest of its life, ricochets included; of a tile map only the cell it passed, and any cell it starts inside, are left out, so a wall further along the same map is a new hit (a row of touching cells is one surface by the seam rule, 7q). The projectile, everything under it, the owner and everything under it are never hit. Two hits at the same distance are broken by `EntityIds::Before`, then the lower cell, and projectiles move in that order too, so neither depends on the registry's slots. A stopped or expired projectile is destroyed through `ScriptEngine::PendingCommands`, in the tick's `commands` step, so the layers and scripts of the tick still read it.
+
+**Hits.** `ProjectileSystem::Hits(registry)` is this tick's list, `{projectile, other, point, normal, fraction, approachSpeed, part, isTrigger, startsOverlapping, outcome, surface}`, in the order the projectiles move. A held tick empties it, and a list made before the last scene load reads empty. A hit on a dynamic body with `pushMass > 0` pushes it (`AddImpulseAtPoint`, `pushMass` times the approach speed, along minus the normal); a trigger takes nothing.
+
+**State.** The authored fields are in the scene and prefab (`"Projectile"`, which carries the current velocity); what a flight has made of them (`ticksAlive`, `pierced`, `bounced`, `stopped`, `passed`) is in the state hash and the Runtime checkpoint and not in the scene. A `Gameplay` save of a projectile in flight therefore restarts its counts.
+
+**Not built.** A continuous-collision flag for dynamic bodies (the owner's decision: built if a game asks); a substep count per projectile (the path is one straight sweep a tick, so gravity's drop is integrated once a tick); script ABI calls and events; a sweep against where a moving target was, as against where the solver left it (so a target that moves farther than its own size in a tick can be missed, and a surface moving toward a shot, a platform or a door, can find it already inside and stop it, `startsOverlapping`, with its ricochets unspent); a broad phase for the casts, each of which walks every collider (HS2).
+
+### 7u. Surfaces: what a collider is made of (HP14)
+
+A surface is a number. `SurfaceId` (`core/SurfaceId.hpp`, `uint16_t`, 0 is "default") is a field of
+`PhysicsMaterialComponent`, written to the scene as `"Surface": N` only when it is not 0, so a scene that
+uses none is byte for byte what it was. It is per collider: a tile map, a heightfield or a hull is one
+surface, not one per cell or triangle. It is not physics: the solver never reads it, the state hash does
+not see it, and no query's answer or order moves with it. Restitution and friction of the same component
+do what they always did, and an entity with a `RigidBodyComponent` keeps its own material for those two
+while its surface still applies.
+
+**Where it is carried.** Everything that says what was touched says the surface too: `RayHit`,
+`OverlapHit`, `ShapeCastHit` (so a filtered query reports the surface of what passed the filter), the two
+contact lists (`Contact::surfaceA` and `surfaceB`), a `ContactTracker::Event` (`surface` is the OTHER
+entity's; 0 on an Exit), and a `ProjectileHit`. `PhysicsSystem::SurfaceOf(registry, entity)` answers it for
+an entity a game has in its hand. A pending contact event in a Runtime checkpoint keeps it, as a twelfth
+item of the event written only when it is not 0.
+
+**What a game does with it.** A surface table says what a number means: a JSON file, by default
+`default.surfaces` in `assets/materials` (a folder an export copies; the engine's own project has no such
+file), or the path a game gives `SurfaceLibrary::For(registry).SetPath`. It is read on first use and on `Reload`; a missing default file is
+silent, a missing named one or one that is not usable is said once and leaves an empty table. The whole
+file is refused for a bad entry, so a table is never half read.
+
+```json
+{
+  "Version": 1,
+  "Surfaces": [
+    { "Id": 1, "Name": "metal", "ImpactEffect": "assets/prefabs/sparks.prefab", "Decal": "assets/materials/scratch.material",
+      "FootstepCue": "assets/audio/step_metal.cue", "ImpactCue": "assets/audio/hit_metal.cue", "Penetration": 0.25 }
+  ]
+}
+```
+
+`SurfaceLibrary::Lookup(registry, id)` never fails (the entry, else entry 0, else a built-in "default" that
+names nothing). The engine plays and spawns NOTHING from the table: the entries are paths and a number, and
+a game's script or layer hands them to `Effects::Play`, the decal or the cue library itself, from a hit's
+`surface`. `Penetration` is data only; the projectile mover does not read it. The table is not in the scene,
+the manifest, the state hash or a replay, and is not watched for changes on disk (`Reload`). The inspector
+edits it (the Surface combo of a Physics Material, and its "Surface table" tree) and Save writes it. Save
+never writes over a file the table was not read from (`SurfaceLibrary::CanSave`): a file that was refused
+or could not be read, or one put there after it was found missing, would be replaced by an empty or a
+partial table, so Add and Save are off in the inspector until it is fixed or removed and reloaded.
 
 ### 8. Concurrency
 
@@ -5123,7 +5179,7 @@ with `input-latch` counted as its two statements, and the frame's five around th
 | `input-phase` | `RecordingSession::Step` | Writes this tick's input down, or feeds a recording back and compares its checkpoints. It returns false for a replay that has run out of ticks, and that is the tick's FIRST exit (`break`): after `contacts-clear`, `interp-begin` and `input-latch`, before `plan`, so an abandoned tick is never charged to the pacer. Since S19 it is handed the RUN's tick (`clock.runTick`), which a scene load does not restart, and not the scene's (`clock.tick`): a replay that crossed a load is indexed, checkpointed and ended by the number of ticks it has run (section 8e). | `if (!m_p.recording.Step(m_p.registry, clock.runTick)) break;` |
 | `plan` | `TickPacer::BeginTick` | The dial's tick begins: it marks the tick as running and returns what the tick runs (`TimeControl::TickPlan`: physics, sprites, contacts, scripts, `held`). The plan is the dial as the tick began, so a hold asked for during tick k takes effect on tick k+1. | `m_p.pacer.BeginTick();` |
 | `events-begin` | `EventQueue::BeginTick` | Moves the pending events to the list this tick's layers and scripts read, sorted by a total key, and makes `Emit` legal. After `input-phase` (the checkpoint must see what the last tick left pending); a held tick delivers nothing and keeps what is pending. | `EventQueue::BeginTick(m_p.registry, tickPlan.held);` |
-| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (the tick shared out at the scene's `solver.stepHz`, §7a, READ HERE, every tick, right before the solver and not once a frame: at the default 60 Hz a 20 Hz tick runs three 1/60 substeps and a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts` (the last waits for `contacts-fold`), and EVERY substep appends the pairs the solver saw coming (`outApproaching`, S1) to `m_approaching`, which this step clears (inside its own block, so no statement of the tick's loop is a step of its own for it). Not run when the plan holds the world, and the step's contact lists are then cleared. **S35's `MovingPlatformSystem::Update(registry, gameTick)` is the first statement of this step's block** (once per tick, before the substeps, `MoveKinematic`'s `dt` the game tick: 7m, 7q), so a held tick moves no platform and the step list stays twenty; it is not a step of its own and the check reads no row for it. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);` |
+| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (the tick shared out at the scene's `solver.stepHz`, §7a, READ HERE, every tick, right before the solver and not once a frame: at the default 60 Hz a 20 Hz tick runs three 1/60 substeps and a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts` (the last waits for `contacts-fold`), and EVERY substep appends the pairs the solver saw coming (`outApproaching`, S1) to `m_approaching`, which this step clears (inside its own block, so no statement of the tick's loop is a step of its own for it). Not run when the plan holds the world, and the step's contact lists are then cleared. **S35's `MovingPlatformSystem::Update(registry, gameTick)` is the first statement of this step's block** (once per tick, before the substeps, `MoveKinematic`'s `dt` the game tick: 7m, 7q), so a held tick moves no platform and the step list stays twenty; it is not a step of its own and the check reads no row for it. **HP1's `ProjectileSystem::Update(registry, gameTick)` is the last statement of the block** (once per tick, after the substeps, so a layer reads this tick's hits; a held tick moves no projectile and clears the hit list: 7t), likewise not a step of its own. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);` |
 | `clock` | `SimulationClock` | `++clock.tick`, advanced once per tick and never from the frame delta, and a held tick is counted again as held (the world's own time does not advance for it). Since S19 the same step counts `++clock.runTick` between the two: the RUN's tick, which the scene loader carries across every kind of load where it installs a fresh clock (`tick` starts again, by design), counted for a held tick too, and in no hash and no file; it is what the recording session is indexed by. | `++clock.tick;`, `++clock.runTick;` and `if (tickPlan.held) ++clock.heldTicks;` |
 | `sprites` | `SpriteAnimationSystem::Update` | Sprite flipbooks on the tick, before the layers, so a game that reads a sprite's frame in its own `FixedUpdate` reads this tick's. Since S18 the same block does two more things: `SpriteEvents::Collect` runs just BEFORE the flipbooks (the cells the step they are about to take enters, read from the state they are about to advance, so the tick's list is complete when the flipbooks have run) and `TweenSystem::Update` just after them, so a tween is held with the world and read the same way; a held tick clears the sprite event list (8g). Since S27 the block ends with `AnimationFeedback::DispatchSprite`, which acts on the tick's sprite events named `cue:` (a sound cue request) or `fx:` (an effect spawn queued for the `commands` step, 8h). | `SpriteAnimationSystem::Update(m_p.registry, gameTick);` |
 | `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are, and `debug-contacts` and `tracker` read the list this step completes, so they stand after it. Since S1 this step, `debug-contacts` and `tracker` stand ABOVE `layers` (they were below it, and a layer read the previous tick's events while a script read this one's). | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |
@@ -5484,7 +5540,7 @@ So for a game whose state is what the codec writes, whose bodies are awake when 
 **The checkpoint mode (S20R).** `WriteOptions::mode` and `RestoreOptions::mode` take `SaveGame::SnapshotMode::Runtime`. The slot is the same envelope with one more member, `"Runtime"` (`src/core/RuntimeState.{hpp,cpp}`, `"RuntimeVersion": 1`), between `Globals` and `Snapshot`, and a restore that asks for it gives back a run that continues BIT FOR BIT: the same state hash at every tick as the run that wrote it, on the same build, tick step and per-tick input. `test_checkpoint` holds that with a Gameplay control beside every case that must differ. The block carries:
 
 - the entity handles, versions and free list, and the order each component pool is walked in (`ResetEntities` rebuilds the entity storage before the scene's entities are made, so a script's stored handle and the next `create()` are the original's, and an entity with no stable id is not given one);
-- per entity: a body's sleep state, a character controller's state, a moving platform's, a camera rig's (trauma, look-ahead, held position), a script's `state`, `elapsed` and baseline, whether a joint is broken, interpolation histories, tweens and additive scene membership;
+- per entity: a body's sleep state, a character controller's state, a moving platform's, a projectile's (ticks lived, pierces and ricochets spent, what it passed through), a camera rig's (trauma, look-ahead, held position), a script's `state`, `elapsed` and baseline, whether a joint is broken, interpolation histories, tweens and additive scene membership;
 - per world: the clock (tick, held ticks, step), a world hold, pending events and whether a `SCENE_LOADED` is still owed, the random streams, the audio ledger (handles, voices, group volumes), collision exceptions and the loaded additive scenes;
 - the driver's: the contact tracker's memory (what was touching, the order its exits are walked in, the pairs still approaching) and the frame pacer's remainder;
 - the game's: one string per registered runtime contributor.

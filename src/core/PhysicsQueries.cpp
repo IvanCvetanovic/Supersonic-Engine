@@ -1130,6 +1130,7 @@ PhysicsSystem::RayHit legacyRaycast(entt::registry& registry, const glm::vec3& o
         result.point = origin + ray * test.distance;
         result.normal = test.normal;
         result.isTrigger = shape.isTrigger;
+        result.surface = PhysicsSystem::SurfaceOf(registry, shape.entity);
     });
     return result;
 }
@@ -1323,6 +1324,7 @@ PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm
         result.normal = test.normal;
         result.startsInside = test.startsInside;
         result.isTrigger = shape.isTrigger;
+        result.surface = SurfaceOf(registry, shape.entity);
     });
     return result;
 }
@@ -1357,6 +1359,7 @@ void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin
         candidate.hit.normal = test.normal;
         candidate.hit.startsInside = test.startsInside;
         candidate.hit.isTrigger = shape.isTrigger;
+        candidate.hit.surface = SurfaceOf(registry, shape.entity);
         candidates.push_back(candidate);
     });
 
@@ -1427,6 +1430,7 @@ void PhysicsSystem::OverlapShapeHits(entt::registry& registry, const PhysicsShap
         if (!overlapAgainstPlaced(target, probe, hit)) return;
         hit.entity = target.entity;
         hit.isTrigger = target.isTrigger;
+        hit.surface = SurfaceOf(registry, target.entity);
         out.push_back(hit);
     });
 }
@@ -1659,14 +1663,20 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
 // One target of a cast. A TILE MAP is more than one surface, and the hit is its nearest cell: where the caller has a hook for ONE PART of a map (ShapeCastOptions::acceptPart)
 // that cell is asked first, and a cell it refuses is left out of the map, which is cast again, so that a one-way slab that is being passed does not take with it every solid
 // cell behind it. Every other target, and a map with no such hook, is the one cast.
-bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
+bool castAgainst(const entt::registry& registry, const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
                  const ShapeCastOptions& options, ShapeCastHit& out) {
-    if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) return castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0);
+    // The surface is read only for a target that was hit, and before either hook is asked (HP14).
+    if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) {
+        if (!castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0)) return false;
+        out.surface = PhysicsSystem::SurfaceOf(registry, target.entity);
+        return true;
+    }
     uint32_t refused[ShapeCastOptions::kMaxRefusedParts];
     int refusedCount = 0;
     for (;;) {
         ShapeCastHit hit;
         if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount)) return false;
+        hit.surface = PhysicsSystem::SurfaceOf(registry, target.entity);
         if (hit.part == kNoPart || options.acceptPart(options.acceptUser, hit)) {
             out = hit;
             return true;
@@ -1705,7 +1715,7 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
         if (!target.placeable) return;
         Candidate candidate;
         candidate.order = index;
-        if (!castAgainst(target, probe, caster, motion, length, effective, candidate.hit)) return;
+        if (!castAgainst(registry, target, probe, caster, motion, length, effective, candidate.hit)) return;
         candidates.push_back(candidate);
     });
 

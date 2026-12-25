@@ -19,6 +19,7 @@
 #include "core/TweenSystem.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/EventQueue.hpp"
@@ -36,6 +37,7 @@
 #include "core/SimulationHost.hpp"
 #include "core/StateHash.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -730,6 +732,72 @@ static void testComponentRunningStateComesBack() {
     checkResumes("components-50hz", uneven, 33, 90);
 }
 
+// PROJECTILES (HP1) caught in flight: one inside the wall it has pierced, one with its one ricochet spent and another surface ahead, one with a lifetime half run. None of that is in the scene.
+static Game projectileGame() {
+    Game game;
+    game.write = [](const fs::path& world, const fs::path& start) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        box(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), false, glm::vec3(60.0f, 1.0f, 60.0f));
+        box(registry, "Block", glm::vec3(5.0f, 1.0f, 0.0f), false, glm::vec3(2.0f, 2.0f, 2.0f));
+        box(registry, "Ceiling", glm::vec3(-3.0f, 3.25f, 0.0f), false, glm::vec3(1.0f, 0.5f, 1.0f));
+        const auto shot = [&registry](const char* tag, const glm::vec3& at, const glm::vec3& velocity) -> ProjectileComponent& {
+            auto& projectile = registry.emplace<ProjectileComponent>(named(registry, tag, at));
+            projectile.velocity = velocity;
+            projectile.gravityScale = 0.0f;
+            return projectile;
+        };
+        shot("Piercing", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(12.0f, 0.0f, 0.0f)).pierceCount = 1;
+        shot("Ricochet", glm::vec3(-3.0f, 2.0f, 0.0f), glm::vec3(0.0f, -6.0f, 0.0f)).bounceCount = 1;
+        shot("Short", glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)).lifetimeTicks = 40;
+        writeScene(registry, world);
+        writeFloorOnly(start);
+    };
+    return game;
+}
+
+static void testProjectilesInFlightComeBack() {
+    Game game = projectileGame();
+    game.atSave = [](entt::registry& r) {
+        const auto of = [&r](const char* name) -> const ProjectileComponent& { return r.get<ProjectileComponent>(EntityLookup::FindByName(r, name)); };
+        CHECK_MSG(of("Piercing").passed.size() == 1 && of("Piercing").pierced == 1, "not inside the wall it pierced");
+        CHECK_MSG(of("Ricochet").bounced == 1, "not past its ricochet");
+        CHECK(of("Short").ticksAlive == 25);
+    };
+    game.atEnd = [](entt::registry& r) {
+        CHECK_MSG(EntityLookup::FindByName(r, "Ricochet") == entt::entity{entt::null} && EntityLookup::FindByName(r, "Short") == entt::entity{entt::null},
+                  "the ricochet ran into the ceiling and the short one ran out, after the save");
+    };
+    checkResumes("projectiles", game, 25, 60);
+
+    // THE CONTROL for the list: a slot without it resumes another run.
+    const fs::path root = scratch("projectiles-list");
+    const fs::path world = root / "world.scene";
+    const fs::path start = root / "start.scene";
+    game.write(world, start);
+    const Run original = runOriginal(game, world, root / "slot", 25, 60);
+    std::string text = slurp(root / "slot" / "checkpoint.sav");
+    const std::size_t at = text.find("\"Projectiles\"");
+    CHECK_MSG(at != std::string::npos, "no list in the slot");
+    if (at != std::string::npos) {
+        std::size_t end = text.find('[', at);
+        for (int depth = 0; end < text.size(); ++end) {
+            if (text[end] == '[') ++depth;
+            if (text[end] == ']' && --depth == 0) break;
+        }
+        ++end;
+        while (end < text.size() && (text[end] == ',' || std::isspace(static_cast<unsigned char>(text[end])))) ++end;   // and the comma that joined it to the next key
+        text.erase(at, end - at);
+        const fs::path folder = root / "cut";
+        fs::create_directories(folder);
+        std::ofstream(folder / "checkpoint.sav", std::ios::binary) << text;
+        const Run restored = runRestored(game, start, folder, 60);
+        CHECK_MSG(compare(original.trail, restored.trail).differing > 0, "a slot with the projectiles' running state cut out brought the same run back");
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 static void testAnIndefiniteWorldHoldComesBack() {
     Game game = pausedGame();
     game.atSave = [](entt::registry& r) { CHECK_MSG(TimeControl::Get(r).worldHeld && TimeControl::Get(r).holdTicksRemaining == 0, "not held by name"); };
@@ -1363,6 +1431,7 @@ static void runTests() {
     testComponentRunningStateComesBack();
     testWorldAndDriverMemoryComesBack();
     testAnIndefiniteWorldHoldComesBack();
+    testProjectilesInFlightComeBack();
     testAnOwedSceneLoadedComesBack();
     testARestoreIntoTheWorldThatWroteItRewinds();
     testAGamesOwnStateTravelsThroughItsHooks();

@@ -3,11 +3,13 @@
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
 #include "editor/EmitterInspector.hpp"
+#include "editor/SurfaceInspector.hpp"
 #include "core/Activation.hpp"
 #include "core/HeightmapImage.hpp"
 #include "core/HeightmapTerrainSystem.hpp"
 #include "core/PersistOnLoad.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ShadowQualityControl.hpp"
 #include "core/SimulationClock.hpp"
@@ -1407,17 +1409,19 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
-    // 3b. PhysicsMaterialComponent - the surface of a collider with no rigid body.
+    // 3b. PhysicsMaterialComponent - the surface of a collider with no rigid body, and which surface any collider is (HP14).
     if (registry.all_of<PhysicsMaterialComponent>(entity)) {
         if (removableHeader<PhysicsMaterialComponent>("Physics Material", registry, entity)) {
             auto& surface = registry.get<PhysicsMaterialComponent>(entity);
             ImGui::SliderFloat("Restitution##Surface", &surface.restitution, 0.0f, 0.99f);
             ImGui::SliderFloat("Friction##Surface", &surface.friction, 0.0f, 2.0f);
             if (registry.all_of<RigidBodyComponent>(entity)) {
-                ImGui::TextDisabled("Ignored: this entity's RigidBody carries its own material.");
+                ImGui::TextDisabled("Restitution and friction are ignored: this entity's RigidBody carries its own. The surface still applies.");
             } else {
                 ImGui::TextDisabled("The surface this collider presents to whatever lands on it.");
             }
+            SurfaceInspector::DrawChoice(registry, surface);
+            SurfaceInspector::DrawTable(registry);
         }
     }
 
@@ -2393,6 +2397,36 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 7g. ProjectileComponent (HP1)
+    if (registry.all_of<ProjectileComponent>(entity)) {
+        if (removableHeader<ProjectileComponent>("Projectile", registry, entity)) {
+            auto& projectile = registry.get<ProjectileComponent>(entity);
+            if (const auto* body = registry.try_get<RigidBodyComponent>(entity); body != nullptr && !body->isKinematic) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A dynamic Rigid Body is moved by the solver: this projectile is not.");
+            }
+            if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity); hierarchy != nullptr && hierarchy->parent != entt::null) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A projectile with a parent is not moved.");
+            }
+            ImGuiFieldVisitor fields(registry);
+            Theme::DrawVec3Control("Velocity##projectile", projectile.velocity, 0.0f);
+            ImGui::DragFloat("Gravity Scale##projectile", &projectile.gravityScale, 0.05f, -100.0f, 100.0f);
+            ImGui::DragFloat("Drag##projectile", &projectile.drag, 0.01f, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Radius##projectile", &projectile.radius, 0.005f, kProjectileMinRadius, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            const uint32_t noLimit = 0, mostTicks = 1000000, mostCount = 1000;
+            ImGui::DragScalar("Lifetime Ticks##projectile", ImGuiDataType_U32, &projectile.lifetimeTicks, 1.0f, &noLimit, &mostTicks, "%u");
+            ImGui::TextDisabled("In game ticks. 0 is no limit.");
+            ImGui::InputScalar("Layer Mask##projectile", ImGuiDataType_U32, &projectile.layerMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+            fields.Entity("Owner##projectile", projectile.owner);
+            ImGui::TextDisabled("The owner, and what hangs from it, is never hit.");
+            ImGui::DragScalar("Pierce##projectile", ImGuiDataType_U32, &projectile.pierceCount, 0.1f, &noLimit, &mostCount, "%u");
+            ImGui::DragScalar("Bounces##projectile", ImGuiDataType_U32, &projectile.bounceCount, 0.1f, &noLimit, &mostCount, "%u");
+            ImGui::DragFloat("Restitution##projectile", &projectile.restitution, 0.01f, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Hit Triggers##projectile", &projectile.hitTriggers);
+            ImGui::DragFloat("Push Mass##projectile", &projectile.pushMass, 0.01f, 0.0f, 1.0e6f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("Flown %u ticks, pierced %u, bounced %u%s.", projectile.ticksAlive, projectile.pierced, projectile.bounced, projectile.stopped ? ", stopped" : "");
+        }
+    }
+
     // 8. LightComponent
     if (registry.all_of<LightComponent>(entity)) {
         if (removableHeader<LightComponent>("Light", registry, entity)) {
@@ -3346,6 +3380,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity with no collider: nothing can stand on it until it has one." << std::endl;
             }
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<ProjectileComponent>(entity) && ImGui::MenuItem("Projectile")) {
+            registry.emplace<ProjectileComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<LightComponent>(entity) && ImGui::MenuItem("Directional Light")) {

@@ -10,6 +10,10 @@ namespace Supersonic {
 class ThumbnailCache;
 class MaterialLibrary;
 
+// The drag payload type a file of this name carries when it is dragged out of the content browser, or nullptr for a file nothing accepts. The inspector's boxes accept
+// these; declared here so a suite can hold the two to each other (tests/test_surfaces.cpp).
+const char* DragPayloadFor(const std::filesystem::path& path);
+
 class ContentBrowserPanel {
 public:
     ContentBrowserPanel();

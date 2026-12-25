@@ -6,6 +6,8 @@
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include "core/SurfaceId.hpp"
+
 namespace Supersonic {
 
 // ---- Query types (S3) ----------------------------------------------------------------
@@ -188,6 +190,9 @@ struct ShapeCastHit {
 
     // The part of the target the hit is with (S35): a tilemap's cell, as row * width + column; kNoPart for a target that is one shape.
     uint32_t part{kNoPart};
+
+    // The surface of the target (HP14, core/SurfaceId.hpp): its PhysicsMaterialComponent's, 0 without one. Set before `accept` and `acceptPart` are asked.
+    SurfaceId surface{kDefaultSurface};
 };
 
 struct ShapeCastOptions {
@@ -256,6 +261,10 @@ public:
         // saw, not a physical impact speed: a pair the solver brakes in the step before it touches (a restitution-0 pair, a slow approach) reads
         // the braked speed on the step it first overlaps, which is why Update's `outApproaching` list and ContactTracker's memory exist.
         float approachSpeed{0.0f};
+
+        // What the two colliders are made of (HP14, core/SurfaceId.hpp): `surfaceA` is a's, `surfaceB` b's, 0 for none. Appended, so positional initialisers still compile.
+        SurfaceId surfaceA{kDefaultSurface};
+        SurfaceId surfaceB{kDefaultSurface};
     };
 
     // Advances one fixed step. outContacts, when given, is cleared and filled
@@ -341,6 +350,9 @@ public:
 
         // The collider hit is a trigger volume (only seen when the filter asks for them).
         bool isTrigger{false};
+
+        // The surface of the collider hit (HP14, core/SurfaceId.hpp): 0 for none.
+        SurfaceId surface{kDefaultSurface};
     };
 
     // One shape overlapping another, as OverlapShapeHits reports it.
@@ -364,6 +376,9 @@ public:
 
         // The part of the collider the deepest point is on (S35): a tilemap's cell, as row * width + column; kNoPart for a collider that is one shape.
         uint32_t part{kNoPart};
+
+        // The surface of the collider (HP14, core/SurfaceId.hpp): 0 for none.
+        SurfaceId surface{kDefaultSurface};
     };
 
     // ---- The three queries every game has had, and how exact they are -----------------
@@ -535,6 +550,10 @@ public:
     // kShapeCastRestDepth to the bit. Sanitised as the solver does (a NaN is the default), the correction held to at least 0.05 (a correction of 0
     // never works a sunk body out, and its depth has no limit) and the result to at most 1 m. A read: it changes nothing.
     static float RestingBand(const entt::registry& registry);
+
+    // The surface of an entity's collider (HP14, core/SurfaceId.hpp): its PhysicsMaterialComponent's `surface`, 0 without one. What the overlaps that answer with entities
+    // alone (OverlapSphere, OverlapShape, OverlapPoint) are read with; every other query and every contact carries it already.
+    static SurfaceId SurfaceOf(const entt::registry& registry, entt::entity entity);
     static ShapeCastHit ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                                   const QueryFilter& filter) {
         return ShapeCast(registry, shape, motion, filter, ShapeCastOptions{});

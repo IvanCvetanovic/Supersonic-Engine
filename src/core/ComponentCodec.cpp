@@ -10,6 +10,7 @@
 #include "core/CameraRigCodec.hpp"
 #include "core/Components.hpp"
 #include "core/PersistOnLoad.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -603,7 +604,10 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
 
     if (const auto* surface = registry.try_get<PhysicsMaterialComponent>(entity)) {
         out << indent << "\"PhysicsMaterial\": { \"Friction\": " << surface->friction
-            << ", \"Restitution\": " << surface->restitution << " },\n";
+            << ", \"Restitution\": " << surface->restitution;
+        // Only when it says something (HP14), so a scene without a surface is written as it always was.
+        if (surface->surface != kDefaultSurface) out << ", \"Surface\": " << surface->surface;
+        out << " },\n";
     }
 
     if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
@@ -1237,6 +1241,27 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // A projectile's AUTHORED fields (HP1). The running state (ticks moved, pierces and bounces used, the targets passed) is not scene data: Stop, load and undo make it new, and a
+    // checkpoint carries it (core/RuntimeState.cpp). Nothing for an entity without the component.
+    if (const auto* projectile = registry.try_get<ProjectileComponent>(entity)) {
+        out << indent << "\"Projectile\": {\n";
+        out << indent << "  \"Velocity\": ";
+        writeVec3(out, projectile->velocity, "Projectile Velocity");
+        out << ",\n";
+        out << indent << "  \"GravityScale\": " << jsonSafe(projectile->gravityScale, "Projectile GravityScale") << ",\n";
+        out << indent << "  \"Drag\": " << jsonSafe(projectile->drag, "Projectile Drag") << ",\n";
+        out << indent << "  \"Radius\": " << jsonSafe(projectile->radius, "Projectile Radius") << ",\n";
+        out << indent << "  \"LifetimeTicks\": " << projectile->lifetimeTicks << ",\n";
+        out << indent << "  \"LayerMask\": " << projectile->layerMask << ",\n";
+        if (projectile->owner.id != EntityIds::kNone) out << indent << "  \"Owner\": " << projectile->owner.id << ",\n";
+        out << indent << "  \"PierceCount\": " << projectile->pierceCount << ",\n";
+        out << indent << "  \"BounceCount\": " << projectile->bounceCount << ",\n";
+        out << indent << "  \"Restitution\": " << jsonSafe(projectile->restitution, "Projectile Restitution") << ",\n";
+        out << indent << "  \"HitTriggers\": " << (projectile->hitTriggers ? "true" : "false") << ",\n";
+        out << indent << "  \"PushMass\": " << jsonSafe(projectile->pushMass, "Projectile PushMass") << "\n";
+        out << indent << "},\n";
+    }
+
     // The 2D camera rig's authored fields (S16): `CameraFollow` and `Parallax`, in core/CameraRigCodec.cpp. Nothing for an entity that has neither.
     CameraRigCodec::Write(registry, entity, out, indent);
 
@@ -1621,6 +1646,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         auto& surface = registry.emplace_or_replace<PhysicsMaterialComponent>(entity);
         surface.friction = m["Friction"].AsFloat(0.4f);
         surface.restitution = m["Restitution"].AsFloat(0.3f);
+        // A count: not a number and negative are 0, past what a SurfaceId holds is the most it holds (core/JsonInts.hpp).
+        surface.surface = static_cast<SurfaceId>(std::min<uint32_t>(asCount(m["Surface"].AsNumber(0.0)), std::numeric_limits<SurfaceId>::max()));
     }
 
     if (node.Has("BoxCollider")) {
@@ -2255,6 +2282,26 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         platform.speed = m["Speed"].AsFloat(2.0f);
         platform.pingPong = m["PingPong"].AsBool(true);
         platform.pauseTicks = asI32(m["PauseTicks"].AsNumber(0.0));
+    }
+
+    // A projectile (HP1). A count below zero is zero and one past a uint32 is the most it holds (asCount); the mask is read as bits, as a collider's is.
+    if (node.Has("Projectile")) {
+        const auto& p = node["Projectile"];
+        auto& projectile = registry.emplace_or_replace<ProjectileComponent>(entity);
+        const ProjectileComponent fresh{};
+        const auto count = [](const Json::Value& value, uint32_t fallback) { return asCount(value.AsNumber(static_cast<double>(fallback))); };
+        projectile.velocity = readVec3(p["Velocity"], fresh.velocity);
+        projectile.gravityScale = p["GravityScale"].AsFloat(fresh.gravityScale);
+        projectile.drag = p["Drag"].AsFloat(fresh.drag);
+        projectile.radius = p["Radius"].AsFloat(fresh.radius);
+        projectile.lifetimeTicks = count(p["LifetimeTicks"], fresh.lifetimeTicks);
+        projectile.layerMask = asU32(p["LayerMask"].AsNumber(fresh.layerMask));
+        if (p["Owner"].IsNumber()) projectile.owner.id = asId(p["Owner"].AsNumber(0.0));
+        projectile.pierceCount = count(p["PierceCount"], fresh.pierceCount);
+        projectile.bounceCount = count(p["BounceCount"], fresh.bounceCount);
+        projectile.restitution = p["Restitution"].AsFloat(fresh.restitution);
+        projectile.hitTriggers = p["HitTriggers"].AsBool(fresh.hitTriggers);
+        projectile.pushMass = p["PushMass"].AsFloat(fresh.pushMass);
     }
 
     CameraRigCodec::Read(registry, entity, node);   // the 2D camera rig (S16): `CameraFollow` and `Parallax`
