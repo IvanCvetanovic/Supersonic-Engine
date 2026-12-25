@@ -52,7 +52,7 @@ else echo "note: no timeout(1) or gtimeout here: a program that hangs would hang
 
 RUNNER=()
 if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    if command -v xvfb-run >/dev/null 2>&1; then RUNNER=(xvfb-run -a)
+    if command -v xvfb-run >/dev/null 2>&1; then RUNNER=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
     else echo "NOT CHECKED - no DISPLAY and no xvfb-run: the decode cache's windowed path was not run. This is not a pass."; exit 77; fi
 fi
 

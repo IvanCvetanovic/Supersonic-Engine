@@ -162,7 +162,7 @@ if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPL
         if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then exit 1; fi
         exit 77
     fi
-    runner=(xvfb-run -a)
+    runner=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
 fi
 
 # Runs a package's program from an empty folder: the status in $status.

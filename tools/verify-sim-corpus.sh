@@ -192,7 +192,7 @@ ensure_display() {
     if [ -n "${SUPERSONIC_CORPUS_UNDER_XVFB:-}" ]; then return 0; fi
     if command -v xvfb-run >/dev/null 2>&1; then
         echo "No DISPLAY: running under xvfb-run."
-        SUPERSONIC_CORPUS_UNDER_XVFB=1 exec xvfb-run -a "$SELF" "${ORIGINAL_ARGS[@]}"
+        SUPERSONIC_CORPUS_UNDER_XVFB=1 exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" "$SELF" "${ORIGINAL_ARGS[@]}"
     fi
     echo "NOT CHECKED - there is nowhere to open a window (no DISPLAY and no xvfb-run). Install xvfb (and" >&2
     echo "mesa-vulkan-drivers for a software Vulkan device). This is not a pass." >&2
@@ -926,7 +926,7 @@ cmd_modes() {
     if [ "$HEADLESS_ONLY" -eq 1 ]; then state="skipped"; fi
     if [ "$state" = "xvfb" ]; then
         echo "No DISPLAY: running under xvfb-run."
-        SUPERSONIC_CORPUS_UNDER_XVFB=1 exec xvfb-run -a "$SELF" "${ORIGINAL_ARGS[@]}"
+        SUPERSONIC_CORPUS_UNDER_XVFB=1 exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" "$SELF" "${ORIGINAL_ARGS[@]}"
     fi
     rm -rf "$wset" "$hset" "$h2set"
 

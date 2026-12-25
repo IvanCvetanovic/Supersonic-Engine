@@ -756,7 +756,7 @@ check_asan() {
     local runner=()
     if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] \
        && command -v xvfb-run >/dev/null 2>&1; then
-        runner=(xvfb-run -a)
+        runner=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
     fi
     # The Vulkan loader unloads its drivers at vkDestroyInstance, and a block a driver thread made and only a global of the
     # driver points at is then reachable from nothing: LeakSanitizer reported 112 bytes in 2 allocations in test_device and
@@ -928,7 +928,7 @@ check_device() {
     # SKIPPED and ctest lists it as Skipped, so a machine that cannot run it is told so.
     local runner=()
     if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-        runner=(xvfb-run -a)
+        runner=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
     fi
     # Asked for by name, so a missing device is a failure here, not a Skipped: see
     # SUPERSONIC_REQUIRE_DEVICE in tests/test_device.cpp.
@@ -990,7 +990,7 @@ check_validation() {
     fi
     local runner=()
     if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-        runner=(xvfb-run -a)
+        runner=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
     fi
 
     # 1. The tree with the validation layers compiled in, beside the Release tree: Release,

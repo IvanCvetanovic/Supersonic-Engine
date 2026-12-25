@@ -140,7 +140,7 @@ fi
 RUNNER=()
 if [ "$HEADLESS" -eq 0 ] && [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     if command -v xvfb-run >/dev/null 2>&1; then
-        RUNNER=(xvfb-run -a)
+        RUNNER=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
         echo "No DISPLAY: running the engine under xvfb-run."
     else
         echo "No DISPLAY and no xvfb-run: the engine has nowhere to open a window." >&2

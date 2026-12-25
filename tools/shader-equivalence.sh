@@ -20,7 +20,7 @@ if [ -z "$python" ]; then
 fi
 if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     if command -v xvfb-run >/dev/null 2>&1; then
-        exec xvfb-run -a "$python" -B tools/shader_equivalence.py "$@"
+        exec xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" "$python" -B tools/shader_equivalence.py "$@"
     fi
     echo "shader-equivalence: no DISPLAY and no xvfb-run: nowhere to open a window" >&2
     exit 2

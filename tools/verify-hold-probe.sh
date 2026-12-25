@@ -49,7 +49,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 RUNNER=()
 if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     command -v xvfb-run >/dev/null 2>&1 || { echo "No DISPLAY and no xvfb-run: the host has nowhere to open a window." >&2; exit 1; }
-    RUNNER=(xvfb-run -a)
+    RUNNER=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset")
 fi
 
 OUT="$(mktemp "${TMPDIR:-/tmp}/supersonic-verify-hold-probe.XXXXXX")"

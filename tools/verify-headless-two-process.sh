@@ -187,7 +187,7 @@ runner=()
 if [ -z "$WINDOWED" ]; then
     b_unrunnable="no --windowed-exe was given"
 elif [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    if command -v xvfb-run >/dev/null 2>&1; then runner=(xvfb-run -a); else b_unrunnable="there is nowhere to open a window (no DISPLAY and no xvfb-run)"; fi
+    if command -v xvfb-run >/dev/null 2>&1; then runner=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"); else b_unrunnable="there is nowhere to open a window (no DISPLAY and no xvfb-run)"; fi
 fi
 if [ -n "$b_unrunnable" ]; then
     echo "  NOT CHECKED: $b_unrunnable. The name '*.loaded*' is held by test_hotreload's cases and by control (a)'s plant only."

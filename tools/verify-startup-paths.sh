@@ -73,7 +73,7 @@ else echo "note: no timeout(1) or gtimeout here: a program that hangs would hang
 RUNNER=()
 WINDOWED=1
 if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
-    if command -v xvfb-run >/dev/null 2>&1; then RUNNER=(xvfb-run -a); else WINDOWED=0; fi
+    if command -v xvfb-run >/dev/null 2>&1; then RUNNER=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"); else WINDOWED=0; fi
 fi
 
 # game_dir <name> <program> <startup scene or ->: a folder with a COPY of the program, the plugin beside it and a game.manifest, so the copy starts as a packaged game.

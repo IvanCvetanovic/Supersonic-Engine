@@ -78,7 +78,9 @@ fi
 RUN=("$EXE" --hidden --frames 5)
 if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     command -v xvfb-run >/dev/null 2>&1 || { echo "No display and no xvfb-run: skipped." >&2; exit 0; }
-    RUN=(xvfb-run -a "${RUN[@]}")
+    # -noreset (here and in every script that calls xvfb-run): without it Xvfb resets when the engine leaves and signals the shell that runs xvfb-run, which can
+    # interrupt its clean-up so that it exits 5 whatever the command did (measured: 2 of 20 starts, the engine exiting 1 each time).
+    RUN=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" "${RUN[@]}")
 fi
 
 set +e
