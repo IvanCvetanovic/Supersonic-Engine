@@ -845,3 +845,6 @@ add_engine_test(test_strategycamera)
 # Selection (HS11, core/SelectionSet.hpp, core/SelectionPick.hpp, core/PointerGestures.hpp, core/SelectionDraw.hpp): the set and control groups, the picks over HS1's index, the
 # gesture machine over scripted contacts and the marquee, ring and order-line pictures. CPU only, no device.
 add_engine_test(test_selection)
+# Visibility and fog of war (HS12, core/VisionGrid.hpp, core/VisionSystem.hpp, core/VisionPresentation.hpp): line of sight against two oracles, the store, the hash, the checkpoint and the
+# presentation. CPU only, no device.
+add_engine_test(test_vision)

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A grid that says what a watcher sees (HS12)    the commit that carries this entry, 25 December 2026
+Level:      Additive: a new class
+Changed:    `core/VisionGrid.hpp`: per-team vision on a grid of whole numbers (ground and standing heights in millimetres, line of sight over both, a disc per watcher, counters and explored memory). Pure: no registry, no Vulkan, nothing calls it.
+Affects:    Nothing that does not use it.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_vision` (the line of sight against `NavGrid::LineOfSight` on walled maps and against a brute force on random height maps). No game suite run.
+
 ### Selection rings, order lines and a drag rectangle (HS11)    the commit that carries this entry, 25 December 2026
 Level:      Additive: new functions
 Changed:    `core/SelectionDraw.hpp`: `Rings` (under each unit) and `OrderLine` (through a path of points, a ring at the last) emit `WorldShapes` lines; `Marquee` draws a screen rectangle as overlay lines in the world; `MarqueeShapes` returns four `UIShapeComponent` lines that land on the rectangle's pixels at the HUD's scale, also under a right-to-left HUD (the game puts them on four entities of its own).
