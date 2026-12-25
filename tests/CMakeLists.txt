@@ -779,3 +779,7 @@ set_tests_properties(test_shaderlock PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED
 add_engine_test(test_playeraim)
 # WORKING_DIRECTORY: its replay and checkpoint cases load assets/scenes/MainScene.scene.
 set_tests_properties(test_playeraim PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# Splines, curves and path following (HU8): arc lengths against known ones, golden tables from tools/spline_ref.py, the follower, the hash, replay, and the editor arithmetic. CPU only.
+add_engine_test(test_spline)
+# WORKING_DIRECTORY: its replay cases load tests/smoke/splines.scene.
+set_tests_properties(test_spline PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
