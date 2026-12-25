@@ -1412,7 +1412,7 @@ appends one block of UV-table slots per grid after the materials' (`kMaxUvTransf
 in the table's full warning), and `frameOverLife` steps a particle through them by its age alone, so no random draw moves. `blend` and `unlit` choose
 the run's pipeline and push flags (a premultiplied run sets `kPremultiplied`). The particles stay ONE sorted list: `PlanParticleRuns` cuts it where
 the texture, mesh, blend or unlit switch changes and never regroups, so emitters of different looks interleave by depth; at the default the plan is
-the one draw it was. Soft edges against the scene depth wait for the depth prepass and a shader batch.
+the one draw it was. Soft edges against the scene depth (HK14 step 6) are not built: the depth prepass and the scene set's binding 14 are (HK6), and no particle shader reads them before a shader batch.
 
 The per-entity override, `RenderableComponent::castsShadow`, is authored beside
 `isVisible` in the inspector's Renderable section. Both were serialized and read
