@@ -1,8 +1,10 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include <vulkan/vulkan.hpp>
 #include <glm/glm.hpp>
@@ -12,6 +14,9 @@
 #include "renderer/VulkanImage.hpp"
 
 namespace Supersonic {
+
+// One pass of the chain; defined in renderer/PostPlan.hpp, which says which of them a frame records.
+enum class PostStage : uint8_t;
 
 // Bloom, and the tone map that has to follow it.
 //
@@ -41,8 +46,9 @@ public:
     BloomPass(const BloomPass&) = delete;
     BloomPass& operator=(const BloomPass&) = delete;
 
-    // Records the whole chain into an already-recording command buffer, after
-    // the scene render pass has ended.
+    // Records the chain into an already-recording command buffer, after the
+    // scene render pass has ended: the passes PlanFor names for the settings
+    // (renderer/PostPlan.hpp), in its order.
     void Record(vk::CommandBuffer commandBuffer) const;
 
     // Opens a pass over the composited, encoded image - loaded, not cleared -
@@ -131,22 +137,42 @@ private:
     Settings m_settings{};
 
     // 16 bytes, well inside the guaranteed push constant range. Every stage in
-    // the chain takes four floats and interprets them for itself.
+    // the chain takes four floats and interprets them for itself; a stage is
+    // pushed the first pushSize bytes of it.
     struct Params {
         glm::vec4 value{0.0f};
+    };
+
+    // One row of the stage table, in PostStage's order: what the constructor
+    // makes the stage's descriptor set and pipeline from, and what Record needs
+    // to draw it. Rows that sample and are pushed alike share a pipeline
+    // layout, and those of them that also run the same shader into the same
+    // render pass share a pipeline: the two blurs, the two composites.
+    struct Stage {
+        const char* name{nullptr};
+        const char* shader{nullptr};   // the fragment stage; fullscreen_vert is every row's vertex stage
+        vk::RenderPass renderPass{nullptr};
+        vk::Framebuffer framebuffer{nullptr};
+        vk::Extent2D extent{};
+        std::array<vk::DescriptorImageInfo, 2> inputs{};   // what it samples, in binding order
+        uint32_t inputCount{0};
+        uint32_t pushSize{0};
+        vk::PipelineLayout layout{nullptr};
+        vk::Pipeline pipeline{nullptr};
+        vk::DescriptorSet set{nullptr};
     };
 
     void createRenderPasses();
     void createImages();
     void createFramebuffers();
-    void createDescriptors(vk::ImageView sceneView, vk::Sampler sceneSampler);
+    void describeStages(vk::ImageView sceneView, vk::Sampler sceneSampler);
+    void createDescriptors();
     void createPipelines();
 
     vk::Pipeline buildPipeline(const std::string& fragmentPath, vk::RenderPass pass,
                                vk::PipelineLayout layout) const;
-    void recordPass(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer framebuffer,
-                    uint32_t width, uint32_t height, vk::Pipeline pipeline,
-                    vk::PipelineLayout layout, vk::DescriptorSet set, const Params& params) const;
+    Params paramsFor(PostStage step) const;
+    void recordStage(vk::CommandBuffer cmd, const Stage& stage, const Params& params) const;
 
     VulkanDevice& m_deviceRef;
     uint32_t m_width{1};
@@ -176,22 +202,12 @@ private:
     vk::DescriptorPool m_descriptorPool{nullptr};
     vk::DescriptorSetLayout m_singleLayout{nullptr};
     vk::DescriptorSetLayout m_doubleLayout{nullptr};
-    vk::PipelineLayout m_singlePipelineLayout{nullptr};
-    vk::PipelineLayout m_doublePipelineLayout{nullptr};
 
-    vk::DescriptorSet m_sceneSet{nullptr};      // scene      -> bright
-    vk::DescriptorSet m_brightSet{nullptr};     // bright     -> blur
-    vk::DescriptorSet m_blurSet{nullptr};       // blur       -> bright
-    vk::DescriptorSet m_compositeSet{nullptr};  // scene+bloom-> output
-    // scene+scene -> output, for a chain that records no bloom. The bright
-    // image is only ever in a samplable layout because the bright pass left it
-    // there, so a composite that skipped that pass cannot bind it: on the first
-    // frame after the target is built it has no layout to sample in at all.
-    vk::DescriptorSet m_compositeSceneOnlySet{nullptr};
-
-    vk::Pipeline m_brightPipeline{nullptr};
-    vk::Pipeline m_blurPipeline{nullptr};
-    vk::Pipeline m_compositePipeline{nullptr};
+    // The stage table (describeStages), and the layouts and pipelines it made,
+    // each once however many rows share it.
+    std::vector<Stage> m_stages;
+    std::vector<vk::PipelineLayout> m_pipelineLayouts;
+    std::vector<vk::Pipeline> m_pipelines;
 };
 
 } // namespace Supersonic

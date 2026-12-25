@@ -1245,6 +1245,16 @@ linear light against 0.28 on encoded values (remaster, step 43).
 sky pass, the PBR path's lights and fog, all of which assume radiance, and ImGui. A
 `DisplayEncoded` scene is expected to draw unlit, over a `Color` background.
 
+**Which passes a frame records is `PlanFor`** (`renderer/PostPlan.hpp`), a function of
+the settings that a suite holds without a device: the composite alone for a
+`DisplayEncoded` scene and for a bloom intensity of exactly zero, else the bright
+pass, the blur across, the blur down and the composite with their bloom.
+`BloomPass::Record` walks it over a table made with the target, one row a pass (its
+render pass, framebuffer, extent, fragment shader, the images it samples and the
+bytes it is pushed), from which the descriptor pool, the sets, the pipeline layouts
+and the pipelines are all made. A pass that is added is a row there and a name in the
+plan, and a pass that needs more than the 16 bytes pushes them from its own row.
+
 **Transparency, and where its alpha stops mattering.** A material marked
 transparent is diverted out of the opaque walk and drawn afterwards, sorted back
 to front, through a pipeline with blending on and depth writes off. Particles

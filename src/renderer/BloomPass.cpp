@@ -1,10 +1,13 @@
 #include "renderer/BloomPass.hpp"
 #include "core/Log.hpp"
+#include "renderer/PostPlan.hpp"
 
 #include <array>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace Supersonic {
@@ -156,18 +159,16 @@ BloomPass::BloomPass(VulkanDevice& device, uint32_t width, uint32_t height,
     createRenderPasses();
     createImages();
     createFramebuffers();
-    createDescriptors(sceneView, sceneSampler);
+    describeStages(sceneView, sceneSampler);
+    createDescriptors();
     createPipelines();
 }
 
 BloomPass::~BloomPass() {
     vk::Device device = m_deviceRef.GetDevice();
 
-    for (vk::Pipeline pipeline : {m_brightPipeline, m_blurPipeline, m_compositePipeline}) {
-        if (pipeline) device.destroyPipeline(pipeline);
-    }
-    if (m_singlePipelineLayout) device.destroyPipelineLayout(m_singlePipelineLayout);
-    if (m_doublePipelineLayout) device.destroyPipelineLayout(m_doublePipelineLayout);
+    for (vk::Pipeline pipeline : m_pipelines) device.destroyPipeline(pipeline);
+    for (vk::PipelineLayout layout : m_pipelineLayouts) device.destroyPipelineLayout(layout);
     if (m_singleLayout) device.destroyDescriptorSetLayout(m_singleLayout);
     if (m_doubleLayout) device.destroyDescriptorSetLayout(m_doubleLayout);
     if (m_descriptorPool) device.destroyDescriptorPool(m_descriptorPool);
@@ -240,7 +241,52 @@ void BloomPass::createFramebuffers() {
     m_overlayFramebuffer = make(m_overlayPass, m_outputImage->GetImageView(), m_width, m_height);
 }
 
-void BloomPass::createDescriptors(vk::ImageView sceneView, vk::Sampler sceneSampler) {
+// The table Record walks. One row a PostStage (renderer/PostPlan.hpp), at its value: the descriptor pool, the sets, the pipeline layouts and the pipelines are
+// all made from it, so a pass that is added is a row here and a name in the plan.
+void BloomPass::describeStages(vk::ImageView sceneView, vk::Sampler sceneSampler) {
+    const auto sampled = [](vk::ImageView view, vk::Sampler sampler) {
+        vk::DescriptorImageInfo image{};
+        image.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        image.imageView = view;
+        image.sampler = sampler;
+        return image;
+    };
+    const vk::DescriptorImageInfo scene = sampled(sceneView, sceneSampler);
+    const vk::DescriptorImageInfo bright = sampled(m_brightImage->GetImageView(), m_sampler);
+    const vk::DescriptorImageInfo blur = sampled(m_blurImage->GetImageView(), m_sampler);
+
+    const vk::Extent2D half{m_halfWidth, m_halfHeight};
+    const vk::Extent2D full{m_width, m_height};
+    constexpr uint32_t kPush = sizeof(Params);
+
+    m_stages.assign(kPostStageCount, Stage{});
+    const auto row = [this](PostStage step) -> Stage& { return m_stages[static_cast<std::size_t>(step)]; };
+
+    //  name, fragment shader, render pass, framebuffer, extent, samples, how many, push bytes
+    row(PostStage::Bright) = Stage{"bright", "assets/shaders/bloom_bright.spv", m_hdrPass, m_brightFramebuffer, half,
+                                   {scene}, 1, kPush};
+    row(PostStage::BlurAcross) = Stage{"blur across", "assets/shaders/bloom_blur.spv", m_hdrPass, m_blurFramebuffer, half,
+                                       {bright}, 1, kPush};
+    // Back into the bright image, so the chain needs two half-resolution images rather than three.
+    row(PostStage::BlurDown) = Stage{"blur down", "assets/shaders/bloom_blur.spv", m_hdrPass, m_brightFramebuffer, half,
+                                     {blur}, 1, kPush};
+    // The composite reads the bright image and not the blur image, because the second blur wrote back into it.
+    row(PostStage::CompositeWithBloom) = Stage{"composite", "assets/shaders/bloom_composite.spv", m_outputPass,
+                                               m_outputFramebuffer, full, {scene, bright}, 2, kPush};
+    // A composite with no bloom still has a binding 1, and it must name an image that is samplable on every frame: the scene is, because the scene pass always
+    // runs first. The bright image is only ever samplable because the bright pass left it so, and on the first frame after the target is built it has no
+    // layout to sample in at all. The shader does not read binding 1 when the intensity it is pushed is zero.
+    row(PostStage::CompositeSceneOnly) = Stage{"composite, no bloom", "assets/shaders/bloom_composite.spv", m_outputPass,
+                                               m_outputFramebuffer, full, {scene, scene}, 2, kPush};
+
+    for (std::size_t i = 0; i < m_stages.size(); ++i) {
+        if (!m_stages[i].name) {
+            throw std::logic_error("BloomPass: the stage table has no row for stage " + std::to_string(i));
+        }
+    }
+}
+
+void BloomPass::createDescriptors() {
     vk::Device device = m_deviceRef.GetDevice();
 
     const auto makeLayout = [&](uint32_t count) {
@@ -260,76 +306,38 @@ void BloomPass::createDescriptors(vk::ImageView sceneView, vk::Sampler sceneSamp
     m_singleLayout = makeLayout(1);
     m_doubleLayout = makeLayout(2);
 
+    // One set a row, and as many images as the rows sample between them.
+    uint32_t images = 0;
+    for (const Stage& stage : m_stages) images += stage.inputCount;
+
     vk::DescriptorPoolSize poolSize{};
     poolSize.type = vk::DescriptorType::eCombinedImageSampler;
-    // Three single-image sets plus two two-image sets.
-    poolSize.descriptorCount = 7;
+    poolSize.descriptorCount = images;
 
     vk::DescriptorPoolCreateInfo poolInfo{};
-    poolInfo.maxSets = 5;
+    poolInfo.maxSets = static_cast<uint32_t>(m_stages.size());
     poolInfo.poolSizeCount = 1;
     poolInfo.pPoolSizes = &poolSize;
     m_descriptorPool = device.createDescriptorPool(poolInfo);
 
-    const auto allocate = [&](vk::DescriptorSetLayout layout) {
+    for (Stage& stage : m_stages) {
+        const vk::DescriptorSetLayout layout = stage.inputCount == 1 ? m_singleLayout : m_doubleLayout;
         vk::DescriptorSetAllocateInfo info{};
         info.descriptorPool = m_descriptorPool;
         info.descriptorSetCount = 1;
         info.pSetLayouts = &layout;
-        return device.allocateDescriptorSets(info).front();
-    };
+        stage.set = device.allocateDescriptorSets(info).front();
 
-    m_sceneSet = allocate(m_singleLayout);
-    m_brightSet = allocate(m_singleLayout);
-    m_blurSet = allocate(m_singleLayout);
-    m_compositeSet = allocate(m_doubleLayout);
-    m_compositeSceneOnlySet = allocate(m_doubleLayout);
-
-    const auto write = [&](vk::DescriptorSet set, uint32_t binding,
-                           vk::ImageView view, vk::Sampler sampler) {
-        vk::DescriptorImageInfo image{};
-        image.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-        image.imageView = view;
-        image.sampler = sampler;
-
-        vk::WriteDescriptorSet w{};
-        w.dstSet = set;
-        w.dstBinding = binding;
-        w.descriptorType = vk::DescriptorType::eCombinedImageSampler;
-        w.descriptorCount = 1;
-        w.pImageInfo = &image;
-        device.updateDescriptorSets(1, &w, 0, nullptr);
-    };
-
-    write(m_sceneSet, 0, sceneView, sceneSampler);
-    write(m_brightSet, 0, m_brightImage->GetImageView(), m_sampler);
-    write(m_blurSet, 0, m_blurImage->GetImageView(), m_sampler);
-    write(m_compositeSet, 0, sceneView, sceneSampler);
-    // The second blur direction writes back into the bright image, so that is
-    // what the composite reads - not the blur image.
-    write(m_compositeSet, 1, m_brightImage->GetImageView(), m_sampler);
-    // A composite with no bloom still has a binding 1, and it must name an
-    // image that is samplable on every frame: the scene is, because the scene
-    // pass always runs first. The shader does not read it in that mode.
-    write(m_compositeSceneOnlySet, 0, sceneView, sceneSampler);
-    write(m_compositeSceneOnlySet, 1, sceneView, sceneSampler);
-
-    vk::PushConstantRange range{};
-    range.stageFlags = vk::ShaderStageFlagBits::eFragment;
-    range.offset = 0;
-    range.size = sizeof(Params);
-
-    const auto makePipelineLayout = [&](vk::DescriptorSetLayout layout) {
-        vk::PipelineLayoutCreateInfo info{};
-        info.setLayoutCount = 1;
-        info.pSetLayouts = &layout;
-        info.pushConstantRangeCount = 1;
-        info.pPushConstantRanges = &range;
-        return device.createPipelineLayout(info);
-    };
-
-    m_singlePipelineLayout = makePipelineLayout(m_singleLayout);
-    m_doublePipelineLayout = makePipelineLayout(m_doubleLayout);
+        for (uint32_t binding = 0; binding < stage.inputCount; ++binding) {
+            vk::WriteDescriptorSet w{};
+            w.dstSet = stage.set;
+            w.dstBinding = binding;
+            w.descriptorType = vk::DescriptorType::eCombinedImageSampler;
+            w.descriptorCount = 1;
+            w.pImageInfo = &stage.inputs[binding];
+            device.updateDescriptorSets(1, &w, 0, nullptr);
+        }
+    }
 }
 
 vk::Pipeline BloomPass::buildPipeline(const std::string& fragmentPath, vk::RenderPass pass,
@@ -422,34 +430,87 @@ vk::Pipeline BloomPass::buildPipeline(const std::string& fragmentPath, vk::Rende
     return result.value;
 }
 
+// A layout is made of what a row samples and how many bytes it is pushed; a pipeline of that, the row's shader and its render pass. A row that agrees with an
+// earlier one takes its: the two blurs, the two composites.
 void BloomPass::createPipelines() {
-    m_brightPipeline = buildPipeline("assets/shaders/bloom_bright.spv", m_hdrPass, m_singlePipelineLayout);
-    m_blurPipeline = buildPipeline("assets/shaders/bloom_blur.spv", m_hdrPass, m_singlePipelineLayout);
-    m_compositePipeline = buildPipeline("assets/shaders/bloom_composite.spv", m_outputPass, m_doublePipelineLayout);
+    vk::Device device = m_deviceRef.GetDevice();
+
+    for (std::size_t i = 0; i < m_stages.size(); ++i) {
+        Stage& stage = m_stages[i];
+        for (std::size_t j = 0; j < i; ++j) {
+            const Stage& made = m_stages[j];
+            if (made.inputCount != stage.inputCount || made.pushSize != stage.pushSize) continue;
+            stage.layout = made.layout;
+            if (made.renderPass == stage.renderPass && std::strcmp(made.shader, stage.shader) == 0) {
+                stage.pipeline = made.pipeline;
+            }
+        }
+
+        if (!stage.layout) {
+            vk::PushConstantRange range{};
+            range.stageFlags = vk::ShaderStageFlagBits::eFragment;
+            range.offset = 0;
+            range.size = stage.pushSize;
+
+            const vk::DescriptorSetLayout set = stage.inputCount == 1 ? m_singleLayout : m_doubleLayout;
+            vk::PipelineLayoutCreateInfo info{};
+            info.setLayoutCount = 1;
+            info.pSetLayouts = &set;
+            info.pushConstantRangeCount = 1;
+            info.pPushConstantRanges = &range;
+            stage.layout = device.createPipelineLayout(info);
+            m_pipelineLayouts.push_back(stage.layout);
+        }
+        if (!stage.pipeline) {
+            stage.pipeline = buildPipeline(stage.shader, stage.renderPass, stage.layout);
+            m_pipelines.push_back(stage.pipeline);
+        }
+    }
 }
 
-void BloomPass::recordPass(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer framebuffer,
-                           uint32_t width, uint32_t height, vk::Pipeline pipeline,
-                           vk::PipelineLayout layout, vk::DescriptorSet set,
-                           const Params& params) const {
+BloomPass::Params BloomPass::paramsFor(PostStage step) const {
+    Params params{};
+    switch (step) {
+    case PostStage::Bright:
+        params.value = glm::vec4(m_settings.threshold, m_settings.softKnee, 0.0f, 0.0f);
+        break;
+    case PostStage::BlurAcross:
+        // One texel of the half-resolution images, across.
+        params.value = glm::vec4(1.0f / static_cast<float>(m_halfWidth), 0.0f, 0.0f, 0.0f);
+        break;
+    case PostStage::BlurDown:
+        params.value = glm::vec4(0.0f, 1.0f / static_cast<float>(m_halfHeight), 0.0f, 0.0f);
+        break;
+    case PostStage::CompositeWithBloom:
+    case PostStage::CompositeSceneOnly:
+        params.value = CompositeValue(m_settings);
+        break;
+    case PostStage::Count:
+        break;   // not a pass: PlanFor names none
+    }
+    return params;
+}
+
+void BloomPass::recordStage(vk::CommandBuffer cmd, const Stage& stage, const Params& params) const {
     vk::RenderPassBeginInfo begin{};
-    begin.renderPass = pass;
-    begin.framebuffer = framebuffer;
+    begin.renderPass = stage.renderPass;
+    begin.framebuffer = stage.framebuffer;
     begin.renderArea.offset = vk::Offset2D{0, 0};
-    begin.renderArea.extent = vk::Extent2D{width, height};
+    begin.renderArea.extent = stage.extent;
     // loadOp is DontCare on every attachment here, so there is nothing to clear.
     begin.clearValueCount = 0;
 
     cmd.beginRenderPass(begin, vk::SubpassContents::eInline);
 
-    const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
-    const vk::Rect2D scissor{{0, 0}, {width, height}};
+    const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(stage.extent.width), static_cast<float>(stage.extent.height),
+                                0.0f, 1.0f};
+    const vk::Rect2D scissor{{0, 0}, stage.extent};
     cmd.setViewport(0, 1, &viewport);
     cmd.setScissor(0, 1, &scissor);
 
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, 1, &set, 0, nullptr);
-    cmd.pushConstants(layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(Params), &params);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, stage.pipeline);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, stage.layout, 0, 1, &stage.set, 0, nullptr);
+    cmd.pushConstants(stage.layout, vk::ShaderStageFlagBits::eFragment, 0, stage.pushSize, &params);
 
     // Three vertices, no buffers: the fullscreen triangle.
     cmd.draw(3, 1, 0, 0);
@@ -480,51 +541,9 @@ void BloomPass::RecordOverlay(vk::CommandBuffer cmd,
 }
 
 void BloomPass::Record(vk::CommandBuffer cmd) const {
-    // 4. only, for a scene of display values (RenderSettings::SceneEncoding),
-    // and for a scene that turned the bloom down to nothing. The composite
-    // reads scene + bloom * intensity, so at an intensity of exactly zero the
-    // three passes that produce `bloom` are producing a term that adds nothing
-    // - for every finite value, bloom * 0 is a zero and scene + 0 is scene -
-    // and the scene-only set, which binds the scene in bloom's place, gives
-    // the composite the same push constant and the same sum. Three
-    // half-resolution passes a frame, for a game that does not want them.
-    // The composite is never skipped: it writes the image --screenshot reads
-    // and the screen overlay loads.
-    if (!RunsBloomChain(m_settings) || m_settings.intensity == 0.0f) {
-        Params composite{};
-        composite.value = CompositeValue(m_settings);
-        recordPass(cmd, m_outputPass, m_outputFramebuffer, m_width, m_height,
-                   m_compositePipeline, m_doublePipelineLayout, m_compositeSceneOnlySet, composite);
-        return;
+    for (const PostStage step : PlanFor(m_settings)) {
+        recordStage(cmd, m_stages[static_cast<std::size_t>(step)], paramsFor(step));
     }
-
-    const float texelX = 1.0f / static_cast<float>(m_halfWidth);
-    const float texelY = 1.0f / static_cast<float>(m_halfHeight);
-
-    // 1. Threshold the scene into the half-resolution bright image.
-    Params bright{};
-    bright.value = glm::vec4(m_settings.threshold, m_settings.softKnee, 0.0f, 0.0f);
-    recordPass(cmd, m_hdrPass, m_brightFramebuffer, m_halfWidth, m_halfHeight,
-               m_brightPipeline, m_singlePipelineLayout, m_sceneSet, bright);
-
-    // 2. Horizontal blur, bright -> blur.
-    Params horizontal{};
-    horizontal.value = glm::vec4(texelX, 0.0f, 0.0f, 0.0f);
-    recordPass(cmd, m_hdrPass, m_blurFramebuffer, m_halfWidth, m_halfHeight,
-               m_blurPipeline, m_singlePipelineLayout, m_brightSet, horizontal);
-
-    // 3. Vertical blur, blur -> bright. Ping-ponging back means the chain needs
-    //    two half-resolution images rather than three.
-    Params vertical{};
-    vertical.value = glm::vec4(0.0f, texelY, 0.0f, 0.0f);
-    recordPass(cmd, m_hdrPass, m_brightFramebuffer, m_halfWidth, m_halfHeight,
-               m_blurPipeline, m_singlePipelineLayout, m_blurSet, vertical);
-
-    // 4. Add it back to the scene, tone map, encode.
-    Params composite{};
-    composite.value = CompositeValue(m_settings);
-    recordPass(cmd, m_outputPass, m_outputFramebuffer, m_width, m_height,
-               m_compositePipeline, m_doublePipelineLayout, m_compositeSet, composite);
 }
 
 } // namespace Supersonic
