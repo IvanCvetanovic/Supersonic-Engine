@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <numeric>
 #include <set>
 #include <tuple>
@@ -472,7 +473,9 @@ void follow(entt::registry& registry, Formation& formation, const std::vector<en
                     formation.leaderThere)) {
             sent = true;
         }
-        if (status != NavAgentComponent::Status::Arrived && status != NavAgentComponent::Status::Stuck) settled = false;
+        if (status != NavAgentComponent::Status::Arrived && status != NavAgentComponent::Status::Stuck && NavAgentSystem::CanWalk(registry, entity)) {
+            settled = false;
+        }
     }
     if (formation.status == FormationStatus::Moving && formation.leaderThere && !sent && settled) formation.status = FormationStatus::Arrived;
 }
@@ -725,16 +728,22 @@ void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world
         std::vector<glm::vec2> positions;
         positions.reserve(entities.size());
         for (const entt::entity entity : entities) positions.push_back(planar(plane, registry.get<TransformComponent>(entity).position));
+        // A member NavAgentSystem will not walk (a child, a dynamic body, one a path follower moves, no speed) keeps its place in the group, but
+        // the leader neither waits for it nor goes at its pace.
+        std::vector<entt::entity> walkers;
+        std::copy_if(entities.begin(), entities.end(), std::back_inserter(walkers),
+                     [&](entt::entity entity) { return NavAgentSystem::CanWalk(registry, entity); });
 
         if (!formation.placed) {
+            const std::vector<entt::entity>& placing = walkers.empty() ? entities : walkers;
             glm::vec2 middle(0.0f);
-            for (const glm::vec2& at : positions) middle += at;
-            formation.leader = middle / static_cast<float>(positions.size());
+            for (const entt::entity entity : placing) middle += planar(plane, registry.get<TransformComponent>(entity).position);
+            formation.leader = middle / static_cast<float>(placing.size());
             formation.heading = facingOf(registry, entities.front(), plane);
             formation.placed = true;
             formation.reassign = true;
         }
-        const Pace pace = paceOf(registry, entities, m_settings);
+        const Pace pace = paceOf(registry, walkers, m_settings);
         const glm::vec2 velocity = moveLeader(formation, world, pace, m_settings, tick, dt);
         const float kept = formation.heading.x * formation.assignedHeading.x + formation.heading.y * formation.assignedHeading.y;
         if (formation.reassign || kept < DetMath::cos(std::max(0.0f, m_settings.reassignAngle))) {

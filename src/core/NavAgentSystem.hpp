@@ -107,6 +107,10 @@ bool Stop(entt::registry& registry, entt::entity entity);
 // pushing at a wall gives up although its goal is renewed every tick. Anything else is MoveTo. What a formation hands its members (core/Formations.hpp).
 bool Retarget(entt::registry& registry, entt::entity entity, const glm::vec3& point);
 
+// Whether Update can walk the unit for its orders: a switched-on agent with a place and a speed, not a child of another, not a dynamic body and not moved
+// by a path follower.
+bool CanWalk(const entt::registry& registry, entt::entity entity);
+
 // How near its goal point `agent` counts as arrived when `there` units are gathered at that point: its arriveRadius, wider with groupArrival by the room
 // that many take. What Update uses, for a caller that moves a crowd on from a point before Update can count them there (core/OrderSystem.hpp).
 float ArrivalRadius(const NavAgentComponent& agent, uint32_t there);

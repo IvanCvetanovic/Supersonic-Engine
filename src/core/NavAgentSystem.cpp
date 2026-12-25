@@ -767,6 +767,12 @@ bool Retarget(entt::registry& registry, entt::entity entity, const glm::vec3& po
     return true;
 }
 
+bool CanWalk(const entt::registry& registry, entt::entity entity) {
+    if (!registry.valid(entity) || !registry.all_of<NavAgentComponent, TransformComponent>(entity)) return false;
+    if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return false;
+    return usable(registry.get<NavAgentComponent>(entity).maxSpeed) > 0.0f && movable(registry, entity) && !followed(registry, entity);
+}
+
 float ArrivalRadius(const NavAgentComponent& agent, uint32_t there) { return std::max(usable(agent.arriveRadius), kOnGoal) + spreadOver(agent, there); }
 
 bool Walkable(const NavBounds& bounds, const NavCostMap& map, const glm::vec2& from, const glm::vec2& to) {

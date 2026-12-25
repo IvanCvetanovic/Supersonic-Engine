@@ -20,6 +20,7 @@
 #include "core/NavClearance.hpp"
 #include "core/NavGrid.hpp"
 #include "core/OrderSystem.hpp"
+#include "core/PathFollowerSystem.hpp"
 #include "core/RuntimeState.hpp"
 #include "core/SaveGame.hpp"
 #include "core/SceneSerializer.hpp"
@@ -733,6 +734,46 @@ void testAHeavyMembersPathIsNotSearchedEveryTick() {
         const std::string name = "acceleration " + std::to_string(acceleration);
         CHECK_MSG(onPath > 300u, name + ": " + std::to_string(onPath) + " member-ticks on a path, too few to tell");
         CHECK_MSG(searched * 10u < onPath, name + ": " + std::to_string(searched) + " of " + std::to_string(onPath) + " member-ticks started a new path");
+    }
+}
+
+// A member NavAgentSystem never walks (a child of another, a dynamic body, one a path follower moves, one with no speed) is not waited for, nor does it
+// set the leader's pace or place: the group arrives without it.
+void testAMemberThatCannotWalkIsNotWaitedFor() {
+    for (int kind = 0; kind < 4; ++kind) {
+        Ground ground(60, 60, false);
+        entt::registry registry;
+        std::vector<entt::entity> units;
+        for (int i = 0; i < 4; ++i) units.push_back(makeUnit(registry, 5.5f + 2.0f * static_cast<float>(i), 5.5f));
+        const entt::entity held = units[3];
+        NavAgentComponent& agent = registry.get<NavAgentComponent>(held);
+        if (kind == 0) {
+            const entt::entity parent = registry.create();
+            registry.emplace<TransformComponent>(parent);
+            registry.emplace<HierarchyComponent>(held).parent = parent;
+            agent.maxSpeed = 0.5f;
+        } else if (kind == 1) {
+            registry.emplace<RigidBodyComponent>(held).isKinematic = false;
+            agent.maxSpeed = 0.5f;
+        } else if (kind == 2) {
+            CHECK(PathFollowerSystem::FollowRoute(registry, held, {{60.0f, 0.0f, 5.5f}}, 0.0f));
+            agent.maxSpeed = 0.5f;
+        } else {
+            agent.maxSpeed = 0.0f;
+        }
+        CHECK(!NavAgentSystem::CanWalk(registry, held));
+        CHECK(NavAgentSystem::CanWalk(registry, units[0]));
+        FormationStore store;
+        const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 1.0f));
+        CHECK(store.Move(group, {30.5f, 0.0f, 30.5f}));
+        int ticks = 0;
+        for (; ticks < 60 * 60 && store.Find(group)->status != FormationStatus::Arrived; ++ticks) step(registry, store, ground.world);
+        const std::string name = "case " + std::to_string(kind);
+        CHECK_MSG(store.Find(group)->status == FormationStatus::Arrived, name);
+        CHECK_EQ(store.Find(group)->members.size(), 4u);
+        // At the walkers' pace (3.4 m/s for the leader), not the held one's.
+        CHECK_MSG(ticks < 60 * 20, name + ": " + std::to_string(ticks) + " ticks");
+        for (int i = 0; i < 3; ++i) CHECK_MSG(glm::length(planeOf(registry, units[static_cast<size_t>(i)]) - glm::vec2(30.5f, 30.5f)) < 3.0f, name);
     }
 }
 
@@ -1610,6 +1651,7 @@ static void runTests() {
     testABlockedSlotMovesToTheNearestOpenCell();
     testASlotInAThinWallStaysOnItsSide();
     testAHeavyMembersPathIsNotSearchedEveryTick();
+    testAMemberThatCannotWalkIsNotWaitedFor();
     testMembersSharingAPlaceSettle();
     testAGoalNothingReachesIsStuck();
     testAWallBuiltOnTheLeadersPathIsFoundOut();
