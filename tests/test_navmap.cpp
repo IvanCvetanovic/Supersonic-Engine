@@ -379,7 +379,8 @@ void testTheSpiralIsASortOfEveryCell() {
     size_t asked = 0;
     size_t wrong = 0;
     for (const Seeded& s : { Seeded{ 13, 7, 4, 80 }, Seeded{ 24, 24, 7, 92 }, Seeded{ 24, 24, 8, 99 }, Seeded{ 5, 37, 12, 97 },
-                             Seeded{ 1, 9, 2, 50 }, Seeded{ 9, 1, 3, 50 } }) {
+                             Seeded{ 1, 9, 2, 50 }, Seeded{ 9, 1, 3, 50 },
+                             Seeded{ 97, 3, 14, 98 }, Seeded{ 3, 97, 15, 98 } }) {
         const NavCostMap map = seeded(s);
         for (uint32_t y = 0; y < map.Height(); ++y) {
             for (uint32_t x = 0; x < map.Width(); ++x) {
@@ -397,6 +398,21 @@ void testTheSpiralIsASortOfEveryCell() {
         }
     }
     CHECK_MSG(asked > 2000 && wrong == 0, std::to_string(wrong) + " of " + std::to_string(asked) + " differ");
+}
+
+// A long thin map at the cap is walked in a time that its cells bound, not the square of its length.
+void testALongThinMapIsNotWalkedInTheSquareOfItsLength() {
+    for (const auto& size : { std::pair<uint32_t, uint32_t>{ 65536, 16 }, std::pair<uint32_t, uint32_t>{ 16, 65536 } }) {
+        NavCostMap map = openMap(size.first, size.second);
+        map.Fill(NavCostMap::kBlocked);
+        const NavCell far{ size.first - 1, size.second - 1 };
+        map.SetCost(far.x, far.y, 1);
+        NavCell found{ 0, 0 };
+        uint64_t looked = 0;
+        CHECK(NavNearestFree(map, NavCell{ 0, 0 }, found, kNavAllRings, &looked) && found == far);
+        CHECK_MSG(looked <= 8 * map.CellCount(), std::to_string(looked) + " cells asked about of " + std::to_string(map.CellCount()));
+        CHECK_MSG(looked >= map.CellCount(), "every cell was: " + std::to_string(looked));
+    }
 }
 
 // CONTROL: corners before sides is a different answer somewhere, so the walk's order is what the test reads.
@@ -1194,6 +1210,7 @@ void runTests() {
     testAFieldCacheSeesOnlyTheChangesOfItsClass();
     testTheNearestFreeCellIsTheFirstOfTheSpiral();
     testTheSpiralIsASortOfEveryCell();
+    testALongThinMapIsNotWalkedInTheSquareOfItsLength();
     testTheSpiralOracleCanTellAnotherOrder();
     testAFootprintFitsOnlyInsideTheMapOnOpenCells();
     testPlacingForAClassKeepsItsMargin();

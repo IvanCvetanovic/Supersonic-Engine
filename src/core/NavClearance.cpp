@@ -60,17 +60,23 @@ bool NavCanPlace(const NavCostMap& map, const NavFootprint& footprint) {
     return true;
 }
 
-bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing) {
+bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing, uint64_t* looked) {
+    uint64_t unwatched = 0;
+    uint64_t& count = looked ? *looked : unwatched;
+    count = 0;
     if (!map.Contains(from.x, from.y)) return false;
     const int64_t width = map.Width();
     const int64_t height = map.Height();
     const int64_t fromX = from.x;
     const int64_t fromY = from.y;
-    // No cell is farther than this, so a walk with no limit ends.
-    const int64_t farthest = std::max({ fromX, width - 1 - fromX, fromY, height - 1 - fromY });
+    // How far the map goes from `from` along each axis. No cell is farther than the larger, so a walk with no limit ends.
+    const int64_t acrossMost = std::max(fromX, width - 1 - fromX);
+    const int64_t downMost = std::max(fromY, height - 1 - fromY);
+    const int64_t farthest = std::max(acrossMost, downMost);
     const int64_t rings = std::min(static_cast<int64_t>(maxRing), farthest);
 
     const auto take = [&](int64_t dx, int64_t dy) {
+        ++count;
         const int64_t x = fromX + dx;
         const int64_t y = fromY + dy;
         if (x < 0 || y < 0 || x >= width || y >= height) return false;
@@ -84,7 +90,11 @@ bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, ui
     if (take(0, 0)) return true;
     for (int64_t ring = 1; ring <= rings; ++ring) {
         // Within a ring, by how far off the middle of a side, then top to bottom: the four rows that hold such cells.
-        for (int64_t off = 0; off <= ring; ++off) {
+        // No farther off than the map goes beside a side that is still on it: past that every cell of the ring is outside, and on a
+        // long thin map walking them would cost the square of its length.
+        const int64_t endsMost = ring <= downMost ? std::min(ring, acrossMost) : 0;   // the top and bottom rows of the ring
+        const int64_t sidesMost = ring <= acrossMost ? std::min(ring, downMost) : 0;  // its left and right columns
+        for (int64_t off = 0; off <= std::max(endsMost, sidesMost); ++off) {
             if (row(off, -ring)) return true;
             if (off != ring) {
                 if (row(ring, -off)) return true;

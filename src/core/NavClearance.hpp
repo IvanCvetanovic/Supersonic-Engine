@@ -52,7 +52,11 @@ inline constexpr uint32_t kNavAllRings = 0xFFFFFFFFu;
 //
 // False (and `out` untouched) when `from` is outside the map or no open cell is within `maxRing` rings. "Free" is open, not reachable:
 // a cell walled off from the rest is free, and a game that needs a reachable one asks a flow field.
-bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing = kNavAllRings);
+//
+// The walk costs no more than a few times the cells of the map, however long and thin it is. `looked`, when given, is set to how many
+// cells it asked about (ones past the edge included), for a caller that watches its own budget.
+bool NavNearestFree(const NavCostMap& map, const NavCell& from, NavCell& out, uint32_t maxRing = kNavAllRings,
+                    uint64_t* looked = nullptr);
 
 // The class maps of one base map, each made when it is first asked for and kept until the base's content changes. A value the game
 // owns beside its map. Derived data, a function of the base map and the radius: nothing to hash or save (a FlowFieldCache hashes the
