@@ -1,4 +1,7 @@
 #include "editor/InspectorPanel.hpp"
+#include "core/Beam.hpp"
+#include "core/EffectsWorld.hpp"
+#include "core/WeaponEffects.hpp"
 #include "core/CameraFollow.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "editor/CameraRigInspector.hpp"
@@ -2480,6 +2483,50 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // 7g2. The weapon effects kit (HP9). A path box applies on Enter or when it is left (every prefix of a path is a path that would be asked for), and takes a drop.
+    const auto effectPath = [](const char* label, const char* payload, std::string& value) {
+        char buffer[512] = {};
+        std::memcpy(buffer, value.data(), std::min(value.size(), sizeof(buffer) - 1));
+        const bool entered = ImGui::InputText(label, buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (entered || ImGui::IsItemDeactivatedAfterEdit()) value = buffer;
+        std::string dropped;
+        if (acceptAssetDrop(payload, dropped)) value = dropped;
+    };
+    if (registry.all_of<BeamComponent>(entity)) {
+        if (removableHeader<BeamComponent>("Beam", registry, entity)) {
+            auto& beam = registry.get<BeamComponent>(entity);
+            ImGui::DragFloat3("Start##beam", &beam.start.x, 0.05f);
+            ImGui::DragFloat3("End##beam", &beam.end.x, 0.05f);
+            ImGui::DragFloat("Width##beam", &beam.width, 0.005f, 0.0f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::ColorEdit4("Color##beam", glm::value_ptr(beam.color), ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_Float);
+            effectPath("Texture##beam", "SUPERSONIC_TEXTURE", beam.texturePath);
+            static const char* kBlends[] = {"Alpha", "Premultiplied", "Additive"};
+            static const MaterialComponent::BlendMode kModes[] = {MaterialComponent::BlendMode::Alpha, MaterialComponent::BlendMode::Premultiplied, MaterialComponent::BlendMode::Additive};
+            int blend = beam.blend == MaterialComponent::BlendMode::Alpha ? 0 : beam.blend == MaterialComponent::BlendMode::Premultiplied ? 1 : 2;
+            if (ImGui::Combo("Blend##beam", &blend, kBlends, 3)) beam.blend = kModes[blend];
+            ImGui::Checkbox("Unlit##beam", &beam.unlit);
+            ImGui::DragFloat("Trail##beam", &beam.trail, 0.05f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("Above 0 on a projectile: a tracer this long, back along its flight. Start and End are not used.");
+        }
+    }
+    if (registry.all_of<WeaponFeedbackComponent>(entity)) {
+        if (removableHeader<WeaponFeedbackComponent>("Weapon Feedback", registry, entity)) {
+            auto& feedback = registry.get<WeaponFeedbackComponent>(entity);
+            if (!registry.all_of<ProjectileComponent>(entity)) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No Projectile on this entity: nothing calls it.");
+            effectPath("Muzzle Prefab##feedback", "SUPERSONIC_PREFAB", feedback.muzzlePrefab);
+            effectPath("Surface Table##feedback", "SUPERSONIC_SURFACES", feedback.surfaceTable);
+            ImGui::TextDisabled("Empty: the game's own surface table.");
+            ImGui::Checkbox("Impacts##feedback", &feedback.impacts);
+        }
+    }
+    if (registry.all_of<LightPulseComponent>(entity)) {
+        if (removableHeader<LightPulseComponent>("Light Pulse", registry, entity)) {
+            auto& pulse = registry.get<LightPulseComponent>(entity);
+            ImGui::DragFloat("Duration##pulse", &pulse.duration, 0.005f, 0.0f, 60.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextDisabled("Fades an effect's Light to nothing. It does nothing on a light of the scene.");
+        }
+    }
+
     // 7h. First-person aim, recoil and camera feel (HP10)
     if (registry.all_of<PlayerAimComponent>(entity)) {
         if (removableHeader<PlayerAimComponent>("Player Aim", registry, entity)) {
@@ -3583,6 +3630,18 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<ProjectileComponent>(entity) && ImGui::MenuItem("Projectile")) {
             registry.emplace<ProjectileComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<BeamComponent>(entity) && ImGui::MenuItem("Beam")) {
+            registry.emplace<BeamComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<ProjectileComponent>(entity) && !registry.all_of<WeaponFeedbackComponent>(entity) && ImGui::MenuItem("Weapon Feedback")) {
+            registry.emplace<WeaponFeedbackComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (registry.all_of<LightComponent>(entity) && !registry.all_of<LightPulseComponent>(entity) && ImGui::MenuItem("Light Pulse")) {
+            registry.emplace<LightPulseComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<PlayerAimComponent>(entity) && ImGui::MenuItem("Player Aim")) {

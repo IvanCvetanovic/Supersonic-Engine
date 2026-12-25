@@ -1,0 +1,40 @@
+{
+  "Version": 2,
+  "Tag": "MuzzleFlash",
+  "Transform": {
+    "Position": [0, 0, 0],
+    "Rotation": [0, 0, 0],
+    "Scale": [1, 1, 1]
+  },
+  "Script": {
+    "Name": "TimedDestroyScript",
+    "Enabled": true,
+    "Parameters": {"Lifetime": 0.12}
+  },
+  "ParticleEmitter": {
+    "MaxParticles": 4,
+    "EmitRate": 0,
+    "ParticleLifetime": 0.1,
+    "StartColor": [5, 3.5, 1.5, 1],
+    "EndColor": [3, 1, 0.2, 0.2],
+    "VelocityRange": [0, 0, 0],
+    "ParticleSize": 0.55,
+    "Loop": false,
+    "Bursts": [{"Time": 0, "Count": 1, "Cycles": 1, "Interval": 0.1}],
+    "TexturePath": "assets/textures/weapons/flash_atlas.png",
+    "AtlasColumns": 2,
+    "AtlasRows": 2,
+    "FrameOverLife": true,
+    "Blend": "Additive",
+    "Unlit": true
+  },
+  "Light": {
+    "Type": 1,
+    "Color": [1, 0.75, 0.4],
+    "Intensity": 9,
+    "Range": 6,
+    "CastsShadow": false
+  },
+  "LightPulse": {"Duration": 0.1},
+  "HasRenderable": false
+}

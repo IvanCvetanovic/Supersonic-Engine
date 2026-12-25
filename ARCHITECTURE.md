@@ -5717,6 +5717,18 @@ A collider belongs to an entity and follows that entity's transform; a joint is 
 
 Every query walks every zone: there is no broad phase, which is right for tens of characters and not for thousands. Also not built: an overlap query over zones, a script ABI call, joint overrides on a simulated pose (they are presentation), a surface id per zone (a hit reports the entity's).
 
+### 8n. The weapon effects kit (HP9)
+
+What a shot looks and sounds like, all of it presentation: nothing here is in a state hash, a checkpoint or a recording, and a game that uses none of it draws what it drew. Sample prefabs, pictures, clips, a surface table (`assets/materials/weapons.surfaces`) and `assets/scenes/WeaponEffects.scene` show it; `tools/make_weapon_assets.py` makes the pictures and clips.
+
+| | |
+|---|---|
+| The beam | `BeamComponent` (`core/Beam.hpp`): a quad from `start` to `end` turned about its own axis toward the eye, on the particle pass (sorted with the particles; its own model matrix). With `trail` above 0 on a projectile it is a tracer behind it |
+| The effects world | `EffectsWorld` (`core/EffectsWorld.hpp`): a second registry in the simulation registry's context. Prefabs played there draw emitters, beams and lights only; they age by the world delta, end by their `Lifetime`, number at most 256 (the oldest is dropped) and are emptied when the scene is replaced. A tracer of a hitscan shot and following an entity or a joint are here |
+| Lights | `LightPulseComponent` fades an effect's light; effect lights fill only the slots the scene leaves and cast no shadow |
+| The glue | `WeaponEffects` (`core/WeaponEffects.hpp`): `Muzzle` and `Impact` (the surface table's `impactEffect` and `impactCue`, 7u). A `WeaponFeedbackComponent` on a projectile has the tick call them: a flash on the tick the mover first moves it, an impact per non-trigger hit, inside the `physics` step |
+| Not built | Trails and ribbons, ground bounce of shells, soft particles, decals (the table names one; the engine draws none), a script verb, effects in a save or replay |
+
 ### 9. Game runtime and packaging
 
 #### The manifest

@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The weapon effects samples, and the inspector's Beam, Weapon Feedback and Light Pulse sections (HP9)    the commit that carries this entry, 25 December 2026
+Level:      Additive: assets and editor
+Changed:    `assets/prefabs/weapons/`, `assets/textures/weapons/`, `assets/audio/weapons/` (made by `tools/make_weapon_assets.py`), `assets/materials/weapons.surfaces` and `assets/scenes/WeaponEffects.scene` are in the engine's project. The inspector has sections and Add Component entries for the three components. No `assets/materials/default.surfaces` is shipped.
+Affects:    A packaged export of the engine's own project now copies them. A game's own project is not touched.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_weaponfx` (the table, cues and prefabs read, a headless run of the sample scene), with mutation controls; frames of the sample scene looked at on lavapipe. No game suite run.
+
 ### A shot's flash and a hit's effect and cue, `WeaponFeedbackComponent` (HP9)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour only for a projectile that carries the component; new component and codec key
 Changed:    A projectile with `WeaponFeedbackComponent` (codec key `"WeaponFeedback": {"Impacts": bool, "MuzzlePrefab": path, "SurfaceTable": path}`) plays its muzzle prefab in the effects world on the tick the mover first moves it, along its velocity, and each of its non-trigger hits plays the surface table's `impactEffect` at the point (+Y along the normal) and requests its `impactCue` on the presentation cue queue. `WeaponEffects` (`core/WeaponEffects.hpp`) has `Muzzle`, `Impact` and `RotationFromUp` for a hitscan game. The work is inside the tick's `physics` step and reads the simulation without writing to it: no state hash, stream, checkpoint or recording changes. `ProjectileSystem::WouldMove` is public (the mover's own filter, unchanged).

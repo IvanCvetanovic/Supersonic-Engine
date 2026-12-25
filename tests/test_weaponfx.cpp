@@ -15,6 +15,7 @@
 #include "core/RandomService.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationHost.hpp"
+#include "core/SoundCue.hpp"
 #include "core/SurfaceTable.hpp"
 #include "core/WeaponEffects.hpp"
 #include "core/StateHash.hpp"
@@ -31,7 +32,10 @@
 #include <fstream>
 #include <limits>
 #include <utility>
+#include <iterator>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -814,6 +818,90 @@ void testTheTickCallsTheGlue() {
     }
 }
 
+// ---- the shipped samples (HP9, step 6) -----------------------------------------------------------------------------------------
+
+std::string slurp(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::map<std::string, int> effectTags(const entt::registry& simulation) {
+    std::map<std::string, int> out;
+    const EffectsWorld* world = EffectsWorld::Find(simulation);
+    if (world == nullptr) return out;
+    for (auto [entity, tag] : world->Registry().view<TagComponent>().each()) ++out[tag.tag];
+    return out;
+}
+
+void testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe() {
+    SurfaceTable table;
+    std::string error;
+    CHECK_MSG(SurfaceTable::Parse(slurp("assets/materials/weapons.surfaces"), table, error), error);
+    CHECK_EQ(table.Entries().size(), size_t{3});
+    for (const SurfaceEntry& entry : table.Entries()) {
+        CHECK_MSG(std::filesystem::exists(entry.impactEffect), entry.impactEffect);
+        SoundCue cue;
+        CHECK_MSG(SoundCue::Parse(slurp(entry.impactCue), entry.impactCue, cue, error), entry.impactCue + ": " + error);
+        CHECK(!cue.clips.empty());
+        for (const SoundCueClip& clip : cue.clips) CHECK_MSG(std::filesystem::file_size(clip.path) > 44, clip.path);
+    }
+
+    entt::registry sim;
+    EffectsWorld& effects = EffectsWorld::For(sim);
+    for (const char* path : {"assets/prefabs/weapons/muzzle_flash.prefab", "assets/prefabs/weapons/impact_metal.prefab", "assets/prefabs/weapons/impact_dirt.prefab",
+                             "assets/prefabs/weapons/impact_concrete.prefab"}) {
+        const entt::entity root = effects.Play(path, {});
+        CHECK_MSG(root != entt::null, path);
+        if (root == entt::null) continue;
+        const auto* emitter = effects.Registry().try_get<ParticleEmitterComponent>(root);
+        CHECK_MSG(emitter != nullptr, path);
+        if (emitter != nullptr) {
+            CHECK_MSG(std::filesystem::exists(emitter->texturePath), emitter->texturePath);
+            CHECK(!emitter->bursts.empty());
+        }
+    }
+    // The flash is a four-cell atlas played over its life, added to the light behind it, with a light that pulses; the metal hit throws sparks into a cone.
+    const entt::entity flash = effects.Play("assets/prefabs/weapons/muzzle_flash.prefab", {});
+    if (flash != entt::null) {
+        const auto& emitter = effects.Registry().get<ParticleEmitterComponent>(flash);
+        CHECK(emitter.atlasColumns == 2 && emitter.atlasRows == 2 && emitter.frameOverLife && emitter.unlit);
+        CHECK(emitter.blend == MaterialComponent::BlendMode::Additive);
+        CHECK_MSG((effects.Registry().all_of<LightComponent, LightPulseComponent>(flash)), "a light that pulses");
+    }
+    const entt::entity metal = effects.Play("assets/prefabs/weapons/impact_metal.prefab", {});
+    if (metal != entt::null) {
+        const auto& emitter = effects.Registry().get<ParticleEmitterComponent>(metal);
+        CHECK(emitter.coneAngle == 70.0f && emitter.speedMax > emitter.speedMin && emitter.speedMax == 4.0f);
+        CHECK(emitter.direction == EmitterDirection::Spread);
+    }
+}
+
+void testTheSampleSceneShootsThreeWalls() {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = "assets/scenes/WeaponEffects.scene";
+    options.maxFrames = 1000;
+    options.fixedDelta = kTick;
+    CHECK_MSG(std::filesystem::exists(options.scenePath), "the sample scene");
+    if (!std::filesystem::exists(options.scenePath)) return;
+    SimulationHost host(options);
+    host.RunFrames(150);
+    const std::map<std::string, int> tags = effectTags(host.Registry());
+    CHECK_EQ(tags.count("MuzzleFlash") ? tags.at("MuzzleFlash") : 0, 3);
+    for (const char* name : {"ImpactMetal", "ImpactDirt", "ImpactConcrete"}) CHECK_MSG(tags.count(name) && tags.at(name) == 1, name);
+    std::set<std::string> cues;
+    if (const PresentationCueQueue* queue = PresentationCueQueue::Find(host.Registry())) {
+        for (const PresentationCueRequest& request : queue->requests) cues.insert(request.cue);
+    }
+    CHECK_EQ(cues.size(), size_t{3});
+    size_t beams = 0;
+    for (auto [entity, beam] : host.Registry().view<BeamComponent>().each()) {
+        ++beams;
+        CHECK_MSG(beam.texturePath.empty() || std::filesystem::exists(beam.texturePath), beam.texturePath);
+    }
+    CHECK(beams >= 1);
+}
+
 void runTests() {
     testTheBeamQuadRunsFromTailToHead();
     testTheBeamQuadIsAcrossTheEyeAtAnyAngle();
@@ -839,8 +927,10 @@ void runTests() {
     testAHitPlaysTheSurfacesEffectAndItsCue();
     testTheGlueMovesNoHashAndTouchesNoSimulationStream();
     testTheTickCallsTheGlue();
+    testTheSampleSurfaceTableAndPrefabsAreWhatTheyShouldBe();
+    testTheSampleSceneShootsThreeWalls();
 }
 
 } // namespace
 
-TEST_MAIN("test_weaponfx", 188)
+TEST_MAIN("test_weaponfx", 232)
