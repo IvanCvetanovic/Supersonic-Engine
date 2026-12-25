@@ -2135,6 +2135,16 @@ Verified:   `test_nav` (the eight mesh cases fail without the change) on GCC 13.
 **Switch:** the type is opt-in.
 **Verified:** `test_spline` (analytic lengths, golden samples made by `tools/spline_ref.py` and held by `tools/check.sh docs`), on GCC 13.3, Release, Werror.
 
+### HK7, step 4: the mist is drawn, by the stock shader and by a game's surface shaders    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (the picture of a scene whose `FogHeightFalloff` is above 0), Build (shader batch W6-1: `frag.spv` and `frag_compact.spv` change, and so do the bytes of `vert.spv`, `sky_vert.spv`, `sky_frag.spv`, `grid_vert.spv` and `world_shape_vert.spv`, whose modules declare the whole scene block)
+Changed:    A lit surface, and a surface shader's `SurfaceFog`, apply the fog through one include, `assets/shaders/fog.glsl`: with a falloff above 0 the fog is full at and below `FogBaseHeight` and thins as exp(-falloff x height) above it, along the whole ray from the camera (`renderer/FogHeight.hpp` is the CPU twin). With a falloff of 0 it is the distance fog, to the pixel. `scene_ubo.glsl` declares `fogHeight` and `surfaceClock`, so `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL` can be read by a game's shader. The sky, unlit surfaces and sprites take no fog of either kind, as before.
+Affects:    a scene that sets `FogHeightFalloff` above 0: it draws mist where it drew the distance fog. No other scene. A game with its own surface shader: `SurfaceFog` follows the scene's height layer, and the shader needs `fog.glsl` in its include path (`supersonic_add_surface_shader` already passes `assets/shaders`); a `.spv` built before this keeps drawing the distance fog. A game that copies `shader.frag`'s or `SurfaceFog`'s fog lines instead of calling them does not follow the layer.
+To do:      ship the seven blobs built from this source (the engine's own), and build a game's own surface shaders again.
+Fallout:    a picture golden of a scene with a height falloff moves. AllPasses, MainScene and every fixture the engine had before draw byte for byte as before (scratch blobs on lavapipe, `tools/shader-equivalence.sh --base-ref`), the five jobs whose own source did not change included.
+Migrator:   none.
+Switch:     `FogHeightFalloff` 0 (the default).
+Verified:   `test_materials` (every blob declares the whole block; the stock shader and `SurfaceFog` call the one function), with scratch blobs (not the pinned compiler's). Game suites not run.
+
 ### HK11, step 3: a ground's soil blend is sampled    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (the picture of a material whose `SoilBlend` block is on), Build (new `frag.spv` and `frag_compact.spv`, shader batch W6-1)
 Changed:    `shader.frag` draws a surface with the block on as the blend `core/SoilBlend.hpp` states: the weight map's red, green, blue and alpha as the shares of soils A to D, each soil at the mesh UV times `Scale`, the mix taking the albedo map's place before the vertex colour and the tint, on the compact scene set too, with the surface's own normal and its roughness, metallic and AO constants. The weight map is read at its base level, half a texel inside. `PushConstantData::kSoilBlendSampled` is true, the editor no longer says the block is not sampled, and `RenderSystem::SoilSampling` (the switch that let a suite run the sync before the shader) is removed.
@@ -2625,9 +2635,9 @@ Migrator:   none.
 Switch:     do not ask.
 Verified:   `test_gpupass` on lavapipe (the pictures bit for bit the same with and without the prepass; the depth read back at analytic values, orthographic and perspective, after a resize, asked both ways), the same suite with the Khronos validation layer and synchronization validation forced on (no message); `test_speed`; no game suite run.
 
-### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4; no committed shader reads it yet (additive)    HK7 step 3, 24 December 2026
+### HK7, step 3: the scene uniform block ends in a `fogHeight` vec4 (additive)    HK7 step 3, 24 December 2026
 Level:      Compile (`UniformBufferObject::fogHeight`, appended at the end; new header `renderer/FogHeight.hpp` with `FogVisibility`, `FogMeanDensity` and `FogHeightLanes`; new `VulkanRenderer::GetLastSceneUniforms`).
-Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in a new vec4 (zero when there is no layer), with the surface shaders' clock (HK9, below) after it, 688 bytes with both. Every member before it is where it was, so the committed shaders, which declare the shorter block, read it as they did. Nothing draws differently. The shader batch W6-1 declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
+Changed:    The block C++ writes is 672 bytes where it was 656: the mist layer's base and falloff in a new vec4 (zero when there is no layer), with the surface shaders' clock (HK9, below) after it, 688 bytes with both. Every member before it is where it was, so a blob that declares the shorter block reads it as before. Nothing draws differently at this step: step 4 (above, shader batch W6-1) declares `vec4 fogHeight` at the end of `scene_ubo.glsl` and reads it.
 Affects:    A game whose own shader declares the scene block keeps working (it reads a prefix). A game that fills a `UniformBufferObject` by position, or compares its size, sees one more member.
 To do:      Nothing.
 Fallout:    None.
@@ -2635,11 +2645,11 @@ Migrator:   none.
 Switch:     none needed: a falloff of 0 (the default) leaves the lanes zero.
 Verified:   `test_materials` (every committed blob's declared members at C++'s offsets), `test_gpupass` on lavapipe (the lanes written, and zeros when there is no layer), `test_cascades` (the closed form and the lanes); `tools/fixtures.py diff` against the tree before this wave.
 
-### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`); nothing draws it yet    HK7 step 2, 24 December 2026
+### HK7, step 2: a scene can name a layer of mist (`FogBaseHeight`, `FogHeightFalloff`)    HK7 step 2, 24 December 2026
 Level:      Data (two new keys in a scene's `Rendering` block, written only when the falloff is above 0) and Compile (two new `RenderSettings` members, `fogBaseHeight` and `fogHeightFalloff`, after `shadowSplitLambda`).
-Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. NOTHING DRAWS THEM YET: the scene shader reads them with the Wave 6 shader batch, and until then every picture is the same whatever they say.
+Changed:    A scene, or a game's layer, may say that its fog lies in hollows: full at and below the base height, thinning as exp(-falloff x height) above it. The values are saved, undone and snapshotted like the fog beside them, and the inspector has the two fields. This step draws nothing with them; step 4 (above) does.
 Affects:    Nothing at the default: a scene without the keys loads as before and a scene at the defaults saves the same bytes. A tool of a game's own that reads or writes scene files may meet the two keys, and a tool that drops keys it does not know would drop them.
-To do:      Nothing. When the shader batch lands, a scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`.
+To do:      Nothing. A scene that wants mist sets `FogHeightFalloff` above 0 beside its `FogDensity`, with the blobs of step 4 (above).
 Fallout:    None.
 Migrator:   none.
 Switch:     leave the falloff at 0.
@@ -2879,7 +2889,7 @@ Verified:   `test_device` holds the records of every draw of AllPasses and MainS
 
 ### HK9, step 1: the contract a game's own surface shader is written against    the commit that carries this entry, 24 December 2026
 Level:      Additive (a GLSL include and a header; nothing includes them yet)
-Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member the scene block gets with a later shader batch: until then a shader that uses them does not compile.
+Changed:    `src/renderer/surface/surface_interface.glsl` declares what a game's fragment shader is given (the vertex stage's varyings, the scene block, the draw's record and maps, `SURFACE_PARAM0` to `2`, `SURFACE_TIME_WORLD` and `SURFACE_TIME_REAL`, `SurfaceFog`); `renderer/SurfaceContract.hpp` holds its numbers. The two time macros read a member `scene_ubo.glsl` declares since shader batch W6-1 (HK7, step 4, above); before that a shader that used them did not compile.
 Affects:    nothing until a game writes a shader.
 To do:      nothing.
 Fallout:    none: no shader job includes the file, so no `.spv` changes.

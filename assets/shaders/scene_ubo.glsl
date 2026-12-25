@@ -51,6 +51,8 @@ layout(set = 0, binding = 0) uniform UniformBufferObject {
     vec4 fogColorAndDensity;  // rgb = colour, a = density (0 = no fog)
     vec4 clusterParams;       // xy = render target size in pixels, z = near, w = far
     vec4 environmentParams;   // x = 1 when a cubemap is bound, y = prefiltered mip count
+    vec4 fogHeight;           // x = the mist's base height, y = its falloff (0 = no layer), z and w zero (fog.glsl)
+    vec4 surfaceClock;        // x = world seconds, y = real seconds, both wrapped at 4096 (the surface shaders' clock)
 } ubo;
 
 // The froxel grid. Must match core/ClusterGrid.hpp.

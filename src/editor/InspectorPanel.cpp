@@ -417,7 +417,7 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
     ImGui::DragFloat("Base Height", &rendering.fogBaseHeight, 0.05f, -10000.0f, 10000.0f, "%.2f");
     ImGui::EndDisabled();
     ImGui::TextDisabled("Above zero the fog lies in hollows: full up to the base height, "
-                        "thinning above it. Saved now, DRAWN with the next shader batch.");
+                        "thinning above it.");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Sun Shadows");

@@ -23,6 +23,7 @@
 #include "core/SceneSerializer.hpp"
 #include "core/SoilBlend.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "renderer/FogHeight.hpp"
 #include "renderer/MaterialSetLedger.hpp"
 #include "renderer/SurfaceContract.hpp"
 #include "renderer/SurfaceShaders.hpp"
@@ -549,9 +550,28 @@ static void testTheSpriteOnlySpecialisationIsConstantZeroAndOnlyWidensTheUnlitTe
     }
 }
 
+static std::string withoutComments(const std::string& path);
+
+// The members `block` (from `opens` to `closes` of `text`) declares, in order, as `member` picks them out.
+static std::vector<std::string> blockMembers(const std::string& text, const std::string& opens, const std::string& closes, const std::regex& member) {
+    const size_t from = text.find(opens);
+    const size_t to = from == std::string::npos ? std::string::npos : text.find(closes, from);
+    std::vector<std::string> names;
+    if (to == std::string::npos) return names;
+    const std::string block = text.substr(from + opens.size(), to - from - opens.size());
+    for (auto it = std::sregex_iterator(block.begin(), block.end(), member); it != std::sregex_iterator(); ++it) names.push_back((*it)[1].str());
+    return names;
+}
+
+static std::vector<std::string> sceneBlockMembersOfTheInclude() {
+    return blockMembers(withoutComments("assets/shaders/scene_ubo.glsl"), "uniform UniformBufferObject {", "} ubo;",
+                        std::regex("\\b(\\w+)\\s*(\\[[^\\]]*\\])?\\s*;"));
+}
+
 // THE SCENE BLOCK'S TAIL (HK7). A uniform block mismatch is not a validation error, it is wrong numbers, and the blobs in assets/shaders are made by
 // another machine than the C++. So: every committed blob that declares the block names its members with their offsets, and each must be at the offset
-// C++ writes it at. A member appended to the C++ struct is seen by no blob until the batch that declares it, and a member moved is caught here.
+// C++ writes it at, and it declares every member the include declares: a blob built before the include grew is one to build again (shader batch W6-1 is
+// the first that grew it, with the mist's and the surface clock's members). A member moved is caught here.
 static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
     const std::map<std::string, size_t> cpp = {
         {"view", offsetof(UniformBufferObject, view)},
@@ -575,6 +595,8 @@ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
               "the mist's numbers are appended at the end of the block");
     CHECK_EQ(offsetof(UniformBufferObject, fogHeight) % 16, size_t{0});
 
+    const size_t included = sceneBlockMembersOfTheInclude().size();
+    CHECK_MSG(included >= 13, "the include's block was read: " + std::to_string(included));
     size_t blobs = 0, members = 0, wrong = 0;
     std::string where;
     for (const auto& entry : std::filesystem::directory_iterator("assets/shaders")) {
@@ -612,7 +634,8 @@ static void testTheCommittedShadersReadTheSceneBlockWhereCppWritesIt() {
                     where += entry.path().filename().string() + ":" + name + " ";
                 }
             }
-            CHECK_MSG(declared >= 13, "the blob declares the whole block: " + entry.path().filename().string());
+            CHECK_MSG(declared == included, "the blob declares the whole block scene_ubo.glsl declares (" + std::to_string(declared) + " of " +
+                                                std::to_string(included) + " members): " + entry.path().filename().string() + " (build it again)");
             members += declared;
             ++blobs;
         }
@@ -1291,27 +1314,15 @@ static void testTheRegistryRefusesAndRemembersWithoutADevice() {
     std::filesystem::remove_all(dir);
 }
 
-// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order. The C++ struct has two more at its END, the mist layer
-// (HK7, shader batch W6-1) and after it the surface shaders' clock (HK9, batch W6-2), which the include gets with those batches: every committed blob
-// reads its members at the offsets they had.
+// scene_ubo.glsl's block and UniformBufferObject declare the same members in the same order, the mist layer (HK7) and after it the surface shaders' clock
+// (HK9) at the end.
 static void testTheSceneBlockAndTheUniformStructAgree() {
-    const auto members = [](const std::string& text, const std::string& opens, const std::string& closes, const std::regex& member) {
-        const size_t from = text.find(opens);
-        const size_t to = from == std::string::npos ? std::string::npos : text.find(closes, from);
-        std::vector<std::string> names;
-        if (to == std::string::npos) return names;
-        const std::string block = text.substr(from + opens.size(), to - from - opens.size());
-        for (auto it = std::sregex_iterator(block.begin(), block.end(), member); it != std::sregex_iterator(); ++it) names.push_back((*it)[1].str());
-        return names;
-    };
-    const std::vector<std::string> glsl = members(withoutComments("assets/shaders/scene_ubo.glsl"), "uniform UniformBufferObject {", "} ubo;",
-                                                  std::regex("\\b(\\w+)\\s*(\\[[^\\]]*\\])?\\s*;"));
-    std::vector<std::string> cpp = members(withoutComments("src/renderer/VulkanPipeline.hpp"), "struct UniformBufferObject {", "\n};",
-                                           std::regex("alignas\\(16\\)\\s+[\\w:]+\\s+(\\w+)(\\[[^\\]]*\\])?(\\{[^}]*\\})?\\s*;"));
-    CHECK_MSG(glsl.size() >= 13, "the include's block was read: " + std::to_string(glsl.size()));
-    CHECK_MSG((!cpp.empty() && cpp.back() == "surfaceClock") || cpp == glsl, "the clock is the last member");
-    if (cpp.size() > glsl.size()) cpp.resize(glsl.size());
-    CHECK_MSG(cpp == glsl, "the members before it are the include's, in order");
+    const std::vector<std::string> glsl = sceneBlockMembersOfTheInclude();
+    const std::vector<std::string> cpp = blockMembers(withoutComments("src/renderer/VulkanPipeline.hpp"), "struct UniformBufferObject {", "\n};",
+                                                      std::regex("alignas\\(16\\)\\s+[\\w:]+\\s+(\\w+)(\\[[^\\]]*\\])?(\\{[^}]*\\})?\\s*;"));
+    CHECK_MSG(glsl.size() >= 15, "the include's block was read, with the mist and the clock: " + std::to_string(glsl.size()));
+    CHECK_MSG(cpp == glsl, "the include declares C++'s members, in order");
+    CHECK_MSG(!glsl.empty() && glsl.back() == "surfaceClock", "the clock is the last member, after the mist");
     static_assert(offsetof(UniformBufferObject, fogHeight) == offsetof(UniformBufferObject, environmentParams) + sizeof(glm::vec4));
     static_assert(offsetof(UniformBufferObject, surfaceClock) == offsetof(UniformBufferObject, fogHeight) + sizeof(glm::vec4));
     static_assert(sizeof(UniformBufferObject) == offsetof(UniformBufferObject, surfaceClock) + sizeof(glm::vec4));
@@ -1367,15 +1378,26 @@ static void testTheSurfaceInterfaceMatchesTheSceneShader() {
     CHECK(flat.find("#define SURFACE_TIME_WORLD (ubo." + std::string(Contract::kWorldClockLane) + ")") != std::string::npos);
     CHECK(flat.find("#define SURFACE_TIME_REAL (ubo." + std::string(Contract::kRealClockLane) + ")") != std::string::npos);
 
-    // SurfaceFog is the stock fog, line for line, until HK7 puts both on one include.
+    // The fog is one function (assets/shaders/fog.glsl, HK7): the stock shader and SurfaceFog both call it, neither keeps a law of its own, and it is
+    // included after the scene block it reads.
     const std::string sceneFlat = squeezed(frag);
-    for (const char* line : {"float viewDistance = length(ubo.cameraPosition.xyz - ",
-                             "float f = viewDistance * fogDensity;",
-                             "float visibility = clamp(exp2(-f * f), 0.0, 1.0);",
-                             "mix(ubo.fogColorAndDensity.rgb, color, visibility);"}) {
-        CHECK_MSG(sceneFlat.find(line) != std::string::npos, std::string("the scene shader's fog has: ") + line);
-        CHECK_MSG(flat.find(line) != std::string::npos, std::string("and SurfaceFog has: ") + line);
+    const std::string fog = squeezed(withoutComments("assets/shaders/fog.glsl"));
+    for (const auto& [name, text] : {std::pair<const char*, const std::string&>{"shader.frag", sceneFlat}, {"surface_interface.glsl", flat}}) {
+        const size_t block = text.find("#include \"scene_ubo.glsl\"");
+        const size_t shared = text.find("#include \"fog.glsl\"");
+        CHECK_MSG(block != std::string::npos && shared != std::string::npos && block < shared,
+                  std::string(name) + " includes fog.glsl after the scene block it reads");
+        CHECK_MSG(text.find("exp2(-f * f)") == std::string::npos && text.find("fogColorAndDensity") == std::string::npos,
+                  std::string(name) + " keeps no fog law of its own");
     }
+    CHECK_MSG(sceneFlat.find("color = applyFog(color, fragWorldPos);") != std::string::npos, "the scene shader fogs with the shared function");
+    CHECK_MSG(flat.find("vec3 SurfaceFog(vec3 color, vec3 worldPos) { return applyFog(color, worldPos); }") != std::string::npos,
+              "SurfaceFog is it");
+    // The one law there is, and its height form's constant as the CPU twin's (test_gpupass holds the drawn picture to the twin).
+    CHECK_MSG(fog.find("clamp(exp2(-f * f), 0.0, 1.0)") != std::string::npos, "fog.glsl applies the squared law");
+    std::ostringstream threshold;
+    threshold << "const float FOG_SERIES_BELOW = " << kFogSeriesBelow << ";";
+    CHECK_MSG(fog.find(threshold.str()) != std::string::npos, "fog.glsl's series threshold is FogHeight.hpp's: " + threshold.str());
 }
 
 static void testTheShaderAgreesAboutWhereTheSlotLives() {

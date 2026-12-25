@@ -110,13 +110,13 @@ struct UniformBufferObject {
     alignas(16) glm::vec4 environmentParams{0.0f, 1.0f, 0.0f, 0.0f};
 
     // Height fog (HK7): x = the base height, y = the falloff; z and w are spare and zero. A falloff of 0 is no layer (renderer/FogHeight.hpp).
-    // Appended after every member the committed shaders declare, so each keeps its offset: they read a prefix of this block and take no notice of a
-    // longer tail. scene_ubo.glsl names it `fogHeight` when the shader batch that reads it lands (W6-1), and declares it before the clock below.
+    // Appended after every older member, so each keeps its offset: a blob built before this reads a prefix of this block and takes no notice of a
+    // longer tail. scene_ubo.glsl declares it `fogHeight`, before the clock below, and assets/shaders/fog.glsl reads it.
     alignas(16) glm::vec4 fogHeight{0.0f};
 
     // The time a game's surface shader reads (HK9, core/SurfaceClock.hpp): x = world seconds, y = real seconds, both
     // wrapped at 4096; z and w unused. At the END, after the mist, so no member an existing shader reads has moved; scene_ubo.glsl
-    // declares it with the Wave 6 shader batch, after `fogHeight`, and until then no shader reads it.
+    // declares it after `fogHeight`, and no stock shader reads it.
     alignas(16) glm::vec4 surfaceClock{0.0f};
 
     // The light array USED to live here, a fixed eight of them. It is a storage

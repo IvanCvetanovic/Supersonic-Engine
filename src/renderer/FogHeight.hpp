@@ -7,9 +7,8 @@
 
 // Height fog: mist that lies in hollows (HK7).
 //
-// The CPU twin of the fog block the Wave 6 shader batch writes (assets/shaders/fog.glsl), in floats and meant to be
-// transcribed line for line: change one and change both. Until that blob lands nothing draws through this; the scene
-// shader's fog is the distance law alone.
+// The CPU twin of the fog in assets/shaders/fog.glsl, which the stock scene shader and a game's surface shaders apply:
+// in floats and transcribed line for line, so change one and change both. test_gpupass holds the drawn picture to it.
 //
 // The density at height y is 1 at and below `base`, and exp(-falloff (y - base)) above it: a layer that fills the
 // hollows and thins upward. A surface's fog thickness is f = distance * density * m, where m is the mean of that

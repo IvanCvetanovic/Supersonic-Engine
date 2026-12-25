@@ -14,6 +14,7 @@ layout(location = 0) out vec4 outColor;
 // Must match Engine::UniformBufferObject in renderer/VulkanPipeline.hpp.
 #extension GL_GOOGLE_include_directive : require
 #include "scene_ubo.glsl"
+#include "fog.glsl"
 
 // One array image, sampled with a per-fragment layer. An array of separate
 // sampler2Ds would need a dynamically-uniform index, and the cascade choice
@@ -1067,7 +1068,7 @@ void main() {
     if ((instances[fragInstance].flags & FLAG_EMISSIVE_MAP) != 0) emission *= texture(overlayMap, uv).rgb;
     color += emission;
 
-    // Distance fog, applied last and in LINEAR space.
+    // Fog, applied last and in LINEAR space.
     //
     // Last because fog is what the air between the camera and the surface does
     // to the light leaving it, so anything added afterwards - emission most
@@ -1078,16 +1079,10 @@ void main() {
     //
     // exp2(-(d * density)^2) rather than a linear ramp between two distances:
     // it needs one parameter instead of two, it never produces a visible edge
-    // where the ramp starts, and it is exactly 1.0 when density is 0 - so
-    // "no fog" is the same arithmetic rather than a branch that can disagree
-    // with it.
-    float fogDensity = ubo.fogColorAndDensity.a;
-    if (fogDensity > 0.0) {
-        float viewDistance = length(ubo.cameraPosition.xyz - fragWorldPos);
-        float f = viewDistance * fogDensity;
-        float visibility = clamp(exp2(-f * f), 0.0, 1.0);
-        color = mix(ubo.fogColorAndDensity.rgb, color, visibility);
-    }
+    // where the ramp starts, and it is exactly 1.0 when density is 0. A scene
+    // may also lay it in a layer that fills the hollows. The law is fog.glsl's,
+    // shared with a game's surface shaders.
+    color = applyFog(color, fragWorldPos);
 
     outColor = vec4(color, albedoTex.a * instances[fragInstance].albedoColor.a);
 

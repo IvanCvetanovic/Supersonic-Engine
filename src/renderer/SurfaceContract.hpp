@@ -32,8 +32,7 @@ inline constexpr const char* kParam1Member = "material";
 inline constexpr const char* kParam2Member = "emissive";
 
 // The clock's lanes in the scene block: the first two of the group appended at
-// its end. scene_ubo.glsl declares the member with the Wave 6 shader batch, and
-// until then a shader that reads SURFACE_TIME_* does not compile.
+// its end, which scene_ubo.glsl declares.
 inline constexpr const char* kWorldClockLane = "surfaceClock.x";
 inline constexpr const char* kRealClockLane = "surfaceClock.y";
 
