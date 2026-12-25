@@ -68,3 +68,25 @@ A uniform grid over the positions of units, projectiles and pickups that answers
 - What is indexed? [Whatever range and shape callback the caller hands the adapter; no new component, nothing in a scene file.]
 
 **Not in this row.** The incremental cell-move path (only if a profile shows the 5,000-entry rebuild over about 0.3 ms); 3D cells; a shape-probe overlap (`OverlapShape` over the grid: the narrowphase is the colliders', units have none); a script ABI block; a parallel build; HS6's avoidance.
+
+## As built (25 December 2026, branch `cloud/bk-strategy`)
+
+- `core/SpatialGrid.{hpp,cpp}` (pure: no registry, no EnTT), `core/SpatialIndex.{hpp,cpp}` (the registry adapter), `tests/test_spatialgrid.cpp` (the 108th suite; 923 checks), `tools/bench/spatial_bench.cpp`. Nothing in the engine calls either class.
+- Commits: `7b5c449` the card; `2441748` configure, build, `OverlapSphere`, `OverlapBox` (suite registered, counts); `a7a35ee` `NearestN`; `e117e28` `RaycastAll`, `CellWalk`; `bd38045` the oracle, permutations, counts, pins; `303b2f8` ignore by handle and the hit's centre; `e7d8450` `SpatialIndex`; `f8bb4a6` the mutants' findings; `d26e4b6` `partial_sort`; `35e71a1` the bench; `897d6bd` sequenced random draws; and the closing commit (this section, ARCHITECTURE 7s, AGENTS, the queue, the tracker).
+
+**Where it differs from the design above**
+- `Build` does not sort by id. A mutant that removed the sort survived, and rightly: every query sorts its own answer by a total order over the answer's fields, so the order inside a cell is never visible. A rebuild is the counting sort alone.
+- `Filter` gained `ignoreHandle` (S3 ignores an entity, not an id), and `Hit` gained `centre`, for the adapter's normal.
+- `NearestN` orders only the `k` it keeps. Sorting everything it gathered made a nearest-8 from empty ground cost more than walking all the entries.
+- The pinned hash: `OverlapSphere`, `OverlapBox` and `NearestN` answers are held equal to the brute force's in the same run and then pinned; the rays' pin is the grid's own, because the brute force's distances differ in the last bits.
+- The oracle builds every fourth query to touch exactly (a disc, a box side or a ray's range on an entry's edge). Random coordinates never landed on a boundary, and the control that a strict comparison must change an answer found none until it did.
+
+**Found while building.** The bench and the suite drew several random numbers inside one argument list, whose order C++ leaves unspecified: GCC and Clang built different bench fields. The suite's pins had not noticed, because swapping x and z is an isometry of the plane. Every draw is now its own statement, and the two compilers agree on the bench's checksum (`3c0c54f7cf3c071a`) and the suite's pins.
+
+**Measured** (the cloud box, GCC 13.3 Release, a shared machine): a rebuild of 5,000 entries 0.1 to 0.2 ms (the row's bar for an incremental path was 0.3 ms: not built), of 20,000 0.3 to 0.6 ms; a 6 m radius query 1 to 5 µs; nearest-8 from a unit's own position 1.5 to 5.5 µs, from far from every cluster 11 to 36 µs (the doubling disc overshoots into a whole cluster; a ring-by-ring search would be the fix).
+
+**Not built.** The incremental cell-move path; 3D cells; `OverlapShape` over the grid; a script ABI block; a parallel build; HS6. `SpatialIndex`'s queries allocate their scratch per call; a hot loop can use `Grid()` with its own vectors.
+
+**Verification (cloud).** Each case was run against a stub or the code before it and seen to fail first; the oracle and pin cases were written after the code and are held by their controls (a brute force that forgets entries outside the grid, one where a touch does not count, a tampered answer, a moved entry). 23 planted defects in the two classes: every one fails `test_spatialgrid` (two first survivors: the off-centre ray-from-inside case was added, and the dead sort removed). GCC 13.3 Release with `SUPERSONIC_WERROR`, Clang 18.1.3, and GCC with AddressSanitizer and UndefinedBehaviorSanitizer: 923 checks, 0 failures. `tools/check.sh docs` passes. The other suites were not run: nothing they compile changed.
+
+**Local.** BK.HS1.01 (MSVC build and suite) and BK.HS1.02 (the bench on both laptops), [local testing queue](../../2026-12-05-local-testing-queue.md). Owner decisions are in its Section 5.

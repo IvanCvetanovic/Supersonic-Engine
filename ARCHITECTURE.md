@@ -4172,6 +4172,28 @@ picture is not compared by anything automatic, because the statistics overlay pr
 a drag with snap on, an orbit (and Alt touched in the middle of a gizmo drag), a middle-button pan, a wheel dolly, a drop, a bare click on a scale or rotate handle under a step of 0.3,
 a yawed entity's handles in a Front view in Local mode, Home and End with the hierarchy focused, Alt on a desktop whose window manager takes it, the numeric keypad, DPI, MSVC, a real GPU.
 
+### 7s. Who is near: the spatial grid (HS1)
+
+The queries of 7l answer about **colliders** and walk all of them. Units, projectiles and pickups are points with a radius and often carry no collider at all, and two
+thousand of them asking who is near is four million tests a tick before any avoidance or targeting runs. `SpatialGrid` (`src/core/SpatialGrid.hpp`) is a uniform
+grid for that: entries `{stable id, position, radius, 32-bit mask, handle}`, placed like a `NavGrid` (`NavBounds`: corner of cell (0, 0), cell size, XZ or XY plane),
+filed by a counting sort on every `Build`, which replaces everything. `OverlapSphere`, `OverlapBox`, `NearestN`, `RaycastAll` and `CellWalk` (the cells a segment passes
+through, for line of sight over a game's own map) answer from it. `SpatialIndex` (`src/core/SpatialIndex.hpp`) is the registry's way in: it gathers from any range of
+entities a game hands it, asks a callback for each one's `{radius, mask}` (no component is added and nothing is written to a scene), and answers in S3's vocabulary, a
+`QueryFilter` in and entities and `RayHit`s out.
+
+Three rules make it safe in a simulation. **Order is by stable id, never by insertion or cell order** (`SpatialKey`, the order of `EntityIds::Before`): every answer is
+sorted by a total order over its own fields, so two registries built in different orders answer alike and fifty shuffled inputs are byte for byte equal. **Planar**: the
+distances, boxes and rays are on the grid's plane and the third coordinate is ignored, so a lane or a map is one grid. **Nothing is outside**: an entry beyond the bounds is
+filed in the nearest edge cell and a query is clamped the same way, so the bounds decide the cost and never the answer. It is a **snapshot** (an entity destroyed after
+`Rebuild` is still in the answers until the next one) and it is in **no state hash**: it is built from hashed state by whoever uses it. The queries are `const`, so a
+worker may query one built grid while others do (HS6 will), but not beside a `Build`.
+
+Cost, measured on the cloud box by `spatial_bench` (GCC 13.3, Release, a 200 by 200 metre field in 2 metre cells; a shared machine, so read the shape and not
+the number): a rebuild of 5,000 entries takes 0.1 to 0.2 ms and of 20,000 0.3 to 0.6 ms; a 6 metre radius query 1 to 5 µs; nearest-8 asked from a unit's own position 1.5 to
+5.5 µs. A nearest-8 asked from far from every cluster is the dear case, 11 to 36 µs, because the search disc doubles until
+it holds eight and overshoots into a whole cluster; a ring-by-ring search would be the fix if a game asks from empty ground often.
+
 ### 8. Concurrency
 
 The engine is single-threaded by default and parallel in three places. `JobSystem`
