@@ -904,6 +904,23 @@ void testTheFramePathBesideTheTickChangesNoHash() {
     CHECK(bare.size() == 40 && bare.front() != bare.back());
 }
 
+// The scene a person looks at: one bender on the tick and one on the frame.
+void testTheSmokeSceneTicksOneOfItsTwoBenders() {
+    restProcess();
+    SimulationHost host(headlessOptions("tests/smoke/simanimation.scene"));
+    host.RunFrames(30);
+    const auto ticked = tagged(host.Registry(), "Simulated bender");
+    const auto framed = tagged(host.Registry(), "Frame bender");
+    CHECK(ticked != entt::null && framed != entt::null);
+    if (ticked == entt::null || framed == entt::null) return;
+    const auto* sim = host.Registry().try_get<SimAnimatorComponent>(ticked);
+    CHECK(sim != nullptr && sim->ticks == 30);
+    CHECK(host.Registry().get<AnimatorComponent>(ticked).time > 0.4f);
+    CHECK(host.Registry().try_get<SimAnimatorComponent>(framed) == nullptr);
+    CHECK(host.Registry().get<AnimatorComponent>(framed).time == 0.0f);
+    restProcess();
+}
+
 void runTests() {
     testLinearRotationIsANormalisedLerp();
     testNlerpTakesTheShortWayRound();
@@ -923,6 +940,7 @@ void runTests() {
     testOnlyASimulatedAnimatorIsHashed();
     testAReplayReproducesATickedAnimator();
     testTheFramePathBesideTheTickChangesNoHash();
+    testTheSmokeSceneTicksOneOfItsTwoBenders();
 }
 
 } // namespace

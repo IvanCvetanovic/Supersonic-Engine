@@ -5343,7 +5343,7 @@ Four things a game wants from animation that the engine did not have: to hear th
 |---|---|---|---|---|
 | sprite events, `finished` | the tick | derived from state the hash holds | reproduced from any checkpoint | yes |
 | tweens, easing | the tick | folded while a tween exists | reproduced | yes |
-| skeletal events, `finished` | the FRAME (`AnimationSystem::Advance`) | no | no | **no**, and no script is given them: a layer reads them in `OnUpdate` |
+| skeletal events, `finished` | the FRAME (`AnimationSystem::Advance`); for an animator marked `simulated`, crossed on the tick and listed by the frame (8l) | no | no | **no**, and no script is given them: a layer reads them in `OnUpdate` |
 | sockets | the frame, after the pose | no | no | **no** |
 
 #### Animation events
@@ -5378,7 +5378,7 @@ What it leaves alone, once-logged by name: no target, a target with no rig or wh
 
 #### Driving a rig: start phase, asking for a joint, turning one (HK2)
 
-Three things a game wants from a rig beyond playing a clip, all on the FRAME, none in the tick, the hash or a scene's replay.
+Three things a game wants from a rig beyond playing a clip, all on the FRAME, none in the tick, the hash or a scene's replay (the start phase applies to a simulated animator too, 8l).
 
 **Where a switched-to clip starts.** A switch used to start the new clip at 0. `AnimatorComponent::startPhase` (a fraction of the clip, wrapped if it loops and clamped if not, `0` by default) says where, and `keepPhase` starts it at the OUTGOING clip's phase instead, so walk to run does not skip a foot. Both are written to a scene only when set. The first adoption of a clip keeps the `time` a game set, as before.
 
@@ -5596,6 +5596,25 @@ The cache is off in the library (`AssetPrefetch::SetEnabled`); `SupersonicApp` s
 The contract has four lines and each is a test: (1) **Preparing changes nothing the simulation can see.** A recording made with the cache off, inline, on workers with sleeping decoders and with failing ones is the same file byte for byte (`test_simdriver`), because no decode is in a hash and none is a tick's input. (2) **`IsPrepared` and `Progress` are unavailable inside a tick** (`TickScope`, a thread-local depth that `SimulationDriver::Simulate` holds, so they answer "no" and log once that they were asked from inside a tick): a number that depends on the machine's speed is not a thing a tick may read. They are the main thread's, between frames, for a loading bar, **and for display only**: with the cache off (a replay, `--hidden`, a headless host) a prepared scene has nothing to wait for and both say "prepared" at once, so a recorded game that requested its load "when `IsPrepared`" would load on another tick in the replay than in the run and the replay would diverge there. A recorded game requests a load from simulation state (a tick count, a trigger), with or without a `Prepare`; the load itself waits for what is unfinished (3). (3) **A swap waits and never defers.** `ApplyPending` waits for the scene's own unfinished decodes (`AssetPrefetch::WaitFor`, which helps run queued jobs) before it loads, so the load a layer asked for is applied by the call that applies it, at the tick the request made it, whatever the decoders did; a tick a game asked a load in lands on the same recorded `load` line. The additive pair does the same. (4) **A load of a different scene does not wait** for another scene's batch, the batch stays, and a worker that finishes after the swap completes into the cache and ages out like any entry. `Unprepare(path)` forgets a batch and releases the decodes only it asked for, `Stop` and a snapshot restore do not cancel one (they are not loads), and the manager's destructor forgets its batches.
 
 With the cache off (a replay, `--hidden`, a headless host, a game that never turned it on) `Prepare` still parses the scene and returns its sentence, collects what it would have asked for and asks for nothing: a dry run of the load that tells a game whether the level is loadable. The staging parse repeats the scene's own load-time warnings once more (a clamped solver setting, say), by design: it is the real loader.
+
+### 8l. A rig on the simulation tick (HP5)
+
+A skeletal animator's clock is the frame's (8g), so nothing a tick does may look at a pose: a hit window, a muzzle or a footstep that decides something would differ between two runs at different frame rates. `"Simulated": true` on an Animator (`AnimatorComponent::simulated`, default off) moves THAT animator onto the tick (`core/SimAnimator.hpp`). Every other animator, and every picture and hash of a scene without one, is as before.
+
+| | |
+|---|---|
+| Where it runs | `SimAnimationSystem::Tick`, inside the tick's `sprites` step after the tweens; a world hold calls `Hold`. The frame's `AnimationSystem::Advance` skips the animator |
+| Rules | The frame path's: a clip change and its cross-fade (`AnimationSystem::BeginTransition`, shared), `startPhase`/`keepPhase`, `finished`, pause, `speed`, `loop`, a switched-off entity's clock standing still |
+| The clock | A COUNT, not a sum: `anchor + ticks * tick * speed`, wrapped or clamped in double (`SimAnimatorComponent`, runtime only). Whatever writes the animator from outside (a script's `playClip`, the Inspector, a change of speed, loop or tick length) starts the count again from what it finds |
+| The pose | `AnimationSystem::SamplePoseDet`: the frame path's key search, step and cubic spline, with a normalised lerp for a linear rotation key and for the cross-fade, so it needs `+ - * /` and `sqrt` only |
+| Asked in a tick | `SimAnimationSystem::JointModelMatrices` and `JointWorld`: only the asked joints and their parents are sampled; joint overrides (HK2, presentation) are not applied |
+| Drawn | `EvaluatePoses` with the same sampler, `SimulationClock::alpha` of the way between the last two ticks; held, paused or scrubbed, where it is |
+| Events | The keys its ticks crossed are collected on the tick and listed by the next frame in `AnimationEvents::skeletal`, as the frame path's are (presentation: no script is given them) |
+| Hashed | The clip names, clocks, fade, switches, tick count and anchor, and `AnimationLibrary::DigestOf`, a digest of the rig's content (loaded on demand), so a replay against another file diverges |
+| Saved | A Runtime checkpoint's optional `SimAnimators` list (tick count, anchor, the clip playing and the fade). A scene file carries only the authored `Animator` block, as before |
+| Headless | `SimulationHost` publishes an `AnimationLibrary*` (the frame's animation system still never runs there) |
+
+The frame path's sampler uses `glm::slerp`, and the two differ: at keys 90 degrees apart, a quarter of the way through, by about 0.9 degrees (`test_simanimation` states the tolerance, and a rig with keys 170 degrees apart is shown to be outside it). The tick is the deterministic one of the two; an animator is drawn with whichever sampler its clock uses, so its picture and its simulation agree.
 
 ### 9. Game runtime and packaging
 
