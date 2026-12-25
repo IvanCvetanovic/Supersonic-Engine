@@ -12,6 +12,7 @@
 namespace Supersonic {
 
 class ConvexHullCache;
+class FlowFieldCache;
 class WorldShapes;
 
 // What StampColliders may be asked beyond "every box and sphere that is not a trigger", all of it off by default:
@@ -153,6 +154,15 @@ public:
 
     // False when a contributor of that name is already registered (StateHash::RegisterContributor's rule).
     static bool RegisterContributor(const std::string& name);
+
+    // The same for a game whose map is a NavCostMap and whose fields come from a FlowFieldCache (HS3): each is a pointer under a
+    // name, kept alive by the game, null to withdraw, and the contributor of that name folds in whatever is published under it,
+    // the grid first, then the map (NavCostMap::Hash: size, costs and change count), then the cache (FlowFieldCache::Hash). A
+    // name with only a grid folds exactly what it did before.
+    static void PublishCostMap(entt::registry& registry, const std::string& name, const NavCostMap* map);
+    static const NavCostMap* PublishedCostMap(const entt::registry& registry, const std::string& name);
+    static void PublishFlowFields(entt::registry& registry, const std::string& name, const FlowFieldCache* cache);
+    static const FlowFieldCache* PublishedFlowFields(const entt::registry& registry, const std::string& name);
 
     // ---- Finding and showing a route -----------------------------------------
     //

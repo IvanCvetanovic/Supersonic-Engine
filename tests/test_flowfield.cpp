@@ -11,6 +11,10 @@
 #include "core/FlowFieldCache.hpp"
 #include "core/NavCostMap.hpp"
 #include "core/NavGrid.hpp"
+#include "core/NavSystem.hpp"
+#include "core/StateHash.hpp"
+
+#include <entt/entt.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -842,6 +846,50 @@ void testTheHashSeesProgressAndOnlyProgress() {
     CHECK_EQ(cache.Hash(), FlowFieldCache().Hash());
 }
 
+// --- the oracle of a game ----------------------------------------------------
+
+void testTheContributorFoldsWhatIsPublished() {
+    const std::string name = "test_flowfield.nav";
+    CHECK(NavSystem::RegisterContributor(name));
+    entt::registry registry;
+    const uint64_t nothing = StateHash::Compute(registry);
+    CHECK_MSG(NavSystem::PublishedCostMap(registry, name) == nullptr && NavSystem::PublishedFlowFields(registry, name) == nullptr,
+              "nothing yet");
+
+    NavCostMap map = mapOf(24, 18, 61);
+    NavSystem::PublishCostMap(registry, name, &map);
+    CHECK(NavSystem::PublishedCostMap(registry, name) == &map);
+    const uint64_t mapped = StateHash::Compute(registry);
+    CHECK_MSG(mapped != nothing, "a published map is state");
+    map.SetCost(1, 1, 9);
+    CHECK_MSG(StateHash::Compute(registry) != mapped, "and a changed cell moves it");
+
+    FlowFieldCache cache;
+    NavSystem::PublishFlowFields(registry, name, &cache);
+    CHECK(NavSystem::PublishedFlowFields(registry, name) == &cache);
+    const uint64_t idle = StateHash::Compute(registry);
+    cache.Request(map, kWest, 1);
+    const uint64_t queued = StateHash::Compute(registry);
+    cache.Step(5);
+    const uint64_t started = StateHash::Compute(registry);
+    CHECK_MSG(idle != queued && queued != started, "a queued build and its progress are state");
+    CHECK_MSG(cache.Find(map, kWest).field == nullptr && StateHash::Compute(registry) == started, "reading changes nothing");
+
+    NavSystem::PublishFlowFields(registry, name, nullptr);
+    NavSystem::PublishCostMap(registry, name, nullptr);
+    CHECK_MSG(StateHash::Compute(registry) == nothing, "withdrawn, the world hashes as it did");
+
+    // A grid published alone folds its own hash and nothing more; a map beside it is one more.
+    const NavGrid grid = navfix::RandomGrid(20, 20, 61, 10, 10, 5);
+    NavSystem::Publish(registry, name, &grid);
+    const uint64_t gridded = StateHash::Compute(registry);
+    NavSystem::PublishCostMap(registry, name, &grid.CostMap());
+    CHECK_MSG(StateHash::Compute(registry) != gridded, "the map adds to the grid");
+    NavSystem::PublishCostMap(registry, name, nullptr);
+    CHECK_MSG(StateHash::Compute(registry) == gridded, "and takes itself back");
+    NavSystem::Publish(registry, name, nullptr);
+}
+
 void runTests() {
     testAFreshMapIsOpenGroundAndOutsideIsWall();
     testAResizeThatCannotBeHeldKeepsTheMap();
@@ -870,6 +918,7 @@ void runTests() {
     testBuildOrderIsTheTickThenTheKey();
     testEvictionDropsTheLeastRecentlyAskedFor();
     testTheHashSeesProgressAndOnlyProgress();
+    testTheContributorFoldsWhatIsPublished();
 }
 
 } // namespace
