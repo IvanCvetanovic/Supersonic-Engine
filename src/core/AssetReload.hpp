@@ -47,6 +47,8 @@ public:
     virtual bool InvalidateMeshCollider(const std::string& path) { (void)path; return false; }
     // The animation graph library (HP13): a graph is parsed again, and one that no longer parses keeps what it had.
     virtual bool ReloadAnimationGraph(const std::string& path) { (void)path; return false; }
+    // The ragdoll library (HP8): a definition is read again, and one that no longer loads keeps what it had.
+    virtual bool ReloadRagdoll(const std::string& path) { (void)path; return false; }
     // The prefab serializer's parse cache, whole.
     virtual void ClearPrefabCache() {}
 };

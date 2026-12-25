@@ -16,12 +16,21 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/AssetRefs.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/PersistOnLoad.hpp"
+#include "core/SaveGame.hpp"
+#include "core/SceneSwitch.hpp"
+#include "core/SimulationHost.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -1035,6 +1044,280 @@ void testLimbsDoNotCollideAndACharacterThatGoesTakesItsBodies() {
     CHECK_EQ(allBones(town), 15u);
 }
 
+// ---- saving, hashing and scenes --------------------------------------------------------------------------------------------------
+
+namespace fs = std::filesystem;
+namespace sg = Supersonic::SaveGame;
+
+fs::path scratch(const std::string& name) {
+    const fs::path folder = fs::temp_directory_path() / "supersonic_ragdoll" / name;
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+}
+
+LaunchOptions headlessOptions(const fs::path& scene) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene.string();
+    options.maxFrames = 100000;
+    options.fixedDelta = kStep;
+    return options;
+}
+
+// A floor and the person, standing a little above it.
+fs::path writeStage(const fs::path& folder) {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground, glm::vec3(0.0f, -0.5f, 0.0f));
+    registry.emplace<BoxColliderComponent>(ground).size = glm::vec3(60.0f, 1.0f, 60.0f);
+    const entt::entity character = registry.create();
+    registry.emplace<TagComponent>(character).tag = "person";
+    registry.emplace<TransformComponent>(character, glm::vec3(0.0f, 0.2f, 0.0f));
+    registry.emplace<MeshComponent>(character).filePath = "test://humanoid";
+    registry.emplace<RagdollComponent>(character).freezeAfter = 0.5f;
+    const fs::path path = folder / "stage.scene";
+    std::ofstream(path, std::ios::binary) << SceneSerializer::SerializeSnapshot(registry);
+    return path;
+}
+
+void insertRig(entt::registry& registry) {
+    AnimationLibrary* const* library = registry.ctx().find<AnimationLibrary*>();
+    CHECK(library != nullptr && *library != nullptr);
+    if (library != nullptr && *library != nullptr) (*library)->Insert("test://humanoid", humanoid(), {});
+}
+
+entt::entity tagged(entt::registry& registry, const std::string& tag) {
+    for (const auto [entity, name] : registry.view<const TagComponent>().each()) {
+        if (name.tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+void testARuntimeSlotCarriesARagdoll() {
+    const fs::path folder = scratch("slot");
+    const fs::path scene = writeStage(folder);
+    const auto where = [&](const std::string& name) { return folder / name; };
+    const auto write = [&](const std::string& name, sg::SnapshotMode mode, entt::registry& registry) {
+        sg::WriteOptions options;
+        options.mode = mode;
+        options.slot.name = "checkpoint";
+        options.slot.savedAt = 1798000000.0;
+        const sg::WriteResult written = sg::Write(where(name), "checkpoint", registry, options);
+        CHECK_MSG(written.ok, written.error);
+    };
+    // Mid-fall, and frozen: 40 ticks in, and 320 ticks in.
+    std::uint64_t atEnd = 0;
+    std::vector<glm::mat4> endPose;
+    bool endFrozen = false;
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        insertRig(host.Registry());
+        host.RunFrames(2);
+        const entt::entity character = tagged(host.Registry(), "person");
+        RagdollActivation activation;
+        activation.impulse = glm::vec3(60.0f, 0.0f, 25.0f);
+        CHECK(RagdollSystem::Activate(host.Registry(), character, activation));
+        host.RunFrames(40);
+        write("falling", sg::SnapshotMode::Runtime, host.Registry());
+        write("plain", sg::SnapshotMode::Gameplay, host.Registry());
+        host.RunFrames(280);
+        atEnd = host.Hash();
+        endFrozen = host.Registry().get<RagdollStateComponent>(character).frozen;
+        CHECK(RagdollSystem::ModelPose(host.Registry(), character, endPose));
+        write("frozen", sg::SnapshotMode::Runtime, host.Registry());
+    }
+    CHECK_MSG(endFrozen, "the oracle run froze its ragdoll, so the second slot holds a frozen one");
+
+    const auto restore = [&](SimulationHost& host, const std::string& name, sg::SnapshotMode mode) {
+        sg::RestoreOptions options;
+        options.mode = mode;
+        options.recover = false;
+        const sg::RestoreResult result = sg::Restore(host.Registry(), where(name), "checkpoint", options);
+        CHECK_MSG(result.queued, result.error);
+    };
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        insertRig(host.Registry());
+        restore(host, "falling", sg::SnapshotMode::Runtime);
+        host.RunFrames(1);
+        const entt::entity character = tagged(host.Registry(), "person");
+        CHECK_MSG(RagdollSystem::IsRagdoll(host.Registry(), character) && RagdollSystem::BodyCount(host.Registry()) == 15u,
+                  "it comes back a ragdoll of 15 bodies");
+        host.RunFrames(280);
+        CHECK_EQ(host.Hash(), atEnd);
+        CHECK(RagdollSystem::IsRagdoll(host.Registry(), character) && host.Registry().get<RagdollStateComponent>(character).frozen);
+    }
+    {
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        insertRig(host.Registry());
+        restore(host, "frozen", sg::SnapshotMode::Runtime);
+        host.RunFrames(1);
+        const entt::entity character = tagged(host.Registry(), "person");
+        std::vector<glm::mat4> pose;
+        CHECK(RagdollSystem::ModelPose(host.Registry(), character, pose));
+        bool same = pose.size() == endPose.size();
+        for (std::size_t i = 0; same && i < pose.size(); ++i) same = pose[i] == endPose[i];
+        CHECK_MSG(same, "the frozen pose comes back bit for bit");
+    }
+    {
+        // CONTROL: a Gameplay slot does not carry it. The bodies go and the character is no ragdoll.
+        restProcess();
+        SimulationHost host(headlessOptions(scene));
+        insertRig(host.Registry());
+        restore(host, "plain", sg::SnapshotMode::Gameplay);
+        host.RunFrames(3);
+        const entt::entity character = tagged(host.Registry(), "person");
+        CHECK(character != entt::null && !RagdollSystem::IsRagdoll(host.Registry(), character));
+        CHECK_EQ(RagdollSystem::BodyCount(host.Registry()), 0u);
+        std::size_t loose = 0;
+        for (const auto [entity, name] : host.Registry().view<const TagComponent>().each()) loose += name.tag.find(" ragdoll ") != std::string::npos;
+        CHECK_MSG(loose == 0, std::to_string(loose) + " loose bodies are left");
+    }
+    restProcess();
+}
+
+void testTheHashSeesTheRagdoll() {
+    Town town;
+    found(town);
+    const entt::entity character = person(town, glm::vec3(0.0f, 0.3f, 0.0f));
+    CHECK(RagdollSystem::Activate(town.registry, character));
+    run(town, 5);
+    const std::uint64_t base = StateHash::Compute(town.registry);
+    CHECK_EQ(StateHash::Compute(town.registry), base);
+    auto& state = town.registry.get<RagdollStateComponent>(character);
+    state.stillAt.assign(state.links.size(), glm::vec3(0.0f));
+    state.frozenPose.assign(state.rest.size(), glm::mat4(1.0f));
+    const std::uint64_t prepared = StateHash::Compute(town.registry);
+    CHECK(prepared != base);
+    const auto differs = [&](const char* what, auto mutate) {
+        const RagdollStateComponent before = state;
+        mutate(state);
+        CHECK_MSG(StateHash::Compute(town.registry) != prepared, what);
+        state = before;
+        CHECK_EQ(StateHash::Compute(town.registry), prepared);
+    };
+    differs("serial", [](RagdollStateComponent& s) { s.serial += 1; });
+    differs("frozen", [](RagdollStateComponent& s) { s.frozen = true; });
+    differs("asleepFor", [](RagdollStateComponent& s) { s.asleepFor += 0.5f; });
+    differs("stillFor", [](RagdollStateComponent& s) { s.stillFor += 0.5f; });
+    differs("resting", [](RagdollStateComponent& s) { s.resting = !s.resting; });
+    differs("wasPlaying", [](RagdollStateComponent& s) { s.wasPlaying = !s.wasPlaying; });
+    differs("stillAt", [](RagdollStateComponent& s) { s.stillAt[3].y += 0.1f; });
+    differs("link joint", [](RagdollStateComponent& s) { s.links[2].joint += 1; });
+    differs("link body", [](RagdollStateComponent& s) { std::swap(s.links[1].body, s.links[2].body); });
+    differs("link bind", [](RagdollStateComponent& s) { s.links[2].bind[3].x += 0.1f; });
+    differs("rest", [](RagdollStateComponent& s) { s.rest[1][3].x += 0.1f; });
+    differs("frozen pose", [](RagdollStateComponent& s) { s.frozenPose[4][3].z += 0.1f; });
+
+    const entt::entity body = bodyOf(town, character, 0);
+    auto& bone = town.registry.get<RagdollBoneComponent>(body);
+    bone.joint += 1;
+    CHECK_MSG(StateHash::Compute(town.registry) != prepared, "a bone's joint");
+    bone.joint -= 1;
+    CHECK_EQ(StateHash::Compute(town.registry), prepared);
+
+    // A definition file is part of what the run is: other content, another hash.
+    const fs::path folder = scratch("digest");
+    const fs::path path = folder / "a.ragdoll";
+    const auto make = [&path](entt::registry& registry) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<RagdollComponent>(entity).definitionPath = path.generic_string();
+    };
+    std::ofstream(path, std::ios::binary) << Ragdoll::ToJson(Ragdoll::Generate(humanoid()));
+    entt::registry first;
+    make(first);
+    const std::uint64_t cold = StateHash::Compute(first);
+    CHECK_EQ(StateHash::Compute(first), cold);
+    entt::registry second;
+    make(second);
+    CHECK_EQ(StateHash::Compute(second), cold);
+    RagdollGenerateOptions heavier;
+    heavier.totalMass = 90.0f;
+    std::ofstream(path, std::ios::binary) << Ragdoll::ToJson(Ragdoll::Generate(humanoid(), heavier));
+    entt::registry changed;
+    make(changed);
+    CHECK(StateHash::Compute(changed) != cold);
+}
+
+void testTheCodecCarriesARagdollComponent() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& ragdoll = registry.emplace<RagdollComponent>(entity);
+    ragdoll.definitionPath = "a.ragdoll";
+    ragdoll.layer = 4;
+    ragdoll.collidesWith = 5;
+    ragdoll.selfCollide = true;
+    ragdoll.freezeAfter = 3.5f;
+    ragdoll.restDistance = 0.1f;
+    ragdoll.limitFrequency = 8.0f;
+    const entt::entity bare = registry.create();
+    registry.emplace<TransformComponent>(bare);
+    registry.emplace<RagdollComponent>(bare);
+
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    entt::registry back;
+    CHECK(SceneSerializer::DeserializeFromString(back, text).ok);
+    int found = 0;
+    for (const auto [e, r] : back.view<const RagdollComponent>().each()) {
+        ++found;
+        if (!r.definitionPath.empty()) {
+            CHECK(r.definitionPath == "a.ragdoll" && r.selfCollide);
+            CHECK_EQ(r.layer, 4u);
+            CHECK_EQ(r.collidesWith, 5u);
+            CHECK_EQ(r.freezeAfter, 3.5f);
+            CHECK_EQ(r.restDistance, 0.1f);
+            CHECK_EQ(r.limitFrequency, 8.0f);
+        } else {
+            const RagdollComponent defaults;
+            CHECK(!r.selfCollide && r.layer == defaults.layer && r.collidesWith == defaults.collidesWith && r.freezeAfter == defaults.freezeAfter &&
+                  r.restDistance == defaults.restDistance && r.limitFrequency == defaults.limitFrequency);
+        }
+    }
+    CHECK_EQ(found, 2);
+
+    int named = 0;
+    AssetRefs::ForEach(back, [&](const AssetRef& ref) { named += ref.row.kind == AssetKind::Ragdoll && ref.path == "a.ragdoll"; });
+    CHECK_EQ(named, 1);
+}
+
+void testASwitchKeepsAPersistedRagdollsBodies() {
+    Town town;
+    found(town);
+    const entt::entity kept = person(town, glm::vec3(0.0f, 0.3f, 0.0f));
+    const entt::entity gone = person(town, glm::vec3(5.0f, 0.3f, 0.0f));
+    town.registry.emplace<PersistOnLoadComponent>(kept);
+    CHECK(RagdollSystem::Activate(town.registry, kept));
+    CHECK(RagdollSystem::Activate(town.registry, gone));
+    const SceneSwitch::Plan plan = SceneSwitch::MakePlan(town.registry);
+    std::size_t keptBodies = 0;
+    std::size_t goneBodies = 0;
+    for (const auto [body, bone] : town.registry.view<const RagdollBoneComponent>().each()) {
+        if (plan.kept.count(body) == 0) continue;
+        (bone.owner == kept ? keptBodies : goneBodies) += 1;
+    }
+    CHECK_EQ(keptBodies, 15u);
+    CHECK_EQ(goneBodies, 0u);
+    CHECK(plan.kept.count(kept) == 1 && plan.kept.count(gone) == 0);
+}
+
 } // namespace
 
 static void runTests() {
@@ -1062,6 +1345,10 @@ static void runTests() {
     testASleepingRagdollIsFrozen();
     testTheCapFreezesTheOldest();
     testLimbsDoNotCollideAndACharacterThatGoesTakesItsBodies();
+    testARuntimeSlotCarriesARagdoll();
+    testTheHashSeesTheRagdoll();
+    testTheCodecCarriesARagdollComponent();
+    testASwitchKeepsAPersistedRagdollsBodies();
 }
 
 TEST_MAIN("test_ragdoll", 20)

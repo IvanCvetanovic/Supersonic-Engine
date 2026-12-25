@@ -13,6 +13,7 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PersistOnLoad.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/ProjectileSystem.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SplineComponents.hpp"
@@ -80,6 +81,10 @@ std::unordered_set<entt::entity> collectKept(entt::registry& registry) {
         for (const entt::entity member : chain) {
             if (anchored) kept.insert(member); else rejected.insert(member);
         }
+    }
+    // A ragdoll's bodies are entities of their own, not children of the character, and they go where it goes (HP8).
+    for (const auto [body, bone] : registry.view<RagdollBoneComponent>().each()) {
+        if (kept.count(bone.owner) != 0) kept.insert(body);
     }
     return kept;
 }

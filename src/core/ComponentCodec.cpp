@@ -24,6 +24,7 @@
 #include "core/HitboxSystem.hpp"
 #include "core/NineSliceSystem.hpp"
 #include "core/InverseKinematics.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/RootMotion.hpp"
 #include "core/SocketSystem.hpp"
 #include "core/SpriteEvents.hpp"
@@ -1325,6 +1326,36 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << "},\n";
     }
 
+    if (const auto* ragdoll = registry.try_get<RagdollComponent>(entity)) {
+        // How a character ragdolls (HP8, core/RagdollSystem.hpp). Written only when present, and only what was changed from the defaults.
+        const RagdollComponent defaults;
+        std::vector<std::string> fields;
+        if (!ragdoll->definitionPath.empty()) fields.push_back("\"DefinitionPath\": \"" + Json::Escape(ragdoll->definitionPath) + "\"");
+        if (ragdoll->layer != defaults.layer) fields.push_back("\"Layer\": " + std::to_string(ragdoll->layer));
+        if (ragdoll->collidesWith != defaults.collidesWith) fields.push_back("\"CollidesWith\": " + std::to_string(ragdoll->collidesWith));
+        if (ragdoll->selfCollide != defaults.selfCollide) fields.push_back(std::string("\"SelfCollide\": ") + (ragdoll->selfCollide ? "true" : "false"));
+        std::ostringstream numbers;
+        const auto number = [&](const char* key, float value, float fallback, const char* what) {
+            if (value == fallback) return;
+            numbers.str("");
+            numbers.clear();
+            numbers << "\"" << key << "\": " << jsonSafe(value, what);
+            fields.push_back(numbers.str());
+        };
+        number("FreezeAfter", ragdoll->freezeAfter, defaults.freezeAfter, "RagdollComponent.freezeAfter");
+        number("RestDistance", ragdoll->restDistance, defaults.restDistance, "RagdollComponent.restDistance");
+        number("LimitFrequency", ragdoll->limitFrequency, defaults.limitFrequency, "RagdollComponent.limitFrequency");
+        out << indent << "\"Ragdoll\": {";
+        for (size_t i = 0; i < fields.size(); ++i) out << (i > 0 ? ", " : "") << fields[i];
+        out << "},\n";
+    }
+
+    if (registry.all_of<RagdollBoneComponent>(entity)) {
+        // A body a ragdoll made (HP8). A marker: whose it is travels only in a Runtime checkpoint, so a body loaded from a scene has no owner and is
+        // destroyed on the first tick.
+        out << indent << "\"RagdollBody\": true,\n";
+    }
+
     if (const auto* tilemap = registry.try_get<TilemapComponent>(entity)) {
         // The cells are written ONE MAP ROW PER LINE, so the scene file shows
         // the map the way the screen does and a diff of one changed tile is
@@ -2545,6 +2576,27 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
             motion.apply = m["Apply"].AsBool(defaults.apply);
             motion.useGravity = m["UseGravity"].AsBool(defaults.useGravity);
         }
+    }
+
+    if (node.Has("Ragdoll")) {
+        const auto& r = node["Ragdoll"];
+        if (!r.IsObject()) {
+            registry.remove<RagdollComponent>(entity);
+        } else {
+            auto& ragdoll = registry.emplace_or_replace<RagdollComponent>(entity);
+            ragdoll.definitionPath = r["DefinitionPath"].AsString();
+            if (r["Layer"].IsNumber()) ragdoll.layer = asU32(r["Layer"].AsNumber(0.0));
+            if (r["CollidesWith"].IsNumber()) ragdoll.collidesWith = asU32(r["CollidesWith"].AsNumber(0.0));
+            ragdoll.selfCollide = r["SelfCollide"].AsBool(ragdoll.selfCollide);
+            ragdoll.freezeAfter = r["FreezeAfter"].AsFloat(ragdoll.freezeAfter);
+            ragdoll.restDistance = r["RestDistance"].AsFloat(ragdoll.restDistance);
+            ragdoll.limitFrequency = r["LimitFrequency"].AsFloat(ragdoll.limitFrequency);
+        }
+    }
+
+    if (node.Has("RagdollBody")) {
+        if (node["RagdollBody"].AsBool(false)) registry.emplace_or_replace<RagdollBoneComponent>(entity);
+        else registry.remove<RagdollBoneComponent>(entity);
     }
 
     if (node.Has("Tilemap")) {

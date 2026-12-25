@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Ragdolls are saved, hashed and kept across a switch (HP8)    the commit that carries this entry, 25 December 2026
+Level:      Additive
+Changed:    A scene file writes `"Ragdoll"` (a `RagdollComponent`, only what differs from the defaults) and `"RagdollBody": true` on each body a ragdoll made. A Runtime checkpoint carries the ragdolls' running state (`"Ragdolls"` and `"RagdollBones"` blocks, only when there are any), so it resumes bit for bit, frozen ones included. A Gameplay slot does not carry a ragdoll: its bodies are destroyed on the first tick after it is restored, and the character comes back as itself (with its animator as it was saved, which is stopped). `StateHash` folds the running state and each body's owner, only for the entities that have them, and the content of a definition file a `RagdollComponent` names. `LoadMode::Switch` keeps the bodies of a kept character. `AssetKind::Ragdoll` is new (the definition path is a watched asset), and `AssetReload::Targets::ReloadRagdoll` is a new virtual with a default of false.
+Affects:    No file, picture or hash without a ragdoll. A game with a `switch` over `AssetKind` that has no default gets a warning for the new value.
+To do:      Nothing.
+Fallout:    none.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_ragdoll` (a checkpoint mid-fall and one of a frozen ragdoll resume with the same hash; the Gameplay control leaves no body; the hash term by term; a switch), `test_checkpoint`, `test_assetwatcher`, `test_savegame`; no game suite run.
+
 ### Ragdolls: `core/RagdollSystem.hpp` (HP8)    the commit that carries this entry, 25 December 2026
 Level:      Additive (new components and a new step in the tick's `physics` block that does nothing without a ragdoll)
 Changed:    A new header, `core/RagdollSystem.hpp`: `RagdollSystem::Activate` gives a skinned character one body per bone of its definition (a capsule or a box jointed to the parent's by a cone-twist joint), `Deactivate`, `Freeze`, `ModelPose` and `Tick`; `RagdollComponent` (definition path, layer and mask, `selfCollide`, `freezeAfter`, `restDistance`, `limitFrequency`), `RagdollSettings::maxBodies` (96) and `RagdollLibrary`. The bodies are ordinary simulation bodies (hashed and replayed as any others), move after the solve (`integrateAfterSolve`), do not collide with each other or with the character, and stop the character's animator. A ragdoll none of whose bodies has moved `restDistance` (0.05 m) in a second is put to sleep by the system, and one asleep for `freezeAfter` (2 s) is frozen: its pose is kept and its bodies destroyed; the oldest is frozen when a new one would pass the cap. `SimulationDriver::Simulate` calls `RagdollSystem::Tick` inside the `physics` step. A ragdoll's skin, bounds, sockets and tick-side joint readers (hitboxes included) follow its bodies: `AnimationSystem::EvaluatePoses` poses it from them, with an animator or without one, and `SimAnimationSystem::JointModelMatrices` answers from them.

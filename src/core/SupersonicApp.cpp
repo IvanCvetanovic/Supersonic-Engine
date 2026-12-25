@@ -31,6 +31,7 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/AudioReadout.hpp"
 #include "core/AnimationGraph.hpp"
+#include "core/RagdollSystem.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ParticleSystem.hpp"
@@ -704,6 +705,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         bool ReloadAnimationGraph(const std::string& path) override {
             if (AnimationGraphLibrary::Find(m_app.m_registry) == nullptr) return false;
             return AnimationGraphLibrary::For(m_app.m_registry).ReloadIfAsked(path);
+        }
+        // A ragdoll definition the run has read (HP8) is read again.
+        bool ReloadRagdoll(const std::string& path) override {
+            if (m_app.m_registry.ctx().find<RagdollLibrary>() == nullptr) return false;
+            return RagdollLibrary::For(m_app.m_registry).ReloadIfAsked(path);
         }
         // Prefabs are parsed once and kept, so a prefab edited on disk would
         // otherwise keep spawning the version the editor first read. Cheap
