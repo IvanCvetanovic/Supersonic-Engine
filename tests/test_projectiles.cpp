@@ -13,6 +13,7 @@
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/StateHash.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <limits>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -353,6 +355,314 @@ static void testNothingAtAllWithoutAProjectile() {
     CHECK_MSG(w.hits().empty(), "hits of another scene's entities are not read");
 }
 
+// A thin wall at x, and the shot's count of what it has hit.
+entt::entity thinWall(World& w, const char* name, float x) { return w.box(name, glm::vec3(x, 0.0f, 0.0f), glm::vec3(0.02f, 4.0f, 4.0f)); }
+
+static void testPierceThroughSoManyAndNoTargetTwice() {
+    for (const uint32_t pierce : {2u, 10u}) {
+        World w;
+        std::vector<entt::entity> walls;
+        for (int i = 1; i <= 5; ++i) walls.push_back(thinWall(w, ("Wall" + std::to_string(i)).c_str(), static_cast<float>(i)));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).pierceCount = pierce;
+        ProjectileSystem::Update(w.registry, kDt);
+        const std::size_t expected = pierce == 2u ? 3u : 5u;
+        CHECK_MSG(w.hits().size() == expected, std::to_string(w.hits().size()) + " hits with pierce " + std::to_string(pierce));
+        if (w.hits().size() != expected) continue;
+        float last = 0.0f;
+        bool inOrder = true;
+        for (std::size_t i = 0; i < expected; ++i) {
+            inOrder = inOrder && w.hits()[i].other == walls[i] && w.hits()[i].fraction > last;
+            last = w.hits()[i].fraction;
+            const ProjectileOutcome outcome = pierce == 2u && i == 2u ? ProjectileOutcome::Stopped : ProjectileOutcome::Pierced;
+            inOrder = inOrder && w.hits()[i].outcome == outcome;
+        }
+        CHECK_MSG(inOrder, "each wall in turn, the last one stopping it when the pierces are spent");
+        if (pierce == 2u) {
+            CHECK_CLOSE(w.position(shot).x, 3.0f - 0.01f - 0.02f, 2e-3);
+        } else {
+            CHECK_MSG(w.position(shot).x > 6.0f && !w.projectile(shot).stopped && w.projectile(shot).pierced == 5u, "past all five, with pierces to spare");
+        }
+    }
+
+    // A thick target that the tick ends inside is hit once. THE CONTROL: forgetting what was passed makes the next sweep, which starts inside it, a new hit.
+    for (const bool forget : {false, true}) {
+        World w;
+        w.box("Block", glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(2.0f, 4.0f, 4.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(90.0f, 0.0f, 0.0f));
+        w.projectile(shot).pierceCount = 1;
+        w.tick();
+        CHECK_MSG(w.alive(shot), "the pierce keeps it");
+        if (!w.alive(shot)) continue;
+        CHECK(w.hits().size() == 1 && w.position(shot).x > 1.0f && w.position(shot).x < 3.0f);
+        if (forget) w.projectile(shot).passed.clear();
+        w.tick();
+        CHECK_MSG(w.hits().size() == (forget ? 1u : 0u), std::to_string(w.hits().size()) + " hits on the second tick, forget " + std::to_string(forget));
+        CHECK(w.alive(shot) == !forget);
+    }
+}
+
+static void testRicochets() {
+    {
+        // 45 degrees onto a floor, half the normal speed kept, the tangential speed untouched.
+        World w;
+        w.box("Floor", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(100.0f, 1.0f, 4.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(10.0f, -10.0f, 0.0f));
+        w.projectile(shot).bounceCount = 1;
+        w.projectile(shot).restitution = 0.5f;
+        std::vector<ProjectileHit> seen;
+        for (int i = 0; i < 12; ++i) {
+            w.tick();
+            seen.insert(seen.end(), w.hits().begin(), w.hits().end());
+        }
+        CHECK(seen.size() == 1);
+        if (!seen.empty()) {
+            CHECK(seen.front().outcome == ProjectileOutcome::Bounced);
+            CHECK_CLOSE(seen.front().normal.y, 1.0f, 1e-3);
+            CHECK_CLOSE(seen.front().approachSpeed, 10.0f, 1e-3);
+        }
+        CHECK_MSG(w.alive(shot), "the bounce keeps it");
+        if (!w.alive(shot)) return;
+        CHECK_CLOSE(w.projectile(shot).velocity.x, 10.0f, 1e-4);
+        CHECK_CLOSE(w.projectile(shot).velocity.y, 5.0f, 1e-3);
+        CHECK(w.position(shot).y > 0.02f && w.projectile(shot).bounced == 1u);
+    }
+    {
+        // A glancing shot onto the floor: 1.2 m/s down, 100 m/s along.
+        World w;
+        w.box("Floor", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(100.0f, 1.0f, 4.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f, 0.03f, 0.0f), glm::vec3(100.0f, -1.2f, 0.0f));
+        w.projectile(shot).bounceCount = 1;
+        w.tick();
+        CHECK(w.hits().size() == 1);
+        CHECK_MSG(w.alive(shot), "the bounce keeps it");
+        if (!w.alive(shot)) return;
+        CHECK_CLOSE(w.projectile(shot).velocity.x, 100.0f, 1e-3);
+        CHECK_CLOSE(w.projectile(shot).velocity.y, 1.2f, 1e-3);
+        CHECK(w.position(shot).y > 0.02f);
+    }
+    {
+        // Glancing past a ball: a millimetre inside the sum of the radii is a hit off its flank, a millimetre outside is a miss.
+        for (const float y : {0.519f, 0.521f}) {
+            World w;
+            const entt::entity ball = makeNamed(w.registry, "Ball", glm::vec3(3.0f, 0.0f, 0.0f));
+            w.registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+            w.shot("Shot", glm::vec3(0.0f, y, 0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+            ProjectileSystem::Update(w.registry, kDt);
+            CHECK_MSG(w.hits().size() == (y < 0.52f ? 1u : 0u), std::to_string(w.hits().size()) + " hits at y " + std::to_string(y));
+            if (!w.hits().empty()) CHECK_MSG(w.hits().front().normal.y > 0.99f, "off the flank: " + std::to_string(w.hits().front().normal.y));
+        }
+    }
+    // A corridor, faces at x = -1 and +1, crossed several times in one tick: the bounces are counted, and the next contact stops.
+    for (const uint32_t bounces : {0u, 2u, 3u}) {
+        World w;
+        w.box("Left", glm::vec3(-1.5f, 0.0f, 0.0f), glm::vec3(1.0f, 4.0f, 4.0f));
+        w.box("Right", glm::vec3(1.5f, 0.0f, 0.0f), glm::vec3(1.0f, 4.0f, 4.0f));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).bounceCount = bounces;
+        ProjectileSystem::Update(w.registry, kDt);
+        const std::size_t expected = bounces == 3u ? 3u : bounces + 1u;
+        CHECK_MSG(w.hits().size() == expected, std::to_string(w.hits().size()) + " hits with " + std::to_string(bounces) + " bounces");
+        CHECK(w.projectile(shot).bounced == bounces && w.projectile(shot).stopped == (bounces != 3u));
+        if (w.hits().size() == expected && bounces == 2u) {
+            CHECK(w.hits()[0].outcome == ProjectileOutcome::Bounced && w.hits()[1].outcome == ProjectileOutcome::Bounced && w.hits()[2].outcome == ProjectileOutcome::Stopped);
+            CHECK(w.hits()[0].fraction < w.hits()[1].fraction && w.hits()[1].fraction < w.hits()[2].fraction);
+        }
+    }
+    // Bounces in one tick are limited, so that a corner cannot hold the tick: the shot keeps its count for the next.
+    World w;
+    w.box("Left", glm::vec3(-1.5f, 0.0f, 0.0f), glm::vec3(1.0f, 4.0f, 4.0f));
+    w.box("Right", glm::vec3(1.5f, 0.0f, 0.0f), glm::vec3(1.0f, 4.0f, 4.0f));
+    const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(4000.0f, 0.0f, 0.0f));
+    w.projectile(shot).bounceCount = 1000;
+    ProjectileSystem::Update(w.registry, kDt);
+    CHECK_MSG(w.hits().size() == static_cast<std::size_t>(kProjectileMaxBouncesPerTick), std::to_string(w.hits().size()));
+    CHECK(w.projectile(shot).bounced == static_cast<uint32_t>(kProjectileMaxBouncesPerTick) && std::fabs(w.position(shot).x) < 1.0f);
+}
+
+static void testTiesAndOrderGoByStableId() {
+    // Two walls in the very same place: the one with the lower stable id is hit, whichever was made first. THE CONTROL is the same world with the ids the other way round.
+    for (const bool secondIsLower : {true, false}) {
+        World w;
+        entt::entity walls[2];
+        for (int i = 0; i < 2; ++i) {
+            walls[i] = w.registry.create();
+            w.registry.emplace<TransformComponent>(walls[i]).position = glm::vec3(3.0f, 0.0f, 0.0f);
+            w.registry.emplace<BoxColliderComponent>(walls[i]).size = glm::vec3(0.02f, 4.0f, 4.0f);
+        }
+        CHECK(EntityIds::AssignExact(w.registry, walls[0], secondIsLower ? 20 : 10));
+        CHECK(EntityIds::AssignExact(w.registry, walls[1], secondIsLower ? 10 : 20));
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).pierceCount = 1;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 2);
+        if (w.hits().size() == 2) {
+            CHECK_MSG(w.hits()[0].other == walls[secondIsLower ? 1 : 0], "the lower id first");
+            CHECK(w.hits()[1].other == walls[secondIsLower ? 0 : 1] && w.hits()[0].outcome == ProjectileOutcome::Pierced && w.hits()[1].outcome == ProjectileOutcome::Stopped);
+        }
+    }
+    // And the list is in the projectiles' id order.
+    for (const bool secondIsLower : {true, false}) {
+        World w;
+        thinWall(w, "Wall", 3.0f);
+        entt::entity shots[2];
+        for (int i = 0; i < 2; ++i) {
+            shots[i] = w.registry.create();
+            w.registry.emplace<TransformComponent>(shots[i]).position = glm::vec3(0.0f, static_cast<float>(i), 0.0f);
+            auto& p = w.registry.emplace<ProjectileComponent>(shots[i]);
+            p.velocity = glm::vec3(400.0f, 0.0f, 0.0f);
+            p.gravityScale = 0.0f;
+        }
+        CHECK(EntityIds::AssignExact(w.registry, shots[0], secondIsLower ? 200 : 100));
+        CHECK(EntityIds::AssignExact(w.registry, shots[1], secondIsLower ? 100 : 200));
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 2);
+        if (w.hits().size() == 2) CHECK(w.hits()[0].projectile == shots[secondIsLower ? 1 : 0] && w.hits()[1].projectile == shots[secondIsLower ? 0 : 1]);
+    }
+}
+
+static void testTheOwnerIsNotHit() {
+    // A shooter (a box) with a child (a box held out in front of it), and a bullet fired from the middle of the shooter. THE CONTROLS: nobody, and somebody else, as owner.
+    for (const int who : {0, 1, 2}) {
+        World w;
+        const entt::entity shooter = w.box("Shooter", glm::vec3(0.0f), glm::vec3(1.0f));
+        const entt::entity gun = w.box("Gun", glm::vec3(0.0f), glm::vec3(0.2f));
+        w.registry.emplace<HierarchyComponent>(gun).parent = shooter;
+        w.registry.get<TransformComponent>(gun).position = glm::vec3(0.8f, 0.0f, 0.0f);
+        const entt::entity bystander = w.box("Bystander", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(1.0f));
+        const entt::entity wall = thinWall(w, "Wall", 3.0f);
+        TransformSystem::UpdateWorldTransforms(w.registry);
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        if (who == 0) w.projectile(shot).owner.id = EntityIds::Of(w.registry, shooter);
+        if (who == 2) w.projectile(shot).owner.id = EntityIds::Of(w.registry, bystander);
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 1);
+        if (w.hits().empty()) continue;
+        if (who == 0) {
+            CHECK_MSG(w.hits().front().other == wall, "neither the shooter nor what is under it");
+        } else {
+            CHECK_MSG(w.hits().front().other == shooter && w.hits().front().startsOverlapping, "somebody else's bullet (or nobody's) hits what it starts inside");
+        }
+    }
+}
+
+static void testTriggersAndTheLayerMask() {
+    for (const int variant : {0, 1, 2}) {   // no triggers; triggers, no pierce; triggers, one pierce
+        World w;
+        const entt::entity volume = thinWall(w, "Volume", 1.0f);
+        w.registry.get<BoxColliderComponent>(volume).isTrigger = true;
+        const entt::entity wall = thinWall(w, "Wall", 3.0f);
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).hitTriggers = variant != 0;
+        w.projectile(shot).pierceCount = variant == 2 ? 1 : 0;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == (variant == 2 ? 2u : 1u));
+        if (w.hits().empty()) continue;
+        if (variant == 0) CHECK(w.hits()[0].other == wall && !w.hits()[0].isTrigger);
+        if (variant != 0) CHECK(w.hits()[0].other == volume && w.hits()[0].isTrigger);
+        if (variant == 2 && w.hits().size() == 2) CHECK(w.hits()[1].other == wall && w.hits()[1].outcome == ProjectileOutcome::Stopped);
+    }
+    for (const uint32_t mask : {1u, 3u}) {
+        World w;
+        const entt::entity wall = thinWall(w, "Wall", 3.0f);
+        w.registry.get<BoxColliderComponent>(wall).layer = 2u;
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).layerMask = mask;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == (mask == 3u ? 1u : 0u));
+    }
+}
+
+// A one-row map of thick solid cells at the given columns: cell n is the square from x = n to n + 1, y from -1 to 0.
+entt::entity tileWall(World& w, const std::vector<uint32_t>& columns) {
+    const entt::entity map = makeNamed(w.registry, "Map", glm::vec3(0.0f));
+    TilemapComponent tiles;
+    tiles.Resize(10, 1);
+    for (const uint32_t column : columns) tiles.Set(column, 0, TilemapComponent::MakeCell(0));
+    w.registry.emplace<TilemapComponent>(map, tiles);
+    w.registry.emplace<TilemapColliderComponent>(map);
+    return map;
+}
+
+static void testTileMaps() {
+    const glm::vec3 from(0.0f, -0.5f, 0.0f);
+    const glm::vec3 fast(400.0f, 0.0f, 0.0f);
+    {
+        World w;
+        const entt::entity map = tileWall(w, {3});
+        w.shot("Shot", from, fast);
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK(w.hits().size() == 1);
+        if (!w.hits().empty()) {
+            CHECK(w.hits().front().other == map && w.hits().front().part == 3u);
+            CHECK_CLOSE(w.hits().front().point.x, 3.0f, 1e-3);
+            CHECK_CLOSE(w.hits().front().normal.x, -1.0f, 1e-3);
+        }
+    }
+    {
+        // Two cells side by side are one surface: one pierce gets through the pair.
+        World w;
+        tileWall(w, {3, 4});
+        const entt::entity shot = w.shot("Shot", from, fast);
+        w.projectile(shot).pierceCount = 1;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK_MSG(w.hits().size() == 1 && w.position(shot).x > 5.0f, std::to_string(w.hits().size()) + " at x " + std::to_string(w.position(shot).x));
+        CHECK(!w.projectile(shot).stopped);
+    }
+    {
+        // Two cells apart are two walls of one map: the second is a new hit, though the map has been passed.
+        World w;
+        tileWall(w, {2, 5});
+        const entt::entity shot = w.shot("Shot", from, fast);
+        w.projectile(shot).pierceCount = 1;
+        ProjectileSystem::Update(w.registry, kDt);
+        CHECK_MSG(w.hits().size() == 2, std::to_string(w.hits().size()));
+        if (w.hits().size() == 2) {
+            CHECK(w.hits()[0].part == 2u && w.hits()[0].outcome == ProjectileOutcome::Pierced);
+            CHECK(w.hits()[1].part == 5u && w.hits()[1].outcome == ProjectileOutcome::Stopped);
+        }
+    }
+    {
+        // A slow shot that ends a tick inside a passed cell does not meet it again.
+        World w;
+        tileWall(w, {1});
+        const entt::entity shot = w.shot("Shot", from, glm::vec3(75.0f, 0.0f, 0.0f));
+        w.projectile(shot).pierceCount = 1;
+        std::size_t total = 0;
+        for (int i = 0; i < 4; ++i) {
+            w.tick();
+            total += w.hits().size();
+        }
+        CHECK_MSG(total == 1 && w.alive(shot), std::to_string(total));
+        if (w.alive(shot)) CHECK(w.position(shot).x > 2.0f);
+    }
+}
+
+static void testHitsPushWhatIsDynamic() {
+    for (const float pushMass : {0.1f, 0.0f}) {
+        World w;
+        const entt::entity crate = w.box("Crate", glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        w.registry.emplace<RigidBodyComponent>(crate).mass = 2.0f;
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(100.0f, 0.0f, 0.0f));
+        w.projectile(shot).pushMass = pushMass;
+        for (int i = 0; i < 3; ++i) w.tick();
+        const RigidBodyComponent& body = w.registry.get<RigidBodyComponent>(crate);
+        CHECK_CLOSE(body.velocity.x, pushMass * 100.0f / 2.0f, 1e-4);
+        CHECK(body.velocity.y == 0.0f && body.velocity.z == 0.0f);
+    }
+    // A kinematic body and a static one take nothing and the shot is stopped by them as by anything.
+    for (const bool kinematic : {true, false}) {
+        World w;
+        const entt::entity wall = thinWall(w, "Wall", 2.0f);
+        if (kinematic) w.registry.emplace<RigidBodyComponent>(wall).isKinematic = true;
+        const entt::entity shot = w.shot("Shot", glm::vec3(0.0f), glm::vec3(400.0f, 0.0f, 0.0f));
+        w.projectile(shot).pushMass = 1.0f;
+        w.tick();
+        CHECK(!w.alive(shot) && w.registry.get<TransformComponent>(wall).position.x == 2.0f);
+        if (kinematic) CHECK(w.registry.get<RigidBodyComponent>(wall).velocity == glm::vec3(0.0f));
+    }
+}
+
 void runTests() {
     testTheAuthoredFieldsRoundTripAndTheRunningStateDoesNot();
     testTheRunningStateIsHashedAndAuthoredTuningIsNot();
@@ -361,8 +671,15 @@ void runTests() {
     testLifetimeGravityAndDrag();
     testWhatIsNotMoved();
     testNothingAtAllWithoutAProjectile();
+    testPierceThroughSoManyAndNoTargetTwice();
+    testRicochets();
+    testTiesAndOrderGoByStableId();
+    testTheOwnerIsNotHit();
+    testTriggersAndTheLayerMask();
+    testTileMaps();
+    testHitsPushWhatIsDynamic();
 }
 
 } // namespace
 
-TEST_MAIN("test_projectiles", 30)
+TEST_MAIN("test_projectiles", 140)

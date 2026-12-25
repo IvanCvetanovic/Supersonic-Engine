@@ -17,11 +17,41 @@ namespace Supersonic {
 
 namespace {
 
+constexpr uint32_t kNoPart = 0xFFFFFFFFu;
+
 bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-bool firstHit(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter, const ShapeCastOptions& options, ShapeCastHit& out) {
-    out = PhysicsSystem::ShapeCast(registry, shape, motion, filter, options);
-    return out.hit;
+// What the cast is asked to leave out besides the projectile itself: its owner, anything under the owner, and what it has passed through. A tile map is many walls, so of a map only the cell passed
+// and a cell the sphere is still inside are left out: a different wall of the same map is a new hit.
+struct Refusal {
+    const entt::registry* registry{nullptr};
+    entt::entity owner{entt::null};
+    const std::vector<ProjectileComponent::Passed>* passed{nullptr};
+};
+
+bool acceptHit(void* user, const ShapeCastHit& hit) {
+    const Refusal& refusal = *static_cast<const Refusal*>(user);
+    if (refusal.owner != entt::null && TransformSystem::IsDescendantOf(*refusal.registry, hit.entity, refusal.owner)) return false;
+    for (const ProjectileComponent::Passed& past : *refusal.passed) {
+        if (past.entity == hit.entity && (hit.part == kNoPart || hit.part == past.part || hit.startsOverlapping)) return false;
+    }
+    return true;
+}
+
+// The cast's first hit. Among hits at the very same fraction the entity EntityIds::Before calls first (then the lower cell), so that a tie never depends on the slots of the registry.
+bool firstHit(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter, const ShapeCastOptions& options, std::vector<ShapeCastHit>& scratch,
+              ShapeCastHit& out) {
+    scratch.clear();
+    PhysicsSystem::ShapeCastAll(registry, shape, motion, filter, options, scratch);
+    if (scratch.empty()) return false;
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < scratch.size() && scratch[i].fraction == scratch[0].fraction; ++i) {
+        const ShapeCastHit& a = scratch[i];
+        const ShapeCastHit& b = scratch[best];
+        if (a.entity == b.entity ? a.part < b.part : EntityIds::Before(registry, a.entity, b.entity)) best = i;
+    }
+    out = scratch[best];
+    return true;
 }
 
 void queueDestroy(entt::registry& registry, entt::entity entity) {
@@ -30,7 +60,7 @@ void queueDestroy(entt::registry& registry, entt::entity entity) {
     queue->destroys.push_back(entity);
 }
 
-void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravity, float dt, std::vector<ProjectileHit>& hits) {
+void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravity, float dt, std::vector<ProjectileHit>& hits, std::vector<ShapeCastHit>& scratch) {
     ProjectileComponent& p = registry.get<ProjectileComponent>(self);
     TransformComponent& transform = registry.get<TransformComponent>(self);
 
@@ -53,36 +83,70 @@ void moveOne(entt::registry& registry, entt::entity self, const glm::vec3& gravi
     filter.ignore = self;
     filter.includeTriggers = p.hitTriggers;
 
+    Refusal refusal{&registry, p.owner.Resolve(registry), &p.passed};
     ShapeCastOptions options;
     options.initialOverlapDepth = kProjectileOverlapDepth;
+    options.accept = &acceptHit;
+    options.acceptPart = &acceptHit;
+    options.acceptUser = &refusal;
 
     glm::vec3 position = transform.position;
-    const glm::vec3 motion = p.velocity * dt;
-    PhysicsShape shape;
-    shape.kind = PhysicsShape::Kind::Sphere;
-    shape.centre = position;
-    shape.radius = radius;
-    ShapeCastHit hit;
-    if (!firstHit(registry, shape, motion, filter, options, hit)) {
-        position += motion;
-    } else {
+    float consumed = 0.0f;   // of the tick
+    int bounces = 0;         // in this tick
+    while (consumed < 1.0f) {
+        const glm::vec3 motion = p.velocity * (dt * (1.0f - consumed));
+        ShapeCastHit hit;
+        PhysicsShape shape;
+        shape.kind = PhysicsShape::Kind::Sphere;
+        shape.centre = position;
+        shape.radius = radius;
+        if (!firstHit(registry, shape, motion, filter, options, scratch, hit)) {
+            position += motion;
+            break;
+        }
+
         const float f = std::clamp(hit.fraction, 0.0f, 1.0f);
         const glm::vec3 at = position + motion * f;
+        const float when = consumed + (1.0f - consumed) * f;
+        const float into = std::max(0.0f, -glm::dot(p.velocity, hit.normal));
+
         ProjectileHit record;
         record.projectile = self;
         record.other = hit.entity;
         record.point = hit.point;
         record.normal = hit.normal;
-        record.fraction = f;
-        record.approachSpeed = std::max(0.0f, -glm::dot(p.velocity, hit.normal));
+        record.fraction = when;
+        record.approachSpeed = into;
         record.part = hit.part;
         record.isTrigger = hit.isTrigger;
         record.startsOverlapping = hit.startsOverlapping;
-        record.outcome = ProjectileOutcome::Stopped;
-        const float travelled = glm::length(motion) * f;
-        position = travelled > 0.0f ? at - glm::normalize(motion) * std::min(kProjectileSkin, travelled) : at;
-        p.stopped = true;
+
+        if (p.pierced < p.pierceCount) {
+            ++p.pierced;
+            p.passed.push_back({hit.entity, hit.part});
+            record.outcome = ProjectileOutcome::Pierced;
+            position = at;
+            consumed = when;
+        } else if (p.bounced < p.bounceCount && !hit.startsOverlapping && into > 0.0f) {
+            ++p.bounced;
+            ++bounces;
+            record.outcome = ProjectileOutcome::Bounced;
+            const float keep = std::isfinite(p.restitution) ? std::clamp(p.restitution, 0.0f, 1.0f) : 0.0f;
+            p.velocity += hit.normal * ((1.0f + keep) * into);
+            position = at + hit.normal * kProjectileSkin;
+            consumed = bounces < kProjectileMaxBouncesPerTick ? when : 1.0f;
+        } else {
+            record.outcome = ProjectileOutcome::Stopped;
+            const float travelled = glm::length(motion) * f;
+            position = travelled > 0.0f ? at - glm::normalize(motion) * std::min(kProjectileSkin, travelled) : at;
+            p.stopped = true;
+        }
         hits.push_back(record);
+
+        if (p.pushMass > 0.0f && std::isfinite(p.pushMass) && into > 0.0f && !hit.isTrigger) {
+            PhysicsSystem::AddImpulseAtPoint(registry, hit.entity, -hit.normal * (into * p.pushMass), hit.point);
+        }
+        if (p.stopped) break;
     }
 
     transform.position = position;
@@ -133,7 +197,8 @@ void ProjectileSystem::Update(entt::registry& registry, float dt) {
     const PhysicsSettings* settings = registry.ctx().find<const PhysicsSettings>();
     const glm::vec3 gravity = settings != nullptr ? settings->gravity : PhysicsSettings{}.gravity;
 
-    for (const entt::entity entity : order) moveOne(registry, entity, gravity, dt, list->hits);
+    std::vector<ShapeCastHit> scratch;
+    for (const entt::entity entity : order) moveOne(registry, entity, gravity, dt, list->hits, scratch);
 }
 
 const std::vector<ProjectileHit>& ProjectileSystem::Hits(const entt::registry& registry) {
