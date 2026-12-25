@@ -1,6 +1,7 @@
 #include "core/StateBreakdown.hpp"
 
 #include "core/JsonWriter.hpp"
+#include "core/StateHash.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -290,6 +291,28 @@ uint64_t contributorChain(const ContributorState& contributor) {
     return mixFields(mix(kContributorSeed, contributor.name.data(), contributor.name.size()), contributor.writes);
 }
 
+// --- the ring ---------------------------------------------------------------------------------------
+
+constexpr const char* kRingHeader = "hashring 1";
+
+std::string chunkText(const ChunkHash& chunk, uint32_t size) {
+    return EntityKeyText(chunk.hasId, chunk.first) + ".." + std::to_string(chunk.first + size - 1);
+}
+
+// The names whose hashes differ, or that only one side has, in the first's order and then the second's.
+template <class Entry, class Same, class Name>
+std::vector<std::string> differing(const std::vector<Entry>& first, const std::vector<Entry>& second, const Same& same, const Name& name) {
+    std::vector<std::string> out;
+    for (const Entry& x : first) {
+        const auto found = std::find_if(second.begin(), second.end(), [&](const Entry& y) { return same(x, y); });
+        if (found == second.end() || !(*found == x)) out.push_back(name(x));
+    }
+    for (const Entry& y : second) {
+        if (std::none_of(first.begin(), first.end(), [&](const Entry& x) { return same(x, y); })) out.push_back(name(y));
+    }
+    return out;
+}
+
 } // namespace
 
 std::string EntityKeyText(bool hasId, uint64_t key) { return (hasId ? "id:" : "slot:") + std::to_string(key); }
@@ -532,6 +555,180 @@ std::optional<StateBreakdown> ParseDump(std::string_view text, std::string* erro
     }
     if (Recompose(out) != out.total) return refuse("the dump's fields do not add up to its total");
     return out;
+}
+
+size_t ByteSizeOf(const TickHashes& hashes) {
+    size_t bytes = sizeof(TickHashes) + hashes.chunks.size() * sizeof(ChunkHash) + hashes.entities.size() * sizeof(EntityHash);
+    for (const std::vector<NamedHash>* named : {&hashes.terms, &hashes.contributors}) {
+        for (const NamedHash& one : *named) bytes += sizeof(NamedHash) + one.name.size();
+    }
+    return bytes;
+}
+
+void HashRing::Record(const entt::registry& registry, uint64_t tick) { Push(HashTick(registry, tick, m_config.chunkSize, m_config.perEntity)); }
+
+void HashRing::Push(TickHashes hashes) {
+    while (!m_ticks.empty() && m_ticks.back().tick >= hashes.tick) {
+        m_bytes -= ByteSizeOf(m_ticks.back());
+        m_ticks.pop_back();
+    }
+    m_bytes += ByteSizeOf(hashes);
+    m_ticks.push_back(std::move(hashes));
+    // The newest is kept however small the bounds: it is what a mismatch is being reported about.
+    while (m_ticks.size() > 1 && (m_ticks.size() > m_config.maxTicks || m_bytes > m_config.maxBytes)) {
+        m_bytes -= ByteSizeOf(m_ticks.front());
+        m_ticks.pop_front();
+    }
+}
+
+const TickHashes* HashRing::At(uint64_t tick) const {
+    const auto found = std::lower_bound(m_ticks.begin(), m_ticks.end(), tick, [](const TickHashes& one, uint64_t wanted) { return one.tick < wanted; });
+    return found != m_ticks.end() && found->tick == tick ? &*found : nullptr;
+}
+
+void HashRing::Clear() {
+    m_ticks.clear();
+    m_bytes = 0;
+}
+
+std::optional<RingDivergence> FirstDivergence(const HashRing& first, const HashRing& second) {
+    bool common = false;
+    for (const TickHashes& a : first.Ticks()) {
+        const TickHashes* b = second.At(a.tick);
+        if (b == nullptr) continue;
+        const bool oldest = !common;
+        common = true;
+        // Chunks of two sizes are not the same ranges, so they are only compared when the sizes agree.
+        const bool chunked = a.chunkSize == b->chunkSize;
+        const bool listed = !a.entities.empty() && !b->entities.empty();
+        if (a.total == b->total && a.terms == b->terms && a.contributors == b->contributors && (!chunked || a.chunks == b->chunks) && (!listed || a.entities == b->entities)) continue;
+
+        RingDivergence out;
+        out.tick = a.tick;
+        out.atOldestCommonTick = oldest;
+        const auto byName = [](const NamedHash& x, const NamedHash& y) { return x.name == y.name; };
+        const auto nameOf = [](const NamedHash& x) { return x.name; };
+        out.terms = differing(a.terms, b->terms, byName, nameOf);
+        out.contributors = differing(a.contributors, b->contributors, byName, nameOf);
+        if (chunked) {
+            out.chunks = differing(a.chunks, b->chunks, [](const ChunkHash& x, const ChunkHash& y) { return x.hasId == y.hasId && x.first == y.first; },
+                                   [&](const ChunkHash& x) { return chunkText(x, a.chunkSize); });
+        }
+        if (listed) {
+            out.entities = differing(a.entities, b->entities, [](const EntityHash& x, const EntityHash& y) { return x.hasId == y.hasId && x.key == y.key; },
+                                     [](const EntityHash& x) { return EntityKeyText(x.hasId, x.key); });
+        }
+        return out;
+    }
+    return std::nullopt;
+}
+
+std::string DescribeDivergence(const RingDivergence& divergence) {
+    std::string out = "the two runs first differ at tick " + std::to_string(divergence.tick);
+    if (divergence.atOldestCommonTick) out += " (the oldest tick both rings hold: they may have parted earlier)";
+    out += "\n";
+    const auto line = [&](const char* what, const std::vector<std::string>& names) {
+        if (names.empty()) return;
+        out += std::string("  ") + what + ":";
+        for (const std::string& name : names) out += " " + name;
+        out += "\n";
+    };
+    line("entities", divergence.entities);
+    line("chunks", divergence.chunks);
+    line("world terms", divergence.terms);
+    line("contributors", divergence.contributors);
+    return out;
+}
+
+std::string Dump(const HashRing& ring) {
+    std::string out = std::string(kRingHeader) + "\n";
+    for (const TickHashes& tick : ring.Ticks()) {
+        const std::string at = "tick:" + std::to_string(tick.tick) + " ";
+        out += "tick " + std::to_string(tick.tick) + " total " + hexOf(tick.total) + " chunksize " + std::to_string(tick.chunkSize) + "\n";
+        for (const ChunkHash& chunk : tick.chunks) {
+            out += at + "chunk " + EntityKeyText(chunk.hasId, chunk.first) + " " + std::to_string(chunk.count) + " " + hexOf(chunk.hash) + "\n";
+        }
+        for (const NamedHash& term : tick.terms) out += at + "term " + word(term.name) + " " + hexOf(term.hash) + "\n";
+        for (const NamedHash& one : tick.contributors) out += at + "contributor " + word(one.name) + " " + hexOf(one.hash) + "\n";
+        for (const EntityHash& entity : tick.entities) out += at + "entity " + EntityKeyText(entity.hasId, entity.key) + " " + hexOf(entity.hash) + "\n";
+    }
+    return out + "end\n";
+}
+
+std::optional<HashRing> ParseRing(std::string_view text, std::string* error) {
+    size_t number = 0;
+    const auto refuse = [&](const std::string& why) -> std::optional<HashRing> {
+        if (error != nullptr) *error = why;
+        return std::nullopt;
+    };
+    const auto badLine = [&] { return refuse("line " + std::to_string(number) + " of the dump is not one of a hash ring"); };
+
+    std::string_view rest = text;
+    std::string_view line;
+    bool found = false;
+    while (!found && nextLine(rest, line)) {
+        ++number;
+        found = line == kRingHeader;
+    }
+    if (!found) return refuse("there is no \"" + std::string(kRingHeader) + "\" line");
+
+    // A ring that was read holds all it was given.
+    HashRing::Config config;
+    config.maxTicks = ~size_t{0};
+    config.maxBytes = ~size_t{0};
+    std::vector<TickHashes> ticks;
+    std::string owner;
+    bool ended = false;
+    while (!ended && nextLine(rest, line)) {
+        ++number;
+        std::string_view words = line;
+        const std::string_view first = nextWord(words);
+        if (first == "end" && words.empty()) {
+            ended = true;
+        } else if (first == "tick") {
+            TickHashes tick;
+            uint64_t size = 0;
+            if (!fromNumber(nextWord(words), tick.tick) || nextWord(words) != "total" || !fromHash(nextWord(words), tick.total) || nextWord(words) != "chunksize"
+                || !fromNumber(words, size) || size == 0 || size > 0xFFFFFFFFull) {
+                return badLine();
+            }
+            tick.chunkSize = static_cast<uint32_t>(size);
+            config.chunkSize = tick.chunkSize;
+            owner = "tick:" + std::to_string(tick.tick);
+            ticks.push_back(std::move(tick));
+        } else if (!ticks.empty() && first == owner) {
+            TickHashes& tick = ticks.back();
+            const std::string_view what = nextWord(words);
+            if (what == "chunk") {
+                ChunkHash chunk;
+                uint64_t count = 0;
+                if (!fromEntityKey(nextWord(words), chunk.hasId, chunk.first) || !fromNumber(nextWord(words), count) || count > 0xFFFFFFFFull || !fromHash(words, chunk.hash)) return badLine();
+                chunk.count = static_cast<uint32_t>(count);
+                tick.chunks.push_back(chunk);
+            } else if (what == "term" || what == "contributor") {
+                NamedHash one;
+                if (!fromWord(nextWord(words), one.name) || !fromHash(words, one.hash)) return badLine();
+                (what == "term" ? tick.terms : tick.contributors).push_back(std::move(one));
+            } else if (what == "entity") {
+                EntityHash entity;
+                if (!fromEntityKey(nextWord(words), entity.hasId, entity.key) || !fromHash(words, entity.hash)) return badLine();
+                config.perEntity = true;
+                tick.entities.push_back(entity);
+            } else {
+                return badLine();
+            }
+        } else {
+            return badLine();
+        }
+    }
+    if (!ended) return refuse("the dump is cut short");
+
+    HashRing ring(config);
+    for (size_t i = 0; i < ticks.size(); ++i) {
+        if (i != 0 && ticks[i].tick <= ticks[i - 1].tick) return refuse("the ticks of the dump are not in order");
+        ring.Push(std::move(ticks[i]));
+    }
+    return ring;
 }
 
 } // namespace Supersonic::StateHash

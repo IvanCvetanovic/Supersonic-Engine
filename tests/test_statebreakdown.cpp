@@ -965,6 +965,183 @@ void testADamagedDumpIsRefused() {
     StateHash::ClearContributors();
 }
 
+// ---- the ring of recent ticks -------------------------------------------------------------------------
+
+// `count` entities with ids 1..count and two with none, each somewhere.
+void buildRow(entt::registry& registry, uint32_t count) {
+    EntityIds::Attach(registry);
+    for (uint32_t i = 0; i < count; ++i) {
+        const entt::entity entity = registry.create();
+        EntityIds::Assign(registry, entity);
+        registry.emplace<TransformComponent>(entity, TransformComponent{{static_cast<float>(i), 0.0f, 0.0f}, {}, {1.0f, 1.0f, 1.0f}});
+    }
+    for (int i = 0; i < 2; ++i) registry.emplace<TransformComponent>(registry.create());
+    registry.ctx().insert_or_assign(PhysicsSettings{});
+}
+
+// A tick of the row: everything with a transform moves up a little; `at` and `what` make one run go its own way.
+void stepRow(entt::registry& registry, uint64_t tick, uint64_t at, int what) {
+    for (const entt::entity entity : registry.view<TransformComponent>()) registry.get<TransformComponent>(entity).position.y += 0.5f;
+    if (tick != at) return;
+    if (what == 0) registry.get<TransformComponent>(EntityIds::Find(registry, 6)).position.z += 1.0f;
+    if (what == 1) registry.ctx().get<PhysicsSettings>().gravity.y += 1.0f;
+}
+
+StateHash::HashRing recordRow(const StateHash::HashRing::Config& config, uint64_t ticks, uint64_t at, int what) {
+    entt::registry registry;
+    buildRow(registry, 10);
+    StateHash::HashRing ring(config);
+    for (uint64_t tick = 0; tick < ticks; ++tick) {
+        ring.Record(registry, tick);
+        stepRow(registry, tick, at, what);
+    }
+    return ring;
+}
+
+void testATickOfHashes() {
+    StateHash::ClearContributors();
+    registerContributors();
+    World world;
+    buildWorld(world);
+    const StateHash::StateBreakdown breakdown = StateHash::Breakdown(world.registry);
+    const StateHash::TickHashes tick = StateHash::HashTick(world.registry, 12, 4, true);
+    CHECK_EQ(tick.tick, uint64_t{12});
+    CHECK_EQ(tick.total, StateHash::Compute(world.registry));
+    CHECK_EQ(tick.entities.size(), breakdown.entities.size());
+    CHECK_EQ(tick.terms.size(), breakdown.world.size());
+    CHECK_EQ(tick.contributors.size(), breakdown.contributors.size());
+    bool entitiesAgree = tick.entities.size() == breakdown.entities.size();
+    for (size_t i = 0; entitiesAgree && i < tick.entities.size(); ++i) {
+        entitiesAgree = tick.entities[i].hash == breakdown.entities[i].hash && tick.entities[i].key == breakdown.entities[i].key && tick.entities[i].hasId == breakdown.entities[i].hasId;
+    }
+    CHECK_MSG(entitiesAgree, "each entity's hash, in the breakdown's order");
+    bool namesAgree = tick.terms.size() == breakdown.world.size() && tick.contributors.size() == breakdown.contributors.size();
+    for (size_t i = 0; namesAgree && i < tick.terms.size(); ++i) namesAgree = tick.terms[i].name == breakdown.world[i].name;
+    for (size_t i = 0; namesAgree && i < tick.contributors.size(); ++i) {
+        namesAgree = tick.contributors[i].name == breakdown.contributors[i].name && tick.contributors[i].hash == breakdown.contributors[i].value;
+    }
+    CHECK_MSG(namesAgree, "and the terms and contributors");
+
+    // Chunks: every entity in one, ids first, and each the sum of its own.
+    uint32_t counted = 0;
+    bool sums = !tick.chunks.empty();
+    for (const StateHash::ChunkHash& chunk : tick.chunks) {
+        uint64_t sum = 0;
+        uint32_t count = 0;
+        for (const StateHash::EntityState& entity : breakdown.entities) {
+            if (entity.hasId == chunk.hasId && entity.key >= chunk.first && entity.key < chunk.first + 4) {
+                sum += entity.hash;
+                ++count;
+            }
+        }
+        sums = sums && chunk.first % 4 == 0 && sum == chunk.hash && count == chunk.count && count != 0;
+        counted += chunk.count;
+    }
+    CHECK_MSG(sums, "each chunk is the sum of its entities");
+    CHECK_EQ(static_cast<size_t>(counted), breakdown.entities.size());
+    CHECK(StateHash::HashTick(world.registry, 12).entities.empty());
+    StateHash::ClearContributors();
+}
+
+void testTheRingFindsTheFirstDifferingTick() {
+    StateHash::ClearContributors();
+    StateHash::HashRing::Config config;
+    config.chunkSize = 4;
+    const StateHash::HashRing a = recordRow(config, 20, 1000, 0);
+    const StateHash::HashRing b = recordRow(config, 20, 7, 0);
+    CHECK_EQ(a.Ticks().size(), size_t{20});
+    CHECK_MSG(!StateHash::FirstDivergence(a, recordRow(config, 20, 1000, 0)).has_value(), "two equal runs do not diverge");
+
+    const std::optional<StateHash::RingDivergence> found = StateHash::FirstDivergence(a, b);
+    CHECK(found.has_value());
+    if (found) {
+        CHECK_EQ(found->tick, uint64_t{8}); // the change was made while tick 7 ran: the state at the top of tick 8 has it
+        CHECK(found->chunks == std::vector<std::string>{"id:4..7"});
+        CHECK(found->entities.empty());
+        CHECK(found->terms.empty());
+        CHECK(!found->atOldestCommonTick);
+        CHECK(StateHash::DescribeDivergence(*found).find("tick 8") != std::string::npos);
+    }
+    const std::optional<StateHash::RingDivergence> term = StateHash::FirstDivergence(a, recordRow(config, 20, 3, 1));
+    CHECK(term.has_value() && term->tick == 4 && term->chunks.empty() && term->terms == std::vector<std::string>{"physics"});
+
+    config.perEntity = true;
+    const std::optional<StateHash::RingDivergence> named = StateHash::FirstDivergence(recordRow(config, 12, 1000, 0), recordRow(config, 12, 7, 0));
+    CHECK(named.has_value() && named->entities == std::vector<std::string>{"id:6"});
+    CHECK(named.has_value() && StateHash::DescribeDivergence(*named).find("id:6") != std::string::npos);
+}
+
+void testTheRingIsBounded() {
+    StateHash::ClearContributors();
+    StateHash::HashRing::Config config;
+    config.maxTicks = 5;
+    const StateHash::HashRing capped = recordRow(config, 20, 1000, 0);
+    CHECK_EQ(capped.Ticks().size(), size_t{5});
+    CHECK(!capped.Ticks().empty() && capped.Ticks().front().tick == 15 && capped.Ticks().back().tick == 19);
+    CHECK(capped.At(17) != nullptr && capped.At(17)->tick == 17 && capped.At(14) == nullptr && capped.At(20) == nullptr);
+
+    config = {};
+    const size_t one = StateHash::ByteSizeOf(recordRow(config, 1, 1000, 0).Ticks().front());
+    CHECK(one > sizeof(StateHash::TickHashes));
+    config.maxBytes = one * 3 + one / 2;
+    const StateHash::HashRing small = recordRow(config, 20, 1000, 0);
+    CHECK_EQ(small.Ticks().size(), size_t{3});
+    CHECK(small.Bytes() <= config.maxBytes && small.Bytes() == one * 3);
+    config.maxBytes = 1;
+    CHECK_EQ(recordRow(config, 4, 1000, 0).Ticks().size(), size_t{1}); // the newest is kept however small the bound
+
+    // The first tick both hold already differs: the runs may have parted before it, and it says so.
+    config = {};
+    config.maxTicks = 5;
+    const std::optional<StateHash::RingDivergence> late = StateHash::FirstDivergence(recordRow(config, 20, 1000, 0), recordRow(config, 20, 2, 0));
+    CHECK(late.has_value() && late->tick == 15 && late->atOldestCommonTick);
+    CHECK(late.has_value() && StateHash::DescribeDivergence(*late).find("earlier") != std::string::npos);
+
+    // A tick at or before the newest is a rewind: what came after it is gone.
+    entt::registry registry;
+    buildRow(registry, 3);
+    StateHash::HashRing ring;
+    for (uint64_t tick = 0; tick < 10; ++tick) ring.Record(registry, tick);
+    registry.ctx().get<PhysicsSettings>().gravity.y += 1.0f;
+    ring.Record(registry, 4);
+    CHECK_EQ(ring.Ticks().size(), size_t{5});
+    CHECK(!ring.Ticks().empty() && ring.Ticks().back().tick == 4 && ring.Ticks().back().total == StateHash::Compute(registry));
+    ring.Clear();
+    CHECK(ring.Ticks().empty() && ring.Bytes() == 0);
+
+    // The size the row asks about (HS17, "open"): a big world's record is chunks, not entities.
+    entt::registry big;
+    buildRow(big, 5000);
+    const size_t bytes = StateHash::ByteSizeOf(StateHash::HashTick(big, 0));
+    CHECK_MSG(bytes < 4096, "5,000 entities are " + std::to_string(bytes) + " bytes a tick");
+    CHECK_MSG(bytes * 600 < StateHash::HashRing::Config{}.maxBytes, "600 ticks of them fit the default bound");
+}
+
+void testTheRingDumps() {
+    StateHash::ClearContributors();
+    registerContributors();
+    StateHash::HashRing::Config config;
+    config.chunkSize = 4;
+    config.perEntity = true;
+    const StateHash::HashRing ring = recordRow(config, 6, 1000, 0);
+    const std::string text = StateHash::Dump(ring);
+    CHECK_MSG(text.rfind("hashring 1\n", 0) == 0, text.substr(0, 40));
+    std::string error;
+    const std::optional<StateHash::HashRing> back = StateHash::ParseRing(text, &error);
+    CHECK_MSG(back.has_value(), error);
+    CHECK(back.has_value() && back->Ticks() == ring.Ticks() && StateHash::Dump(*back) == text);
+    CHECK(back.has_value() && !StateHash::FirstDivergence(ring, *back).has_value());
+
+    // A diff of two ring dumps names the tick.
+    const std::vector<std::string> different = onlyInSecond(text, StateHash::Dump(recordRow(config, 6, 3, 0)));
+    CHECK(!different.empty() && (different.front().rfind("tick 4 ", 0) == 0 || different.front().rfind("tick:4 ", 0) == 0));
+
+    CHECK(!StateHash::ParseRing(text.substr(0, text.size() / 2), &error).has_value());
+    CHECK(!StateHash::ParseRing("hashring 1\nchunksize 4\ntick 0 total zz\nend\n", &error).has_value());
+    CHECK(!StateHash::ParseRing("", &error).has_value());
+    StateHash::ClearContributors();
+}
+
 void runTests() {
     testComputeIsWhatItWasBeforeTheBreakdown();
     testTheBreakdownAddsUpToCompute();
@@ -976,6 +1153,10 @@ void runTests() {
     testTheDumpRoundTrips();
     testADiffOfTwoDumpsNamesTheField();
     testADamagedDumpIsRefused();
+    testATickOfHashes();
+    testTheRingFindsTheFirstDifferingTick();
+    testTheRingIsBounded();
+    testTheRingDumps();
 }
 
 } // namespace

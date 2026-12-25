@@ -62,6 +62,7 @@ namespace Supersonic {
 namespace StateHash {
 
 struct StateBreakdown; // core/StateBreakdown.hpp
+struct TickHashes;
 struct Field;
 enum class FieldType : uint8_t;
 
@@ -87,6 +88,11 @@ uint64_t Compute(const entt::registry& registry);
 // Compute's value for the same registry and nothing hashed can be missing. A pure read; it builds a string per field, so it is for
 // diagnosis and not for every tick.
 StateBreakdown Breakdown(const entt::registry& registry);
+
+// The same state, coarse and cheap, for keeping many ticks of it (StateHash::HashRing): a sum of hashes per chunk of `chunkSize`
+// entities (by id, or by slot for those with none), a hash for each world term and contributor, and with `perEntity` each
+// entity's hash. `tick` labels the record.
+TickHashes HashTick(const entt::registry& registry, uint64_t tick, uint32_t chunkSize = 64, bool perEntity = false);
 
 // --- A game's own state -----------------------------------------------------
 //

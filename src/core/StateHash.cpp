@@ -1061,4 +1061,31 @@ StateBreakdown Breakdown(const entt::registry& registry) {
     return std::move(watch.out);
 }
 
+TickHashes HashTick(const entt::registry& registry, uint64_t tick, uint32_t chunkSize, bool perEntity) {
+    TickWatch watch;
+    std::vector<ContributorState> contributed;
+    TickHashes out;
+    out.tick = tick;
+    out.total = fold(registry, watch, &contributed);
+    out.chunkSize = chunkSize != 0 ? chunkSize : 1;
+    out.terms = std::move(watch.terms);
+    std::sort(contributed.begin(), contributed.end(), [](const ContributorState& a, const ContributorState& b) { return a.name < b.name; });
+    for (const ContributorState& contributor : contributed) out.contributors.push_back(NamedHash{contributor.name, contributor.value});
+
+    // Breakdown's order, ids first, and then each run of one kind and one chunk is a chunk.
+    std::sort(watch.entities.begin(), watch.entities.end(), [](const EntityHash& a, const EntityHash& b) {
+        if (a.hasId != b.hasId) return a.hasId;
+        if (a.key != b.key) return a.key < b.key;
+        return a.hash < b.hash;
+    });
+    for (const EntityHash& entity : watch.entities) {
+        const uint64_t first = entity.key - entity.key % out.chunkSize;
+        if (out.chunks.empty() || out.chunks.back().hasId != entity.hasId || out.chunks.back().first != first) out.chunks.push_back(ChunkHash{entity.hasId, first, 0, 0});
+        out.chunks.back().hash += entity.hash;
+        ++out.chunks.back().count;
+    }
+    if (perEntity) out.entities = std::move(watch.entities);
+    return out;
+}
+
 } // namespace Supersonic::StateHash
