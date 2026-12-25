@@ -7,11 +7,17 @@
 
 #include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
+#include "core/Application.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/HeadlessRun.hpp"
 #include "core/HitboxSystem.hpp"
+#include "core/Input.hpp"
+#include "core/LaunchOptions.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SimAnimator.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/Skeleton.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -464,6 +470,120 @@ void testWhatAQuerySees() {
     CHECK_MSG(!hits(filter), "nor what hangs under the ignored one");
 }
 
+// ---- the history -----------------------------------------------------------------------------------------------------------------------
+
+void testTheHistoryKeepsTheLastTicks() {
+    // A world with no set is left alone: no context entry.
+    entt::registry plain;
+    EntityIds::Attach(plain);
+    makeNamed(plain, "Rock", glm::vec3(0.0f));
+    HitboxSystem::Record(plain, 1);
+    CHECK_MSG(HitboxSystem::History(plain) == nullptr && plain.ctx().find<HitboxHistory>() == nullptr, "no set, no history");
+
+    Rig rig;
+    const entt::entity hero = rig.walker("Hero", glm::vec3(0.0f), chainZones());
+    std::vector<glm::vec3> heads{glm::vec3(0.0f)};   // by tick
+    for (std::uint64_t tick = 1; tick <= 70; ++tick) {
+        SimAnimationSystem::Tick(rig.registry, 0.01f);
+        HitboxSystem::Record(rig.registry, tick);
+        heads.push_back(rig.shapes()[0].centre);
+    }
+    const HitboxHistory* history = HitboxSystem::History(rig.registry);
+    CHECK(history != nullptr);
+    if (history == nullptr) return;
+    CHECK_EQ(history->Size(), kHitboxHistoryTicks);
+    CHECK_MSG(history->At(6) == nullptr && history->At(71) == nullptr, "older than the ring, and not yet");
+    CHECK(history->Newest() != nullptr && history->Newest()->tick == 70 && history->Oldest() != nullptr && history->Oldest()->tick == 7);
+    bool every = true;
+    for (std::uint64_t tick = 7; tick <= 70; ++tick) {
+        const HitboxSnapshot* at = history->At(tick);
+        every = every && at != nullptr && at->tick == tick && at->shapes.size() == 3 && sameBits(at->shapes[0].centre, heads[tick]);
+    }
+    CHECK_MSG(every, "each tick held where the zones were at it");
+    CHECK_MSG(!sameBits(heads[7], heads[70]), "they moved, or the check above says nothing");
+
+    // A ray against a past tick: the pure cast over a snapshot.
+    const HitboxSnapshot* then = history->At(7);
+    const glm::vec3 origin = heads[7] + glm::vec3(0.0f, 0.0f, -5.0f);
+    CHECK_MSG(then != nullptr && HitboxSystem::Cast(then->shapes, origin, glm::vec3(0.0f, 0.0f, 1.0f)).hit, "where the head was");
+    CHECK_MSG(!HitboxSystem::RaycastHitboxes(rig.registry, origin, glm::vec3(0.0f, 0.0f, 1.0f)).hit, "not where it is");
+
+    // The character gone, the history keeps what was and records that nothing is.
+    rig.registry.destroy(hero);
+    HitboxSystem::Record(rig.registry, 71);
+    history = HitboxSystem::History(rig.registry);
+    CHECK(history != nullptr && history->At(70) != nullptr && history->At(70)->shapes.size() == 3 && history->At(71) != nullptr && history->At(71)->shapes.empty());
+
+    // A tick that does not move forward (a rewind, a load) starts it again.
+    HitboxSystem::Record(rig.registry, 71);
+    CHECK_EQ(HitboxSystem::History(rig.registry)->Size(), std::size_t{1});
+    HitboxSystem::Record(rig.registry, 72);
+    HitboxSystem::Record(rig.registry, 3);
+    CHECK_EQ(HitboxSystem::History(rig.registry)->Size(), std::size_t{1});
+
+    // Another world in the same registry: what is held is not this world's.
+    HitboxSystem::Record(rig.registry, 4);
+    auto* generation = rig.registry.ctx().find<SceneGeneration>();
+    if (generation == nullptr) generation = &rig.registry.ctx().emplace<SceneGeneration>();
+    ++generation->value;
+    CHECK_MSG(HitboxSystem::History(rig.registry) == nullptr, "stale after a load");
+    HitboxSystem::Record(rig.registry, 5);
+    CHECK_EQ(HitboxSystem::History(rig.registry)->Size(), std::size_t{1});
+}
+
+// ---- the run ----------------------------------------------------------------------------------------------------------------------------
+
+void restProcess() {
+    Input::IgnoreLiveDevices(false);
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+LaunchOptions headlessOptions(const std::string& scene) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene;
+    options.maxFrames = 100000;
+    options.fixedDelta = 1.0f / 60.0f;
+    return options;
+}
+
+const std::string kSmoke = "tests/smoke/hitboxes.scene";
+
+void testTheTickRecordsTheHistory() {
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(kSmoke));
+        host.RunFrames(20);
+        entt::registry& registry = host.Registry();
+        const entt::entity walker = byName(registry, "Walker");
+        CHECK(walker != entt::null);
+        const HitboxHistory* history = HitboxSystem::History(registry);
+        const SimulationClock* clock = registry.ctx().find<SimulationClock>();
+        CHECK_MSG(history != nullptr && clock != nullptr, "the tick records");
+        if (history == nullptr || clock == nullptr) return;
+        CHECK_EQ(history->Size(), static_cast<std::size_t>(20));
+        CHECK_MSG(history->Newest()->tick == clock->tick, "the newest is the last tick");
+        std::vector<HitShape> now;
+        HitboxSystem::Gather(registry, now);
+        CHECK_EQ(now.size(), std::size_t{3});
+        const std::vector<HitShape>& held = history->Newest()->shapes;
+        CHECK(held.size() == now.size());
+        for (std::size_t i = 0; i < held.size() && i < now.size(); ++i) {
+            CHECK_MSG(sameBits(held[i].centre, now[i].centre) && held[i].entity == now[i].entity, "zone " + std::to_string(i) + " as the tick left it");
+        }
+        CHECK_MSG(!sameBits(history->Oldest()->shapes[1].centre, now[1].centre), "the clip moved the head");
+    }
+    restProcess();
+}
+
 } // namespace
 
 void runTests() {
@@ -475,6 +595,8 @@ void runTests() {
     testARayAgainstEachShape();
     testTheOrderOfATie();
     testWhatAQuerySees();
+    testTheHistoryKeepsTheLastTicks();
+    testTheTickRecordsTheHistory();
 }
 
 TEST_MAIN("test_hitboxes", 1)

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "core/Activation.hpp"
 #include "core/AnimationLibrary.hpp"
@@ -108,6 +109,11 @@ HitboxHit hitOf(const HitShape& shape, const RayGeometry::Hit& hit, const glm::v
     out.normal = hit.normal;
     out.startsInside = hit.startsInside;
     return out;
+}
+
+std::uint64_t generationOf(const entt::registry& registry) {
+    const auto* generation = registry.ctx().find<const SceneGeneration>();
+    return generation != nullptr ? generation->value : 0;
 }
 
 // The zones a query with this filter may meet: all of them, less those under the ignored entity.
@@ -219,6 +225,31 @@ void HitboxSystem::RaycastHitboxesAll(entt::registry& registry, const glm::vec3&
     const std::size_t from = out.size();
     CastAll(zonesFor(registry, filter), origin, direction, maxDistance, filter, out);
     for (std::size_t i = from; i < out.size(); ++i) out[i].surface = PhysicsSystem::SurfaceOf(registry, out[i].entity);
+}
+
+void HitboxSystem::Record(entt::registry& registry, std::uint64_t tick) {
+    HitboxHistory* history = registry.ctx().find<HitboxHistory>();
+    const auto* pool = std::as_const(registry).storage<HitboxSetComponent>();
+    // A registry that never had a set is left alone. One that had goes on recording that there is nothing: the ticks before are still wanted.
+    if (history == nullptr) {
+        if (pool == nullptr || pool->empty()) return;
+        history = &registry.ctx().emplace<HitboxHistory>();
+    }
+
+    const std::uint64_t generation = generationOf(registry);
+    if (history->m_generation != generation || (!history->m_ticks.empty() && tick <= history->m_ticks.back().tick)) history->m_ticks.clear();
+    history->m_generation = generation;
+
+    HitboxSnapshot snapshot;
+    snapshot.tick = tick;
+    Gather(registry, snapshot.shapes);
+    history->m_ticks.push_back(std::move(snapshot));
+    while (history->m_ticks.size() > kHitboxHistoryTicks) history->m_ticks.pop_front();
+}
+
+const HitboxHistory* HitboxSystem::History(const entt::registry& registry) {
+    const HitboxHistory* history = registry.ctx().find<const HitboxHistory>();
+    return history != nullptr && history->m_generation == generationOf(registry) ? history : nullptr;
 }
 
 } // namespace Supersonic

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -82,6 +83,36 @@ struct HitboxHit {
     SurfaceId surface{kDefaultSurface};   // the entity's (PhysicsSystem::SurfaceOf)
 };
 
+// The ticks the history keeps.
+inline constexpr std::size_t kHitboxHistoryTicks = 64;
+
+// The zones as they were at the end of one tick.
+struct HitboxSnapshot {
+    std::uint64_t tick{0};                // SimulationClock::tick
+    std::vector<HitShape> shapes;         // in Gather's order
+};
+
+// The last ticks' zones, in the registry's context, for a rewind (lag compensation). NOT state: nothing in the engine reads it back, it is not
+// hashed and a checkpoint does not carry it. A game whose simulation reads it must treat a restore as emptying it.
+class HitboxHistory {
+public:
+    std::size_t Size() const { return m_ticks.size(); }
+    // Null for a tick that is not held.
+    const HitboxSnapshot* At(std::uint64_t tick) const {
+        for (const HitboxSnapshot& snapshot : m_ticks) {
+            if (snapshot.tick == tick) return &snapshot;
+        }
+        return nullptr;
+    }
+    const HitboxSnapshot* Oldest() const { return m_ticks.empty() ? nullptr : &m_ticks.front(); }
+    const HitboxSnapshot* Newest() const { return m_ticks.empty() ? nullptr : &m_ticks.back(); }
+
+private:
+    friend class HitboxSystem;
+    std::deque<HitboxSnapshot> m_ticks;   // oldest first
+    std::uint64_t m_generation{0};        // SceneGeneration when they were taken
+};
+
 // The zones in the world, and rays against them.
 //
 // WHERE A ZONE IS: the entity's world matrix, times its joint's model matrix as of the last tick (SimAnimationSystem::JointModelMatrices),
@@ -113,6 +144,14 @@ public:
                                      const QueryFilter& filter = {});
     static void RaycastHitboxesAll(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                                    const QueryFilter& filter, std::vector<HitboxHit>& out);
+
+    // Takes this tick's zones into the history. The tick calls it in its `commands` step, after the scripts and what they spawned or
+    // destroyed. Emptied first when the world was replaced (SceneGeneration) or the tick did not move forward (a rewind). A registry that
+    // never had a set gets no context entry.
+    static void Record(entt::registry& registry, std::uint64_t tick);
+
+    // The history, or null when there is none for the world as it is.
+    static const HitboxHistory* History(const entt::registry& registry);
 };
 
 } // namespace Supersonic

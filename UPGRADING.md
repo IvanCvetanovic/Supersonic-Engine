@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The last 64 ticks of the hit zones: `HitboxSystem::History` (HP7)    the commit that carries this entry, 25 December 2026
+Level:      Compile (new types and functions)
+Changed:    The tick records every zone at the end of its `commands` step (`HitboxSystem::Record`, held ticks too) into a ring of the last 64 ticks in the registry's context, each zone with its entity's stable id. It is emptied by a scene load, an undo, a Stop or a rewind. It is not state: not hashed, not checkpointed, and nothing in the engine reads it.
+Affects:    No game: a registry that never had a set gets no context entry.
+To do:      Nothing.
+Fallout:    none. No pinned value moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_hitboxes`, `test_simdriver`, `tools/verify-tick-steps.sh`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### Where a skeleton's hit zones are, and a ray against them: `HitboxSystem` (HP7)    the commit that carries this entry, 25 December 2026
 Level:      Compile (new functions)
 Changed:    `HitboxSystem::Gather` and `Shapes` place a `HitboxSetComponent`'s zones at the joints of a simulated animator as of its last tick (nothing for a frame-clocked one, a switched-off entity or a joint the rig lacks), and `RaycastHitboxes` / `RaycastHitboxesAll` answer a ray with the zone's entity, index, group, damage multiplier, point, normal, distance and surface, exactly against spheres, capsules and boxes. Ties go by distance, then the entity's stable id, then the zone's index. Of a `QueryFilter` the zones read `layerMask`, `ignore` (with everything under it) and `hitFromInside`.
