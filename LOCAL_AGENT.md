@@ -16,6 +16,9 @@ Branch `claude/beautiful-cray-qs85oy`. Built and pushed, and **not verified on a
   hot reload (S30), audio diagnostics (S34), and the runtime snapshot mode, the last step of S20 (opt-in).
 - Wave 6 (`docs/planning/2026-11-27-plan/items-wave-6.md`), every item but HK4 and HK16. Parts of some items are not built;
   each card in `docs/planning/2026-11-27-plan/cards/` says what it left out.
+- Backlog, first group (rows of `docs/planning/2026-11-27-plan/hidden-rows.md`): a spatial index for simulation queries
+  (HS1), flow fields (HS3), fast projectiles (HP1) and surface types with impact responses (HP14). Their checks are under
+  `### Backlog` in the testing queue.
 - Shader batch W6-1 (HK7, HK8, HK11, HK12): the GLSL, C++ and tests are written and are **not applied to the branch**.
   They are nine patches with their own handoff, `docs/handoffs/shaders/2026-12-25-wave-6-1.md`, because they need blobs that
   only the pinned compiler may make.
@@ -27,7 +30,8 @@ pushed: all of their commits are on this one.
 
 - What Wave 6 left out (above), and the next shader batch, W6-2 (HK9's sample shaders, the colour grade of HK6, HK14's soft
   particles, HK10's second stage): the cloud writes the GLSL of a batch, and you compile it when its handoff arrives.
-- The post stack (S21) and the backlog (`docs/planning/2026-11-27-plan/hidden-rows.md`).
+- The post stack (S21) and the rest of the backlog (`docs/planning/2026-11-27-plan/hidden-rows.md`): the owner asked for
+  every open row. A row that reads "in review" in `docs/planning/2026-11-27-plan-tracker.md` is on the branch.
 
 ## Before anything
 
