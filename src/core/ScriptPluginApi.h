@@ -96,6 +96,11 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.17 (HU4) - setTextKey and setTextArg, appended to SupersonicScriptUI after wasSubmitted (the block is 10 pointers). A label, a button or a field's
+ *       placeholder shows the string of a key in the game's string tables (core/StringTable.hpp) instead of its literal, with {name} and {1} placeholders
+ *       filled from its arguments, and a plural string chosen by the argument `count` (else the first). setText takes a label's and a button's key back. Both are presentation: they
+ *       change what is drawn and nothing the simulation reads, so a script may call them from a tick. A plugin built against an earlier minor loads in an
+ *       engine of 14.17; one built against 14.17 is refused by an older engine.
  *  14.16 (S19; after S27's 14.15, the first of Wave 4) - the globals block (S19): one new BLOCK, SupersonicScriptGlobals, after the last pointer of the context (`globals`): named numbers and named
  *       strings that OUTLIVE A LEVEL, and the two calls a level change is made of (a scene load that says which kind it is, and whether the last one failed). The store is the engine's (core/GlobalState.hpp):
  *       it is in the registry, no scene load touches it (that is what it is for: the score, the lives left, which door the player came through), it is in the state hash while it holds an entry, so a replay
@@ -416,7 +421,7 @@
  * Later still, as further minors and in no wave of the plan yet: S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 16
+#define SUPERSONIC_SCRIPT_API_MINOR 17
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -792,6 +797,16 @@ typedef struct SupersonicScriptUI {
      * no way to guess that a field reports a submit as a click, and saying what
      * it does is the header's whole job. */
     int (*wasSubmitted)(void* opaque, SupersonicEntity entity);
+
+    /* 14.17 (HU4). Names a key of the game's string tables for a label, a button (its caption) or a text field (its placeholder), which then
+     * shows that string in the player's language instead of its literal. A key that differs from the one it has takes the arguments away; the
+     * same key again keeps them, so a script may say both every tick. A null or empty key goes back to the literal. setText does that too for a label
+     * and a button (a field's setText writes what the player typed, and leaves its placeholder's key). */
+    void (*setTextKey)(void* opaque, SupersonicEntity entity, const char* key);
+    /* 14.17 (HU4). Puts a value into the {name} placeholder of the key's string (a plural string is chosen by the argument "count", else by the
+     * first). A name said again replaces its value and keeps its place; a null value takes the argument away; a null or empty name does nothing.
+     * Both strings are copied. */
+    void (*setTextArg)(void* opaque, SupersonicEntity entity, const char* name, const char* value);
 } SupersonicScriptUI;
 
 /* Authored parameters, and scratch that survives a reload.
@@ -1786,7 +1801,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 10 * sizeof(void*),
     "SupersonicScriptPhysics changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimation) == 3 * sizeof(void*),
     "SupersonicScriptAnimation changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptUI) == 8 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptUI) == 10 * sizeof(void*),
     "SupersonicScriptUI changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptData) == 4 * sizeof(void*),
     "SupersonicScriptData changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -2007,6 +2022,8 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, emitter)   == 56 + 15 * 
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, camera)    == 56 + 16 * sizeof(void*), "14.14 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, effects)   == 56 + 17 * sizeof(void*), "14.15 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, globals)   == 56 + 18 * sizeof(void*), "14.16 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptUI, setTextKey) == 8 * sizeof(void*), "14.17 ui layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptUI, setTextArg) == 9 * sizeof(void*), "14.17 ui layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(

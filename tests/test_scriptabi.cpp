@@ -299,6 +299,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.14 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 0, 0}, // S16: the camera block, a new block after the emitter block: opaque and four calls
     /* 14.15 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 0}, // S27: the effects block, a new block after the camera block: opaque, playEffect and stopEffect
     /* 14.16 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8}, // S19: the globals block, a new block after the effects block: opaque, hasGlobal, getGlobal, setGlobal, getGlobalString, setGlobalString, loadSceneMode and lastLoadFailed
+    /* 14.17 */ {11, 10, 3, 10, 4, 17, 2, 8, 5, 4, 5, 6, 11, 12, 12, 6, 5, 3, 8}, // HU4: setTextKey and setTextArg appended to the ui block after wasSubmitted
 };
 
 std::string readFile(const char* path) {
@@ -362,7 +363,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 16);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 17);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -413,6 +414,9 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptPhysics, isGrounded), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptAnimation, isPlaying), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptUI, wasSubmitted), size_t{7} * kPointer);
+    // 14.17's (HU4): the two the ui block gained, after wasSubmitted.
+    CHECK_EQ(offsetof(SupersonicScriptUI, setTextKey), size_t{8} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptUI, setTextArg), size_t{9} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptData, setState), size_t{3} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptWorld, loadScene), size_t{8} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptWorld, entityValid), size_t{9} * kPointer);
@@ -4940,8 +4944,73 @@ static void testLoadSceneModeAsksForTheKindOfLoadAndLastLoadFailedReadsTheAnswer
     std::remove(level.c_str());
 }
 
+// 14.17 (HU4): a script names a key of the game's string tables and puts values into it; a literal set afterwards takes the key back.
+static void testAScriptNamesAKeyAndItsArgumentsAndSetTextTakesTheKeyBack() {
+    entt::registry registry;
+    const entt::entity element = registry.create();
+    registry.emplace<UITextComponent>(element);
+    registry.emplace<UIButtonComponent>(element);
+    registry.emplace<UITextFieldComponent>(element).text = "typed";
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptUI& ui = blocks.ui;
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, element);
+    const auto described = [&] {
+        const auto one = [](const std::string& key, const std::vector<TextArg>& args) {
+            std::string out = key;
+            for (const TextArg& arg : args) out += "," + arg.name + "=" + arg.value;
+            return out;
+        };
+        return one(registry.get<UITextComponent>(element).textKey, registry.get<UITextComponent>(element).args) + "|" +
+               one(registry.get<UIButtonComponent>(element).textKey, registry.get<UIButtonComponent>(element).args) + "|" +
+               one(registry.get<UITextFieldComponent>(element).textKey, registry.get<UITextFieldComponent>(element).args);
+    };
+    const auto all = [](const std::string& one) { return one + "|" + one + "|" + one; };
+
+    ui.setTextKey(ui.opaque, token, "hud.coins");
+    CHECK_MSG(described() == all("hud.coins"), described());
+    ui.setTextArg(ui.opaque, token, "count", "3");
+    ui.setTextArg(ui.opaque, token, "who", "Ada");
+    ui.setTextArg(ui.opaque, token, "count", "4");
+    CHECK_MSG(described() == all("hud.coins,count=4,who=Ada"), described());
+    // The same key again keeps the values, so a script may say both every tick.
+    ui.setTextKey(ui.opaque, token, "hud.coins");
+    CHECK_MSG(described() == all("hud.coins,count=4,who=Ada"), described());
+    ui.setTextArg(ui.opaque, token, "who", nullptr);
+    CHECK_MSG(described() == all("hud.coins,count=4"), described());
+    // Another key starts with none: a value left over would move what {1} means.
+    ui.setTextKey(ui.opaque, token, "hud.lives");
+    CHECK_MSG(described() == all("hud.lives"), described());
+    ui.setTextArg(ui.opaque, token, "count", "1");
+    CHECK(registry.get<UITextFieldComponent>(element).text == "typed");   // a key is the placeholder's, never the player's words
+
+    // A literal takes the key back from a label and a button. A field's key is its placeholder's and setText writes what the player typed, so it stays.
+    ui.setText(ui.opaque, token, "a literal");
+    CHECK_MSG(described() == "||hud.lives,count=1", described());
+    CHECK(registry.get<UITextComponent>(element).text == "a literal" && registry.get<UIButtonComponent>(element).label == "a literal" &&
+          registry.get<UITextFieldComponent>(element).text == "a literal");
+
+    ui.setTextKey(ui.opaque, token, "hud.coins");
+    ui.setTextArg(ui.opaque, token, "count", "2");
+    ui.setTextKey(ui.opaque, token, "");
+    CHECK_MSG(described() == all(""), described());
+    ui.setTextKey(ui.opaque, token, "hud.coins");
+    ui.setTextKey(ui.opaque, token, nullptr);
+    CHECK_MSG(described() == all(""), described());
+
+    // Nothing to name, nothing happens: no entity, a token of nobody, a null name.
+    ui.setTextKey(ui.opaque, token, "hud.coins");
+    ui.setTextArg(ui.opaque, token, nullptr, "1");
+    ui.setTextArg(ui.opaque, token, "", "1");
+    CHECK_MSG(described() == all("hud.coins"), described());
+    ui.setTextKey(ui.opaque, 0, "x");
+    ui.setTextArg(ui.opaque, 0, "x", "1");
+    ui.setTextKey(ui.opaque, token + 1000, "x");
+    CHECK_MSG(described() == all("hud.coins"), described());
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
+    testAScriptNamesAKeyAndItsArgumentsAndSetTextTakesTheKeyBack();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
     testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne();
     testThePluginGate();

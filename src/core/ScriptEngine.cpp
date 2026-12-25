@@ -436,14 +436,60 @@ void scriptUiSetText(void* opaque, SupersonicEntity entityId, const char* text) 
 
     // Whichever of the two carries text. A caller should not have to know
     // which kind of element it is holding to change what it says.
-    if (auto* label = registry->try_get<UITextComponent>(entity)) label->text = text;
-    if (auto* button = registry->try_get<UIButtonComponent>(entity)) button->label = text;
+    // A key would hide the literal just written (HU4), so it goes; a field's key is its placeholder's and what is written here is the player's text.
+    if (auto* label = registry->try_get<UITextComponent>(entity)) {
+        label->text = text;
+        label->textKey.clear();
+        label->args.clear();
+    }
+    if (auto* button = registry->try_get<UIButtonComponent>(entity)) {
+        button->label = text;
+        button->textKey.clear();
+        button->args.clear();
+    }
     if (auto* field = registry->try_get<UITextFieldComponent>(entity)) {
         field->text = text;
         // The caret indexes the string that was just replaced. Left alone it
         // could point into the middle of a character, or past the end.
         field->caret = static_cast<int>(field->text.size());
     }
+}
+
+// Every text component the entity has, as setText writes every one it has.
+template <typename Fn>
+void forEachKeyed(entt::registry& registry, entt::entity entity, Fn&& fn) {
+    if (auto* label = registry.try_get<UITextComponent>(entity)) fn(*label);
+    if (auto* button = registry.try_get<UIButtonComponent>(entity)) fn(*button);
+    if (auto* field = registry.try_get<UITextFieldComponent>(entity)) fn(*field);
+}
+
+void scriptUiSetTextKey(void* opaque, SupersonicEntity entityId, const char* key) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null) return;
+    const std::string_view named = key != nullptr ? key : "";
+    forEachKeyed(*registry, entity, [named](auto& element) {
+        // The same key keeps its values, so that a script may say both every tick.
+        if (element.textKey == named) return;
+        element.textKey = named;
+        element.args.clear();
+    });
+}
+
+void scriptUiSetTextArg(void* opaque, SupersonicEntity entityId, const char* name, const char* value) {
+    entt::registry* registry = nullptr;
+    const auto entity = uiEntity(opaque, entityId, registry);
+    if (entity == entt::null || name == nullptr || *name == '\0') return;
+    forEachKeyed(*registry, entity, [name, value](auto& element) {
+        const auto found = std::find_if(element.args.begin(), element.args.end(), [name](const TextArg& arg) { return arg.name == name; });
+        if (value == nullptr) {
+            if (found != element.args.end()) element.args.erase(found);
+        } else if (found != element.args.end()) {
+            found->value = value;
+        } else {
+            element.args.push_back({name, value});
+        }
+    });
 }
 
 // Copies as much of `text` as fits in `capacity` bytes, the terminator included, into a buffer the
@@ -1768,7 +1814,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
         SupersonicScriptAnimation{&registry, scriptPlayClip, scriptIsPlayingClip},
         SupersonicScriptUI{&registry, scriptUiWasClicked, scriptUiIsHovered,
                            scriptUiSetText, scriptUiSetVisible, scriptUiSetFill,
-                           scriptUiGetText, scriptUiWasSubmitted},
+                           scriptUiGetText, scriptUiWasSubmitted, scriptUiSetTextKey, scriptUiSetTextArg},
         SupersonicScriptData{&registry, scriptParam, scriptGetState, scriptSetState},
         SupersonicScriptWorld{&registry,
                               scriptContactCount, scriptContactAt,
