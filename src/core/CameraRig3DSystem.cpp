@@ -281,8 +281,11 @@ void lookFrom(const Scene& s, const CameraRig3DComponent& rig, const glm::vec3& 
     goal.yaw = rig.state.yaw;
     goal.pitch = rig.state.pitch;
     goal.position = about - CameraRig3D::Forward(rig.state.yaw, rig.state.pitch) * rig.state.distance;
-    // Zooming an orthographic camera is scaling what it sees with the distance.
-    goal.orthoHeight = rig.distance > 0.0f && finite(rig.distance) ? s.lens.orthoHeight * (rig.state.distance / rig.distance) : s.lens.orthoHeight;
+    // Zooming an orthographic camera is scaling what it sees with the distance. A rig may zoom in to nothing (minDistance 0) and no projection is of nothing.
+    constexpr float kLeastOrthoHeight = 0.01f;
+    goal.orthoHeight = rig.distance > 0.0f && finite(rig.distance)
+                           ? std::max(s.lens.orthoHeight * (rig.state.distance / rig.distance), std::min(s.lens.orthoHeight, kLeastOrthoHeight))
+                           : s.lens.orthoHeight;
 }
 
 bool orbitGoal(const Scene& s, CameraRig3DComponent& rig, CameraRigPose& goal) {

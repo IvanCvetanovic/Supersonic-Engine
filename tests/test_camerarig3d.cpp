@@ -935,6 +935,28 @@ void testOrbitZoomsAnOrthographicCamera() {
     CHECK(lens != nullptr && lens->orthoHeight == 10.0f);
 }
 
+// A rig that may zoom in to nothing (minDistance 0) does not zoom an orthographic camera to nothing, which no projection survives.
+void testAnOrthographicZoomNeverReachesNothing() {
+    for (const CameraRigMode mode : {CameraRigMode::Orbit, CameraRigMode::Rts}) {
+        World w;
+        w.cam().projection = CameraComponent::Projection::Orthographic;
+        w.cam().orthoHeight = 12.0f;
+        const entt::entity rig = w.rig("Rig");
+        w.get(rig).mode = mode;
+        w.get(rig).minDistance = 0.0f;
+        w.tick();
+        Input::TickInput wheel = axes(0.0f, 0.0f);
+        wheel.scroll = 100.0f;
+        tickWith(w, wheel);
+        const float height = w.cam().orthoHeight;
+        CHECK_MSG(height > 0.0f && height < 0.1f, std::to_string(height));
+        const glm::mat4 projection = w.cam().getProjectionMatrix();
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) CHECK(std::isfinite(projection[c][r]));
+        }
+    }
+}
+
 struct RtsWorld : World {
     entt::entity rts{entt::null};
     RtsWorld() {
@@ -1879,6 +1901,7 @@ void runTests() {
     testTheDriverStepsTheRig();
     testOrbit();
     testOrbitZoomsAnOrthographicCamera();
+    testAnOrthographicZoomNeverReachesNothing();
     testRtsPansZoomsAndRotates();
     testRtsBoundsFocusAndPointer();
     testRtsConfinesThePointer();

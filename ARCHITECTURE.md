@@ -1587,7 +1587,7 @@ when scripts run. For each camera (the rig's `camera` reference, else the camera
 only the winner is stepped and reads input. A world with no rig does not run the system, and draws, saves, hashes and replays as before.
 
 **The modes.** `Follow` stands an offset from a damped point on its target (critically damped, `damping` seconds) and looks at it, `followYaw` turning the offset with the target's heading. `Orbit` turns about
-that point with `LookX` / `LookY`, the mouse while `AltFire` is held, and the wheel, within its pitch and distance limits (an orthographic camera zooms with the distance). `Rts` keeps a focus on the ground that
+that point with `LookX` / `LookY`, the mouse while `AltFire` is held, and the wheel, within its pitch and distance limits (an orthographic camera zooms with the distance, never to less than a hundredth of a unit high). `Rts` keeps a focus on the ground that
 `MoveX` / `MoveY` and the pointer at the edge of the game view pan, inside optional bounds, and turns and zooms like the orbit; it may ask for a confined pointer. `FirstPerson` puts the eye on the target
 (`lookOffset` in its heading) and leaves the angles to HP10's `PlayerAim` when that drives the camera, so the aim's look is never blended or delayed. `Rail` rides an HU8 spline at the point nearest its
 target, or at `railSpeed`, looking at the target.
