@@ -336,6 +336,10 @@ add_engine_test(test_projectiles)
 set_tests_properties(test_projectiles PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # Surface types (HP14): the id on a collider, what carries it, the table and its editor. CPU only, no device.
 add_engine_test(test_surfaces)
+# The state hash broken down to entity and field (HS17), its dump, the ring of recent ticks and the replay's divergence hook.
+add_engine_test(test_statebreakdown)
+# WORKING_DIRECTORY: the world it builds reads tests/fixtures/heightmap/ramp16.png, which resolves against the repository root.
+set_tests_properties(test_statebreakdown PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_platform)
 # The programs it runs are CMake's own command mode (S30: platform/Process and core/ScriptBuild), so the suite is told where this CMake is.
 target_compile_definitions(test_platform PRIVATE SUPERSONIC_TEST_CMAKE="${CMAKE_COMMAND}")
