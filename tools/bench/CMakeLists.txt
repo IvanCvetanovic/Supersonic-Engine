@@ -55,3 +55,7 @@ supersonic_add_benchmark(spatial_bench)
 # The flow-field service (card HS3): a whole field and a budgeted one at 256, 512 and 1,024 cells a side, the direction of every cell
 # and sixteen orders through the cache, with a checksum. No registry, no device.
 supersonic_add_benchmark(flowfield_bench)
+
+# The crowd (card HS6): a tick of local avoidance for 2,000 and 5,000 units, microseconds a unit alone and on the job system, and a checksum of
+# where they ended up, which must be the same both ways. No device.
+supersonic_add_benchmark(crowd_bench)
