@@ -14,9 +14,11 @@
 #include "core/SimulationHost.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Locale.hpp"
+#include "core/Localisation.hpp"
 #include "core/Log.hpp"
 #include "core/PluralRules.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/StringTable.hpp"
 #include "core/UICanvas.hpp"
 #include "core/UISystem.hpp"
 
@@ -208,6 +210,217 @@ static void testTheCategoryNamesGoBothWays() {
     CHECK(!PluralCategoryFromName("").has_value());
 }
 
+// ============================================ String tables ============================================================================
+
+namespace {
+
+const char* const kEnglish = R"({"language": "en", "strings": {
+    "menu.play": "Play",
+    "hud.score": "Score: {score}",
+    "hud.coins": {"one": "{count} coin", "other": "{count} coins"},
+    "hud.lives": {"one": "{count} life", "other": "{count} lives"},
+    "pieces": {"one": "{1} piece", "other": "{1} pieces"},
+    "only.en": "English only",
+    "swap": "{2} before {1}",
+    "braces": "{{not}} {unknown} {"
+}})";
+const char* const kGerman = R"({"language": "de", "strings": {"menu.play": "Spielen", "hud.coins": {"one": "{count} Münze", "other": "{count} Münzen"}}})";
+const char* const kRussian = R"({"language": "ru", "strings": {"hud.coins": {"one": "{count} монета", "few": "{count} монеты", "many": "{count} монет"}}})";
+const char* const kBrazilian = R"({"language": "pt-BR", "strings": {"menu.play": "Jogar"}})";
+
+StringTable sample() {
+    StringTable table;
+    std::string error;
+    for (const char* text : {kEnglish, kGerman, kRussian, kBrazilian}) CHECK_MSG(table.Add(text, error), error);
+    return table;
+}
+
+std::size_t warningsNaming(const std::string& what) {
+    std::size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.message.find(what) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testTheFallbackChainEndsAtTheKey() {
+    const StringTable table = sample();
+    SAME(joined(table.Languages()), "de,en,pt-BR,ru");
+    SAME(table.Text("de", "menu.play", {}), "Spielen");
+    SAME(table.Text("de-AT", "menu.play", {}), "Spielen");
+    SAME(table.Text("DE", "menu.play", {}), "Spielen");
+    SAME(table.Text("pt-br", "menu.play", {}), "Jogar");
+    SAME(table.Text("de", "only.en", {}), "English only");
+    SAME(table.Text("fr", "menu.play", {}), "Play");
+    SAME(table.Text("de", "nope.key", {}), "nope.key");
+    std::string foundIn;
+    CHECK(table.Find("de-AT", "menu.play", &foundIn) != nullptr && foundIn == "de");
+    CHECK(table.Find("ru", "only.en", &foundIn) != nullptr && foundIn == "en");
+    CHECK(table.Find("ru", "nope.key") == nullptr);
+    CHECK(table.Of("ru") != nullptr && table.Of("ru")->size() == 1 && table.Of("RU") != nullptr && table.Of("fr") == nullptr);
+}
+
+static void testPlaceholdersAreByNameOrPlace() {
+    const StringTable table = sample();
+    SAME(table.Text("en", "hud.score", {{"score", "12"}}), "Score: 12");
+    SAME(table.Text("en", "swap", {{"a", "1st"}, {"b", "2nd"}}), "2nd before 1st");
+    SAME(table.Text("en", "braces", {}), "{not} {unknown} {");
+    SAME(StringTable::Format("{a}{a} {3} } {", {{"a", "x"}}), "xx {3} } {");
+    SAME(StringTable::Format("{0} {1}", {{"a", "x"}}), "{0} x");
+    // A value is put in once and never read again as a placeholder.
+    SAME(StringTable::Format("{a}", {{"a", "{b}"}, {"b", "no"}}), "{b}");
+    SAME(StringTable::Format("{1}", {{"1", "named"}}), "named");
+}
+
+static void testAPluralStringIsPickedByTheCountUnderItsOwnRule() {
+    const StringTable table = sample();
+    const auto coins = [&](const char* language, const char* count) { return table.Text(language, "hud.coins", {{"count", count}}); };
+    SAME(coins("en", "1"), "1 coin");
+    SAME(coins("en", "2"), "2 coins");
+    SAME(coins("de", "1"), "1 Münze");
+    SAME(coins("ru", "21"), "21 монета");
+    SAME(coins("ru", "22"), "22 монеты");
+    SAME(coins("ru", "25"), "25 монет");
+    SAME(coins("ru", "11"), "11 монет");
+    // A category the table has no form for takes "other", and with no "other" the "many" form.
+    SAME(coins("ru", "1.5"), "1.5 монет");
+    // The rule is that of the language the string was FOUND in: Russian is not asked about an English string (21 would be "one" there).
+    SAME(table.Text("ru", "hud.lives", {{"count", "21"}}), "21 lives");
+    // The count is the argument named so, else the first.
+    SAME(table.Text("en", "hud.coins", {{"x", "5"}, {"count", "1"}}), "1 coin");
+    SAME(table.Text("en", "pieces", {{"n", "1"}}), "1 piece");
+    SAME(table.Text("en", "pieces", {{"n", "7"}}), "7 pieces");
+    SAME(table.Text("en", "hud.coins", {}), "{count} coins");
+}
+
+static void testAMissingKeyIsSaidOncePerKeyAndLanguage() {
+    const StringTable table = sample();
+    CHECK_EQ(table.MissingCount(), std::size_t{0});
+    (void)table.Text("de", "only.en", {});
+    CHECK_EQ(table.MissingCount(), std::size_t{1});
+    const std::size_t said = warningsNaming("only.en");
+    CHECK(said >= 1);
+    (void)table.Text("de", "only.en", {});
+    (void)table.Text("de", "only.en", {});
+    CHECK_EQ(table.MissingCount(), std::size_t{1});
+    CHECK_EQ(warningsNaming("only.en"), said);
+    // The control: another language says it again, and a key the language has says nothing.
+    (void)table.Text("fr", "only.en", {});
+    CHECK_EQ(table.MissingCount(), std::size_t{2});
+    CHECK_EQ(warningsNaming("only.en"), said + 1);
+    (void)table.Text("en", "only.en", {});
+    (void)table.Text("de", "menu.play", {});
+    CHECK_EQ(table.MissingCount(), std::size_t{2});
+    (void)table.Text("de", "nope.key", {});
+    CHECK_EQ(table.MissingCount(), std::size_t{3});
+}
+
+static void testAWrongTableIsRefusedWhole() {
+    StringTable table;
+    std::string error;
+    const std::pair<const char*, const char*> wrong[] = {
+        {"{", "not JSON"},
+        {R"(["a"])", "an array"},
+        {R"({"strings": {}})", "no language"},
+        {R"({"language": "", "strings": {}})", "an empty language"},
+        {R"({"language": "en gb", "strings": {}})", "a language with a space"},
+        {R"({"language": "en"})", "no strings"},
+        {R"({"language": "en", "strings": []})", "strings that are a list"},
+        {R"({"language": "en", "strings": {"k": 5}})", "a number for a string"},
+        {R"({"language": "en", "strings": {"k": {"sum": "x"}}})", "an unknown plural form"},
+        {R"({"language": "en", "strings": {"k": {}}})", "no plural form"},
+        {R"({"language": "en", "strings": {"k": {"one": 1}}})", "a form that is a number"},
+        {R"({"language": "en", "strings": {"": "x"}})", "an empty key"},
+        {R"({"language": "en", "strings": {"k": "a", "k": "b"}})", "a key twice"},
+        {"{\"language\": \"en\", \"strings\": {\"k\": \"\xff\"}}", "bytes that are not UTF-8"},
+    };
+    for (const auto& [text, what] : wrong) {
+        error.clear();
+        CHECK_MSG(!table.Add(text, error) && !error.empty(), std::string(what) + " was taken");
+        CHECK_MSG(table.Empty(), std::string(what) + " left something behind");
+    }
+    CHECK_MSG(table.Add("\xEF\xBB\xBF{\"language\": \"en\", \"strings\": {\"k\": \"v\"}, \"_note\": \"a translator's\"}", error), error);
+    SAME(table.Text("en", "k", {}), "v");
+    error.clear();
+    CHECK_MSG(!table.Add(R"({"language": "EN", "strings": {"k": "w"}})", error) && error.find("EN") != std::string::npos, "a second table of one language: " + error);
+    SAME(table.Text("en", "k", {}), "v");
+    CHECK(StringTable::LooksLikeTable(kEnglish));
+    for (const char* other : {R"({"menu.play": "Jogar"})", "[]", "nope", R"({"language": 1, "strings": {}})", R"({"language": "en", "strings": "x"})"}) {
+        CHECK_MSG(!StringTable::LooksLikeTable(other), other);
+    }
+}
+
+static fs::path scratch(const std::string& name) {
+    const fs::path root = fs::temp_directory_path() / "supersonic_localisation_test" / name;
+    fs::remove_all(root);
+    fs::create_directories(root);
+    return root;
+}
+
+static void writeFile(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+}
+
+static void testAFolderOfTables() {
+    const fs::path root = scratch("folder");
+    writeFile(root / "en.json", kEnglish);
+    writeFile(root / "de.json", kGerman);
+    writeFile(root / "notes.txt", "not a table");
+    StringTable good;
+    std::string error;
+    CHECK_MSG(good.LoadFolder(root, error), error);
+    SAME(joined(good.Languages()), "de,en");
+    writeFile(root / "broken.json", "{");
+    StringTable some;
+    CHECK(!some.LoadFolder(root, error));
+    CHECK_MSG(error.find("broken.json") != std::string::npos, error);
+    SAME(joined(some.Languages()), "de,en");
+    StringTable none;
+    CHECK(!none.LoadFolder(root / "not there", error));
+    CHECK(none.Empty());
+}
+
+// ============================================ Localisation =============================================================================
+
+static void testLocalisationKeepsTheLanguageATableAnswers() {
+    Localisation localisation;
+    std::string error;
+    CHECK_MSG(localisation.Table().Add(kEnglish, error), error);
+    CHECK_MSG(localisation.Table().Add(kGerman, error), error);
+    SAME(localisation.Language(), "en");
+    CHECK(localisation.SetLanguage("de-AT"));
+    SAME(localisation.Language(), "de");
+    SAME(localisation.Text("menu.play", {}), "Spielen");
+    CHECK(!localisation.SetLanguage("ko"));
+    SAME(localisation.Language(), "de");
+    CHECK(!localisation.Pinned());
+    localisation.Pin();
+    CHECK(localisation.Pinned());
+}
+
+static void testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders() {
+    SAME(PseudoText("Spielen"), "[Spíéléñ ~~]");
+    SAME(PseudoText("Score: {score}"), "[Sçóré: {score} ~~]");
+    SAME(PseudoText("A"), "[Á~]");
+    SAME(PseudoText(""), "");
+    SAME(PseudoText("{count}"), "[{count}]");
+    SAME(PseudoText("{{x}}"), "[{{x}}~]");
+
+    Localisation localisation;
+    std::string error;
+    CHECK_MSG(localisation.Table().Add(kEnglish, error), error);
+    localisation.SetPseudo(true);
+    CHECK(localisation.Pseudo());
+    SAME(localisation.Text("hud.score", {{"score", "12"}}), "[Sçóré: 12 ~~]");
+    SAME(localisation.Text("nope.key", {}), "nope.key");
+    localisation.SetPseudo(false);
+    SAME(localisation.Text("hud.score", {{"score", "12"}}), "Score: 12");
+}
+
 static void runTests() {
     testTheLanguageSubtagIsWhatStandsBeforeTheFirstSeparator();
     testAPosixNameMakesATag();
@@ -218,6 +431,14 @@ static void runTests() {
     testThePluralNumberIsReadAsItIsWritten();
     testTheCategoriesATableShouldHaveAreThoseItsNumbersTake();
     testTheCategoryNamesGoBothWays();
+    testTheFallbackChainEndsAtTheKey();
+    testPlaceholdersAreByNameOrPlace();
+    testAPluralStringIsPickedByTheCountUnderItsOwnRule();
+    testAMissingKeyIsSaidOncePerKeyAndLanguage();
+    testAWrongTableIsRefusedWhole();
+    testAFolderOfTables();
+    testLocalisationKeepsTheLanguageATableAnswers();
+    testPseudoTextIsLongerAccentedAndKeepsItsPlaceholders();
 }
 
 TEST_MAIN("test_localisation", 280)
