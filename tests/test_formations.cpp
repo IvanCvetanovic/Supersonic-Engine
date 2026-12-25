@@ -800,6 +800,48 @@ void testTheLeaderIsNotPutInAWalledYard() {
     }
 }
 
+// Arrived says every member has arrived or given up: a new shape, or a member lost, that sends the others to new places makes the group Moving again
+// until they are there, and one that sends nobody anywhere leaves it Arrived.
+void testAGroupThatReshapesIsMovingAgain() {
+    Ground ground(60, 40, false);
+    entt::registry registry;
+    std::vector<entt::entity> units;
+    for (int i = 0; i < 6; ++i) units.push_back(makeUnit(registry, 5.5f + static_cast<float>(i), 5.5f));
+    FormationStore store;
+    const uint32_t group = store.Form(registry, units, shaped(FormationShape::Line, 2.0f));
+    CHECK(store.Move(group, {30.5f, 0.0f, 20.5f}));
+    const auto march = [&](const std::string& name) {
+        int ticks = 0;
+        for (; ticks < 60 * 60 && store.Find(group)->status != FormationStatus::Arrived; ++ticks) step(registry, store, ground.world);
+        CHECK_MSG(store.Find(group)->status == FormationStatus::Arrived, name);
+        for (const entt::entity unit : units) {
+            if (registry.valid(unit)) {
+                CHECK_MSG(registry.get<NavAgentComponent>(unit).state.status == NavAgentComponent::Status::Arrived, name);
+            }
+        }
+        return ticks;
+    };
+    march("first");
+
+    CHECK(store.SetShape(group, shaped(FormationShape::Column, 2.0f)));
+    CHECK(store.Find(group)->status == FormationStatus::Moving);
+    step(registry, store, ground.world);
+    CHECK(store.Find(group)->status == FormationStatus::Moving);
+    CHECK(march("column") > 30);
+
+    // The member at the front goes: the rest close up, and are not "arrived" until they have.
+    const entt::entity gone = units.front();
+    registry.destroy(gone);
+    step(registry, store, ground.world);
+    CHECK(store.Find(group)->status == FormationStatus::Moving);
+    march("closed up");
+
+    // The same shape again sends nobody anywhere.
+    CHECK(store.SetShape(group, shaped(FormationShape::Column, 2.0f)));
+    step(registry, store, ground.world);
+    CHECK(store.Find(group)->status == FormationStatus::Arrived);
+}
+
 // Two slots that a wall pushes into one cell: their members share the place and crowd round it, so the one further off than its arrive radius is not
 // sent in again, and the group says it has arrived.
 void testMembersSharingAPlaceSettle() {
@@ -1576,7 +1618,7 @@ Soaked soak(bool backwards, int slowedAt = -1) {
 
 // The long run's snapshots folded (FNV-1a), read on GCC 13.3, Linux x64: the value the same run must give on another compiler or CPU. It moves only when
 // formations, the movement or the flow fields move.
-constexpr uint64_t kFormationPin = 1281429488758248297ull;
+constexpr uint64_t kFormationPin = 5735455111742410541ull;
 
 uint64_t folded(const std::vector<std::string>& states) {
     uint64_t hash = 14695981039346656037ull;
@@ -1676,6 +1718,7 @@ static void runTests() {
     testAHeavyMembersPathIsNotSearchedEveryTick();
     testAMemberThatCannotWalkIsNotWaitedFor();
     testTheLeaderIsNotPutInAWalledYard();
+    testAGroupThatReshapesIsMovingAgain();
     testMembersSharingAPlaceSettle();
     testAGoalNothingReachesIsStuck();
     testAWallBuiltOnTheLeadersPathIsFoundOut();

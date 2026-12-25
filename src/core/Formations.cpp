@@ -702,6 +702,7 @@ bool FormationStore::SetShape(uint32_t group, const FormationTemplate& shape) {
     if (formation == nullptr || FormationSlots(shape, static_cast<uint32_t>(formation->members.size())).empty()) return false;
     formation->shape = shape;
     formation->reassign = true;
+    if (formation->status == FormationStatus::Arrived) formation->status = FormationStatus::Moving;
     return true;
 }
 
@@ -772,6 +773,8 @@ void FormationStore::Update(entt::registry& registry, const NavAgentWorld& world
         const float kept = formation.heading.x * formation.assignedHeading.x + formation.heading.y * formation.assignedHeading.y;
         if (formation.reassign || kept < DetMath::cos(std::max(0.0f, m_settings.reassignAngle))) {
             assignSlots(formation, positions, plane, m_settings);
+            // Members may have new places to go to: Arrived says they are all there, and follow says so again at once when nobody has to move.
+            if (formation.status == FormationStatus::Arrived) formation.status = FormationStatus::Moving;
         }
         follow(registry, formation, entities, world, velocity, m_settings, dt);
     }

@@ -148,4 +148,7 @@ Found by review after the closing commit, each written as a test first and seen 
 - **A middle nothing leads to.** Members standing round a walled yard put the leader inside it, and the group went `Stuck` although every member could
   walk to the goal. Where no member walks straight to the middle and no route leads there from the nearest, the leader starts on that member. No pinned
   value moves.
+- **Reshaping an arrived group.** `SetShape` (and a lost member) left the status `Arrived` while the members walked to their new slots. The group is now
+  `Moving` until they are there, and `Arrived` at once when nobody has to move. `kFormationPin` 1281429488758248297 to 5735455111742410541 (the long run
+  reshapes groups that have arrived).
 

@@ -50,7 +50,7 @@ glm::vec2 FormationSlotPosition(NavBounds::Plane plane, const glm::vec2& leader,
 
 // ---- the groups ----------------------------------------------------------------------------------------------------------------------------
 
-// Holding: no goal, members take their slots. Moving: going to one. Arrived: the leader is there and every member has arrived or given up.
+// Holding: no goal, members take their slots. Moving: going to one. Arrived: the leader is there and every member has arrived or given up (a new shape or a lost member makes it Moving until they have again).
 // Stuck: the leader cannot reach the goal. Broken: the formation steers no one until Reform or a new Move.
 enum class FormationStatus : uint8_t { Holding, Moving, Arrived, Stuck, Broken };
 
