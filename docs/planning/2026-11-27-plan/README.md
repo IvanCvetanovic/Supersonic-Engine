@@ -62,29 +62,29 @@ Each card was written from the engine code by one agent and attacked by a second
 
 ## Item-level entries, Wave 6 (HUSK asks)
 
-**Planned only, written on 19 December 2026, built after Wave 5 and on the owner's word.** The source is [the HUSK document](../2026-12-17-husk-engine-limits.md), what the agent that builds HUSK says the engine kept it from doing; every claim of it is in the 40-row ledger of [items-wave-6.md](items-wave-6.md) with its status at engine commit `9be84c5` (some are already done by Waves 0 to 3). This is not Lane T, which older plan data calls "wave 6". Eighteen items are scheduled for 35.3-62.3 person-weeks (41.1-72.8 with the optional stages; S21's 6.8-13.7 are not counted); HK16 is not scheduled. The weeks are not in the detailed plan's roll-up for Waves 0 to 5. Nothing in it needs a script ABI minor. Two shader batches are planned and one is optional, and HK6 stage A waits for S21, which is not built.
+**Planned on 19 December 2026 and built in the cloud on 24 December, every item but HK4 and HK16; none is verified on the owner's machines yet** (the [tracker](../2026-11-27-plan-tracker.md) has each one's status, and each card says what it did not build). The source is [the HUSK document](../2026-12-17-husk-engine-limits.md), what the agent that builds HUSK says the engine kept it from doing; every claim of it is in the 40-row ledger of [items-wave-6.md](items-wave-6.md) with its status at engine commit `9be84c5` (some are already done by Waves 0 to 3). This is not Lane T, which older plan data calls "wave 6". Eighteen items are scheduled for 35.3-62.3 person-weeks (41.1-72.8 with the optional stages; S21's 6.8-13.7 are not counted); HK16 is not scheduled. The weeks are not in the detailed plan's roll-up for Waves 0 to 5. Nothing in it needs a script ABI minor. Two shader batches are planned and one is optional, and HK6 stage A waits for S21, which is not built.
 
 | Id | Title | Where | Weeks | UPG | Depends on |
 |---|---|---|---|---|---|
-| [HK1](items-wave-6.md) | Crowd-scale skinning: a loud, settable, larger joint palette, visible units first | Wave 6 (HUSK asks) | 1.5-3 | additive | none |
-| [HK2](items-wave-6.md) | Animation control: clip start phase, a joint's world transform, per-joint rotation overrides | Wave 6 (HUSK asks) | 2-4 | additive | none |
-| [HK3](items-wave-6.md) | Level of detail: a second mesh with a switch distance | Wave 6 (HUSK asks) | 2-4 | additive | none (step 4: HK1) |
+| [HK1](cards/HK1.md) | Crowd-scale skinning: a loud, settable, larger joint palette, visible units first | Wave 6 (HUSK asks) | 1.5-3 | additive | none |
+| [HK2](cards/HK2.md) | Animation control: clip start phase, a joint's world transform, per-joint rotation overrides | Wave 6 (HUSK asks) | 2-4 | additive | none |
+| [HK3](cards/HK3.md) | Level of detail: a second mesh with a switch distance | Wave 6 (HUSK asks) | 2-4 | additive | none (step 4: HK1) |
 | [HK4](items-wave-6.md) | Many copies of one prop: batching across entities (opt-in) | Wave 6 (HUSK asks) | 0.8-2 | additive | none (after HK3) |
-| [HK5](items-wave-6.md) | Shadow settings: distance, split lambda, per-kind sizes, runtime resize | Wave 6 (HUSK asks) | 2.5-4.5 | additive | none |
-| [HK6](items-wave-6.md) | Post: parametric colour grade, scene depth as a texture, ambient occlusion | Wave 6 (HUSK asks) | 4-7 (A 1.8-3.2, B 2.2-3.8); C +2.5-4.5, not scheduled | additive | S21, F8, F13, S28 |
-| [HK7](items-wave-6.md) | Height fog | Wave 6 (HUSK asks) | 0.8-1.5 | additive | F3, F13 |
-| [HK8](items-wave-6.md) | More shadow-casting lamps: a settable budget, then more than 2 and 2 | Wave 6 (HUSK asks) | 2.5-4.5 | additive | HK5 |
-| [HK9](items-wave-6.md) | A game's own surface shaders: a material names its fragment shader | Wave 6 (HUSK asks) | 3-5 (A); B +1.5-3 | additive | F13, S28, F3 |
-| [HK10](items-wave-6.md) | Decals: a ground-bias flag now, projected decals later | Wave 6 (HUSK asks) | 0.7-1.2 (A); B +0.8-1.5 | additive | S15; B: HK9, HK6 |
-| [HK11](items-wave-6.md) | Blended soils on a ground mesh | Wave 6 (HUSK asks) | 2-3 | additive | F13, F3 |
-| [HK12](items-wave-6.md) | An emissive map | Wave 6 (HUSK asks) | 1-1.5 | additive | F13 |
-| [HK13](items-wave-6.md) | Update a HUD image without stopping the GPU; HUD image mips | Wave 6 (HUSK asks) | 1.5-2.5 | additive | none |
-| [HK14](items-wave-6.md) | Particles: textured, additive, unlit, and (after HK6) soft | Wave 6 (HUSK asks) | 2-3.5 (+0.5-1 soft) | additive | X6, S15, S31; after HK10 A and HK9 step 4; soft step: HK6 B |
-| [HK15](items-wave-6.md) | The interface list: hide flag, fill images, text measurement, filled world quad, order within a layer | Wave 6 (HUSK asks) | 2-3.5 | additive | none |
+| [HK5](cards/HK5.md) | Shadow settings: distance, split lambda, per-kind sizes, runtime resize | Wave 6 (HUSK asks) | 2.5-4.5 | additive | none |
+| [HK6](cards/HK6.md) | Post: parametric colour grade, scene depth as a texture, ambient occlusion | Wave 6 (HUSK asks) | 4-7 (A 1.8-3.2, B 2.2-3.8); C +2.5-4.5, not scheduled | additive | S21, F8, F13, S28 |
+| [HK7](cards/HK7.md) | Height fog | Wave 6 (HUSK asks) | 0.8-1.5 | additive | F3, F13 |
+| [HK8](cards/HK8.md) | More shadow-casting lamps: a settable budget, then more than 2 and 2 | Wave 6 (HUSK asks) | 2.5-4.5 | additive | HK5 |
+| [HK9](cards/HK9.md) | A game's own surface shaders: a material names its fragment shader | Wave 6 (HUSK asks) | 3-5 (A); B +1.5-3 | additive | F13, S28, F3 |
+| [HK10](cards/HK10.md) | Decals: a ground-bias flag now, projected decals later | Wave 6 (HUSK asks) | 0.7-1.2 (A); B +0.8-1.5 | additive | S15; B: HK9, HK6 |
+| [HK11](cards/HK11.md) | Blended soils on a ground mesh | Wave 6 (HUSK asks) | 2-3 | additive | F13, F3 |
+| [HK12](cards/HK12.md) | An emissive map | Wave 6 (HUSK asks) | 1-1.5 | additive | F13 |
+| [HK13](cards/HK13.md) | Update a HUD image without stopping the GPU; HUD image mips | Wave 6 (HUSK asks) | 1.5-2.5 | additive | none |
+| [HK14](cards/HK14.md) | Particles: textured, additive, unlit, and (after HK6) soft | Wave 6 (HUSK asks) | 2-3.5 (+0.5-1 soft) | additive | X6, S15, S31; after HK10 A and HK9 step 4; soft step: HK6 B |
+| [HK15](cards/HK15.md) | The interface list: hide flag, fill images, text measurement, filled world quad, order within a layer | Wave 6 (HUSK asks) | 2-3.5 | additive | none |
 | [HK16](items-wave-6.md) | Render a model into a HUD rectangle (NOT NOW) | Wave 6 (HUSK asks), not scheduled | 3-5.5 if built | additive | HP2, F8, F13, HK13 |
-| [HK17](items-wave-6.md) | Music that steps back for speech, and a limiter that does not cut | Wave 6 (HUSK asks) | 1.5-2.5 | additive | none |
-| [HK18](items-wave-6.md) | Muffling and echo | Wave 6 (HUSK asks) | 2.5-4.1 | additive | none |
-| [HK19](items-wave-6.md) | Streaming of long music | Wave 6 (HUSK asks) | 3-5 | additive | none |
+| [HK17](cards/HK17.md) | Music that steps back for speech, and a limiter that does not cut | Wave 6 (HUSK asks) | 1.5-2.5 | additive | none |
+| [HK18](cards/HK18.md) | Muffling and echo | Wave 6 (HUSK asks) | 2.5-4.1 | additive | none |
+| [HK19](cards/HK19.md) | Streaming of long music | Wave 6 (HUSK asks) | 3-5 | additive | none |
 
 ## Other
 
