@@ -22,6 +22,7 @@
 #include "core/TickInputProvider.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TurnSession.hpp"
+#include "core/net/Handshake.hpp"
 #include "core/net/LinkSimulator.hpp"
 #include "core/net/LockstepSession.hpp"
 #include "core/net/LoopbackTransport.hpp"
@@ -1297,6 +1298,107 @@ void testNoPlayerIsDroppedUnlessSilentForTheTimeAllowed() {
     }
 }
 
+// ---- what is agreed before the start ------------------------------------------------------------------------------------------
+
+SessionTerms someTerms() {
+    TurnConfig config;
+    return TermsOf(config, "assets/scenes/a.scene", 111, 222);
+}
+
+void testTheTermsOfASessionAreOneNumberOfEveryOne() {
+    const SessionTerms terms = someTerms();
+    CHECK(terms.engine == EngineVersion());
+    CHECK_MSG(EngineVersion().find('.') != std::string::npos, EngineVersion());
+    CHECK_EQ(terms.ticksPerTurn, 6u);
+    CHECK_EQ(terms.delayTurns, 2u);
+    CHECK_EQ(terms.checkTurns, 10u);
+    CHECK_EQ(terms.Hash(), someTerms().Hash());
+    TurnConfig changed;
+    changed.ticksPerTurn = 3;
+    changed.delayTurns = 4;
+    changed.checkTurns = 7;
+    changed.dropPolicy = DropPolicy::Ai;
+    const SessionTerms from = TermsOf(changed, "s", 1, 2);
+    CHECK(from.ticksPerTurn == 3 && from.delayTurns == 4 && from.checkTurns == 7 && from.dropPolicy == DropPolicy::Ai);
+    CHECK(from.scene == "s" && from.sceneHash == 1 && from.settings == 2);
+    std::set<uint64_t> numbers{terms.Hash()};
+    const std::vector<std::function<void(SessionTerms&)>> changes = {
+        [](SessionTerms& t) { t.scene += "x"; },
+        [](SessionTerms& t) { t.sceneHash += 1; },
+        [](SessionTerms& t) { t.engine = "14.18"; },
+        [](SessionTerms& t) { t.settings += 1; },
+        [](SessionTerms& t) { t.ticksPerTurn += 1; },
+        [](SessionTerms& t) { t.delayTurns += 1; },
+        [](SessionTerms& t) { t.checkTurns = 0; },
+        [](SessionTerms& t) { t.dropPolicy = DropPolicy::Ai; },
+    };
+    for (const auto& change : changes) {
+        SessionTerms other = terms;
+        change(other);
+        CHECK_MSG(numbers.insert(other.Hash()).second, "a different term is a different number");
+    }
+}
+
+void testASceneFileIsHashedByWhatItHolds() {
+    const fs::path root = scratch("hashfile");
+    const fs::path a = root / "a.scene";
+    const fs::path b = root / "b.scene";
+    {
+        std::ofstream(a, std::ios::binary) << "one";
+        std::ofstream(b, std::ios::binary) << "one";
+    }
+    const std::optional<uint64_t> first = HashFile(a.string());
+    CHECK(first.has_value());
+    CHECK(HashFile(b.string()) == first);
+    std::ofstream(b, std::ios::binary) << "onE";
+    CHECK(HashFile(b.string()) != first);
+    CHECK(!HashFile((root / "none.scene").string()).has_value());
+    std::ofstream(root / "empty", std::ios::binary);
+    CHECK(HashFile((root / "empty").string()).has_value());
+    fs::remove_all(root);
+}
+
+// The terms' number is what the handshake compares: the same is let in, another is turned away.
+void testAJoinerWithOtherTermsIsTurnedAway() {
+    VirtualTime time;
+    LoopbackNetwork network(time);
+    LoopbackTransport& hostEnd = network.Open();
+    LoopbackTransport& goodEnd = network.Open();
+    LoopbackTransport& badEnd = network.Open();
+    SessionTerms terms = someTerms();
+    SessionTerms other = terms;
+    other.settings += 1;
+
+    HandshakeConfig hosting;
+    hosting.playerCount = 2;
+    hosting.worldHash = terms.Hash();
+    HandshakeConfig joining = hosting;
+    HandshakeConfig wrong = hosting;
+    wrong.worldHash = other.Hash();
+    HandshakeHost host(hostEnd, time, hosting);
+    HandshakeClient bad(badEnd, time, hostEnd.LocalAddress(), wrong);
+    HandshakeClient good(goodEnd, time, hostEnd.LocalAddress(), joining);
+    for (int i = 0; i < 4000 && (good.State() == HandshakeState::Running || host.State() == HandshakeState::Running || bad.State() == HandshakeState::Running); ++i) {
+        time.Advance(1000);
+        host.Step();
+        bad.Step();
+        good.Step();
+    }
+    CHECK(host.State() == HandshakeState::Done);
+    CHECK(good.State() == HandshakeState::Done);
+    CHECK_MSG(bad.State() == HandshakeState::Failed && bad.Failure().find("world") != std::string::npos, bad.Failure());
+    CHECK(host.Rejected() >= 1);
+
+    // What the handshake said is what a session is built from.
+    TurnConfig config;
+    config.link.localSlot = good.Result().slot;
+    config.link.playerCount = good.Result().playerCount;
+    config.link.startTick = good.Result().startTick;
+    config.link.peers = good.Result().peers;
+    TurnSession session(goodEnd, time, config);
+    CHECK_MSG(session.Valid(), session.Problem());
+}
+
 void runTests() {
     aSilentPlayerIsDroppedForEveryoneAtOneTick(1);
     aSilentPlayerIsDroppedForEveryoneAtOneTick(0);
@@ -1330,6 +1432,9 @@ void runTests() {
     CHECK_MSG(ai.unit != removed.unit, "and the game played the units of a player left to it");
     testTheHostCanDropAPlayerAndTheDroppedOneIsTold();
     testNoPlayerIsDroppedUnlessSilentForTheTimeAllowed();
+    testTheTermsOfASessionAreOneNumberOfEveryOne();
+    testASceneFileIsHashedByWhatItHolds();
+    testAJoinerWithOtherTermsIsTurnedAway();
 }
 
 TEST_MAIN("test_turnsession", 1)

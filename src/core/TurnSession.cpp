@@ -2,6 +2,7 @@
 
 #include "core/GlobalState.hpp"
 #include "core/RandomService.hpp"
+#include "core/ScriptPluginApi.h"
 #include "core/StateHash.hpp"
 #include "core/TimeControl.hpp"
 #include "core/net/BitStream.hpp"
@@ -210,6 +211,64 @@ bool DecodeTurnPacket(PlayerId from, const std::vector<std::vector<uint8_t>>& ch
     if (reader.Failed() || !reader.FinishedCleanly()) return false;
     out = std::move(packet);
     return true;
+}
+
+// ---- what is agreed before the start -----------------------------------------------------------------------------------------
+
+namespace {
+constexpr uint64_t kTermsSeed = 0x4853313654455231ull;   // "HS16TER1": the layout of what is mixed; change it when the layout changes
+constexpr uint64_t kFileSeed = 0x4853313646494C45ull;    // "HS16FILE"
+}
+
+std::string EngineVersion() {
+    return std::to_string(SUPERSONIC_SCRIPT_API_VERSION) + "." + std::to_string(SUPERSONIC_SCRIPT_API_MINOR);
+}
+
+uint64_t SessionTerms::Hash() const {
+    StateHash::Mixer mix(kTermsSeed);
+    // A text's length goes before it, so that where one field ends is part of the number.
+    mix.U64(scene.size());
+    mix.Text(scene);
+    mix.U64(sceneHash);
+    mix.U64(engine.size());
+    mix.Text(engine);
+    mix.U64(settings);
+    mix.U64(ticksPerTurn);
+    mix.U64(delayTurns);
+    mix.U64(checkTurns);
+    mix.U64(static_cast<uint64_t>(dropPolicy));
+    return mix.Value();
+}
+
+SessionTerms TermsOf(const TurnConfig& config, std::string scene, uint64_t sceneHash, uint64_t settings) {
+    SessionTerms terms;
+    terms.scene = std::move(scene);
+    terms.sceneHash = sceneHash;
+    terms.engine = EngineVersion();
+    terms.settings = settings;
+    terms.ticksPerTurn = config.ticksPerTurn;
+    terms.delayTurns = config.delayTurns;
+    terms.checkTurns = config.checkTurns;
+    terms.dropPolicy = config.dropPolicy;
+    return terms;
+}
+
+std::optional<uint64_t> HashFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::nullopt;
+    StateHash::Mixer mix(kFileSeed);
+    std::vector<char> block(65536);
+    uint64_t size = 0;
+    while (in) {
+        in.read(block.data(), static_cast<std::streamsize>(block.size()));
+        const std::streamsize got = in.gcount();
+        if (got <= 0) break;
+        mix.Bytes(block.data(), static_cast<std::size_t>(got));
+        size += static_cast<uint64_t>(got);
+    }
+    if (in.bad()) return std::nullopt;
+    mix.U64(size);
+    return mix.Value();
 }
 
 // ---- the session -------------------------------------------------------------------------------------------------------------

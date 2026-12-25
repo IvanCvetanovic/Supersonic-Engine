@@ -104,6 +104,31 @@ bool EncodeTurnPacket(const TurnPacket& packet, uint32_t ticksPerTurn, std::vect
 // False (and `out` empty) for pieces that are not exactly what EncodeTurnPacket makes, and for a command that names a player other than `from`.
 bool DecodeTurnPacket(PlayerId from, const std::vector<std::vector<uint8_t>>& chunks, TurnPacket& out);
 
+// ---- what is agreed before the start -----------------------------------------------------------------------------------------
+//
+// The players must hold the same world and play by the same numbers, or the first turn parts them. SessionTerms::Hash is one number of all of it: give it to the handshake
+// (Net::HandshakeConfig::worldHash, core/net/Handshake.hpp) and a joiner whose terms differ is turned away before a turn is said. The handshake's answer is then what a TurnSession is built
+// from: link.localSlot, link.playerCount, link.startTick and link.peers. The match's random seed is not a term: the host says it in turn 0 (TurnConfig::seed).
+struct SessionTerms {
+    std::string scene;              // the scene's path as the project names it, not an absolute one
+    uint64_t sceneHash{0};          // of the file's content (HashFile)
+    std::string engine;             // EngineVersion()
+    uint64_t settings{0};           // the game's own settings, hashed however it likes
+    uint32_t ticksPerTurn{6};
+    uint32_t delayTurns{2};
+    uint32_t checkTurns{10};
+    DropPolicy dropPolicy{DropPolicy::Remove};
+
+    uint64_t Hash() const;
+};
+
+// The script ABI's version, "14.17": the number that moves whenever what a game sees of the engine does.
+std::string EngineVersion();
+// The terms of a session built from `config`.
+SessionTerms TermsOf(const struct TurnConfig& config, std::string scene, uint64_t sceneHash, uint64_t settings);
+// The hash of a file's bytes; none when it cannot be read.
+std::optional<uint64_t> HashFile(const std::string& path);
+
 // ---- the session -------------------------------------------------------------------------------------------------------------
 
 struct TurnConfig {
