@@ -1,0 +1,227 @@
+#include "core/SpatialGrid.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+// Everything here is + - * / sqrt floor on doubles made from float inputs, and every answer is sorted by its own fields before it
+// leaves. SupersonicCore compiles with FP contraction off, so the doubles are the same on every machine.
+
+namespace Supersonic {
+
+namespace {
+
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+bool finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+bool entryBefore(const SpatialGrid::Entry& a, const SpatialGrid::Entry& b) {
+    if (a.id != b.id) return a.id < b.id;
+    return a.handle < b.handle;
+}
+
+// Both Found's orders are total over every field, so nothing about the input order can be seen in an answer.
+bool foundById(const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
+    if (a.id != b.id) return a.id < b.id;
+    if (a.handle != b.handle) return a.handle < b.handle;
+    return a.distanceSquared < b.distanceSquared;
+}
+
+bool sees(const SpatialGrid::Filter& filter, const SpatialGrid::Entry& entry) {
+    if ((filter.layerMask & entry.mask) == 0u) return false;
+    return filter.ignore == 0u || entry.id != filter.ignore;
+}
+
+// The index of the cell `cells` wide that a coordinate measured in cells is in, clamped to the grid: monotonic, so a range of
+// coordinates maps to a range of cells that holds every entry filed by the same function. A NaN is the first cell.
+uint32_t cellIndex(double inCells, uint32_t cells) {
+    if (!(inCells >= 1.0)) return 0u;
+    if (inCells >= static_cast<double>(cells)) return cells - 1u;
+    return static_cast<uint32_t>(inCells);
+}
+
+// The slack a range of cells is widened by, so that the rounding of a subtraction can never leave out a cell that holds an entry
+// an exact distance test would accept. Far smaller than any cell, far larger than a double's rounding.
+double slackFor(double a, double b) { return 1e-9 * (std::fabs(a) + std::fabs(b) + 1.0); }
+
+} // namespace
+
+bool SpatialGrid::Configure(const Config& config) {
+    if (config.width == 0 || config.height == 0) return false;
+    if (static_cast<size_t>(config.width) * config.height > kMaxCells) return false;
+    if (!finite(config.bounds.origin)) return false;
+    if (!(config.bounds.cellSize > 0.0f) || !std::isfinite(config.bounds.cellSize)) return false;
+
+    m_config = config;
+    m_entries.clear();
+    m_cellStart.assign(static_cast<size_t>(config.width) * config.height + 1, 0u);
+    m_maxRadius = 0.0;
+    return true;
+}
+
+SpatialGrid::Planar SpatialGrid::planar(const glm::vec3& world) const {
+    const glm::vec3& origin = m_config.bounds.origin;
+    Planar at;
+    at.u = static_cast<double>(world.x) - static_cast<double>(origin.x);
+    // NavBounds' cell axes: +z down the XZ grid, and DOWN (-y) the XY one.
+    at.v = m_config.bounds.plane == NavBounds::Plane::XY ? static_cast<double>(origin.y) - static_cast<double>(world.y)
+                                                         : static_cast<double>(world.z) - static_cast<double>(origin.z);
+    return at;
+}
+
+uint32_t SpatialGrid::column(double u) const {
+    return cellIndex(u / static_cast<double>(m_config.bounds.cellSize), m_config.width);
+}
+
+uint32_t SpatialGrid::row(double v) const {
+    return cellIndex(v / static_cast<double>(m_config.bounds.cellSize), m_config.height);
+}
+
+SpatialGrid::BuildReport SpatialGrid::Build(const std::vector<Entry>& entries) {
+    BuildReport report;
+    m_entries.clear();
+    if (!configured()) {
+        report.refused = entries.size();
+        return report;
+    }
+
+    m_staging.clear();
+    m_staging.reserve(entries.size());
+    for (const Entry& entry : entries) {
+        if (!finite(entry.position) || !(entry.radius >= 0.0f) || !std::isfinite(entry.radius)) {
+            ++report.refused;
+            continue;
+        }
+        m_staging.push_back(entry);
+    }
+    // (id, handle) order within a cell, which the counting sort below keeps. An adapter that gathered in order pays nothing.
+    if (!std::is_sorted(m_staging.begin(), m_staging.end(), entryBefore)) std::sort(m_staging.begin(), m_staging.end(), entryBefore);
+
+    std::fill(m_cellStart.begin(), m_cellStart.end(), 0u);
+    m_maxRadius = 0.0;
+    m_minU = m_minV = kInfinity;
+    m_maxU = m_maxV = -kInfinity;
+    m_firstColumn = m_config.width - 1u;
+    m_firstRow = m_config.height - 1u;
+    m_lastColumn = m_lastRow = 0u;
+
+    const size_t width = m_config.width;
+    for (const Entry& entry : m_staging) {
+        const Planar at = planar(entry.position);
+        const uint32_t x = column(at.u);
+        const uint32_t y = row(at.v);
+        ++m_cellStart[y * width + x + 1];
+        m_maxRadius = std::max(m_maxRadius, static_cast<double>(entry.radius));
+        m_minU = std::min(m_minU, at.u);
+        m_maxU = std::max(m_maxU, at.u);
+        m_minV = std::min(m_minV, at.v);
+        m_maxV = std::max(m_maxV, at.v);
+        m_firstColumn = std::min(m_firstColumn, x);
+        m_lastColumn = std::max(m_lastColumn, x);
+        m_firstRow = std::min(m_firstRow, y);
+        m_lastRow = std::max(m_lastRow, y);
+    }
+    for (size_t cell = 1; cell < m_cellStart.size(); ++cell) m_cellStart[cell] += m_cellStart[cell - 1];
+
+    m_entries.resize(m_staging.size());
+    // Filled from the front of each cell: m_cellStart[c] walks to the start of c + 1, then is shifted back.
+    for (const Entry& entry : m_staging) {
+        const Planar at = planar(entry.position);
+        const size_t cell = row(at.v) * width + column(at.u);
+        m_entries[m_cellStart[cell]++] = entry;
+    }
+    for (size_t cell = m_cellStart.size() - 1; cell > 0; --cell) m_cellStart[cell] = m_cellStart[cell - 1];
+    m_cellStart[0] = 0u;
+
+    report.inserted = m_entries.size();
+    return report;
+}
+
+template <typename Visit>
+void SpatialGrid::visitRectangle(double minU, double maxU, double minV, double maxV, Stats* stats, Visit&& visit) const {
+    if (m_entries.empty()) return;
+    const uint32_t x0 = std::max(column(minU), m_firstColumn);
+    const uint32_t x1 = std::min(column(maxU), m_lastColumn);
+    const uint32_t y0 = std::max(row(minV), m_firstRow);
+    const uint32_t y1 = std::min(row(maxV), m_lastRow);
+    for (uint32_t y = y0; y <= y1; ++y) {
+        for (uint32_t x = x0; x <= x1; ++x) {
+            const size_t cell = static_cast<size_t>(y) * m_config.width + x;
+            if (stats != nullptr) ++stats->cellsVisited;
+            for (uint32_t i = m_cellStart[cell]; i < m_cellStart[cell + 1]; ++i) {
+                if (stats != nullptr) ++stats->candidatesTested;
+                visit(m_entries[i]);
+            }
+        }
+    }
+}
+
+void SpatialGrid::gatherDisc(const Planar& centre, double radius, const Filter& filter, std::vector<Found>& out,
+                             Stats* stats) const {
+    const double reach = radius + m_maxRadius;
+    const double slackU = slackFor(centre.u, reach);
+    const double slackV = slackFor(centre.v, reach);
+    visitRectangle(centre.u - reach - slackU, centre.u + reach + slackU, centre.v - reach - slackV, centre.v + reach + slackV, stats,
+                   [&](const Entry& entry) {
+                       if (!sees(filter, entry)) return;
+                       const Planar at = planar(entry.position);
+                       const double du = at.u - centre.u;
+                       const double dv = at.v - centre.v;
+                       const double d2 = du * du + dv * dv;
+                       const double sum = radius + static_cast<double>(entry.radius);
+                       if (d2 <= sum * sum) out.push_back(Found{entry.id, entry.handle, d2});
+                   });
+}
+
+void SpatialGrid::OverlapSphere(const glm::vec3& centre, float radius, const Filter& filter, std::vector<Found>& out,
+                                Stats* stats) const {
+    if (!(radius > 0.0f) || !finite(centre)) return;
+    const size_t first = out.size();
+    gatherDisc(planar(centre), static_cast<double>(radius), filter, out, stats);
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), foundById);
+}
+
+void SpatialGrid::OverlapBox(const glm::vec3& centre, const glm::vec3& halfExtent, const Filter& filter, std::vector<Found>& out,
+                             Stats* stats) const {
+    if (!finite(centre)) return;
+    const double halfU = static_cast<double>(halfExtent.x);
+    const double halfV =
+        static_cast<double>(m_config.bounds.plane == NavBounds::Plane::XY ? halfExtent.y : halfExtent.z);
+    if (!(halfU >= 0.0) || !(halfV >= 0.0)) return;
+
+    const Planar c = planar(centre);
+    const double reachU = halfU + m_maxRadius;
+    const double reachV = halfV + m_maxRadius;
+    const double slackU = slackFor(c.u, reachU);
+    const double slackV = slackFor(c.v, reachV);
+    const size_t first = out.size();
+    visitRectangle(c.u - reachU - slackU, c.u + reachU + slackU, c.v - reachV - slackV, c.v + reachV + slackV, stats,
+                   [&](const Entry& entry) {
+                       if (!sees(filter, entry)) return;
+                       const Planar at = planar(entry.position);
+                       // To the nearest point of the rectangle.
+                       const double outU = std::max(std::fabs(at.u - c.u) - halfU, 0.0);
+                       const double outV = std::max(std::fabs(at.v - c.v) - halfV, 0.0);
+                       const double radius = static_cast<double>(entry.radius);
+                       if (outU * outU + outV * outV > radius * radius) return;
+                       const double du = at.u - c.u;
+                       const double dv = at.v - c.v;
+                       out.push_back(Found{entry.id, entry.handle, du * du + dv * dv});
+                   });
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), foundById);
+}
+
+double SpatialGrid::reachFrom(const Planar& from) const {
+    const double du = std::max(std::fabs(m_minU - from.u), std::fabs(m_maxU - from.u));
+    const double dv = std::max(std::fabs(m_minV - from.v), std::fabs(m_maxV - from.v));
+    return std::sqrt(du * du + dv * dv) + m_maxRadius;
+}
+
+void SpatialGrid::NearestN(const glm::vec3&, size_t, float, const Filter&, std::vector<Found>&, Stats*) const {}
+
+void SpatialGrid::RaycastAll(const glm::vec3&, const glm::vec3&, float, const Filter&, std::vector<Hit>&, size_t,
+                             Stats*) const {}
+
+void SpatialGrid::CellWalk(const glm::vec3&, const glm::vec3&, std::vector<NavGrid::Cell>&) const {}
+
+} // namespace Supersonic

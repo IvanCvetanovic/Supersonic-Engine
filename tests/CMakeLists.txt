@@ -82,6 +82,8 @@ add_engine_test(test_convexhull)
 add_engine_test(test_decomposition)
 add_engine_test(test_draworder)
 add_engine_test(test_nav)
+# The uniform grid over units, projectiles and pickups (card HS1): its queries against a brute force, insertion-order permutations, counts and a pinned hash.
+add_engine_test(test_spatialgrid)
 add_engine_test(test_renderplan)
 add_engine_test(test_sprite)
 # Tween and easing (S18): the 31 curves held to a Python transcription bit for bit (tools/easing_ref.py), the tween step, its targets and refusals, and its place in the state hash.

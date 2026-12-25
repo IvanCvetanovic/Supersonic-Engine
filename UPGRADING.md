@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A uniform grid for units, projectiles and pickups: `SpatialGrid` (HS1)    the commit that carries this entry, 25 December 2026
+Level:      Build (new source files in the engine library; no CMake option, no change to any existing API)
+Changed:    New `core/SpatialGrid.hpp`: a uniform grid of {stable id, position, radius, mask} on the XZ or XY plane, filled from the whole list of entries each time, with `OverlapSphere`, `OverlapBox`, `NearestN`, `RaycastAll` and `CellWalk`. Every answer is ordered by the entries' ids, never by the order they were inserted in. Nothing in the engine calls it, and it is not in the state hash.
+Affects:    No game: neither live game names it.
+To do:      Nothing.
+Fallout:    none. No picture, hash, replay or file format moves.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_spatialgrid`. Not run against Penumbra or Magic Portals: their repositories are not here.
+
 ### The Ogg decoder fills its CRC table once    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (a data race removed; no output, API or file change)
 Changed:    The vendored Ogg decoder rewrote its shared CRC table on every open. With a streaming voice reading the table on the audio thread (or a level preparing decodes on workers) while another thread opened a file, that was a data race. The table is now filled once. The values written were the same every time, so no audible difference is expected.
