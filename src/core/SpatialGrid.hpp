@@ -175,7 +175,7 @@ private:
     double reachFrom(const Planar& from) const;
 
     Config m_config;
-    std::vector<Entry> m_entries;       // by cell, then (id, handle)
+    std::vector<Entry> m_entries;       // grouped by cell
     std::vector<uint32_t> m_cellStart;  // width * height + 1
     std::vector<Entry> m_staging;       // Build's scratch, kept for its capacity
 

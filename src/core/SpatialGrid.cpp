@@ -16,11 +16,6 @@ constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
 bool finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-bool entryBefore(const SpatialGrid::Entry& a, const SpatialGrid::Entry& b) {
-    if (a.id != b.id) return a.id < b.id;
-    return a.handle < b.handle;
-}
-
 // Both Found's orders are total over every field, so nothing about the input order can be seen in an answer.
 bool foundById(const SpatialGrid::Found& a, const SpatialGrid::Found& b) {
     if (a.id != b.id) return a.id < b.id;
@@ -110,8 +105,7 @@ SpatialGrid::BuildReport SpatialGrid::Build(const std::vector<Entry>& entries) {
         }
         m_staging.push_back(entry);
     }
-    // (id, handle) order within a cell, which the counting sort below keeps. An adapter that gathered in order pays nothing.
-    if (!std::is_sorted(m_staging.begin(), m_staging.end(), entryBefore)) std::sort(m_staging.begin(), m_staging.end(), entryBefore);
+    // No sort by id: a cell's order is never visible, because every query sorts its answer by a total order of its own.
 
     std::fill(m_cellStart.begin(), m_cellStart.end(), 0u);
     m_maxRadius = 0.0;

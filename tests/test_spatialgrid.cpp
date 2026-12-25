@@ -1155,6 +1155,16 @@ void filtersAndRays() {
         CHECK_NEAR(hits[0].point.y, -0.25f);
         CHECK_EQ(hits[0].normal.y, 0.0f);
     }
+    // From inside a disc but off its centre, the normal still faces the ray, not away from the centre.
+    hits.clear();
+    index.RaycastAll(glm::vec3(0.25f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, {}, hits, 1);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) {
+        CHECK(hits[0].entity == self && hits[0].startsInside);
+        CHECK_EQ(hits[0].distance, 0.0f);
+        CHECK_EQ(hits[0].point.x, 0.25f);
+        CHECK_EQ(hits[0].normal.x, -1.0f);
+    }
     // A point entry met dead on has no centre-to-point direction: the normal faces the ray.
     registry.get<Unit>(one).radius = 0.0f;
     rebuild(index, registry);
