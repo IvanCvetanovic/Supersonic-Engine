@@ -359,6 +359,9 @@ public:
 
         // The surface of the collider hit (HP14, core/SurfaceId.hpp): 0 for none.
         SurfaceId surface{kDefaultSurface};
+
+        // The part of a compound collider that was hit (HP12), kNoPart for anything else. Appended.
+        uint32_t part{kNoPart};
     };
 
     // One shape overlapping another, as OverlapShapeHits reports it.

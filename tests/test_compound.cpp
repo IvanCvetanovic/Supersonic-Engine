@@ -8,6 +8,7 @@
 #include "core/ContactTracker.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/ProjectileSystem.hpp"
 #include "core/SceneSerializer.hpp"
 
 #include <glm/gtc/constants.hpp>
@@ -522,6 +523,152 @@ static void testTheSolidPartBeatsTheTriggerPart() {
     CHECK(left != nullptr && left->size() == 1 && left->front().phase == ContactTracker::Phase::Exit && !left->front().isTrigger);
 }
 
+static ColliderPart ball(const glm::vec3& centre, float radius = 0.5f) {
+    ColliderPart part;
+    part.shape = ColliderPart::Shape::Sphere;
+    part.center = centre;
+    part.radius = radius;
+    return part;
+}
+
+// Two balls, part 0 on the left and part 1 on the right, on a body that does not move.
+static entt::entity dumbbell(entt::registry& registry, const ColliderPart& left, const ColliderPart& right) {
+    const entt::entity e = registry.create();
+    registry.emplace<TransformComponent>(e);
+    registry.emplace<CompoundColliderComponent>(e, compoundOf({left, right}));
+    return e;
+}
+
+// Every query sees the parts, names the one it met and answers once for the entity.
+static void testQueriesSeeTheParts() {
+    entt::registry registry;
+    ColliderPart left = ball(glm::vec3(-2.0f, 0.0f, 0.0f));
+    ColliderPart right = ball(glm::vec3(2.0f, 0.0f, 0.0f));
+    right.surface = 9;
+    const entt::entity e = dumbbell(registry, left, right);
+    const QueryFilter any;
+
+    const PhysicsSystem::RayHit fromLeft = PhysicsSystem::Raycast(registry, glm::vec3(-10.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, any);
+    CHECK(fromLeft.hit && fromLeft.entity == e);
+    CHECK_EQ(fromLeft.part, 0u);
+    CHECK_MSG(std::fabs((fromLeft.distance) - (7.5f)) < 1e-3f, std::to_string(fromLeft.distance));
+    const PhysicsSystem::RayHit fromRight = PhysicsSystem::Raycast(registry, glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), 100.0f, any);
+    CHECK_EQ(fromRight.part, 1u);
+    CHECK_EQ(static_cast<int>(fromRight.surface), 9);
+
+    std::vector<PhysicsSystem::RayHit> rays;
+    PhysicsSystem::RaycastAll(registry, glm::vec3(-10.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, any, rays);
+    CHECK_EQ(rays.size(), size_t{1});
+    CHECK(!rays.empty() && rays.front().part == 0u);
+
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapSphere(registry, glm::vec3(0.0f), 2.0f, found, any);
+    CHECK_EQ(found.size(), size_t{1});
+
+    std::vector<PhysicsSystem::OverlapHit> hits;
+    PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeSphere(glm::vec3(0.3f, 0.0f, 0.0f), 2.0f), hits, any);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (!hits.empty()) {
+        CHECK_EQ(hits.front().part, 1u);
+        CHECK_MSG(std::fabs((hits.front().depth) - (0.8f)) < 1e-3f, std::to_string(hits.front().depth));
+        CHECK_EQ(static_cast<int>(hits.front().surface), 9);
+    }
+
+    std::vector<ShapeCastHit> casts;
+    PhysicsSystem::ShapeCastAll(registry, PhysicsShape::MakeSphere(glm::vec3(-10.0f, 0.0f, 0.0f), 0.1f), glm::vec3(20.0f, 0.0f, 0.0f), any, ShapeCastOptions{}, casts);
+    CHECK_EQ(casts.size(), size_t{1});
+    CHECK(!casts.empty() && casts.front().entity == e && casts.front().part == 0u);
+    const ShapeCastHit one = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeSphere(glm::vec3(10.0f, 0.0f, 0.0f), 0.1f), glm::vec3(-20.0f, 0.0f, 0.0f), any, ShapeCastOptions{});
+    CHECK(one.hit && one.part == 1u && one.surface == 9u);
+
+    // Two parts that overlap one another: a point in both is one answer.
+    entt::registry two;
+    dumbbell(two, ball(glm::vec3(-0.2f, 0.0f, 0.0f)), ball(glm::vec3(0.2f, 0.0f, 0.0f)));
+    std::vector<entt::entity> at;
+    PhysicsSystem::OverlapPoint(two, glm::vec3(0.0f), at, any);
+    CHECK_EQ(at.size(), size_t{1});
+    // And the old-shape walk says it once too.
+    QueryFilter old;
+    old.approximateShapes = true;
+    std::vector<entt::entity> legacy;
+    PhysicsSystem::OverlapSphere(two, glm::vec3(0.0f), 1.0f, legacy, old);
+    CHECK_EQ(legacy.size(), size_t{1});
+}
+
+// The filters are the part's: its layer and its trigger flag.
+static void testTheFiltersApplyPerPart() {
+    entt::registry registry;
+    ColliderPart left = ball(glm::vec3(-2.0f, 0.0f, 0.0f));
+    ColliderPart right = ball(glm::vec3(2.0f, 0.0f, 0.0f));
+    right.layer = 4u;
+    dumbbell(registry, left, right);
+    QueryFilter other;
+    other.layerMask = 4u;
+    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, glm::vec3(-10.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, other);
+    CHECK(hit.hit && hit.part == 1u);
+
+    entt::registry zoned;
+    left.isTrigger = true;
+    right.layer = CollisionLayer::kDefault;
+    dumbbell(zoned, left, right);
+    QueryFilter solidOnly;
+    solidOnly.includeTriggers = false;
+    const PhysicsSystem::RayHit solid = PhysicsSystem::Raycast(zoned, glm::vec3(-10.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f, solidOnly);
+    CHECK(solid.hit && solid.part == 1u && !solid.isTrigger);
+}
+
+static void testAMoverIsItsFirstSolidPart() {
+    entt::registry registry;
+    ColliderPart zone = ball(glm::vec3(0.0f));
+    zone.isTrigger = true;
+    zone.layer = 2u;
+    zone.collidesWith = 8u;
+    ColliderPart solid = ball(glm::vec3(0.0f));
+    solid.layer = 4u;
+    solid.collidesWith = 16u;
+    const entt::entity e = dumbbell(registry, zone, solid);
+    const QueryFilter filter = QueryFilter::ForMover(registry, e);
+    CHECK_EQ(filter.moverLayer, 4u);
+    CHECK_EQ(filter.layerMask, 16u);
+    CHECK(filter.ignore == e);
+}
+
+static void testARadialImpulsePushesACompoundOnce() {
+    entt::registry registry;
+    settings(registry, glm::vec3(0.0f));
+    const entt::entity e = dynamicCompound(registry, glm::vec3(0.0f), compoundOf({ball(glm::vec3(-1.0f, 0.0f, 0.0f)), ball(glm::vec3(1.0f, 0.0f, 0.0f))}), 2.0f);
+    CHECK_EQ(PhysicsSystem::AddRadialImpulse(registry, glm::vec3(0.0f, -3.0f, 0.0f), 10.0f, 4.0f, 0.0f, CollisionLayer::kAll), 1);
+    CHECK_NEAR(bodyOf(registry, e).velocity.y, 2.0f);
+}
+
+// A shot that pierces a compound meets it once; the same two balls as two bodies are met twice.
+static void testAShotPiercesACompoundOnce() {
+    for (const bool compound : {true, false}) {
+        entt::registry registry;
+        if (compound) {
+            dumbbell(registry, ball(glm::vec3(2.0f, 0.0f, 0.0f)), ball(glm::vec3(4.0f, 0.0f, 0.0f)));
+        } else {
+            for (const float x : {2.0f, 4.0f}) {
+                const entt::entity e = registry.create();
+                registry.emplace<TransformComponent>(e).position.x = x;
+                registry.emplace<SphereColliderComponent>(e).radius = 0.5f;
+            }
+        }
+        const entt::entity shot = registry.create();
+        registry.emplace<TransformComponent>(shot);
+        auto& projectile = registry.emplace<ProjectileComponent>(shot);
+        projectile.velocity = glm::vec3(30.0f, 0.0f, 0.0f);
+        projectile.gravityScale = 0.0f;
+        projectile.pierceCount = 2;
+        int met = 0;
+        for (int i = 0; i < 30; ++i) {
+            ProjectileSystem::Update(registry, kStep);
+            met += static_cast<int>(ProjectileSystem::Hits(registry).size());
+        }
+        CHECK_EQ(met, compound ? 1 : 2);
+    }
+}
+
 // The world ground plane holds the lowest point of the parts, not a box of the default size.
 static void testTheGroundPlaneUnderTheLowestPart() {
     entt::registry registry;
@@ -619,6 +766,11 @@ static void runTests() {
     testAContactTurnsTheWholeBodyAboutItsCentreOfMass();
     testAContactNamesThePart();
     testTheSolidPartBeatsTheTriggerPart();
+    testQueriesSeeTheParts();
+    testTheFiltersApplyPerPart();
+    testAMoverIsItsFirstSolidPart();
+    testARadialImpulsePushesACompoundOnce();
+    testAShotPiercesACompoundOnce();
     testAFrozenCompoundDoesNotTurn();
     testTheGroundPlaneUnderTheLowestPart();
     testImpulsesUseTheCentreOfMass();
