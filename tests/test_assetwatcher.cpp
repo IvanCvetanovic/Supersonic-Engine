@@ -2593,4 +2593,5 @@ static void runTests() {
     testACallbackMayWatchMorePaths();
 }
 
-TEST_MAIN("test_assetwatcher", 650)
+// The floor is the count on Linux (686 with S21's environment slots and the backlog's table rows), so that a case that skips its work fails the suite.
+TEST_MAIN("test_assetwatcher", 686)
