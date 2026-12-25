@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The lockstep layer's own commands: types 32 to 47 (HS16)    the HS16 commits, 25 December 2026
+Level:      Build and Compile (additive: a new header `core/TurnSession.hpp`)
+Changed:    Command types 32 to 47, which nothing used, are reserved for the lockstep session layer: `Pause` 32, `Resume` 33, `Speed` 34, `Delay` 35, `Seed` 36, `Drop` 37 (`SessionCommand`). New `ApplySessionCommands(registry, commands)` carries them out and takes them out of the list: pause and resume set the world's hold, speed the time dial, seed reseeds `RandomService`, drop writes the hashed `GlobalState` entries `lockstep.dropped` and `lockstep.ai` (read by `IsPlayerDropped` and `IsPlayerAi`). Nothing calls it unless a game does.
+Affects:    No game: neither uses command types.
+To do:      A game with types of its own keeps them at 64 and up, as `kGameCommandFirst` already asks. A game that had used 32 to 47 would have to renumber them.
+Fallout:    none.
+Migrator:   none.
+Switch:     none needed.
+Verified:   `test_turnsession`, `test_orders` (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, Linux). Not run on Windows, MSVC, Android or Apple, nor against either game.
+
 ### A lockstep session can drop a silent player (HS16)    the HS16 commits, 25 December 2026
 Level:      Build and Compile (additive: new calls and counters on `Net::LockstepSession`, a new suite), Data (a new section in the sync packet, written only while a drop is running)
 Changed:    `Net::LockstepSession` gains `RequestDrop(slot, policy)` (slot 0 only, never itself), `Dropping`, `DroppedFrom` (the first tick the player says nothing for), `DroppedPolicy` and `Removed`. The host isolates the player, every peer says what it holds of its stream in its sync packets, the host chooses the cut at the highest holding, peers that hold more relay the missing ticks as input packets naming the dropped slot, and from the cut on the player's payloads are empty and it is left out of acks and flow control. `Net::SyncPacket` gains `drops` (flag bit 2 of its flags nibble); a packet with none is byte for byte what it was. `LockstepCounters` gains `relayPacketsSent`, `relayedTicks` and `refusedDropped`.

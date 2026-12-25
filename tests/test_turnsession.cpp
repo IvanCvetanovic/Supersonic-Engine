@@ -3,7 +3,13 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Commands.hpp"
+#include "core/GlobalState.hpp"
+#include "core/RandomService.hpp"
+#include "core/StateHash.hpp"
 #include "core/TickInputProvider.hpp"
+#include "core/TimeControl.hpp"
+#include "core/TurnSession.hpp"
 #include "core/net/LockstepSession.hpp"
 #include "core/net/LoopbackTransport.hpp"
 #include "core/net/NetClock.hpp"
@@ -318,6 +324,111 @@ void testASyncPacketCarriesWhatIsBeingDroppedAndHasOneEncoding() {
 
 } // namespace
 
+// ---- the session's own commands ------------------------------------------------------------------------------------------------
+
+Command ordinary(PlayerId player, uint32_t sequence) {
+    Command c;
+    c.type = static_cast<uint8_t>(CommandType::Move);
+    c.player = player;
+    c.sequence = sequence;
+    c.units = {1};
+    return c;
+}
+
+entt::registry inTick() {
+    entt::registry registry;
+    TimeControl::Get(registry).inTick = true;   // what TickPacer::BeginTick does: the world hold is refused outside a tick
+    return registry;
+}
+
+size_t apply(entt::registry& registry, std::vector<Command> commands, std::vector<Command>* left = nullptr) {
+    const size_t ignored = ApplySessionCommands(registry, commands);
+    if (left) *left = commands;
+    return ignored;
+}
+
+void testTheSessionCommandsAreTheirOwnTypesAndLeaveTheRestAlone() {
+    CHECK(!IsSessionCommand(31));
+    CHECK(IsSessionCommand(32));
+    CHECK(IsSessionCommand(47));
+    CHECK(!IsSessionCommand(48));
+    CHECK(!IsSessionCommand(static_cast<uint8_t>(CommandType::Move)));
+    CHECK(!IsSessionCommand(kGameCommandFirst));
+
+    entt::registry registry = inTick();
+    const uint64_t before = StateHash::Compute(registry);
+    std::vector<Command> left;
+    std::vector<Command> list{ordinary(1, 1), MakeSessionCommand(SessionCommand::Resume, 1, 2), ordinary(0, 3), MakeSeedCommand(9)};
+    CHECK_EQ(apply(registry, list, &left), 0u);
+    CHECK(left.size() == 2 && left[0] == list[0] && left[1] == list[2]);
+    CHECK_MSG(StateHash::Compute(registry) == before, "a resume and a seed leave nothing to hash before a number is drawn");
+}
+
+void testPauseIsAWorldHoldAndSpeedIsTheDial() {
+    entt::registry registry = inTick();
+    CHECK_EQ(apply(registry, {MakeSessionCommand(SessionCommand::Pause, 2, 1)}), 0u);
+    CHECK_MSG(TimeControl::Get(registry).worldHeld, "any player may pause, and it is the world's own hold");
+    CHECK_EQ(apply(registry, {MakeSessionCommand(SessionCommand::Resume, 1, 1)}), 0u);
+    CHECK(!TimeControl::Get(registry).worldHeld);
+
+    CHECK_EQ(apply(registry, {MakeSpeedCommand(1, 1, 2.0f)}), 0u);
+    CHECK_EQ(TimeControl::Get(registry).scale, 2.0f);
+    CHECK_EQ(apply(registry, {MakeSpeedCommand(1, 2, 0.0f)}), 0u);
+    CHECK_MSG(TimeControl::Get(registry).scale == 0.0625f, "a tick cannot stop the clock, so speed 0 is the lowest speed there is");
+    CHECK_EQ(apply(registry, {MakeSpeedCommand(1, 3, 99.0f)}), 0u);
+    CHECK_EQ(TimeControl::Get(registry).scale, 16.0f);
+}
+
+void testTheSeedComesFromTheHostWhole() {
+    for (const uint64_t seed : {uint64_t{0}, uint64_t{1}, uint64_t{0x123456789ABCDEF0ull}, ~uint64_t{0}}) {
+        const Command c = MakeSeedCommand(seed);
+        CHECK_EQ(c.player, 0);
+        CHECK_EQ(SeedOf(c), seed);
+        std::vector<uint8_t> bytes;
+        CHECK(Commands::Encode(std::vector<Command>{c}, bytes));
+        std::vector<Command> back;
+        CHECK(Commands::Decode(bytes.data(), bytes.size(), back));
+        CHECK_EQ(SeedOf(back[0]), seed);
+
+        entt::registry registry = inTick();
+        CHECK_EQ(apply(registry, {c}), 0u);
+        CHECK_EQ(RandomService::Get(registry).RootSeed(), seed);
+    }
+    entt::registry registry = inTick();
+    RandomService::Get(registry).Reseed(5);
+    Command other = MakeSeedCommand(7);
+    other.player = 1;
+    CHECK_EQ(apply(registry, {other}), 1u);
+    CHECK_EQ(RandomService::Get(registry).RootSeed(), 5ull);
+}
+
+void testADroppedPlayerIsInTheHashedStateWithItsPolicy() {
+    entt::registry registry = inTick();
+    const uint64_t before = StateHash::Compute(registry);
+    CHECK(!IsPlayerDropped(registry, 2));
+    CHECK_EQ(apply(registry, {MakeDropCommand(2, DropPolicy::Ai)}), 0u);
+    CHECK(IsPlayerDropped(registry, 2));
+    CHECK(IsPlayerAi(registry, 2));
+    CHECK_MSG(StateHash::Compute(registry) != before, "it is in the state the peers compare");
+    const uint64_t withAi = StateHash::Compute(registry);
+    CHECK_EQ(apply(registry, {MakeDropCommand(3, DropPolicy::Remove)}), 0u);
+    CHECK(IsPlayerDropped(registry, 3) && !IsPlayerAi(registry, 3));
+    CHECK(IsPlayerDropped(registry, 2) && IsPlayerAi(registry, 2));
+    CHECK(StateHash::Compute(registry) != withAi);
+
+    entt::registry removed = inTick();
+    CHECK_EQ(apply(removed, {MakeDropCommand(2, DropPolicy::Remove)}), 0u);
+    CHECK_MSG(StateHash::Compute(removed) != withAi, "the two policies are different states");
+
+    entt::registry wrong = inTick();
+    Command byAJoiner = MakeDropCommand(2, DropPolicy::Remove);
+    byAJoiner.player = 1;
+    CHECK_EQ(apply(wrong, {byAJoiner}), 1u);
+    CHECK_EQ(apply(wrong, {MakeDropCommand(0, DropPolicy::Remove)}), 1u);
+    CHECK_EQ(apply(wrong, {MakeDropCommand(16, DropPolicy::Remove)}), 1u);
+    CHECK(!IsPlayerDropped(wrong, 2) && !IsPlayerDropped(wrong, 0));
+}
+
 void runTests() {
     aSilentPlayerIsDroppedForEveryoneAtOneTick(1);
     aSilentPlayerIsDroppedForEveryoneAtOneTick(0);
@@ -326,6 +437,10 @@ void runTests() {
     testAPlayerWhoNeverSaidAnythingIsDroppedFromTheStart();
     testASecondSilentPlayerIsDroppedWhileTheFirstDropIsRunning();
     testASyncPacketCarriesWhatIsBeingDroppedAndHasOneEncoding();
+    testTheSessionCommandsAreTheirOwnTypesAndLeaveTheRestAlone();
+    testPauseIsAWorldHoldAndSpeedIsTheDial();
+    testTheSeedComesFromTheHostWhole();
+    testADroppedPlayerIsInTheHashedStateWithItsPolicy();
 }
 
 TEST_MAIN("test_turnsession", 1)

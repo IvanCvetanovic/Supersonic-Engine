@@ -24,7 +24,8 @@ namespace Supersonic {
 using PlayerId = uint8_t;
 using TeamId = uint8_t;
 
-// What a command tells its units. A game's own types start at kGameCommandFirst and need a handler (core/OrderSystem.hpp); the numbers are written in command logs and on the wire.
+// What a command tells its units. A game's own types start at kGameCommandFirst and need a handler (core/OrderSystem.hpp); 32 to 47 are the lockstep session layer's (core/TurnSession.hpp);
+// the numbers are written in command logs and on the wire.
 enum class CommandType : uint8_t {
     Stop = 1,         // stop, and drop the queue
     Move = 2,         // go to the point
