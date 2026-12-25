@@ -18,6 +18,7 @@
 #include "core/LaunchOptions.hpp"
 #include "core/PathFollowerSystem.hpp"
 #include "core/PlayerAim.hpp"
+#include "core/SaveGame.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/SceneSwitch.hpp"
 #include "core/SimulationClock.hpp"
@@ -49,6 +50,7 @@
 
 using namespace Supersonic;
 namespace cr = Supersonic::CameraRig3D;
+namespace sg = Supersonic::SaveGame;
 namespace fs = std::filesystem;
 
 namespace {
@@ -1383,6 +1385,144 @@ void testUndoTakesARigOutAndBringsItBack() {
           registry.get<CameraRig3DComponent>(back).mode == CameraRigMode::Orbit);
 }
 
+// ---- the demo scene ------------------------------------------------------------------------------------------------------------------
+
+constexpr const char* kDemo = "tests/smoke/camerarig3d.scene";
+constexpr uint32_t kDemoFrames = 180;
+
+std::string readText(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// The hero walks a loop past a pillar: the follow rig drives the primary camera, the pillar pulls it in while the hero is behind it, and it eases back out.
+void testTheDemoSceneRuns() {
+    restProcess();
+    {
+        SimulationHost host(headlessOptions(kDemo));
+        host.RunFrames(2);
+        entt::registry& registry = host.Registry();
+        const entt::entity follow = byTag(registry, "FollowRig");
+        const entt::entity camera = byTag(registry, "Main Camera");
+        CHECK(follow != entt::null && camera != entt::null);
+        if (follow == entt::null || camera == entt::null) return;
+        CHECK(CameraRig3DSystem::LiveRig(registry, camera) == follow);
+        const float nearBoom = registry.get<CameraRig3DComponent>(follow).state.boom;
+        CHECK_MSG(nearBoom < 0.9f, "the pillar pulls the camera in at the start: " + std::to_string(nearBoom));
+        host.RunFrames(118);
+        const float farBoom = registry.get<CameraRig3DComponent>(follow).state.boom;
+        CHECK_MSG(farBoom > 0.99f, "and it eases back out: " + std::to_string(farBoom));
+        const glm::vec3 eye = registry.get<CameraComponent>(camera).position;
+        const glm::vec3 hero = registry.get<TransformComponent>(byTag(registry, "Hero")).position;
+        CHECK_MSG(glm::length(eye - hero) > 4.0f && glm::length(eye - hero) < 9.0f, "the camera follows the hero");
+    }
+    restProcess();
+}
+
+void testAReplayIsHeldToTheRigs() {
+    const fs::path folder = scratch("replay");
+    const std::string file = (folder / "camerarig3d.replay").string();
+    restProcess();
+    uint64_t live = 0;
+    {
+        LaunchOptions options = headlessOptions(kDemo);
+        options.recordPath = file;
+        options.maxFrames = kDemoFrames;
+        SimulationHost host(options);
+        host.RunFrames(kDemoFrames);
+        live = host.Hash();
+        std::ostringstream out;
+        host.Finish(out);
+    }
+    restProcess();
+    {
+        LaunchOptions options = headlessOptions(kDemo);
+        options.replayPath = file;
+        SimulationHost host(options);
+        host.RunFrames(kDemoFrames);
+        std::ostringstream out;
+        host.Finish(out);
+        CHECK_MSG(!host.Session().Diverged(), "diverged at " + std::to_string(host.Session().DivergedAtTick()));
+        CHECK_MSG(out.str().find("Replay reproduced 180 of 180") != std::string::npos, out.str());
+        CHECK(host.Hash() == live);
+    }
+    // CONTROLS: an authored number and the collision switch are in no hash, the camera they move is. Both are caught at the first checkpoint after the rigs start.
+    struct Change {
+        const char* from;
+        const char* to;
+    };
+    for (const Change change : {Change{"\"Damping\": 0.2", "\"Damping\": 0.25"}, Change{"\"Collision\": true", "\"Collision\": false"}}) {
+        const std::string text = with(readText(kDemo), change.from, change.to);
+        const fs::path other = folder / "changed.scene";
+        {
+            std::ofstream out(other, std::ios::binary);
+            out << text;
+        }
+        restProcess();
+        LaunchOptions options = headlessOptions(other.string());
+        options.replayPath = file;
+        SimulationHost host(options);
+        host.RunFrames(kDemoFrames);
+        CHECK_MSG(host.Session().Diverged(), std::string(change.to) + " did not diverge");
+        CHECK_MSG(host.Session().DivergedAtTick() == 60u, std::string(change.to) + " at " + std::to_string(host.Session().DivergedAtTick()));
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+// The follow rig is switched off at tick 60, so the rail rig takes the camera over in a 30-tick blend; a Runtime save at tick 77 is in the middle of it.
+void testASaveMidBlendGoesOn() {
+    const fs::path folder = scratch("slot");
+    sg::WriteOptions write;
+    write.mode = sg::SnapshotMode::Runtime;
+    write.slot.name = "blend";
+    write.slot.savedAt = 1798000000.0;
+    sg::RestoreOptions read;
+    read.mode = sg::SnapshotMode::Runtime;
+    read.recover = false;
+
+    restProcess();
+    uint64_t savedHash = 0, midHash = 0, endHash = 0;
+    {
+        SimulationHost host(headlessOptions(kDemo));
+        host.RunFrames(60);
+        Activation::SetActive(host.Registry(), byTag(host.Registry(), "FollowRig"), false);
+        host.RunFrames(17);
+        const CameraRigState& rail = host.Registry().get<CameraRig3DComponent>(byTag(host.Registry(), "RailRig")).state;
+        CHECK_MSG(rail.live && rail.blendTick > 0 && rail.blendTick < rail.blendTicks, "the save is in the middle of a blend");
+        const sg::WriteResult written = sg::Write(folder, "blend", host.Registry(), write);
+        CHECK_MSG(written.ok, written.error);
+        savedHash = host.Hash();
+        host.RunFrames(3);
+        midHash = host.Hash();
+        host.RunFrames(100);
+        endHash = host.Hash();
+    }
+    for (const bool nudge : {false, true}) {
+        restProcess();
+        SimulationHost host(headlessOptions(kDemo));
+        const sg::RestoreResult restored = sg::Restore(host.Registry(), folder, "blend", read);
+        CHECK_MSG(restored.queued, restored.error);
+        host.RunFrames(1);
+        if (!nudge) CHECK_MSG(host.Hash() == savedHash, "the restored world hashes as the saved one");
+        if (nudge) {
+            // CONTROL: the blend four ticks behind is another run while it lasts.
+            auto& rail = host.Registry().get<CameraRig3DComponent>(byTag(host.Registry(), "RailRig"));
+            rail.state.blendTick -= 4;
+        }
+        host.RunFrames(3);
+        CHECK_MSG(nudge ? host.Hash() != midHash : host.Hash() == midHash, nudge ? "the nudge is seen" : "the restored blend goes on as the saved one");
+        if (!nudge) {
+            host.RunFrames(100);
+            CHECK_MSG(host.Hash() == endHash, "and to the end");
+        }
+    }
+    restProcess();
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 void runTests() {
     testTheMathsIsTheCameras();
     testLookingAt();
@@ -1416,8 +1556,11 @@ void runTests() {
     testShakeIsPresentationOnly();
     testTheInspectorChangesNothingUntouched();
     testUndoTakesARigOutAndBringsItBack();
+    testTheDemoSceneRuns();
+    testAReplayIsHeldToTheRigs();
+    testASaveMidBlendGoesOn();
 }
 
 }   // namespace
 
-TEST_MAIN("test_camerarig3d", 1)
+TEST_MAIN("test_camerarig3d", 580)
