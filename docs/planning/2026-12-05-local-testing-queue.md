@@ -1381,6 +1381,16 @@ The ten rows above this line are Wave 6's, the twenty-eight before them Wave 5's
 | HS10: may a held unit be pushed? | As built: yes, the crowd (HS6) moves it as it moves any unit; there is no per-unit opt-out. Other way: a held unit is an obstacle the others go round. | [HS10](2026-11-27-plan/cards/HS10.md) |
 | HS10: how long is a queue? | As built: 8 orders; the ninth is dropped and counted. Other way: a longer queue, or one sized by the game. | [HS10](2026-11-27-plan/cards/HS10.md) |
 | HS10: one replay file or two? | As built: the command log is its own text file beside the input replay, which does not change. Other way: command lines inside the replay format. | [HS10](2026-11-27-plan/cards/HS10.md) |
+| HS16: which command types are the session's? | As built: 32 to 47 (orders are 1 to 5, a game's own from 64). Other way: the session's inside the game's range, or a separate list. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: who may do what? | As built: Anyone may pause, resume and set the speed; only the host (slot 0) drops a player, sets the input delay and says the seed. Other way: host only for all, or a vote. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: the host goes silent | As built: Everyone waits; there is no host migration. Other way: the next slot takes over the drop. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: what a pause is | As built: The world's hold: ticks run, turns go on, and a game's own systems skip while `worldHeld` is set. Other way: no ticks at all until resumed. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: what happens to a dropped player's units | As built: The host's policy (remove, or played by the game) is recorded in the state and every peer carries out the same Drop at one turn; the game does the removing or playing. Other way: the engine removes the units. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: is a silent player dropped by itself? | As built: Off (`dropAfterMicros` 0); when set, a player must be both awaited and unheard for that long. Other way: a default timeout. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: the default turn, delay and check interval | As built: 6 ticks (10 turns a second at 60 Hz), 2 turns, a hash every 10 turns; the delay changes only by command. Other way: a delay that follows the measured round trip. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: what the players must match before the start | As built: Scene path, the scene file's content, the script ABI version as the engine version, the game's settings hash, turn length, delay, check interval, drop policy. Assets the scene names are not hashed. Other way: hash every asset, or the engine's commit. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: joining late and watching | As built: Only by replaying the command log from tick 0 in a lone host. Other way: a snapshot join. | [HS16](2026-11-27-plan/cards/HS16.md) |
+| HS16: a dropped player's last words | As built: The turn the cut falls in carries the Drop instead of that player's commands, so commands of that turn are lost. Other way: keep the whole turns below the cut. | [HS16](2026-11-27-plan/cards/HS16.md) |
 
 ## 6. What the cloud already ran
 
@@ -3876,3 +3886,13 @@ Card: [HS10.md](2026-11-27-plan/cards/HS10.md). Nothing in the engine calls the 
 | [ ] | PC | agent | BK.HS10.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_orders`, `test_navagent`, `test_checkpoint`, `test_assetwatcher`, `test_statebreakdown`, `test_replay`, `test_determinism`, `test_simdriver` | No warning, 0 failures; `test_orders` 748 checks. It pins the hash of a 300-tick match of eight units (`899a501ae74debc0`, GCC 13.3, x86-64): another value on MSVC is a finding about floating point to report, never a value to move |
 | [ ] | a laptop, then the other | agent | BK.HS10.02: a Release build on each, `test_orders` | 0 failures and the same pinned hash on both machines (a lockstep game across two machines rests on it) |
 | [ ] | one laptop | person | BK.HS10.03: the editor: an entity with a Nav Agent, Add Component > Owner; change Player and Team, save, reopen, undo, redo; then a scene that carries an `OrderQueue` (a gameplay save of a match) opened and selected | The Owner section edits and comes back as saved; the Order Queue section lists each order with its point and Clear empties it and stops the unit |
+
+#### HS16, the lockstep session layer (branch `cloud/bk-commands`)
+
+Card: [HS16.md](2026-11-27-plan/cards/HS16.md). Nothing in the engine calls the new code. No program in the tree runs a match of turns between two processes (`tests/net_peer_host.cpp` drives the bare exchange), so a real network is a game's to try.
+
+| Done | Where | Who | Row | Expect |
+|---|---|---|---|---|
+| [ ] | PC | agent | BK.HS16.01: MSVC build of the tip with `-DSUPERSONIC_WERROR=ON`, then `test_turnsession`, `test_netwire`, `test_netlink`, `test_netsock`, `test_netproof`, `test_orders`, `test_simdriver` | No warning, 0 failures; `test_turnsession` about 3,898 checks (floor 3,850) |
+| [ ] | a laptop, then the other | agent | BK.HS16.02: a Release build on each, `test_turnsession` | 0 failures on both |
+| [ ] | two machines | person | BK.HS16.03: when a game (or a small host program) runs a `TurnSession` over `UdpTransport`: a match between the two laptops on the LAN, then over a phone hotspot, with a pause, a speed change, and one laptop's network cable pulled | Both show the same match; the pulled one is named as awaited, and with a drop time set the other goes on without it; no desync |
