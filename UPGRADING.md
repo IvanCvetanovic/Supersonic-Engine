@@ -92,6 +92,16 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A mesh collider keeps the fronts of a mirrored glTF node (HP11)    the commit that carries this entry, 25 December 2026
+Level:      Behaviour (only for a `MeshCollider` over a glTF file with a node of negative scale)
+Changed:    Baking a mirroring node transform turns the triangles' winding over, so the collider's one-sided faces pointed inward and bodies fell through that part of the level. The collider now winds them back. The drawn mesh is as it was (with back-face culling a mirrored node is still drawn inside out).
+Affects:    Only such files.
+To do:      Nothing.
+Fallout:    none for any other file: no hash, recording or bench checksum moves; convex hull colliders are unchanged.
+Migrator:   none.
+Switch:     none.
+Verified:   `test_meshcollider` on GCC 13.3.
+
 ### A restored slot's aimed camera has the vectors it was saved with (HP10)    the commit that carries this entry, 25 December 2026
 Level:      Behaviour (only for a Runtime-slot restore of a camera that a `PlayerAim` drives)
 Changed:    The restore rebuilt `front`, `right` and `up` with libm from the camera's degrees, so a game that read them before the next `PlayerAimSystem::Update` got other bits than the run that was saved (122 of 200 aim angles). A camera whose degrees are the aim's and the recoil's is now mirrored again, with DetMath (`PlayerAimSystem::RestoreCamera`).

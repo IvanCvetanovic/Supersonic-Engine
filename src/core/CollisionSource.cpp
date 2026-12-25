@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <utility>
 
 #include "core/GltfLoader.hpp"
 #include "core/Log.hpp"
@@ -24,7 +25,7 @@ bool endsWith(const std::string& text, const std::string& suffix) {
 // asset is one collider - a rock with two materials is still one rock - and each submesh's indices are shifted by the positions already taken, so the
 // merged mesh is one index space.
 bool LoadCollisionPoints(const char* who, const std::string& primitive, const std::string& path, std::vector<glm::vec3>& out,
-                         std::vector<uint32_t>& outIndices) {
+                         std::vector<uint32_t>& outIndices, bool keepFronts) {
     out.clear();
     outIndices.clear();
 
@@ -43,7 +44,12 @@ bool LoadCollisionPoints(const char* who, const std::string& primitive, const st
                 SUPERSONIC_LOG_ERROR(who) << scene.error << std::endl;
                 return false;
             }
-            for (const auto& submesh : scene.submeshes) take(submesh.mesh);
+            for (const auto& submesh : scene.submeshes) {
+                const size_t first = outIndices.size();
+                take(submesh.mesh);
+                if (!keepFronts || !submesh.mirrored) continue;
+                for (size_t i = first; i + 2 < outIndices.size(); i += 3) std::swap(outIndices[i + 1], outIndices[i + 2]);
+            }
             return !out.empty();
         }
 

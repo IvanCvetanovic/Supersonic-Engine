@@ -958,6 +958,44 @@ std::string writeObj(const std::string& name, const Soup& soup) {
     return path.string();
 }
 
+// A glTF of one floor quad, its front up, under one node of the given scale.
+std::string writeFloorGltf(const std::string& name, const glm::vec3& scale) {
+    const float positions[12] = {-2.0f, 0.0f, -2.0f, -2.0f, 0.0f, 2.0f, 2.0f, 0.0f, 2.0f, 2.0f, 0.0f, -2.0f};
+    const uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
+    std::string bytes(reinterpret_cast<const char*>(positions), sizeof(positions));
+    bytes.append(reinterpret_cast<const char*>(indices), sizeof(indices));
+    static const char* const kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string encoded;
+    for (size_t i = 0; i < bytes.size(); i += 3) {   // 72 bytes: a multiple of three, so there is no padding
+        uint32_t group = 0;
+        for (size_t k = 0; k < 3; ++k) group = (group << 8) | static_cast<uint8_t>(bytes[i + k]);
+        for (int k = 3; k >= 0; --k) encoded += kDigits[(group >> (6 * k)) & 63u];
+    }
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / name;
+    std::ofstream file(path, std::ios::binary);
+    file << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"scale":[)" << scale.x << "," << scale.y << "," << scale.z
+         << R"(]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":4,)"
+         << R"("type":"VEC3","min":[-2,0,-2],"max":[2,0,2]},{"bufferView":1,"componentType":5125,"count":6,"type":"SCALAR"}],"bufferViews":[{"buffer":0,)"
+         << R"("byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":24}],"buffers":[{"byteLength":72,)"
+         << R"("uri":"data:application/octet-stream;base64,)" << encoded << R"("}]})";
+    return path.string();
+}
+
+// A node that mirrors its mesh turns the winding over with it, and the collider's faces are one-sided: they must still point where the file says.
+void testAMirroredGltfNodeKeepsItsFront() {
+    const std::array<glm::vec3, 4> scales{glm::vec3(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f), glm::vec3(1.0f, 1.0f, -1.0f), glm::vec3(-1.0f, 1.0f, -1.0f)};
+    for (size_t i = 0; i < scales.size(); ++i) {
+        MeshColliderCache cache;
+        const TriangleMesh* mesh = cache.Get("", writeFloorGltf("hp11_mirror" + std::to_string(i) + ".gltf", scales[i]));
+        CHECK(mesh != nullptr);
+        if (mesh == nullptr) continue;
+        CHECK_EQ(mesh->triangles().size(), size_t{2});
+        for (const TriangleMesh::Triangle& triangle : mesh->triangles()) {
+            CHECK_MSG(triangle.normal.y > 0.99f, "scale " + std::to_string(i) + ": the front faces " + std::to_string(triangle.normal.y));
+        }
+    }
+}
+
 void testTheCacheBuildsOnceAndRemembersFailure() {
     MeshColliderCache cache;
     const TriangleMesh* box = cache.Get("Cube", "");
@@ -2204,6 +2242,7 @@ void runTests() {
     testABoxOnAFloorRestsOnItsCorners();
     testABoxInACornerAndOverARidge();
     testTheCacheBuildsOnceAndRemembersFailure();
+    testAMirroredGltfNodeKeepsItsFront();
     testTheCacheKeepsWhatTheLastStepUsed();
     testAnEmptySourceIsTheMeshYouSee();
     testTheSceneFileCarriesTheCollider();

@@ -20,7 +20,7 @@ const TriangleMesh* MeshColliderCache::Get(const std::string& primitive, const s
 
     std::vector<glm::vec3> points;
     std::vector<uint32_t> indices;
-    if (!LoadCollisionPoints("MeshColliderCache", primitive, path, points, indices)) return nullptr;
+    if (!LoadCollisionPoints("MeshColliderCache", primitive, path, points, indices, true)) return nullptr;
 
     const std::string refused = entry.mesh.Build(points, indices);
     if (!refused.empty()) {
